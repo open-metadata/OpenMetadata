@@ -14,6 +14,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { Tabs } from '../../application/tabs/tabs';
 import { Button } from '../buttons/button';
 import { Tooltip } from './tooltip';
 
@@ -48,22 +49,41 @@ describe('Tooltip — child wrapping', () => {
     expect(screen.getByText('trigger').closest('button')).not.toBeNull();
   });
 
-  it('wraps a native button in an AriaButton so react-aria hover fires reliably', () => {
+  it('uses a native button child as the trigger without nesting it in another button', async () => {
+    const onClick = vi.fn();
+    const ref = { current: null as HTMLButtonElement | null };
     render(
       <Tooltip isOpen title="tip">
+        <button ref={ref} onClick={onClick}>
+          trigger
+        </button>
+      </Tooltip>
+    );
+
+    const trigger = screen.getByRole('button', { name: 'trigger' });
+
+    expect(trigger.parentElement?.closest('button')).toBeNull();
+    expect(ref.current).toBe(trigger);
+
+    await userEvent.click(trigger);
+
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the tooltip when a native button child gets keyboard focus', async () => {
+    const user = userEvent.setup();
+    render(
+      <Tooltip title="Tooltip text">
         <button>trigger</button>
       </Tooltip>
     );
 
-    // 'button' is intentionally excluded from NATIVELY_FOCUSABLE_HTML because
-    // react-aria's hover system does not reliably fire on native buttons passed
-    // via cloneElement. Wrapping in an AriaButton ensures useHover/usePress attach.
-    const buttons = screen.getAllByRole('button', { name: 'trigger' });
-    expect(buttons).toHaveLength(2);
-    const outer = buttons[0];
-    const inner = buttons[1];
+    await user.tab();
 
-    expect(outer.contains(inner)).toBe(true);
+    expect(screen.getByRole('button', { name: 'trigger' })).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getByText('Tooltip text')).toBeInTheDocument();
+    });
   });
 
   it('does NOT wrap a native anchor', () => {
@@ -167,10 +187,7 @@ describe('Tooltip — show/hide behaviour', () => {
 
     expect(screen.queryByText('Tooltip text')).not.toBeInTheDocument();
 
-    // Native button is wrapped in AriaButton so useHover fires correctly.
-    // Hover over the outer AriaButton (first match).
-    const buttons = screen.getAllByRole('button', { name: 'trigger' });
-    await user.hover(buttons[0]);
+    await user.hover(screen.getByRole('button', { name: 'trigger' }));
 
     await waitFor(() => {
       expect(screen.getByText('Tooltip text')).toBeInTheDocument();
@@ -279,6 +296,35 @@ describe('Tooltip — disabled trigger', () => {
     );
   });
 
+  // react-aria's `<Focusable>` runs a development-only focusability check that
+  // calls getComputedStyle; inside the Tabs collection the trigger is rendered
+  // into a window-less document, so that check threw and crashed the page.
+  it('renders a disabled child in the Tabs actions slot', () => {
+    render(
+      <Tabs>
+        <Tabs.List
+          actions={
+            <Tooltip title="No tasks">
+              <Button isDisabled data-testid="tasks">
+                Tasks
+              </Button>
+            </Tooltip>
+          }
+          aria-label="Sections"
+          type="underline"
+          variant="card">
+          <Tabs.Item id="one">One</Tabs.Item>
+        </Tabs.List>
+        <Tabs.Panel id="one">Panel</Tabs.Panel>
+      </Tabs>
+    );
+
+    expect(screen.getByTestId('tasks').parentElement).toHaveAttribute(
+      'tabindex',
+      '0'
+    );
+  });
+
   // `excludeTriggerFromTabOrder` has to survive the disabled path too. Note
   // the wrapper gets *no* tabIndex rather than -1: a -1 element is still
   // programmatically focusable, so antd's FocusTrap.restoreFocus() can land on
@@ -349,5 +395,34 @@ describe('Tooltip — disabled trigger', () => {
     );
 
     expect(screen.getByTestId('e').parentElement?.tagName).not.toBe('SPAN');
+  });
+});
+
+describe('Tooltip — variant', () => {
+  it('draws the light variant on the floating surface with primary text', () => {
+    render(
+      <Tooltip isOpen description="Details" title="Light title" variant="light">
+        <span>trigger</span>
+      </Tooltip>
+    );
+
+    expect(screen.getByText('Light title').parentElement).toHaveClass(
+      'tw:bg-floating'
+    );
+    expect(screen.getByText('Light title')).toHaveClass('tw:text-primary');
+    expect(screen.getByText('Details')).toHaveClass('tw:text-tertiary');
+  });
+
+  it('keeps the dark tooltip by default', () => {
+    render(
+      <Tooltip isOpen title="Dark title">
+        <span>trigger</span>
+      </Tooltip>
+    );
+
+    expect(screen.getByText('Dark title').parentElement).toHaveClass(
+      'tw:bg-primary-solid'
+    );
+    expect(screen.getByText('Dark title')).toHaveClass('tw:text-white');
   });
 });

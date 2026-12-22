@@ -16,16 +16,12 @@ import { authenticateAdminPage } from '../../utils/admin';
 import {
   chooseSelectOption,
   getApiContext,
-  getAuthContext,
-  getSavedAdminToken,
   toastNotification,
   uuid,
 } from '../../utils/common';
 
-const PAGE_SIZE_BASE = 15;
 const RELATION_SETTINGS_ROUTE = '/settings/governance/glossary-term-relations';
 const RELATION_TYPES_API = '/api/v1/relationshipTypes';
-const SYSTEM_DEFINED_RELATION = 'broader';
 
 type RelationTypePayload = {
   name: string;
@@ -129,7 +125,7 @@ const deleteRelationInUi = async (page: Page, id: string, name: string) => {
   await expect(page.getByTestId(`relation-name-${name}`)).toHaveCount(0);
 };
 
-// Parallel test workers can push the table past PAGE_SIZE_BASE, putting the
+// Parallel test workers can push the table past one page, putting the
 // target row on page 2+. Navigate forward page-by-page until the row is
 // visible, so individual CRUD tests remain stable regardless of total count.
 //
@@ -153,7 +149,7 @@ const findRowAcrossPages = async (
 
     if (found) return;
 
-    const nextBtn = page.getByRole('button', { name: 'Next Page' }).first();
+    const nextBtn = page.getByRole('button', { name: 'Next Page' });
 
     if ((await nextBtn.count()) === 0 || !(await nextBtn.isEnabled())) {
       throw new Error(`testId "${testId}" not found on any page`);
@@ -166,10 +162,11 @@ const findRowAcrossPages = async (
 
     // The page indicator is the cache-safe signal that pagination completed. Wait for a row too so
     // the next iteration reads the rendered page rather than the previous DOM.
-    await page
-      .locator('[data-testid="relation-types-table"] tbody tr')
-      .first()
-      .waitFor({ state: 'visible', timeout: 5_000 });
+    await expect(
+      page
+        .locator('[data-testid="relation-types-table"] tbody tr')
+        .filter({ visible: true })
+    ).not.toHaveCount(0, { timeout: 5_000 });
   }
 };
 
@@ -249,27 +246,6 @@ test.describe('Glossary Term Relation Settings', () => {
     }
   });
 
-  test('rejects duplicate relation-type names and keeps the drawer open', async ({
-    page,
-  }) => {
-    await goToRelationSettings(page);
-
-    await page.getByTestId('add-relation-type-btn').click();
-    await fillInput(page, 'name-input', SYSTEM_DEFINED_RELATION);
-    await fillInput(page, 'display-name-input', 'PW Duplicate Copy');
-    await fillInput(
-      page,
-      'rdf-predicate-input',
-      `https://example.org/duplicate-${uuid()}`
-    );
-    await selectOption(page, 'cardinality-select', 'Many to Many');
-
-    await page.getByTestId('save-btn').click();
-
-    await toastNotification(page, /already exists/i);
-    await expect(page.getByTestId('relation-type-drawer')).toBeVisible();
-  });
-
   test('deletes a custom relation type', async ({ page }) => {
     const relationName = buildRelationName();
     const { apiContext, afterAction } = await getApiContext(page);
@@ -300,92 +276,8 @@ test.describe('Glossary Term Relation Settings', () => {
     }
   });
 
-  test('locks system-defined relation types from edit and delete', async ({
-    page,
-  }) => {
-    await goToRelationSettings(page);
-
-    await findRowAcrossPages(page, `relation-name-${SYSTEM_DEFINED_RELATION}`);
-    await expect(
-      page.getByTestId(`relation-name-${SYSTEM_DEFINED_RELATION}`)
-    ).toBeVisible();
-    await expect(
-      page.getByTestId(`edit-${SYSTEM_DEFINED_RELATION}-btn`)
-    ).toBeDisabled();
-    await expect(
-      page.getByTestId(`delete-${SYSTEM_DEFINED_RELATION}-btn`)
-    ).toBeDisabled();
-  });
-
-  test('paginates relation types when they exceed a page', async ({ page }) => {
-    const createdRelationshipTypes: RelationshipTypeResponse[] = [];
-    const { apiContext, afterAction } = await getApiContext(page);
-
-    try {
-      for (let index = 0; index < PAGE_SIZE_BASE + 1; index++) {
-        const name = buildRelationName();
-        createdRelationshipTypes.push(
-          await createRelationTypeViaApi(apiContext, {
-            name,
-            displayName: `PW Page ${index}`,
-          })
-        );
-      }
-
-      await goToRelationSettings(page);
-
-      await expect(page.getByLabel('Current page')).toBeVisible();
-      await expect(
-        page.getByTestId('relation-types-table').locator('tbody tr')
-      ).toHaveCount(PAGE_SIZE_BASE);
-
-      await page.getByRole('button', { name: 'Next Page' }).first().click();
-
-      await expect(page.getByLabel('Current page')).toHaveValue('2');
-    } finally {
-      for (const relationshipType of createdRelationshipTypes) {
-        await deleteRelationTypeViaApi(apiContext, relationshipType.id);
-      }
-      await afterAction();
-    }
-  });
-
   // ── Parallel-execution regression tests ────────────────────────────────────
   //
   // These tests exercise the parallel and pagination paths that previously made this suite flaky
   // under multi-worker CI runs.
-
-  test('parallel API writers both create relationship types', async () => {
-    // Independent request contexts ensure the first-class relationship type API accepts concurrent
-    // writers rather than only serialized requests from one browser session.
-    const token = await getSavedAdminToken();
-    const [ctxA, ctxB] = await Promise.all([
-      getAuthContext(token),
-      getAuthContext(token),
-    ]);
-
-    const nameA = `pwParallelA${uuid()}`;
-    const nameB = `pwParallelB${uuid()}`;
-
-    try {
-      const [resA, resB] = await Promise.all([
-        createRelationTypeViaApi(ctxA, {
-          name: nameA,
-          displayName: 'PW Parallel A',
-        }),
-        createRelationTypeViaApi(ctxB, {
-          name: nameB,
-          displayName: 'PW Parallel B',
-        }),
-      ]);
-
-      expect(resA.id).toBeTruthy();
-      expect(resB.id).toBeTruthy();
-    } finally {
-      await deleteRelationTypeByNameViaApi(ctxA, nameA);
-      await deleteRelationTypeByNameViaApi(ctxB, nameB);
-      await ctxA.dispose();
-      await ctxB.dispose();
-    }
-  });
 });

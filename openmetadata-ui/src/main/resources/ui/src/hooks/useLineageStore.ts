@@ -37,6 +37,9 @@ interface LineageState {
   // state properties
   canEditLineage: boolean;
   lineageConfig: LineageConfig;
+  // The depths from the Lineage settings; reset() restores them, so the next
+  // lineage view does not fetch once at 3/3 and again at the saved depths.
+  savedLineageConfig: LineageConfig;
   tracedColumns: Set<string>;
   tracedNodes: Set<string>;
   zoomValue: number;
@@ -55,6 +58,11 @@ interface LineageState {
   nodeFilterState: Map<string, boolean>;
   isRepositioning: boolean;
   isCanvasReady: boolean;
+  // "Group by layer": lay the canvas out with one column per architecture
+  // layer. A canvas choice for this session, not a setting.
+  isGroupedByArchitectureLayer: boolean;
+  // Each node's column in the last grouped layout, empty when not grouped.
+  architectureLayerPartitions: Map<string, number>;
   // Set while a PNG export captures the canvas: virtualized canvases then
   // mount their off-screen nodes so the image is complete.
   renderAllNodes: boolean;
@@ -84,6 +92,7 @@ interface LineageState {
   // Actions
   setCanEditLineage: (canEditLineage: boolean) => void;
   setLineageConfig: (lineageConfig: LineageConfig) => void;
+  setSavedLineageConfig: (lineageConfig: LineageConfig) => void;
   setTracedColumns: (tracedColumns: Set<string>) => void;
   addTracedColumns: (newColumn: string) => void;
   setTracedNodes: (tracedNodes: Set<string>) => void;
@@ -110,6 +119,8 @@ interface LineageState {
   setIsRepositioning: (isRepositioning: boolean) => void;
   setIsCanvasReady: (isCanvasReady: boolean) => void;
   setRenderAllNodes: (renderAllNodes: boolean) => void;
+  setGroupedByArchitectureLayer: (isGrouped: boolean) => void;
+  setArchitectureLayerPartitions: (partitions: Map<string, number>) => void;
   bumpLineageMutationTick: () => void;
   setSceneBand: (sceneBand?: LineageBand) => void;
   reset: () => void;
@@ -159,6 +170,7 @@ const defaultLineageSettings = {
 export const useLineageStore = create<LineageState>((set, get) => ({
   canEditLineage: false,
   lineageConfig: defaultLineageSettings,
+  savedLineageConfig: defaultLineageSettings,
   tracedColumns: new Set(),
   tracedNodes: new Set(),
   zoomValue: ZOOM_VALUE,
@@ -173,6 +185,8 @@ export const useLineageStore = create<LineageState>((set, get) => ({
   nodeFilterState: new Map(),
   isRepositioning: false,
   isCanvasReady: false,
+  isGroupedByArchitectureLayer: false,
+  architectureLayerPartitions: new Map(),
   renderAllNodes: false,
   lineageMutationTick: 0,
   nodes: [],
@@ -196,6 +210,8 @@ export const useLineageStore = create<LineageState>((set, get) => ({
 
   // Actions
   setLineageConfig: (lineageConfig: LineageConfig) => set({ lineageConfig }),
+  setSavedLineageConfig: (lineageConfig: LineageConfig) =>
+    set({ lineageConfig, savedLineageConfig: lineageConfig }),
 
   setCanEditLineage: (canEditLineage: boolean) => set({ canEditLineage }),
 
@@ -240,7 +256,8 @@ export const useLineageStore = create<LineageState>((set, get) => ({
 
     if (
       activeLayer.includes(LineageLayer.ColumnLevelLineage) ||
-      activeLayer.includes(LineageLayer.DataObservability)
+      activeLayer.includes(LineageLayer.DataObservability) ||
+      activeLayer.includes(LineageLayer.ArchitectureLayer)
     ) {
       set({ platformView: LineagePlatformView.None });
     }
@@ -312,6 +329,11 @@ export const useLineageStore = create<LineageState>((set, get) => ({
 
   setIsCanvasReady: (isCanvasReady: boolean) => set({ isCanvasReady }),
   setRenderAllNodes: (renderAllNodes: boolean) => set({ renderAllNodes }),
+  setGroupedByArchitectureLayer: (isGroupedByArchitectureLayer: boolean) =>
+    set({ isGroupedByArchitectureLayer }),
+  setArchitectureLayerPartitions: (
+    architectureLayerPartitions: Map<string, number>
+  ) => set({ architectureLayerPartitions }),
 
   bumpLineageMutationTick: () =>
     set((state) => ({
@@ -323,11 +345,13 @@ export const useLineageStore = create<LineageState>((set, get) => ({
   reset: () =>
     set({
       canEditLineage: false,
-      lineageConfig: defaultLineageSettings,
+      lineageConfig: get().savedLineageConfig,
       tracedColumns: new Set(),
       tracedNodes: new Set(),
       zoomValue: ZOOM_VALUE,
       activeLayer: [],
+      isGroupedByArchitectureLayer: false,
+      architectureLayerPartitions: new Map(),
       platformView: LineagePlatformView.None,
       isPlatformLineage: false,
       columnsHavingLineage: new Map(),

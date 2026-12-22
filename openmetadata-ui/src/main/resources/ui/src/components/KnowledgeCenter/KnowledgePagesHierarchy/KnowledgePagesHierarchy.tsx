@@ -24,7 +24,6 @@ import {
 } from '@openmetadata/ui-core-components';
 import {
   Article,
-  DotsGrid,
   File06,
   ListCollapse,
   ListExpand,
@@ -730,13 +729,6 @@ const KnowledgePagesHierarchy = forwardRef<
             align="center"
             className="tw:min-w-0 tw:flex-1 tw:cursor-pointer"
             gap={2}>
-            {canEditAll && (
-              <DotsGrid
-                aria-hidden="true"
-                className="tw:size-3.5 tw:shrink-0 tw:cursor-grab tw:text-fg-quaternary tw:opacity-0 tw:group-hover/tree-item:opacity-100"
-                data-testid="drag-handle-icon"
-              />
-            )}
             {isQuickLink ? (
               <QuickLink
                 className="tw:shrink-0 tw:text-quaternary"
@@ -785,31 +777,50 @@ const KnowledgePagesHierarchy = forwardRef<
               className="tw:gap-0.5 tw:pl-1"
               hasChildItems={hasChildren}
               indentPerLevel={24}>
-              {() =>
-                isQuickLink && onQuickLinkClick ? (
-                  <div className="custom-group tw:flex tw:items-center tw:justify-between tw:flex-1 tw:min-w-0">
-                    <button
-                      className="tw:gap-2 tw:cursor-pointer tw:border-none tw:bg-transparent tw:p-0 tw:text-left tw:truncate"
+              {() => (
+                <>
+                  {/* React Aria requires a drag slot on every row of a
+                      drag-enabled Tree; readers get a disabled, hidden one. */}
+                  <Tree.DragButton
+                    aria-label={t('label.move')}
+                    className={
+                      canEditAll
+                        ? 'tw:opacity-0 tw:group-hover/tree-item:opacity-100 tw:focus-visible:opacity-100'
+                        : 'tw:hidden'
+                    }
+                    data-testid="drag-handle-icon"
+                    isDisabled={!canEditAll}
+                  />
+                  {isQuickLink && onQuickLinkClick ? (
+                    <Box
+                      align="center"
+                      className="custom-group tw:min-w-0 tw:flex-1"
+                      justify="between">
+                      <button
+                        className="tw:gap-2 tw:cursor-pointer tw:border-none tw:bg-transparent tw:p-0 tw:text-left tw:truncate"
+                        data-isactive={isActive}
+                        data-testid={`page-node-${displayName}`}
+                        onClick={() =>
+                          onQuickLinkClick(node.fullyQualifiedName)
+                        }>
+                        {nodeContent}
+                      </button>
+                      {deleteButton}
+                    </Box>
+                  ) : (
+                    <Link
+                      className="tw:flex tw:items-center tw:min-w-0 tw:flex-1 custom-group tw:justify-between tw:gap-2 tw:cursor-pointer tw:hover:no-underline"
                       data-isactive={isActive}
                       data-testid={`page-node-${displayName}`}
-                      onClick={() => onQuickLinkClick(node.fullyQualifiedName)}>
+                      to={contextCenterClassBase.getArticlePath(
+                        node.fullyQualifiedName
+                      )}>
                       {nodeContent}
-                    </button>
-                    {deleteButton}
-                  </div>
-                ) : (
-                  <Link
-                    className="tw:flex tw:items-center tw:min-w-0 tw:flex-1 custom-group tw:justify-between tw:gap-2 tw:cursor-pointer tw:hover:no-underline"
-                    data-isactive={isActive}
-                    data-testid={`page-node-${displayName}`}
-                    to={contextCenterClassBase.getArticlePath(
-                      node.fullyQualifiedName
-                    )}>
-                    {nodeContent}
-                    {deleteButton}
-                  </Link>
-                )
-              }
+                      {deleteButton}
+                    </Link>
+                  )}
+                </>
+              )}
             </Tree.ItemContent>
             {node.children?.map(renderNode)}
           </Tree.Item>
@@ -1013,111 +1024,113 @@ const KnowledgePagesHierarchy = forwardRef<
             });
           }
         }}>
-        <Card.Content className="tw:p-0 tw:flex tw:flex-col tw:flex-1 tw:min-h-0 tw:h-full">
-          <Box
-            align="center"
-            className="tw:pb-5 tw:shrink-0 tw:px-3"
-            justify="between">
-            <Box align="center" gap={3}>
-              <div className={classNames(PANEL_ICON_BOX_CLASS, 'tw:p-3')}>
-                <Article className="tw:text-fg-quaternary" size={20} />
-              </div>
-              <div>
-                <Typography size="text-md" weight="medium">
-                  {t('label.article-plural')}
-                </Typography>
-                <Typography
-                  className="tw:text-quaternary tw:flex tw:items-center tw:gap-2"
-                  size="text-xs">
-                  {knowledgePagesTotalCount} {t('label.article-plural')}
-                </Typography>
-              </div>
+        <Card.Content className="tw:p-0 tw:flex-1 tw:min-h-0 tw:h-full">
+          <Box className="tw:h-full tw:min-h-0" direction="col">
+            <Box
+              align="center"
+              className="tw:pb-5 tw:shrink-0 tw:px-3"
+              justify="between">
+              <Box align="center" gap={3}>
+                <div className={classNames(PANEL_ICON_BOX_CLASS, 'tw:p-3')}>
+                  <Article className="tw:text-fg-quaternary" size={20} />
+                </div>
+                <div>
+                  <Typography size="text-md" weight="medium">
+                    {t('label.article-plural')}
+                  </Typography>
+                  <Typography
+                    className="tw:text-quaternary tw:flex tw:items-center tw:gap-2"
+                    size="text-xs">
+                    {knowledgePagesTotalCount} {t('label.article-plural')}
+                  </Typography>
+                </div>
+              </Box>
+              {renderExpandCollapseButton()}
             </Box>
-            {renderExpandCollapseButton()}
-          </Box>
 
-          <div
-            className="tw:flex-1 tw:min-h-0 tw:overflow-auto tw:px-3"
-            data-testid="article-list-container"
-            onScroll={handleScroll}>
-            {renderArticleListBody()}
-          </div>
+            <div
+              className="tw:flex-1 tw:min-h-0 tw:overflow-auto tw:px-3"
+              data-testid="article-list-container"
+              onScroll={handleScroll}>
+              {renderArticleListBody()}
+            </div>
 
-          <DeleteModal
-            entityTitle={getKnowledgePageName(deletePage, t)}
-            isDeleting={isDeleting}
-            message={t('message.delete-entity-permanently', {
-              entityType:
-                deletePage?.pageType === PageType.QUICK_LINK
-                  ? t('label.quick-link-lowercase')
-                  : t('label.article-lowercase'),
-            })}
-            open={!isUndefined(deletePage)}
-            onCancel={() => setDeletePage(undefined)}
-            onDelete={async () => {
-              if (!deletePage?.id) {
-                return;
-              }
-              setIsDeleting(true);
-              try {
-                if (deletePage.pageType === PageType.QUICK_LINK) {
-                  await deleteKnowledgePage(deletePage.id, false, true);
-                } else {
-                  await deleteKnowledgePage(deletePage.id, true, true);
+            <DeleteModal
+              entityTitle={getKnowledgePageName(deletePage, t)}
+              isDeleting={isDeleting}
+              message={t('message.delete-entity-permanently', {
+                entityType:
+                  deletePage?.pageType === PageType.QUICK_LINK
+                    ? t('label.quick-link-lowercase')
+                    : t('label.article-lowercase'),
+              })}
+              open={!isUndefined(deletePage)}
+              onCancel={() => setDeletePage(undefined)}
+              onDelete={async () => {
+                if (!deletePage?.id) {
+                  return;
                 }
-                queryClient.invalidateQueries({
-                  queryKey: CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
-                });
-                removeDraft(deletePage.id);
-                await handleAfterDeletePage(deletePage);
-                setDeletePage(undefined);
-              } catch (error) {
-                showErrorToast(error as AxiosError);
-              } finally {
-                setIsDeleting(false);
-              }
-            }}
-          />
+                setIsDeleting(true);
+                try {
+                  if (deletePage.pageType === PageType.QUICK_LINK) {
+                    await deleteKnowledgePage(deletePage.id, false, true);
+                  } else {
+                    await deleteKnowledgePage(deletePage.id, true, true);
+                  }
+                  queryClient.invalidateQueries({
+                    queryKey: CONTEXT_CENTER_ARTICLES_COUNT_QUERY_KEY,
+                  });
+                  removeDraft(deletePage.id);
+                  await handleAfterDeletePage(deletePage);
+                  setDeletePage(undefined);
+                } catch (error) {
+                  showErrorToast(error as AxiosError);
+                } finally {
+                  setIsDeleting(false);
+                }
+              }}
+            />
 
-          <ModalOverlay
-            isOpen={Boolean(movedPage)}
-            style={{ zIndex: 999 }}
-            onOpenChange={(open) => {
-              if (!open) {
-                setMovedPage(undefined);
-              }
-            }}>
-            <Modal>
-              <Dialog
-                showCloseButton
-                data-testid="confirmation-modal"
-                onClose={() => setMovedPage(undefined)}>
-                <Dialog.Header
-                  title={t('label.move-the-entity', {
-                    entity: t('label.article'),
-                  })}
-                />
-                <Dialog.Content className="tw:block">
-                  {renderMoveModalContent()}
-                </Dialog.Content>
-                <Dialog.Footer className="quick-link-modal-footer">
-                  <Button
-                    color="secondary"
-                    isDisabled={isMovingPage}
-                    size="sm"
-                    onPress={() => setMovedPage(undefined)}>
-                    {t('label.cancel')}
-                  </Button>
-                  <Button
-                    isLoading={isMovingPage}
-                    size="sm"
-                    onPress={() => movedPage && handleMovePage(movedPage)}>
-                    {t('label.confirm')}
-                  </Button>
-                </Dialog.Footer>
-              </Dialog>
-            </Modal>
-          </ModalOverlay>
+            <ModalOverlay
+              isOpen={Boolean(movedPage)}
+              style={{ zIndex: 999 }} // style-guard-allow: overlay must sit above the hierarchy drawer
+              onOpenChange={(open) => {
+                if (!open) {
+                  setMovedPage(undefined);
+                }
+              }}>
+              <Modal>
+                <Dialog
+                  showCloseButton
+                  data-testid="confirmation-modal"
+                  onClose={() => setMovedPage(undefined)}>
+                  <Dialog.Header
+                    title={t('label.move-the-entity', {
+                      entity: t('label.article'),
+                    })}
+                  />
+                  <Dialog.Content className="tw:block">
+                    {renderMoveModalContent()}
+                  </Dialog.Content>
+                  <Dialog.Footer className="quick-link-modal-footer">
+                    <Button
+                      color="secondary"
+                      isDisabled={isMovingPage}
+                      size="sm"
+                      onPress={() => setMovedPage(undefined)}>
+                      {t('label.cancel')}
+                    </Button>
+                    <Button
+                      isLoading={isMovingPage}
+                      size="sm"
+                      onPress={() => movedPage && handleMovePage(movedPage)}>
+                      {t('label.confirm')}
+                    </Button>
+                  </Dialog.Footer>
+                </Dialog>
+              </Modal>
+            </ModalOverlay>
+          </Box>
         </Card.Content>
       </Card>
     );

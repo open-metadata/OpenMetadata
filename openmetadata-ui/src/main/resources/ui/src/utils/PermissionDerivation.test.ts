@@ -20,6 +20,45 @@ const perms = (
 ): OperationPermission => ({ ...overrides } as OperationPermission);
 
 describe('getDerivedPermissionFlags', () => {
+  it.each([
+    ['canCreateProperty', Operation.CreateProperty],
+    ['canEditProperty', Operation.EditProperty],
+    ['canDeleteProperty', Operation.DeleteProperty],
+    ['canEditPropertyValues', Operation.EditPropertyValues],
+  ] as const)(
+    '%s follows its own operation, falling back to EditAll',
+    (flag, operation) => {
+      expect(
+        getDerivedPermissionFlags(perms({ [operation]: true }))[flag]
+      ).toBe(true);
+      expect(
+        getDerivedPermissionFlags(perms({ [Operation.EditAll]: true }))[flag]
+      ).toBe(true);
+      expect(
+        getDerivedPermissionFlags(
+          perms({ [operation]: false, [Operation.EditAll]: true })
+        )[flag]
+      ).toBe(false);
+      expect(
+        getDerivedPermissionFlags(perms({ [operation]: true }), true)[flag]
+      ).toBe(false);
+      expect(
+        getDerivedPermissionFlags(perms({ [operation]: true })).canEditTags
+      ).toBe(false);
+    }
+  );
+
+  it('a role with only EditPropertyValues fills values but declares nothing', () => {
+    const flags = getDerivedPermissionFlags(
+      perms({ [Operation.EditPropertyValues]: true })
+    );
+
+    expect(flags.canEditPropertyValues).toBe(true);
+    expect(flags.canCreateProperty).toBe(false);
+    expect(flags.canEditProperty).toBe(false);
+    expect(flags.canDeleteProperty).toBe(false);
+  });
+
   it('field-level edit permission wins over EditAll (prioritization)', () => {
     const flags = getDerivedPermissionFlags(
       perms({ [Operation.EditTags]: false, [Operation.EditAll]: true })
@@ -59,6 +98,15 @@ describe('getDerivedPermissionFlags', () => {
         perms({ [Operation.EditDomains]: false, [Operation.EditAll]: true })
       ).canEditDomains
     ).toBe(false);
+  });
+
+  it('fails closed when the permission entry is missing', () => {
+    const flags = getDerivedPermissionFlags(undefined);
+
+    expect(flags.hasViewAccess).toBe(false);
+    expect(flags.canViewUsage).toBe(false);
+    expect(flags.canEditAll).toBe(false);
+    expect(flags.can(Operation.EditTags)).toBe(false);
   });
 
   it('deleted=true switches off every edit flag but not view or delete', () => {

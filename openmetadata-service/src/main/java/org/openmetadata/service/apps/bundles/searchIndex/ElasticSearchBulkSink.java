@@ -10,7 +10,6 @@ import static org.openmetadata.service.workflows.searchIndex.ReindexingUtil.isSt
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import es.co.elastic.clients.elasticsearch.ElasticsearchAsyncClient;
 import es.co.elastic.clients.elasticsearch._types.Refresh;
 import es.co.elastic.clients.elasticsearch._types.ScriptLanguage;
@@ -46,6 +45,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.EntityTimeSeriesInterface;
@@ -67,9 +67,7 @@ import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.elasticsearch.EsUtils;
 import org.openmetadata.service.search.indexes.ColumnSearchIndex;
 import org.openmetadata.service.search.indexes.DocBuildContext;
-import org.openmetadata.service.search.vector.ElasticSearchVectorService;
-import org.openmetadata.service.search.vector.VectorDocBuilder;
-import org.openmetadata.service.search.vector.utils.AvailableEntityTypes;
+import org.openmetadata.service.search.indexes.SearchIndex;
 
 /**
  * Elasticsearch implementation using new Java API client with custom bulk handler
@@ -193,6 +191,7 @@ public class ElasticSearchBulkSink implements BulkSink {
 
   // Failure callback
   private volatile FailureCallback failureCallback;
+  private final ClusterWriteBlockLatch writeBlock = new ClusterWriteBlockLatch();
 
   // Column indexing: separate bulk processor with its own lifecycle
   private final CustomBulkProcessor columnBulkProcessor;
@@ -204,9 +203,7 @@ public class ElasticSearchBulkSink implements BulkSink {
   private final ConcurrentLinkedDeque<CompletableFuture<Void>> pendingColumnFutures =
       new ConcurrentLinkedDeque<>();
 
-  // Vector embedding stats (incremented inline during addEntity)
-  private final AtomicLong vectorSuccess = new AtomicLong(0);
-  private final AtomicLong vectorFailed = new AtomicLong(0);
+  private final EmbeddingEnricher embeddingEnricher;
 
   /**
    * Process-wide upper bound on in-flight table column-index tasks. Each queued/running task retains
@@ -265,6 +262,7 @@ public class ElasticSearchBulkSink implements BulkSink {
   private ElasticSearchBulkSink(SearchRepository searchRepository, BulkSinkOptions options) {
     this.searchRepository = searchRepository;
     this.searchClient = (ElasticSearchClient) searchRepository.getSearchClient();
+    this.embeddingEnricher = new EmbeddingEnricher(searchRepository);
     this.batchSize = options.batchSize();
     this.maxConcurrentRequests = options.maxConcurrentRequests();
     this.maxPayloadSizeBytes = options.maxPayloadSizeBytes();
@@ -295,7 +293,8 @@ public class ElasticSearchBulkSink implements BulkSink {
             bulkActions, maxPayloadSizeBytes, concurrentRequests, 1000, retryPolicy),
         new BulkProcessorCounters(
             totalSubmitted, totalSuccess, totalFailed, totalWarnings, this::updateStats),
-        new BulkCircuitBreaker(5, 30_000, 10_000));
+        new BulkCircuitBreaker(5, 30_000, 10_000),
+        writeBlock);
   }
 
   private CustomBulkProcessor createColumnBulkProcessor(long maxPayloadSizeBytes) {
@@ -305,7 +304,8 @@ public class ElasticSearchBulkSink implements BulkSink {
         new BulkProcessorSettings(500, maxPayloadSizeBytes, 2, 1000, retryPolicy),
         new BulkProcessorCounters(
             columnSinkSubmitted, columnSinkSuccess, columnSinkFailed, columnSinkWarnings, () -> {}),
-        new BulkCircuitBreaker(5, 30_000, 10_000));
+        new BulkCircuitBreaker(5, 30_000, 10_000),
+        writeBlock);
   }
 
   @Override
@@ -351,6 +351,18 @@ public class ElasticSearchBulkSink implements BulkSink {
                 TARGET_INDEX_KEY, indexMapping.getIndexName(searchRepository.getClusterAlias()));
 
     try {
+      if (searchRepository.writeSpecializedIndexBatch(
+          entityType, entities, indexName, reindexContext)) {
+        int written = entities.size();
+        processSuccess.addAndGet(written);
+        totalSubmitted.addAndGet(written);
+        totalSuccess.addAndGet(written);
+        if (tracker != null) {
+          tracker.recordProcessBatch(written, 0, 0);
+          tracker.recordSinkBatch(written, 0);
+        }
+        return;
+      }
       long processStartNanos = System.nanoTime();
       // Check if these are time series entities
       if (!entities.isEmpty() && entities.get(0) instanceof EntityTimeSeriesInterface) {
@@ -367,27 +379,7 @@ public class ElasticSearchBulkSink implements BulkSink {
       } else {
         List<EntityInterface<?>> entityInterfaces = (List<EntityInterface<?>>) entities;
 
-        boolean embeddingsEnabled = isVectorEmbeddingEnabledForEntity(entityType);
-
-        // Pre-fetch cached embeddings for entities whose state is unchanged so we can splice them
-        // into the staged doc instead of regenerating (avoids expensive embedding-provider calls).
-        // The doc is always re-indexed via a full index op, so the embedding must be carried on it
-        // —
-        // skipping it would strip the stored vector.
-        Map<String, JsonNode> existingEmbeddingsById = Collections.emptyMap();
-        if (embeddingsEnabled) {
-          Map<String, ElasticSearchVectorService.EntityFingerprintInput> currentById =
-              new HashMap<>(entityInterfaces.size());
-          for (EntityInterface<?> e : entityInterfaces) {
-            currentById.put(
-                e.getId().toString(),
-                new ElasticSearchVectorService.EntityFingerprintInput(
-                    e.getUpdatedAt(), () -> VectorDocBuilder.computeFingerprintForEntity(e)));
-          }
-          existingEmbeddingsById =
-              fetchExistingEmbeddings(entityInterfaces, currentById, indexName, reindexContext);
-        }
-        Map<String, JsonNode> finalEmbeddingsById = existingEmbeddingsById;
+        boolean embeddingsEnabled = embeddingEnricher.isEnabledFor(entityType);
 
         // Per-entity DocBuildContext is prepared by the upstream processor stage (see
         // ReindexingUtil.populateDocBuildContext) and stuffed into contextData. The sink stays
@@ -397,6 +389,15 @@ public class ElasticSearchBulkSink implements BulkSink {
         Map<UUID, DocBuildContext> docBuildContexts =
             (Map<UUID, DocBuildContext>)
                 contextData.getOrDefault(DOC_BUILD_CONTEXT_KEY, Collections.emptyMap());
+        // Pre-fetch cached embeddings for entities whose fingerprint is unchanged so we can splice
+        // them into the staged doc instead of regenerating (avoids expensive embedding-provider
+        // calls). The doc is always re-indexed via a full index op, so the embedding must be
+        // carried on it — skipping it would strip the stored vector.
+        Map<String, JsonNode> existingEmbeddingsById =
+            embeddingsEnabled
+                ? embeddingEnricher.reusableEmbeddings(entityInterfaces, indexName, reindexContext)
+                : Collections.emptyMap();
+
         Map<UUID, Long> relationshipRevisions =
             (Map<UUID, Long>)
                 contextData.getOrDefault(
@@ -415,7 +416,7 @@ public class ElasticSearchBulkSink implements BulkSink {
                                     reindexContext,
                                     tracker,
                                     embeddingsEnabled,
-                                    finalEmbeddingsById,
+                                    existingEmbeddingsById,
                                     docBuildContexts,
                                     scriptedPartialUpdates,
                                     relationshipRevisions),
@@ -480,15 +481,22 @@ public class ElasticSearchBulkSink implements BulkSink {
     try {
       String entityType = Entity.getEntityTypeFromObject(entity);
       String docId = entity.getId().toString();
-      DocBuildContext ctx = docBuildContexts.getOrDefault(entity.getId(), DocBuildContext.empty());
+      final SearchIndex index = Entity.buildSearchIndex(entityType, entity);
+      final DocBuildContext ctx = docBuildContexts.get(entity.getId());
       Map<String, Object> searchIndexDoc =
-          new HashMap<>(Entity.buildSearchIndex(entityType, entity).buildSearchIndexDoc(ctx));
+          new HashMap<>(index.buildSearchIndexDoc(ctx == null ? DocBuildContext.empty() : ctx));
       Long relationshipRevision = relationshipRevisions.get(entity.getId());
       SearchRepository.applyRelationshipRevision(entity, searchIndexDoc, relationshipRevision);
       String json = JsonUtils.pojoToJson(searchIndexDoc);
 
       if (embeddingsEnabled) {
-        json = enrichWithEmbedding(entity, json, existingEmbeddingsById, tracker);
+        json =
+            embeddingEnricher.enrich(
+                entity,
+                json,
+                existingEmbeddingsById,
+                tracker,
+                EmbeddingTargets.of(indexName, reindexContext));
       }
 
       long rawDocSize = (long) json.getBytes(StandardCharsets.UTF_8).length;
@@ -1040,6 +1048,9 @@ public class ElasticSearchBulkSink implements BulkSink {
       if (!columnTerminated) {
         LOG.warn("Column bulk processor did not terminate within timeout");
       }
+      // The documents are written now, so the misses of writes that ran without a partition can
+      // be retried. No partition end retries them.
+      embeddingEnricher.retryMissesWithoutAPartitionAndLogTheSummary();
 
       updateStats();
 
@@ -1053,6 +1064,7 @@ public class ElasticSearchBulkSink implements BulkSink {
 
     } catch (InterruptedException e) {
       LOG.warn("Interrupted while closing bulk processor", e);
+      embeddingEnricher.logMissedChunksSummary();
       Thread.currentThread().interrupt();
     }
   }
@@ -1116,6 +1128,16 @@ public class ElasticSearchBulkSink implements BulkSink {
     }
   }
 
+  @Override
+  public void setWriteBlockListener(Consumer<String> listener) {
+    writeBlock.arm(listener);
+  }
+
+  @Override
+  public String writeBlockReason() {
+    return writeBlock.blockedReason();
+  }
+
   /**
    * Update batch size - Note: This only updates the value for future processor creation
    */
@@ -1132,110 +1154,14 @@ public class ElasticSearchBulkSink implements BulkSink {
     LOG.info("Concurrent requests updated to: {}", concurrentRequests);
   }
 
-  boolean isVectorEmbeddingEnabledForEntity(String entityType) {
-    return searchRepository.isVectorEmbeddingEnabled()
-        && ElasticSearchVectorService.getInstance() != null
-        && AvailableEntityTypes.isVectorIndexable(entityType)
-        && searchRepository.getIndexMapping(entityType) != null;
-  }
-
-  private String enrichWithEmbedding(
-      EntityInterface<?> entity,
-      String json,
-      Map<String, JsonNode> existingEmbeddingsById,
-      StageStatsTracker tracker) {
-    try {
-      // Per-instance gate, mirroring VectorEmbeddingHandler: the entity-type check above cannot
-      // see that an individual ContextMemory is Private/Shared, and the vector query path carries
-      // no per-document visibility filter.
-      if (!Entity.isVectorEmbeddable(entity)) {
-        return json;
-      }
-      ElasticSearchVectorService vectorService = ElasticSearchVectorService.getInstance();
-      if (vectorService == null) {
-        return json;
-      }
-      JsonNode parsed = OBJECT_MAPPER.readTree(json);
-      if (!(parsed instanceof ObjectNode doc)) {
-        LOG.warn(
-            "Skipping embedding enrichment for entity {} — index doc is not a JSON object",
-            entity.getId());
-        return json;
-      }
-      int expectedDimension =
-          vectorService.getEmbeddingClient() != null
-              ? vectorService.getEmbeddingClient().getDimension()
-              : -1;
-      JsonNode cached = existingEmbeddingsById.get(entity.getId().toString());
-      if (canReuseCachedEmbedding(cached, expectedDimension)) {
-        // Splice the cached embedding so the full index op carries the vector instead of stripping
-        // it; the service-layer pre-filter only admits state-matched entries.
-        doc.setAll((ObjectNode) cached);
-      } else {
-        Map<String, Object> embeddingFields = vectorService.generateEmbeddingFields(entity);
-        doc.setAll((ObjectNode) OBJECT_MAPPER.valueToTree(embeddingFields));
-      }
-      vectorSuccess.incrementAndGet();
-      if (tracker != null) {
-        tracker.recordVector(StatsResult.SUCCESS);
-      }
-      return OBJECT_MAPPER.writeValueAsString(doc);
-    } catch (Exception e) {
-      LOG.warn(
-          "Failed to generate embeddings for entity {}: {}", entity.getId(), e.getMessage(), e);
-      vectorFailed.incrementAndGet();
-      if (tracker != null) {
-        tracker.recordVector(StatsResult.FAILED);
-      }
-      return json;
-    }
-  }
-
-  private Map<String, JsonNode> fetchExistingEmbeddings(
-      List<EntityInterface<?>> entities,
-      Map<String, ElasticSearchVectorService.EntityFingerprintInput> currentById,
-      String indexName,
-      ReindexContext reindexContext) {
-    try {
-      ElasticSearchVectorService vectorService = ElasticSearchVectorService.getInstance();
-      if (vectorService == null || entities.isEmpty()) {
-        return Collections.emptyMap();
-      }
-      String entityType = entities.getFirst().getEntityReference().getType();
-      // During a recreate, read from the pre-recreate live (original) index — the staged index is
-      // empty by definition. Otherwise read the canonical index passed in.
-      String sourceIndex =
-          reindexContext != null
-              ? reindexContext.getOriginalIndex(entityType).orElse(indexName)
-              : indexName;
-      return vectorService.getExistingEmbeddingsBatch(sourceIndex, currentById);
-    } catch (Exception e) {
-      LOG.warn("Failed to fetch existing embeddings (canonical index={})", indexName, e);
-      return Collections.emptyMap();
-    }
-  }
-
-  private static boolean canReuseCachedEmbedding(JsonNode cached, int expectedDimension) {
-    if (cached == null || !cached.isObject()) {
-      return false;
-    }
-    JsonNode embedding = cached.path("embedding");
-    if (!embedding.isArray() || embedding.isEmpty()) {
-      return false;
-    }
-    if (expectedDimension > 0 && embedding.size() != expectedDimension) {
-      return false;
-    }
-    JsonNode fingerprint = cached.path("fingerprint");
-    return fingerprint.isTextual() && !fingerprint.asText().isBlank();
+  @Override
+  public StepStats getVectorStats() {
+    return embeddingEnricher.stats();
   }
 
   @Override
-  public StepStats getVectorStats() {
-    return new StepStats()
-        .withTotalRecords((int) (vectorSuccess.get() + vectorFailed.get()))
-        .withSuccessRecords((int) vectorSuccess.get())
-        .withFailedRecords((int) vectorFailed.get());
+  public void retryMissedChunks(StageStatsTracker partition) {
+    embeddingEnricher.retryMissedChunks(partition);
   }
 
   public static class CustomBulkProcessor {
@@ -1272,12 +1198,22 @@ public class ElasticSearchBulkSink implements BulkSink {
     private volatile boolean closed = false;
     private volatile FailureCallback failureCallback;
     private final BulkCircuitBreaker circuitBreaker;
+    private final ClusterWriteBlockLatch writeBlock;
 
     CustomBulkProcessor(
         ElasticSearchClient client,
         BulkProcessorSettings settings,
         BulkProcessorCounters counters,
         BulkCircuitBreaker circuitBreaker) {
+      this(client, settings, counters, circuitBreaker, new ClusterWriteBlockLatch());
+    }
+
+    CustomBulkProcessor(
+        ElasticSearchClient client,
+        BulkProcessorSettings settings,
+        BulkProcessorCounters counters,
+        BulkCircuitBreaker circuitBreaker,
+        ClusterWriteBlockLatch writeBlock) {
       this.asyncClient = new ElasticsearchAsyncClient(client.getNewClient()._transport());
       this.bulkActions = settings.bulkActions();
       this.maxPayloadSizeBytes = settings.maxPayloadSizeBytes();
@@ -1290,6 +1226,7 @@ public class ElasticSearchBulkSink implements BulkSink {
       this.totalWarnings = counters.warnings();
       this.statsUpdater = counters.onUpdate();
       this.circuitBreaker = circuitBreaker;
+      this.writeBlock = writeBlock;
       this.scheduler =
           Executors.newScheduledThreadPool(
               BulkSendPermits.PROCESSOR_SCHEDULER_THREADS,
@@ -1458,7 +1395,17 @@ public class ElasticSearchBulkSink implements BulkSink {
       executeBulkWithRetry(attempt);
     }
 
+    /** Sends the bulk, unless the cluster has refused this sink's writes: then it fails unsent. */
     private void executeBulkWithRetry(BulkAttempt<BulkOperation> attempt) {
+      final String blocked = writeBlock.blockedReason();
+      if (blocked == null) {
+        sendBulk(attempt);
+      } else {
+        failBulk(attempt, blocked);
+      }
+    }
+
+    private void sendBulk(BulkAttempt<BulkOperation> attempt) {
       // Connection before circuit: a half-open circuit admits a single probe, and a probe that then
       // waited for a connection would keep every other bulk paused behind it.
       if (!acquireConnection(attempt)) {
@@ -1477,7 +1424,6 @@ public class ElasticSearchBulkSink implements BulkSink {
       List<BulkOperation> operations = attempt.operations();
       long executionId = attempt.executionId();
       int numberOfActions = attempt.size();
-      int attemptNumber = attempt.attemptNumber();
 
       // Sink timing wraps the bulk HTTP round-trip — pure Elasticsearch latency.
       long bulkStartNanos = System.nanoTime();
@@ -1492,7 +1438,7 @@ public class ElasticSearchBulkSink implements BulkSink {
         // activeBulkRequests count leak, eventually starving the pipeline and hanging close().
         // Mirror OpenSearchBulkSink so both backends clean up identically.
         sendPermits.releaseConnection();
-        circuitBreaker.recordBulkFailure(e, attemptNumber);
+        circuitBreaker.recordBulkFailure(e, attempt.bulkAlreadyCounted());
         boolean retryScheduled = handleBulkFailure(attempt, e);
         if (!retryScheduled) {
           finishBulk();
@@ -1510,11 +1456,11 @@ public class ElasticSearchBulkSink implements BulkSink {
             boolean retryScheduled = false;
             try {
               if (error != null) {
-                circuitBreaker.recordBulkFailure(error, attemptNumber);
+                circuitBreaker.recordBulkFailure(error, attempt.bulkAlreadyCounted());
                 retryScheduled = handleBulkFailure(attempt, error);
               } else if (response.errors()) {
                 circuitBreaker.recordSuccess();
-                handlePartialFailure(response, executionId, numberOfActions);
+                retryScheduled = handlePartialFailure(attempt, response);
               } else {
                 circuitBreaker.recordSuccess();
                 totalSuccess.addAndGet(numberOfActions);
@@ -1634,7 +1580,8 @@ public class ElasticSearchBulkSink implements BulkSink {
             attempt.attemptNumber() + 1,
             backoffTime,
             error.getMessage());
-        scheduleAttempt(() -> executeBulkWithRetry(attempt.next()), backoffTime, attempt);
+        scheduleAttempt(
+            () -> executeBulkWithRetry(attempt.nextAfterFailure(error)), backoffTime, attempt);
       } else {
         LOG.error(
             "Bulk request {} failed completely after {} attempts with {} actions",
@@ -1642,6 +1589,7 @@ public class ElasticSearchBulkSink implements BulkSink {
             attempt.attemptNumber() + 1,
             attempt.size(),
             error);
+        BulkRetryPolicy.clusterWriteBlock(error).ifPresent(writeBlock::trip);
         recordPermanentFailure(attempt.operations(), attempt.size(), error.getMessage());
       }
       return retrying;
@@ -1679,60 +1627,170 @@ public class ElasticSearchBulkSink implements BulkSink {
       statsUpdater.run();
     }
 
-    private void handlePartialFailure(
-        BulkResponse response, long executionId, int numberOfActions) {
+    /**
+     * Records the outcome of a bulk the cluster answered with per-item errors, and re-sends the
+     * items it only turned away for want of capacity. An indexing-pressure rejection says the
+     * cluster was momentarily full, not that the document is bad, so recording it as a failure
+     * drops a document a later send would have written. Returns true when such a re-send was
+     * scheduled, in which case the bulk keeps its processor slot until that send settles.
+     * ADR:2026-11-24-bulk-items-rejected-for-capacity-are-re-sent
+     */
+    private boolean handlePartialFailure(
+        BulkAttempt<BulkOperation> attempt, BulkResponse response) {
+      List<BulkResponseItem> items = response.items();
+      List<BulkOperation> rejected = rejectedForCapacity(attempt, items);
+      boolean retrying = canRetryCapacityRejections(attempt, rejected);
+      // Record what the cluster did settle before scheduling, so each item is counted once even
+      // when the re-send is refused and only the deferred items are then recorded as failed.
+      // Trip before counting the items: a worker waiting for them must see the block first.
+      tripOnWriteBlock(items);
+      recordItemOutcomes(attempt, items, retrying);
+      if (retrying) {
+        scheduleCapacityRetry(attempt, rejected);
+      }
+      return retrying;
+    }
+
+    /**
+     * The operations the cluster rejected for want of capacity. The bulk API answers each operation
+     * with the item at the same position, so a response of a different length leaves nothing safe
+     * to re-send.
+     */
+    private List<BulkOperation> rejectedForCapacity(
+        BulkAttempt<BulkOperation> attempt, List<BulkResponseItem> items) {
+      List<BulkOperation> operations = attempt.operations();
+      List<BulkOperation> rejected = new ArrayList<>();
+      if (items.size() == operations.size()) {
+        for (int i = 0; i < items.size(); i++) {
+          if (isCapacityRejection(items.get(i))) {
+            rejected.add(operations.get(i));
+          }
+        }
+      }
+      return rejected;
+    }
+
+    private boolean canRetryCapacityRejections(
+        BulkAttempt<BulkOperation> attempt, List<BulkOperation> rejected) {
+      return !rejected.isEmpty()
+          && attempt.attemptNumber() < retryPolicy.maxRetries()
+          && attempt.outlasts(retryPolicy.backoffMillis(attempt.attemptNumber()));
+    }
+
+    /**
+     * Sends the rejected items again as the next attempt of this bulk. The re-send carries only
+     * those items, so a processor that has already shut down fails them alone rather than the
+     * whole bulk, whose other items the cluster wrote.
+     */
+    private void scheduleCapacityRetry(
+        BulkAttempt<BulkOperation> attempt, List<BulkOperation> rejected) {
+      long backoffMillis = retryPolicy.backoffMillis(attempt.attemptNumber());
+      BulkAttempt<BulkOperation> resend = attempt.nextWith(rejected);
+      LOG.warn(
+          "Bulk request {} had {} of {} actions rejected for indexing capacity (attempt {}), re-sending them in {}ms",
+          attempt.executionId(),
+          rejected.size(),
+          attempt.size(),
+          resend.attemptNumber(),
+          backoffMillis);
+      scheduleAttempt(() -> executeBulkWithRetry(resend), backoffMillis, resend);
+    }
+
+    private boolean isCapacityRejection(BulkResponseItem item) {
+      return item.error() != null
+          && !isWriteBlock(item)
+          && BulkRetryPolicy.isCapacityRejection(item.status(), item.error().reason());
+    }
+
+    private static boolean isWriteBlock(BulkResponseItem item) {
+      return item.error() != null
+          && BulkRetryPolicy.isClusterWriteBlock(
+              item.error().type() + ": " + item.error().reason());
+    }
+
+    private void tripOnWriteBlock(List<BulkResponseItem> items) {
+      items.stream()
+          .filter(CustomBulkProcessor::isWriteBlock)
+          .findFirst()
+          .ifPresent(item -> writeBlock.trip(item.error().reason()));
+    }
+
+    private void recordItemOutcomes(
+        BulkAttempt<BulkOperation> attempt,
+        List<BulkResponseItem> items,
+        boolean retryingRejected) {
       int failures = 0;
       int warnings = 0;
-      for (BulkResponseItem item : response.items()) {
-        String docId = item.id();
-        StageStatsTracker tracker = docId != null ? docIdToTracker.remove(docId) : null;
-        if (item.error() != null) {
-          String failureMessage = item.error().reason();
-          boolean staleReference = isStaleReferenceMessage(failureMessage);
+      int deferred = 0;
+      for (BulkResponseItem item : items) {
+        if (retryingRejected && isCapacityRejection(item)) {
+          deferred++;
+        } else if (item.error() != null) {
+          boolean staleReference = recordItemFailure(item);
           if (staleReference) {
             warnings++;
           } else {
             failures++;
           }
-          if (failureMessage != null && failureMessage.contains("document_missing_exception")) {
-            LOG.warn(
-                "Document missing error for {}: {} - This may occur during concurrent reindexing",
-                docId,
-                failureMessage);
-          } else {
-            LOG.warn("Failed to index document {}: {}", docId, failureMessage);
-          }
-          String entityType = docId != null ? docIdToEntityType.remove(docId) : null;
-          if (entityType == null) {
-            entityType = extractEntityTypeFromIndex(item.index());
-          }
-          if (tracker != null) {
-            tracker.recordSink(staleReference ? StatsResult.WARNING : StatsResult.FAILED);
-          }
-          if (!staleReference && failureCallback != null) {
-            failureCallback.onFailure(
-                entityType, docId, null, failureMessage, IndexingFailureRecorder.FailureStage.SINK);
-          }
         } else {
-          // Clean up on success
-          if (docId != null) {
-            docIdToEntityType.remove(docId);
-          }
-          if (tracker != null) {
-            tracker.recordSink(StatsResult.SUCCESS);
-          }
+          recordItemSuccess(item);
         }
       }
-      int successes = numberOfActions - failures - warnings;
-      totalSuccess.addAndGet(successes);
+      publishItemOutcomes(attempt, failures, warnings, deferred);
+    }
+
+    /** Records one failed item and reports whether it was only a stale reference (a warning). */
+    private boolean recordItemFailure(BulkResponseItem item) {
+      String docId = item.id();
+      String failureMessage = item.error().reason();
+      boolean staleReference = isStaleReferenceMessage(failureMessage);
+      if (failureMessage != null && failureMessage.contains("document_missing_exception")) {
+        LOG.warn(
+            "Document missing error for {}: {} - This may occur during concurrent reindexing",
+            docId,
+            failureMessage);
+      } else {
+        LOG.warn("Failed to index document {}: {}", docId, failureMessage);
+      }
+      String entityType = docId != null ? docIdToEntityType.remove(docId) : null;
+      if (entityType == null) {
+        entityType = extractEntityTypeFromIndex(item.index());
+      }
+      StageStatsTracker tracker = docId != null ? docIdToTracker.remove(docId) : null;
+      if (tracker != null) {
+        tracker.recordSink(staleReference ? StatsResult.WARNING : StatsResult.FAILED);
+      }
+      if (!staleReference && failureCallback != null) {
+        failureCallback.onFailure(
+            entityType, docId, null, failureMessage, IndexingFailureRecorder.FailureStage.SINK);
+      }
+      return staleReference;
+    }
+
+    private void recordItemSuccess(BulkResponseItem item) {
+      String docId = item.id();
+      if (docId != null) {
+        docIdToEntityType.remove(docId);
+        StageStatsTracker tracker = docIdToTracker.remove(docId);
+        if (tracker != null) {
+          tracker.recordSink(StatsResult.SUCCESS);
+        }
+      }
+    }
+
+    private void publishItemOutcomes(
+        BulkAttempt<BulkOperation> attempt, int failures, int warnings, int deferred) {
+      int numberOfActions = attempt.size();
+      totalSuccess.addAndGet(numberOfActions - failures - warnings - deferred);
       totalFailed.addAndGet(failures);
       totalWarnings.addAndGet(warnings);
 
       LOG.warn(
-          "Bulk request {} completed with {} failures and {} warnings out of {} actions",
-          executionId,
+          "Bulk request {} completed with {} failures, {} warnings and {} actions awaiting re-send out of {} actions",
+          attempt.executionId(),
           failures,
           warnings,
+          deferred,
           numberOfActions);
       statsUpdater.run();
     }

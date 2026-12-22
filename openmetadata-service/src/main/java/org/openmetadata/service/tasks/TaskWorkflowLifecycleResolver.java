@@ -39,6 +39,7 @@ import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
 import org.openmetadata.service.jdbi3.TaskFormSchemaRepository;
 
@@ -185,7 +186,11 @@ public final class TaskWorkflowLifecycleResolver {
       return null;
     }
 
-    return defaultTaskCategoryForWorkflowDefinitionRef(defaultWorkflowDefinitionRef(taskType));
+    // A Context Health fix runs on the generic custom-task workflow but is a metadata change
+    // (ADR:2026-12-10-a-context-health-fix-is-a-metadata-update-task-on-the-custom-workflow).
+    return taskType == TaskEntityType.ContextHealthFix
+        ? TaskCategory.MetadataUpdate
+        : defaultTaskCategoryForWorkflowDefinitionRef(defaultWorkflowDefinitionRef(taskType));
   }
 
   public static Object resolveTransitionFormSchema(
@@ -228,6 +233,7 @@ public final class TaskWorkflowLifecycleResolver {
       case TagUpdate -> "TagUpdateTaskWorkflow";
       case OwnershipUpdate -> "OwnershipUpdateTaskWorkflow";
       case TierUpdate -> "TierUpdateTaskWorkflow";
+      case StatusUpdate -> "StatusUpdateTaskWorkflow";
       case DomainUpdate -> "DomainUpdateTaskWorkflow";
       case GlossaryApproval -> "GlossaryApprovalTaskWorkflow";
       case RequestApproval -> "RequestApprovalTaskWorkflow";
@@ -260,6 +266,7 @@ public final class TaskWorkflowLifecycleResolver {
       case "TagUpdateTaskWorkflow" -> TaskEntityType.TagUpdate;
       case "OwnershipUpdateTaskWorkflow" -> TaskEntityType.OwnershipUpdate;
       case "TierUpdateTaskWorkflow" -> TaskEntityType.TierUpdate;
+      case "StatusUpdateTaskWorkflow" -> TaskEntityType.StatusUpdate;
       case "DomainUpdateTaskWorkflow" -> TaskEntityType.DomainUpdate;
       case "GlossaryApprovalTaskWorkflow" -> TaskEntityType.GlossaryApproval;
       case "RequestApprovalTaskWorkflow" -> TaskEntityType.RequestApproval;
@@ -289,8 +296,10 @@ public final class TaskWorkflowLifecycleResolver {
           OwnershipUpdate,
           TierUpdate,
           DomainUpdate,
+          StatusUpdate,
           Suggestion,
-          MetadataCompletion -> TaskCategory.MetadataUpdate;
+          MetadataCompletion,
+          ContextHealthFix -> TaskCategory.MetadataUpdate;
       case GlossaryApproval, RequestApproval -> TaskCategory.Approval;
       case DataAccessRequest -> TaskCategory.DataAccess;
       case IncidentResolution, TestCaseResolution -> TaskCategory.Incident;
@@ -309,6 +318,7 @@ public final class TaskWorkflowLifecycleResolver {
         "OwnershipUpdateTaskWorkflow",
         "TierUpdateTaskWorkflow",
         "DomainUpdateTaskWorkflow",
+        "StatusUpdateTaskWorkflow",
         "GlossaryApprovalTaskWorkflow",
         "RequestApprovalTaskWorkflow",
         "SuggestionTaskWorkflow",
@@ -373,8 +383,7 @@ public final class TaskWorkflowLifecycleResolver {
 
     try {
       WorkflowDefinition workflowDefinition =
-          Entity.getEntity(
-              Entity.WORKFLOW_DEFINITION, workflowDefinitionId, "nodes", Include.NON_DELETED);
+          Entity.getEntity(Entity.WORKFLOW_DEFINITION, workflowDefinitionId, "nodes", Include.ALL);
       return resolveTransitionsForStage(workflowDefinition, workflowStageId);
     } catch (Exception e) {
       LOG.debug(
@@ -476,6 +485,30 @@ public final class TaskWorkflowLifecycleResolver {
     return transitions;
   }
 
+  /**
+   * Owner auto-assignment is on unless the workflow turns it off; a missing flag means on, so
+   * definitions saved before the setting existed keep assigning owners.
+   */
+  public static boolean isOwnerAutoAssignmentEnabled(WorkflowDefinition workflowDefinition) {
+    return workflowDefinition == null
+        || workflowDefinition.getConfig() == null
+        || !Boolean.FALSE.equals(workflowDefinition.getConfig().getAutoAssignOwners());
+  }
+
+  /** Owner auto-assignment for the workflow the task is bound to, resolved by name. */
+  public static boolean isOwnerAutoAssignmentEnabled(Task task) {
+    WorkflowDefinition workflowDefinition =
+        resolveBinding(task)
+            .map(TaskWorkflowBinding::workflowDefinitionRef)
+            .map(ref -> loadWorkflowDefinitionByName(ref))
+            .orElse(null);
+    return isOwnerAutoAssignmentEnabled(workflowDefinition);
+  }
+
+  private static WorkflowDefinition loadWorkflowDefinitionByName(String workflowDefinitionName) {
+    return Entity.findByNameOrNull(Entity.WORKFLOW_DEFINITION, workflowDefinitionName, Include.ALL);
+  }
+
   /** An entity-event workflow whose own nodes write the entity's stage. */
   public static boolean writesItsOwnEntityStage(UUID workflowDefinitionId) {
     final WorkflowDefinition workflow = loadWorkflowDefinition(workflowDefinitionId);
@@ -484,6 +517,25 @@ public final class TaskWorkflowLifecycleResolver {
 
   public static boolean isEntityEventWorkflow(UUID workflowDefinitionId) {
     return isEntityEventWorkflow(loadWorkflowDefinition(workflowDefinitionId));
+  }
+
+  /**
+   * As {@link #isEntityEventWorkflow(UUID)}, for a decision a failed read must not make: a workflow
+   * definition that cannot be read fails the call instead of reading as no entity workflow. One that
+   * no longer exists is none.
+   */
+  public static boolean isEntityEventWorkflowStrictly(UUID workflowDefinitionId) {
+    WorkflowDefinition workflowDefinition = null;
+    if (workflowDefinitionId != null) {
+      try {
+        workflowDefinition =
+            Entity.getEntity(
+                Entity.WORKFLOW_DEFINITION, workflowDefinitionId, "nodes", Include.ALL);
+      } catch (EntityNotFoundException e) {
+        LOG.debug("Workflow definition '{}' no longer exists", workflowDefinitionId);
+      }
+    }
+    return isEntityEventWorkflow(workflowDefinition);
   }
 
   private static boolean isEntityEventWorkflow(WorkflowDefinition workflow) {
@@ -497,7 +549,7 @@ public final class TaskWorkflowLifecycleResolver {
       try {
         workflowDefinition =
             Entity.getEntity(
-                Entity.WORKFLOW_DEFINITION, workflowDefinitionId, "nodes", Include.NON_DELETED);
+                Entity.WORKFLOW_DEFINITION, workflowDefinitionId, "nodes", Include.ALL);
       } catch (Exception e) {
         LOG.debug(
             "Failed to load workflow definition '{}': {}", workflowDefinitionId, e.getMessage());
@@ -577,6 +629,8 @@ public final class TaskWorkflowLifecycleResolver {
     public static final String TASK_UPDATED_BY = "taskUpdatedBy";
     public static final String TASK_REVIEWERS = "taskReviewers";
     public static final String TASK_ASSIGNEES = "taskAssignees";
+    public static final String AUTO_ASSIGN_OWNERS = "autoAssignOwners";
+    public static final String INCIDENT_ASSIGNEES_CLEARED = "incidentAssigneesCleared";
 
     /**
      * Set only by an ontology release review whose frozen rule is AllReviewers. CreateTask raises
@@ -752,6 +806,17 @@ public final class TaskWorkflowLifecycleResolver {
                       "newTier", objectProperty(),
                       "reason", stringProperty())))
           : null;
+      case StatusUpdate -> taskCategory == TaskCategory.MetadataUpdate
+          ? defaultSchema(
+              taskType,
+              taskCategory,
+              defaultWorkflowDefinitionRef(taskType),
+              schemaWithProperties(
+                  Map.of(
+                      "currentStatus", nullable(stringProperty()),
+                      "newStatus", stringProperty(),
+                      "reason", stringProperty())))
+          : null;
       case DomainUpdate -> taskCategory == TaskCategory.MetadataUpdate
           ? defaultSchema(
               taskType,
@@ -811,6 +876,11 @@ public final class TaskWorkflowLifecycleResolver {
               namedObjectSchema("comment"))
           : null;
       case CustomTask -> taskCategory == TaskCategory.Custom
+          ? defaultSchema(
+              taskType, taskCategory, defaultWorkflowDefinitionRef(taskType), objectSchema())
+          : null;
+        // Collate owns the Context Health fix payload, so OSS accepts any object for it.
+      case ContextHealthFix -> taskCategory == TaskCategory.MetadataUpdate
           ? defaultSchema(
               taskType, taskCategory, defaultWorkflowDefinitionRef(taskType), objectSchema())
           : null;

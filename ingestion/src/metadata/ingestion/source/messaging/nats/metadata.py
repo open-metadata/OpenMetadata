@@ -29,7 +29,7 @@ from metadata.generated.schema.entity.services.ingestionPipelines.status import 
 from metadata.generated.schema.metadataIngestion.workflow import (
     Source as WorkflowSource,
 )
-from metadata.generated.schema.type.basic import EntityName, FullyQualifiedEntityName
+from metadata.generated.schema.type.basic import EntityName, FullyQualifiedEntityName, Markdown
 from metadata.generated.schema.type.schema import SchemaType
 from metadata.generated.schema.type.schema import Topic as TopicSchema
 from metadata.ingestion.api.models import Either
@@ -69,7 +69,8 @@ _JS_STREAM_LIST = "$JS.API.STREAM.LIST"
 _JS_STREAM_MSG_GET = "$JS.API.STREAM.MSG.GET.{}"
 _JS_KV_MSG_GET = "$JS.API.STREAM.MSG.GET.KV_{}"
 _NS_TO_MS = 1_000_000.0
-_SAMPLE_SIZE = 10
+# Sequences read per stream: at least this many, and twice the sample count when that is
+# larger, so gaps and binary payloads do not cap a larger sample.
 _SAMPLE_SCAN_LIMIT = 100
 _SAMPLE_BYTE_LIMIT = 1024 * 1024
 _NO_MESSAGE_FOUND_ERROR = 10037
@@ -256,6 +257,9 @@ class NatsSource(MessagingServiceSource):
             topic = CreateTopicRequest(  # pyright: ignore[reportCallIssue]
                 name=EntityName(topic_details.topic_name),
                 service=FullyQualifiedEntityName(self.context.get().messaging_service),  # pyright: ignore[reportAttributeAccessIssue]
+                description=Markdown(metadata.config.description)
+                if metadata.config and metadata.config.description is not None
+                else None,
                 partitions=1,
                 retentionTime=retention_ms,
                 retentionSize=params["retention_size"],
@@ -318,12 +322,14 @@ class NatsSource(MessagingServiceSource):
         if not last_seq:
             return []
 
+        count = self.sample_data_count
         messages = []
         sample_bytes = 0
-        start_seq = max(first_seq, last_seq - _SAMPLE_SCAN_LIMIT + 1)
+        scan_limit = max(_SAMPLE_SCAN_LIMIT, 2 * count)
+        start_seq = max(first_seq, last_seq - scan_limit + 1)
 
         for seq in range(last_seq, start_seq - 1, -1):
-            if len(messages) >= _SAMPLE_SIZE:
+            if len(messages) >= count:
                 break
             response = self.nats_client.request(
                 _JS_STREAM_MSG_GET.format(topic_details.topic_name),

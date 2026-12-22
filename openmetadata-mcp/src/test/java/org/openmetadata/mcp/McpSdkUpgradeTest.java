@@ -1,16 +1,29 @@
 package org.openmetadata.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.modelcontextprotocol.common.McpTransportContext;
+import io.modelcontextprotocol.json.McpJsonDefaults;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
+import io.modelcontextprotocol.server.McpStatelessServerFeatures;
+import io.modelcontextprotocol.server.McpStatelessServerHandler;
+import io.modelcontextprotocol.server.McpStatelessSyncServer;
 import io.modelcontextprotocol.spec.McpSchema;
+import io.modelcontextprotocol.spec.McpStatelessServerTransport;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.utils.JsonUtils;
 
 /**
@@ -18,6 +31,8 @@ import org.openmetadata.schema.utils.JsonUtils;
  * made during the upgrade from 0.17.1 to 1.1.0.
  */
 public class McpSdkUpgradeTest {
+
+  private static final String CREATE_TEST_CASE_TOOL = "create_test_case";
 
   @Test
   void testJacksonMcpJsonMapperCreation() {
@@ -62,10 +77,8 @@ public class McpSdkUpgradeTest {
         """;
 
     McpSchema.Tool tool =
-        McpSchema.Tool.builder()
-            .name("test_tool")
+        McpSchema.Tool.builder("test_tool", jsonMapper, schemaJson)
             .description("A test tool")
-            .inputSchema(jsonMapper, schemaJson)
             .build();
 
     assertThat(tool).isNotNull();
@@ -85,7 +98,7 @@ public class McpSdkUpgradeTest {
   void testMcpSchemaPromptCreation() {
     // Verify Prompt can still be created (no breaking changes here)
     McpSchema.Prompt prompt =
-        new McpSchema.Prompt("test_prompt", "A test prompt description", null);
+        McpSchema.Prompt.builder("test_prompt").description("A test prompt description").build();
 
     assertThat(prompt).isNotNull();
     assertThat(prompt.name()).isEqualTo("test_prompt");
@@ -201,7 +214,8 @@ public class McpSdkUpgradeTest {
         .hasSize(2)
         .allSatisfy(
             tool -> {
-              Object schema = tool.inputSchema().properties().get("ignorePersonaScope");
+              Object schema =
+                  ((Map<?, ?>) tool.inputSchema().get("properties")).get("ignorePersonaScope");
               assertThat(schema).isInstanceOf(Map.class);
               Map<?, ?> property = (Map<?, ?>) schema;
               assertThat(property.get("type")).isEqualTo("boolean");
@@ -209,6 +223,275 @@ public class McpSdkUpgradeTest {
               assertThat(property.get("description").toString())
                   .contains("after the scoped search returns no results");
             });
+  }
+
+  /**
+   * SDK 2.x checks every tool's inputSchema against JSON Schema 2020-12 when the server registers
+   * it, and McpServer.registerTool drops a tool whose schema fails, so it silently goes missing
+   * from tools/list. Catch that here instead.
+   */
+  @Test
+  void toolSchemasPassTheSdkStartupSchemaCheck() {
+    var validator = McpJsonDefaults.getSchemaValidator();
+    List<McpSchema.Tool> tools = McpUtils.getToolProperties("json/data/mcp/tools.json");
+
+    assertThatThrownBy(() -> validator.assertConforms("broken", Map.of("type", 5)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(tools)
+        .isNotEmpty()
+        .allSatisfy(
+            tool ->
+                assertThatCode(() -> validator.assertConforms(tool.name(), tool.inputSchema()))
+                    .doesNotThrowAnyException());
+  }
+
+  @Test
+  void createTestCaseAdvertisesOptionalDisplayNameAndTagLabels() {
+    McpSchema.Tool tool =
+        McpUtils.getToolProperties("json/data/mcp/tools.json").stream()
+            .filter(candidate -> CREATE_TEST_CASE_TOOL.equals(candidate.name()))
+            .findFirst()
+            .orElseThrow();
+    JsonNode schema = JsonUtils.getObjectMapper().valueToTree(tool.inputSchema());
+
+    assertThat(schema.at("/properties/displayName/type").asText()).isEqualTo("string");
+    assertThat(schema.at("/properties/tags/type").asText()).isEqualTo("array");
+    assertThat(schema.at("/properties/tags/items/properties/tagFQN/type").asText())
+        .isEqualTo("string");
+    assertThat(tool.inputSchema()).containsEntry("additionalProperties", false);
+    assertThat(JsonUtils.convertObjects(tool.inputSchema().get("required"), String.class))
+        .doesNotContain("displayName", "tags");
+  }
+
+  @Test
+  void createTestCaseAdvertisesEveryRestCreateFieldOrItsMcpEquivalent() {
+    JsonNode properties = inputSchemaFor(CREATE_TEST_CASE_TOOL).path("properties");
+    JsonNode rest =
+        JsonUtils.readTree(McpUtils.getJsonFromFile("json/schema/api/tests/createTestCase.json"));
+    rest.path("properties")
+        .fieldNames()
+        .forEachRemaining(
+            field -> {
+              String parameter =
+                  switch (field) {
+                    case "entityLink" -> "fqn";
+                    case "testDefinition" -> "testDefinitionName";
+                    default -> field;
+                  };
+              assertThat(properties.has(parameter)).as("REST test case field %s", field).isTrue();
+            });
+  }
+
+  @Test
+  void createLineageAdvertisesCallerOwnedRestLineageDetails() {
+    JsonNode properties =
+        inputSchemaFor("create_lineage").at("/properties/lineageDetails/properties");
+    JsonNode rest =
+        JsonUtils.readTree(McpUtils.getJsonFromFile("json/schema/type/entityLineage.json"));
+    Set<String> serverOwned =
+        Set.of("createdAt", "createdBy", "updatedAt", "updatedBy", "assetEdges");
+    assertThat(JsonUtils.convertObjects(properties.at("/source/enum"), String.class))
+        .doesNotContain("ChildAssets");
+    rest.at("/definitions/lineageDetails/properties")
+        .fieldNames()
+        .forEachRemaining(
+            field ->
+                assertThat(properties.has(field))
+                    .as("REST lineage detail %s", field)
+                    .isEqualTo(!serverOwned.contains(field)));
+  }
+
+  private static JsonNode inputSchemaFor(String name) {
+    McpSchema.Tool tool =
+        McpUtils.getToolProperties("json/data/mcp/tools.json").stream()
+            .filter(candidate -> name.equals(candidate.name()))
+            .findFirst()
+            .orElseThrow();
+    return JsonUtils.getObjectMapper().valueToTree(tool.inputSchema());
+  }
+
+  @Test
+  void toolSchemasLeaveOutOnlyTheDocOnlyKeys() {
+    List<McpSchema.Tool> tools = McpUtils.getToolProperties("json/data/mcp/tools.json");
+
+    assertThat(tools)
+        .allSatisfy(tool -> assertThat(tool.inputSchema()).doesNotContainKey("description"));
+    assertThat(tools)
+        .filteredOn(tool -> tool.inputSchema().containsKey("examples"))
+        .extracting(McpSchema.Tool::name)
+        .containsExactly("search_metadata");
+    assertThat(tools)
+        .filteredOn(tool -> "search_metadata".equals(tool.name()))
+        .singleElement()
+        .satisfies(
+            tool ->
+                assertThat(tool.inputSchema())
+                    .containsEntry(
+                        "examples",
+                        List.of(Map.of("query", "customer", "entityType", "table", "size", 5))));
+    assertThat(tools)
+        .filteredOn(tool -> "semantic_search".equals(tool.name()))
+        .singleElement()
+        .satisfies(
+            tool -> assertThat(tool.inputSchema()).containsEntry("required", List.of("query")));
+  }
+
+  @Test
+  void callableExamplesUseDeclaredProperties() {
+    List<McpSchema.Tool> tools = McpUtils.getToolProperties("json/data/mcp/tools.json");
+    assertThat(tools)
+        .filteredOn(tool -> tool.inputSchema().containsKey("examples"))
+        .allSatisfy(
+            tool -> {
+              Object rawExamples = tool.inputSchema().get("examples");
+              assertThat(rawExamples).isInstanceOf(List.class);
+              List<?> examples = (List<?>) rawExamples;
+              Object rawProperties = tool.inputSchema().get("properties");
+              Map<?, ?> properties =
+                  rawProperties instanceof Map<?, ?> declared ? declared : Map.of();
+              for (Object example : examples) {
+                assertThat(example).isInstanceOf(Map.class);
+                Map<?, ?> exampleMap = (Map<?, ?>) example;
+                for (Object key : exampleMap.keySet()) {
+                  assertThat(properties.containsKey(key))
+                      .as("example key '%s' is a declared property of %s", key, tool.name())
+                      .isTrue();
+                }
+              }
+            });
+  }
+
+  @Test
+  void looseArgumentsStillReachTheTool() {
+    McpStatelessServerTransport transport = mock(McpStatelessServerTransport.class);
+    final McpServer mcpServer = new McpServer();
+    McpStatelessSyncServer server =
+        mcpServer.buildServer(
+            transport, mcpServer.buildServerCapabilities(), MCPConfiguration::new);
+    McpSchema.Tool searchMetadata =
+        McpUtils.getToolProperties("json/data/mcp/tools.json").stream()
+            .filter(tool -> "search_metadata".equals(tool.name()))
+            .findFirst()
+            .orElseThrow();
+    server.addTool(
+        new McpStatelessServerFeatures.SyncToolSpecification(
+            searchMetadata,
+            (context, request) ->
+                McpSchema.CallToolResult.builder()
+                    .content(List.of(McpSchema.TextContent.builder("ran").build()))
+                    // search_metadata declares an outputSchema, so the SDK requires this.
+                    .structuredContent(Map.of("results", List.of()))
+                    .isError(false)
+                    .build()));
+    ArgumentCaptor<McpStatelessServerHandler> handler =
+        ArgumentCaptor.forClass(McpStatelessServerHandler.class);
+    verify(transport).setMcpHandler(handler.capture());
+
+    McpSchema.JSONRPCResponse response =
+        handler
+            .getValue()
+            .handleRequest(
+                McpTransportContext.EMPTY,
+                new McpSchema.JSONRPCRequest(
+                    McpSchema.METHOD_TOOLS_CALL,
+                    1,
+                    Map.of(
+                        "name",
+                        "search_metadata",
+                        "arguments",
+                        Map.of(
+                            "size",
+                            "5",
+                            "includeDeleted",
+                            "true",
+                            "queryFilter",
+                            Map.of("term", Map.of("entityType", "table"))))))
+            .block();
+
+    assertThat(((McpSchema.CallToolResult) response.result()).isError()).isFalse();
+  }
+
+  @Test
+  void initializeReportsTheServerNameAndVersionFromTheMcpSettings() {
+    McpStatelessServerTransport transport = mock(McpStatelessServerTransport.class);
+    when(transport.protocolVersions()).thenReturn(List.of("2025-11-25"));
+    MCPConfiguration configured =
+        new MCPConfiguration().withMcpServerName("acme-mcp").withMcpServerVersion("9.9.9");
+    final McpServer mcpServer = new McpServer();
+    mcpServer.publicBaseUrl = "https://metadata.example.com";
+    mcpServer.buildServer(transport, mcpServer.buildServerCapabilities(), () -> configured);
+    McpSchema.InitializeResult initialized = initialize(transport);
+
+    assertThat(initialized.instructions()).isEqualTo(McpServer.SERVER_INSTRUCTIONS);
+    McpSchema.Implementation serverInfo = initialized.serverInfo();
+    assertThat(serverInfo.name()).isEqualTo("acme-mcp");
+    assertThat(serverInfo.version()).isEqualTo("9.9.9");
+    assertThat(serverInfo.icons())
+        .extracting(McpSchema.Icon::src, McpSchema.Icon::mimeType)
+        .containsExactly(tuple("https://metadata.example.com/favicon.png", "image/png"));
+    MCPConfiguration blank =
+        new MCPConfiguration().withMcpServerName(" ").withMcpServerVersion(null);
+    assertThat(McpServer.serverInfo(blank, null).name()).isEqualTo("openmetadata-mcp-server");
+    assertThat(McpServer.serverInfo(blank, null).version()).isEqualTo("1.0.0");
+    assertThat(McpServer.serverInfo(blank, null).icons()).isNull();
+  }
+
+  @Test
+  void initializeReportsInstructionsFromADistribution() {
+    String instructions = "Use the catalog before answering.";
+    assertThat(new McpServer().serverInstructions()).isEqualTo(McpServer.SERVER_INSTRUCTIONS);
+    McpServer distribution =
+        new McpServer() {
+          @Override
+          protected String serverInstructions() {
+            return instructions;
+          }
+        };
+    McpStatelessServerTransport transport = mock(McpStatelessServerTransport.class);
+    when(transport.protocolVersions()).thenReturn(List.of("2025-11-25"));
+
+    distribution.buildServer(
+        transport, distribution.buildServerCapabilities(), MCPConfiguration::new);
+
+    assertThat(initialize(transport).instructions()).isEqualTo(instructions);
+  }
+
+  private static McpSchema.InitializeResult initialize(McpStatelessServerTransport transport) {
+    ArgumentCaptor<McpStatelessServerHandler> handler =
+        ArgumentCaptor.forClass(McpStatelessServerHandler.class);
+    verify(transport).setMcpHandler(handler.capture());
+    McpSchema.JSONRPCResponse response =
+        handler
+            .getValue()
+            .handleRequest(
+                McpTransportContext.EMPTY,
+                new McpSchema.JSONRPCRequest(
+                    McpSchema.METHOD_INITIALIZE,
+                    1,
+                    Map.of(
+                        "protocolVersion",
+                        "2025-11-25",
+                        "capabilities",
+                        Map.of(),
+                        "clientInfo",
+                        Map.of("name", "test", "version", "1"))))
+            .block();
+    return (McpSchema.InitializeResult) response.result();
+  }
+
+  @Test
+  void aToolWithAnInvalidSchemaIsSkippedAndTheRestStillRegister() {
+    McpStatelessSyncServer server =
+        io.modelcontextprotocol.server.McpServer.sync(mock(McpStatelessServerTransport.class))
+            .serverInfo("test", "1")
+            .capabilities(McpSchema.ServerCapabilities.builder().tools(true).build())
+            .build();
+    McpSchema.Tool broken = McpSchema.Tool.builder("broken", Map.of("type", 5)).build();
+    McpSchema.Tool valid = McpSchema.Tool.builder("valid", Map.of("type", "object")).build();
+
+    new McpServer().addToolsToServer(server, List.of(broken, valid));
+
+    assertThat(server.listTools()).extracting(McpSchema.Tool::name).containsExactly("valid");
   }
 
   @Test
@@ -248,7 +531,7 @@ public class McpSdkUpgradeTest {
     }
   }
 
-  private static final List<String> UPSERT_CAPABLE_CREATE_TOOLS = List.of("create_test_case");
+  private static final List<String> UPSERT_CAPABLE_CREATE_TOOLS = List.of(CREATE_TEST_CASE_TOOL);
 
   @Test
   void testMcpUtilsGetToolPropertiesMarksUpsertCapableCreateToolsAsDestructive() {
@@ -300,14 +583,17 @@ public class McpSdkUpgradeTest {
   @Test
   void testServerAdvertisesOnlyHandledCapabilities() {
     // Every advertised capability must have a handler. Logging would make spec-compliant clients
-    // (e.g. VSCode) call logging/setLevel; resources would let them call resources/list and
-    // resources/subscribe. The stateless server handles none of those, so they must stay absent.
+    // (e.g. VSCode) call logging/setLevel. The stateless server supports resource reads only.
     McpSchema.ServerCapabilities capabilities = new McpServer().buildServerCapabilities();
 
     assertThat(capabilities.tools()).isNotNull();
     assertThat(capabilities.prompts()).isNotNull();
+    // A stateless server cannot send list_changed notifications, so it must not promise them.
+    assertThat(capabilities.tools().listChanged()).isFalse();
+    assertThat(capabilities.prompts().listChanged()).isFalse();
     assertThat(capabilities.logging()).isNull();
-    assertThat(capabilities.resources()).isNull();
+    assertThat(capabilities.resources().subscribe()).isFalse();
+    assertThat(capabilities.resources().listChanged()).isFalse();
     assertThat(capabilities.completions()).isNull();
   }
 

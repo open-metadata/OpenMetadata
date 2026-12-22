@@ -86,9 +86,7 @@ const TitleBreadcrumb: FunctionComponent<TitleBreadcrumbProps> = ({
         {noLink &&
           index < titleLinks.length - 1 &&
           (useCustomArrow ? (
-            <span className="custom-separator">
-              <ChevronRight />
-            </span>
+            <ChevronRight className="tw:mx-1 tw:size-3.5 tw:shrink-0 tw:text-fg-quaternary" />
           ) : (
             <span className="text-xss text-grey-muted">{'>'}</span>
           ))}
@@ -118,7 +116,11 @@ const TitleBreadcrumb: FunctionComponent<TitleBreadcrumbProps> = ({
               <li
                 className="d-flex items-center breadcrumb-item"
                 data-testid="breadcrumb-link"
-                key={link.name}>
+                // Names repeat (a database and its schema both called
+                // `default`) and can be empty; a crumb's level is its identity
+                // and crumbs never reorder.
+                // eslint-disable-next-line react/no-array-index-key
+                key={`${index}-${link.name}`}>
                 {link.imgSrc ? (
                   <img alt="" className="inline h-5 m-r-xs" src={link.imgSrc} />
                 ) : null}
@@ -132,9 +134,7 @@ const TitleBreadcrumb: FunctionComponent<TitleBreadcrumbProps> = ({
                       {link.name}
                     </Link>
                     {useCustomArrow ? (
-                      <span className="custom-separator">
-                        <ChevronRight />
-                      </span>
+                      <ChevronRight className="tw:mx-1 tw:size-3.5 tw:shrink-0 tw:text-fg-quaternary" />
                     ) : (
                       <span className="text-sm font-regular p-x-xs text-grey-muted">
                         {BREADCRUMB_SEPARATOR}

@@ -23,7 +23,7 @@ import {
 import { omit } from 'lodash';
 import { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { PAGE_SIZE_LARGE } from '../../../constants/constants';
+import { EntityType } from '../../../enums/entity.enum';
 import {
   EntityStatus,
   ProviderType,
@@ -32,7 +32,10 @@ import {
   mockedGlossaryTerms,
   MOCK_PERMISSIONS,
 } from '../../../mocks/Glossary.mock';
-import { findExpandableKeysForArray } from '../../../utils/GlossaryPureUtils';
+import {
+  findExpandableKeysForArray,
+  getGlossaryEntityLink,
+} from '../../../utils/GlossaryPureUtils';
 import GlossaryTermTab from './GlossaryTermTab.component';
 import { ModifiedGlossaryTerm } from './GlossaryTermTab.interface';
 const mockOnAddGlossaryTerm = jest.fn();
@@ -42,10 +45,12 @@ const mockSetGlossaryChildTerms = jest.fn();
 const mockGetFirstLevelGlossaryTermsPaginated = jest.fn();
 const mockGetGlossaryTermChildrenLazy = jest.fn();
 const mockSearchGlossaryTermsPaginated = jest.fn();
-const mockListTasks = jest.fn();
 const mockResolveTask = jest.fn();
 const mockPermissionForApproveOrReject = jest.fn();
 const mockShowSuccessToast = jest.fn();
+
+const mockGetGlossaryTermsByIds = jest.fn();
+const mockInvalidateQueries = jest.fn();
 
 jest.mock('../../../rest/glossaryAPI', () => ({
   getGlossaryTerms: jest
@@ -63,25 +68,58 @@ jest.mock('../../../rest/glossaryAPI', () => ({
   searchGlossaryTermsPaginated: jest
     .fn()
     .mockImplementation((...args) => mockSearchGlossaryTermsPaginated(...args)),
+  getGlossaryTermsByIds: jest
+    .fn()
+    .mockImplementation((...args) => mockGetGlossaryTermsByIds(...args)),
 }));
 
+let mockApprovalTasks: Record<string, unknown>[] = [];
+let mockApprovalTasksError: Error | null = null;
+let mockIsFetchingApprovalTasks = false;
+const mockUseTermApprovalTasks = jest.fn();
+const mockSetQueriesData = jest.fn();
+
 jest.mock('../../../hooks/governance/glossary/useGlossaryProposals', () => ({
+  APPROVAL_TASKS_QUERY_KEY: [
+    'governance',
+    'glossaryProposals',
+    'approvalTasks',
+  ],
   GLOSSARY_PROPOSALS_QUERY_KEY: ['governance', 'glossaryProposals'],
+  isApprovalTasksQuery: jest.requireActual(
+    '../../../hooks/governance/glossary/useGlossaryProposals'
+  ).isApprovalTasksQuery,
   useTermDerivations: jest.fn(() => []),
+  useTermApprovalTasks: jest.fn((pages: string[][]) => {
+    mockUseTermApprovalTasks(pages);
+
+    return {
+      tasks: mockApprovalTasks,
+      error: mockApprovalTasksError,
+      isPlaceholderData: false,
+      isFetching: mockIsFetchingApprovalTasks,
+    };
+  }),
 }));
 
 jest.mock('@tanstack/react-query', () => ({
   ...jest.requireActual('@tanstack/react-query'),
-  useQueryClient: jest.fn(() => ({ invalidateQueries: jest.fn() })),
+  useQueryClient: jest.fn(() => ({
+    invalidateQueries: mockInvalidateQueries,
+    setQueriesData: mockSetQueriesData,
+  })),
 }));
 
 jest.mock('../../../rest/tasksAPI', () => ({
-  listTasks: jest.fn().mockImplementation((...args) => mockListTasks(...args)),
   resolveTask: jest
     .fn()
     .mockImplementation((...args) => mockResolveTask(...args)),
   TaskCategory: { Approval: 'Approval' },
-  TaskEntityStatus: { Open: 'Open' },
+  TaskEntityStatus: {
+    Open: 'Open',
+    Approved: 'Approved',
+    Rejected: 'Rejected',
+  },
   TaskEntityType: {
     GlossaryApproval: 'GlossaryApproval',
     RequestApproval: 'RequestApproval',
@@ -203,6 +241,12 @@ jest.mock('../../../utils/TableColumn.util', () => ({
   descriptionTableObject: jest.fn().mockImplementation(() => []),
 }));
 
+jest.mock(
+  '../../governance/glossary/GlossaryTermProperties/GlossaryTermPropertyCounts',
+  () =>
+    jest.fn().mockImplementation(() => <span data-testid="property-counts" />)
+);
+
 const mockUseGlossaryStore = {
   activeGlossary: mockedGlossaryTerms[0],
   glossaryChildTerms: [] as ModifiedGlossaryTerm[],
@@ -213,9 +257,23 @@ const mockUseGlossaryStore = {
   setGlossaryChildTerms: mockSetGlossaryChildTerms,
 };
 
-jest.mock('../useGlossary.store', () => ({
-  useGlossaryStore: jest.fn().mockImplementation(() => mockUseGlossaryStore),
-}));
+jest.mock('../useGlossary.store', () => {
+  const storeHook = jest
+    .fn()
+    .mockImplementation((selector?: unknown) =>
+      typeof selector === 'function'
+        ? (selector as (state: typeof mockUseGlossaryStore) => unknown)(
+            mockUseGlossaryStore
+          )
+        : mockUseGlossaryStore
+    );
+
+  return {
+    useGlossaryStore: Object.assign(storeHook, {
+      getState: () => mockUseGlossaryStore,
+    }),
+  };
+});
 
 jest.mock('../../Customization/GenericProvider/GenericContext', () => ({
   useGenericContext: jest.fn().mockImplementation(() => ({
@@ -254,6 +312,7 @@ interface MockTableProps {
   loading?: boolean;
   locale?: { emptyText?: ReactNode };
   expandable?: {
+    expandedRowKeys?: string[];
     expandIcon?: (props: {
       expanded: boolean;
       onExpand: (record: unknown) => void;
@@ -277,6 +336,53 @@ jest.mock('../../common/Table/TableV2', () =>
       extraTableFilters,
       rowClassName,
     } = props;
+    const expandedSet = new Set(expandable?.expandedRowKeys ?? []);
+
+    const renderRows = (
+      rows: Record<string, unknown>[],
+      depth = 0,
+      parentKey = 'root'
+    ): ReactNode[] =>
+      rows.flatMap((record, index) => {
+        const rowKey = String(record.fullyQualifiedName ?? record.id ?? index);
+        const isExpanded = expandedSet.has(rowKey);
+        const children = Array.isArray(record.children)
+          ? (record.children as Record<string, unknown>[])
+          : [];
+
+        return [
+          <div
+            className={rowClassName?.(record, index)}
+            data-level={depth}
+            data-row-key={rowKey}
+            data-testid={
+              depth === 0
+                ? `glossary-row-${index}`
+                : `glossary-child-row-${depth}-${index}`
+            }
+            key={`${parentKey}::${rowKey}`}>
+            {expandable?.expandIcon?.({
+              expanded: isExpanded,
+              onExpand: (rec) => expandable?.onExpand?.(!isExpanded, rec),
+              record,
+            })}
+            {columns.map((col, colIndex) =>
+              col.render ? (
+                <span key={String(col.key ?? col.dataIndex ?? colIndex)}>
+                  {col.render(
+                    col.dataIndex ? record[col.dataIndex] : undefined,
+                    record,
+                    index
+                  )}
+                </span>
+              ) : null
+            )}
+          </div>,
+          ...(isExpanded && children.length > 0
+            ? renderRows(children, depth + 1, rowKey)
+            : []),
+        ];
+      });
 
     return (
       <div data-testid={props['data-testid']}>
@@ -284,29 +390,7 @@ jest.mock('../../common/Table/TableV2', () =>
         {loading && <div data-testid="table-loading">Loading...</div>}
         {dataSource.length === 0
           ? !loading && locale?.emptyText
-          : dataSource.map((record, index) => (
-              <div
-                className={rowClassName?.(record, index)}
-                data-testid={`glossary-row-${index}`}
-                key={record.fullyQualifiedName as string}>
-                {expandable?.expandIcon?.({
-                  expanded: false,
-                  onExpand: (rec) => expandable?.onExpand?.(true, rec),
-                  record,
-                })}
-                {columns.map((col, colIndex) =>
-                  col.render ? (
-                    <span key={col.key ?? col.dataIndex ?? colIndex}>
-                      {col.render(
-                        col.dataIndex ? record[col.dataIndex] : undefined,
-                        record,
-                        index
-                      )}
-                    </span>
-                  ) : null
-                )}
-              </div>
-            ))}
+          : renderRows(dataSource)}
       </div>
     );
   })
@@ -358,7 +442,10 @@ describe('Test GlossaryTermTab component', () => {
         },
       ],
     });
-    mockListTasks.mockResolvedValue({ data: [] });
+    mockApprovalTasks = [];
+    mockApprovalTasksError = null;
+    mockIsFetchingApprovalTasks = false;
+    mockGetGlossaryTermsByIds.mockResolvedValue([]);
     mockResolveTask.mockResolvedValue({});
     mockPermissionForApproveOrReject.mockReturnValue({
       permission: false,
@@ -516,7 +603,7 @@ describe('Test GlossaryTermTab component', () => {
         within(screen.getByTestId('glossary-row-0')).getByTestId(
           'proposal-status-badge'
         )
-      ).toHaveTextContent('label.proposed-by-ai');
+      ).toHaveTextContent('label.ai-agent');
       expect(
         within(screen.getByTestId('glossary-row-0')).queryByTestId(
           `${aiDraft.fullyQualifiedName}-status`
@@ -540,12 +627,12 @@ describe('Test GlossaryTermTab component', () => {
       expect(proposedRow).toHaveClass('glossary-person-proposal-row');
 
       const workflowTrigger = within(proposedRow).getByRole('button', {
-        name: /label.proposed-by-name/,
+        name: /label\.proposed-by-proposer/,
       });
 
       expect(
         within(workflowTrigger).getByTestId('proposal-status-badge')
-      ).toHaveTextContent('label.proposed-by-name');
+      ).toHaveTextContent('label.proposed-by-proposer');
       expect(
         within(proposedRow).queryByText('Draft', { exact: true })
       ).not.toBeInTheDocument();
@@ -944,47 +1031,207 @@ describe('Test GlossaryTermTab component', () => {
     });
   });
 
-  describe('Glossary vs Glossary Term Context', () => {
-    it('should fetch tasks when isGlossary is true', async () => {
-      render(<GlossaryTermTab isGlossary />, {
-        wrapper: MemoryRouter,
-      });
+  describe('Approval requests of the loaded rows', () => {
+    it('asks only for the terms awaiting review, nested ones included', async () => {
+      const [first, second] = mockedGlossaryTerms;
+      const third = {
+        ...first,
+        id: 'approved-term-id',
+        name: 'ApprovedTerm',
+        fullyQualifiedName: 'Business Glossary.ApprovedTerm',
+        children: undefined,
+      };
+      mockUseGlossaryStore.glossaryChildTerms = [
+        {
+          ...first,
+          entityStatus: EntityStatus.InReview,
+          children: [
+            { ...second, entityStatus: EntityStatus.Draft, children: [] },
+          ],
+        },
+        { ...third, entityStatus: EntityStatus.Approved },
+      ] as ModifiedGlossaryTerm[];
 
-      await waitFor(() => {
-        expect(mockListTasks).toHaveBeenCalledWith(
-          expect.objectContaining({
-            status: 'Open',
-            category: 'Approval',
-            type: 'RequestApproval',
-            aboutEntity: mockedGlossaryTerms[0].fullyQualifiedName,
-            limit: PAGE_SIZE_LARGE,
-            fields: 'about,assignees,createdBy',
-          })
-        );
-      });
+      render(<GlossaryTermTab isGlossary />, { wrapper: MemoryRouter });
+
+      await waitFor(() =>
+        expect(mockUseTermApprovalTasks).toHaveBeenLastCalledWith([
+          [first.id],
+          [second.id],
+        ])
+      );
     });
 
-    it('should fetch tasks when isGlossary is false', async () => {
-      render(<GlossaryTermTab isGlossary={false} />, {
+    it('offers approve and reject on a term whose approval request arrives', async () => {
+      const term = {
+        ...mockedGlossaryTerms[0],
+        name: 'OldestPending',
+        displayName: 'OldestPending',
+        fullyQualifiedName: 'Business Glossary.OldestPending',
+        entityStatus: EntityStatus.InReview,
+        childrenCount: 0,
+        children: undefined,
+      };
+      mockUseGlossaryStore.glossaryChildTerms = [term as ModifiedGlossaryTerm];
+      mockApprovalTasks = [
+        {
+          id: 'task-50',
+          about: {
+            type: EntityType.GLOSSARY_TERM,
+            fullyQualifiedName: term.fullyQualifiedName,
+          },
+          assignees: [{ id: 'user-1' }],
+        },
+      ];
+      mockPermissionForApproveOrReject.mockImplementation(
+        (record, _user, threads) => {
+          const task =
+            threads[
+              getGlossaryEntityLink(record.fullyQualifiedName ?? '')
+            ]?.[0];
+
+          return { permission: Boolean(task), taskId: task?.id ?? '' };
+        }
+      );
+
+      render(<GlossaryTermTab isGlossary={false} />, { wrapper: MemoryRouter });
+
+      expect(
+        await screen.findByTestId('OldestPending-approve-btn')
+      ).toBeInTheDocument();
+      expect(
+        screen.getByTestId('OldestPending-reject-btn')
+      ).toBeInTheDocument();
+    });
+
+    it('drops a decided request from the cached list', async () => {
+      const term = {
+        ...mockedGlossaryTerms[0],
+        entityStatus: EntityStatus.InReview,
+      };
+      mockUseGlossaryStore.glossaryChildTerms = [term];
+      mockApprovalTasks = [
+        {
+          id: 'task-1',
+          about: {
+            type: EntityType.GLOSSARY_TERM,
+            fullyQualifiedName: term.fullyQualifiedName,
+          },
+        },
+      ];
+      mockPermissionForApproveOrReject.mockReturnValue({
+        permission: true,
+        taskId: 'task-1',
+      });
+      mockResolveTask.mockResolvedValue({ id: 'task-1', status: 'Approved' });
+
+      render(<GlossaryTermTab isGlossary={false} />, { wrapper: MemoryRouter });
+
+      fireEvent.click(await screen.findByTestId(`${term.name}-approve-btn`));
+
+      await waitFor(() => expect(mockSetQueriesData).toHaveBeenCalled());
+      const update = mockSetQueriesData.mock.calls.at(-1)?.[1];
+
+      expect(
+        update([{ id: 'task-1' }, { id: 'task-2' }, { id: 'task-3' }])
+      ).toEqual([{ id: 'task-2' }, { id: 'task-3' }]);
+
+      const { predicate } = mockInvalidateQueries.mock.calls.at(-1)?.[0] ?? {};
+
+      expect(
+        predicate({
+          queryKey: ['governance', 'glossaryProposals', 'approvalTasks', ['x']],
+        })
+      ).toBe(false);
+      expect(
+        predicate({
+          queryKey: ['governance', 'glossaryProposals', 'proposal', 'x'],
+        })
+      ).toBe(true);
+    });
+
+    it('re-reads the status of a row whose request was decided elsewhere', async () => {
+      const term = {
+        ...mockedGlossaryTerms[0],
+        entityStatus: EntityStatus.InReview,
+      };
+      mockUseGlossaryStore.glossaryChildTerms = [term];
+      mockApprovalTasks = [
+        {
+          id: 'task-1',
+          about: {
+            type: EntityType.GLOSSARY_TERM,
+            fullyQualifiedName: term.fullyQualifiedName,
+          },
+        },
+      ];
+      mockGetGlossaryTermsByIds.mockResolvedValue([
+        { ...term, entityStatus: EntityStatus.Approved },
+      ]);
+      const { rerender } = render(<GlossaryTermTab isGlossary={false} />, {
         wrapper: MemoryRouter,
       });
+      await waitFor(() => expect(mockUseTermApprovalTasks).toHaveBeenCalled());
 
-      await waitFor(() => {
-        expect(mockListTasks).toHaveBeenCalledWith(
+      expect(mockGetGlossaryTermsByIds).not.toHaveBeenCalled();
+
+      mockApprovalTasks = [];
+      rerender(<GlossaryTermTab isGlossary={false} />);
+
+      await waitFor(() =>
+        expect(mockGetGlossaryTermsByIds).toHaveBeenCalledWith([term.id])
+      );
+      await waitFor(() =>
+        expect(mockSetGlossaryChildTerms).toHaveBeenCalledWith([
           expect.objectContaining({
-            status: 'Open',
-            category: 'Approval',
-            type: 'RequestApproval',
-            aboutEntity: mockedGlossaryTerms[0].fullyQualifiedName,
-            limit: PAGE_SIZE_LARGE,
-            fields: 'about,assignees,createdBy',
-          })
-        );
-      });
+            fullyQualifiedName: term.fullyQualifiedName,
+            entityStatus: EntityStatus.Approved,
+          }),
+        ])
+      );
     });
   });
 
   describe('Error Handling', () => {
+    it('shows a failing read once, not again on every failed refetch', async () => {
+      const { showErrorToast } = jest.requireMock('../../../utils/ToastUtils');
+      mockApprovalTasksError = new Error('Tasks error');
+      const { rerender } = render(<GlossaryTermTab isGlossary={false} />, {
+        wrapper: MemoryRouter,
+      });
+      await waitFor(() => expect(showErrorToast).toHaveBeenCalledTimes(1));
+
+      // A refocus refetch of a query that never had data clears its error while it runs.
+      for (let refocus = 0; refocus < 2; refocus += 1) {
+        mockApprovalTasksError = null;
+        mockIsFetchingApprovalTasks = true;
+        rerender(<GlossaryTermTab isGlossary={false} />);
+        mockApprovalTasksError = new Error('Tasks error');
+        mockIsFetchingApprovalTasks = false;
+        rerender(<GlossaryTermTab isGlossary={false} />);
+      }
+
+      expect(showErrorToast).toHaveBeenCalledTimes(1);
+
+      mockApprovalTasksError = null;
+      rerender(<GlossaryTermTab isGlossary={false} />);
+      mockApprovalTasksError = new Error('Tasks error again');
+      rerender(<GlossaryTermTab isGlossary={false} />);
+
+      await waitFor(() => expect(showErrorToast).toHaveBeenCalledTimes(2));
+    });
+
+    it('tells the user when the approval requests cannot be loaded', async () => {
+      const { showErrorToast } = jest.requireMock('../../../utils/ToastUtils');
+      mockApprovalTasksError = new Error('Tasks error');
+
+      render(<GlossaryTermTab isGlossary={false} />, { wrapper: MemoryRouter });
+
+      await waitFor(() =>
+        expect(showErrorToast).toHaveBeenCalledWith(mockApprovalTasksError)
+      );
+    });
+
     it('should handle API errors gracefully when fetching terms', async () => {
       mockGetFirstLevelGlossaryTermsPaginated.mockRejectedValue(
         new Error('API Error')
@@ -1025,18 +1272,6 @@ describe('Test GlossaryTermTab component', () => {
         expect(mockGetGlossaryTermChildrenLazy).toHaveBeenCalled();
       });
     });
-
-    it('should handle errors when fetching tasks', async () => {
-      mockListTasks.mockRejectedValue(new Error('Tasks error'));
-
-      render(<GlossaryTermTab isGlossary={false} />, {
-        wrapper: MemoryRouter,
-      });
-
-      await waitFor(() => {
-        expect(mockListTasks).toHaveBeenCalled();
-      });
-    });
   });
 
   describe('Task Management and Status Actions', () => {
@@ -1070,17 +1305,15 @@ describe('Test GlossaryTermTab component', () => {
       };
 
       mockUseGlossaryStore.glossaryChildTerms = [term];
-      mockListTasks.mockResolvedValue({
-        data: [
-          {
-            id: 'task-1',
-            about: {
-              fullyQualifiedName: term.fullyQualifiedName,
-            },
-            assignees: [{ id: 'user-1' }],
+      mockApprovalTasks = [
+        {
+          id: 'task-1',
+          about: {
+            fullyQualifiedName: term.fullyQualifiedName,
           },
-        ],
-      });
+          assignees: [{ id: 'user-1' }],
+        },
+      ];
       mockPermissionForApproveOrReject.mockReturnValue({
         permission: true,
         taskId: 'task-1',
@@ -1116,8 +1349,17 @@ describe('Test GlossaryTermTab component', () => {
         );
       });
 
-      expect(mockShowSuccessToast).toHaveBeenCalledWith('Vote recorded.');
+      expect(mockShowSuccessToast).toHaveBeenCalledWith(
+        'message.vote-recorded'
+      );
       expect(mockSetGlossaryChildTerms).not.toHaveBeenCalled();
+
+      const update = mockSetQueriesData.mock.calls.at(-1)?.[1];
+
+      expect(update([{ id: 'task-1' }, { id: 'task-2' }])).toEqual([
+        { id: 'task-1', status: 'Open', assignees: [{ id: 'user-2' }] },
+        { id: 'task-2' },
+      ]);
     });
 
     it('should require and submit a comment when rejecting from the glossary list', async () => {
@@ -1126,15 +1368,13 @@ describe('Test GlossaryTermTab component', () => {
         entityStatus: EntityStatus.InReview,
       };
       mockUseGlossaryStore.glossaryChildTerms = [term];
-      mockListTasks.mockResolvedValue({
-        data: [
-          {
-            id: 'task-1',
-            about: { fullyQualifiedName: term.fullyQualifiedName },
-            assignees: [{ id: 'user-1' }],
-          },
-        ],
-      });
+      mockApprovalTasks = [
+        {
+          id: 'task-1',
+          about: { fullyQualifiedName: term.fullyQualifiedName },
+          assignees: [{ id: 'user-1' }],
+        },
+      ];
       mockPermissionForApproveOrReject.mockReturnValue({
         permission: true,
         taskId: 'task-1',
@@ -1341,6 +1581,36 @@ describe('Test GlossaryTermTab component', () => {
   describe('Table Column Rendering', () => {
     beforeEach(() => {
       mockUseGlossaryStore.glossaryChildTerms = mockedGlossaryTerms;
+    });
+
+    it('should not render the properties column when no term has properties', async () => {
+      mockUseGlossaryStore.glossaryChildTerms = mockedGlossaryTerms.map(
+        (term) => ({ ...term, effectiveProperties: [] })
+      );
+
+      render(<GlossaryTermTab isGlossary={false} />, {
+        wrapper: MemoryRouter,
+      });
+
+      expect(await screen.findByTestId('glossary-row-0')).toBeInTheDocument();
+      expect(screen.queryByTestId('property-counts')).not.toBeInTheDocument();
+    });
+
+    it('should render the properties column when a term has properties', async () => {
+      mockUseGlossaryStore.glossaryChildTerms = mockedGlossaryTerms.map(
+        (term) => ({
+          ...term,
+          effectiveProperties: [{ property: { name: 'steward' }, values: [] }],
+        })
+      ) as unknown as ModifiedGlossaryTerm[];
+
+      render(<GlossaryTermTab isGlossary={false} />, {
+        wrapper: MemoryRouter,
+      });
+
+      expect(
+        (await screen.findAllByTestId('property-counts')).length
+      ).toBeGreaterThan(0);
     });
 
     it('should render synonyms column correctly', async () => {
@@ -1596,6 +1866,438 @@ describe('Test GlossaryTermTab component', () => {
       await waitFor(() => {
         expect(screen.getByTestId('glossary-terms-table')).toBeInTheDocument();
       });
+    });
+  });
+
+  describe('Search & Hierarchy Reconciliation (#37909)', () => {
+    const parentFqn = 'Business Glossary.AcmeParent';
+    const childFqn = 'Business Glossary.AcmeParent.AcmeChild';
+    const siblingFqn = 'Business Glossary.AcmeParent.AcmeSibling';
+
+    const parentTerm: ModifiedGlossaryTerm = {
+      ...mockedGlossaryTerms[0],
+      id: 'acme-parent-id',
+      name: 'AcmeParent',
+      displayName: 'Acme Platform',
+      fullyQualifiedName: parentFqn,
+      childrenCount: 2,
+      children: undefined,
+    };
+
+    const childTerm: ModifiedGlossaryTerm = {
+      ...mockedGlossaryTerms[1],
+      id: 'acme-child-id',
+      name: 'AcmeChild',
+      displayName: 'ACME:Platform data',
+      fullyQualifiedName: childFqn,
+      childrenCount: 0,
+      children: undefined,
+    };
+
+    const siblingTerm: ModifiedGlossaryTerm = {
+      ...mockedGlossaryTerms[1],
+      id: 'acme-sibling-id',
+      name: 'AcmeSibling',
+      displayName: 'Platform Metrics',
+      fullyQualifiedName: siblingFqn,
+      childrenCount: 0,
+      children: undefined,
+    };
+
+    beforeEach(() => {
+      mockSetGlossaryChildTerms.mockImplementation((terms) => {
+        mockUseGlossaryStore.glossaryChildTerms = terms;
+      });
+    });
+
+    afterEach(() => {
+      mockSetGlossaryChildTerms.mockReset();
+      jest.clearAllTimers();
+    });
+
+    it('deduplicates an expanded child term in search results and restores it at root on collapse', async () => {
+      mockGetFirstLevelGlossaryTermsPaginated.mockResolvedValue({
+        data: [parentTerm],
+        paging: { total: 1, after: null },
+      });
+      mockSearchGlossaryTermsPaginated.mockResolvedValue({
+        data: [parentTerm, childTerm],
+        paging: { total: 2, after: null },
+      });
+      mockGetGlossaryTermChildrenLazy.mockResolvedValue({
+        data: [childTerm, siblingTerm],
+        paging: { after: null },
+      });
+
+      const { container } = render(<GlossaryTermTab isGlossary />, {
+        wrapper: MemoryRouter,
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('Acme Platform')).toBeInTheDocument();
+      });
+
+      const searchInput = screen.getByPlaceholderText('label.search-entity');
+      fireEvent.change(searchInput, { target: { value: 'acme' } });
+
+      await waitFor(() => {
+        expect(mockSearchGlossaryTermsPaginated).toHaveBeenCalledWith(
+          expect.objectContaining({
+            q: 'acme',
+            fields:
+              'relatedTerms,reviewers,owners,tags,usageCount,domains,extension,childrenCount,effectiveProperties',
+          })
+        );
+        expect(screen.getByTestId('ACME:Platform data')).toBeInTheDocument();
+      });
+
+      const rootChildRowsBeforeExpand = container.querySelectorAll(
+        `[data-row-key="${childFqn}"]`
+      );
+
+      expect(rootChildRowsBeforeExpand).toHaveLength(1);
+      expect(rootChildRowsBeforeExpand[0]).toHaveAttribute('data-level', '0');
+
+      const parentRow = container.querySelector(
+        `[data-row-key="${parentFqn}"]`
+      ) as HTMLElement;
+      fireEvent.click(within(parentRow).getByTestId('expand-icon'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('Platform Metrics')).toBeInTheDocument();
+      });
+
+      expect(screen.getAllByTestId('ACME:Platform data')).toHaveLength(1);
+
+      const childRowsWhileExpanded = container.querySelectorAll(
+        `[data-row-key="${childFqn}"]`
+      );
+
+      expect(childRowsWhileExpanded).toHaveLength(1);
+      expect(childRowsWhileExpanded[0]).toHaveAttribute('data-level', '1');
+
+      // Collapsing Parent while search is still active restores Parent.Child at root
+      const expandedParentRow = container.querySelector(
+        `[data-row-key="${parentFqn}"]`
+      ) as HTMLElement;
+      fireEvent.click(within(expandedParentRow).getByTestId('expand-icon'));
+
+      await waitFor(() => {
+        expect(
+          screen.queryByTestId('Platform Metrics')
+        ).not.toBeInTheDocument();
+      });
+
+      const childRowsAfterCollapse = container.querySelectorAll(
+        `[data-row-key="${childFqn}"]`
+      );
+
+      expect(childRowsAfterCollapse).toHaveLength(1);
+      expect(childRowsAfterCollapse[0]).toHaveAttribute('data-level', '0');
+    });
+
+    it('preserves loaded children on both parents when two terms are expanded concurrently', async () => {
+      const parentOneFqn = 'Business Glossary.ParentOne';
+      const parentTwoFqn = 'Business Glossary.ParentTwo';
+      const parentOne: ModifiedGlossaryTerm = {
+        ...parentTerm,
+        id: 'p1-id',
+        name: 'ParentOne',
+        displayName: 'Parent One',
+        fullyQualifiedName: parentOneFqn,
+        childrenCount: 1,
+      };
+      const parentTwo: ModifiedGlossaryTerm = {
+        ...parentTerm,
+        id: 'p2-id',
+        name: 'ParentTwo',
+        displayName: 'Parent Two',
+        fullyQualifiedName: parentTwoFqn,
+        childrenCount: 1,
+      };
+      const childOne: ModifiedGlossaryTerm = {
+        ...childTerm,
+        id: 'c1-id',
+        name: 'ChildOne',
+        displayName: 'Child One',
+        fullyQualifiedName: `${parentOneFqn}.ChildOne`,
+      };
+      const childTwo: ModifiedGlossaryTerm = {
+        ...childTerm,
+        id: 'c2-id',
+        name: 'ChildTwo',
+        displayName: 'Child Two',
+        fullyQualifiedName: `${parentTwoFqn}.ChildTwo`,
+      };
+
+      mockGetFirstLevelGlossaryTermsPaginated.mockResolvedValue({
+        data: [parentOne, parentTwo],
+        paging: { total: 2, after: null },
+      });
+
+      let resolveFirstExpand!: (value: unknown) => void;
+      let resolveSecondExpand!: (value: unknown) => void;
+
+      mockGetGlossaryTermChildrenLazy.mockImplementation((fqn: string) => {
+        if (fqn === parentOneFqn) {
+          return new Promise((resolve) => {
+            resolveFirstExpand = resolve;
+          });
+        }
+
+        return new Promise((resolve) => {
+          resolveSecondExpand = resolve;
+        });
+      });
+
+      const { container } = render(<GlossaryTermTab isGlossary />, {
+        wrapper: MemoryRouter,
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('Parent One')).toBeInTheDocument();
+        expect(screen.getByTestId('Parent Two')).toBeInTheDocument();
+      });
+
+      const rowOne = container.querySelector(
+        `[data-row-key="${parentOneFqn}"]`
+      ) as HTMLElement;
+      const rowTwo = container.querySelector(
+        `[data-row-key="${parentTwoFqn}"]`
+      ) as HTMLElement;
+
+      // Trigger both expansions before either lazy request resolves
+      fireEvent.click(within(rowOne).getByTestId('expand-icon'));
+      fireEvent.click(within(rowTwo).getByTestId('expand-icon'));
+
+      await waitFor(() => {
+        expect(mockGetGlossaryTermChildrenLazy).toHaveBeenCalledTimes(2);
+      });
+
+      await act(async () => {
+        resolveFirstExpand({ data: [childOne], paging: { after: null } });
+        resolveSecondExpand({ data: [childTwo], paging: { after: null } });
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('Child One')).toBeInTheDocument();
+        expect(screen.getByTestId('Child Two')).toBeInTheDocument();
+      });
+    });
+
+    it('discards stale fetchChildTerms responses after search query changes', async () => {
+      const otherTerm: ModifiedGlossaryTerm = {
+        ...childTerm,
+        id: 'other-id',
+        name: 'OtherTerm',
+        displayName: 'Other Search Hit',
+        fullyQualifiedName: 'Business Glossary.OtherTerm',
+      };
+
+      mockGetFirstLevelGlossaryTermsPaginated.mockResolvedValue({
+        data: [parentTerm],
+        paging: { total: 1, after: null },
+      });
+      // Include parentTerm in the superseding search page so an unguarded
+      // fetchChildTerms would still find parentFqn and attach stale children.
+      mockSearchGlossaryTermsPaginated.mockResolvedValue({
+        data: [parentTerm, otherTerm],
+        paging: { total: 2, after: null },
+      });
+
+      let resolveStaleChildFetch!: (value: unknown) => void;
+      mockGetGlossaryTermChildrenLazy.mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveStaleChildFetch = resolve;
+        })
+      );
+
+      const { container } = render(<GlossaryTermTab isGlossary />, {
+        wrapper: MemoryRouter,
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('Acme Platform')).toBeInTheDocument();
+      });
+
+      const parentRow = container.querySelector(
+        `[data-row-key="${parentFqn}"]`
+      ) as HTMLElement;
+      fireEvent.click(within(parentRow).getByTestId('expand-icon'));
+
+      await waitFor(() => {
+        expect(mockGetGlossaryTermChildrenLazy).toHaveBeenCalledWith(
+          parentFqn,
+          50,
+          undefined
+        );
+      });
+
+      // Change search query before the child fetch settles
+      const searchInput = screen.getByPlaceholderText('label.search-entity');
+      fireEvent.change(searchInput, { target: { value: 'other' } });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('Other Search Hit')).toBeInTheDocument();
+        expect(screen.getByTestId('Acme Platform')).toBeInTheDocument();
+      });
+
+      mockSetGlossaryChildTerms.mockClear();
+
+      await act(async () => {
+        resolveStaleChildFetch({
+          data: [childTerm, siblingTerm],
+          paging: { after: null },
+        });
+      });
+
+      expect(mockSetGlossaryChildTerms).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('Platform Metrics')).not.toBeInTheDocument();
+    });
+
+    it('keeps loadingChildren active when an earlier fetchChildTerms for the same parent is superseded', async () => {
+      mockGetFirstLevelGlossaryTermsPaginated.mockResolvedValue({
+        data: [parentTerm],
+        paging: { total: 1, after: null },
+      });
+
+      let resolveFirstChildFetch!: (value: unknown) => void;
+      let resolveSecondChildFetch!: (value: unknown) => void;
+      mockGetGlossaryTermChildrenLazy
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            resolveFirstChildFetch = resolve;
+          })
+        )
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            resolveSecondChildFetch = resolve;
+          })
+        );
+
+      const { container } = render(<GlossaryTermTab isGlossary />, {
+        wrapper: MemoryRouter,
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('Acme Platform')).toBeInTheDocument();
+      });
+
+      const parentRow = container.querySelector(
+        `[data-row-key="${parentFqn}"]`
+      ) as HTMLElement;
+      const expandButton = within(parentRow).getByTestId(
+        'expand-icon'
+      ) as HTMLButtonElement;
+
+      // Two rapid clicks in one frame trigger two overlapping fetchChildTerms
+      // calls for the same parentFQN before React commits setLoadingChildren.
+      act(() => {
+        expandButton.click();
+        expandButton.click();
+      });
+
+      await waitFor(() => {
+        expect(mockGetGlossaryTermChildrenLazy).toHaveBeenCalledTimes(2);
+      });
+
+      const activeParentRow = () =>
+        container.querySelector(`[data-row-key="${parentFqn}"]`) as HTMLElement;
+
+      expect(within(activeParentRow()).getByText('Loader')).toBeInTheDocument();
+
+      mockSetGlossaryChildTerms.mockClear();
+
+      // Resolving the superseded first request must neither write children nor
+      // clear loadingChildren[parentFqn] while the second request is in flight.
+      await act(async () => {
+        resolveFirstChildFetch({
+          data: [childTerm],
+          paging: { after: null },
+        });
+      });
+
+      expect(mockSetGlossaryChildTerms).not.toHaveBeenCalled();
+      expect(within(activeParentRow()).getByText('Loader')).toBeInTheDocument();
+
+      await act(async () => {
+        resolveSecondChildFetch({
+          data: [childTerm, siblingTerm],
+          paging: { after: null },
+        });
+      });
+
+      await waitFor(() => {
+        expect(
+          within(activeParentRow()).queryByText('Loader')
+        ).not.toBeInTheDocument();
+        expect(screen.getByTestId('Platform Metrics')).toBeInTheDocument();
+      });
+    });
+
+    it('discards stale fetchChildTerms responses when only activeGlossary changes during active search', async () => {
+      mockGetFirstLevelGlossaryTermsPaginated.mockResolvedValue({
+        data: [parentTerm],
+        paging: { total: 1, after: null },
+      });
+      mockSearchGlossaryTermsPaginated.mockResolvedValue({
+        data: [parentTerm],
+        paging: { total: 1, after: null },
+      });
+
+      let resolveStaleChildFetch!: (value: unknown) => void;
+      mockGetGlossaryTermChildrenLazy.mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveStaleChildFetch = resolve;
+        })
+      );
+
+      const { container, rerender } = render(<GlossaryTermTab isGlossary />, {
+        wrapper: MemoryRouter,
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('Acme Platform')).toBeInTheDocument();
+      });
+
+      const searchInput = screen.getByPlaceholderText('label.search-entity');
+      fireEvent.change(searchInput, { target: { value: 'acme' } });
+
+      await waitFor(() => {
+        expect(mockSearchGlossaryTermsPaginated).toHaveBeenCalled();
+      });
+
+      const parentRow = container.querySelector(
+        `[data-row-key="${parentFqn}"]`
+      ) as HTMLElement;
+      fireEvent.click(within(parentRow).getByTestId('expand-icon'));
+
+      await waitFor(() => {
+        expect(mockGetGlossaryTermChildrenLazy).toHaveBeenCalledWith(
+          parentFqn,
+          50,
+          undefined
+        );
+      });
+
+      mockSetGlossaryChildTerms.mockClear();
+
+      // When searchTerm is non-empty, switching activeGlossary does not trigger
+      // the non-search mount effect, isolating the activeGlossary FQN guard.
+      mockUseGlossaryStore.activeGlossary = {
+        ...mockedGlossaryTerms[1],
+        fullyQualifiedName: 'Switched Glossary',
+      };
+      rerender(<GlossaryTermTab isGlossary />);
+
+      await act(async () => {
+        resolveStaleChildFetch({
+          data: [childTerm, siblingTerm],
+          paging: { after: null },
+        });
+      });
+
+      expect(mockSetGlossaryChildTerms).not.toHaveBeenCalled();
     });
   });
 });

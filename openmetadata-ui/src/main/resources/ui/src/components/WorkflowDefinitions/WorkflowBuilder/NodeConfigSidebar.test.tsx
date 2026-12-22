@@ -14,9 +14,13 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { Node } from 'reactflow';
-import { WorkflowType } from '../../../constants/WorkflowBuilder.constants';
+import {
+  TEST_CASE_RESOLUTION_WORKFLOW_NAME,
+  WorkflowType,
+} from '../../../constants/WorkflowBuilder.constants';
 import { EntityType } from '../../../enums/entity.enum';
 import { NodeType } from '../../../generated/governance/workflows/elements/nodeType';
+import { Type } from '../../../generated/governance/workflows/workflowDefinition';
 import { NodeConfig } from '../../../interface/workflow-builder-components.interface';
 import { NodeConfigSidebar } from './NodeConfigSidebar';
 
@@ -33,7 +37,29 @@ jest.mock('@openmetadata/ui-core-components', () => {
   SlideoutMenu.Content = Section;
   SlideoutMenu.Footer = Section;
 
-  return { Divider: () => null, SlideoutMenu, Typography: Section };
+  const Button = ({
+    children,
+    isDisabled,
+    onClick,
+    'data-testid': testId,
+  }: {
+    children: React.ReactNode;
+    isDisabled?: boolean;
+    onClick: () => void;
+    'data-testid'?: string;
+  }) => (
+    <button data-testid={testId} disabled={isDisabled} onClick={onClick}>
+      {children}
+    </button>
+  );
+
+  return {
+    Box: Section,
+    Button,
+    FeaturedIcon: () => null,
+    SlideoutMenu,
+    Typography: Section,
+  };
 });
 
 jest.mock('./forms/WorkflowConfigFormV1', () => ({
@@ -42,9 +68,15 @@ jest.mock('./forms/WorkflowConfigFormV1', () => ({
     updateConfig,
   }: {
     config: NodeConfig;
-    updateConfig: (key: keyof NodeConfig, value: string) => void;
+    updateConfig: (key: keyof NodeConfig, value: string | boolean) => void;
   }) => (
     <div>
+      <input
+        aria-label="Auto-assign owners"
+        checked={config.autoAssignOwners !== false}
+        type="checkbox"
+        onChange={(e) => updateConfig('autoAssignOwners', e.target.checked)}
+      />
       <textarea
         aria-label="description"
         data-testid="workflow-description-input"
@@ -61,18 +93,11 @@ jest.mock('./forms/WorkflowConfigFormV1', () => ({
   ),
 }));
 
-jest.mock('./forms/FormActionButtons', () => ({
-  FormActionButtons: ({ onSave }: { onSave: () => void }) => (
-    <button data-testid="save-node-configuration-button" onClick={onSave}>
-      save
-    </button>
-  ),
-}));
-
 const FULL_WORKFLOW_MODE = {
   allowFullStartNodeConfiguration: true,
   allowStartNodeFilterScheduleAndBatchEdit: true,
   allowScheduledTrigger: true,
+  canSave: true,
 };
 
 const mockUseWorkflowModeContext = jest
@@ -172,6 +197,117 @@ describe('NodeConfigSidebar trigger of a workflow with a Git sink', () => {
   });
 });
 
+describe('NodeConfigSidebar owner assignment', () => {
+  it('does not add incident assignment settings when saving an unrelated workflow', async () => {
+    const onSave = await renderSidebar(false);
+
+    fireEvent.click(screen.getByTestId('save-node-configuration-button'));
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][1]).not.toHaveProperty('autoAssignOwners');
+  });
+
+  it('saves system incident settings without requiring trigger data assets', async () => {
+    mockUseWorkflowModeContext.mockReturnValue({
+      ...FULL_WORKFLOW_MODE,
+      isNoOp: true,
+    });
+    const onSave = jest.fn();
+    render(
+      <NodeConfigSidebar
+        isOpen
+        node={{
+          ...START_NODE,
+          data: {
+            name: TEST_CASE_RESOLUTION_WORKFLOW_NAME,
+            dataAssets: [],
+            dataAssetFilters: [],
+          },
+        }}
+        triggerFieldsConfig={{ common: [], entitySpecific: {} }}
+        workflowDefinition={{
+          name: TEST_CASE_RESOLUTION_WORKFLOW_NAME,
+          description: '',
+          trigger: { type: Type.NoOp, config: {} },
+          config: { autoAssignOwners: true, storeStageStatus: true },
+        }}
+        onClose={jest.fn()}
+        onSave={onSave}
+        onWorkflowUpdate={jest.fn()}
+      />
+    );
+    await act(async () => undefined);
+
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: 'Auto-assign owners' })
+    );
+
+    expect(screen.getByTestId('save-node-configuration-button')).toBeEnabled();
+
+    fireEvent.click(screen.getByTestId('save-node-configuration-button'));
+
+    expect(onSave.mock.calls[0][1].autoAssignOwners).toBe(false);
+
+    mockUseWorkflowModeContext.mockReturnValue(FULL_WORKFLOW_MODE);
+  });
+
+  it.each([true, false])(
+    'retains a toggle edit when reopening before saving the workflow (initially %s)',
+    async (initialValue) => {
+      const onSave = jest.fn();
+      const node = {
+        ...START_NODE,
+        data: {
+          ...START_NODE.data,
+          config: { autoAssignOwners: initialValue, storeStageStatus: true },
+        },
+      };
+      const props = {
+        isOpen: true,
+        node,
+        triggerFieldsConfig: { common: [], entitySpecific: {} },
+        workflowDefinition: {
+          name: TEST_CASE_RESOLUTION_WORKFLOW_NAME,
+          description: '',
+          trigger: { type: Type.NoOp, config: {} },
+          config: { autoAssignOwners: initialValue, storeStageStatus: true },
+        },
+        onClose: jest.fn(),
+        onSave,
+        onWorkflowUpdate: jest.fn(),
+      };
+      const { rerender } = render(<NodeConfigSidebar {...props} />);
+      await act(async () => undefined);
+
+      fireEvent.click(
+        screen.getByRole('checkbox', { name: 'Auto-assign owners' })
+      );
+      fireEvent.click(screen.getByTestId('save-node-configuration-button'));
+
+      const savedConfig = onSave.mock.calls[0][1];
+
+      expect(savedConfig.autoAssignOwners).toBe(!initialValue);
+
+      rerender(<></>);
+      rerender(
+        <NodeConfigSidebar
+          {...props}
+          node={{ ...node, data: { ...node.data, ...savedConfig } }}
+        />
+      );
+      await act(async () => undefined);
+
+      expect(
+        screen.getByRole('checkbox', { name: 'Auto-assign owners' })
+      ).toHaveProperty('checked', !initialValue);
+
+      fireEvent.click(screen.getByTestId('save-node-configuration-button'));
+
+      expect(onSave.mock.calls[1][1].autoAssignOwners).toBe(!initialValue);
+    }
+  );
+});
+
 describe('NodeConfigSidebar start node description', () => {
   afterEach(() => {
     mockUseWorkflowModeContext.mockReturnValue(FULL_WORKFLOW_MODE);
@@ -213,6 +349,7 @@ describe('NodeConfigSidebar start node description', () => {
       allowFullStartNodeConfiguration: allowFull,
       allowStartNodeFilterScheduleAndBatchEdit: allowFull,
       allowScheduledTrigger: allowFull,
+      canSave: true,
     });
 
     const onWorkflowMetadataUpdate = await renderWithMetadata();
@@ -223,5 +360,39 @@ describe('NodeConfigSidebar start node description', () => {
         description: 'New description',
       })
     );
+  });
+});
+
+describe('NodeConfigSidebar footer', () => {
+  afterEach(() => {
+    mockUseWorkflowModeContext.mockReturnValue(FULL_WORKFLOW_MODE);
+  });
+
+  it('offers only cancel when the workflow cannot be saved', async () => {
+    mockUseWorkflowModeContext.mockReturnValue({
+      ...FULL_WORKFLOW_MODE,
+      canSave: false,
+    });
+    const onClose = jest.fn();
+    render(
+      <NodeConfigSidebar
+        isOpen
+        node={START_NODE}
+        triggerFieldsConfig={{ common: [], entitySpecific: {} }}
+        workflowDefinition={null}
+        onClose={onClose}
+        onSave={jest.fn()}
+        onWorkflowUpdate={jest.fn()}
+      />
+    );
+    await act(async () => undefined);
+
+    expect(
+      screen.queryByTestId('save-node-configuration-button')
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('cancel-workflow-button'));
+
+    expect(onClose).toHaveBeenCalled();
   });
 });

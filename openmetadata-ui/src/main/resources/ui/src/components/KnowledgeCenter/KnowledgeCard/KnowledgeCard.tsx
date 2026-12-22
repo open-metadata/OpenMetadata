@@ -94,8 +94,8 @@ const KnowledgeCardFooter: FC<KnowledgeCardFooterProps> = ({
       {owners?.[0] ? (
         <UserPopOverCard
           showUserName
-          className="tw:text-xs tw:font-medium tw:text-secondary tw:gap-2 tw:max-w-40"
-          displayName={getEntityName(owners?.[0])}
+          className="tw:relative tw:text-xs tw:font-medium tw:text-secondary tw:gap-2 tw:max-w-40"
+          displayName={owners[0].displayName}
           profileWidth={20}
           type={owners?.[0]?.type === 'team' ? OwnerType.TEAM : OwnerType.USER}
           userName={owners[0].name ?? owners[0].displayName ?? ''}
@@ -127,7 +127,7 @@ const KnowledgeCardFooter: FC<KnowledgeCardFooterProps> = ({
       </div>
 
       <span className="tw:flex-1" />
-      <Box align="center" className="tw:gap-1.5">
+      <Box align="center" className="tw:relative tw:gap-1.5">
         {tagList.slice(0, 2).map((tag) => {
           const isGlossaryTerm = tag.source === TagSource.Glossary;
           const TagComponent = isGlossaryTerm ? GlossaryTag : ClassificationTag;
@@ -275,7 +275,7 @@ const KnowledgeCard: FC<KnowledgeCardProps> = ({
       canEditAll || canEditDisplayName || canEditDescription || canEditTags;
 
     return (
-      <Box align="center" gap={1}>
+      <Box align="center" className="tw:relative" gap={1}>
         {editPermission && (
           <ButtonUtility
             data-testid="edit-quick-link-btn"
@@ -330,24 +330,31 @@ const KnowledgeCard: FC<KnowledgeCardProps> = ({
 
   return (
     <Card
-      className="tw:flex tw:flex-col tw:cursor-pointer tw:transition-[border-color,transform] tw:duration-150 tw:hover:border-utility-blue-200 tw:hover:-translate-y-px"
+      className="tw:relative tw:flex tw:flex-col tw:cursor-pointer tw:transition-[border-color,transform] tw:duration-150 tw:hover:border-utility-blue-200 tw:hover:-translate-y-px"
       data-testid={`knowledge-card-${displayName || name}`}>
-      <Link
-        className="tw:flex tw:flex-col tw:gap-2.5 tw:px-5 tw:py-4.5"
-        data-testid={isQuickLink ? 'knowledge-link' : 'knowledge-page-link'}
-        style={{ textDecoration: 'none', color: 'inherit' }}
-        target={isQuickLink ? '_blank' : '_self'}
-        to={path}
-        onClick={handleQuickLinkRecentView}>
+      <Box className="tw:gap-2.5 tw:px-5 tw:py-4.5" direction="col">
         {/* Row 1: title + timestamp */}
         <Box align="center" justify="between">
           <Box align="center" className="tw:max-w-[70%]" gap={2}>
-            <Typography
-              ellipsis
-              data-testid="knowledge-card-title"
-              weight="semibold">
-              {getKnowledgePageName(knowledgePage, t)}
-            </Typography>
+            {/* The link wraps only the title; its ::after stretches over the
+                card so the whole card stays clickable without nesting the
+                owner link and quick-link buttons inside it. */}
+            <Link
+              className="tw:min-w-0 tw:after:absolute tw:after:inset-0 tw:after:content-['']"
+              data-testid={
+                isQuickLink ? 'knowledge-link' : 'knowledge-page-link'
+              }
+              style={{ textDecoration: 'none', color: 'inherit' }} // style-guard-allow: unlayered global a:hover underline/colour beats tw: utilities
+              target={isQuickLink ? '_blank' : '_self'}
+              to={path}
+              onClick={handleQuickLinkRecentView}>
+              <Typography
+                ellipsis
+                data-testid="knowledge-card-title"
+                weight="semibold">
+                {getKnowledgePageName(knowledgePage, t)}
+              </Typography>
+            </Link>
             {isQuickLink && !readonly && quickLinkActions}
           </Box>
           <Typography
@@ -383,7 +390,7 @@ const KnowledgeCard: FC<KnowledgeCardProps> = ({
           owners={owners}
           tags={knowledgePage.tags}
         />
-      </Link>
+      </Box>
 
       {showAddLinkModal && (
         <QuickLinkFormModal

@@ -13,7 +13,6 @@ Tableau source module
 """
 
 # pylint: disable=too-many-lines
-import re
 import traceback
 from collections import defaultdict
 from collections.abc import Iterable
@@ -117,6 +116,7 @@ from metadata.utils.helpers import (
     clean_uri,
     get_database_name_for_lineage,
     get_standard_chart_type,
+    normalize_column_name,
 )
 from metadata.utils.logger import ingestion_logger
 
@@ -140,18 +140,6 @@ LENGTH_REQUIRED_DATA_TYPES = {
 # limit that doesn't exist. 0 still satisfies the server's non-null check and
 # matches what Superset reports for the same unknown-length case.
 DEFAULT_DATA_LENGTH = 0
-# Tableau titles database column names when it builds fields (`order_date` becomes
-# `Order Date`), so separators and casing carry no meaning when comparing the two.
-# `\w` is Unicode-aware, and `_` is listed explicitly because `\w` matches it: a name made
-# only of non-ASCII letters must normalize to itself rather than to an empty string, or a
-# CJK column would never collapse onto the field mirroring it.
-NON_ALPHANUMERIC = re.compile(r"[\W_]")
-
-
-def normalize_column_name(name: str) -> str:
-    """Strip separators and casing so a Tableau field name can be compared to the physical
-    column it wraps (``Order Date`` vs ``order_date``)."""
-    return NON_ALPHANUMERIC.sub("", name.casefold())
 
 
 class TableauSource(DashboardServiceSource):
@@ -868,6 +856,24 @@ class TableauSource(DashboardServiceSource):
                     )
                 )
 
+    def _direct_upstream_tables(self, datamodel: DataSource) -> list[UpstreamTable]:
+        """Tables an embedded datasource reads itself, not through one of its ingested published datasources.
+
+        The Metadata API also lists every table a published upstream datasource reads among the
+        embedded datasource's upstream tables. Those are linked Table -> Published Datasource ->
+        Embedded Datasource already; linking them to the embedded datasource as well would add a
+        Table -> Embedded Datasource shortcut beside that path. A published datasource that is not in
+        OpenMetadata (filtered out, or its creation failed) builds no such path, so its tables keep
+        the direct edge.
+        """
+        through_published = {
+            table.id
+            for upstream in datamodel.upstreamDatasources or []
+            if self._get_datamodel(datamodel=upstream)
+            for table in upstream.upstreamTables or []
+        }
+        return [table for table in datamodel.upstreamTables or [] if table.id not in through_published]
+
     def yield_dashboard_lineage_details(
         self,
         dashboard_details: TableauDashboard,
@@ -895,12 +901,13 @@ class TableauSource(DashboardServiceSource):
                             data_model_entity=data_model_entity,
                             db_service_prefix=db_service_prefix,
                         )
-                    if datamodel.upstreamTables:
+                    direct_tables = self._direct_upstream_tables(datamodel)
+                    if direct_tables:
                         # create lineage using Embedded Datasources in below format
                         # Table<->Embedded Datasource
                         yield from self._get_table_datamodel_lineage(
                             upstream_data_model=datamodel,
-                            datamodel=datamodel,
+                            datamodel=datamodel.model_copy(update={"upstreamTables": direct_tables}),
                             db_service_prefix=db_service_prefix,
                             upstream_data_model_entity=data_model_entity,
                         )

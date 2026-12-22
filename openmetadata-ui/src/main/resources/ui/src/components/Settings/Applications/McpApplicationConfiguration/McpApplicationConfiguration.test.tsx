@@ -45,6 +45,10 @@ jest.mock('react-i18next', () => ({
 
 jest.mock('../../../../rest/mcpConfigAPI', () => ({
   getMcpConfig: jest.fn(),
+  getMcpClients: jest
+    .fn()
+    .mockResolvedValue({ data: [], paging: { total: 0 } }),
+  revokeMcpClient: jest.fn(),
   getMcpTools: jest.fn().mockResolvedValue(['search_metadata']),
   updateMcpConfig: jest.fn(),
 }));
@@ -149,7 +153,7 @@ describe('McpApplicationConfiguration', () => {
     mockGetMcpConfig.mockResolvedValue({
       allowedOrigins: ['http://localhost:8585'],
       maxResponseChars: 50000,
-      connectTimeout: 30000,
+      mcpServerVersion: '1.0.0',
       path: '/api/v1/mcp',
       enabled: true,
       mcpServerName: 'openmetadata-mcp-server',
@@ -168,10 +172,10 @@ describe('McpApplicationConfiguration', () => {
     await renderComponent();
 
     expect(mockGetMcpConfig).toHaveBeenCalledTimes(1);
-    // connectTimeout/path/enabled/mcpServerName are stored but not editable, and the schema sets
+    // mcpServerVersion/path/mcpServerName are stored but not editable, and the schema sets
     // additionalProperties:false, so passing them to the form would fail validation.
     expect(screen.getByTestId('form-data')).toHaveTextContent(
-      '{"allowedOrigins":["http://localhost:8585"],"maxResponseChars":50000}'
+      '{"enabled":true,"allowedOrigins":["http://localhost:8585"],"maxResponseChars":50000}'
     );
   });
 
@@ -200,19 +204,19 @@ describe('McpApplicationConfiguration', () => {
       fireEvent.click(screen.getByTestId('submit'));
     });
 
-    // A PUT replaces the whole setting, so connectTimeout/path/enabled/mcpServerName must be
+    // A PUT replaces the whole setting, so mcpServerVersion/path/enabled/mcpServerName must be
     // sent back untouched alongside the edited allowedOrigins.
     expect(mockUpdateMcpConfig).toHaveBeenCalledWith({
       allowedOrigins: ['https://app.example.com'],
       maxResponseChars: 50000,
-      connectTimeout: 30000,
+      mcpServerVersion: '1.0.0',
       path: '/api/v1/mcp',
       enabled: true,
       mcpServerName: 'openmetadata-mcp-server',
     });
     expect(showSuccessToast).toHaveBeenCalled();
     expect(screen.getByTestId('form-data')).toHaveTextContent(
-      '{"allowedOrigins":["https://app.example.com"]}'
+      '{"enabled":true,"allowedOrigins":["https://app.example.com"]}'
     );
   });
 
@@ -265,11 +269,18 @@ describe('McpApplicationConfiguration', () => {
     [
       'every field the form shows',
       [
+        '/enabled',
+        '/dynamicClientRegistrationEnabled',
+        '/allowedRedirectHosts',
+        '/allowLoopbackRedirects',
+        '/allowNativeRedirects',
         '/baseUrl',
         '/allowedOrigins',
         '/maxResponseChars',
+        '/toolCallsPerMinute',
         '/readOnly',
         '/disabledTools',
+        '/offeredTools',
       ],
     ],
     ['the whole setting', ['/']],
@@ -334,6 +345,7 @@ describe('McpApplication form schema', () => {
     'baseUrl',
     'allowedOrigins',
     'maxResponseChars',
+    'toolCallsPerMinute',
     'readOnly',
     'disabledTools',
   ];
@@ -342,13 +354,12 @@ describe('McpApplication form schema', () => {
     path: '/api/v1/mcp',
     baseUrl: 'http://localhost:8585',
     enabled: true,
-    readTimeout: 30000,
     mcpServerName: 'openmetadata-mcp-server',
     allowedOrigins: ['http://localhost:3000', 'https://app.example.com'],
     maxResponseChars: 100000,
+    toolCallsPerMinute: 120,
     readOnly: true,
     disabledTools: ['create_test_case'],
-    connectTimeout: 30000,
     originHeaderUri: 'http://localhost',
     mcpServerVersion: '1.0.0',
     originValidationEnabled: false,
@@ -385,10 +396,28 @@ describe('McpApplication form schema', () => {
     ).toBeGreaterThan(0);
   });
 
-  it('should reject a stored timeout field, which is not editable from this form', () => {
+  it('should accept 0, which turns the tool-call limit off', () => {
     expect(
       validator.validateFormData(
-        { ...editableSubset, connectTimeout: 30000 },
+        { ...editableSubset, toolCallsPerMinute: 0 },
+        formSchema
+      ).errors
+    ).toEqual([]);
+  });
+
+  it('should reject a negative tool-call limit', () => {
+    expect(
+      validator.validateFormData(
+        { ...editableSubset, toolCallsPerMinute: -1 },
+        formSchema
+      ).errors.length
+    ).toBeGreaterThan(0);
+  });
+
+  it('should reject a stored field that is not editable from this form', () => {
+    expect(
+      validator.validateFormData(
+        { ...editableSubset, path: '/api/v1/mcp' },
         formSchema
       ).errors.length
     ).toBeGreaterThan(0);

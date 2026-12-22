@@ -83,10 +83,6 @@ jest.mock('../DomainSelect/DomainSelect', () => ({
   },
 }));
 
-jest.mock('../../../utils/DomainUtils', () => ({
-  renderDomainLink: jest.fn().mockReturnValue(<span>domain-link</span>),
-}));
-
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => {

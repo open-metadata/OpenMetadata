@@ -1,5 +1,6 @@
 package org.openmetadata.sdk.entities;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -68,7 +69,7 @@ public class Pipeline extends org.openmetadata.schema.entity.data.Pipeline {
           new com.fasterxml.jackson.databind.ObjectMapper();
       com.fasterxml.jackson.databind.JsonNode patchNode = mapper.readTree(jsonPatch);
       return getClient().pipelines().patch(id, patchNode);
-    } catch (Exception e) {
+    } catch (JsonProcessingException e) {
       throw new org.openmetadata.sdk.exceptions.OpenMetadataException(
           "Failed to parse JSON patch: " + e.getMessage(), e);
     }
@@ -200,7 +201,12 @@ public class Pipeline extends org.openmetadata.schema.entity.data.Pipeline {
       if (before != null) listParams.setBefore(before);
       if (after != null) listParams.setAfter(after);
       if (fields != null) listParams.setFields(fields);
-      // Additional params can be added to ListParams extensions
+      if (domain != null) {
+        listParams.setDomain(domain);
+      }
+      if (service != null) {
+        listParams.setService(service);
+      }
       return listParams;
     }
   }

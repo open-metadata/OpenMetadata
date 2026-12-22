@@ -29,6 +29,7 @@ import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.services.drives.DirectoryService;
 import org.openmetadata.sdk.services.drives.FileService;
 import org.openmetadata.sdk.services.drives.SpreadsheetService;
+import org.openmetadata.service.resources.drives.DirectoryResource;
 
 /**
  * Integration tests for Directory entity operations.
@@ -40,6 +41,8 @@ import org.openmetadata.sdk.services.drives.SpreadsheetService;
 public class DirectoryResourceIT extends BaseEntityIT<Directory, CreateDirectory> {
 
   {
+    supportsLineage = true;
+    supportsAsyncDelete = true;
     supportsFollowers = false;
     supportsDomains = false;
     supportsDataProducts = false;
@@ -71,6 +74,11 @@ public class DirectoryResourceIT extends BaseEntityIT<Directory, CreateDirectory
   // ===================================================================
   // ABSTRACT METHOD IMPLEMENTATIONS (Required by BaseEntityIT)
   // ===================================================================
+
+  @Override
+  protected String getResourcePath() {
+    return DirectoryResource.COLLECTION_PATH;
+  }
 
   @Override
   protected CreateDirectory createMinimalRequest(TestNamespace ns) {

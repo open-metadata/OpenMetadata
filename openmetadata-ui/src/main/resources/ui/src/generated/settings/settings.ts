@@ -33,6 +33,7 @@ export enum SettingType {
     AssetCertificationSettings = "assetCertificationSettings",
     AuthenticationConfiguration = "authenticationConfiguration",
     AuthorizerConfiguration = "authorizerConfiguration",
+    ContextHealthSettings = "contextHealthSettings",
     CustomUIThemePreference = "customUiThemePreference",
     Elasticsearch = "elasticsearch",
     EmailConfiguration = "emailConfiguration",
@@ -48,6 +49,7 @@ export enum SettingType {
     OpenLineageSettings = "openLineageSettings",
     OpenMetadataBaseURLConfiguration = "openMetadataBaseUrlConfiguration",
     ProfilerConfiguration = "profilerConfiguration",
+    RbacPreferences = "rbacPreferences",
     SandboxModeEnabled = "sandboxModeEnabled",
     ScimConfiguration = "scimConfiguration",
     SearchSettings = "searchSettings",
@@ -123,6 +125,13 @@ export enum SettingType {
  * the stored setting lacks.
  *
  * Fingerprints of bundled resources successfully applied during server startup.
+ *
+ * Where roles and policies are enforced when metadata is returned, so users and bots
+ * receive only the assets they can view.
+ *
+ * Context Health settings (a Collate feature), read and written by admins through
+ * `/v1/system/settings` with config type `contextHealthSettings`. Rules have their own
+ * endpoints and are not part of the settings.
  */
 export interface PipelineServiceClientConfiguration {
     /**
@@ -524,6 +533,11 @@ export interface PipelineServiceClientConfiguration {
      */
     openMetadataUrl?: string;
     /**
+     * App-level token (xapp-*) required for Socket Mode. Generate from Slack app settings under
+     * App-Level Tokens with connections:write scope.
+     */
+    appToken?: string;
+    /**
      * Bot Token
      */
     botToken?: string;
@@ -531,6 +545,13 @@ export interface PipelineServiceClientConfiguration {
      * Client Secret of the Application.
      */
     clientSecret?: string;
+    /**
+     * Connection mode for receiving Slack events. Webhook (recommended, and Slack's guidance
+     * for production) receives events on a public HTTP endpoint and scales horizontally behind
+     * a load balancer. SocketMode uses an outbound WebSocket connection for single-instance
+     * deployments that cannot expose a public endpoint (on-prem/firewalled).
+     */
+    connectionMode?: ConnectionMode;
     /**
      * Signing Secret of the Application. Confirm that each request comes from Slack by
      * verifying its unique signature.
@@ -587,6 +608,10 @@ export interface PipelineServiceClientConfiguration {
      * ISO 8601 duration for the validity period.
      */
     validityPeriod?: string;
+    /**
+     * Architecture layers in order, from the layer data enters to the last one.
+     */
+    architectureLayers?: ArchitectureLayer[];
     /**
      * DownStream Depth for Lineage.
      */
@@ -668,10 +693,28 @@ export interface PipelineServiceClientConfiguration {
      */
     ownershipUpdateMode?: OwnershipUpdateMode;
     /**
-     * List of allowed origins for CORS on OAuth endpoints. Use specific origins for production
-     * security. Wildcard (*) is NOT recommended.
+     * Browser origins allowed to call the MCP server, matched exactly (for example
+     * https://app.example.com). They get CORS headers, and a request to /mcp from any other
+     * origin is refused with 403. The server's own origin is always allowed, and an entry of *
+     * lets any origin through that check. Requests without an Origin header, from desktop and
+     * server-side clients, are not affected.
      */
     allowedOrigins?: string[];
+    /**
+     * Exact HTTPS redirect host allowlist, case-insensitive. Empty allows any HTTPS host. No
+     * wildcards or suffix matching. Loopback and native redirects are controlled separately.
+     * Applies to new registration and new authorization flows.
+     */
+    allowedRedirectHosts?: string[];
+    /**
+     * Allow HTTP or HTTPS loopback callbacks for desktop clients.
+     */
+    allowLoopbackRedirects?: boolean;
+    /**
+     * Allow private-use URI scheme callbacks for native clients. Disable to require HTTPS or
+     * enabled loopback callbacks.
+     */
+    allowNativeRedirects?: boolean;
     /**
      * Base URL for MCP OAuth endpoints. Used for OAuth metadata (issuer, endpoints). If not
      * set, falls back to system settings. For clustered deployments, set this to the
@@ -679,16 +722,26 @@ export interface PipelineServiceClientConfiguration {
      */
     baseUrl?: string;
     /**
-     * HTTP connection timeout in milliseconds for SSO provider metadata fetching. Default:
-     * 30000ms (30 seconds)
+     * [DEPRECATED: ignored, to be removed in a later release] Calls to the SSO identity
+     * provider use fixed timeouts: 5000 ms to connect and 5000 ms to read.
      */
     connectTimeout?: number;
     /**
-     * Names of MCP tools to turn off for every user, admins included. A disabled tool is
-     * refused on every call right away and leaves tools/list after a restart; enabling it again
-     * applies after a restart. A name that matches no tool is ignored.
+     * Names of MCP tools to turn off for every user, admins included. A change applies right
+     * away to tool calls and to the next tools/list, on each server as it reloads the setting;
+     * an MCP client that already listed the tools sees the change when it lists them again. A
+     * name that matches no tool is ignored.
      */
     disabledTools?: string[];
+    /**
+     * Allow anonymous OAuth client registration. Disabling it stops new registrations but
+     * preserves existing clients and grants.
+     */
+    dynamicClientRegistrationEnabled?: boolean;
+    /**
+     * Distribution-specific MCP settings ignored by OpenMetadata.
+     */
+    extensions?: { [key: string]: any };
     /**
      * Largest MCP tool response, in characters. Tools return fewer items to stay under it, so
      * it bounds how much of the MCP client's context one call can use. A saved change applies
@@ -697,19 +750,26 @@ export interface PipelineServiceClientConfiguration {
      */
     maxResponseChars?: number;
     /**
-     * Name of the MCP server
+     * Name of the MCP server, reported to clients in initialize. Applies after a restart.
      */
     mcpServerName?: string;
     /**
-     * Version of the MCP server
+     * Version of the MCP server, reported to clients in initialize. Applies after a restart.
      */
     mcpServerVersion?: string;
     /**
-     * Expected origin header URI for validation
+     * Allowlist of MCP tool names this server offers. An empty list offers every registered
+     * tool. Disabled tools and read-only mode still apply. Distributions may define additional
+     * values.
+     */
+    offeredTools?: string[];
+    /**
+     * Deprecated and ignored. Add the origin to allowedOrigins instead.
      */
     originHeaderUri?: string;
     /**
-     * Enable or disable origin validation for requests
+     * Deprecated and ignored. Every MCP request that carries an Origin header is checked
+     * against allowedOrigins and the server's own origin.
      */
     originValidationEnabled?: boolean;
     /**
@@ -718,15 +778,22 @@ export interface PipelineServiceClientConfiguration {
     path?: string;
     /**
      * Expose only the MCP tools that do not change metadata (annotated readOnlyHint), for every
-     * user including admins. Turning it on blocks write tools right away; they leave tools/list
-     * after a restart, and turning it off applies after a restart.
+     * user including admins. A change applies right away to tool calls and to the next
+     * tools/list, on each server as it reloads the setting; an MCP client that already listed
+     * the tools sees the change when it lists them again.
      */
     readOnly?: boolean;
     /**
-     * HTTP read timeout in milliseconds for SSO provider metadata fetching. Default: 30000ms
-     * (30 seconds)
+     * [DEPRECATED: ignored, to be removed in a later release] Calls to the SSO identity
+     * provider use fixed timeouts: 5000 ms to connect and 5000 ms to read.
      */
     readTimeout?: number;
+    /**
+     * Most MCP tool calls one user can make in a minute on one server. A call over the limit
+     * gets a tool error that says when to retry. Set 0 for no limit. Each server counts its own
+     * calls. A change applies right away, on each server as it reloads the setting.
+     */
+    toolCallsPerMinute?: number;
     /**
      * List of configured glossary term relation types.
      */
@@ -772,6 +839,38 @@ export interface PipelineServiceClientConfiguration {
      * Server version that produced these fingerprints.
      */
     serverVersion?: string;
+    /**
+     * One toggle per surface that returns metadata. A surface left out is not enforced.
+     */
+    policyEnforcement?: PolicyEnforcement;
+    /**
+     * Settings for finding and judging conflicting definitions.
+     */
+    conflicts?: Conflicts;
+    /**
+     * Minimum evidence before a fix is proposed.
+     */
+    fixThresholds?: FixThresholds;
+    /**
+     * Who sees sample questions.
+     */
+    privacy?: Privacy;
+    /**
+     * Cron schedule of the analysis run.
+     */
+    schedule?: string;
+    /**
+     * Toggleable signals and their thresholds; see `GET /v1/contextHealth/signals` for limits.
+     */
+    signals?: SignalSetting[];
+    /**
+     * Surfaces left out of the analysis.
+     */
+    surfaces?: Surfaces;
+    /**
+     * Ranking weights.
+     */
+    weights?: Weights;
 }
 
 export interface AllowedFieldValueBoostFields {
@@ -818,6 +917,34 @@ export interface AllowedFieldField {
      * Field name that can be used in searchFields
      */
     name: string;
+}
+
+/**
+ * An architecture layer, such as bronze, silver or gold. An asset belongs to the first
+ * layer, in layer order, that matches it: one of the layer's patterns matches its fully
+ * qualified name, or one of its tags is among the layer's tags. A layer sets patterns, tags
+ * or both. See
+ * ADR:2026-12-02-lineage-architecture-layers-are-ordered-groups-matched-by-fqn-or-tag.
+ */
+export interface ArchitectureLayer {
+    /**
+     * Colour of the layer on the lineage canvas, as #rrggbb.
+     */
+    color?: string;
+    /**
+     * Glob patterns matched against an asset's whole fully qualified name, ignoring case. `*`
+     * matches any run of characters, dots included; `?` matches one character.
+     */
+    fqnPatterns?: string[];
+    /**
+     * Name of the layer, unique among the layers.
+     */
+    name: string;
+    /**
+     * Fully qualified names of tags, such as `dbtTags.layer_raw`. An asset with any of them
+     * belongs to the layer.
+     */
+    tags?: string[];
 }
 
 /**
@@ -1793,7 +1920,10 @@ export interface Idp {
      */
     entityId: string;
     /**
-     * X509 Certificate
+     * IdP signing certificate(s): a PEM certificate or concatenated PEM bundle; a single base64
+     * DER certificate is also accepted. Saving requires at least one currently valid
+     * certificate. At runtime every configured certificate is trusted, including expired and
+     * future rollover ones, so remove a retired key explicitly.
      */
     idpX509Certificate?: string;
     /**
@@ -1835,7 +1965,8 @@ export interface Security {
      */
     signSpMetadata?: boolean;
     /**
-     * Only accept valid signed and encrypted assertions if the relevant flags are set
+     * Enable strict SAML protocol checks and the Want Messages Signed / Want Assertions Signed
+     * policies. Require Encrypted Assertions applies independently of strict mode.
      */
     strictMode?: boolean;
     /**
@@ -1847,7 +1978,9 @@ export interface Security {
      */
     validateXml?: boolean;
     /**
-     * SP requires the assertion received to be encrypted.
+     * Reject plaintext assertions even when Strict Mode is off. Optional and disabled by
+     * default. Requires an SP private key and matching certificate; configure token encryption
+     * at the IdP too. Providing an SP key alone does not require encryption.
      */
     wantAssertionEncrypted?: boolean;
     /**
@@ -1989,6 +2122,33 @@ export interface Aws {
     [property: string]: any;
 }
 
+/**
+ * Settings for finding and judging conflicting definitions.
+ */
+export interface Conflicts {
+    /**
+     * Maximum new definition pairs the conflict judge assesses per analysis run. Pairs over the
+     * cap wait for later runs, and 0 turns judging off.
+     */
+    maxJudgedPerRun?: number;
+    /**
+     * Maximum changed definitions the look-alike search reads per analysis run. Remaining
+     * definitions are searched in later runs, and 0 turns look-alike search off.
+     */
+    maxSearchedPerRun?: number;
+}
+
+/**
+ * Connection mode for receiving Slack events. Webhook (recommended, and Slack's guidance
+ * for production) receives events on a public HTTP endpoint and scales horizontally behind
+ * a load balancer. SocketMode uses an outbound WebSocket connection for single-instance
+ * deployments that cannot expose a public endpoint (on-prem/firewalled).
+ */
+export enum ConnectionMode {
+    SocketMode = "SocketMode",
+    Webhook = "Webhook",
+}
+
 export enum DefaultAppMode {
     AI = "ai",
     Classic = "classic",
@@ -2107,13 +2267,29 @@ export interface ExecutorConfiguration {
     timerJobAcquisitionInterval?: number;
 }
 
+/**
+ * Minimum evidence before a fix is proposed.
+ */
+export interface FixThresholds {
+    /**
+     * Conversations.
+     */
+    minConversations?: number;
+    /**
+     * Distinct users.
+     */
+    minUsers?: number;
+}
+
 export interface GlobalSettings {
     /**
      * List of global aggregations to include in the search query.
      */
     aggregations?: Aggregation[];
     /**
-     * Flag to enable or disable RBAC Search Configuration globally.
+     * Deprecated and ignored. Search enforcement moved to
+     * rbacPreferences.policyEnforcement.search (/api/v1/rbac/preferences). Kept only so search
+     * settings stored before the move still deserialize.
      */
     enableAccessControl?: boolean;
     /**
@@ -2131,14 +2307,14 @@ export interface GlobalSettings {
      */
     highlightFields?: string[];
     /**
-     * Weight for BM25 keyword search in hybrid RRF pipeline (0.0-1.0)
+     * Weight for BM25 keyword search in hybrid search (0.0-1.0)
      */
     keywordWeight?:     number;
     maxAggregateSize?:  number;
     maxAnalyzedOffset?: number;
     maxResultHits?:     number;
     /**
-     * Weight for semantic vector search in hybrid RRF pipeline (0.0-1.0)
+     * Weight for semantic vector search in hybrid search (0.0-1.0)
      */
     semanticWeight?: number;
     /**
@@ -2237,6 +2413,7 @@ export interface HistoryCleanUpConfiguration {
  * Lineage Layers
  */
 export enum LineageLayer {
+    ArchitectureLayer = "ArchitectureLayer",
     ColumnLevelLineage = "ColumnLevelLineage",
     DataObservability = "DataObservability",
     EntityLineage = "EntityLineage",
@@ -2266,7 +2443,8 @@ export interface LogStorageConfiguration {
      */
     earlyFlushWatermarkBytes?: number;
     /**
-     * Enable it for pipelines deployed in the server
+     * Deprecated and ignored. Pipelines store their logs in S3 whenever the type is s3
+     * (ADR:2026-11-10-s3-log-storage-drives-streamable-logs).
      */
     enabled?: boolean;
     /**
@@ -2560,7 +2738,7 @@ export interface NaturalLanguageSearch {
      */
     hybridSearch?: HybridSearch;
     /**
-     * Weight for BM25 keyword search results in hybrid RRF pipeline (0.0-1.0)
+     * Weight for BM25 keyword search results in hybrid search (0.0-1.0)
      */
     keywordWeight?: number;
     /**
@@ -2578,7 +2756,7 @@ export interface NaturalLanguageSearch {
      */
     semanticSearchEnabled?: boolean;
     /**
-     * Weight for semantic vector search results in hybrid RRF pipeline (0.0-1.0)
+     * Weight for semantic vector search results in hybrid search (0.0-1.0)
      */
     semanticWeight?: number;
 }
@@ -2631,11 +2809,12 @@ export interface HybridSearch {
      */
     maxQueryTerms?: number;
     /**
-     * Pagination depth used by the hybrid query for RRF normalization.
+     * Number of documents each leg of a hybrid search retrieves before the legs are fused.
      */
     paginationDepth?: number;
     /**
-     * Name of the OpenSearch search pipeline used to normalize hybrid (BM25 + KNN) scores.
+     * Ignored. Hybrid search no longer uses an OpenSearch search pipeline; the key is kept so
+     * that configuration files that still set it keep loading.
      */
     searchPipeline?: string;
     /**
@@ -2832,6 +3011,64 @@ export interface PolicyAgentConfiguration {
 }
 
 /**
+ * One toggle per surface that returns metadata. A surface left out is not enforced.
+ */
+export interface PolicyEnforcement {
+    /**
+     * Hide knowledge graph nodes and relationships the caller is not allowed to view, by
+     * pushing the caller's policies down to Fuseki.
+     */
+    knowledgeGraph?: PolicyEnforcementToggle;
+    /**
+     * Filter list endpoints (GET /api/v1/tables, /dashboards, ...) in SQL compiled from the
+     * caller's policies. When off, each listed row is checked one at a time after the query.
+     */
+    listApis?: PolicyEnforcementToggle;
+    /**
+     * Filter search results, autocomplete and Explore by the caller's roles and policies
+     * (/api/v1/search/query, /api/v1/search/suggest).
+     */
+    search?: PolicyEnforcementToggle;
+}
+
+/**
+ * Hide knowledge graph nodes and relationships the caller is not allowed to view, by
+ * pushing the caller's policies down to Fuseki.
+ *
+ * Whether roles and policies are enforced on one surface.
+ *
+ * Filter list endpoints (GET /api/v1/tables, /dashboards, ...) in SQL compiled from the
+ * caller's policies. When off, each listed row is checked one at a time after the query.
+ *
+ * Filter search results, autocomplete and Explore by the caller's roles and policies
+ * (/api/v1/search/query, /api/v1/search/suggest).
+ */
+export interface PolicyEnforcementToggle {
+    /**
+     * Enforce the caller's roles and policies on this surface.
+     */
+    enabled: boolean;
+}
+
+/**
+ * Who sees sample questions.
+ */
+export interface Privacy {
+    /**
+     * Who sees sample questions.
+     */
+    sampleVisibility?: SampleVisibility;
+}
+
+/**
+ * Who sees sample questions.
+ */
+export enum SampleVisibility {
+    Admins = "ADMINS",
+    Nobody = "NOBODY",
+}
+
+/**
  * A SPARQL query saved by a user or curated as an installation query template.
  */
 export interface SavedSparqlQuery {
@@ -2851,6 +3088,11 @@ export interface SavedSparqlQuery {
      * Display name for the saved query.
      */
     name: string;
+    /**
+     * Ontology the query was saved in. Ontology Studio lists a query only in its own ontology;
+     * absent for a query saved outside one.
+     */
+    ontologyId?: string;
     /**
      * SPARQL query body.
      */
@@ -3106,6 +3348,24 @@ export enum SecretsManagerClientLoader {
 }
 
 /**
+ * One toggleable signal.
+ */
+export interface SignalSetting {
+    /**
+     * The signal code. Collate defines the codes and the server rejects unknown ones.
+     */
+    code: string;
+    /**
+     * Whether it is on.
+     */
+    enabled: boolean;
+    /**
+     * The threshold, for signals that have one.
+     */
+    threshold?: number | null;
+}
+
+/**
  * OpenMetadata Client SSL configuration. This SSL information is about the OpenMetadata
  * server. It will be picked up from the pipelineServiceClient to use/ignore SSL when
  * connecting to the OpenMetadata server.
@@ -3129,6 +3389,16 @@ export interface Config {
     sslKey?: string;
 }
 
+/**
+ * Surfaces left out of the analysis.
+ */
+export interface Surfaces {
+    /**
+     * Excluded surfaces.
+     */
+    excluded?: string[];
+}
+
 export enum Templates {
     Collate = "collate",
     Openmetadata = "openmetadata",
@@ -3150,4 +3420,37 @@ export enum VerifySSL {
     Ignore = "ignore",
     NoSSL = "no-ssl",
     Validate = "validate",
+}
+
+/**
+ * Ranking weights.
+ *
+ * Ranking weights. The ranking uses users, accuracy, readiness and effort; tokens and speed
+ * stay 0 and hidden until those figures exist.
+ */
+export interface Weights {
+    /**
+     * Weight of accuracy gain.
+     */
+    accuracy?: number;
+    /**
+     * Weight of effort.
+     */
+    effort?: number;
+    /**
+     * Weight of readiness gain.
+     */
+    readiness?: number;
+    /**
+     * Weight of speed. Not used in v1.
+     */
+    speed?: number;
+    /**
+     * Weight of token savings. Not used in v1.
+     */
+    tokens?: number;
+    /**
+     * Weight of users helped.
+     */
+    users?: number;
 }

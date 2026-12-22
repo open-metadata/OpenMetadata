@@ -84,10 +84,10 @@ user decide.
   formatting rules inline in source files.
 - If Spotless keeps rewriting a change you just made, re-read the config —
   Spotless is the source of truth, not the IDE.
-- CI enforcement lives in `.github/workflows/java-checkstyle.yml`: the
-  `java-checkstyle` job runs `mvn spotless:apply` and fails (`git diff-files`)
-  if the tree was not already formatted, posting the "Please run
-  `mvn spotless:apply`" comment.
+- CI enforcement lives in the `.github/actions/java-checkstyle` composite, the
+  first Java step of `backend-checks-status` on PRs and of `backend-checks` in
+  the merge queue: it runs `mvn spotless:apply`, fails if the tree was not
+  already formatted, and lists the files in the job summary.
 
 ## Out of scope
 

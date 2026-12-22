@@ -2,15 +2,19 @@ package org.openmetadata.service.ontology;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.net.URI;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyRelease;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.OntologyReleaseMember;
 import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -27,6 +31,25 @@ class OntologyReleaseManifestTest {
             IllegalArgumentException.class,
             () -> OntologyReleaseContent.project(new OntologyRelease().withId(RELEASE)));
     assertEquals("Unsupported ontology content: " + OntologyRelease.class, failure.getMessage());
+  }
+
+  @Test
+  void theMappingSourceOfAnOntologyIsNotCapturedDefinitionContent() {
+    final URI namespace = URI.create("https://example.org/sales/");
+    final Ontology plain = new Ontology().withId(MEMBER).withName("sales").withNamespace(namespace);
+    final Ontology mapped =
+        new Ontology()
+            .withId(MEMBER)
+            .withName("sales")
+            .withNamespace(namespace)
+            .withMappingSource(new EntityReference().withId(RELEASE).withType("database"));
+
+    final var content = OntologyReleaseContent.project(mapped);
+
+    assertEquals("sales", content.get("name").asText());
+    assertEquals("https://example.org/sales/", content.get("namespace").asText());
+    assertFalse(content.has("mappingSource"));
+    assertEquals(OntologyReleaseContent.project(plain), content);
   }
 
   @Test
@@ -137,11 +160,23 @@ class OntologyReleaseManifestTest {
   void limitsTotalCapturedBytes() {
     String payload =
         "{\"description\":\"" + "x".repeat(OntologyReleaseManifest.MAX_MEMBER_BYTES - 100) + "\"}";
+    OntologyReleaseMember largest = member(payload);
+    int oneTooMany =
+        (int) (OntologyReleaseManifest.MAX_RELEASE_BYTES / largest.getPayloadBytes()) + 1;
     List<OntologyReleaseMember> members =
-        IntStream.range(0, 65)
-            .mapToObj(index -> member(payload).withMemberId(new UUID(0, index)))
+        IntStream.range(0, oneTooMany)
+            .mapToObj(
+                index ->
+                    new OntologyReleaseMember()
+                        .withReleaseId(largest.getReleaseId())
+                        .withMemberKind(largest.getMemberKind())
+                        .withMemberId(new UUID(0, index))
+                        .withPayload(largest.getPayload())
+                        .withPayloadDigest(largest.getPayloadDigest())
+                        .withPayloadBytes(largest.getPayloadBytes()))
             .toList();
     assertThrows(BadRequestException.class, () -> OntologyReleaseManifest.digest(members));
+    assertDoesNotThrow(() -> OntologyReleaseManifest.digest(members.subList(0, oneTooMany - 1)));
   }
 
   private static OntologyReleaseMember member(String json) {

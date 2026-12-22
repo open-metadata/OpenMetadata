@@ -41,7 +41,6 @@ import {
 } from '../../rest/metadataTypeAPI';
 import { getCustomPropertyPageHeaderFromEntity } from '../../utils/CustomProperty.utils';
 import { getSettingPageEntityBreadCrumb } from '../../utils/GlobalSettingsUtils';
-import { translateWithNestedKeys } from '../../utils/i18next/LocalUtil';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import './custom-properties-pageV1.less';
@@ -194,24 +193,20 @@ const CustomEntityDetailV1 = () => {
     [runCustomPropertyChange, tabAttributePath, t]
   );
 
-  const customPageHeader = useMemo(() => {
-    const pageHeader = getCustomPropertyPageHeaderFromEntity(tabAttributePath);
-
-    return {
-      header: t(pageHeader.header),
-      subHeader: translateWithNestedKeys(
-        pageHeader.subHeader,
-        pageHeader.subHeaderParams
-      ),
-    };
-  }, [tabAttributePath, t]);
+  // Keys, not text: usePageHeader translates them.
+  const customPageHeader = useMemo(
+    () => getCustomPropertyPageHeaderFromEntity(tabAttributePath),
+    [tabAttributePath]
+  );
 
   const { pageHeader } = usePageHeader({
     titleKey: customPageHeader.header,
     descriptionMessageKey: customPageHeader.subHeader,
+    descriptionMessageParams: customPageHeader.subHeaderParams,
     createPermission:
       activeTab === EntityTabs.CUSTOM_PROPERTIES && editPermission,
-    addButtonLabelKey: t('label.add-entity', { entity: t('label.property') }),
+    addButtonLabelKey: 'label.add-entity',
+    addButtonLabelParams: { entity: 'label.property' },
     addButtonTestId: 'add-field-button',
     onAddClick: handleAddProperty,
   });

@@ -46,14 +46,16 @@ jest.mock('../CustomNode.utils', () => ({
   ColumnContent: ({
     column,
     className,
+    parentPath,
   }: {
     column: Column;
     className: string;
+    parentPath?: string;
   }) => (
     <div
       className={className}
       data-testid={`column-${column.fullyQualifiedName}`}>
-      {column.name}
+      {parentPath ? `${parentPath}.${column.name}` : column.name}
     </div>
   ),
 }));
@@ -328,6 +330,56 @@ describe('VirtualColumnList', () => {
         screen.getByTestId(`column-${item.fullyQualifiedName}`)
       ).toBeInTheDocument();
     });
+  });
+
+  it('shows nested columns by leaf name while the hierarchy is visible', () => {
+    const flatItems = [
+      createFlatItem(
+        createColumn('customer_id', 'svc.model.Orders.customer_id'),
+        1
+      ),
+    ];
+
+    render(
+      <VirtualColumnList
+        {...defaultProps}
+        entityFqn="svc.model"
+        flatItems={flatItems}
+      />
+    );
+
+    expect(
+      screen.getByTestId('column-svc.model.Orders.customer_id')
+    ).toHaveTextContent(/^customer_id$/);
+  });
+
+  it('qualifies same-named nested columns with their parent path when flattened', () => {
+    const flatItems = [
+      createFlatItem(
+        createColumn('customer_id', 'svc.model.Orders.customer_id'),
+        1
+      ),
+      createFlatItem(
+        createColumn('customer_id', 'svc.model.Customers.customer_id'),
+        1
+      ),
+    ];
+
+    render(
+      <VirtualColumnList
+        {...defaultProps}
+        showChildPath
+        entityFqn="svc.model"
+        flatItems={flatItems}
+      />
+    );
+
+    expect(
+      screen.getByTestId('column-svc.model.Orders.customer_id')
+    ).toHaveTextContent('Orders.customer_id');
+    expect(
+      screen.getByTestId('column-svc.model.Customers.customer_id')
+    ).toHaveTextContent('Customers.customer_id');
   });
 
   it('handles empty traced columns set', () => {

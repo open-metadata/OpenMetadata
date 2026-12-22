@@ -33,14 +33,18 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Lock;
@@ -56,6 +60,7 @@ import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.async.AsyncRequestBody;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
+import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
 import software.amazon.awssdk.services.s3.S3AsyncClientBuilder;
@@ -112,12 +117,14 @@ public class S3LogStorage implements LogStorageInterface {
   private static final int DEFAULT_CLEANUP_INTERVAL_MINUTES = 60;
   private static final int DEFAULT_PARTIAL_FLUSH_INTERVAL_MINUTES = 2;
   private static final long DEFAULT_EARLY_FLUSH_WATERMARK_BYTES = 5L * 1024 * 1024;
+  private static final int IMMEDIATE_FLUSH_WAIT_SECONDS = 2;
   private static final int DEFAULT_PENDING_FLUSH_ALERT_AFTER_FAILURES = 10;
   private static final int DEFAULT_STREAM_TIMEOUT_MINUTES = 1440;
   private static final int DEFAULT_MAX_CONCURRENT_STREAMS = 100;
   private static final int DEFAULT_EXPIRATION_DAYS = 30;
   private static final long MIN_MPU_PART_BYTES = 5L * 1024 * 1024;
   private static final int LOCK_STRIPE_COUNT = 256;
+  private static final String LOG_GENERATION = "log-generation";
   private static final Duration S3_API_CALL_TIMEOUT = Duration.ofSeconds(30);
   private static final Duration S3_API_CALL_ATTEMPT_TIMEOUT = Duration.ofSeconds(10);
 
@@ -168,7 +175,8 @@ public class S3LogStorage implements LogStorageInterface {
   // Per-stream consecutive flush failure count for alerting. Incremented on each failed PUT and
   // reset on success. Entries are removed when the stream is finalized.
   private final Map<String, AtomicInteger> consecutiveFlushFailures = new ConcurrentHashMap<>();
-  private final Set<String> scheduledPartialFlushes = ConcurrentHashMap.newKeySet();
+  private final Map<String, CompletableFuture<Void>> scheduledPartialFlushes =
+      new ConcurrentHashMap<>();
   private Cache<String, Boolean> closedStreams;
 
   // Split so a stuck cleanup task cannot starve partial flush.
@@ -374,8 +382,34 @@ public class S3LogStorage implements LogStorageInterface {
 
   @Override
   public void appendLogs(String pipelineFQN, UUID runId, String logContent) throws IOException {
-    if (nullOrEmpty(logContent)) {
+    appendLogs(pipelineFQN, runId, logContent, false);
+  }
+
+  /**
+   * Accepts logs and queues a partial flush without waiting for the size or timer threshold.
+   * A short wait lets readers see a healthy write as soon as the upload returns. The server
+   * keeps ownership of the batch if storage is slow or the flush needs to be retried.
+   */
+  public void appendLogsAndFlush(String pipelineFQN, UUID runId, String logContent)
+      throws IOException {
+    CompletableFuture<Void> flush = appendLogs(pipelineFQN, runId, logContent, true);
+    if (flush == null) {
       return;
+    }
+    try {
+      flush.get(IMMEDIATE_FLUSH_WAIT_SECONDS, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } catch (ExecutionException | TimeoutException e) {
+      LOG.debug("Log flush for {}/{} continues on the server", pipelineFQN, runId, e);
+    }
+  }
+
+  private CompletableFuture<Void> appendLogs(
+      String pipelineFQN, UUID runId, String logContent, boolean flushImmediately)
+      throws IOException {
+    if (nullOrEmpty(logContent)) {
+      return null;
     }
 
     Timer.Sample sample = null;
@@ -385,11 +419,12 @@ public class S3LogStorage implements LogStorageInterface {
     }
 
     String streamKey = pipelineFQN + "/" + runId;
+    CompletableFuture<Void> flush = null;
     Lock lock = acquireStreamLock(streamKey);
     try {
       if (isStreamClosed(streamKey)) {
         LOG.debug("Dropping late logs for already closed stream {}", streamKey);
-        return;
+        return null;
       }
 
       // Update memory cache for real-time log viewing
@@ -420,18 +455,8 @@ public class S3LogStorage implements LogStorageInterface {
         }
         bytes.addAndGet(addedBytes);
         counter.addAndGet(lineCount);
-        if (bytes.get() >= earlyFlushWatermarkBytes && scheduledPartialFlushes.add(streamKey)) {
-          final String key = streamKey;
-          partialFlushExecutor.execute(
-              safeScheduledTask(
-                  "writePartialLogsForStream",
-                  () -> {
-                    try {
-                      writePartialLogsForStream(key);
-                    } finally {
-                      scheduledPartialFlushes.remove(key);
-                    }
-                  }));
+        if (flushImmediately || bytes.get() >= earlyFlushWatermarkBytes) {
+          flush = schedulePartialFlush(streamKey, pipelineFQN, runId);
         }
       }
 
@@ -454,6 +479,35 @@ public class S3LogStorage implements LogStorageInterface {
     }
 
     markRunAsActive(pipelineFQN, runId);
+    return flush;
+  }
+
+  // Called with the stream lock held. Publish the completion before a queued worker can take it.
+  private CompletableFuture<Void> schedulePartialFlush(
+      String streamKey, String pipelineFQN, UUID runId) {
+    return scheduledPartialFlushes.computeIfAbsent(
+        streamKey,
+        key -> {
+          CompletableFuture<Void> flush = new CompletableFuture<>();
+          partialFlushExecutor.execute(() -> flushScheduledPartial(key, pipelineFQN, runId, flush));
+          return flush;
+        });
+  }
+
+  private void flushScheduledPartial(
+      String streamKey, String pipelineFQN, UUID runId, CompletableFuture<Void> flush) {
+    Lock lock = acquireStreamLock(streamKey);
+    try {
+      writePartialLogsForStreamLocked(streamKey, pipelineFQN, runId);
+    } catch (RuntimeException e) {
+      LOG.warn("Unexpected error flushing logs for {}", streamKey, e);
+      flush.completeExceptionally(e);
+    } finally {
+      // An append after this flush must be able to schedule the next one.
+      scheduledPartialFlushes.remove(streamKey, flush);
+      releaseStreamLock(streamKey, lock);
+      flush.complete(null);
+    }
   }
 
   @Override
@@ -650,6 +704,138 @@ public class S3LogStorage implements LogStorageInterface {
     }
   }
 
+  public enum WindowDirection {
+    TAIL,
+    BEFORE,
+    AFTER
+  }
+
+  /** Byte position. A non-null generation identifies a partial log reopened after close. */
+  public record LogPosition(long offset, UUID generation) {
+    public LogPosition {
+      if (offset < 0) {
+        throw new IllegalArgumentException("Log offsets must be non-negative");
+      }
+    }
+  }
+
+  public record LogWindow(String logs, LogPosition start, LogPosition end, long totalBytes) {}
+
+  public static final class StaleLogPositionException extends IOException {
+    public StaleLogPositionException() {
+      super("The log cursor has expired. Request the latest logs to continue.");
+    }
+  }
+
+  /**
+   * Read a window of persisted lines without walking the earlier history. Only S3 bytes have
+   * positions that a caller can reuse when its next request lands on a different server.
+   */
+  public LogWindow getLogWindow(
+      String pipelineFQN, UUID runId, WindowDirection direction, LogPosition position, int limit)
+      throws IOException {
+    if (limit <= 0 || (direction == WindowDirection.TAIL) != (position == null)) {
+      throw new IllegalArgumentException("An invalid log window was requested");
+    }
+    Timer.Sample sample = metrics == null ? null : metrics.startS3Operation();
+    try {
+      // A different server may replace partial.txt after HEAD. Retry against a fresh snapshot.
+      for (int attempt = 0; ; attempt++) {
+        try {
+          LogSnapshot snapshot = snapshotLogs(pipelineFQN, runId);
+          LogWindow window =
+              S3LogWindowReader.read(
+                  (start, end) -> readLogRange(snapshot, start, end),
+                  snapshot.size(),
+                  snapshot.generation(),
+                  direction,
+                  position,
+                  limit);
+          if (metrics != null) {
+            metrics.recordS3Read();
+          }
+          return window;
+        } catch (S3Exception e) {
+          if (attempt > 0 || (e.statusCode() != 404 && e.statusCode() != 412)) {
+            throw e;
+          }
+        }
+      }
+    } catch (SdkException e) {
+      if (metrics != null) {
+        metrics.recordS3Error();
+      }
+      throw new IOException("Failed to read the log window from S3", e);
+    } finally {
+      if (metrics != null) {
+        metrics.recordS3Operation(sample);
+      }
+    }
+  }
+
+  private LogSnapshot snapshotLogs(String pipelineFQN, UUID runId) {
+    String partialKey = buildPartialS3Key(pipelineFQN, runId);
+    String archiveKey = buildS3Key(pipelineFQN, runId);
+    HeadObjectResponse partial = headLogObject(partialKey);
+    HeadObjectResponse archive = headLogObject(archiveKey);
+    // A partial created after finalization contains a different sequence of bytes. The two
+    // objects can also briefly coexist during normal finalization, when the archive is newer.
+    boolean reopened = partial != null && archive != null && isReopened(partial, archive);
+    boolean usePartial = archive == null || reopened;
+    UUID generation = reopened ? reopenedGeneration(partial) : null;
+    return new LogSnapshot(
+        usePartial ? partialKey : archiveKey, usePartial ? partial : archive, generation);
+  }
+
+  private static boolean isReopened(HeadObjectResponse partial, HeadObjectResponse archive) {
+    int age = partial.lastModified().compareTo(archive.lastModified());
+    return age > 0
+        || (age == 0
+            && !Objects.equals(
+                partial.metadata().get(LOG_GENERATION), archive.metadata().get(LOG_GENERATION)));
+  }
+
+  private static UUID reopenedGeneration(HeadObjectResponse partial) {
+    // Older writers did not include a generation. Their reopened snapshots expire on replacement.
+    String generation = partial.metadata().getOrDefault(LOG_GENERATION, partial.eTag());
+    return UUID.nameUUIDFromBytes(generation.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private HeadObjectResponse headLogObject(String key) {
+    try {
+      return s3Client.headObject(HeadObjectRequest.builder().bucket(bucketName).key(key).build());
+    } catch (S3Exception e) {
+      if (e.statusCode() == 404 || e instanceof NoSuchKeyException) {
+        return null;
+      }
+      throw e;
+    }
+  }
+
+  private byte[] readLogRange(LogSnapshot snapshot, long start, long end) throws IOException {
+    int length = Math.toIntExact(end - start);
+    GetObjectRequest request =
+        GetObjectRequest.builder()
+            .bucket(bucketName)
+            .key(snapshot.key())
+            .ifMatch(snapshot.object().eTag())
+            .range("bytes=" + start + "-" + (end - 1))
+            .build();
+    try (InputStream input = s3Client.getObject(request)) {
+      byte[] result = input.readNBytes(length);
+      if (result.length != length) {
+        throw new IOException("Incomplete log range received from S3");
+      }
+      return result;
+    }
+  }
+
+  private record LogSnapshot(String key, HeadObjectResponse object, UUID generation) {
+    long size() {
+      return object == null ? 0 : object.contentLength();
+    }
+  }
+
   @Override
   public UUID getLatestRunId(String pipelineFQN) throws IOException {
     List<UUID> runs = listRuns(pipelineFQN, 1);
@@ -812,17 +998,18 @@ public class S3LogStorage implements LogStorageInterface {
     }
   }
 
+  /**
+   * Whether any of the run's logs can be read: the stream this server holds open, logs.txt, or the
+   * partial.txt a run keeps until its stream is closed. A run reports its final status before it
+   * closes its stream, and that close is best effort, so a finished run can have readable logs and
+   * no logs.txt yet.
+   */
   @Override
   public boolean logsExist(String pipelineFQN, UUID runId) throws IOException {
-    String key = buildS3Key(pipelineFQN, runId);
-
     try {
-      HeadObjectRequest request = HeadObjectRequest.builder().bucket(bucketName).key(key).build();
-
-      s3Client.headObject(request);
-      return true;
-    } catch (NoSuchKeyException e) {
-      return false;
+      return activeStreams.containsKey(pipelineFQN + "/" + runId)
+          || objectExists(buildS3Key(pipelineFQN, runId))
+          || objectExists(buildPartialS3Key(pipelineFQN, runId));
     } catch (Exception e) {
       throw new IOException("Failed to check if logs exist in S3", e);
     }
@@ -1150,13 +1337,14 @@ public class S3LogStorage implements LogStorageInterface {
     long lastFlushedLine = counter.get();
 
     Map<String, String> metadata =
-        buildPartialMetadata(lastFlushedLine, probe.size + newContentBytes.length);
+        buildPartialMetadata(
+            lastFlushedLine, probe.size + newContentBytes.length, probe.generation);
 
     try {
       if (probe.useMpu) {
-        concatenateViaMultipartUpload(partialKey, probe.size, newContentBytes, metadata);
+        concatenateViaMultipartUpload(partialKey, probe, newContentBytes, metadata);
       } else {
-        putMergedPartial(partialKey, probe.existingBody, newContent, metadata);
+        putMergedPartial(partialKey, probe, newContent, metadata);
       }
       if (metrics != null) {
         metrics.recordS3Write();
@@ -1171,12 +1359,14 @@ public class S3LogStorage implements LogStorageInterface {
     }
   }
 
-  private Map<String, String> buildPartialMetadata(long lastFlushedLine, long totalBytes) {
+  private Map<String, String> buildPartialMetadata(
+      long lastFlushedLine, long totalBytes, String generation) {
     Map<String, String> metadata = new HashMap<>();
     metadata.put("last-flushed-line", Long.toString(lastFlushedLine));
     metadata.put("total-bytes", Long.toString(totalBytes));
     metadata.put("writer-epoch", Long.toString(writerEpoch));
     metadata.put("writer-version", "streamable-logs-v2");
+    metadata.put(LOG_GENERATION, generation == null ? UUID.randomUUID().toString() : generation);
     return metadata;
   }
 
@@ -1192,17 +1382,19 @@ public class S3LogStorage implements LogStorageInterface {
       Long contentLength = response.response().contentLength();
       long size = contentLength != null ? contentLength : 0L;
       long priorFlushedLine = parseLastFlushedLine(response.response().metadata());
+      String generation = response.response().metadata().get(LOG_GENERATION);
+      String eTag = response.response().eTag();
 
       if (size >= MIN_MPU_PART_BYTES) {
         response.abort();
-        return new PartialProbe(size, priorFlushedLine, null, true);
+        return new PartialProbe(size, priorFlushedLine, null, true, generation, eTag);
       }
       try (response) {
         String existingBody = new String(response.readAllBytes(), StandardCharsets.UTF_8);
-        return new PartialProbe(size, priorFlushedLine, existingBody, false);
+        return new PartialProbe(size, priorFlushedLine, existingBody, false, generation, eTag);
       }
     } catch (NoSuchKeyException e) {
-      return new PartialProbe(0L, 0L, "", false);
+      return new PartialProbe(0L, 0L, "", false, null, null);
     }
   }
 
@@ -1220,14 +1412,21 @@ public class S3LogStorage implements LogStorageInterface {
   }
 
   private void putMergedPartial(
-      String partialKey, String existingBody, String newContent, Map<String, String> metadata) {
-    String mergedBody = existingBody + newContent;
+      String partialKey, PartialProbe probe, String newContent, Map<String, String> metadata) {
+    String mergedBody = probe.existingBody + newContent;
     PutObjectRequest.Builder putBuilder =
         PutObjectRequest.builder()
             .bucket(bucketName)
             .key(partialKey)
             .contentType("text/plain")
             .metadata(metadata);
+    // A competing server can append between the probe and this write. Requeue the batch if
+    // the object changed so the next flush appends to the newer version.
+    if (probe.eTag == null) {
+      putBuilder.ifNoneMatch("*");
+    } else {
+      putBuilder.ifMatch(probe.eTag);
+    }
     applySSEConfiguration(putBuilder);
     s3Client.putObject(
         putBuilder.build(), software.amazon.awssdk.core.sync.RequestBody.fromString(mergedBody));
@@ -1237,16 +1436,17 @@ public class S3LogStorage implements LogStorageInterface {
   // download to JVM), new content becomes part 2 (the last part, exempt from the 5MB minimum).
   // CompleteMultipartUpload atomically replaces partial.txt with the new metadata.
   private void concatenateViaMultipartUpload(
-      String partialKey, long existingSize, byte[] newContentBytes, Map<String, String> metadata) {
+      String partialKey, PartialProbe probe, byte[] newContentBytes, Map<String, String> metadata) {
     String uploadId = createMultipartUpload(partialKey, metadata);
     try {
-      CompletedPart copiedPart = uploadExistingAsPart(partialKey, uploadId, existingSize);
+      CompletedPart copiedPart = uploadExistingAsPart(partialKey, uploadId, probe);
       CompletedPart newPart = uploadNewContentAsPart(partialKey, uploadId, newContentBytes);
       s3Client.completeMultipartUpload(
           CompleteMultipartUploadRequest.builder()
               .bucket(bucketName)
               .key(partialKey)
               .uploadId(uploadId)
+              .ifMatch(probe.eTag)
               .multipartUpload(
                   CompletedMultipartUpload.builder().parts(copiedPart, newPart).build())
               .build());
@@ -1269,7 +1469,7 @@ public class S3LogStorage implements LogStorageInterface {
   }
 
   private CompletedPart uploadExistingAsPart(
-      String partialKey, String uploadId, long existingSize) {
+      String partialKey, String uploadId, PartialProbe probe) {
     UploadPartCopyResponse response =
         s3Client.uploadPartCopy(
             UploadPartCopyRequest.builder()
@@ -1279,7 +1479,8 @@ public class S3LogStorage implements LogStorageInterface {
                 .destinationKey(partialKey)
                 .uploadId(uploadId)
                 .partNumber(1)
-                .copySourceRange("bytes=0-" + (existingSize - 1))
+                .copySourceRange("bytes=0-" + (probe.size - 1))
+                .copySourceIfMatch(probe.eTag)
                 .build());
     return CompletedPart.builder().partNumber(1).eTag(response.copyPartResult().eTag()).build();
   }
@@ -1316,19 +1517,13 @@ public class S3LogStorage implements LogStorageInterface {
     }
   }
 
-  private static final class PartialProbe {
-    final long size;
-    final long priorFlushedLine;
-    final String existingBody;
-    final boolean useMpu;
-
-    PartialProbe(long size, long priorFlushedLine, String existingBody, boolean useMpu) {
-      this.size = size;
-      this.priorFlushedLine = priorFlushedLine;
-      this.existingBody = existingBody;
-      this.useMpu = useMpu;
-    }
-  }
+  private record PartialProbe(
+      long size,
+      long priorFlushedLine,
+      String existingBody,
+      boolean useMpu,
+      String generation,
+      String eTag) {}
 
   private void restorePendingFlush(String streamKey, List<String> snapshot) {
     List<String> queue = pendingFlush.computeIfAbsent(streamKey, k -> new ArrayList<>());

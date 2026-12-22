@@ -19,8 +19,8 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
+  Persona as PersonaIcon,
   SuccessfulTests,
-  User03,
   XCircle,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
@@ -60,7 +60,6 @@ import {
   getSettingPath,
 } from '../../../utils/RouterUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
-import './persona-details-page.less';
 
 const CUSTOMIZE_UI_KEY = 'customize-ui';
 
@@ -355,12 +354,14 @@ export const PersonaDetailsPage = () => {
         style={getLayoutGutter(0, 16)}>
         <Grid.Item className="layout-column" span={24}>
           <div className="d-flex justify-between items-start">
-            <div className="persona-details-title-container">
+            <div className="tw:w-19/20">
               <TitleBreadcrumb titleLinks={breadcrumb} />
               <EntityHeaderTitle
                 className="m-t-xs"
                 displayName={personaDetails.displayName}
-                icon={<FeaturedIcon color="brand" icon={User03} size="lg" />}
+                icon={
+                  <FeaturedIcon color="brand" icon={PersonaIcon} size="lg" />
+                }
                 name={personaDetails?.name}
                 serviceName={personaDetails.name}
               />

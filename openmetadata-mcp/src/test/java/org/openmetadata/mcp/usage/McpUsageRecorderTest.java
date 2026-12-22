@@ -33,10 +33,10 @@ import org.mockito.Mockito;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.app.AppExtension;
 import org.openmetadata.schema.entity.app.mcp.McpToolCallUsage;
+import org.openmetadata.schema.entity.app.mcp.McpToolCallUsage.TokenKind;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.apps.AbstractNativeApplication;
-import org.openmetadata.service.apps.ApplicationContext;
 import org.openmetadata.service.apps.bundles.mcp.McpAppConstants;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 
@@ -44,8 +44,6 @@ class McpUsageRecorderTest {
 
   private CollectionDAO.AppExtensionTimeSeries dao;
   private MockedStatic<Entity> entityStatic;
-  private MockedStatic<ApplicationContext> appContextStatic;
-  private ApplicationContext appContext;
 
   @BeforeEach
   void setUp() {
@@ -55,16 +53,11 @@ class McpUsageRecorderTest {
 
     entityStatic = Mockito.mockStatic(Entity.class);
     entityStatic.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
-
-    appContext = mock(ApplicationContext.class);
-    appContextStatic = Mockito.mockStatic(ApplicationContext.class);
-    appContextStatic.when(ApplicationContext::getInstance).thenReturn(appContext);
   }
 
   @AfterEach
   void tearDown() {
     entityStatic.close();
-    appContextStatic.close();
   }
 
   @Test
@@ -73,7 +66,7 @@ class McpUsageRecorderTest {
     stubMcpApp(appId, McpAppConstants.MCP_APP_NAME);
 
     long before = System.currentTimeMillis();
-    McpUsageRecorder.record("search_metadata", "alice", true, null, null, null);
+    McpUsageRecorder.record("search_metadata", callerNamed("alice"), true, null, null);
     long after = System.currentTimeMillis();
 
     ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
@@ -102,7 +95,7 @@ class McpUsageRecorderTest {
   void serializedJsonContainsGeneratedColumnFieldNames() {
     stubMcpApp(UUID.randomUUID(), McpAppConstants.MCP_APP_NAME);
 
-    McpUsageRecorder.record("any_tool", "alice", true, null, null, null);
+    McpUsageRecorder.record("any_tool", callerNamed("alice"), true, null, null);
 
     ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
     verify(dao).insert(json.capture(), eq("limits"));
@@ -115,9 +108,9 @@ class McpUsageRecorderTest {
 
   @Test
   void recordSkipsWhenMcpApplicationNotInitialized() {
-    when(appContext.getAppIfExists(McpAppConstants.MCP_APP_NAME)).thenReturn(null);
+    stubMcpAppLookup(null);
 
-    McpUsageRecorder.record("any_tool", "alice", true, null, null, null);
+    McpUsageRecorder.record("any_tool", callerNamed("alice"), true, null, null);
 
     verify(dao, never()).insert(anyString(), anyString());
   }
@@ -127,7 +120,7 @@ class McpUsageRecorderTest {
     stubMcpApp(UUID.randomUUID(), McpAppConstants.MCP_APP_NAME);
     doThrow(new RuntimeException("db down")).when(dao).insert(anyString(), eq("limits"));
 
-    McpUsageRecorder.record("create_entity", "alice", false, null, null, null);
+    McpUsageRecorder.record("create_entity", callerNamed("alice"), false, null, null);
 
     verify(dao, times(1)).insert(anyString(), eq("limits"));
   }
@@ -136,7 +129,7 @@ class McpUsageRecorderTest {
   void recordCapturesFailureFlag() {
     stubMcpApp(UUID.randomUUID(), McpAppConstants.MCP_APP_NAME);
 
-    McpUsageRecorder.record("patch_entity", "bob", false, null, null, null);
+    McpUsageRecorder.record("patch_entity", callerNamed("bob"), false, null, null);
 
     ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
     verify(dao).insert(json.capture(), eq("limits"));
@@ -149,7 +142,11 @@ class McpUsageRecorderTest {
     stubMcpApp(UUID.randomUUID(), McpAppConstants.MCP_APP_NAME);
 
     McpUsageRecorder.record(
-        "create_entity", "bob", false, 342L, McpToolCallUsage.ErrorCategory.AUTH, "Claude Desktop");
+        "create_entity",
+        new McpCaller("bob", "Claude Desktop", null, null, null),
+        false,
+        342L,
+        McpToolCallUsage.ErrorCategory.AUTH);
 
     ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
     verify(dao).insert(json.capture(), eq("limits"));
@@ -159,10 +156,58 @@ class McpUsageRecorderTest {
     assertThat(decoded.getClientName()).isEqualTo("Claude Desktop");
   }
 
+  @Test
+  void recordStoresTheCredentialOfTheCall() {
+    stubMcpApp(UUID.randomUUID(), McpAppConstants.MCP_APP_NAME);
+
+    McpUsageRecorder.record(
+        "search_metadata",
+        new McpCaller("alice", "Claude Desktop", TokenKind.BOT, null, "ingestion-bot"),
+        true,
+        null,
+        null);
+
+    ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
+    verify(dao).insert(json.capture(), eq("limits"));
+    McpToolCallUsage decoded = JsonUtils.readValue(json.getValue(), McpToolCallUsage.class);
+    assertThat(decoded.getTokenKind()).isEqualTo(TokenKind.BOT);
+    assertThat(decoded.getOauthClientId()).isNull();
+    assertThat(decoded.getActingBotUser()).isEqualTo("ingestion-bot");
+  }
+
+  @Test
+  void recordStoresTheClientOfAnOAuthCall() {
+    stubMcpApp(UUID.randomUUID(), McpAppConstants.MCP_APP_NAME);
+
+    McpUsageRecorder.record(
+        "search_metadata",
+        new McpCaller("alice", "Claude Desktop", TokenKind.O_AUTH, "client-1", null),
+        true,
+        null,
+        null);
+
+    ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
+    verify(dao).insert(json.capture(), eq("limits"));
+    McpToolCallUsage decoded = JsonUtils.readValue(json.getValue(), McpToolCallUsage.class);
+    assertThat(decoded.getTokenKind()).isEqualTo(TokenKind.O_AUTH);
+    assertThat(decoded.getOauthClientId()).isEqualTo("client-1");
+    assertThat(decoded.getActingBotUser()).isNull();
+  }
+
+  private static McpCaller callerNamed(String userName) {
+    return new McpCaller(userName, null, null, null, null);
+  }
+
   private void stubMcpApp(UUID appId, String appName) {
-    AbstractNativeApplication nativeApp = mock(AbstractNativeApplication.class);
-    App app = new App().withId(appId).withName(appName);
-    when(nativeApp.getApp()).thenReturn(app);
-    when(appContext.getAppIfExists(appName)).thenReturn(nativeApp);
+    stubMcpAppLookup(new App().withId(appId).withName(appName));
+  }
+
+  private void stubMcpAppLookup(App app) {
+    entityStatic
+        .when(
+            () ->
+                Entity.findEntityByNameOrNull(
+                    Entity.APPLICATION, McpAppConstants.MCP_APP_NAME, Include.ALL))
+        .thenReturn(app);
   }
 }

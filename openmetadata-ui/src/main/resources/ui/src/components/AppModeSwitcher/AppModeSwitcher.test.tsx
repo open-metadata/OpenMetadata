@@ -69,6 +69,11 @@ jest.mock('@openmetadata/ui-core-components', () => ({
     content,
   }: React.PropsWithChildren<{ content: React.ReactNode }>) =>
     React.createElement(React.Fragment, null, children, content),
+  Card: ({
+    children,
+    ...props
+  }: React.PropsWithChildren<Record<string, unknown>>) =>
+    React.createElement('div', props, children),
   Box: ({
     children,
     ...props
@@ -133,6 +138,30 @@ describe('AppModeSwitcher', () => {
     expect(getTrigger()).toHaveTextContent('label.classic mode');
   });
 
+  it('shows the mode as a short pill label in the AI rail', () => {
+    render(<AppModeSwitcher variant="pill" />);
+
+    expect(getTrigger()).toHaveTextContent(/^label\.classic$/);
+  });
+
+  it('shows the full mode sentence on the bordered sidebar card', () => {
+    render(<AppModeSwitcher variant="card" />);
+
+    expect(getTrigger()).toHaveTextContent('label.classic mode');
+    expect(getTrigger()).not.toHaveAttribute('aria-label');
+  });
+
+  it('names the icon-only trigger for the collapsed sidebar and still opens the switcher', () => {
+    render(<AppModeSwitcher variant="icon" />);
+
+    expect(getTrigger()).toHaveAccessibleName('label.classic mode');
+    expect(getTrigger()).toHaveTextContent(/^$/);
+
+    fireEvent.click(getTrigger());
+
+    expect(getCard()).toBeInTheDocument();
+  });
+
   it('renders both Classic and AI options', () => {
     render(<AppModeSwitcher />);
 
@@ -143,6 +172,38 @@ describe('AppModeSwitcher', () => {
     expect(getCard()).toBeInTheDocument();
     expect(screen.getByTestId('app-mode-option-classic')).toBeInTheDocument();
     expect(screen.getByTestId('app-mode-option-ai')).toBeInTheDocument();
+  });
+
+  it('shows the OpenMetadata mark on the classic-mode trigger', () => {
+    render(<AppModeSwitcher />);
+
+    expect(
+      screen
+        .getByTestId('app-mode-trigger-icon-classic')
+        .querySelector('[id^="logo-monogram-omd"]')
+    ).toBeInTheDocument();
+  });
+
+  it('shows the OpenMetadata mark, not the Collate one, on the trigger and both options', () => {
+    currentMode = 'ai';
+    render(<AppModeSwitcher />);
+    fireEvent.click(getTrigger());
+
+    expect(
+      screen
+        .getByTestId('app-mode-trigger-icon-ai')
+        .querySelector('[id^="logo-monogram-omd"]')
+    ).toBeInTheDocument();
+    expect(
+      screen
+        .getByTestId('app-mode-option-classic')
+        .querySelector('[id^="logo-monogram-omd"]')
+    ).toBeInTheDocument();
+    expect(
+      screen
+        .getByTestId('app-mode-option-ai')
+        .querySelector('[id^="logo-monogram-omd"]')
+    ).toBeInTheDocument();
   });
 
   it('both options are always enabled (Classic and AI both ship in-tree, no install-gate)', () => {

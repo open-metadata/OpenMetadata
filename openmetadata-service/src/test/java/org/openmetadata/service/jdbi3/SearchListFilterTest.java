@@ -51,6 +51,26 @@ public class SearchListFilterTest {
   }
 
   @Test
+  void testTestDefinitionConditionMatchesLowercasedFqn() {
+    SearchListFilter searchListFilter = new SearchListFilter();
+    searchListFilter.addQueryParam("testDefinition", "ColumnValuesToBeNotNull");
+    String actual = searchListFilter.getCondition(Entity.TEST_CASE);
+    String expected =
+        "{\"_source\": {\"exclude\": [\"fqnParts\",\"entityType\",\"suggest\"]},\"query\": {\"bool\": {\"filter\": [{\"term\": {\"testDefinition.fullyQualifiedName\": \"columnvaluestobenotnull\"}}]}}}";
+    assertEquals(expected, actual);
+  }
+
+  @Test
+  void testBlankTestDefinitionIsIgnored() {
+    SearchListFilter searchListFilter = new SearchListFilter();
+    searchListFilter.addQueryParam("testDefinition", " ");
+    String actual = searchListFilter.getCondition(Entity.TEST_CASE);
+    String expected =
+        "{\"_source\": {\"exclude\": [\"fqnParts\",\"entityType\",\"suggest\"]},\"query\": {\"match_all\": {}}}";
+    assertEquals(expected, actual);
+  }
+
+  @Test
   void testBlankTestCaseStatusesAreIgnored() {
     SearchListFilter searchListFilter = new SearchListFilter();
     searchListFilter.addQueryParam("testCaseStatus", " , ");
@@ -171,11 +191,24 @@ public class SearchListFilterTest {
     String actual = searchListFilter.getCondition(Entity.TABLE);
 
     assertTrue(
-        actual.contains("{\"term\": {\"domains.fullyQualifiedName\": \"finance.\\\"raw\\\"\"}}"));
+        actual.contains("{\"term\":{\"domains.fullyQualifiedName\":\"finance.\\\"raw\\\"\"}}"));
     assertTrue(
         actual.contains(
             "{\"nested\":{\"path\":\"owners\",\"query\":{\"terms\":{\"owners.id\":[\"owner1\", \"owner2\"]}},\"ignore_unmapped\":true}}"));
     assertTrue(actual.contains("{\"term\": {\"createdBy\": \"user\\\"name\"}}"));
+  }
+
+  @Test
+  void testDomainFilterMatchesTheDomainAndItsSubDomains() {
+    // e.g. Data Quality lists filtered by a parent domain keep test cases in its sub-domains
+    SearchListFilter searchListFilter = new SearchListFilter();
+    searchListFilter.addQueryParam("domains", "Sales");
+
+    String actual = searchListFilter.getCondition(Entity.TEST_CASE);
+
+    assertTrue(actual.contains("{\"term\":{\"domains.fullyQualifiedName\":\"Sales\"}}"));
+    assertTrue(actual.contains("{\"prefix\":{\"domains.fullyQualifiedName\":\"Sales.\"}}"));
+    assertFalse(actual.contains("must_not\":{\"exists"));
   }
 
   @Test
@@ -225,12 +258,10 @@ public class SearchListFilterTest {
     JsonNode actual = parse(searchListFilter.getCondition(Entity.CONTEXT_MEMORY));
 
     assertTrue(actual.at("/query/bool/filter/0/term/pinned").asBoolean());
-    assertEquals(
-        "asset-1",
-        actual.at("/query/bool/filter/1/bool/should/0/terms/primaryEntity.id/0").asText());
-    assertEquals(
-        "asset-2",
-        actual.at("/query/bool/filter/1/bool/should/0/terms/primaryEntity.id/1").asText());
+    JsonNode primaryMatch = actual.at("/query/bool/filter/1/bool/should/0/bool");
+    assertEquals("asset-1", primaryMatch.at("/filter/terms/primaryEntity.id/0").asText());
+    assertEquals("asset-2", primaryMatch.at("/filter/terms/primaryEntity.id/1").asText());
+    assertTrue(primaryMatch.at("/must_not/term/primaryEntity.deleted").asBoolean());
     assertEquals(
         "relatedEntities", actual.at("/query/bool/filter/1/bool/should/1/nested/path").asText());
     assertEquals(
@@ -256,7 +287,7 @@ public class SearchListFilterTest {
     searchListFilter.addQueryParam("tier", "Tier.Tier1");
     searchListFilter.addQueryParam("serviceName", "sample-service");
     searchListFilter.addQueryParam("dataQualityDimension", "Accuracy");
-    searchListFilter.addQueryParam("followedBy", "follower-id");
+    searchListFilter.addQueryParam("followedTableIds", "table-1,table-2");
 
     String actual = searchListFilter.getCondition(Entity.TEST_CASE);
 
@@ -276,7 +307,17 @@ public class SearchListFilterTest {
     assertTrue(actual.contains("{\"term\":{\"tier.tagFQN\":\"tier.tier1\"}}"));
     assertTrue(actual.contains("{\"term\": {\"service.name\": \"sample-service\"}}"));
     assertTrue(actual.contains("{\"term\": {\"dataQualityDimensionName\": \"Accuracy\"}}"));
-    assertTrue(actual.contains("{\"term\": {\"followers.keyword\": \"follower-id\"}}"));
+    assertTrue(actual.contains("{\"terms\": {\"table.id\": [\"table-1\",\"table-2\"]}}"));
+  }
+
+  @Test
+  void testTestCaseConditionMatchesNoTestWhenTheFollowerFollowsNoTable() {
+    SearchListFilter searchListFilter = new SearchListFilter();
+    searchListFilter.addQueryParam("followedTableIds", "");
+
+    String actual = searchListFilter.getCondition(Entity.TEST_CASE);
+
+    assertTrue(actual.contains("{\"terms\": {\"table.id\": []}}"));
   }
 
   @Test

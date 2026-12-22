@@ -12,7 +12,8 @@
  */
 
 import { AxiosError } from 'axios';
-import { get, isString } from 'lodash';
+import { get, isNil, isString } from 'lodash';
+import { NO_DATA_PLACEHOLDER } from '../constants/constants';
 import { VALIDATE_ESCAPE_START_END_REGEX } from '../constants/regex.constants';
 import { ClientErrors } from '../enums/Axios.enum';
 import i18n from './i18next/LocalUtil';
@@ -38,28 +39,6 @@ export const replaceSpaceWith_ = (text: string) => {
 
 export const replaceAllSpacialCharWith_ = (text: string) => {
   return text.replaceAll(/[&/\\#, +()$~%.'":*?<>{}]/g, '_');
-};
-
-export const getTrimmedContent = (content: string, limit: number) => {
-  const lines = content.split('\n');
-  // Selecting the content in three lines
-  const contentInThreeLines = lines.slice(0, 3).join('\n');
-
-  const slicedContent = contentInThreeLines.slice(0, limit);
-
-  // Logic for eliminating any broken words at the end
-  // To avoid any URL being cut
-  const words = slicedContent.split(' ');
-  const wordsCount = words.length;
-
-  if (wordsCount === 1) {
-    return slicedContent;
-  }
-
-  // Eliminate word at the end to avoid using broken words
-  const refinedContent = words.slice(0, wordsCount - 1);
-
-  return refinedContent.join(' ');
 };
 
 export const removeOuterEscapes = (input: string) => {
@@ -139,7 +118,7 @@ export const getQueryWithSlash = (query: string): string => {
   return result;
 };
 
-const SAFE_URL_PROTOCOLS = ['http:', 'https:'];
+const SAFE_URL_PROTOCOLS = new Set(['http:', 'https:']);
 
 /**
  * Returns the URL only when it is an absolute http(s) URL, otherwise undefined.
@@ -152,10 +131,24 @@ export const getSafeHttpUrl = (url?: string): string | undefined => {
   }
 
   try {
-    return SAFE_URL_PROTOCOLS.includes(new URL(url).protocol) ? url : undefined;
+    return SAFE_URL_PROTOCOLS.has(new URL(url).protocol) ? url : undefined;
   } catch {
     return undefined;
   }
+};
+
+/**
+ * Returns the URL only when it is an http(s) URL whose origin is not this app's,
+ * otherwise undefined. Use before setting an iframe `src`: a frame of this app's
+ * own origin keeps that origin, so a sandbox would not isolate it. Only the URL
+ * itself is checked, not where it redirects.
+ */
+export const getSafeEmbedUrl = (url?: string): string | undefined => {
+  const safeUrl = getSafeHttpUrl(url);
+
+  return safeUrl && new URL(safeUrl).origin !== window.location.origin
+    ? safeUrl
+    : undefined;
 };
 
 /**
@@ -205,9 +198,11 @@ export const isValidJSONString = (data?: string): boolean => {
   return false;
 };
 
-export const bytesToSize = (bytes: number) => {
+export const bytesToSize = (bytes?: number | null) => {
   const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
-  if (bytes === 0) {
+  if (isNil(bytes)) {
+    return NO_DATA_PLACEHOLDER;
+  } else if (bytes === 0) {
     return `${bytes} ${sizes[0]}`;
   } else if (bytes < 0) {
     return `N/A`;
@@ -489,3 +484,18 @@ export function removeAttachmentsWithoutUrl(htmlString: string): string {
 
   return doc.body.innerHTML;
 }
+
+/**
+ * React keys for a list whose values can repeat and carry no id: a repeated
+ * value gets its occurrence number, so the key still comes from the data.
+ */
+export const toUniqueKeys = (values: string[]): string[] => {
+  const occurrences = new Map<string, number>();
+
+  return values.map((value) => {
+    const occurrence = (occurrences.get(value) ?? 0) + 1;
+    occurrences.set(value, occurrence);
+
+    return occurrence === 1 ? value : `${value}\u0000${occurrence}`;
+  });
+};

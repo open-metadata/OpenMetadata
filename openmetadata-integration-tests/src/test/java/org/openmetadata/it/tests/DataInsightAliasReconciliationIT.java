@@ -18,9 +18,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchClient;
@@ -37,26 +44,41 @@ import org.openmetadata.service.search.SearchRepository;
  * {@link SearchRepository#createMissingIndexes()} so a cluster that predates the alias — an upgraded
  * cluster, or one whose alias a past reindex dropped — gets it back. This exercises that startup
  * reconciliation against the live cluster.
+ *
+ * <p>It detaches a shared Data Insights alias, so it holds {@link
+ * SharedResourceLocks#DATA_INSIGHTS_STREAMS}, and it runs {@code createMissingIndexes()} over every
+ * entity type, so it holds {@link SharedResourceLocks#SEARCH_INDEX_APP} to stay clear of a reindex
+ * alias swap.
  */
+@ResourceLock(
+    value = SharedResourceLocks.DATA_INSIGHTS_STREAMS,
+    mode = ResourceAccessMode.READ_WRITE)
+@ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ_WRITE)
+@Execution(ExecutionMode.SAME_THREAD)
 public class DataInsightAliasReconciliationIT {
-
-  private static final String DQ_ENTITY = Entity.TEST_CASE_RESOLUTION_STATUS;
 
   @BeforeAll
   static void setup() {
     SdkClients.adminClient();
   }
 
-  @Test
-  void startupReconciliationReattachesDataInsightAlias() {
+  /** The live indices aliased under di-data-assets-*: test results and incident history. */
+  static Stream<String> dataInsightAliasedEntities() {
+    return Stream.of(Entity.TEST_CASE_RESOLUTION_STATUS, Entity.TEST_CASE_RESULT);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("dataInsightAliasedEntities")
+  void startupReconciliationReattachesDataInsightAlias(String entityType) {
     SearchRepository repo = Entity.getSearchRepository();
     SearchClient client = repo.getSearchClient();
     String clusterAlias = repo.getClusterAlias();
-    IndexMapping mapping = repo.getIndexMapping(DQ_ENTITY);
+    IndexMapping mapping = repo.getIndexMapping(entityType);
 
     List<String> dataInsightAliases = mapping.getDataInsightAliases(clusterAlias);
     assertFalse(
-        dataInsightAliases.isEmpty(), DQ_ENTITY + " must declare a Data Insights alias in mapping");
+        dataInsightAliases.isEmpty(),
+        entityType + " must declare a Data Insights alias in mapping");
     String dataInsightAlias = dataInsightAliases.getFirst();
     String canonicalIndex = mapping.getIndexName(clusterAlias);
 

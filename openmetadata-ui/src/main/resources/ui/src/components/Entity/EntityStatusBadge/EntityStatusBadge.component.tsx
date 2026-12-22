@@ -11,26 +11,35 @@
  *  limitations under the License.
  */
 import { Box, Divider } from '@openmetadata/ui-core-components';
-
 import { EntityStatus } from '../../../generated/entity/data/glossaryTerm';
-import { getEntityStatusClass } from '../../../utils/EntityStatusUtils';
-import StatusBadge from '../../common/StatusBadge/StatusBadge.component';
+import { EntityStageBadge } from './EntityStageBadge';
+import { PendingRequestMenu } from './PendingRequestMenu';
 
 export interface EntityStatusBadgeProps {
   status: EntityStatus;
   showDivider?: boolean;
+  /** With {@link entityId} and {@link fqn}, hovering the badge shows who set the status. */
+  entityType?: string;
+  entityId?: string;
+  fqn?: string;
+  /** Stage a user asked the asset's lifecycle to move it to, shown until the lifecycle decides. */
+  requestedStage?: EntityStatus;
+  /** The pending request's task, opened from its badge. */
+  requestTaskId?: string;
 }
 
 export const EntityStatusBadge = ({
   status,
   showDivider = true,
+  entityType,
+  entityId,
+  fqn,
+  requestedStage,
+  requestTaskId,
 }: EntityStatusBadgeProps) => {
-  // Do not show badge for 'Unprocessed' status
-  if (status === EntityStatus.Unprocessed) {
-    return null;
-  }
+  const showStage = status !== EntityStatus.Unprocessed;
 
-  return (
+  return showStage || requestedStage ? (
     <Box
       inline
       align="center"
@@ -38,7 +47,22 @@ export const EntityStatusBadge = ({
       gap={2}
       itemClassName="layout-space-item">
       {showDivider && <Divider className="m-x-xs h-6" orientation="vertical" />}
-      <StatusBadge label={status} status={getEntityStatusClass(status)} />
+      {showStage && (
+        <EntityStageBadge
+          entityId={entityId}
+          entityType={entityType}
+          fqn={fqn}
+          status={status}
+        />
+      )}
+      {requestedStage && (
+        <PendingRequestMenu
+          entityType={entityType}
+          fqn={fqn}
+          requestTaskId={requestTaskId}
+          requestedStage={requestedStage}
+        />
+      )}
     </Box>
-  );
+  ) : null;
 };

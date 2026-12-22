@@ -15,7 +15,6 @@ import {
   Button,
   Card,
   Dialog,
-  Divider,
   Modal,
   ModalOverlay,
   PaginationCardWithControls,
@@ -25,6 +24,10 @@ import {
 import { AxiosError } from 'axios';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useDrawerFooter } from '../../components/common/atoms/drawer/useDrawerFooter';
+import { useDrawerHeader } from '../../components/common/atoms/drawer/useDrawerHeader';
+import NoSearchResultsPlaceholder from '../../components/common/EmptyPlaceholder/NoSearchResultsPlaceholder';
+import Searchbar from '../../components/common/SearchBarComponent/SearchBar.component';
 import TitleBreadcrumb from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { TitleBreadcrumbProps } from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.interface';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
@@ -45,6 +48,7 @@ import {
 } from '../../rest/ontologyAPI';
 import { getSettingPageEntityBreadCrumb } from '../../utils/GlobalSettingsUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
+import { filterRelationshipTypes } from './RelationshipType.utils';
 import RelationshipTypeForm from './RelationshipTypeForm';
 import {
   DEFAULT_RELATIONSHIP_TYPE_FORM,
@@ -130,6 +134,7 @@ const GlossaryTermRelationSettingsPage = () => {
   );
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [currentPage, setCurrentPage] = useState(1);
+  const [searchText, setSearchText] = useState('');
   const [pageSize, setPageSize] = usePageSizeState();
 
   const breadcrumbs: TitleBreadcrumbProps['titleLinks'] = useMemo(
@@ -140,15 +145,27 @@ const GlossaryTermRelationSettingsPage = () => {
       ),
     [t]
   );
+  const filteredRelationshipTypes = useMemo(
+    () => filterRelationshipTypes(relationshipTypes, searchText),
+    [relationshipTypes, searchText]
+  );
   const visibleRelationshipTypes = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
 
-    return relationshipTypes.slice(start, start + pageSize);
-  }, [currentPage, pageSize, relationshipTypes]);
+    return filteredRelationshipTypes.slice(start, start + pageSize);
+  }, [currentPage, filteredRelationshipTypes, pageSize]);
   const totalPages = Math.max(
-    Math.ceil(relationshipTypes.length / pageSize),
+    Math.ceil(filteredRelationshipTypes.length / pageSize),
     1
   );
+
+  const hasNoSearchResults =
+    Boolean(searchText) && filteredRelationshipTypes.length === 0;
+
+  const handleSearch = useCallback((text: string) => {
+    setSearchText(text);
+    setCurrentPage(1);
+  }, []);
 
   const fetchRelationshipTypes = useCallback(async () => {
     setIsLoading(true);
@@ -222,9 +239,18 @@ const GlossaryTermRelationSettingsPage = () => {
         relationshipTypes,
         saved
       );
+      // Drop a search the saved type no longer matches, so the row stays visible.
+      const nextSearchText = filterRelationshipTypes([saved], searchText).length
+        ? searchText
+        : '';
       setRelationshipTypes(updatedRelationshipTypes);
+      setSearchText(nextSearchText);
       setCurrentPage(
-        getRelationshipTypePage(updatedRelationshipTypes, saved.id, pageSize)
+        getRelationshipTypePage(
+          filterRelationshipTypes(updatedRelationshipTypes, nextSearchText),
+          saved.id,
+          pageSize
+        )
       );
       closeForm();
       showSuccessToast(
@@ -251,6 +277,7 @@ const GlossaryTermRelationSettingsPage = () => {
     formValues,
     pageSize,
     relationshipTypes,
+    searchText,
     t,
   ]);
 
@@ -272,7 +299,12 @@ const GlossaryTermRelationSettingsPage = () => {
         );
         setRelationshipTypes(updatedRelationshipTypes);
         setCurrentPage((page) =>
-          clampPage(page, updatedRelationshipTypes.length, pageSize)
+          clampPage(
+            page,
+            filterRelationshipTypes(updatedRelationshipTypes, searchText)
+              .length,
+            pageSize
+          )
         );
         setDeleteTarget(undefined);
         showSuccessToast(
@@ -291,7 +323,7 @@ const GlossaryTermRelationSettingsPage = () => {
         setIsSaving(false);
       }
     },
-    [pageSize, relationshipTypes, t]
+    [pageSize, relationshipTypes, searchText, t]
   );
 
   const confirmDelete = useCallback(async () => {
@@ -299,6 +331,30 @@ const GlossaryTermRelationSettingsPage = () => {
       await deleteSelectedRelationshipType(deleteTarget);
     }
   }, [deleteSelectedRelationshipType, deleteTarget]);
+
+  const [drawerTitleKey, saveLabelKey] = editingRelationshipType
+    ? ['label.edit-entity', 'label.update']
+    : ['label.add-entity', 'label.add'];
+  const drawerTitle = t(drawerTitleKey, { entity: t('label.relation-type') });
+
+  const { drawerHeader } = useDrawerHeader({
+    title: drawerTitle,
+    onClose: closeForm,
+  });
+
+  const { drawerFooter } = useDrawerFooter({
+    secondaryButton: {
+      label: t('label.cancel'),
+      testId: 'cancel-btn',
+      onClick: closeForm,
+    },
+    primaryButton: {
+      label: t(saveLabelKey),
+      testId: 'save-btn',
+      loading: isSaving,
+      onClick: saveRelationshipType,
+    },
+  });
 
   return (
     <PageLayoutV1 pageTitle={t('label.glossary-term-relation-plural')}>
@@ -324,11 +380,30 @@ const GlossaryTermRelationSettingsPage = () => {
           ) : null}
         </Card>
 
+        <Searchbar
+          removeMargin
+          showClearSearch
+          containerClassName="tw:w-full tw:max-w-86"
+          placeholder={t('label.search-entity', {
+            entity: t('label.glossary-term-relation-plural'),
+          })}
+          searchBarDataTestId="relation-type-search"
+          searchValue={searchText}
+          typingInterval={300}
+          onSearch={handleSearch}
+        />
+
         {isLoading ? (
           <div className="tw:py-8 tw:text-center tw:text-sm tw:text-tertiary">
             {t('label.loading')}
           </div>
-        ) : (
+        ) : null}
+        {!isLoading && hasNoSearchResults ? (
+          <Card className="tw:relative tw:min-h-60 tw:w-full">
+            <NoSearchResultsPlaceholder />
+          </Card>
+        ) : null}
+        {isLoading || hasNoSearchResults ? null : (
           // A block, not a fragment: the parent's flex gap would split the
           // pager (a footer with no top edge) from the table card above it.
           <div>
@@ -339,7 +414,7 @@ const GlossaryTermRelationSettingsPage = () => {
               onDelete={setDeleteTarget}
               onEdit={openEditForm}
             />
-            {relationshipTypes.length > PAGE_SIZE_BASE ? (
+            {filteredRelationshipTypes.length > PAGE_SIZE_BASE ? (
               <PaginationCardWithControls
                 page={currentPage}
                 pageSize={pageSize}
@@ -356,62 +431,24 @@ const GlossaryTermRelationSettingsPage = () => {
         )}
 
         <SlideoutMenu
-          aria-label={t(
-            editingRelationshipType ? 'label.edit-entity' : 'label.add-entity',
-            { entity: t('label.relation-type') }
-          )}
+          aria-label={drawerTitle}
           data-testid="relation-type-drawer"
-          dialogClassName="tw:overflow-hidden!"
           isOpen={isFormOpen}
-          width={500}
+          variant="floating"
           onOpenChange={(open) => !open && closeForm()}>
-          {() => (
-            <>
-              <SlideoutMenu.Header onClose={closeForm}>
-                <Typography as="h4">
-                  {t(
-                    editingRelationshipType
-                      ? 'label.edit-entity'
-                      : 'label.add-entity',
-                    { entity: t('label.relation-type') }
-                  )}
-                </Typography>
-              </SlideoutMenu.Header>
-              <Divider orientation="horizontal" />
-              <SlideoutMenu.Content className="tw:min-h-0 tw:flex-1">
-                <RelationshipTypeForm
-                  errors={formErrors}
-                  isEditing={Boolean(editingRelationshipType)}
-                  values={formValues}
-                  onChange={(values) => {
-                    setFormValues(values);
-                    setFormErrors({});
-                  }}
-                />
-              </SlideoutMenu.Content>
-              <SlideoutMenu.Footer>
-                <div className="tw:flex tw:w-full tw:justify-end tw:gap-2">
-                  <Button
-                    color="secondary"
-                    data-testid="cancel-btn"
-                    size="sm"
-                    onClick={closeForm}>
-                    {t('label.cancel')}
-                  </Button>
-                  <Button
-                    color="primary"
-                    data-testid="save-btn"
-                    isLoading={isSaving}
-                    size="sm"
-                    onClick={saveRelationshipType}>
-                    {editingRelationshipType
-                      ? t('label.update')
-                      : t('label.add')}
-                  </Button>
-                </div>
-              </SlideoutMenu.Footer>
-            </>
-          )}
+          {drawerHeader}
+          <SlideoutMenu.Content>
+            <RelationshipTypeForm
+              errors={formErrors}
+              isEditing={Boolean(editingRelationshipType)}
+              values={formValues}
+              onChange={(values) => {
+                setFormValues(values);
+                setFormErrors({});
+              }}
+            />
+          </SlideoutMenu.Content>
+          {drawerFooter}
         </SlideoutMenu>
 
         <ModalOverlay

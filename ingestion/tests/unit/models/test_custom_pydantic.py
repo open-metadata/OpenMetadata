@@ -1,9 +1,13 @@
 import json
+import os
 import uuid
 from unittest import TestCase
-from urllib.parse import quote_plus
+from unittest.mock import patch
+from urllib.parse import quote, quote_plus
 
 import pytest
+from botocore.stub import Stubber
+from kubernetes.client.exceptions import ApiException
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import SecretStr
 
@@ -46,8 +50,16 @@ from metadata.generated.schema.type.basic import (
 )
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.connections.builders import get_password_secret
-from metadata.ingestion.models.custom_pydantic import BaseModel, CustomSecretStr
-from metadata.utils.secrets.secrets_manager import SecretsManager
+from metadata.ingestion.models.custom_pydantic import (
+    BaseModel,
+    CustomSecretStr,
+    SecretReferenceError,
+)
+from metadata.utils.secrets.secrets_manager import (
+    HIDDEN_REFERENCE,
+    SecretsManager,
+    loggable_reference,
+)
 from metadata.utils.secrets.secrets_manager_factory import SecretsManagerFactory
 from metadata.utils.singleton import Singleton
 
@@ -976,6 +988,201 @@ class TestNullSecretResolution:
         assert quote_plus(resolved) == ""
 
 
+class _UnreadableSecretsManager(SecretsManager):
+    """Test double for a secrets manager that cannot return the referenced secret. Like real
+    providers, its error repeats the id it was asked for."""
+
+    def get_string_value(self, secret_id: str) -> str:
+        self.asked = [*getattr(self, "asked", []), secret_id]
+        raise KeyError(f"no secret named {secret_id}")
+
+
+class TestUnresolvableSecretReference:
+    """A ``secret:`` reference the secrets manager cannot return must stop the caller with an
+    error naming the reference and the provider, never come back as the credential itself."""
+
+    EXTERNAL_SECRET_REFERENCE = "secret:/external/path/to/db/password"
+    SECRET_ID = "/external/path/to/db/password"
+
+    @pytest.fixture(autouse=True)
+    def clean_singletons(self):
+        Singleton.clear_all()
+        yield
+        Singleton.clear_all()
+
+    @pytest.fixture
+    def aws_secrets_manager(self, monkeypatch):
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+        monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+        monkeypatch.delenv("AWS_SESSION_TOKEN", raising=False)
+        return SecretsManagerFactory(SecretsManagerProvider.aws, SecretsManagerClientLoader.env).get_secrets_manager()
+
+    def test_failed_read_names_the_reference_and_the_provider(self, aws_secrets_manager):
+        with Stubber(aws_secrets_manager.client) as aws:
+            aws.add_client_error(
+                "get_secret_value",
+                service_error_code="ResourceNotFoundException",
+                expected_params={"SecretId": self.SECRET_ID},
+            )
+            with pytest.raises(SecretReferenceError) as error:
+                CustomSecretStr(self.EXTERNAL_SECRET_REFERENCE).get_secret_value()
+
+        assert self.EXTERNAL_SECRET_REFERENCE in str(error.value)
+        assert f"[{SecretsManagerProvider.aws.value}]" in str(error.value)
+
+    def test_a_credential_typed_as_the_reference_stays_out_of_logs_and_the_error(self, aws_secrets_manager, caplog):
+        key = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----"
+        with Stubber(aws_secrets_manager.client) as aws:
+            aws.add_client_error(
+                "get_secret_value",
+                service_error_code="ResourceNotFoundException",
+                expected_params={"SecretId": key},
+            )
+            with caplog.at_level("DEBUG"), pytest.raises(SecretReferenceError) as error:
+                CustomSecretStr(f"secret:{key}").get_secret_value()
+
+        assert "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" not in str(error.value)
+        assert "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" not in caplog.text
+        assert f"[secret:{HIDDEN_REFERENCE}]" in str(error.value)
+
+    def test_a_kubernetes_error_with_the_id_in_its_url_stays_out_of_logs_and_the_error(self, caplog):
+        key_body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"
+        typed = f"-----BEGIN PRIVATE KEY-----\n{key_body}\n-----END PRIVATE KEY-----"
+        url_error = ConnectionError(
+            f"Max retries exceeded with url: /api/v1/namespaces/default/secrets/{quote(typed, safe='')}"
+        )
+        with (
+            patch("metadata.utils.secrets.kubernetes_secrets_manager.config"),
+            patch("metadata.utils.secrets.kubernetes_secrets_manager.client") as kubernetes_client,
+            patch.dict(os.environ, {"KUBERNETES_NAMESPACE": "default"}),
+        ):
+            kubernetes_client.CoreV1Api.return_value.read_namespaced_secret.side_effect = url_error
+            SecretsManagerFactory(SecretsManagerProvider.kubernetes, SecretsManagerClientLoader.env)
+            with caplog.at_level("DEBUG"), pytest.raises(SecretReferenceError) as error:
+                CustomSecretStr(f"secret:{typed}").get_secret_value()
+
+        assert key_body not in str(error.value)
+        assert key_body not in caplog.text
+
+    def test_readable_reference_still_resolves(self, aws_secrets_manager):
+        with Stubber(aws_secrets_manager.client) as aws:
+            aws.add_response(
+                "get_secret_value",
+                {"SecretString": RESOLVED_EXTERNAL_SECRET},
+                {"SecretId": self.SECRET_ID},
+            )
+            resolved = CustomSecretStr(self.EXTERNAL_SECRET_REFERENCE).get_secret_value()
+
+        assert resolved == RESOLVED_EXTERNAL_SECRET
+
+    def test_aws_secret_stored_as_null_still_resolves_to_empty_string(self, aws_secrets_manager):
+        with Stubber(aws_secrets_manager.client) as aws:
+            aws.add_response("get_secret_value", {"SecretString": "null"}, {"SecretId": self.SECRET_ID})
+            resolved = CustomSecretStr(self.EXTERNAL_SECRET_REFERENCE).get_secret_value()
+
+        assert resolved == ""
+
+    def test_missing_kubernetes_secret_hides_the_reference_and_names_the_provider(self):
+        reference = "secret:db-password"
+        with (
+            patch("metadata.utils.secrets.kubernetes_secrets_manager.config"),
+            patch("metadata.utils.secrets.kubernetes_secrets_manager.client") as kubernetes_client,
+            patch.dict(os.environ, {"KUBERNETES_NAMESPACE": "default"}),
+        ):
+            kubernetes_client.CoreV1Api.return_value.read_namespaced_secret.side_effect = ApiException(status=404)
+            SecretsManagerFactory(SecretsManagerProvider.kubernetes, SecretsManagerClientLoader.env)
+            with pytest.raises(SecretReferenceError) as error:
+                CustomSecretStr(reference).get_secret_value()
+
+        assert f"[secret:{HIDDEN_REFERENCE}]" in str(error.value)
+        assert "db-password" not in str(error.value)
+        assert "(ValueError, 404)" in str(error.value)
+        assert f"[{SecretsManagerProvider.kubernetes.value}]" in str(error.value)
+
+    def test_connection_password_is_not_the_reference_when_the_read_fails(self):
+        factory = SecretsManagerFactory(SecretsManagerProvider.db, SecretsManagerClientLoader.noop)
+        factory.secrets_manager = _UnreadableSecretsManager()
+        connection = MysqlConnection(
+            username="user",
+            authType=BasicAuth(password=self.EXTERNAL_SECRET_REFERENCE),
+            hostPort="localhost:3306",
+        )
+
+        with pytest.raises(SecretReferenceError, match="no secret named"):
+            get_password_secret(connection).get_secret_value()
+
+    def test_only_the_leading_prefix_is_removed_from_the_secret_id(self):
+        """The server strips exactly the leading `secret:`; an id that contains it again is kept whole."""
+        factory = SecretsManagerFactory(SecretsManagerProvider.db, SecretsManagerClientLoader.noop)
+        manager = _UnreadableSecretsManager()
+        manager.asked = []
+        factory.secrets_manager = manager
+
+        with pytest.raises(SecretReferenceError):
+            CustomSecretStr("secret:/team/secret:key").get_secret_value()
+
+        assert manager.asked == ["/team/secret:key"]
+
+    def test_a_typed_credential_does_not_come_back_through_the_managers_error(self, caplog):
+        factory = SecretsManagerFactory(SecretsManagerProvider.db, SecretsManagerClientLoader.noop)
+        factory.secrets_manager = _UnreadableSecretsManager()
+
+        with caplog.at_level("DEBUG"), pytest.raises(SecretReferenceError) as error:
+            CustomSecretStr("secret:hunter2").get_secret_value()
+
+        assert "hunter2" not in str(error.value)
+        assert error.value.__cause__ is None
+        assert error.value.__suppress_context__
+        assert "hunter2" not in caplog.text
+
+    def test_skipping_the_secrets_manager_keeps_the_reference(self):
+        factory = SecretsManagerFactory(SecretsManagerProvider.db, SecretsManagerClientLoader.noop)
+        factory.secrets_manager = _UnreadableSecretsManager()
+
+        raw = CustomSecretStr(self.EXTERNAL_SECRET_REFERENCE).get_secret_value(skip_secret_manager=True)
+
+        assert raw == self.EXTERNAL_SECRET_REFERENCE
+
+
+class TestSecretPrefixUnderDbProvider:
+    """The DB provider stores secrets itself and never hands out references, so a value that
+    starts with ``secret:`` is the literal password and must reach the source unchanged."""
+
+    LITERAL_PASSWORD = "secret:abc"
+
+    @pytest.fixture(autouse=True)
+    def clean_singletons(self):
+        Singleton.clear_all()
+        yield
+        Singleton.clear_all()
+
+    def test_db_provider_returns_the_literal_value(self):
+        factory = SecretsManagerFactory(SecretsManagerProvider.db, SecretsManagerClientLoader.noop)
+
+        with patch.object(factory.get_secrets_manager(), "get_string_value") as get_string_value:
+            resolved = CustomSecretStr(self.LITERAL_PASSWORD).get_secret_value()
+
+        assert resolved == self.LITERAL_PASSWORD
+        get_string_value.assert_not_called()
+
+    def test_db_provider_connection_password_is_the_literal_value(self):
+        SecretsManagerFactory(SecretsManagerProvider.db, SecretsManagerClientLoader.noop)
+        connection = MysqlConnection(
+            username="user",
+            authType=BasicAuth(password=self.LITERAL_PASSWORD),
+            hostPort="localhost:3306",
+        )
+
+        assert get_password_secret(connection).get_secret_value() == self.LITERAL_PASSWORD
+
+    def test_external_provider_still_resolves_the_reference(self):
+        factory = SecretsManagerFactory(SecretsManagerProvider.db, SecretsManagerClientLoader.noop)
+        factory.secrets_manager = _FakeExternalSecretsManager()
+
+        assert CustomSecretStr(self.LITERAL_PASSWORD).get_secret_value() == RESOLVED_EXTERNAL_SECRET
+
+
 class DashboardDataModelTransformationTest(TestCase):
     """Test DashboardDataModel transformations with nested children and reserved keywords."""
 
@@ -1265,3 +1472,19 @@ class DashboardDataModelTransformationTest(TestCase):
 
         assert model_none_children.name.root == 'test"model'
         assert model_none_children.columns[0].name.root == 'parent"column'
+
+
+@pytest.mark.parametrize(
+    ("secret_id", "shown"),
+    [
+        ("/collate/acme-pov/database/mysql_prod/password", True),
+        ("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", False),
+        ("/9j/4AAQSkZJRg+ABAQ/EASAB=", False),
+        ("hunter2", False),
+        ("db-password", False),
+        ("/" + "a/" * 300 + "b", False),
+        (None, False),
+    ],
+)
+def test_only_a_server_made_reference_is_shown(secret_id, shown):
+    assert loggable_reference(secret_id) == (secret_id if shown else HIDDEN_REFERENCE)

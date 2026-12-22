@@ -30,7 +30,12 @@
         "UNDECLARED_CLASS",
         "INVALID_CLASS_KIND",
         "SUBCLASS_CYCLE",
-        "DISJOINT_CLASH"
+        "SUBPROPERTY_CYCLE",
+        "DISJOINT_CLASH",
+        "DUPLICATE_DISPLAY_NAME",
+        "SHAPE_CARDINALITY_CONFLICT",
+        "SHAPE_EMPTY_VALUE_LIST",
+        "SHAPE_INVALID_CONSTRAINT"
       ]
     }
   },

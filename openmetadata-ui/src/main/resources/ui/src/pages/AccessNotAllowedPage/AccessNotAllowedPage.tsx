@@ -12,10 +12,8 @@
  */
 import { Typography } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as NoAccessPlaceHolderIcon } from '../../assets/svg/no-access-placeholder.svg';
 import DocumentTitle from '../../components/common/DocumentTitle/DocumentTitle';
 import PermissionPlaceholder from '../../components/common/EmptyPlaceholder/PermissionPlaceholder';
-import { SIZE } from '../../enums/common.enum';
 
 const AccessNotAllowedPage = () => {
   const { t } = useTranslation();
@@ -27,17 +25,15 @@ const AccessNotAllowedPage = () => {
         footer={
           <>
             <DocumentTitle title={t('label.access-denied')} />
-            <Typography as="p" className="w-80" style={{ marginBottom: '0' }}>
+            <Typography
+              as="p"
+              className="w-80"
+              color="secondary"
+              size="text-xs"
+              style={{ marginBottom: '0' }}>
               {t('message.error-self-signup-disabled')}
             </Typography>
           </>
-        }
-        icon={
-          <NoAccessPlaceHolderIcon
-            data-testid="no-data-image"
-            height={SIZE.LARGE}
-            width={SIZE.LARGE}
-          />
         }
       />
     </div>

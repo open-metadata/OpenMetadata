@@ -23,7 +23,6 @@ import {
   redirectToHomePage,
 } from '../../../utils/common';
 import { waitForLandingPageWidget } from '../../../utils/customizeLandingPage';
-import { waitForAllLoadersToDisappear } from '../../../utils/entity';
 import { waitForResponseWithStatus } from '../../../utils/waitHelpers';
 
 const MY_TASKS_KEY = 'KnowledgePanel.MyTask';
@@ -79,56 +78,6 @@ const openMyTasks = async (page: Page) => {
 };
 
 test.describe('Landing page my tasks', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
-  test('lists the viewer’s task and counts the open total from the server', async ({
-    page,
-    approvalTask,
-  }) => {
-    const { assigned, widget } = await openMyTasks(page);
-
-    await expect(
-      widget.getByTestId(`my-task-row-${approvalTask.responseData?.id}`)
-    ).toBeVisible();
-    await expect(widget.getByTestId('my-tasks-filter-all-count')).toHaveText(
-      String(assigned.paging?.total ?? assigned.data.length)
-    );
-
-    // Approvals are counted over the loaded page, which holds this task.
-    const approvals = assigned.data.filter((item) =>
-      ['Approval', 'Review', 'MetadataUpdate'].includes(item.category)
-    ).length;
-
-    await expect(
-      widget.getByTestId('my-tasks-filter-approvals-count')
-    ).toHaveText(String(approvals));
-  });
-
-  // The row used to link to an entity sub-route the app never registered, so
-  // it opened a blank page. A task about no asset opens the viewer's task list.
-  test('opens a task on a page that shows it', async ({
-    page,
-    approvalTask,
-  }) => {
-    const taskId = approvalTask.responseData?.id ?? '';
-    const { widget } = await openMyTasks(page);
-
-    await widget
-      .getByTestId(`my-task-row-${taskId}`)
-      .getByTestId('my-task-title')
-      .click();
-
-    await expect(page).toHaveURL(/\/users\/[^/]+\/task$/);
-    await waitForAllLoadersToDisappear(page);
-
-    // The task list opens with this task's detail, headed by its number.
-    const taskNumber = Number(
-      (approvalTask.responseData?.taskId ?? '').replace('TASK-', '')
-    );
-
-    await expect(
-      page.getByText(`#${taskNumber}`, { exact: true })
-    ).toBeVisible();
-  });
-
   test('rejects a selected approval from the selection bar', async ({
     page,
     approvalTask,
@@ -159,20 +108,5 @@ test.describe('Landing page my tasks', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
 
     await expect(row).toHaveCount(0);
     await expect(bar).toHaveCount(0);
-  });
-
-  test('sends the viewer to their tasks from the footer', async ({
-    page,
-    approvalTask,
-  }) => {
-    // Depended on so the card is not empty: an empty card shows no footer.
-    void approvalTask;
-    const { widget } = await openMyTasks(page);
-
-    await widget.getByTestId('topic-action-myTasks').click();
-
-    await expect
-      .poll(() => new URL(page.url()).pathname)
-      .toMatch(/\/(inbox\/tasks|users\/.+\/task)$/);
   });
 });

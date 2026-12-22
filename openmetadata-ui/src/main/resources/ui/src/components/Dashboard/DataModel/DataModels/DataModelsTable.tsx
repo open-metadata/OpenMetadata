@@ -37,6 +37,7 @@ import { Paging } from '../../../../generated/type/paging';
 import { usePaging } from '../../../../hooks/paging/usePaging';
 import useCustomLocation from '../../../../hooks/useCustomLocation/useCustomLocation';
 import { useFqn } from '../../../../hooks/useFqn';
+import { useNameSort } from '../../../../hooks/useNameSort';
 import { useTableFilters } from '../../../../hooks/useTableFilters';
 import { ServicePageData } from '../../../../interface/platform/service.interface';
 import { getDataModels } from '../../../../rest/dashboardAPI';
@@ -48,7 +49,12 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../../../utils/EntitySearchUtils';
-import { getColumnSorter } from '../../../../utils/EntitySortUtils';
+import {
+  DATA_MODEL_SORT_URL_KEY,
+  DISPLAY_NAME_SORT_FIELD,
+  getNameSortParams,
+  toPageableTotal,
+} from '../../../../utils/EntitySortUtils';
 import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
 import {
   dataProductTableObject,
@@ -86,13 +92,6 @@ const DataModelTable = ({
   const [isLoading, setIsLoading] = useState(true);
   const { setFilters } = useTableFilters({});
 
-  useEffect(() => {
-    const urlPage = Number(pagingCursor.currentPage) || INITIAL_PAGING_VALUE;
-    if (currentPage !== urlPage) {
-      handlePageChange(urlPage);
-    }
-  }, [pagingCursor.currentPage, currentPage, handlePageChange]);
-
   const searchValue = useMemo(() => {
     const param = location.search;
     const searchData = QueryString.parse(
@@ -101,6 +100,19 @@ const DataModelTable = ({
 
     return searchData.dataModel as string | undefined;
   }, [location.search]);
+
+  const resetToFirstPage = useCallback(
+    () =>
+      handlePageChange(INITIAL_PAGING_VALUE, {
+        cursorType: null,
+        cursorValue: undefined,
+      }),
+    [handlePageChange]
+  );
+  const { nameSort, nameColumnSortOrder, handleNameSortChange } = useNameSort(
+    resetToFirstPage,
+    DATA_MODEL_SORT_URL_KEY
+  );
 
   const searchDataModels = useCallback(
     async (searchValue: string, pageNumber = INITIAL_PAGING_VALUE) => {
@@ -118,9 +130,11 @@ const DataModelTable = ({
           searchIndex: SearchIndex.DASHBOARD_DATA_MODEL,
           includeDeleted: showDeleted,
           trackTotalHits: true,
+          sortField: nameSort ? DISPLAY_NAME_SORT_FIELD : undefined,
+          sortOrder: nameSort,
         });
         const data = response.hits.hits.map((model) => model._source);
-        const total = response.hits.total.value;
+        const total = toPageableTotal(response.hits.total.value);
         setDataModels(data);
         handlePagingChange({ total });
       } catch (error) {
@@ -129,7 +143,7 @@ const DataModelTable = ({
         setIsLoading(false);
       }
     },
-    [fqn, showDeleted, handlePagingChange]
+    [fqn, showDeleted, handlePagingChange, nameSort]
   );
 
   const tableColumn: ColumnsType<ServicePageData> = useMemo(
@@ -139,7 +153,8 @@ const DataModelTable = ({
         dataIndex: TABLE_COLUMNS_KEYS.NAME,
         key: TABLE_COLUMNS_KEYS.NAME,
         width: 300,
-        sorter: getColumnSorter<ServicePageData, 'name'>('name'),
+        sorter: true,
+        sortOrder: nameColumnSortOrder,
         render: (_, record: ServicePageData) => {
           const dataModelDisplayName = getEntityName(record);
 
@@ -172,7 +187,7 @@ const DataModelTable = ({
       ...dataProductTableObject<ServicePageData>(),
       ...tagTableObject<ServicePageData>(),
     ],
-    [searchValue, t]
+    [searchValue, t, nameColumnSortOrder]
   );
 
   const fetchDashboardsDataModel = useCallback(
@@ -185,6 +200,7 @@ const DataModelTable = ({
           include: showDeleted ? Include.Deleted : Include.NonDeleted,
           fields: commonTableFields,
           ...pagingData,
+          ...getNameSortParams(nameSort),
         });
         setDataModels(data);
         handlePagingChange(resPaging);
@@ -196,7 +212,7 @@ const DataModelTable = ({
         setIsLoading(false);
       }
     },
-    [fqn, pageSize, showDeleted]
+    [fqn, pageSize, showDeleted, nameSort]
   );
 
   const handleDataModelPageChange = useCallback<
@@ -240,7 +256,7 @@ const DataModelTable = ({
     if (searchValue) {
       searchDataModels(searchValue, currentPage);
     }
-  }, [searchValue, currentPage, showDeleted]);
+  }, [searchValue, nameSort, currentPage, showDeleted]);
 
   useEffect(() => {
     if (searchValue) {
@@ -253,7 +269,7 @@ const DataModelTable = ({
     } else {
       fetchDashboardsDataModel();
     }
-  }, [pageSize, showDeleted, pagingCursor, searchValue]);
+  }, [pageSize, showDeleted, pagingCursor, searchValue, nameSort]);
 
   const searchProps = useMemo(
     () => ({
@@ -322,6 +338,7 @@ const DataModelTable = ({
       searchProps={searchProps}
       size="small"
       staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
+      onChange={handleNameSortChange}
     />
   );
 };

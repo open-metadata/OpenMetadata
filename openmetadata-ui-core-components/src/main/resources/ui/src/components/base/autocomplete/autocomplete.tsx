@@ -6,6 +6,7 @@ import {
   type SelectItemType,
   SelectContext,
   SelectEmptyState,
+  SelectLoadingState,
   sizes,
 } from '@/components/base/select/select';
 import { Typography } from '@/components/foundations/typography';
@@ -125,8 +126,15 @@ export interface AutocompleteProps
   popoverHeader?: ReactNode;
   /** Pinned below the dropdown list (e.g. keyboard hints). */
   popoverFooter?: ReactNode;
-  /** Shown when the list is empty, in place of the default "no data" state (e.g. while loading). */
+  /** Shown when the list is empty, in place of the default "no data" state. */
   emptyState?: ReactNode;
+  /** Plural noun for what the list holds (e.g. "owners"); the default empty state reads "No {entityLabel} found". */
+  entityLabel?: string;
+  /**
+   * A new remote search is pending: the list shows only a loading row, hiding earlier results so
+   * none can be picked. Not for paging in more results.
+   */
+  isLoading?: boolean;
   selectedItems: SelectItemType[] | ListData<SelectItemType>;
   icon?: IconComponentType | null;
   children: AriaListBoxProps<SelectItemType>['children'];
@@ -207,6 +215,21 @@ const InnerAutocomplete = ({
   const canCreateItem =
     context.allowsCreation &&
     (context.hideDropdown || context.visibleItemCount === 0);
+  // A field with no dropdown has nothing to open. An open combobox still
+  // aria-hides the rest of the page, and an open that lands after focus has
+  // moved on is never closed, hiding the next field.
+  const canOpen =
+    !context.hideDropdown &&
+    comboBoxStateContext !== null &&
+    !comboBoxStateContext.isOpen;
+  const isOpenWithoutDropdown =
+    context.hideDropdown && Boolean(comboBoxStateContext?.isOpen);
+
+  useEffect(() => {
+    if (isOpenWithoutDropdown) {
+      comboBoxStateContext?.close();
+    }
+  }, [isOpenWithoutDropdown, comboBoxStateContext]);
 
   const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     const inputValue = event.currentTarget.value;
@@ -236,7 +259,7 @@ const InnerAutocomplete = ({
 
         break;
       case 'ArrowDown':
-        if (comboBoxStateContext && !comboBoxStateContext.isOpen) {
+        if (canOpen) {
           comboBoxStateContext.open();
         }
 
@@ -245,7 +268,7 @@ const InnerAutocomplete = ({
   };
 
   const handleInputMouseDown = (_event: React.MouseEvent<HTMLInputElement>) => {
-    if (comboBoxStateContext && !comboBoxStateContext.isOpen) {
+    if (canOpen) {
       comboBoxStateContext.open();
     }
   };
@@ -488,6 +511,8 @@ export const AutocompleteBase = ({
   popoverHeader,
   popoverFooter,
   emptyState,
+  entityLabel,
+  isLoading = false,
   renderTag,
   filterOption,
   onFocus,
@@ -649,6 +674,15 @@ export const AutocompleteBase = ({
     return [...unloadedRows, ...filtered];
   }, [children, visibleIds, itemMap, unrenderedSelection]);
 
+  // A caller that searches the server keeps its own copy of the text; clearing only ours
+  // left it on the old query, so the reopened list showed that query's results.
+  const clearFilter = useCallback(() => {
+    setFilterText('');
+    if (filterText) {
+      onSearchChange?.('');
+    }
+  }, [filterText, onSearchChange]);
+
   const onRemove = useCallback(
     (keys: Set<Key>) => {
       const key = keys.values().next().value;
@@ -657,9 +691,9 @@ export const AutocompleteBase = ({
       }
       setInternalSelected((prev) => prev.filter((item) => item.id !== key));
       onItemCleared?.(key);
-      setFilterText('');
+      clearFilter();
     },
-    [onItemCleared]
+    [onItemCleared, clearFilter]
   );
 
   const onSelectionChange = (id: Key | null) => {
@@ -680,11 +714,12 @@ export const AutocompleteBase = ({
     if (!item) {
       return;
     }
+    // Cleared before the insert, so state the caller sets on insert is not reset by its search.
+    clearFilter();
     if (!selectedKeys.includes(id as string)) {
       setInternalSelected((prev) => [...prev, item]);
       onItemInserted?.(id);
     }
-    setFilterText('');
   };
 
   const onInputChange = useCallback(
@@ -704,6 +739,7 @@ export const AutocompleteBase = ({
       const alreadySelected = internalSelected.some(
         (item) => item.id === value
       );
+      clearFilter();
       if (!multiple) {
         setInternalSelected([newItem]);
         if (!alreadySelected) {
@@ -713,9 +749,8 @@ export const AutocompleteBase = ({
         setInternalSelected((prev) => [...prev, newItem]);
         onItemInserted?.(value);
       }
-      setFilterText('');
     },
-    [onItemInserted, multiple, internalSelected]
+    [onItemInserted, multiple, internalSelected, clearFilter]
   );
 
   const triggerRef = useRef<HTMLDivElement>(null);
@@ -752,10 +787,16 @@ export const AutocompleteBase = ({
         isVirtualized && 'tw:max-h-80 tw:overflow-y-auto tw:py-1'
       )}
       ref={listBoxRef}
-      renderEmptyState={() => emptyState ?? <SelectEmptyState />}
+      renderEmptyState={() =>
+        isLoading ? (
+          <SelectLoadingState />
+        ) : (
+          emptyState ?? <SelectEmptyState entityLabel={entityLabel} />
+        )
+      }
       selectionMode="multiple"
       onScroll={isVirtualized ? handleScroll : undefined}>
-      {visibleChildren}
+      {isLoading ? [] : visibleChildren}
     </AriaListBox>
   );
 
@@ -833,8 +874,9 @@ export const AutocompleteBase = ({
           <AriaComboBox
             allowsEmptyCollection
             inputValue={filterText}
-            items={visibleItems}
-            menuTrigger="focus"
+            // A pending search hides the previous results, so none can be picked.
+            items={isLoading ? [] : visibleItems}
+            menuTrigger={hideDropdown ? 'manual' : 'focus'}
             selectedKey={null}
             onInputChange={onInputChange}
             onOpenChange={handleOpenChange}
@@ -909,6 +951,12 @@ export const AutocompleteBase = ({
   );
 };
 
+/**
+ * **What it is:** a type-ahead input that adds the picked items as chips.
+ *
+ * **Use for** picking several entities (users, teams, assets) by searching. **Don't use** for a short
+ * fixed list (`Select`, `MultiSelect`).
+ */
 const Autocomplete = AutocompleteBase as typeof AutocompleteBase & {
   Item: typeof AutocompleteItem;
 };

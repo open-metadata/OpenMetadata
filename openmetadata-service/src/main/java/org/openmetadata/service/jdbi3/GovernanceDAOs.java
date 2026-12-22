@@ -18,11 +18,14 @@ import static org.openmetadata.service.jdbi3.locator.ConnectionType.MYSQL;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.jdbi.v3.sqlobject.CreateSqlObject;
 import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
+import org.jdbi.v3.sqlobject.customizer.BindMap;
+import org.jdbi.v3.sqlobject.customizer.Define;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.openmetadata.schema.entity.data.DataContract;
@@ -103,11 +106,29 @@ public interface GovernanceDAOs {
         connectionType = POSTGRES)
     List<String> listStyles();
 
-    /** Ids of the domain with {@code fqnHash} and of every domain nested under it. */
+    /**
+     * Ids of several domain subtrees in one query; {@code condition} ORs {@code fqnHash = :hN} and
+     * {@code fqnHash LIKE :pN} over the bound hashes.
+     */
+    @SqlQuery("SELECT id FROM domain_entity WHERE <condition>")
+    List<String> listSubtreesIds(
+        @Define("condition") String condition, @BindMap Map<String, String> bindings);
+
+    /**
+     * A page of the ids of the domains below the one whose name hash is {@code fqnHash}, at every
+     * level, after {@code afterId} in id order.
+     */
+    default List<String> listDescendantIdsAfter(String fqnHash, String afterId, int limit) {
+      return listIdsByFqnHashAfter(fqnHash + ".%", afterId, limit);
+    }
+
     @SqlQuery(
-        "SELECT id FROM domain_entity WHERE fqnHash = :fqnHash OR fqnHash LIKE :fqnHashPrefix")
-    List<String> listSubtreeIds(
-        @Bind("fqnHash") String fqnHash, @Bind("fqnHashPrefix") String fqnHashPrefix);
+        "SELECT id FROM domain_entity WHERE fqnHash LIKE :fqnHashPattern AND id > :afterId "
+            + "ORDER BY id LIMIT :limit")
+    List<String> listIdsByFqnHashAfter(
+        @Bind("fqnHashPattern") String fqnHashPattern,
+        @Bind("afterId") String afterId,
+        @Bind("limit") int limit);
 
     @Override
     default int listCount(ListFilter filter) {
@@ -277,9 +298,11 @@ public interface GovernanceDAOs {
       return "fqnHash";
     }
 
+    // Both lookups are backed by idx_data_contract_entity_entity_id (2.1.2 migration): a column on
+    // MySQL, an index on the same json expression on Postgres.
     @ConnectionAwareSqlQuery(
         value =
-            "SELECT json FROM data_contract_entity WHERE JSON_EXTRACT(json, '$.entity.id') = :entityId AND JSON_EXTRACT(json, '$.entity.type') = :entityType AND (JSON_EXTRACT(json, '$.deleted') IS NULL OR JSON_EXTRACT(json, '$.deleted') = false) LIMIT 1",
+            "SELECT json FROM data_contract_entity WHERE entityId = :entityId AND JSON_EXTRACT(json, '$.entity.type') = :entityType AND (JSON_EXTRACT(json, '$.deleted') IS NULL OR JSON_EXTRACT(json, '$.deleted') = false) LIMIT 1",
         connectionType = MYSQL)
     @ConnectionAwareSqlQuery(
         value =
@@ -391,6 +414,14 @@ public interface GovernanceDAOs {
     @RegisterRowMapper(ChangeRequestMappers.ChangeRequestMapper.class)
     ChangeRequest findByTaskId(@BindUUID("taskId") UUID taskId);
 
+    @SqlQuery("SELECT * FROM change_request WHERE taskId IN (<taskIds>)")
+    @RegisterRowMapper(ChangeRequestMappers.ChangeRequestMapper.class)
+    List<ChangeRequest> listByTaskIds(@BindList("taskIds") List<String> taskIds);
+
+    @SqlQuery("SELECT * FROM change_request WHERE id IN (<ids>)")
+    @RegisterRowMapper(ChangeRequestMappers.ChangeRequestMapper.class)
+    List<ChangeRequest> listByIds(@BindList("ids") List<String> ids);
+
     @SqlQuery("SELECT COUNT(*) FROM change_request WHERE status = :status")
     int countByStatus(@Bind("status") String status);
 
@@ -463,6 +494,11 @@ public interface GovernanceDAOs {
     @SqlQuery(
         "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(updatedAt), 0)) FROM workflow_definition_entity")
     String workflowDefinitionEpoch();
+
+    // Workflows resolve the bots they list to bot users, so a bot created, deleted or reassigned to
+    // another user changes what they resolve to.
+    @SqlQuery("SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(updatedAt), 0)) FROM bot_entity")
+    String botEpoch();
 
     @SqlUpdate(
         "UPDATE change_request SET deliveryStatus = 'Pending', deliveryAttempts = 0,"
@@ -584,6 +620,9 @@ public interface GovernanceDAOs {
             + " ORDER BY decidedAt")
     @RegisterRowMapper(ChangeRequestMappers.ApprovalDecisionMapper.class)
     List<ApprovalDecision> listByRequest(@BindUUID("changeRequestId") UUID changeRequestId);
+
+    @SqlUpdate("DELETE FROM approval_decision WHERE id = :id")
+    void delete(@BindUUID("id") UUID id);
   }
 
   interface ChangeLifecycleEventDAO {

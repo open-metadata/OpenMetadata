@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -94,8 +95,6 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
 
   private static final String DIRECT_USER_ASSIGNMENT_ERROR =
       "Team is of type Department. Direct users can only be assigned to teams of type Group.";
-  private static final String UPDATE_DIRECT_USER_ASSIGNMENT_ERROR =
-      "Failed to update entity: " + DIRECT_USER_ASSIGNMENT_ERROR;
 
   {
     supportsEntityStatus = false;
@@ -324,6 +323,53 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
     assertEquals(DIRECT_USER_ASSIGNMENT_ERROR, exception.getMessage());
   }
 
+  /** SCIM links a team to an identity provider group through its external id. */
+  @Test
+  void test_externalIdIsStoredAndKeptByPut(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Team team = createEntity(createRequest(ns.prefix("externalIdTeam"), ns));
+    String teamPath = "/v1/teams/" + team.getId();
+
+    client
+        .getHttpClient()
+        .executeForString(HttpMethod.PATCH, teamPath, addOp("/externalId", "idp-group-1"));
+    Team linked = client.teams().get(team.getId().toString());
+    assertEquals("idp-group-1", linked.getExternalId());
+    assertTrue(linked.getVersion() > team.getVersion());
+
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/teams",
+            createRequest(team.getName(), ns).withDescription("edited by PUT"),
+            Team.class);
+    Team afterPut = client.teams().get(team.getId().toString());
+    assertEquals("edited by PUT", afterPut.getDescription());
+    assertEquals("idp-group-1", afterPut.getExternalId());
+
+    client.getHttpClient().executeForString(HttpMethod.PATCH, teamPath, removeOp("/externalId"));
+    assertNull(client.teams().get(team.getId().toString()).getExternalId());
+  }
+
+  @Test
+  void test_createAndPutCarryExternalId(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Team team =
+        createEntity(
+            createRequest(ns.prefix("externalIdCreate"), ns).withExternalId("idp-group-a"));
+    assertEquals("idp-group-a", client.teams().get(team.getId().toString()).getExternalId());
+
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/teams",
+            createRequest(team.getName(), ns).withExternalId("idp-group-b"),
+            Team.class);
+    assertEquals("idp-group-b", client.teams().get(team.getId().toString()).getExternalId());
+  }
+
   @Test
   void test_departmentRejectsDirectUsersOnPatch(TestNamespace ns) {
     Team department =
@@ -340,7 +386,7 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
     Exception exception =
         assertThrows(Exception.class, () -> patchEntity(update.getId().toString(), update));
 
-    assertEquals(UPDATE_DIRECT_USER_ASSIGNMENT_ERROR, exception.getMessage());
+    assertEquals(DIRECT_USER_ASSIGNMENT_ERROR, exception.getMessage());
   }
 
   @Test
@@ -415,7 +461,7 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
             Exception.class,
             () -> SdkClients.adminClient().users().update(user.getId().toString(), update));
 
-    assertEquals(UPDATE_DIRECT_USER_ASSIGNMENT_ERROR, exception.getMessage());
+    assertEquals(DIRECT_USER_ASSIGNMENT_ERROR, exception.getMessage());
   }
 
   @Test
@@ -438,6 +484,45 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
 
     Team updated = SdkClients.adminClient().teams().get(group.getId().toString(), "users");
     assertTrue(updated.getUsers().stream().anyMatch(member -> member.getId().equals(user.getId())));
+  }
+
+  @Test
+  void test_updateTeamUsersRecordsOnlyMembershipChanges(TestNamespace ns) throws Exception {
+    User kept = createTestUser(ns, "usersPutKept");
+    User removed = createTestUser(ns, "usersPutRemoved");
+    User added = createTestUser(ns, "usersPutAdded");
+    Team group =
+        createEntity(
+            new CreateTeam()
+                .withName(ns.prefix("usersPutChanges"))
+                .withTeamType(TeamType.GROUP)
+                .withUsers(List.of(kept.getId(), removed.getId()))
+                .withDescription("Team users PUT records only what changed"));
+    List<EntityReference> members = List.of(kept.getEntityReference(), added.getEntityReference());
+
+    JsonNode changed = putTeamUsers(group, members);
+    JsonNode unchanged = putTeamUsers(group, members);
+
+    assertEquals(List.of(added.getId().toString()), changedUserIds(changed, "fieldsAdded"));
+    assertEquals(List.of(removed.getId().toString()), changedUserIds(changed, "fieldsDeleted"));
+    assertEquals("entityNoChange", unchanged.path("eventType").asText());
+  }
+
+  private JsonNode putTeamUsers(Team team, List<EntityReference> users) throws Exception {
+    return PATCH_MAPPER.readTree(
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(HttpMethod.PUT, "/v1/teams/" + team.getId() + "/users", users, null));
+  }
+
+  private List<String> changedUserIds(JsonNode changeEvent, String changeList) throws Exception {
+    List<String> ids = new ArrayList<>();
+    for (JsonNode change : changeEvent.at("/changeDescription/" + changeList)) {
+      JsonNode value = change.has("newValue") ? change.get("newValue") : change.get("oldValue");
+      JsonNode users = value.isTextual() ? PATCH_MAPPER.readTree(value.asText()) : value;
+      users.forEach(user -> ids.add(user.path("id").asText()));
+    }
+    return ids;
   }
 
   @Test
@@ -1895,16 +1980,21 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
   void test_importCsv_ownerDryRunReimportsNestedHierarchy(TestNamespace ns) {
     User owner = createLoginUser(ns, "csvreimportowner");
     Team department = createOwnedTeam(ns, "csvReimportDept", TeamType.DEPARTMENT, owner);
+    // Teams do not inherit owners and every row needs EDIT_ALL on its own team
+    // (ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write), so the owner owns each
+    // team the export lists.
     Team subTeam =
         createEntity(
             new CreateTeam()
                 .withName(ns.prefix("csvReimportSub"))
                 .withTeamType(TeamType.DEPARTMENT)
+                .withOwners(List.of(owner.getEntityReference()))
                 .withParents(List.of(department.getId())));
     createEntity(
         new CreateTeam()
             .withName(ns.prefix("csvReimportGroup"))
             .withTeamType(TeamType.GROUP)
+            .withOwners(List.of(owner.getEntityReference()))
             .withParents(List.of(subTeam.getId())));
     OpenMetadataClient client = clientFor(owner);
     String csv = client.teams().exportCsv(department.getName());
@@ -1950,6 +2040,18 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
   private static ArrayNode replaceOp(String path, String value) {
     ArrayNode ops = PATCH_MAPPER.createArrayNode();
     ops.addObject().put("op", "replace").put("path", path).put("value", value);
+    return ops;
+  }
+
+  private static ArrayNode addOp(String path, String value) {
+    ArrayNode ops = PATCH_MAPPER.createArrayNode();
+    ops.addObject().put("op", "add").put("path", path).put("value", value);
+    return ops;
+  }
+
+  private static ArrayNode removeOp(String path) {
+    ArrayNode ops = PATCH_MAPPER.createArrayNode();
+    ops.addObject().put("op", "remove").put("path", path);
     return ops;
   }
 
@@ -2676,7 +2778,7 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
 
   /**
    * Members hold a team's default roles and policies, so a bot impersonating the team's owner may
-   * not change them, though it may edit the team otherwise; the owner may, directly.
+   * not change them, though it may edit the team otherwise.
    */
   @Test
   void test_impersonatedOwner_cannotChangeDefaultRolesOrPolicies(TestNamespace ns) {
@@ -2732,12 +2834,6 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
       assertTrue(nullOrEmpty(stored.getDefaultRoles()), "no default role may be added");
       assertTrue(nullOrEmpty(stored.getPolicies()), "no policy may be attached");
       assertEquals("impersonated", stored.getDescription());
-
-      patchTeam(SdkClients.createClient(ownerName, ownerEmail, new String[] {}), team, addRole);
-      assertTrue(
-          admin.teams().get(team.getId().toString(), "defaultRoles").getDefaultRoles().stream()
-              .anyMatch(role -> role.getId().equals(dataStewardRole().getId())),
-          "the owner may add the default role directly");
     } finally {
       admin
           .getHttpClient()

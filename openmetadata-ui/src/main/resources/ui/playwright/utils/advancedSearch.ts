@@ -150,17 +150,6 @@ export const CONDITIONS_MUST_NOT = {
   },
 };
 
-export const NULL_CONDITIONS = {
-  isNull: {
-    name: 'Is null',
-    filter: 'empty',
-  },
-  isNotNull: {
-    name: 'Is not null',
-    filter: 'empty',
-  },
-};
-
 const escapeRegex = (value: string) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -219,11 +208,12 @@ export const selectOption = async (
   // also close and reopen under a new id while the builder re-renders, so
   // re-resolve it (and reopen if needed) on every retry.
   const control = comboboxInput.or(triggerButton).first();
+  let listboxId: string | null = null;
   await expect(async () => {
     if ((await control.getAttribute('aria-expanded')) !== 'true') {
       await control.press('ArrowDown');
     }
-    const listboxId = await control.getAttribute('aria-controls');
+    listboxId = await control.getAttribute('aria-controls');
     if (!listboxId) {
       throw new Error('Combobox popup did not open (aria-controls not set)');
     }
@@ -252,38 +242,22 @@ export const selectOption = async (
     await option.click({ timeout: 2000 });
   }).toPass({ timeout: 30000 });
 
-  // Close the popup if the click didn't: re-selecting the current value emits
-  // no selection change (so the popup stays open) and MultiSelect popups stay
-  // open by design — either would pollute the next interaction's locators.
-  // The control itself may be GONE by now (selecting a field can morph the
-  // whole rule row), which also unmounts its popup — tolerate that.
-  const openListboxId = await control
-    .getAttribute('aria-controls', { timeout: 1000 })
-    .catch(() => null);
-  if (openListboxId) {
-    const openListbox = page.locator(`[role="listbox"][id="${openListboxId}"]`);
-    await openListbox
+  // aria-controls is set only while open, and the click has already flushed.
+  // Blur only an open popup (MultiSelect, or a field that stays open): blurring
+  // a closed one in a focus-contained drawer reopens it. NEVER send Escape:
+  // surrounding modals and forms dismiss on it.
+  const isPopupOpen =
+    (await page.locator(`[aria-controls="${listboxId}"]`).count()) > 0;
+  if (isPopupOpen) {
+    // Best effort: a re-render can replace the control after the count, and a
+    // focus-trapping modal can pull focus straight back and keep the popup
+    // open, so asserting it closed flakes (seen in an antd ConfirmationModal).
+    await control.blur({ timeout: 1000 }).catch(() => undefined);
+    await page
+      .locator(`[role="listbox"][id="${listboxId}"]`)
       .waitFor({ state: 'hidden', timeout: 2000 })
-      .catch(async () => {
-        // Blur the control — react-aria comboboxes close their popup when
-        // focus leaves. NEVER send Escape here: the surrounding modals and
-        // forms handle Escape themselves and would dismiss.
-        await control.blur({ timeout: 1000 }).catch(() => undefined);
-        await openListbox
-          .waitFor({ state: 'hidden', timeout: 1000 })
-          .catch(() => undefined);
-      });
+      .catch(() => undefined);
   }
-};
-
-export const selectRange = async (
-  _page: Page,
-  ruleLocator: Locator,
-  startDate: string,
-  endDate: string
-) => {
-  await ruleLocator.getByTestId('query-date-value-0').fill(startDate);
-  await ruleLocator.getByTestId('query-date-value-1').fill(endDate);
 };
 
 export const fillRule = async (
@@ -434,6 +408,21 @@ export const fillRule = async (
   }
 };
 
+// A column entry carries its table's tags in `policyTags`, an access-control
+// field the advanced search never queries (ADR:2026-10-08-column-entries-carry-only-their-own-tags).
+// Another test tagging that table would otherwise leak into substring checks.
+const stringifySearchableHits = (hits: { _source?: object }[]) =>
+  JSON.stringify(
+    hits.map(({ _source, ...hit }) => {
+      const { policyTags: _policyTags, ...source } = (_source ?? {}) as Record<
+        string,
+        unknown
+      >;
+
+      return { ...hit, _source: source };
+    })
+  );
+
 // Tag-like fields (tags, tier, certification, glossary) now apply the
 // original-cased value while other fields still apply the lowercased
 // aggregation key, so URL and chip expectations must be case-insensitive.
@@ -452,213 +441,6 @@ const waitForSearchQueryWithValues = (page: Page, values: string[]) =>
     },
     { timeout: SEARCH_RESPONSE_TIMEOUT }
   );
-
-export const checkMustPaths = async (
-  page: Page,
-  {
-    condition,
-    field,
-    searchCriteria,
-    index,
-  }: {
-    condition: string;
-    field: EntityFields;
-    searchCriteria: string;
-    index: number;
-  }
-) => {
-  const searchData = searchCriteria.toLowerCase();
-
-  await fillRule(page, {
-    condition,
-    field,
-    searchCriteria,
-    index,
-  });
-
-  const searchRes = waitForSearchQueryWithValues(page, [searchData]);
-  await page.getByTestId('apply-btn').click();
-
-  const res = await searchRes;
-
-  expect(res.request().url().toLowerCase()).toContain(
-    getEncodedFqn(searchData, true).toLowerCase()
-  );
-
-  const json = await res.json();
-
-  expect(JSON.stringify(json.hits.hits)).toContain(searchCriteria);
-
-  // The summary renders the rule's stored value. Tag-like fields keep the
-  // FQN's own capitalisation (`Tier.Tier1`), others carry a lowercased
-  // aggregation key, so match without regard to case.
-  await expect(
-    page.getByTestId('advance-search-filter-container')
-  ).toContainText(searchData, { ignoreCase: true });
-};
-
-export const checkMustNotPaths = async (
-  page: Page,
-  {
-    condition,
-    field,
-    searchCriteria,
-    index,
-  }: {
-    condition: string;
-    field: EntityFields;
-    searchCriteria: string;
-    index: number;
-  }
-) => {
-  const searchData = searchCriteria.toLowerCase();
-
-  await fillRule(page, {
-    condition,
-    field,
-    searchCriteria,
-    index,
-  });
-
-  const searchRes = waitForSearchQueryWithValues(page, [searchData]);
-  await page.getByTestId('apply-btn').click();
-  const res = await searchRes;
-
-  expect(res.request().url().toLowerCase()).toContain(
-    getEncodedFqn(searchData, true).toLowerCase()
-  );
-
-  if (!['columns.name.keyword'].includes(field.name)) {
-    const json = await res.json();
-
-    expect(JSON.stringify(json.hits.hits)).not.toContain(searchCriteria);
-  }
-
-  // The summary renders the rule's stored value. Tag-like fields keep the
-  // FQN's own capitalisation (`Tier.Tier1`), others carry a lowercased
-  // aggregation key, so match without regard to case.
-  await expect(
-    page.getByTestId('advance-search-filter-container')
-  ).toContainText(searchData, { ignoreCase: true });
-};
-
-export const checkNullPaths = async (
-  page: Page,
-  {
-    condition,
-    field,
-    searchCriteria,
-    index,
-  }: {
-    condition: string;
-    field: EntityFields;
-    searchCriteria?: string;
-    index: number;
-  }
-) => {
-  await fillRule(page, {
-    condition,
-    field,
-    searchCriteria,
-    index,
-  });
-
-  const searchRes = page.waitForResponse(
-    '/api/v1/search/query?*index=dataAsset&from=0&size=15*%22exists%22*',
-    { timeout: SEARCH_RESPONSE_TIMEOUT }
-  );
-  await page.getByTestId('apply-btn').click();
-  const res = await searchRes;
-  const urlParams = new URLSearchParams(res.request().url());
-  const queryFilter = JSON.parse(urlParams.get('query_filter') ?? '');
-
-  const resultQuery =
-    condition === 'Is null'
-      ? {
-          query: {
-            bool: {
-              must: [
-                {
-                  bool: {
-                    must: [
-                      {
-                        bool: {
-                          must_not: {
-                            exists: { field: field.name },
-                          },
-                        },
-                      },
-                    ],
-                  },
-                },
-              ],
-            },
-          },
-        }
-      : {
-          query: {
-            bool: {
-              must: [
-                {
-                  bool: {
-                    must: [{ exists: { field: field.name } }],
-                  },
-                },
-              ],
-            },
-          },
-        };
-
-  expect(JSON.stringify(queryFilter)).toContain(JSON.stringify(resultQuery));
-};
-
-export const verifyAllConditions = async (
-  page: Page,
-  field: EntityFields,
-  searchCriteria: string
-) => {
-  // Check for Must conditions
-  for (const condition of Object.values(CONDITIONS_MUST)) {
-    await showAdvancedSearchDialog(page);
-    await checkMustPaths(page, {
-      condition: condition.name,
-      field,
-      searchCriteria: searchCriteria,
-      index: 1,
-    });
-    await page.getByTestId('advance-search-clear-btn').click();
-  }
-
-  // Check for Must Not conditions
-  for (const condition of Object.values(CONDITIONS_MUST_NOT)) {
-    await showAdvancedSearchDialog(page);
-    await checkMustNotPaths(page, {
-      condition: condition.name,
-      field,
-      searchCriteria: searchCriteria,
-      index: 1,
-    });
-    await page.getByTestId('advance-search-clear-btn').click();
-  }
-
-  // Don't run null path if it's present in skipConditions
-  if (
-    !field.skipConditions?.includes('isNull') ||
-    !field.skipConditions?.includes('isNotNull')
-  ) {
-    // Check for Null and Not Null conditions
-    for (const condition of Object.values(NULL_CONDITIONS)) {
-      await showAdvancedSearchDialog(page);
-      await checkNullPaths(page, {
-        condition: condition.name,
-        field,
-        searchCriteria: undefined,
-        index: 1,
-      });
-      await page.getByTestId('advance-search-clear-btn').click();
-    }
-  }
-};
 
 export const checkAddRuleOrGroupWithOperator = async (
   page: Page,
@@ -741,11 +523,12 @@ export const checkAddRuleOrGroupWithOperator = async (
     const json = await res.json();
     const hits = json.hits.hits;
 
+    const hitsString = stringifySearchableHits(hits);
+
     if (operator === 'AND') {
-      expect(JSON.stringify(hits)).toContain(searchCriteria1);
-      expect(JSON.stringify(hits)).not.toContain(searchCriteria2);
+      expect(hitsString).toContain(searchCriteria1);
+      expect(hitsString).not.toContain(searchCriteria2);
     } else {
-      const hitsString = JSON.stringify(hits);
       const containsCriteria1 = hitsString.includes(searchCriteria1);
       const containsCriteria2 = hitsString.includes(searchCriteria2);
 
@@ -840,69 +623,4 @@ export const runRuleGroupTestsWithNonExistingValue = async (page: Page) => {
   // allowsEmptyCollection keeps the popup open and renders the "No data"
   // empty state (as an option row) instead of an empty listbox.
   await expect(listbox.getByText('No data')).toBeVisible();
-};
-
-// For fields backed by hard-coded listValues (no aggregate API call), options are
-// rendered immediately — use selectOption directly instead of fillRule which waits
-// for a network response that never comes.
-export const fillStaticListRule = async (
-  page: Page,
-  {
-    fieldLabel,
-    condition,
-    value,
-    ruleIndex,
-  }: {
-    fieldLabel: string;
-    condition: string;
-    value: string;
-    ruleIndex: number;
-  }
-) => {
-  const ruleLocator = page.getByTestId(`query-builder-rule-${ruleIndex - 1}`);
-
-  await selectOption(
-    page,
-    ruleLocator.getByTestId('advanced-search-field-select'),
-    fieldLabel,
-    true
-  );
-  await selectOption(
-    page,
-    ruleLocator.getByTestId('advanced-search-operator-select'),
-    condition
-  );
-  await selectOption(
-    page,
-    ruleLocator.getByTestId('advanced-search-value'),
-    value
-  );
-};
-
-export const getFieldsSuggestionSearchText = (
-  fieldLabel: string,
-  data: Record<string, string>
-) => {
-  switch (fieldLabel) {
-    case 'Database':
-      return data.database;
-    case 'Database Schema':
-      return data.databaseSchema;
-    case 'API Collection':
-      return data.apiCollection;
-    case 'Glossary':
-      return data.glossary;
-    case 'Domains':
-      return data.domains;
-    case 'Data Product':
-      return data.dataProduct;
-    case 'Tags':
-      return data.tag;
-    case 'Certification':
-      return data.certification;
-    case 'Tier':
-      return data.tier;
-    default:
-      return '';
-  }
 };

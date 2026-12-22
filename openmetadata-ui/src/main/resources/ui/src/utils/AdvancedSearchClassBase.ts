@@ -35,6 +35,7 @@ import {
   TAG_LABEL_TYPE_LIST_VALUES,
   TEXT_FIELD_OPERATORS,
 } from '../constants/AdvancedSearch.constants';
+import { PAGE_SIZE_LARGE } from '../constants/constants';
 import {
   EntityFields,
   EntityReferenceFields,
@@ -59,18 +60,18 @@ const CLASSIFICATION_NAME_KEYWORD = 'classification.name.keyword';
 const ENUM_ASYNC_FETCH_PAGE_SIZE = 100;
 
 // Custom-property types whose sub-field needs an async fetch (select/multiselect).
-const ASYNC_CUSTOM_PROPERTY_TYPES: string[] = [
+const ASYNC_CUSTOM_PROPERTY_TYPES: Set<string> = new Set([
   'array<entityReference>',
   'entityReference',
   'enum',
-];
+]);
 
 // Custom-property types that expand into multiple sub-fields.
-const MULTI_VALUE_CUSTOM_PROPERTY_TYPES: string[] = [
+const MULTI_VALUE_CUSTOM_PROPERTY_TYPES: Set<string> = new Set([
   'timeInterval',
   'hyperlink-cp',
   'table-cp',
-];
+]);
 
 type OMField = Field & { __omPropertyType: CustomPropertySummary['type'] };
 
@@ -235,6 +236,42 @@ class AdvancedSearchClassBase {
     sourceFields,
     sourceFieldOptionType,
   }) => {
+    // The aggregate API takes a size but no offset, so a later page asks for every bucket up to its end and keeps
+    // the ones past the offset. A larger size returns the smaller size's buckets first: keys come in order, and a
+    // search merges exact, then prefix, then contains matches (SearchUtils.buildMergedBuckets).
+    const fetchPage = (
+      search: string,
+      offset: number
+    ): Promise<AsyncFetchListValuesResult> => {
+      const size = offset + PAGE_SIZE_LARGE;
+
+      return getAggregateFieldOptions(
+        searchIndex,
+        entityField,
+        search,
+        q,
+        sourceFields,
+        false,
+        false,
+        undefined,
+        size
+      )
+        .then((response) => {
+          const buckets =
+            response.data.aggregations[`sterms#${entityField}`].buckets;
+
+          return {
+            values: parseBucketsData(
+              buckets.slice(offset),
+              sourceFields,
+              sourceFieldOptionType
+            ) as ListItem[],
+            hasMore: buckets.length >= size,
+          };
+        })
+        .catch(() => ({ values: [] as ListItem[], hasMore: false }));
+    };
+
     let pendingResolve: ((result: AsyncFetchListValuesResult) => void) | null =
       null;
     const debouncedFetch = debounce((search: string) => {
@@ -242,34 +279,15 @@ class AdvancedSearchClassBase {
       const resolve = pendingResolve;
       pendingResolve = null;
 
-      getAggregateFieldOptions(
-        searchIndex,
-        entityField,
-        search ?? '',
-        q,
-        sourceFields
-      )
-        .then((response) => {
-          const buckets =
-            response.data.aggregations[`sterms#${entityField}`].buckets;
-
-          const bucketsData = parseBucketsData(
-            buckets,
-            sourceFields,
-            sourceFieldOptionType
-          );
-
-          resolve?.({
-            values: bucketsData as ListItem[],
-            hasMore: false,
-          });
-        })
-        .catch(() => {
-          resolve?.({ values: [] as ListItem[], hasMore: false });
-        });
+      fetchPage(search, 0).then((result) => resolve?.(result));
     }, 300);
 
-    return (search) => {
+    return (search, offset = 0) => {
+      // Scrolling for the next page is not typing, so it skips the debounce.
+      if (offset > 0) {
+        return fetchPage((search as string) ?? '', offset);
+      }
+
       return new Promise((resolve) => {
         // Settle searches cancelled before their debounced request starts.
         if (pendingResolve) {
@@ -695,6 +713,18 @@ class AdvancedSearchClassBase {
       label: t('label.file-extension'),
       type: 'text',
       mainWidgetProps: this.mainWidgetProps,
+      // The text type's own list includes operators the Elasticsearch writer has no query for (`starts_with`,
+      // `ends_with`, `proximity`) or writes an invalid `exists` for (`is_empty`, `is_not_empty`).
+      operators: [
+        'equal',
+        'not_equal',
+        'like',
+        'not_like',
+        'is_null',
+        'is_not_null',
+        'match_phrase',
+        'not_match_phrase',
+      ],
     },
     [EntityFields.FILE_TYPE]: {
       label: t('label.file-type'),
@@ -1644,11 +1674,11 @@ class AdvancedSearchClassBase {
       searchOutputType
     );
 
-    if (ASYNC_CUSTOM_PROPERTY_TYPES.includes(field.type)) {
+    if (ASYNC_CUSTOM_PROPERTY_TYPES.has(field.type)) {
       return this.buildAsyncCustomPropertySubField(field, subfieldsKey, label);
     }
 
-    if (MULTI_VALUE_CUSTOM_PROPERTY_TYPES.includes(field.type)) {
+    if (MULTI_VALUE_CUSTOM_PROPERTY_TYPES.has(field.type)) {
       return this.buildMultiValueCustomPropertySubFields(
         field,
         label,

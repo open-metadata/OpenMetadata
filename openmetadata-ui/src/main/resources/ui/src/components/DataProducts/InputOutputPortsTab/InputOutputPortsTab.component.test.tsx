@@ -35,9 +35,39 @@ jest.mock('../../../rest/dataProductAPI', () => ({
   getDataProductOutputPorts: jest.fn(),
 }));
 
+const mockLineagePort = {
+  id: 'uuid-input-1',
+  name: 'consumerTable',
+  fullyQualifiedName: 'domain.myDataProduct.consumerTable',
+  entityType: 'table',
+};
+
 jest.mock('./PortsLineageView/PortsLineageView.component', () => ({
   __esModule: true,
-  default: () => <div data-testid="ports-lineage-view" />,
+  default: ({
+    isFullScreen,
+    onPortClick,
+    onToggleFullScreen,
+  }: {
+    isFullScreen?: boolean;
+    onPortClick?: (port: typeof mockLineagePort) => void;
+    onToggleFullScreen?: () => void;
+  }) => (
+    <div
+      data-full-screen={String(isFullScreen)}
+      data-testid="ports-lineage-view">
+      <button
+        data-testid="mock-toggle-full-screen"
+        onClick={onToggleFullScreen}>
+        toggle
+      </button>
+      <button
+        data-testid="mock-port-click"
+        onClick={() => onPortClick?.(mockLineagePort)}>
+        port
+      </button>
+    </div>
+  ),
 }));
 
 jest.mock('./PortsListView/PortsListView.component', () => ({
@@ -106,6 +136,30 @@ describe('InputOutputPortsTab — permissions', () => {
     expect(
       screen.getAllByTestId('add-output-port-button')[0]
     ).toBeInTheDocument();
+  });
+
+  it('keeps the header add-port buttons outside the accordion toggle buttons', async () => {
+    setPortCounts(3, 3);
+    render(
+      <InputOutputPortsTab
+        {...defaultProps}
+        permissions={
+          { ...basePermissions, EditAll: true } as OperationPermission
+        }
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('input-port-count')).toHaveTextContent('(3)');
+    });
+
+    const addButtons = screen.getAllByTestId(/add-(input|output)-port-button/);
+
+    expect(addButtons).toHaveLength(2);
+
+    addButtons.forEach((button) => {
+      expect(button.parentElement?.closest('button')).toBeNull();
+    });
   });
 
   it('hides the header add-port buttons when EditAll is denied', async () => {
@@ -275,5 +329,33 @@ describe('InputOutputPortsTab — port pickers', () => {
         },
       },
     });
+  });
+});
+
+describe('InputOutputPortsTab — lineage port click', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('leaves fullscreen when a lineage port is clicked so the preview is visible', async () => {
+    setPortCounts(1, 0);
+    const onPortClick = jest.fn();
+    render(<InputOutputPortsTab {...defaultProps} onPortClick={onPortClick} />);
+
+    fireEvent.click(await screen.findByTestId('toggle-lineage-collapse'));
+    fireEvent.click(await screen.findByTestId('mock-toggle-full-screen'));
+
+    expect(screen.getByTestId('ports-lineage-view')).toHaveAttribute(
+      'data-full-screen',
+      'true'
+    );
+
+    fireEvent.click(screen.getByTestId('mock-port-click'));
+
+    expect(screen.getByTestId('ports-lineage-view')).toHaveAttribute(
+      'data-full-screen',
+      'false'
+    );
+    expect(onPortClick).toHaveBeenCalledWith({ details: mockLineagePort });
   });
 });

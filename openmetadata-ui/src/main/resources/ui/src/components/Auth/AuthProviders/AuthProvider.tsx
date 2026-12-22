@@ -57,7 +57,6 @@ import {
   hydrateBackendSyncedPreferences,
   resetBackendSyncState,
 } from '../../../hooks/currentUserStore/useCurrentUserStore';
-import { useProductTourStore } from '../../../hooks/product-tour/useProductTourStore';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import {
   AppModeHint,
@@ -75,6 +74,7 @@ import {
 } from '../../../hooks/useAppMode';
 import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocation';
 import { useExploreCache } from '../../../hooks/useExploreCache';
+import { useProductTourStore } from '../../../hooks/useProductTourStore';
 import { queryClient } from '../../../queryClient';
 import axiosClient from '../../../rest/axiosClient';
 import { getDocumentByFQN } from '../../../rest/DocStoreAPI';
@@ -109,6 +109,7 @@ import {
   prepareUserProfileFromClaims,
   validateAuthFieldsDetailed,
 } from '../../../utils/AuthProvider.util';
+import { invalidateBootstrapRequest } from '../../../utils/BootstrapRequestCache';
 import { clearPersonaSession } from '../../../utils/PersonaSessionUtils';
 import {
   clearOidcToken,
@@ -424,21 +425,23 @@ export const AuthProvider = ({
       // The app navigates to /signin without a hard reload, so global Zustand / module-level
       // caches would otherwise survive across users.
       //
-      // Three caches need clearing:
+      // Four caches need clearing:
       //   * useExploreCache — SWR cache for Explore search results (Zustand store)
       //   * clearEtagCache() — ETag interceptor's response cache; without it, a freshly-
       //     authenticated user could pick up another principal's cached body via 304.
       //   * queryClient.clear() — React Query cache. Entries are keyed without the principal
       //     in the key (auth comes from the Authorization header), so without an explicit
       //     clear the next user would see the previous user's bodies until staleTime + gcTime.
+      //   * invalidateBootstrapRequest() — config and profile reads kept in sessionStorage and
+      //     app-load settings kept in memory; what the previous principal could read is not
+      //     necessarily readable by the next one.
       useExploreCache.getState().clearCache();
       clearEtagCache();
       queryClient.clear();
+      invalidateBootstrapRequest();
 
-      // End a tour this user left running, before the app mode is cleared:
-      // its step, return page and mode snapshot are theirs, and its mock
-      // must not answer the next user's requests.
-      useProductTourStore.getState().exit();
+      // A tour this user left open must not reopen for whoever signs in next.
+      useProductTourStore.getState().close();
 
       // Drop the tab-scoped app-mode session so the next user boots into
       // their own persona/preference-resolved mode rather than inheriting
@@ -559,15 +562,18 @@ export const AuthProvider = ({
    * Stores redirect URL for successful login. The query string is kept so a
    * re-authentication lands back on the same view (filters, tabs, search).
    */
-  const handleStoreProtectedRedirectPath = useCallback(() => {
-    const { pathname, search } = locationRef.current;
-    if (applicationRoutesClass.isProtectedRoute(pathname)) {
-      storeRedirectPath(`${pathname}${search}`);
-    }
-  }, [storeRedirectPath]);
+  const handleStoreProtectedRedirectPath = useCallback(
+    ({ pathname, search } = locationRef.current) => {
+      if (applicationRoutesClass.isProtectedRoute(pathname)) {
+        storeRedirectPath(`${pathname}${search}`);
+      }
+    },
+    [storeRedirectPath]
+  );
 
   const resetUserDetails = (forceLogout = false) => {
     clearPersonaSession();
+    invalidateBootstrapRequest();
     setCurrentUser({} as User);
     clearOidcToken();
     setIsAuthenticated(false);
@@ -987,9 +993,10 @@ export const AuthProvider = ({
 
   // Signed-in session: load the user unless this is the SSO callback route.
   const resumeSignedInSession = async () => {
+    const entryLocation = locationRef.current;
     const oidcToken = await getOidcToken();
     if (!oidcToken) {
-      handleStoreProtectedRedirectPath();
+      handleStoreProtectedRedirectPath(entryLocation);
       setApplicationLoading(false);
 
       return;

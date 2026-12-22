@@ -13,6 +13,7 @@
 package org.openmetadata.service.rdf.storage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,6 +22,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * Header fixtures are the OPTIONS {@code /<dataset>/data} responses captured from real servers:
@@ -88,15 +91,18 @@ class FusekiWriteCapabilitiesTest {
   }
 
   @Test
-  void stockFusekiIsUsableWithTheClientsOwnBudgetAndDeadline() {
-    final FusekiWriteCapabilities capabilities = negotiate(200, STOCK_FUSEKI);
+  void stockFusekiFailsNamingTheExtensionAndHowToEnableIt() {
+    final RdfStorageUnsupportedException failure =
+        assertThrows(RdfStorageUnsupportedException.class, () -> negotiate(200, STOCK_FUSEKI));
 
-    assertEquals(CLIENT_BUDGET, Math.min(CLIENT_BUDGET, capabilities.maxBytes()));
-    assertEquals(CLIENT_DEADLINE, Math.min(capabilities.timeoutMillis(), CLIENT_DEADLINE));
-    assertEquals(1, capabilities.missingGuarantees().size());
-    assertTrue(
-        capabilities.missingGuarantees().getFirst().contains("Graph Store extension"),
-        capabilities.missingGuarantees().toString());
+    assertEquals(
+        "Fuseki dataset 'openmetadata' at http://fuseki:3030 does not run the OpenMetadata Graph"
+            + " Store extension: run the openmetadata/fuseki image with"
+            + " OPENMETADATA_EXTENSION_ENABLED=true, or put the extension jar on the classpath of a"
+            + " Fuseki started with FusekiServerPlainCmd. Without it, Fuseki 6.3 refuses an RDF Thrift"
+            + " row over 100 KB, so a rebuild would drop every entity with a longer description or"
+            + " query",
+        failure.getMessage());
   }
 
   @Test
@@ -122,18 +128,18 @@ class FusekiWriteCapabilitiesTest {
 
   @Test
   void writableGraphStoreIsRecognisedWhateverTheListSpacing() {
-    final Map<String, List<String>> headers = new HashMap<>(STOCK_FUSEKI);
+    final Map<String, List<String>> headers = new HashMap<>(PROVISIONED);
     headers.put(ALLOW, List.of("GET, HEAD, OPTIONS, PUT, POST"));
 
-    assertEquals(1, negotiate(200, headers).missingGuarantees().size());
+    assertEquals(List.of(), negotiate(200, headers).missingGuarantees());
   }
 
   @Test
   void graphStoreWithoutAnAllowHeaderIsNotJudgedReadOnly() {
-    final Map<String, List<String>> headers = new HashMap<>(STOCK_FUSEKI);
+    final Map<String, List<String>> headers = new HashMap<>(PROVISIONED);
     headers.remove(ALLOW);
 
-    assertEquals(1, negotiate(200, headers).missingGuarantees().size());
+    assertEquals(List.of(), negotiate(200, headers).missingGuarantees());
   }
 
   @Test
@@ -219,6 +225,28 @@ class FusekiWriteCapabilitiesTest {
         assertThrows(IllegalStateException.class, () -> negotiate(503, Map.of()));
 
     assertTrue(failure.getMessage().contains("HTTP 503"), failure.getMessage());
+  }
+
+  /** Version 2 adds the OWNER_IN_TEAM leaf; version 1 still gets the listed members. */
+  @ParameterizedTest
+  @CsvSource({"1, true, false", "2, true, true", "3, true, true", "abc, false, false"})
+  void policyAstVersionDecidesWhetherTeamsAreSentById(
+      final String advertised, final boolean policyAst, final boolean ownerInTeam) {
+    final Map<String, List<String>> headers = new HashMap<>(PROVISIONED);
+    headers.put(FusekiWriteCapabilities.POLICY_AST, List.of(advertised));
+
+    final FusekiWriteCapabilities capabilities = negotiate(200, headers);
+
+    assertEquals(policyAst, capabilities.policyAstSupported());
+    assertEquals(ownerInTeam, capabilities.supportsOwnerInTeam());
+  }
+
+  @Test
+  void aDatasetWithoutThePolicyAstHeaderSupportsNeitherForm() {
+    final FusekiWriteCapabilities capabilities = negotiate(200, PROVISIONED);
+
+    assertFalse(capabilities.policyAstSupported());
+    assertFalse(capabilities.supportsOwnerInTeam());
   }
 
   private static FusekiWriteCapabilities negotiate(

@@ -24,12 +24,14 @@ repository) and `common/src/main/java/org/openmetadata/common/utils/CommonUtil.j
 
 - **Methods ≤ ~15 lines** (excluding blanks/braces) and do **one nameable thing** — if you describe
   it with "and"/"then", split it.
-- **Prefer one successful return, placed at the end.** Do not scatter multiple success and fallback
-  returns through a long method. Extract validation and named helpers until the main flow reads
-  linearly. Throwing a specific validation exception at the boundary is preferable to manufacturing
-  an `error` result or deeply nesting the valid path. Do not introduce a mutable `result` variable
-  solely to satisfy a return-count rule when a direct expression is clearer. (Returns inside lambdas,
-  `switch` expressions, and anonymous classes don't count against the outer method.)
+- **One return per method, at the end** (ADR:2026-11-20-a-method-returns-once). A method that
+  returns a value computes it through `if`/`else`, a ternary or a `switch` expression and returns it
+  once, as its last statement. A `void` method has no `return`: put the work inside the condition
+  that allows it. No guard-clause `return` and no early `return` from a loop. Throwing a specific
+  validation exception at the boundary is allowed and is preferable to manufacturing an `error`
+  result. When the conditions nest past three levels, extract a named helper instead of adding
+  returns. (Returns inside lambdas, `switch` expression arms and anonymous classes belong to those
+  bodies, not the outer method.)
   ```java
   // BAD: mixed validation, fallback, and success returns
   QueryResult execute(String query) {
@@ -44,6 +46,13 @@ repository) and `common/src/main/java/org/openmetadata/common/utils/CommonUtil.j
     String validatedQuery = requireSupportedQuery(query);
     return run(validatedQuery);
   }
+
+  // BAD: void guard clauses           // GOOD: the condition wraps the work
+  void refresh(Entity entity) {        void refresh(Entity entity) {
+    if (!client.isAvailable()) return;   if (client.isAvailable() && isStale(entity)) {
+    if (!isStale(entity)) return;          write(entity);
+    write(entity);                       }
+  }                                    }
   ```
 - **Max 3 levels of nesting** — extract a named eligibility helper, don't sprinkle early returns.
 - **Max cyclomatic complexity 10** — extract complex booleans into named methods.
@@ -163,18 +172,15 @@ repository) and `common/src/main/java/org/openmetadata/common/utils/CommonUtil.j
 
 ## Testing (backend)
 
-- Unit-test pure validation, parsing, normalization, query-building, and serialization directly.
-  Mock only the repository or external-system boundary, injected through the constructor.
-- Assert typed fields and observable state — not map keys, static singleton wiring, or internal call
-  choreography.
-- Production-ready code, not tutorial code. **Never `Thread.sleep()` in tests** — use condition-based
-  waiting / `Awaitility`. Bug fixes include a test that fails without the fix. **90% line coverage on
-  changed classes** — see the `test-enforcement` skill.
-- **All backend API integration tests go in
-  `openmetadata-integration-tests/src/test/java/org/openmetadata/it/tests/`.** Name them `*IT.java`;
-  extend `BaseEntityIT<T, K>` for entity CRUD; run concurrently (`@Execution(ExecutionMode.CONCURRENT)`);
-  use `TestNamespace` for isolation and `SdkClients` for API calls
-  (`SdkClients.adminClient().tables().create(...)`).
+- Tests follow `java-tests.md` and `java-it.md`, the one place the testing rules are stated:
+  the lowest kind that can see the behaviour (E2), real classes or fakes before mocks (U1), no sleeps
+  (E7, I7), one regression test per bug (E6), coverage finds gaps and is not a target (E9).
+- Assert typed fields and observable state, not map keys, static singleton wiring or internal call
+  choreography (E4).
+- Production-ready code, not tutorial code. Unit-test pure validation, parsing, normalization,
+  query-building and serialization directly.
+- A new IT goes in its context package from the impact map (I9), named `*IT.java`, with
+  `TestNamespace` for its data and `SdkClients` for API calls (`SdkClients.adminClient().tables().create(...)`).
 
 ## Commands
 

@@ -17,9 +17,8 @@ import type { FormEvent } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { SearchIndex } from '../../../../enums/search.enum';
-import { useCurrentUserPreferences } from '../../../../hooks/currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
-import { useSearchStore } from '../../../../hooks/useSearchStore';
+import { useNlqSearchToggle } from '../../../../hooks/useNlqSearchToggle';
 import { searchQuery } from '../../../../rest/searchAPI';
 import { addToRecentSearched } from '../../../../utils/RecentActivityUtils';
 import { getExplorePath } from '../../../../utils/RouterUtils';
@@ -35,11 +34,11 @@ export const ExploreSearchCard = () => {
   const location = useLocation();
   const searchCriteria = useApplicationStore((state) => state.searchCriteria);
   const currentUser = useApplicationStore((state) => state.currentUser);
-  const { initNLP, isNLPActive, isNLPEnabled, setNLPActive } = useSearchStore();
   const {
-    preferences: { isNLPActive: persistedNLPActive },
-    setPreference,
-  } = useCurrentUserPreferences();
+    isEnabled: isNLPEnabled,
+    isActive: isNLPActive,
+    toggle: toggleNLP,
+  } = useNlqSearchToggle();
   const searchContainerRef = useRef<HTMLFormElement>(null);
   // Keep the AI search input aligned with the Explore URL so entity-type tab
   // changes preserve the visible query instead of resetting local state.
@@ -56,14 +55,6 @@ export const ExploreSearchCard = () => {
     () => debounce((value: string) => setSuggestionSearch(value), 400),
     []
   );
-
-  useEffect(() => {
-    initNLP();
-
-    if (persistedNLPActive !== undefined) {
-      setNLPActive(persistedNLPActive);
-    }
-  }, [initNLP, persistedNLPActive, setNLPActive]);
 
   useEffect(() => {
     let isMounted = true;
@@ -190,13 +181,10 @@ export const ExploreSearchCard = () => {
   );
 
   const handleNLPToggle = useCallback(() => {
-    const next = !isNLPActive;
-    setNLPActive(next);
-    setPreference({ isNLPActive: next });
-    if (next) {
+    if (toggleNLP()) {
       setIsSearchBoxOpen(true);
     }
-  }, [isNLPActive, setNLPActive, setPreference]);
+  }, [toggleNLP]);
 
   const handleClearSearch = useCallback(() => {
     debouncedSuggestionSearch.cancel();
@@ -258,7 +246,6 @@ export const ExploreSearchCard = () => {
     <PageLayout.PageHeader
       className="tw:min-h-[108px] tw:w-full tw:overflow-hidden tw:rounded-xl"
       data-testid="explore-search-card"
-      data-tour-step="explore-search"
       title={headerLayout}
       variant="gradient"
     />

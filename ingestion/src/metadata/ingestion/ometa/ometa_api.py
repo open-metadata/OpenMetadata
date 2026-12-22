@@ -18,7 +18,7 @@ working with OpenMetadata entities.
 import traceback
 import types
 from collections import OrderedDict
-from collections.abc import Generator, Iterable
+from collections.abc import Callable, Generator, Iterable
 from itertools import chain
 from typing import (
     Any,
@@ -36,7 +36,12 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
+from metadata.generated.schema.api.classification.createClassification import (
+    CreateClassificationRequest,
+)
+from metadata.generated.schema.api.classification.createTag import CreateTagRequest
 from metadata.generated.schema.api.createBot import CreateBot
+from metadata.generated.schema.api.data.createDirectory import CreateDirectoryRequest
 from metadata.generated.schema.api.services.ingestionPipelines.createIngestionPipeline import (
     CreateIngestionPipelineRequest,
 )
@@ -55,6 +60,7 @@ from metadata.ingestion.models.custom_pydantic import BaseModel
 from metadata.ingestion.models.topology import get_entity_hierarchy_depth
 from metadata.ingestion.ometa.auth_provider import OpenMetadataAuthenticationProvider
 from metadata.ingestion.ometa.client import REST, APIError, ClientConfig
+from metadata.ingestion.ometa.http_adapter import sent_once
 from metadata.ingestion.ometa.mixins.announcement_mixin import OMetaAnnouncementMixin
 from metadata.ingestion.ometa.mixins.container_mixin import OMetaContainerMixin
 from metadata.ingestion.ometa.mixins.conversation_mixin import OMetaConversationMixin
@@ -98,15 +104,36 @@ from metadata.ingestion.ometa.utils import (
     model_str,
     quote,
 )
+from metadata.utils import fqn
+from metadata.utils.auto_classification_logging import AutoClassificationStage, stage
 from metadata.utils.logger import ometa_logger
 from metadata.utils.secrets.secrets_manager_factory import SecretsManagerFactory
 from metadata.utils.ssl_registry import get_verify_ssl_fn
 
 logger = ometa_logger()
 
+# Parallel workers can PUT the same new classification or tag at once: the server creates it for one
+# of them and answers the others 409. The entity exists by then, so the same PUT once more updates it.
+# (ADR:2026-12-07-ingestion-retries-a-classification-or-tag-put-once-after-a-create-race)
+CREATE_RACE_RETRIED_REQUESTS = (CreateClassificationRequest, CreateTagRequest)
+HTTP_CONFLICT = 409
+
 # The naming convention is T for Entity Types and C for Create Types
 T = TypeVar("T", bound=BaseModel)
 C = TypeVar("C", bound=BaseModel)
+
+
+def tree_levels(entities: list) -> list[list]:
+    """A bulk call resolves every parent before it stores any entity, so a directory whose parent
+    directory is in the same call fails: send directories one tree level at a time, parents first."""
+    if not isinstance(entities[0], CreateDirectoryRequest):
+        return [entities]
+    levels: dict[int, list] = {}
+    for entity in entities:
+        # split_raw_name never raises: a parent that is not a valid FQN fails only its own row at the server
+        depth = len(fqn.split_raw_name(entity.parent.root)) if entity.parent else 0
+        levels.setdefault(depth, []).append(entity)
+    return [levels[depth] for depth in sorted(levels)]
 
 
 class MissingEntityTypeException(Exception):  # noqa: N818
@@ -336,7 +363,7 @@ class OpenMetadata(
             # The OpenMetadata API never answers HTML, so a page here means the
             # request reached the UI or a proxy instead of the API.
             raise_on_html=True,
-            **(additional_client_config_arguments or {}),
+            **{"get_retry_codes": [502], **(additional_client_config_arguments or {})},
         )
 
         self.client = REST(client_config)
@@ -457,6 +484,7 @@ class OpenMetadata(
             .replace("mcpserver", "mcpServer")
             .replace("llmmodel", "llmModel")
             .replace("aiapplication", "aiApplication")
+            .replace("aiskill", "aiSkill")
         )
         class_path = ".".join(
             filter(
@@ -518,7 +546,16 @@ class OpenMetadata(
         Returns:
             Updated or created entity
         """
-        return self._create(data=data, method="put")
+        try:
+            entity = self._create(data=data, method="put")
+        except APIError as err:
+            if err.status_code != HTTP_CONFLICT or not isinstance(data, CREATE_RACE_RETRIED_REQUESTS):
+                raise
+            logger.debug(
+                "Retrying the PUT of %s [%s] after a concurrent create", type(data).__name__, model_str(data.name)
+            )
+            entity = self._create(data=data, method="put")
+        return entity
 
     def create(self, data: C) -> T:
         """Run a POST requesting via create request C"""
@@ -657,9 +694,15 @@ class OpenMetadata(
         params: dict[str, str] | None = None,
         skip_on_failure: bool = False,
         include: str | None = None,
+        on_skip: Callable[[dict[str, Any], Exception], None] | None = None,
+        *,
+        retry_safe_get: bool = True,
     ) -> EntityList[T]:
         """
         Helps us paginate over the collection
+
+        Best-effort callers can disable GET-only status retries with
+        ``retry_safe_get=False``; shared response and transport retries remain.
         """
 
         suffix = self.get_suffix(entity)
@@ -668,10 +711,12 @@ class OpenMetadata(
         url_before = f"&before={before}" if before else ""
         url_fields = f"&fields={','.join(fields)}" if fields else ""
         url_include = f"&include={include}" if include else ""
-        resp = self.client.get(
-            path=f"{suffix}{url_limit}{url_after}{url_before}{url_fields}{url_include}",
-            data=params,
-        )
+        with stage(AutoClassificationStage.CATALOG_LIST):
+            resp = self.client.get(
+                path=f"{suffix}{url_limit}{url_after}{url_before}{url_fields}{url_include}",
+                data=params,
+                retry_safe_get=retry_safe_get,
+            )
 
         if self._use_raw_data:
             return resp
@@ -684,6 +729,8 @@ class OpenMetadata(
                 except Exception as exc:
                     logger.error(f"Error creating entity [{entity.__name__}]. Failed with exception {exc}")
                     logger.debug(f"Can't create [{entity.__name__}] from [{elmt}]. Skipping.")
+                    if on_skip:
+                        on_skip(elmt, exc)
                     continue
         else:
             entities = [entity(**elmt) for elmt in resp["data"]]
@@ -701,6 +748,7 @@ class OpenMetadata(
         params: dict[str, str] | None = None,
         skip_on_failure: bool = False,
         include: str | None = None,
+        on_skip: Callable[[dict[str, Any], Exception], None] | None = None,
     ) -> Iterable[T]:
         """
         Utility method that paginates over all EntityLists
@@ -720,6 +768,7 @@ class OpenMetadata(
             params=params,
             skip_on_failure=skip_on_failure,
             include=include,
+            on_skip=on_skip,
         )
         yield from entity_list.entities
 
@@ -733,6 +782,7 @@ class OpenMetadata(
                 after=after,
                 skip_on_failure=skip_on_failure,
                 include=include,
+                on_skip=on_skip,
             )
             yield from entity_list.entities
             after = entity_list.after
@@ -755,7 +805,7 @@ class OpenMetadata(
         Service listing does not implement paging
         """
 
-        resp = self.client.get(self.get_suffix(entity))
+        resp = self.client.get(self.get_suffix(entity), retry_safe_get=True)
         if self._use_raw_data:
             return resp
 
@@ -827,7 +877,11 @@ class OpenMetadata(
             request["allowEmptySeenFqns"] = True
         url = f"{self.get_suffix(entity)}/deleteStale"
         try:
-            resp = self.client.delete(url, json=request)
+            # Sent once: the server keeps deleting after a gateway answers 504 or the connection
+            # drops, and the next run resumes whatever a failed call left.
+            # ADR:2026-11-30-a-write-whose-response-timed-out-is-not-resent
+            with sent_once():
+                resp = self.client.delete(url, json=request, retries=0)
         except APIError as err:
             # A server without the endpoint routes DELETE /<collection>/deleteStale to
             # `deleteById`, whose UUID path param rejects "deleteStale" with a 404.
@@ -838,7 +892,11 @@ class OpenMetadata(
                 )
                 return None
             raise
-        return BulkOperationResult.model_validate(resp) if resp else None
+        if not resp:
+            # Only a 404 means an older server; falling back here would delete client-side while
+            # the server may still be deleting the same rows.
+            raise RuntimeError(f"No result from {url}; the server may still be deleting")
+        return BulkOperationResult.model_validate(resp)
 
     def delete_async(
         self,
@@ -1027,13 +1085,16 @@ class OpenMetadata(
         if len(type_idx) > 1:
             grouped = self._group_entities_by_type(entities)
             for _, entities in grouped.items():  # noqa: PERF102, PLR1704
-                try:
-                    bulk_ops_results.append(self._execute_bulk_operation(entities, use_async, override_metadata))
-                except Exception as exc:
-                    logger.debug("Failed to execute bulk operation: %s", exc)
-                    logger.debug(traceback.format_exc())
+                for level in tree_levels(entities):
+                    try:
+                        bulk_ops_results.append(self._execute_bulk_operation(level, use_async, override_metadata))
+                    except Exception as exc:
+                        logger.debug("Failed to execute bulk operation: %s", exc)
+                        logger.debug(traceback.format_exc())
         else:
-            bulk_ops_results.append(self._execute_bulk_operation(entities, use_async, override_metadata))
+            bulk_ops_results.extend(
+                self._execute_bulk_operation(level, use_async, override_metadata) for level in tree_levels(entities)
+            )
 
         failed_rows = sum(result.numberOfRowsFailed.root for result in bulk_ops_results)
         return BulkOperationResult(

@@ -42,10 +42,10 @@ materialize need separate sizing. See
 ## The Fuseki image
 
 Run the published `openmetadata/fuseki` image, pinned to an immutable `<version>-<commit>` tag
-(today `6.2.0-318ff87`). [rdf-fuseki-image-release.md](rdf-fuseki-image-release.md) lists the
+(today `6.3.0-6177fc4`). [rdf-fuseki-image-release.md](rdf-fuseki-image-release.md) lists the
 environment OpenMetadata needs, what readiness checks, and how to verify a deployment. In short:
 
-- **Fuseki 6.2.0 on Java 21**, downloaded and checked against its SHA-512 when the image is built,
+- **Fuseki 6.3.0 on Java 21**, downloaded and checked against its SHA-512 when the image is built,
   running as uid 1000 under `tini`. On Kubernetes set `fsGroup: 1000` so the volume is writable; a
   volume written by a root-running image needs a one-time `chown`, which the entrypoint prints.
 - **Datasets from `FUSEKI_DATASETS`**: `openmetadata`, `openmetadata_a`, and `openmetadata_b`, at
@@ -56,7 +56,7 @@ environment OpenMetadata needs, what readiness checks, and how to verify a deplo
   `FUSEKI_QUERY_TIMEOUT_MS=50000` and `FUSEKI_UPDATE_TIMEOUT_MS=50000` fire before the 60-second
   client deadline: client-side `requestTimeoutMs` releases an OpenMetadata thread but cannot stop
   work already executing in Fuseki, so the server must release TDB2's writer lock first. Jena 6.2.0
-  has a known failure on the second WHERE-bearing operation in one timed update request.
+  and 6.3.0 have a known failure on the second WHERE-bearing operation in one timed update request.
   OpenMetadata's generated mutations therefore combine batch sources with `VALUES`/`UNION`, and the
   admin SPARQL API rejects requests containing more than one WHERE-bearing operation with a clear
   validation error. Direct Fuseki clients must follow the same restriction.
@@ -64,15 +64,33 @@ environment OpenMetadata needs, what readiness checks, and how to verify a deplo
 - **Admin-only access.** Only `/$/ping` is anonymous; OpenMetadata connects as `admin`.
 - **Explicit equal heap** from `FUSEKI_HEAP` (default `4g`; the development compose files use
   1500 MB).
-- **Capped direct buffers.** Fuseki holds about 5 MiB of them per HTTP request until the next
-  collection, up to the heap size by default. The pinned image predates the 256 MiB default cap
-  (open-metadata/jena#6), so the Compose files and the Kubernetes example set
-  `JVM_ARGS=-Xms<heap> -Xmx<heap> -XX:MaxDirectMemorySize=256m`. `JVM_ARGS` replaces the heap
-  flags `FUSEKI_HEAP` would set.
+- **Capped direct buffers.** The image adds `-XX:MaxDirectMemorySize=256m` unless `JVM_ARGS`
+  sets that flag. Fuseki 6.3.0 reuses one pooled response buffer (apache/jena GH-4084), so
+  responses stay far below the cap; 6.2.0 allocated about 5 MiB per response and filled it between
+  collections. `JVM_ARGS`, when set, replaces the heap flags `FUSEKI_HEAP` would set.
 - **No Lucene text index.** The retired in-repo image wrapped each dataset in a Jena
   `text:TextDataset`; no OpenMetadata code issues `text:query`.
 
+### Docker Compose
+
+`docker/docker-compose-quickstart/docker-compose-fuseki.yml` adds Fuseki to the release compose
+file and points `execute-migrate-all` and `openmetadata-server` at it:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose-fuseki.yml up -d
+docker compose -f docker-compose-postgres.yml -f docker-compose-fuseki.yml up -d
+```
+
+`FUSEKI_ADMIN_PASSWORD` sets the image's `ADMIN_PASSWORD` and OpenMetadata's
+`RDF_REMOTE_PASSWORD` to the same value (default `admin`).
+
 ### Upgrading from the in-repo image
+
+Compose files written for OpenMetadata 2.0.0 through 2.1.0-rc1 do not start the published image:
+they pass `FUSEKI_ADMIN_PASSWORD` and `FUSEKI_OPENMETADATA_PASSWORD` to the container, which reads
+only `ADMIN_PASSWORD` and exits with `Set ADMIN_PASSWORD, or FUSEKI_MANAGE_SHIRO=false with your
+own shiro.ini`. They also mount the data volume at `/fuseki-data`. Replace the `fuseki` service
+with the one in `docker-compose-fuseki.yml`, then move or rebuild the data as described below.
 
 The retired `docker/rdf-store/` image stored TDB2 at `/fuseki-data/<dataset>`. Mounting that volume
 at `/fuseki` does not fail: it silently starts **empty** datasets. Verify data survival with a
@@ -206,8 +224,15 @@ current that are not. Older servers enqueue without recording
 `rdf_projection_health.enqueuedWatermark`. A 2.1.0 server that delivers or dead-letters such a
 write records its ID, but an older server that drains it removes the only trace of that write. An
 older server's blue/green promotion also switches datasets without assigning a new generation.
-Avoid blue/green rebuilds until every server runs 2.1.0, and refresh reasoning after the last older
-server stops.
+Avoid blue/green rebuilds until every server runs 2.1.0. Saved inference results can remain stale
+after a rolling upgrade.
+
+The planned reasoning provider publishes derived facts into Fuseki
+(ADR:2026-11-23-reasoning-runs-in-an-external-provider-that-publishes-into-jena).
+OpenMetadata 2.2.0 retires scheduled and on-demand inference refreshes. The provider
+integration will define refresh triggers and which component holds the RDF maintenance
+exclusion. Each future refresh must hold that exclusion from submission until the job ends
+(ADR:2026-12-10-retire-the-rdf-inference-app-and-rule-api).
 
 ## Write throughput
 
@@ -250,18 +275,30 @@ Throughput therefore depends on the number and size of write transactions:
 
 The image includes a Graph Store extension (`OPENMETADATA_EXTENSION_ENABLED=true`). Its defaults
 are 50 seconds per upload, 64 MiB decompressed per request, and 16 simultaneous receivers. Override
-the first two with `OPENMETADATA_WRITE_TIMEOUT_MS` and `OPENMETADATA_MAX_UPLOAD_BYTES`.
-Indexing preflights the dataset before clearing data, and fails only when the dataset cannot be
-used: it does not exist, the credentials are rejected, the user is not authorized, the dataset is
-read-only, or `tdb2:unionDefaultGraph` is off. Union is checked by behaviour, so it holds on any
+the first two with `OPENMETADATA_WRITE_TIMEOUT_MS` and `OPENMETADATA_MAX_UPLOAD_BYTES`. An
+activated native ontology release reaches Fuseki in RDF-Thrift chunks of at most
+`RDF_GRAPH_REPLACE_CHUNK_BYTES` (default 16 MiB). A graph larger than one chunk is staged in
+`https://open-metadata.org/graph/staging/...` graphs and copied into place by one SPARQL update, so
+keep the upload limit at or above the chunk size and the update deadline above the time that
+update takes (about 5 s for a 62 MB graph). The copy holds every triple of the graph in Fuseki's
+heap: a 512 MiB heap failed on 1.78 million triples, and a graph near the 256 MiB activation limit
+needs at least 1,500 MiB. The server refuses to activate a release whose graph exceeds
+256 MiB; see ADR:2026-10-15-fuseki-holds-only-the-active-ontology-release.
+Indexing preflights the dataset before clearing data, and fails when the dataset cannot be used:
+it does not exist, the credentials are rejected, the user is not authorized, the dataset is
+read-only, it does not run the Graph Store extension, or `tdb2:unionDefaultGraph` is off. Union is checked by behaviour, so it holds on any
 Fuseki: readiness writes one triple into a named graph, asks for it without a `GRAPH` clause, and
 removes it. OpenMetadata writes every entity into a named graph, so without union the SPARQL
-playground, the MCP tools, SHACL validation and inference see none of them. The extension and the
-`arq:*Timeout` settings are optional. On Apache Jena Fuseki without them, indexing proceeds with
-the client's own upload budget and deadline and logs each missing guarantee. Without the extension
-a Graph Store upload holds TDB2's writer while it transfers, so other writes wait behind it: a small
-update issued during a 4.4 MB upload at 200 KB/s waited 20 s on stock Fuseki 6.0.0 and 0.23 s with
-the extension. `arq:updateTimeout` alone does not protect Graph Store POST/PUT.
+playground, the MCP tools, SHACL validation and inference see none of them. The extension is
+required, and readiness names `OPENMETADATA_EXTENSION_ENABLED` when it is missing. From Fuseki 6.3.0
+stock Fuseki refuses an RDF Thrift row over 100 KB, and OpenMetadata uploads rebuilds and ontology
+releases as Thrift, so without the extension a rebuild would lose every entity with a description
+or query over that size, and an ontology release holding such a literal would fail to activate.
+Stock Fuseki also holds TDB2's writer while a Graph Store upload transfers, so other writes wait
+behind it: a small update issued during a 4.4 MB upload at 200 KB/s waited 20 s on stock Fuseki
+6.0.0 and 0.23 s with the extension. The `arq:*Timeout` settings stay optional: without them
+indexing proceeds and logs each missing guarantee. `arq:updateTimeout` alone does not protect Graph
+Store POST/PUT.
 
 These are cooperative deadlines: checks abort expired parsing and roll back the transaction;
 blocked storage I/O or a TDB2 commit itself cannot be forcibly interrupted safely. Client timeout,
@@ -277,6 +314,7 @@ Start with the defaults and tune one setting at a time:
 | `RDF_BULK_LINEAGE_EDGE_BATCH_SIZE` | `50` | Detailed lineage edges per update. |
 | `RDF_MAX_UPDATE_PAYLOAD_BYTES` | `4194304` | Approximate serialized-size cap per reconciling bulk write; oversized chunks split automatically. |
 | `RDF_MAX_APPEND_PAYLOAD_BYTES` | `16777216` | Serialized-size cap per insert-only append. |
+| `RDF_GRAPH_REPLACE_CHUNK_BYTES` | `16777216` | Estimated RDF-Thrift size per request when an ontology graph is replaced; at most 64 MiB. |
 | `RDF_BULK_APPEND_ENTITY_BATCH_SIZE` | `1000` | Entity models per insert-only append. |
 | `RDF_STREAMING_APPEND_ENABLED` | `true` | Stream appends as RDF Thrift instead of materializing a combined model. |
 | `RDF_GZIP_REQUESTS` | `false` | Gzip streamed append bodies (never deflate). |
@@ -391,6 +429,27 @@ thrashes the database. Two mechanisms keep them apart:
 Upgrades migrate an RDF app that still has the former exact daily default (`0 0 * * *`) to the
 weekly schedule. Custom schedules and applications with scheduling disabled are not changed.
 
+**Turning RDF on.** Changes made while RDF is off never reach the graph. So every server with RDF
+off records it in `rdf_projection_health` when it starts, when its stop begins and again at the end
+of its stop: each write raises `failureVersion`. Once RDF is on, `/v1/rdf/status` reports
+`DEGRADED` (or `REBUILDING` when the graph was never built), and the agent SPARQL path refuses,
+until a full Recreate that started after the last of those writes completes. A run on a server with
+RDF off indexes nothing and does not count.
+
+Nothing queues that rebuild. After enabling RDF, run `RdfIndexApp` with Recreate once: from the
+application page or through the API (`POST /v1/apps/trigger/RdfIndexApp` with
+`recreateIndex: true`); otherwise the weekly run does it. `openmetadata-ops.sh reindex-rdf` cannot
+do it today: it stops before it queues a run. This is the way search reindexing is handled too. A
+server start queues one `RdfIndexApp` run only when no run record exists at all: a new install, or
+an upgrade from 2.0.x that starts with RDF on, whose 2.1.0 migration deletes the old records.
+
+When RDF is turned on with a rolling restart, a server with RDF off is still running while the new
+server starts, and can take writes the graph never receives. Until that server stops, the state
+can read `READY` although its changes are not in the graph. Its stop is recorded after that, so
+from then on the state is `DEGRADED`. Run the rebuild once every server has restarted. A server
+that is killed without a stop signal records nothing. See
+ADR:2026-11-02-server-start-queues-one-rdf-index-run-when-none-exists.
+
 ## Blue/green rebuilds
 
 By default a `recreateIndex` run clears the served dataset before it starts repopulating it, so
@@ -416,7 +475,8 @@ every write of the run uses those immutable values. Live writes commit a mutatio
 Fuseki and route under the shared SQL fence. Promotion replays the journal into the completed
 snapshot, then atomically checks the final watermark and changes the pointer. Each pod consults
 that pointer when routing; there is no polling delay after cutover. Promotion also marks
-materialized inference rules dirty in the same transaction so their output can be rebuilt.
+stored inference rules dirty in the same transaction. Any inferred graphs in the retired
+dataset disappear when that dataset is cleared.
 
 The journal is bounded to 256 MiB or 100,000 mutations. Exhaustion or inability to capture a
 mutation fails the rebuild while allowing the live mutation to proceed against the serving graph.
@@ -487,8 +547,9 @@ writes to the serving dataset first, on every server. Queued live writes wait in
 applied once the pause ends; waiting does not count as a failed delivery attempt and does not mark
 the projection degraded. Other writes wait for the pause for up to `RDF_REQUEST_TIMEOUT_MS`, then
 get HTTP 503 with `Retry-After`. A write that times out while Fuseki compacts, whoever started the
-compaction, is retried the same way. Maintenance never overlaps a reindex or an inference run, and a
-server's first check runs five minutes after it starts.
+compaction, is retried the same way. Compaction holds both the reindex lock and the legacy
+inference lock. The legacy lock lets compaction defer to a materialization run on an older
+server during a rolling upgrade. A server's first check runs five minutes after it starts.
 `RDF_MAINTENANCE_MAX_DURATION_MINUTES` bounds how long a compaction, or the clear that starts a
 recreate run, may hold that pause. Both run under this budget rather than the per-request timeout:
 Fuseki cannot cancel a `CLEAR`, so a shorter budget would only abandon a clear that still completes.
@@ -541,6 +602,7 @@ The OpenMetadata server reads the following settings from `conf/openmetadata.yam
 | `RDF_BULK_LINEAGE_EDGE_BATCH_SIZE` | `50` |
 | `RDF_MAX_UPDATE_PAYLOAD_BYTES` | `4194304` |
 | `RDF_MAX_APPEND_PAYLOAD_BYTES` | `16777216` |
+| `RDF_GRAPH_REPLACE_CHUNK_BYTES` | `16777216` |
 | `RDF_BULK_APPEND_ENTITY_BATCH_SIZE` | `1000` |
 | `RDF_STREAMING_APPEND_ENABLED` | `true` |
 | `RDF_GZIP_REQUESTS` | `false` |
@@ -596,13 +658,14 @@ credentials, and network reachability before increasing retries.
 
 ## Inference
 
-Materialized inference is the only inference path. Set `RDF_MATERIALIZED_INFERENCE_ENABLED=true`, keep the asserted RDF rebuild current, and schedule `RdfInferenceApp`. Rules write to durable per-rule named graphs in Fuseki and expose dirty state, last materialization time, triple count, and error details through the inference status APIs. SPARQL queries see that output when they request `inferenceLevel=custom`.
+OpenMetadata 2.2.0 retires scheduled and on-demand inference runs and the `/v1/rdf/rules` admin API.
+Upgrades preserve the per-rule named graphs in Fuseki and their stored rule records. With
+`RDF_MATERIALIZED_INFERENCE_ENABLED=true`, SPARQL queries can read existing graphs using
+`inferenceLevel=custom`. The Ontology Explorer uses the stored records to explain previously
+inferred facts. Those facts reflect the last materialization and can become stale as source facts
+change. See ADR:2026-12-10-retire-the-rdf-inference-app-and-rule-api.
 
 `inferenceLevel=none`, the default, reads asserted data only. Fuseki's union default graph also holds the rule graphs (`<baseUri>graph/inferred/<rule>`), so while materialized inference is enabled OpenMetadata runs such a query with every other named graph as its dataset (`FROM` and `FROM NAMED`). The complete-lineage endpoint, the RDF insights and the agent SPARQL endpoint read asserted data the same way. A query that declares its own `FROM` or `FROM NAMED` runs as written. Each server reads the graph list from Fuseki and relists after its own write names a graph the list lacks, or after a blue/green promotion; a background refresh every two minutes picks up graphs created by another server or written to Fuseki directly, so those can be missing from `none` results until then. Inferred graphs are never included (ADR:2026-10-11-asserted-only-rdf-reads-name-every-non-inferred-graph). Jena evaluates a query over several `FROM` graphs through a read-only union view rather than TDB2's native union default graph, so expect `none` queries over large datasets to cost more than `custom` ones. Disabling materialized inference does not empty the rule graphs: clear `graph/inferred/*` first, or `none` queries include them again.
-
-A run recomputes the whole rule bundle whenever any rule is dirty, because rules read each other's conclusions; a requested rule name only has to exist. The run empties every rule graph, then applies the enabled rules in passes until a pass derives nothing new, so conclusions of facts removed since the last run disappear. While a run is in progress, `custom` queries see an incomplete closure. A run that needs more than 64 passes fails and leaves its rules dirty, as does any rule the store rejects. Changes that arrive during a run, whether graph writes or rule edits, keep the affected rules dirty for the next run. When a run runs out of passes after such changes, the growing input rather than the rules kept it from converging: it stops without recording an error, leaves every rule dirty, and ends `STOPPED` (`409` on demand).
-
-Only one run executes at a time across the cluster. A scheduled run that finds another in progress ends `STOPPED`; an on-demand `POST /v1/rdf/rules/materialize` returns `409`. The run holds a five-minute lease in `rdf_reindex_lock`, renewed every 30 seconds, so a server that stops mid-run blocks others for at most five minutes. A run whose lease another server takes over, for example after its renewals stalled past the expiry, stops at its next update and leaves the rule status to the run that took over, ending `STOPPED` (`409` on demand). A run that stops waiting for an update at `requestTimeoutMs` keeps its lease until it expires instead of releasing it, because Fuseki may still be applying that update; keep `arq:updateTimeout` well under five minutes so the update ends first. Deleting a rule empties its graph at once, or through the next run when one is in progress. The `transitive-lineage-closure` starter rule ships disabled, because it stores every ancestor/descendant pair; prefer `prov:wasDerivedFrom+` anchored to the assets in question. Stored rules that no longer pass validation are disabled before they next run, with the reason in their `lastError`.
 
 OpenMetadata no longer runs reasoners in its own process. `RDF_INFERENCE_ENABLED`, `RDF_DEFAULT_INFERENCE_LEVEL`, and `RDF_MAX_IN_MEMORY_INFERENCE_TRIPLES` are ignored, with a startup warning when `RDF_INFERENCE_ENABLED` is set, and SPARQL requests for `rdfs` or `owl` inference return `503`. Use SPARQL 1.1 property paths for request-specific traversal; they execute inside Fuseki without copying the graph.
 The complete-lineage endpoint intentionally does not impose a row limit on its property-path query.

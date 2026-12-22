@@ -16,14 +16,19 @@ import java.util.List;
 import java.util.Map;
 import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.search.FieldValueBoost;
 import org.openmetadata.schema.api.search.GlobalSettings;
 import org.openmetadata.schema.api.search.SearchSettings;
+import org.openmetadata.schema.entity.Bot;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.settings.Settings;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.BotRepository;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.SearchSettingsMergeUtil;
 
@@ -63,6 +68,46 @@ class MigrationUtilTest {
       """
           SELECT COUNT(*) FROM role_entity
           WHERE json->>'name' = :name
+          """;
+
+  private static final String FIND_BOT_USER_POSTGRES =
+      """
+          SELECT id FROM user_entity
+          WHERE json->>'name' = :name
+          AND (json->>'isBot')::boolean = true
+          """;
+
+  private static final String FIND_BOT_USER_MYSQL =
+      """
+          SELECT id FROM user_entity
+          WHERE JSON_UNQUOTE(JSON_EXTRACT(json, '$.name')) = :name
+          AND JSON_EXTRACT(json, '$.isBot') = true
+          """;
+
+  private static final String CHECK_ROLE_EXISTS_MYSQL =
+      """
+          SELECT COUNT(*) FROM role_entity
+          WHERE JSON_UNQUOTE(JSON_EXTRACT(json, '$.name')) = :name
+          """;
+
+  private static final String ANY_USER_ROLE_QUERY =
+      """
+        SELECT COUNT(*) as cnt FROM entity_relationship
+        WHERE fromId = :userId
+        AND fromEntity = 'user' AND toEntity = 'role' AND relation = :relation
+        """;
+
+  private static final String INSERT_USER_ROLE_POSTGRES =
+      """
+          INSERT INTO entity_relationship (fromId, toId, fromEntity, toEntity, relation)
+          VALUES (:userId, :roleId, 'user', 'role', :relation)
+          ON CONFLICT DO NOTHING
+          """;
+
+  private static final String INSERT_USER_ROLE_MYSQL =
+      """
+          INSERT IGNORE INTO entity_relationship (fromId, toId, fromEntity, toEntity, relation)
+          VALUES (:userId, :roleId, 'user', 'role', :relation)
           """;
 
   private static final List<String> SYSTEM_POLICIES =
@@ -219,6 +264,140 @@ class MigrationUtilTest {
                 .bind("relation", 0),
             never())
         .execute();
+  }
+
+  @Test
+  void restoreBotUserRolesGivesBuiltInBotWithoutRoleItMappedRole() {
+    Handle handle = botRoleHandle("ingestion-bot", "user-1", "IngestionBotRole", "role-1", 0);
+
+    runRestoreBotUserRoles(handle, ConnectionType.POSTGRES, "ingestion-bot");
+
+    verify(insertUserRole(handle, INSERT_USER_ROLE_POSTGRES, "user-1", "role-1")).execute();
+  }
+
+  @Test
+  void restoreBotUserRolesGivesApplicationBotWithoutRoleApplicationBotRole() {
+    Handle handle =
+        botRoleHandle("searchindexingapplicationbot", "user-2", "ApplicationBotRole", "role-2", 0);
+
+    runRestoreBotUserRoles(handle, ConnectionType.POSTGRES, "SearchIndexingApplicationBot");
+
+    verify(insertUserRole(handle, INSERT_USER_ROLE_POSTGRES, "user-2", "role-2")).execute();
+  }
+
+  @Test
+  void restoreBotUserRolesLeavesApplicationBotThatHoldsAnotherRole() {
+    Handle handle =
+        botRoleHandle("narrowedapplicationbot", "user-3", "ApplicationBotRole", "role-2", 1);
+
+    runRestoreBotUserRoles(handle, ConnectionType.POSTGRES, "NarrowedApplicationBot");
+
+    verify(insertUserRole(handle, INSERT_USER_ROLE_POSTGRES, "user-3", "role-2"), never())
+        .execute();
+  }
+
+  @Test
+  void restoreBotUserRolesLeavesBotThatAlreadyHoldsItsDefaultRole() {
+    Handle handle = botRoleHandle("lineage-bot", "user-4", "LineageBotRole", "role-4", 1);
+
+    runRestoreBotUserRoles(handle, ConnectionType.POSTGRES, "lineage-bot");
+
+    verify(insertUserRole(handle, INSERT_USER_ROLE_POSTGRES, "user-4", "role-4"), never())
+        .execute();
+  }
+
+  @Test
+  void restoreBotUserRolesChecksAnyRoleWithHasRelationOnMysql() {
+    Handle handle = mock(Handle.class, RETURNS_DEEP_STUBS);
+    when(handle.createQuery(FIND_BOT_USER_MYSQL).bind("name", "profiler-bot").mapToMap().list())
+        .thenReturn(List.of(Map.of("id", "user-5")));
+    when(handle
+            .createQuery(CHECK_ROLE_EXISTS_MYSQL.replace("COUNT(*)", "id"))
+            .bind("name", "ProfilerBotRole")
+            .mapToMap()
+            .list())
+        .thenReturn(List.of(Map.of("id", "role-5")));
+    when(handle
+            .createQuery(ANY_USER_ROLE_QUERY)
+            .bind("userId", "user-5")
+            .bind("relation", 10)
+            .mapTo(Integer.class)
+            .one())
+        .thenReturn(0);
+
+    runRestoreBotUserRoles(handle, ConnectionType.MYSQL, "profiler-bot");
+
+    verify(insertUserRole(handle, INSERT_USER_ROLE_MYSQL, "user-5", "role-5")).execute();
+  }
+
+  @ParameterizedTest
+  @EnumSource(ConnectionType.class)
+  void restoreBotUserRolesLeavesBotWithAnyRoleOnEveryEngine(ConnectionType connectionType) {
+    Handle handle = mock(Handle.class, RETURNS_DEEP_STUBS);
+    boolean mysql = connectionType == ConnectionType.MYSQL;
+    String findUser = mysql ? FIND_BOT_USER_MYSQL : FIND_BOT_USER_POSTGRES;
+    String findRole = mysql ? CHECK_ROLE_EXISTS_MYSQL : CHECK_ROLE_EXISTS_POSTGRES;
+    String insert = mysql ? INSERT_USER_ROLE_MYSQL : INSERT_USER_ROLE_POSTGRES;
+    when(handle.createQuery(findUser).bind("name", "usage-bot").mapToMap().list())
+        .thenReturn(List.of(Map.of("id", "user-6")));
+    when(handle
+            .createQuery(findRole.replace("COUNT(*)", "id"))
+            .bind("name", "UsageBotRole")
+            .mapToMap()
+            .list())
+        .thenReturn(List.of(Map.of("id", "role-6")));
+    when(handle
+            .createQuery(ANY_USER_ROLE_QUERY)
+            .bind("userId", "user-6")
+            .bind("relation", 10)
+            .mapTo(Integer.class)
+            .one())
+        .thenReturn(1);
+
+    runRestoreBotUserRoles(handle, connectionType, "usage-bot");
+
+    verify(insertUserRole(handle, insert, "user-6", "role-6"), never()).execute();
+  }
+
+  private Handle botRoleHandle(
+      String userName, String userId, String roleName, String roleId, int roleCount) {
+    Handle handle = mock(Handle.class, RETURNS_DEEP_STUBS);
+    when(handle.createQuery(FIND_BOT_USER_POSTGRES).bind("name", userName).mapToMap().list())
+        .thenReturn(List.of(Map.of("id", userId)));
+    when(handle
+            .createQuery(CHECK_ROLE_EXISTS_POSTGRES.replace("COUNT(*)", "id"))
+            .bind("name", roleName)
+            .mapToMap()
+            .list())
+        .thenReturn(List.of(Map.of("id", roleId)));
+    when(handle
+            .createQuery(ANY_USER_ROLE_QUERY)
+            .bind("userId", userId)
+            .bind("relation", 10)
+            .mapTo(Integer.class)
+            .one())
+        .thenReturn(roleCount);
+    return handle;
+  }
+
+  private org.jdbi.v3.core.statement.Update insertUserRole(
+      Handle handle, String insert, String userId, String roleId) {
+    return handle
+        .createUpdate(insert)
+        .bind("userId", userId)
+        .bind("roleId", roleId)
+        .bind("relation", 10);
+  }
+
+  private void runRestoreBotUserRoles(
+      Handle handle, ConnectionType connectionType, String botName) {
+    BotRepository botRepository = mock(BotRepository.class);
+    when(botRepository.listAll(any(), any(ListFilter.class)))
+        .thenReturn(List.of(new Bot().withName(botName)));
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(() -> Entity.getEntityRepository(Entity.BOT)).thenReturn(botRepository);
+      MigrationUtil.restoreBotUserRolesIfMissing(handle, connectionType);
+    }
   }
 
   @Test

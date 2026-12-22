@@ -11,13 +11,7 @@
  *  limitations under the License.
  */
 
-import {
-  Box,
-  FeaturedIcon,
-  SlideoutMenu,
-  Typography,
-} from '@openmetadata/ui-core-components';
-import classNames from 'classnames';
+import { FeaturedIcon, SlideoutMenu } from '@openmetadata/ui-core-components';
 import { FC, ReactNode, useMemo } from 'react';
 
 export interface DrawerHeaderConfig {
@@ -43,62 +37,28 @@ export const useDrawerHeader = (config: DrawerHeaderConfig = {}) => {
     className,
   } = config;
 
-  const drawerHeader = useMemo(() => {
-    const titleNode =
-      typeof title === 'string' ? (
-        <Typography
-          as="h4"
-          data-testid="form-heading"
-          size="text-md"
-          weight="medium">
-          {title}
-        </Typography>
-      ) : (
-        title
-      );
-
-    return (
-      // Flex row keeps actions beside the title; the top margin (not padding)
-      // centres the close button on it. A caller's className overrides these.
+  // Core sets the guide's title and subtitle type; this only adds the icon tile and actions.
+  const drawerHeader = useMemo(
+    () => (
       <SlideoutMenu.Header
-        className={classNames(
-          'tw:flex tw:items-center tw:gap-4 tw:mt-6 tw:pt-0',
-          className
-        )}
-        onClose={showCloseButton ? onClose : undefined}>
-        <div
-          className={
-            icon
-              ? 'tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:gap-3'
-              : 'tw:flex tw:items-center tw:gap-2 tw:flex-1'
-          }>
-          {icon && (
-            <FeaturedIcon
-              color="gray"
-              icon={icon}
-              radius="md"
-              shape="square"
-              size="md"
-              theme="light"
-            />
-          )}
-          {subtitle ? (
-            <Box className="tw:min-w-0" direction="col">
-              {titleNode}
-              <Typography className="tw:text-tertiary" size="text-sm">
-                {subtitle}
-              </Typography>
-            </Box>
-          ) : (
-            titleNode
-          )}
-        </div>
+        className={className}
+        icon={
+          icon && (
+            <FeaturedIcon color="gray" icon={icon} size="sm" theme="modern" />
+          )
+        }
+        showCloseButton={showCloseButton}
+        subtitle={subtitle}
+        title={title}
+        titleTestId="form-heading"
+        onClose={onClose}>
         {actions && (
           <div className="tw:flex tw:items-center tw:gap-1">{actions}</div>
         )}
       </SlideoutMenu.Header>
-    );
-  }, [title, subtitle, icon, showCloseButton, onClose, actions, className]);
+    ),
+    [title, subtitle, icon, showCloseButton, onClose, actions, className]
+  );
 
   return {
     drawerHeader,

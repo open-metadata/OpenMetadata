@@ -21,7 +21,7 @@ import org.openmetadata.service.rdf.federation.SparqlFederationGuard;
  * built here exist only for the length of the query.
  */
 public final class OntologyDraftQuery {
-  /** Reads the working definitions under the ontology's state lock; see {@link OntologyWorkingSnapshot}. */
+  /** Reads the working definitions; see {@link OntologyWorkingSnapshot}. */
   @FunctionalInterface
   public interface Source {
     <T> T read(
@@ -48,7 +48,7 @@ public final class OntologyDraftQuery {
 
   private static Model model(final OntologyWorkingSnapshot.Snapshot working) {
     final var root = working.root();
-    final UUID releaseId = UUID.randomUUID();
+    final UUID releaseId = working.draftId();
     final List<OntologyReleaseMember> members = new ArrayList<>();
     for (final var entry : working.entries()) {
       members.add(

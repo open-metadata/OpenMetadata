@@ -1,0 +1,46 @@
+version: 2
+
+# __E2E_MODEL_OWNER__ is a placeholder: the test renders it to a user it creates.
+models:
+  - name: customers
+    description: One row per customer with their order totals.
+    config:
+      tags: ["e2e_mart"]
+      meta:
+        openmetadata:
+          owner: __E2E_MODEL_OWNER__
+    columns:
+      - name: customer_id
+        description: Customer key.
+        config:
+          tags: ["e2e_key"]
+        data_tests:
+          - unique
+          - not_null
+      - name: lifetime_value
+        description: Total amount of every order the customer placed.
+  - name: orders
+    description: One row per order.
+    config:
+      tags: ["e2e_mart"]
+      meta:
+        openmetadata:
+          owner: __E2E_MODEL_OWNER__
+    columns:
+      - name: order_id
+        description: Order key.
+        data_tests:
+          - unique
+      - name: customer_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('customers')
+                field: customer_id
+      - name: status
+        description: Order status.
+        # Fails on purpose: the fixture loads one returned order.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["placed", "shipped", "completed"]

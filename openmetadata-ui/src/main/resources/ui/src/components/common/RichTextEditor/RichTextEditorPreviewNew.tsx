@@ -18,6 +18,7 @@ import {
   formatClientContent,
   isDescriptionContentEmpty,
 } from '../../../utils/BlockEditorPureUtils';
+import { getLanguageDirection } from '../../../utils/i18next/i18nextUtil';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import './rich-text-editor-previewerV1.less';
 import { PreviewerProp } from './RichTextEditor.interface';
@@ -42,7 +43,6 @@ const RichTextEditorPreviewerNew: FC<PreviewerProp> = ({
   const [content, setContent] = useState<string>('');
   const [readMore, setReadMore] = useState<boolean>(isDescriptionExpanded);
   const [isOverflowing, setIsOverflowing] = useState<boolean>(false);
-  const [isContentLoaded, setIsContentLoaded] = useState<boolean>(false);
   const contentRef = useRef<HTMLDivElement>(null);
 
   const clampStyle = useMemo<React.CSSProperties | undefined>(() => {
@@ -70,10 +70,11 @@ const RichTextEditorPreviewerNew: FC<PreviewerProp> = ({
 
   const handleReadMoreToggle = () => setReadMore((prev) => !prev);
 
+  // The overflow flag is not reset here: a markdown change that formats to
+  // the same content leaves `content` unchanged, so the measurement below
+  // would never run again and a clamped preview would lose its show-more toggle.
   useEffect(() => {
     setContent(formatClientContent(markdown));
-    setIsContentLoaded(false);
-    setIsOverflowing(false);
   }, [markdown]);
 
   useEffect(() => {
@@ -117,7 +118,6 @@ const RichTextEditorPreviewerNew: FC<PreviewerProp> = ({
         el.style.setProperty(WEBKIT_BOX_ORIENT, originalBoxOrient);
 
         setIsOverflowing(isOverflow);
-        setIsContentLoaded(true);
       }
     };
 
@@ -141,10 +141,10 @@ const RichTextEditorPreviewerNew: FC<PreviewerProp> = ({
   return (
     <div
       className={classNames('rich-text-editor-container', className, {
-        'text-right': i18n.dir() === 'rtl',
+        'text-right': getLanguageDirection(i18n) === 'rtl',
       })}
       data-testid="viewer-container"
-      dir={i18n.dir()}>
+      dir={getLanguageDirection(i18n)}>
       <div
         className={classNames('markdown-parser', textVariant, {
           'is-clamped':
@@ -160,14 +160,16 @@ const RichTextEditorPreviewerNew: FC<PreviewerProp> = ({
           editable={false}
         />
       </div>
-      {isContentLoaded && isOverflowing && enableSeeMoreVariant && (
+      {isOverflowing && enableSeeMoreVariant && (
         <Button
           className="text-right view-more-less-button"
           color="link-color"
           data-testid={`read-${readMore ? 'less' : 'more'}-button`}
           size="sm"
           onPress={handleReadMoreToggle}>
-          {readMore ? t('label.view-less') : t('label.view-more')}
+          {readMore
+            ? t('label.show-less-lowercase')
+            : t('label.show-more-lowercase')}
         </Button>
       )}
     </div>

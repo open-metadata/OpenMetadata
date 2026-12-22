@@ -370,7 +370,7 @@ describe('RichTextEditorPreviewNew', () => {
     });
 
     await waitFor(() => {
-      expect(mockT).toHaveBeenCalledWith('label.view-more');
+      expect(mockT).toHaveBeenCalledWith('label.show-more-lowercase');
     });
   });
 
@@ -404,7 +404,7 @@ describe('RichTextEditorPreviewNew', () => {
     });
 
     await waitFor(() => {
-      expect(mockT).toHaveBeenCalledWith('label.view-less');
+      expect(mockT).toHaveBeenCalledWith('label.show-less-lowercase');
     });
   });
 

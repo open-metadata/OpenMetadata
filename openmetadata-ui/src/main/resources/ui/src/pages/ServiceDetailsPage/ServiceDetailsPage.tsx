@@ -24,6 +24,7 @@ import {
 import QueryString from 'qs';
 import {
   FunctionComponent,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -32,15 +33,16 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import withSuspenseFallback, {
+  TAB_CONTENT_FALLBACK,
+} from '../../components/AppRouter/withSuspenseFallback';
 import AirflowMessageBanner from '../../components/common/AirflowMessageBanner/AirflowMessageBanner';
 import { PagingHandlerParams } from '../../components/common/NextPrevious/NextPrevious.interface';
 import TabsLabel from '../../components/common/TabsLabel/TabsLabel.component';
-import TestConnection from '../../components/common/TestConnection/TestConnection';
-import DataModelTable from '../../components/Dashboard/DataModel/DataModels/DataModelsTable';
+import TestConnection from '../../components/common/TestConnection/TestConnection.lazy';
+import DataModelTable from '../../components/Dashboard/DataModel/DataModels/DataModelsTable.lazy';
 import { DataAssetsHeader } from '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.component';
 import { DataAssetWithDomains } from '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.interface';
-import FilesTable from '../../components/DriveService/File/FilesTable/FilesTable';
-import SpreadsheetsTable from '../../components/DriveService/Spreadsheet/SpreadsheetsTable/SpreadsheetsTable';
 import EntityDetailsPageSkeleton from '../../components/Entity/EntityDetailsPageSkeleton/EntityDetailsPageSkeleton';
 import { useEntityExportModalProvider } from '../../components/Entity/EntityExportModalProvider/EntityExportModalProvider.component';
 import { EntityName } from '../../components/Modals/EntityNameModal/EntityNameModal.interface';
@@ -49,15 +51,14 @@ import { useMetadataAgents } from '../../components/ServiceAgents/hooks/useMetad
 import ServiceInsightsTab from '../../components/ServiceInsights/ServiceInsightsTab';
 import { WorkflowStatesData } from '../../components/ServiceInsights/ServiceInsightsTab.interface';
 import { useApplicationsProvider } from '../../components/Settings/Applications/ApplicationsProvider/ApplicationsProvider';
-import Ingestion from '../../components/Settings/Services/Ingestion/Ingestion.component';
 import ServiceAttributesCard from '../../components/Settings/Services/ServiceAttributes/ServiceAttributesCard';
 import ServiceConnectionDetails from '../../components/Settings/Services/ServiceConnectionDetails/ServiceConnectionDetails.component';
 import ServiceSectionCard from '../../components/Settings/Services/ServiceSectionCard/ServiceSectionCard';
 import {
   INITIAL_PAGING_VALUE,
   INITIAL_TABLE_FILTERS,
+  LEGACY_INGESTIONS_TAB,
   pagingObject,
-  ROUTES,
 } from '../../constants/constants';
 import { SERVICE_INSIGHTS_WORKFLOW_DEFINITION_NAME } from '../../constants/ServiceInsightsTab.constants';
 import {
@@ -73,7 +74,6 @@ import {
   EntityType,
   TabSpecificField,
 } from '../../enums/entity.enum';
-import { ResourceEntity } from '../../enums/permissions.enum';
 import { SearchIndex } from '../../enums/search.enum';
 import { ServiceAgentSubTabs, ServiceCategory } from '../../enums/service.enum';
 import { ServiceAttributes } from '../../generated/entity/services/serviceAttributes';
@@ -123,7 +123,8 @@ import {
 import { getDatabases } from '../../rest/databaseAPI';
 import { getDriveAssets } from '../../rest/driveAPI';
 import {
-  getIngestionPipelines,
+  ALL_INGESTION_PIPELINES_PAGE_SIZE,
+  getAllIngestionPipelines,
   getPipelineServiceHostIp,
 } from '../../rest/ingestionPipelineAPI';
 import { getMlModels } from '../../rest/mlModelAPI';
@@ -157,6 +158,14 @@ import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import { getEntityFeedLink } from '../../utils/EntityPureUtils';
 import { getEntityReferenceFromEntity } from '../../utils/EntityReferenceUtils';
+import {
+  FILE_SORT_URL_KEY,
+  getNameSortParams,
+  NameSortParams,
+  NAME_SORT_URL_KEY,
+  parseNameSortOrder,
+  SPREADSHEET_SORT_URL_KEY,
+} from '../../utils/EntitySortUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
 import {
   EXTENSION_POINTS,
@@ -186,7 +195,36 @@ import { updateTierTag } from '../../utils/TagsPureUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import './service-details-page.less';
-import ServiceMainTabContent from './ServiceMainTabContent';
+
+const ServiceMainTabContent = withSuspenseFallback(
+  lazy(() => import('./ServiceMainTabContent')),
+  TAB_CONTENT_FALLBACK
+);
+
+const FilesTable = withSuspenseFallback(
+  lazy(
+    () => import('../../components/DriveService/File/FilesTable/FilesTable')
+  ),
+  TAB_CONTENT_FALLBACK
+);
+
+const SpreadsheetsTable = withSuspenseFallback(
+  lazy(
+    () =>
+      import(
+        '../../components/DriveService/Spreadsheet/SpreadsheetsTable/SpreadsheetsTable'
+      )
+  ),
+  TAB_CONTENT_FALLBACK
+);
+
+const Ingestion = withSuspenseFallback(
+  lazy(
+    () =>
+      import('../../components/Settings/Services/Ingestion/Ingestion.component')
+  ),
+  TAB_CONTENT_FALLBACK
+);
 
 const CUSTOM_SERVICE_TYPES = new Set<string>([
   DashboardServiceType.CustomDashboard,
@@ -255,6 +293,20 @@ const ServiceDetailsPage: FunctionComponent = () => {
     }
   }, [isAirflowAvailable]);
 
+  useEffect(() => {
+    if (tab === LEGACY_INGESTIONS_TAB) {
+      navigate(
+        getServiceDetailsPath(
+          decodedServiceFQN,
+          serviceCategory,
+          EntityTabs.AGENTS,
+          ServiceAgentSubTabs.METADATA
+        ),
+        { replace: true }
+      );
+    }
+  }, [tab, decodedServiceFQN, serviceCategory]);
+
   const USERId = currentUser?.id ?? '';
   const {
     paging: collateAgentPaging,
@@ -266,9 +318,6 @@ const ServiceDetailsPage: FunctionComponent = () => {
 
   const {
     paging: ingestionPaging,
-    currentPage: currentIngestionPage,
-    pageSize: ingestionPageSize,
-    pagingCursor: ingestionPagingCursor,
     handlePageChange: handleIngestionPageChange,
     handlePagingChange: handleIngestionPagingChange,
   } = ingestionPagingInfo;
@@ -302,6 +351,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   const [files, setFiles] = useState<Array<File>>([]);
   const [spreadsheets, setSpreadsheets] = useState<Array<Spreadsheet>>([]);
   const [isLoading, setIsLoading] = useState(!isOpenMetadataService);
+  const [isForbidden, setIsForbidden] = useState(false);
   // Seeded to match `isLoading` above: the fetch is kicked off from an effect that waits on the
   // airflow status, so a `false` seed lets the agents tab read an empty list as "no agents".
   const [isIngestionPipelineLoading, setIsIngestionPipelineLoading] = useState(
@@ -345,13 +395,8 @@ const ServiceDetailsPage: FunctionComponent = () => {
   const isInitialLoadRef = useRef(true);
   const isInitialPaginationLoadRef = useRef(true);
 
-  const { isFollowing, followers = [] } = useMemo(
-    () => ({
-      isFollowing: serviceDetails?.followers?.some(
-        ({ id }) => id === currentUser?.id
-      ),
-      followers: serviceDetails?.followers ?? [],
-    }),
+  const isFollowing = useMemo(
+    () => serviceDetails?.followers?.some(({ id }) => id === currentUser?.id),
     [serviceDetails, currentUser]
   );
   const { CollateAIAgentsWidget } = useMemo(
@@ -365,32 +410,45 @@ const ServiceDetailsPage: FunctionComponent = () => {
     [CollateAIAgentsWidget]
   );
 
-  const { searchValue, fileSearchValue, spreadSheetSearchValue } =
-    useMemo(() => {
-      const param = location.search;
-      const searchData = QueryString.parse(
-        param.startsWith('?') ? param.substring(1) : param
-      );
+  // The tabs' tables own their Name sort in the URL; this page fetches their REST pages in it.
+  const {
+    searchValue,
+    nameSort,
+    fileSearchValue,
+    fileSort,
+    spreadSheetSearchValue,
+    spreadsheetSort,
+  } = useMemo(() => {
+    const param = location.search;
+    const searchData = QueryString.parse(
+      param.startsWith('?') ? param.substring(1) : param
+    );
 
-      return {
-        searchValue: searchData.schema,
-        fileSearchValue: searchData.file,
-        spreadSheetSearchValue: searchData.spreadsheet,
-      };
-    }, [location.search]);
+    return {
+      searchValue: searchData.schema,
+      nameSort: parseNameSortOrder(searchData[NAME_SORT_URL_KEY]),
+      fileSearchValue: searchData.file,
+      fileSort: parseNameSortOrder(searchData[FILE_SORT_URL_KEY]),
+      spreadSheetSearchValue: searchData.spreadsheet,
+      spreadsheetSort: parseNameSortOrder(searchData[SPREADSHEET_SORT_URL_KEY]),
+    };
+  }, [location.search]);
 
+  // A new filter is a new list, so the on-screen pager starts over, as it does for a new search.
   const handleTypeFilterChange = useCallback(
     (type: Array<{ key: string; label: string }>) => {
+      handleIngestionPageChange(INITIAL_PAGING_VALUE);
       setTypeFilter(type);
     },
-    []
+    [handleIngestionPageChange]
   );
 
   const handleStatusFilterChange = useCallback(
     (status: Array<{ key: string; label: string }>) => {
+      handleIngestionPageChange(INITIAL_PAGING_VALUE);
       setStatusFilter(status);
     },
-    []
+    [handleIngestionPageChange]
   );
 
   const activeTab = useMemo(() => {
@@ -544,7 +602,11 @@ const ServiceDetailsPage: FunctionComponent = () => {
     ]
   );
 
+  const currentServiceFqnRef = useRef(serviceDetails.fullyQualifiedName);
+  currentServiceFqnRef.current = serviceDetails.fullyQualifiedName;
+
   const fetchWorkflowInstanceStates = useCallback(async () => {
+    const serviceFqn = serviceDetails.fullyQualifiedName;
     try {
       setIsWorkflowStatusLoading(true);
       const startTs = getDayAgoStartGMTinMillis(6);
@@ -554,11 +616,12 @@ const ServiceDetailsPage: FunctionComponent = () => {
         startTs,
         endTs,
         workflowDefinitionName: SERVICE_INSIGHTS_WORKFLOW_DEFINITION_NAME,
-        entityLink: getEntityFeedLink(
-          entityType,
-          serviceDetails.fullyQualifiedName
-        ),
+        entityLink: getEntityFeedLink(entityType, serviceFqn),
       });
+
+      if (currentServiceFqnRef.current !== serviceFqn) {
+        return;
+      }
 
       const workflowInstanceId = workflowInstances.data[0]?.id;
 
@@ -571,15 +634,25 @@ const ServiceDetailsPage: FunctionComponent = () => {
             endTs,
           }
         );
+        if (currentServiceFqnRef.current !== serviceFqn) {
+          return;
+        }
         setWorkflowStatesData({
           mainInstanceState: workflowInstances.data[0],
           subInstanceStates: workflowInstanceStates.data,
         });
+      } else {
+        setWorkflowStatesData(undefined);
       }
     } catch (error) {
-      showErrorToast(error as AxiosError);
+      if (currentServiceFqnRef.current === serviceFqn) {
+        setWorkflowStatesData(undefined);
+        showErrorToast(error as AxiosError);
+      }
     } finally {
-      setIsWorkflowStatusLoading(false);
+      if (currentServiceFqnRef.current === serviceFqn) {
+        setIsWorkflowStatusLoading(false);
+      }
     }
   }, [serviceDetails.fullyQualifiedName, serviceCategory]);
 
@@ -599,7 +672,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
       try {
         setIsCollateAgentLoading(true);
         // AutoPilot creates at most one automation per template, so the list is
-        // bounded and served in a single unpaginated fetch.
+        // bounded; the helper follows the cursor so it is read whole.
         const { data } = await getAiAutomationsByService(
           decodedServiceFQN,
           getEntityTypeFromServiceCategory(serviceCategory)
@@ -621,42 +694,32 @@ const ServiceDetailsPage: FunctionComponent = () => {
     ]
   );
 
-  const getAllIngestionWorkflows = useCallback(
-    async (paging?: Omit<Paging, 'total'>, limit?: number) => {
-      try {
-        setIsIngestionPipelineLoading(true);
-        const response = await getIngestionPipelines({
-          arrQueryFields: [
-            TabSpecificField.OWNERS,
-            TabSpecificField.PIPELINE_STATUSES,
-          ],
-          serviceFilter: decodedServiceFQN,
-          serviceType: getEntityTypeFromServiceCategory(serviceCategory),
-          paging,
-          agentType: AgentType.Metadata,
-          limit,
-        });
+  // The whole list is read and the Metadata view pages it on screen, so the summary card and the
+  // badge count every agent.
+  const getAllIngestionWorkflows = useCallback(async () => {
+    try {
+      setIsIngestionPipelineLoading(true);
+      const pipelines = await getAllIngestionPipelines({
+        arrQueryFields: [
+          TabSpecificField.OWNERS,
+          TabSpecificField.PIPELINE_STATUSES,
+        ],
+        serviceFilter: decodedServiceFQN,
+        serviceType: getEntityTypeFromServiceCategory(serviceCategory),
+        agentType: AgentType.Metadata,
+      });
 
-        if (response.data) {
-          setIngestionPipelines(response.data);
-          handleIngestionPagingChange(response.paging);
-        } else {
-          handleIngestionPagingChange({} as Paging);
-        }
-      } finally {
-        setIsIngestionPipelineLoading(false);
-      }
-    },
-    [
-      decodedServiceFQN,
-      serviceCategory,
-      ingestionPaging,
-      handleIngestionPagingChange,
-    ]
-  );
+      setIngestionPipelines(pipelines);
+      handleIngestionPagingChange({ total: pipelines.length });
+    } finally {
+      setIsIngestionPipelineLoading(false);
+    }
+  }, [decodedServiceFQN, serviceCategory, handleIngestionPagingChange]);
 
+  // Reads every match, like the unfiltered list, so a search pages on screen too and never stops at
+  // one server page.
   const searchPipelines = useCallback(
-    async (searchText: string, page?: number) => {
+    async (searchText: string) => {
       try {
         setIsIngestionPipelineLoading(true);
         const typeFilterArray = isEmpty(typeFilter)
@@ -713,31 +776,35 @@ const ServiceDetailsPage: FunctionComponent = () => {
               }
             : baseQueryFilter;
 
-        const res = await searchQuery({
-          pageNumber: page,
-          pageSize: ingestionPageSize,
-          searchIndex: SearchIndex.INGESTION_PIPELINE,
-          query: `*${getEncodedFqn(
-            escapeESReservedCharacters(searchText ?? '')
-          )}*`,
-          queryFilter: combinedQueryFilter,
-        });
-        const pipelines = res.hits.hits.map((hit) => hit._source);
-        const total = res?.hits?.total.value ?? 0;
+        const query = `*${getEncodedFqn(
+          escapeESReservedCharacters(searchText ?? '')
+        )}*`;
+        const pipelines: IngestionPipeline[] = [];
+        let total = 0;
+        let pageNumber = 1;
+        let pageHits = 0;
+        do {
+          const res = await searchQuery({
+            pageNumber,
+            pageSize: ALL_INGESTION_PIPELINES_PAGE_SIZE,
+            searchIndex: SearchIndex.INGESTION_PIPELINE,
+            query,
+            queryFilter: combinedQueryFilter,
+          });
+          pageHits = res.hits.hits.length;
+          total = res.hits.total.value ?? 0;
+          pipelines.push(...res.hits.hits.map((hit) => hit._source));
+          pageNumber++;
+          // An empty page ends the read even if the total says more, so a shrinking index cannot loop.
+        } while (pageHits > 0 && pipelines.length < total);
 
         setIngestionPipelines(pipelines);
-        handleIngestionPagingChange({ total });
+        handleIngestionPagingChange({ total: pipelines.length });
       } finally {
         setIsIngestionPipelineLoading(false);
       }
     },
-    [
-      ingestionPageSize,
-      handleIngestionPagingChange,
-      serviceDetails,
-      typeFilter,
-      statusFilter,
-    ]
+    [handleIngestionPagingChange, serviceDetails, typeFilter, statusFilter]
   );
 
   const include = useMemo(
@@ -746,7 +813,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   );
 
   const fetchDatabases = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const databaseUsagePermission = getDerivedPermissionFlags(
         permissions.database
       ).canViewUsage;
@@ -766,7 +833,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   );
 
   const fetchTopics = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const { data, paging: resPaging } = await getTopics(
         decodedServiceFQN,
         commonTableFields,
@@ -780,7 +847,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   );
 
   const fetchDashboards = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const dashboardUsagePermission = getDerivedPermissionFlags(
         permissions.dashboard
       ).canViewUsage;
@@ -821,7 +888,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   );
 
   const fetchPipeLines = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const pipelineUsagePermission = getDerivedPermissionFlags(
         permissions.pipeline
       ).canViewUsage;
@@ -840,7 +907,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   );
 
   const fetchMlModal = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const { data, paging: resPaging } = await getMlModels(
         decodedServiceFQN,
         commonTableFields,
@@ -854,7 +921,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   );
 
   const fetchContainers = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const response = await getContainers({
         service: decodedServiceFQN,
         fields: commonTableFields,
@@ -870,7 +937,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   );
 
   const fetchSearchIndexes = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const response = await getSearchIndexes({
         service: decodedServiceFQN,
         fields: commonTableFields,
@@ -885,7 +952,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
     [decodedServiceFQN, include]
   );
   const fetchCollections = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const response = await getApiCollections({
         service: decodedServiceFQN,
         fields: commonTableFields,
@@ -899,7 +966,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
     [decodedServiceFQN, include]
   );
   const fetchDirectories = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const response = await getDriveAssets<Directory>(EntityType.DIRECTORY, {
         service: decodedServiceFQN,
         fields: commonTableFields,
@@ -914,7 +981,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
     [decodedServiceFQN, include]
   );
   const fetchFiles = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       try {
         setIsFilesLoading(true);
         const response = await getDriveAssets<File>(EntityType.FILE, {
@@ -936,7 +1003,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
     [decodedServiceFQN, include]
   );
   const fetchSpreadsheets = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       try {
         setIsSpreadsheetsLoading(true);
         const response = await getDriveAssets<Spreadsheet>(
@@ -965,7 +1032,11 @@ const ServiceDetailsPage: FunctionComponent = () => {
     async (paging?: PagingWithoutTotal) => {
       try {
         setIsServiceLoading(true);
-        const pagingParams = { ...paging, limit: pageSize };
+        const pagingParams = {
+          ...paging,
+          limit: pageSize,
+          ...getNameSortParams(nameSort),
+        };
         switch (serviceCategory) {
           case ServiceCategory.DATABASE_SERVICES: {
             await fetchDatabases(pagingParams);
@@ -1035,6 +1106,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
       fetchCollections,
       fetchDirectories,
       pageSize,
+      nameSort,
     ]
   );
 
@@ -1054,14 +1126,15 @@ const ServiceDetailsPage: FunctionComponent = () => {
         }
       );
       setServiceDetails(response);
+      setIsForbidden(false);
       setConnectionDetails(response.connection?.config as DashboardConnection);
       // show deleted child entities if service is deleted
       setFilters({ showDeletedTables: response.deleted ?? false });
     } catch (error) {
-      // Error
-      if ((error as AxiosError)?.response?.status === ClientErrors.FORBIDDEN) {
-        navigate(ROUTES.FORBIDDEN, { replace: true });
-      }
+      // 403 renders the permission placeholder in place, e.g. another domain's service
+      setIsForbidden(
+        (error as AxiosError)?.response?.status === ClientErrors.FORBIDDEN
+      );
     } finally {
       setIsLoading(false);
     }
@@ -1069,15 +1142,21 @@ const ServiceDetailsPage: FunctionComponent = () => {
 
   const followService = useCallback(async () => {
     try {
-      const res = await addServiceFollower(serviceId, USERId ?? '');
+      const res = await addServiceFollower(
+        serviceId,
+        USERId ?? '',
+        serviceCategory
+      );
       const { newValue } = res.changeDescription.fieldsAdded[0];
-      const newFollowers = [...(followers ?? []), ...newValue];
       setServiceDetails((prev) => {
         if (!prev) {
           return prev;
         }
 
-        return { ...prev, followers: newFollowers };
+        return {
+          ...prev,
+          followers: [...(prev.followers ?? []), ...newValue],
+        };
       });
     } catch (error) {
       showErrorToast(
@@ -1087,10 +1166,14 @@ const ServiceDetailsPage: FunctionComponent = () => {
         })
       );
     }
-  }, [USERId, serviceId]);
+  }, [USERId, serviceId, serviceCategory]);
   const unFollowService = useCallback(async () => {
     try {
-      const res = await removeServiceFollower(serviceId, USERId);
+      const res = await removeServiceFollower(
+        serviceId,
+        USERId,
+        serviceCategory
+      );
       const { oldValue } = res.changeDescription.fieldsDeleted[0];
       setServiceDetails((pre) => {
         if (!pre) {
@@ -1112,7 +1195,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
         })
       );
     }
-  }, [USERId, serviceId]);
+  }, [USERId, serviceId, serviceCategory]);
   const handleFollowClick = useCallback(async () => {
     isFollowing ? await unFollowService() : await followService();
   }, [isFollowing, unFollowService, followService]);
@@ -1332,34 +1415,11 @@ const ServiceDetailsPage: FunctionComponent = () => {
   }, []);
 
   const onPageChange = useCallback(
-    ({ cursorType, currentPage }: PagingHandlerParams) => {
-      if (cursorType) {
-        getAllIngestionWorkflows(
-          { [cursorType]: ingestionPaging[cursorType] },
-          ingestionPageSize
-        );
-
-        handleIngestionPageChange(
-          currentPage,
-          {
-            cursorType: cursorType,
-            cursorValue: ingestionPaging[cursorType],
-          },
-          ingestionPageSize
-        );
-      } else if (!isEmpty(searchText)) {
-        searchPipelines(searchText, currentPage);
-        handleIngestionPageChange(currentPage);
-      }
+    ({ currentPage }: PagingHandlerParams) => {
+      // Every list is read whole and paged on screen, so a page change sends no request.
+      handleIngestionPageChange(currentPage);
     },
-    [
-      ingestionPaging,
-      searchText,
-      ingestionPageSize,
-      handleIngestionPageChange,
-      searchPipelines,
-      getAllIngestionWorkflows,
-    ]
+    [handleIngestionPageChange]
   );
 
   const onCollateAgentPageChange = useCallback(
@@ -1493,19 +1553,27 @@ const ServiceDetailsPage: FunctionComponent = () => {
     }
   }, [serviceCategory, serviceDetails, handleToggleDelete]);
 
-  const isTestingDisabled = useMemo(
-    () =>
+  const [isExtraInfoLoaded, setIsExtraInfoLoaded] = useState(false);
+
+  // Wait for the extra info, or a test started meanwhile goes out without the service's runner.
+  const isTestingDisabled = useMemo(() => {
+    const isOpenMetadataService =
+      isMetadataService && decodedServiceFQN === OPEN_METADATA;
+
+    return (
+      !isExtraInfoLoaded ||
       !flags.canEditAll ||
-      (isMetadataService && decodedServiceFQN === OPEN_METADATA) ||
-      isUndefined(connectionDetails),
-    [
-      flags.canEditAll,
-      serviceCategory,
-      decodedServiceFQN,
-      connectionDetails,
-      isMetadataService,
-    ]
-  );
+      isOpenMetadataService ||
+      isUndefined(connectionDetails)
+    );
+  }, [
+    isExtraInfoLoaded,
+    flags.canEditAll,
+    serviceCategory,
+    decodedServiceFQN,
+    connectionDetails,
+    isMetadataService,
+  ]);
 
   const { disableRunAgentsButton, disableRunAgentsButtonMessage } =
     useMemo(() => {
@@ -1560,6 +1628,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
     deleted,
     pageSize,
     searchValue,
+    nameSort,
     pagingInfo?.pagingCursor,
     activeTab,
     serviceCategory,
@@ -1578,6 +1647,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
           activeTab === EntityTabs.FILES && {
             [fileCursorType]: fileCursorValue,
           }),
+        ...getNameSortParams(fileSort),
       });
     };
 
@@ -1595,6 +1665,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
           activeTab === EntityTabs.SPREADSHEETS && {
             [spreadSheetCursorType]: spreadSheetCursorValue,
           }),
+        ...getNameSortParams(spreadsheetSort),
       });
     };
 
@@ -1633,12 +1704,14 @@ const ServiceDetailsPage: FunctionComponent = () => {
       fetchFiles({
         limit: filesPageSize,
         ...(fileCursorType && { [fileCursorType]: fileCursorValue }),
+        ...getNameSortParams(fileSort),
       });
     }
   }, [
     filesPagingInfo?.pagingCursor,
     filesPageSize,
     fileSearchValue,
+    fileSort,
     activeTab,
     serviceCategory,
     fetchFiles,
@@ -1660,12 +1733,14 @@ const ServiceDetailsPage: FunctionComponent = () => {
         ...(spreadSheetCursorType && {
           [spreadSheetCursorType]: spreadSheetCursorValue,
         }),
+        ...getNameSortParams(spreadsheetSort),
       });
     }
   }, [
     spreadsheetsPagingInfo?.pagingCursor,
     spreadsheetsPageSize,
     spreadSheetSearchValue,
+    spreadsheetSort,
     activeTab,
     serviceCategory,
     fetchSpreadsheets,
@@ -1689,13 +1764,12 @@ const ServiceDetailsPage: FunctionComponent = () => {
   useEffect(() => {
     if (!isOpenMetadataService) {
       isEmpty(searchText) && isEmpty(statusFilter) && isEmpty(typeFilter)
-        ? getAllIngestionWorkflows(
-            {},
-            ingestionPagingCursor?.pageSize ?? ingestionPageSize
-          )
-        : searchPipelines(searchText, currentIngestionPage);
+        ? getAllIngestionWorkflows()
+        : searchPipelines(searchText);
     }
-  }, [searchText, ingestionPageSize, statusFilter, typeFilter]);
+    // Not keyed on the page size: the whole list, or every match of a search, is read and paged on
+    // screen, so a new page size only re-cuts the cards already loaded.
+  }, [searchText, statusFilter, typeFilter]);
 
   useEffect(() => {
     if (isCollateAIWidgetSupported) {
@@ -1707,7 +1781,9 @@ const ServiceDetailsPage: FunctionComponent = () => {
       // release the seeded loading flag.
       setIsCollateAgentLoading(false);
     }
-  }, [collateAgentPageSize, isCollateAIWidgetSupported]);
+    // Not keyed on the page size either: both pagers share the URL `pageSize`, and the automations
+    // are read whole, so a Metadata page-size change must not re-read them.
+  }, [isCollateAIWidgetSupported]);
 
   useEffect(() => {
     fetchWorkflowInstanceStates();
@@ -1727,24 +1803,18 @@ const ServiceDetailsPage: FunctionComponent = () => {
           limit: collateAgentPagingCursor?.pageSize ?? collateAgentPageSize,
         });
       } else if (isEmpty(searchText)) {
-        await getAllIngestionWorkflows(
-          {},
-          ingestionPagingCursor?.pageSize ?? ingestionPageSize
-        );
+        await getAllIngestionWorkflows();
       } else {
         // Refresh means "re-read what I am looking at", so a live search is re-run rather than
         // discarded. Clearing it instead would both wipe the user's filter and cost two requests,
         // since the effect keyed on `searchText` fetches as well.
-        await searchPipelines(searchText, currentIngestionPage);
+        await searchPipelines(searchText);
       }
     },
     [
       collateAgentPagingCursor,
       collateAgentPageSize,
-      currentIngestionPage,
       getAllIngestionWorkflows,
-      ingestionPagingCursor,
-      ingestionPageSize,
       searchPipelines,
       searchText,
     ]
@@ -1804,13 +1874,17 @@ const ServiceDetailsPage: FunctionComponent = () => {
     ]
   );
 
+  // Resolved only after getExtraInfo() has loaded what it reads (e.g. the service's ingestion runner).
   const extraInfoData = useMemo(() => {
-    return serviceUtilClassBase.getServiceExtraInfo(serviceDetails);
-  }, [serviceDetails]);
+    return isExtraInfoLoaded
+      ? serviceUtilClassBase.getServiceExtraInfo(serviceDetails)
+      : null;
+  }, [serviceDetails, isExtraInfoLoaded]);
 
   const testConnectionTab = useMemo(() => {
+    // Connection configuration and service attributes are separate cards, so the tab is a plain stack.
     return (
-      <div className="connection-tab-content">
+      <div className="connection-tab-content tw:flex tw:flex-col tw:gap-4">
         <AirflowMessageBanner />
 
         <ServiceSectionCard
@@ -2098,20 +2172,14 @@ const ServiceDetailsPage: FunctionComponent = () => {
     decodedServiceFQN,
     isOpenMetadataService,
   ]);
-  const servicePermissionWithTrigger = useMemo(
-    () => ({
-      ...servicePermission,
-      Trigger: permissions[ResourceEntity.APPLICATION]?.Trigger || false,
-    }),
-    [servicePermission, permissions[ResourceEntity.APPLICATION]]
-  );
-
   const afterAutoPilotAppTrigger = useCallback(() => {
     fetchWorkflowInstanceStates();
   }, [serviceDetails.fullyQualifiedName, fetchWorkflowInstanceStates]);
 
   useEffect(() => {
-    serviceUtilClassBase.getExtraInfo();
+    serviceUtilClassBase
+      .getExtraInfo()
+      .finally(() => setIsExtraInfoLoaded(true));
   }, []);
 
   const isCustomService = useMemo(
@@ -2127,13 +2195,16 @@ const ServiceDetailsPage: FunctionComponent = () => {
     return <EntityDetailsPageSkeleton />;
   }
 
-  if (!flags.hasViewAccess) {
+  if (!flags.hasViewAccess || isForbidden) {
     return (
       <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
         <PermissionPlaceholder
           data-testid="permission-error-placeholder"
           permissionValue={t('label.view-entity', {
-            entity: `${getEntityName(serviceDetails)} ${t('label.service')}`,
+            // A 403 keeps the previous service's details, so name the one requested.
+            entity: `${
+              isForbidden ? decodedServiceFQN : getEntityName(serviceDetails)
+            } ${t('label.service')}`,
           })}
         />
       </div>
@@ -2160,7 +2231,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
             <DataAssetsHeader
               isRecursiveDelete
               afterDeleteAction={afterDeleteAction}
-              afterDomainUpdateAction={afterDomainUpdateAction}
+              afterEntityUpdateAction={afterDomainUpdateAction}
               afterTriggerAction={afterAutoPilotAppTrigger}
               dataAsset={serviceDetails}
               disableRunAgentsButton={disableRunAgentsButton}
@@ -2168,10 +2239,12 @@ const ServiceDetailsPage: FunctionComponent = () => {
               entityType={entityType}
               extraDropdownContent={extraDropdownContent}
               isAutoPilotWorkflowStatusLoading={isWorkflowStatusLoading}
-              permissions={servicePermissionWithTrigger}
+              permissions={servicePermission}
               showDomain={!isMetadataService}
               onDisplayNameUpdate={handleUpdateDisplayName}
-              onFollowClick={handleFollowClick}
+              // The metadata service index is in no alias the Following tab
+              // searches, so a followed one could never show there.
+              onFollowClick={isMetadataService ? undefined : handleFollowClick}
               onOwnerUpdate={handleUpdateOwner}
               onRestoreDataAsset={handleRestoreService}
               onStyleUpdate={

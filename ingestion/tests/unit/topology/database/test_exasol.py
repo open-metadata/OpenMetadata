@@ -18,6 +18,9 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+from metadata.generated.schema.entity.services.connections.database.exasolConnection import (
+    ExasolConnection,
+)
 from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
@@ -60,8 +63,7 @@ mock_exasol_config = {
 
 class ExasolUnitTest(TestCase):
     @patch("metadata.ingestion.source.database.common_db_source.CommonDbSourceService.test_connection")
-    def __init__(self, methodName, test_connection) -> None:  # noqa: N803
-        super().__init__(methodName)
+    def setUp(self, test_connection) -> None:
         test_connection.return_value = False
         self.config = OpenMetadataWorkflowConfig.model_validate(mock_exasol_config)
         self.exasol_source = ExasolSource.create(
@@ -94,3 +96,10 @@ class ExasolUsageTest(TestCase):
         assert "LIMIT 250" in sql
         assert "CONVERT_TZ(TO_TIMESTAMP('2025-01-01 00:00:00'), 'UTC', DBTIMEZONE)" in sql
         assert "CONVERT_TZ(TO_TIMESTAMP('2025-01-02 00:00:00'), 'UTC', DBTIMEZONE)" in sql
+
+
+def test_exasol_connection_supports_profiler():
+    """The UI and AutoPilot offer Profiler and Auto Classification only for a connection with supportsProfiler."""
+    connection = ExasolConnection(username="username", password="password", hostPort="localhost:8563")
+
+    assert connection.supportsProfiler

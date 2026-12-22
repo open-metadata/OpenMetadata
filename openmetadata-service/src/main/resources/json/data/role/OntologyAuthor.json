@@ -1,7 +1,7 @@
 {
   "name": "OntologyAuthor",
   "displayName": "Ontology Author",
-  "description": "Users with the Ontology Author role create and edit ontologies, concepts, properties and axioms, capture releases, and request their review.",
+  "description": "Users with the Ontology Author role create and edit ontologies, concepts, properties, axioms and shapes, capture releases, and request their review.",
   "allowDelete": false,
   "provider": "system",
   "policies": [

@@ -21,6 +21,7 @@ import playwright from 'eslint-plugin-playwright';
 import react from 'eslint-plugin-react';
 import reactHooks from 'eslint-plugin-react-hooks';
 import sonarjs from 'eslint-plugin-sonarjs';
+import unicorn from 'eslint-plugin-unicorn';
 import globals from 'globals';
 import * as jsoncParser from 'jsonc-eslint-parser';
 import tseslint from 'typescript-eslint';
@@ -31,6 +32,34 @@ import openMetadataPermissions from './eslint-rules/openmetadata-permissions.mjs
 import openMetadataPlaywright from './eslint-rules/openmetadata-playwright.mjs';
 import openMetadataUiPatterns from './eslint-rules/openmetadata-ui-patterns.mjs';
 import omPlaywright from './playwright/eslint-rules/index.mjs';
+
+// jsx-a11y 6.10.2's prefer-tag-over-role crashes on a non-string `role` prop
+// (`<RoleCard role={entityRef} />`). Only a static string role can map to a
+// native tag, so pass the rule only those elements.
+const preferTagOverRole = jsxA11y.rules['prefer-tag-over-role'];
+const createPreferTagOverRole = preferTagOverRole.create;
+preferTagOverRole.create = (context) => {
+  const { JSXOpeningElement } = createPreferTagOverRole(context);
+  const isStringRole = ({ type, name, value }) =>
+    type === 'JSXAttribute' &&
+    name.name === 'role' &&
+    (typeof value?.value === 'string' ||
+      typeof value?.expression?.value === 'string' ||
+      value?.expression?.type === 'TemplateLiteral');
+
+  return {
+    JSXOpeningElement: (node) =>
+      node.attributes.some(isStringRole) && JSXOpeningElement(node),
+  };
+};
+
+// Flat config replaces a rule's options wholesale, so every block that sets
+// `@typescript-eslint/no-restricted-imports` must list this again.
+const REFLEX_STYLESHEET_RESTRICTION = {
+  group: ['react-reflex/styles.css'],
+  message:
+    'Its global splitter rules paint every ResizablePanels splitter grey. Import common/ResizablePanels/resizable-panels.less instead.',
+};
 
 export default [
   // Base recommended configs
@@ -119,6 +148,7 @@ export default [
       'openmetadata-permissions': openMetadataPermissions,
       'openmetadata-ui-patterns': openMetadataUiPatterns,
       sonarjs,
+      unicorn,
       'jsx-a11y': jsxA11y,
     },
 
@@ -176,17 +206,6 @@ export default [
       // React hooks rules
       'react-hooks/rules-of-hooks': 'error',
 
-      // Jest rules
-      'jest/consistent-test-it': [
-        'error',
-        {
-          fn: 'it',
-          withinDescribe: 'it',
-        },
-      ],
-      'jest/no-disabled-tests': 'error',
-      'jest-formatting/padding-around-all': 'error',
-
       // TypeScript rules
       '@typescript-eslint/explicit-function-return-type': 'off',
       '@typescript-eslint/explicit-module-boundary-types': 'off',
@@ -243,20 +262,13 @@ export default [
         },
       ],
 
-      // SonarJS — same engine and rule ids (Sxxxx) as the SonarCloud analysis
-      // that already runs on every UI PR, so a finding here is the finding
-      // Sonar reports, only faster and in the editor.
+      // SonarJS — same engine and rule ids (Sxxxx) as SonarCloud. ESLint is the
+      // only place these run: there is no SonarCloud analysis of the UI.
       //
-      // ONLY rules with zero existing violations across src/ are listed. ESLint
-      // reports per file, not per added line, so a rule with a legacy backlog
-      // would fail PRs for code they merely touched. The high-backlog rules —
-      // no-duplicate-string (640), cognitive-complexity (85), no-collapsible-if
-      // (21), no-redundant-jump (14), no-duplicated-branches (9),
-      // no-identical-functions (6) — are deliberately NOT here: SonarCloud's
-      // Clean-as-You-Code gate scopes them to new lines, which ESLint cannot do.
-      // Also held back for a small backlog, mostly in tests: no-extra-arguments
-      // (20), prefer-object-literal (1), no-redundant-boolean (1).
-      // Promote a rule here once its backlog is cleared.
+      // Rules with a legacy backlog are still `error`: their existing
+      // violations are recorded in eslint-suppressions.json, so only new
+      // violations fail. Once a rule's backlog is cleared, `yarn
+      // lint:src:suppressions` prunes its entries.
       'sonarjs/no-identical-conditions': 'error',
       'sonarjs/no-identical-expressions': 'error',
       'sonarjs/no-gratuitous-expressions': 'error',
@@ -273,6 +285,20 @@ export default [
       'sonarjs/prefer-while': 'error',
       'sonarjs/no-unthrown-error': 'error',
       'sonarjs/no-misleading-array-reverse': 'error',
+
+      // SonarCloud's open backlog, at parity. Baseline in eslint-suppressions.json.
+      'sonarjs/no-ignored-exceptions': 'error', // S2486
+      'sonarjs/slow-regex': 'error', // S5852
+      'sonarjs/prefer-native-lodash-alternative': 'error', // S8907
+      'jsx-a11y/prefer-tag-over-role': 'error', // S6819
+      'react/no-unused-prop-types': 'error', // S6767
+      // Sonar runs these unicorn rules as S7773/S7761/S7776. They autofix, and
+      // `--fix` rewrites suppressed violations too, so their fixable backlog
+      // was fixed tree-wide; only suggestion-only hits (global isNaN/isFinite,
+      // which coerce) are in the baseline.
+      'unicorn/prefer-number-properties': 'error',
+      'unicorn/prefer-dom-node-dataset': 'error',
+      'unicorn/prefer-set-has': 'error',
 
       // Accessibility. eslint-plugin-jsx-a11y was already a devDependency but
       // had never been registered, so none of it ran.
@@ -354,6 +380,8 @@ export default [
       // A Typography ellipsis tooltip inside a link/button renders a nested
       // <button> (#30779). Report-only, so `eslint --fix` never edits it.
       'openmetadata-ui-patterns/no-nested-ellipsis-tooltip-trigger': 'error',
+      // An undefined fallback on a controlled React Aria prop flips it to uncontrolled (#37771). ADR:2026-11-13-react-aria-controlled-props-are-cleared-with-null-not-undefined
+      'openmetadata-ui-patterns/no-undefined-controlled-prop': 'error',
       'sonarjs/no-collapsible-if': 'error',
       'sonarjs/no-extra-arguments': 'error',
       'sonarjs/no-redundant-jump': 'error',
@@ -465,6 +493,7 @@ export default [
               message:
                 'Import charts and chart types from @openmetadata/ui-core-components/charts.',
             },
+            REFLEX_STYLESHEET_RESTRICTION,
           ],
         },
       ],
@@ -486,13 +515,6 @@ export default [
       'src/utils/ToastUtils.ts',
       'src/utils/MetricEntityUtils/**/*.{js,jsx,ts,tsx}',
     ],
-    // These two still render the antd Tabs/Row/Col entity-page scaffold that
-    // every other entity details and version page shares; migrate them with
-    // that scaffold rather than in isolation.
-    ignores: [
-      'src/components/Metric/MetricDetails/MetricDetails.tsx',
-      'src/components/Metric/MetricVersion/MetricVersion.tsx',
-    ],
     rules: {
       // The typescript-eslint variant is used on purpose: flat config replaces
       // a rule's options wholesale, so a core `no-restricted-imports` entry here
@@ -501,34 +523,7 @@ export default [
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
-          paths: [
-            {
-              name: 'antd',
-              allowTypeImports: true,
-              message:
-                'Metric workflows use Untitled UI from @openmetadata/ui-core-components.',
-            },
-            {
-              name: '@ant-design/icons',
-              allowTypeImports: true,
-              message:
-                'Metric workflows use icons from @openmetadata/ui-core-components/icons.',
-            },
-          ],
-          patterns: [
-            {
-              group: ['antd/*'],
-              allowTypeImports: true,
-              message:
-                'Metric workflows use Untitled UI from @openmetadata/ui-core-components.',
-            },
-            {
-              group: ['@ant-design/icons/*'],
-              allowTypeImports: true,
-              message:
-                'Metric workflows use icons from @openmetadata/ui-core-components/icons.',
-            },
-          ],
+          patterns: [REFLEX_STYLESHEET_RESTRICTION],
         },
       ],
     },
@@ -543,27 +538,7 @@ export default [
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
-          paths: [
-            {
-              name: 'antd',
-              allowTypeImports: true,
-              message:
-                'Application settings use @openmetadata/ui-core-components.',
-            },
-            {
-              name: '@ant-design/icons',
-              allowTypeImports: true,
-              message:
-                'Application settings use @openmetadata/ui-core-components/icons.',
-            },
-          ],
           patterns: [
-            {
-              group: ['antd/*', '@ant-design/icons/*'],
-              allowTypeImports: true,
-              message:
-                'Application settings use @openmetadata/ui-core-components.',
-            },
             // Flat config replaces a rule's options wholesale, so the repo-wide
             // chart ban (recharts/echarts) is re-stated here; otherwise it would
             // be dropped for these files, unlike the Metric block which is chart-free.
@@ -582,6 +557,7 @@ export default [
               message:
                 'Import charts and chart types from @openmetadata/ui-core-components/charts.',
             },
+            REFLEX_STYLESHEET_RESTRICTION,
           ],
         },
       ],
@@ -843,6 +819,67 @@ export default [
             'Prefer the `page` fixture (test.use({ storageState })) over browser.newPage() + manual login for single-user admin tests. For multi-user tests that need a second non-admin page, this warning is expected — no action needed.',
         },
       ],
+    },
+  },
+
+  // Unit-test JSX is deliberately simplified mock UI, not shipped UI. Applying
+  // production accessibility, rendering-cost and architecture rules here forces
+  // mocks to reproduce behavior the tests are meant to isolate.
+  {
+    files: ['src/**/*.test.{js,jsx,ts,tsx}'],
+    rules: {
+      ...Object.fromEntries(
+        Object.keys(jsxA11y.rules).map((rule) => [`jsx-a11y/${rule}`, 'off'])
+      ),
+      ...Object.fromEntries(
+        Object.keys(openMetadataImports.rules).map((rule) => [
+          `openmetadata-imports/${rule}`,
+          'off',
+        ])
+      ),
+      ...Object.fromEntries(
+        Object.keys(openMetadataPerformance.rules).map((rule) => [
+          `openmetadata-performance/${rule}`,
+          'off',
+        ])
+      ),
+      // Long fixtures and regex cases must preserve their exact input text.
+      'max-len': [
+        'error',
+        {
+          code: 200,
+          comments: 120,
+          ignoreTrailingComments: true,
+          ignoreUrls: true,
+          ignoreStrings: true,
+          ignoreTemplateLiterals: true,
+          ignoreRegExpLiterals: true,
+        },
+      ],
+      'react/no-array-index-key': 'off',
+      'react/no-unstable-nested-components': 'off',
+      'react/jsx-no-constructed-context-values': 'off',
+      'react/no-danger': 'off',
+      'sonarjs/cognitive-complexity': 'off',
+      'sonarjs/cyclomatic-complexity': 'off',
+      'sonarjs/expression-complexity': 'off',
+      'sonarjs/no-nested-functions': 'off',
+      'sonarjs/no-nested-conditional': 'off',
+      'sonarjs/no-identical-functions': 'off',
+      'openmetadata-ui-patterns/no-new-om-tokens': 'off',
+      'openmetadata-ui-patterns/deprecated-om-tokens': 'off',
+      'openmetadata-ui-patterns/no-non-adaptive-palette': 'off',
+      'jest/consistent-test-it': ['error', { fn: 'it', withinDescribe: 'it' }],
+      'jest/no-disabled-tests': 'error',
+      'jest-formatting/padding-around-all': 'error',
+      // A committed `.only` silently shrinks a suite to one test.
+      'jest/no-focused-tests': 'error',
+      'jest/valid-expect-in-promise': 'error',
+      'jest/valid-describe-callback': 'error',
+      'jest/no-done-callback': 'error',
+      'jest/no-mocks-import': 'error',
+      'jest/no-test-prefixes': 'error',
+      'jest/no-identical-title': 'error',
     },
   },
 

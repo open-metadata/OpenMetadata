@@ -26,7 +26,8 @@ Object.assign(global, {
   structuredClone: (v) => JSON.parse(JSON.stringify(v)),
 });
 
-// Reference: https://github.com/ant-design/ant-design/issues/21096
+// jsdom has no matchMedia; the theme provider, the login carousel and a few
+// layout hooks query it.
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
   value: jest.fn().mockImplementation((query) => ({

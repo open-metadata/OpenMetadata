@@ -1,7 +1,7 @@
 # UI code-quality gate
 
 How frontend quality is enforced on every `openmetadata-ui` PR, and what you must configure in
-SonarCloud and branch protection to complete it.
+branch protection to complete it.
 
 The governing rule: **new code must be clean; existing debt is fixed gradually.** Every gate below is
 scoped to what a change *adds*, never to the whole file or the whole repo, so the backlog can never
@@ -47,11 +47,11 @@ This is the command to trust — it runs the fixing steps (organize-imports, esl
 headers, i18n sync, app-docs) **and** the audit gates (`tw-audit`, `tw-guard`).
 The gates are collected rather than short-circuited, so one failure does not hide the others.
 
-In CI, warnings appear in the sticky GitHub Actions comment on the PR titled
-**UI Checkstyle passed — lint findings in changed files**. The comment groups findings by rule and
-includes file, line, column, and message details for the PR's changed files. The same output is
-available in **Actions → UI Checkstyle → checkstyle → ESLint + Prettier + Organise Imports (src)**.
-Warnings remain non-blocking; ESLint errors and formatting changes still fail `ui-checkstyle`.
+In CI, warnings appear in the job summary of the `ui / lint` job, titled
+**UI Checkstyle passed — lint findings in changed files**. The summary groups findings by rule and
+includes file, line, column, and message details for the PR's changed files. The same output is in
+that job's **ESLint + Prettier + Organise Imports (src)** step.
+Warnings remain non-blocking; ESLint errors and formatting changes still fail `ui-tests-status`.
 
 ## What each gate enforces
 
@@ -63,10 +63,10 @@ Warnings remain non-blocking; ESLint errors and formatting changes still fail `u
 | `tw-audit` | changed files | hardcoded Tailwind value that maps to a design token |
 | `tw-guard` | **added lines** | new `assets/svg/` `.svg` file or import (fails); new `.less` file (reported) |
 | `jsx-a11y` (ESLint) | changed files | one of 19 zero-backlog accessibility rules trips |
-| SonarJS (ESLint) | changed files | one of 16 zero-backlog correctness rules trips |
+| SonarJS (ESLint) | changed files | a SonarJS rule trips outside the `eslint-suppressions.json` baseline |
 | OpenMetadata performance (ESLint) | changed files | eager route page import, unguarded lazy component, or unbounded module cache |
 | OpenMetadata import architecture (ESLint) | changed files | warning-only architecture, cycle, barrel, or request fan-out finding |
-| SonarCloud gate | **new code** | complexity, duplication, or new issues on lines this PR added |
+| UI coverage trend | daily `main` run | reported, never gated: job summary daily, Slack weekly |
 
 ## Component reuse — guidance, not a gate
 
@@ -89,11 +89,13 @@ Using the library component is the easy way to satisfy that.
 
 Every rule is on. Severity is decided by the rule's **measured backlog**, never by taste, because
 ESLint reports per *file* rather than per added line — an `error` rule with existing violations
-would fail PRs for code they merely touched.
+would fail PRs for code they merely touched, unless those violations are recorded in the
+`eslint-suppressions.json` baseline.
 
 | Tier | Meaning | Today |
 |---|---|---|
 | `error` | zero measured backlog — blocking | 16 SonarJS + 19 jsx-a11y + 3 OpenMetadata performance + `i18next/no-literal-string` |
+| `error` + baseline | has a backlog recorded in `eslint-suppressions.json` — blocks only new violations | the Sonar-parity rules (see [SonarJS in ESLint](#sonarjs-in-eslint--sonars-rules-without-sonarcloud)) |
 | `warn` | has a backlog — visible in the editor and CI output, not blocking | 21 SonarJS, 15 jsx-a11y, 4 React, 10 OpenMetadata import rules, `react-hooks/exhaustive-deps`, `@typescript-eslint/no-non-null-assertion` |
 
 Repo-wide today: **0 errors, 10120 warnings** across 2228 files. The warnings *are* the backlog, made
@@ -170,119 +172,71 @@ request-review rule separately before making it mandatory.
 > empirically not to rewrite a dependency array under `--fix` — which matters twice over, since
 > auto-adding an effect dependency changes runtime behaviour.
 
-## SonarJS in ESLint — the fast half of Sonar
+## SonarJS in ESLint — Sonar's rules without SonarCloud
 
-`eslint-plugin-sonarjs` is the *same engine and the same `Sxxxx` rule ids* as the SonarCloud analysis
-that already runs on every UI PR. A finding in your editor is the finding Sonar will report.
+There is no SonarCloud analysis of the UI (ADR:2026-12-03-ui-quality-runs-in-eslint-not-sonarcloud).
+`eslint-plugin-sonarjs` runs the same `Sxxxx` rules locally, in the editor and in `ui / lint`.
+Sonar's JS analyzer also runs some `eslint-plugin-unicorn` rules (S7773, S7761, S7776); those run
+from `eslint-plugin-unicorn` directly.
 
-The high-backlog SonarJS rules are also enforced *blockingly* by SonarCloud, whose Clean-as-You-Code
-model scopes them to **new lines** — something ESLint fundamentally cannot express. So
-`cognitive-complexity` warns locally and blocks on new code in the PR gate. The stock
-`sonarjs/no-duplicate-string` is `off` because it flags i18n keys (`t('label.…')`) that must stay
-inline; the i18n-aware `openmetadata-i18n/no-duplicate-string` replacement is enforced at `error`.
+A rule with a legacy backlog is still `error`: its existing violations are recorded per file in
+`eslint-suppressions.json`, so only a new violation fails. Clearing a file's violations and running
+`yarn lint:src:suppressions` prunes its entries; the counts only go down.
 
-`eslint-plugin-sonarjs` is pinned **exactly** (`4.2.0`). SonarCloud upgrades its analyzer server-side
-on its own schedule and that drift is silent.
+**A rule that autofixes cannot keep a backlog.** `eslint --fix` rewrites suppressed violations too,
+so `ui / lint` would fail any PR that touches such a file. Fix an autofixing rule's backlog
+tree-wide when enabling it, and baseline only its suggestion-only violations.
 
-## The Sonar lens in your editor — SonarQube for IDE
+The stock `sonarjs/no-duplicate-string` is `off` because it flags i18n keys (`t('label.…')`) that
+must stay inline; the i18n-aware `openmetadata-i18n/no-duplicate-string` replacement is enforced at
+`error`. `eslint-plugin-sonarjs` is pinned **exactly**, so a new rule version lands in a reviewed
+dependency bump.
 
-This is the third place the same rules appear, and the only one that shows the *server's* profile
-verbatim rather than a local approximation.
+## UI coverage trend
 
-1. Install **SonarQube for IDE** (formerly SonarLint) — available for VS Code, IntelliJ, and others.
-2. Bind the workspace in **Connected Mode** to SonarCloud, organization `open-metadata`, project
-   `open-metadata-ui`.
-3. Connected Mode pulls the project's quality profile, so the editor flags exactly what the PR gate
-   will flag — including the high-backlog rules ESLint holds back, marked against new code.
-
-Without Connected Mode the plugin uses its own defaults and will disagree with CI. Bind it, or rely
-on `make ui-checkstyle-changed`.
-
-## SonarCloud configuration (admin — must be done once)
-
-Project `open-metadata-ui`, organization `open-metadata`, scanned by `.github/workflows/yarn-coverage.yml`.
-
-### Quality profile
-
-Create a custom profile whose active rules mirror the set enabled in `eslint.config.mjs`, and set rule
-parameters explicitly on both sides — do not rely on two defaults agreeing (`cognitive-complexity`
-threshold 15 in both places).
-
-### Quality gate — conditions on New Code ONLY
-
-Gate name: **OpenMetadata UI — Clean as You Code**. Set it as the project's default gate.
-
-| Condition (New Code) | Operator | Value |
-|---|---|---|
-| Coverage | is less than | **90.0%** |
-| Issues | is greater than | **0** |
-| Security Hotspots Reviewed | is less than | **100%** |
-| Duplicated Lines (%) | is greater than | **3.0%** |
-| *any condition on Overall Code* | — | **none** |
-
-**Never attach a condition to Overall Code.** It would fail on legacy debt from day one and break the
-entire "new code only" contract. Every condition above is evaluated solely against the lines a PR
-adds or modifies.
-
-> **90% coverage on new code is the strictest condition here** — above Sonar way's default of 80%,
-> and the UI currently has no coverage floor at all (`jest.config.js` sets `collectCoverageFrom` but
-> no `coverageThreshold`). Expect this to be the condition that fails most PRs at first: any new
-> component, hook or util needs tests landing in the same PR. That is the intent — new code is held
-> to a standard the backlog is not — but it is a real change in what "done" means for a UI PR, and
-> teams should hear it before the gate turns on rather than from a red check.
->
-> Two mechanical consequences worth knowing:
-> - A PR that only **moves or reformats** code can still register those lines as new and uncovered.
-> - Coverage comes from `sonar.typescript.lcov.reportPaths` (`src/test/unit/coverage/lcov.info`), so
->   if the Jest run fails or the lcov is missing, new-code coverage reads as 0% and the gate fails.
->   Fix the test run, not the gate.
-
-### New Code definition
-
-*Reference branch = `main`* for branches; *Previous version* (or 30 days) for `main` itself. Set in
-project settings, not on the gate.
+`.github/workflows/ui-coverage-trend.yml` runs Jest with coverage on `main` daily and combines it
+with the browser coverage the 6-hourly full `ui-browser-tests.yml` run uploads. It writes line
+coverage per layer (Jest, browser) and combined (a line executed by either) to the job summary,
+keeps the summary in the `ui-coverage-trend` artifact (90 days), and on Mondays posts the
+week-over-week change to Slack. Nothing gates on it; it is there to show whether coverage is
+rising or falling.
 
 ### Branch protection
 
-Mark these three required on `main`:
+Mark `ui-tests-status` (from `ci-pr.yml` and `ci-merge-queue.yml`) required on `main`. It passes
+only when every selected UI job passed:
 
-| Required check | Enforces |
-|---|---|
-| `ui-checkstyle` | lint (incl. SonarJS + jsx-a11y), prettier, licence, i18n, `tw-audit`, `tw-guard` |
-| `ui-coverage` | Jest run completed |
-| **`ui-sonar-gate`** | the Clean-as-You-Code quality gate, incl. 90% coverage on new code |
+The `ui` job (`ui-ci.yml`) runs:
 
-Mark **`ui-sonar-gate`**, **not** SonarCloud's own check. The scan is gated behind
-`dorny/paths-filter` and the `safe to test` label, so a PR with no UI changes never produces that
-check and would block forever waiting on it. `ui-sonar-gate` always runs and passes when the scan
-was legitimately skipped.
+| Check | Runs | Enforces |
+|---|---|---|
+| `ui / lint` | `.github/actions/ui-checkstyle` | lint (incl. SonarJS + jsx-a11y), prettier, licence, i18n, `tw-audit`, `tw-guard`, bundle runtime check, knip |
+| `ui / unit` | `.github/actions/ui-unit`, four shards | Jest |
+| `ui / browser` | `ui-browser-tests.yml` | browser tests selected by impact |
 
-The gate result comes from the scanner itself: the PR scan passes `-Dsonar.qualitygate.wait=true`
-(timeout 600s), so SonarCloud decides and the scanner exits non-zero on failure. `ui-sonar-gate`
-turns that outcome into the check contributors see. This is the supported mechanism — do not
-reintroduce polling of `/api/qualitygates/project_status`, which races the asynchronous report
-processing and silently passes when it times out.
+`ui / unit` and `ui / browser` start only after `ui / lint` passes.
 
-## Two behaviours to expect
-
-**Modified lines count as new code.** Editing a line in a messy legacy file pulls that line's issues
-into gate scope. This is the mechanism that retires debt gradually — you clean what you touch — but
-it reads as "the gate failed on code I didn't write". It isn't; the line is in your diff.
-
-**New-code attribution needs confirming once.** The PR scan passes `-Dsonar.scm.disabled=true`
-(the push scan does not). New code for a PR comes from the `sonar.pullrequest.*` parameters, so this
-is probably fine — but on the first gated PR, check that Sonar's **New Code** tab shows only the diff
-and not whole files. If it shows whole files, drop that flag from the PR scan step.
+Bundle byte budgets (`yarn bundle:check`) do not run on pull requests. `ui-bundle-budget-nightly.yml` builds
+`main` every night and posts any breach, with its import chain, to Slack.
 
 ## Tracking the backlog
 
-The gate is blind to old code by design, so it will never tell you whether debt is shrinking. Track
-`sqale_index`, `code_smells` and `duplicated_lines_density` on *overall* code monthly:
+The baseline is the backlog. Count it per rule:
 
 ```
-GET https://sonarcloud.io/api/measures/search_history
-    ?component=open-metadata-ui&metrics=cognitive_complexity,duplicated_lines_density,code_smells,sqale_index,ncloc
+node -e 'const s=require("./eslint-suppressions.json"),c={};for(const f in s)for(const r in s[f])c[r]=(c[r]||0)+s[f][r].count;console.log(c)'
 ```
 
-Expectation: flat or falling on a growing `ncloc`. Two consecutive months climbing is the signal to
-schedule targeted cleanup — Clean as You Code only retires debt where people happen to edit.
+Expectation: every count flat or falling. A rule whose count reaches zero has no entries left.
+
+## Unit-test lint scope
+
+Unit tests keep type and correctness checks but exclude production accessibility,
+rendering-cost, architecture, design-token and complexity rules on their mock JSX
+and fixtures. Production files retain those checks. Jest rules match the runner's
+`src/**/*.test.{js,jsx,ts,tsx}` pattern; Playwright and the Vitest component library
+keep separate policies. Unused disable directives fail lint.
+
+See ADR:2026-11-23-unit-tests-enforce-runner-correctness for the measured rollout
+and rejected rule candidates. Warning removal through scope correction is reported
+separately from fixes to test logic and promotions from warning to error.

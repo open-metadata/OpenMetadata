@@ -504,13 +504,3 @@ export const installServerLoadReducers = async (context: BrowserContext) => {
   context.on('response', (response) => invalidateWrite(response.request()));
   context.on('requestfailed', invalidateWrite);
 };
-
-/**
- * Opt back into real analytics collection for a context.
- *
- * Only `Flow/Collect.spec.ts` needs this: it asserts the collect response
- * echoes the request payload, which a stubbed empty body cannot satisfy.
- */
-export const allowAnalyticsCollection = async (context: BrowserContext) => {
-  await context.unroute(ANALYTICS_COLLECT);
-};

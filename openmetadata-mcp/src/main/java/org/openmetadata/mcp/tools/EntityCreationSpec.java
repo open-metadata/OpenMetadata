@@ -33,6 +33,7 @@ record EntityCreationSpec(
           "extractionStats",
           "followers",
           "memoryCount",
+          "neverExtracted",
           "processingError",
           "processingStatus",
           "votes");
@@ -40,6 +41,9 @@ record EntityCreationSpec(
   /** Data contract fields its repository owns: its test suite, last run, history, inheritance. */
   private static final Set<String> DATA_CONTRACT_SYSTEM_FIELDS =
       Set.of("contractUpdates", "inherited", "latestResult", "testSuite");
+
+  private static final Set<String> DERIVE_SERVICE_FROM_PARENT =
+      Set.of(Entity.DATABASE_SCHEMA, Entity.API_ENDPOINT, Entity.WORKSHEET);
 
   private static final Map<String, String> DEDICATED_CREATE_FLOWS =
       Map.ofEntries(
@@ -124,7 +128,12 @@ record EntityCreationSpec(
 
   boolean hasMcpDefault(String field) {
     return (Domain.class.equals(entityClass) && "domainType".equals(field))
-        || (Tag.class.equals(entityClass) && "classification".equals(field));
+        || (Tag.class.equals(entityClass) && "classification".equals(field))
+        || (DERIVE_SERVICE_FROM_PARENT.contains(entityType) && "service".equals(field));
+  }
+
+  boolean requiresCreateField(String field) {
+    return Entity.API_ENDPOINT.equals(entityType) && "apiCollection".equals(field);
   }
 
   boolean isMcpOwned(String field) {

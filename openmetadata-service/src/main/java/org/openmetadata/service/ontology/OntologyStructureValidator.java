@@ -23,6 +23,7 @@ import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.OntologyRelease;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.OntologyAxiomType;
 import org.openmetadata.schema.type.OntologyProfileViolation;
@@ -33,21 +34,15 @@ import org.openmetadata.schema.type.OntologyReferenceRole;
 import org.openmetadata.schema.type.OntologyReleaseMember;
 import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
 import org.openmetadata.schema.type.OntologyReleaseStructureIssue;
-import org.openmetadata.schema.type.RelationshipCharacteristic;
 import org.openmetadata.service.exception.OntologyValidationException;
 import org.openmetadata.service.rdf.OwlEntityDeclarations;
+import org.openmetadata.service.rdf.OwlEntityDeclarations.EntityKind;
 
 /** Structural and OWL 2 DL checks for the supported authoring model; no logical reasoning. */
 public final class OntologyStructureValidator {
   private static final int MAX_FINDINGS = 1000;
   private static final Set<String> INDIVIDUAL_IDENTITY =
       Set.of(OWL2.sameAs.getURI(), OWL2.differentFrom.getURI());
-  private static final Set<RelationshipCharacteristic> SIMPLE_ONLY =
-      Set.of(
-          RelationshipCharacteristic.FUNCTIONAL,
-          RelationshipCharacteristic.INVERSE_FUNCTIONAL,
-          RelationshipCharacteristic.ASYMMETRIC,
-          RelationshipCharacteristic.IRREFLEXIVE);
 
   private final Set<String> concepts;
   private final Map<String, List<OntologyProperty>> properties;
@@ -206,6 +201,7 @@ public final class OntologyStructureValidator {
                                   case OntologyConcept concept -> MemberKind.CONCEPT;
                                   case OntologyProperty property -> MemberKind.PROPERTY;
                                   case OntologyAxiom axiom -> MemberKind.AXIOM;
+                                  case OntologyShape shape -> MemberKind.SHAPE;
                                   default -> throw new IllegalArgumentException(
                                       "Unsupported ontology definition");
                                 }),
@@ -275,6 +271,12 @@ public final class OntologyStructureValidator {
             blockers.add(other.getEntityReference());
           }
         }
+        case OntologyShape shape -> {
+          if (OntologyReferences.collect(shape).stream()
+              .anyMatch(reference -> reference.getIri().toString().equals(iri))) {
+            blockers.add(shape.getEntityReference());
+          }
+        }
         default -> {}
       }
     }
@@ -314,6 +316,7 @@ public final class OntologyStructureValidator {
             OntologyProfileViolationCode.UNDECLARED_PROPERTY);
       }
       case OntologyAxiom axiom -> validateAxiom(definition.member(), axiom);
+      case OntologyShape shape -> validateShape(definition.member(), shape);
       default -> {}
     }
   }
@@ -348,6 +351,41 @@ public final class OntologyStructureValidator {
     }
   }
 
+  /**
+   * A shape holds up only if the class it targets and every class and property it names exist in
+   * the same release, and its constraints can be satisfied at all.
+   */
+  private void validateShape(final OntologyReleaseMember member, final OntologyShape shape) {
+    OntologyShapeRules.validate(shape).forEach(violation -> add(member, violation));
+    requireClass(member, shape.getTargetConcept(), "/targetConcept");
+    final var constraints = listOrEmpty(shape.getConstraints());
+    for (int index = 0; index < constraints.size(); index++) {
+      final var constraint = constraints.get(index);
+      if (constraint == null) {
+        continue;
+      }
+      final String path = "/constraints/" + index;
+      if (constraint.getPath() != null) {
+        requireProperty(member, constraint.getPath(), null, path + "/path");
+      }
+      if (constraint.getClassIri() != null) {
+        requireClass(member, constraint.getClassIri(), path + "/classIri");
+      }
+    }
+  }
+
+  private void requireClass(final OntologyReleaseMember member, final URI iri, final String path) {
+    if (iri != null
+        && !concepts.contains(iri.toString())
+        && OwlEntityDeclarations.vocabularyKind(iri.toString()) != EntityKind.CLASS) {
+      add(
+          member,
+          OntologyProfileViolationCode.UNDECLARED_CLASS,
+          path,
+          "Declare or import the referenced class: " + iri);
+    }
+  }
+
   private static boolean isIdentityAssertion(final OntologyAxiom axiom) {
     return axiom.getAxiomType() == OntologyAxiomType.OBJECT_PROPERTY_ASSERTION
         && axiom.getPropertyIri() != null
@@ -378,6 +416,7 @@ public final class OntologyStructureValidator {
           "/kind",
           "The closure declares incompatible property kinds for " + property.getIri());
     }
+    validateDisplayName(member, property);
     if (property.getInverse() != null) {
       requireProperty(member, property.getInverse(), OntologyPropertyKind.OBJECT, "/inverse");
     }
@@ -386,22 +425,64 @@ public final class OntologyStructureValidator {
             iri -> requireProperty(member, iri, OntologyPropertyKind.OBJECT, "/propertyChain"));
     listOrEmpty(property.getDisjointWith())
         .forEach(iri -> requireProperty(member, iri, property.getKind(), "/disjointWith"));
+    listOrEmpty(property.getSuperProperties())
+        .forEach(iri -> requireProperty(member, iri, property.getKind(), "/superProperties"));
+    final boolean cyclic = propertyHierarchy.isCyclic(property.getIri());
+    if (cyclic) {
+      add(
+          member,
+          OntologyProfileViolationCode.SUBPROPERTY_CYCLE,
+          "/superProperties",
+          "Superproperty links must not form a cycle: " + property.getIri());
+    }
     validateSimplePropertyUse(member, property);
-    if (propertyHierarchy.isIrregular(property.getIri())) {
+    if (!cyclic && propertyHierarchy.isIrregular(property.getIri())) {
       add(
           member,
           OntologyProfileViolationCode.PROPERTY_CHAIN_REGULARITY,
-          "/propertyChain",
-          "Property chains and inverses do not admit a regular property order");
+          nullOrEmpty(property.getPropertyChain()) && !nullOrEmpty(property.getSuperProperties())
+              ? "/superProperties"
+              : "/propertyChain",
+          "Property chains, inverses and superproperties do not admit a regular property order");
     }
+  }
+
+  /** A class has at most one data property that names its instances. */
+  private void validateDisplayName(
+      final OntologyReleaseMember member, final OntologyProperty property) {
+    if (!Boolean.TRUE.equals(property.getIsDisplayName())) {
+      return;
+    }
+    final Set<String> domain =
+        listOrEmpty(property.getDomain()).stream().map(URI::toString).collect(Collectors.toSet());
+    properties.values().stream()
+        .flatMap(List::stream)
+        .filter(other -> !other.getId().equals(property.getId()))
+        .filter(other -> Boolean.TRUE.equals(other.getIsDisplayName()))
+        .filter(other -> !Boolean.TRUE.equals(other.getDeleted()))
+        .filter(
+            other ->
+                listOrEmpty(other.getDomain()).stream()
+                    .map(URI::toString)
+                    .anyMatch(domain::contains))
+        .findFirst()
+        .ifPresent(
+            other ->
+                add(
+                    member,
+                    OntologyProfileViolationCode.DUPLICATE_DISPLAY_NAME,
+                    "/isDisplayName",
+                    "A class has at most one display-name property, but "
+                        + property.getIri()
+                        + " and "
+                        + other.getIri()
+                        + " both name the same class"));
   }
 
   private void validateSimplePropertyUse(
       final OntologyReleaseMember member, final OntologyProperty property) {
     if (propertyHierarchy.isNonSimple(property.getIri())
-        && ((!nullOrEmpty(property.getCharacteristics())
-                && property.getCharacteristics().stream().anyMatch(SIMPLE_ONLY::contains))
-            || !listOrEmpty(property.getDisjointWith()).isEmpty())) {
+        && OntologyPropertyHierarchy.requiresSimplicity(property)) {
       add(
           member,
           OntologyProfileViolationCode.NON_SIMPLE_PROPERTY,
@@ -417,6 +498,16 @@ public final class OntologyStructureValidator {
                     OntologyProfileViolationCode.NON_SIMPLE_PROPERTY,
                     "/disjointWith",
                     "Property disjointness requires a simple object property: " + iri));
+    propertyHierarchy
+        .simpleOnlyAncestors(property)
+        .forEach(
+            iri ->
+                add(
+                    member,
+                    OntologyProfileViolationCode.NON_SIMPLE_PROPERTY,
+                    "/superProperties",
+                    "A non-simple object property cannot specialize a functional, inverse-functional, asymmetric, irreflexive or disjoint property: "
+                        + iri));
   }
 
   private void requireProperty(

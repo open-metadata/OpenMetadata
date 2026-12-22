@@ -27,6 +27,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.type.ApiStatus;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -48,6 +49,9 @@ import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 public class CsvImportExportJobHandler implements JobHandler {
+  private static final int IMPORT_PROGRESS_MIN_ROW_DELTA = 500;
+  private static final long IMPORT_PROGRESS_MIN_INTERVAL_MS = 2000L;
+
   private final CsvAsyncJobManager jobManager;
 
   public CsvImportExportJobHandler(CsvAsyncJobManager jobManager) {
@@ -65,6 +69,8 @@ public class CsvImportExportJobHandler implements JobHandler {
         runImport(job, args);
       } else if (args.getSearchExport() != null) {
         runSearchExport(job, args.getSearchExport());
+      } else if (args.getColumnImpactExport() != null) {
+        runColumnImpactExport(job, args.getColumnImpactExport());
       } else if (args.getLineageExport() != null) {
         runLineageExport(job, args.getLineageExport());
       } else if (args.getAuditExport() != null) {
@@ -102,14 +108,26 @@ public class CsvImportExportJobHandler implements JobHandler {
 
     CsvImportProgressCallback progressCallback =
         new CsvImportProgressCallback() {
+          private int lastReportedRows = 0;
+          private long lastReportedAtMs = 0L;
+
           @Override
           public void onProgress(
               int rowsProcessed, int totalRows, int batchNumber, String message) {
-            jobManager.updateProgress(jobId, rowsProcessed, totalRows, message);
-            sendImportMessage(
-                job.getCreatedBy(),
-                new CSVImportMessage(
-                    jobId, "IN_PROGRESS", null, null, rowsProcessed, totalRows, message));
+            final long now = System.currentTimeMillis();
+            final boolean shouldPersistProgress =
+                rowsProcessed >= totalRows
+                    || rowsProcessed - lastReportedRows >= IMPORT_PROGRESS_MIN_ROW_DELTA
+                    || now - lastReportedAtMs >= IMPORT_PROGRESS_MIN_INTERVAL_MS;
+            if (shouldPersistProgress) {
+              lastReportedRows = rowsProcessed;
+              lastReportedAtMs = now;
+              jobManager.updateProgress(jobId, rowsProcessed, totalRows, message);
+              sendImportMessage(
+                  job.getCreatedBy(),
+                  new CSVImportMessage(
+                      jobId, "IN_PROGRESS", null, null, rowsProcessed, totalRows, message));
+            }
           }
 
           @Override
@@ -245,7 +263,6 @@ public class CsvImportExportJobHandler implements JobHandler {
   // on a different server. Routing them through the job row makes the result
   // downloadable from any server and survivable across a restart.
   private void runLineageExport(BackgroundJob job, CsvAsyncJobArgs.LineageExportArgs args) {
-    String jobId = String.valueOf(job.getId());
     SubjectContext subjectContext = SubjectContext.getSubjectContext(job.getCreatedBy());
     LineageRepository lineageRepository = Entity.getLineageRepository();
     // Policies read the bot a request is made on behalf of from the request's context, which this
@@ -262,6 +279,7 @@ public class CsvImportExportJobHandler implements JobHandler {
                   args.getDownstreamDepth(),
                   args.getQueryFilter(),
                   args.getEntityType(),
+                  lineageRootId(args.getEntityType(), args.getFqn()),
                   Boolean.TRUE.equals(args.getDeleted()),
                   args.getStartTime(),
                   args.getEndTime(),
@@ -269,9 +287,40 @@ public class CsvImportExportJobHandler implements JobHandler {
     } finally {
       ImpersonationContext.clear();
     }
+    finishLineageExport(job, csvData);
+  }
+
+  private void runColumnImpactExport(
+      BackgroundJob job, CsvAsyncJobArgs.ColumnImpactExportArgs args) {
+    SubjectContext subjectContext = SubjectContext.getSubjectContext(job.getCreatedBy());
+    ImpersonationContext.setImpersonatedBy(args.getImpersonatedBy());
+    String csvData;
+    try {
+      csvData =
+          Entity.getLineageRepository()
+              .exportColumnImpactCsvAsync(
+                  args, lineageRootId(args.getEntityType(), args.getFqn()), subjectContext);
+    } finally {
+      ImpersonationContext.clear();
+    }
+    finishLineageExport(job, csvData);
+  }
+
+  private void finishLineageExport(BackgroundJob job, String csvData) {
+    String jobId = String.valueOf(job.getId());
     int rows = countRows(csvData);
     jobManager.completeExportJob(jobId, job.getCreatedBy(), csvData, rows, rows);
     sendExportMessage(job.getCreatedBy(), new CSVExportMessage(jobId, "COMPLETED", null, null));
+  }
+
+  /**
+   * The id of the queued root, from the database rather than the job args (which older servers parse
+   * strictly), so the export roots on that entity, not on another document sharing its FQN.
+   */
+  private static UUID lineageRootId(String type, String fqn) {
+    return !nullOrEmpty(type) && Entity.hasEntityRepository(type)
+        ? Entity.getEntityReferenceByName(type, fqn, Include.ALL).getId()
+        : null;
   }
 
   private String exportLineageByEntityCount(
@@ -288,6 +337,7 @@ public class CsvImportExportJobHandler implements JobHandler {
         args.getQueryFilter(),
         Boolean.TRUE.equals(args.getDeleted()),
         args.getEntityType(),
+        lineageRootId(args.getEntityType(), args.getFqn()),
         args.getIncludeSourceFields(),
         args.getStartTime(),
         args.getEndTime(),

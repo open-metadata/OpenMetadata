@@ -18,9 +18,19 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
+import { useParams } from 'react-router-dom';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
-import { EntityType } from '../../../enums/entity.enum';
+import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
+import { Include } from '../../../generated/type/include';
+import {
+  LabelType,
+  State,
+  TagLabel,
+  TagSource,
+} from '../../../generated/type/tagLabel';
+import { getEntityOverview } from '../../../utils/DataAssetSummaryPanelUtils';
+import { DRAWER_NAVIGATION_OPTIONS } from '../../../utils/EntityPureUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import searchClassBase from '../../../utils/SearchClassBase';
@@ -115,8 +125,13 @@ jest.mock('../../../utils/EntityPermissionUtils', () => {
 jest.mock('../../../utils/DataAssetSummaryPanelUtils', () => ({
   getEntityOverview: jest.fn().mockImplementation(() => []),
 }));
+// The real enum is exercised so tests can assert lineage-only overview rows
+// (which are gated by `visible: [DRAWER_NAVIGATION_OPTIONS.lineage]` == 'Lineage').
 jest.mock('../../../utils/EntityPureUtils', () => ({
-  DRAWER_NAVIGATION_OPTIONS: [],
+  DRAWER_NAVIGATION_OPTIONS: {
+    explore: 'Explore',
+    lineage: 'Lineage',
+  },
 }));
 jest.mock('../../../utils/StringUtils', () => ({
   getEncodedFqn: jest.fn().mockImplementation((fqn) => fqn),
@@ -283,10 +298,54 @@ jest.mock('../../../rest/testAPI', () => ({
 
 const mockGetTableDetailsByFQN = jest.fn();
 
+const mockGetColumnByFQN = jest.fn();
+const mockPatchTableDetails = jest.fn();
+const mockUpdateTableColumn = jest.fn();
 jest.mock('../../../rest/tableAPI', () => ({
+  getColumnByFQN: (...args: unknown[]) => mockGetColumnByFQN(...args),
   getTableDetailsByFQN: (...args: unknown[]) =>
     mockGetTableDetailsByFQN(...args),
-  patchTableDetails: jest.fn(),
+  patchTableDetails: (...args: unknown[]) => mockPatchTableDetails(...args),
+  updateTableColumn: (...args: unknown[]) => mockUpdateTableColumn(...args),
+}));
+
+const mockGetTypeByFQN = jest.fn();
+jest.mock('../../../rest/metadataTypeAPI', () => ({
+  getTypeByFQN: (...args: unknown[]) => mockGetTypeByFQN(...args),
+}));
+
+// The global setupTests.js mock only stubs showErrorToast; the panel's
+// post-PATCH handler also calls showSuccessToast, so stub it here too.
+jest.mock('../../../utils/ToastUtils', () => ({
+  showErrorToast: jest.fn(),
+  showSuccessToast: jest.fn(),
+}));
+
+// The custom-properties tab is only rendered when the user switches to it, so
+// this mock is inert for every existing test (which stays on the Overview tab).
+// It lets the extension-persistence test drive `onExtensionUpdate` without
+// standing up the real CustomPropertyListItem / type-detail machinery.
+jest.mock('./CustomPropertiesSection/CustomPropertiesSection', () => ({
+  __esModule: true,
+  default: jest
+    .fn()
+    .mockImplementation(
+      (props: {
+        entityData?: { extension?: unknown };
+        onExtensionUpdate?: (ext: Record<string, unknown>) => void;
+      }) => (
+        <div data-testid="custom-properties-section-mock">
+          <span data-testid="captured-extension">
+            {JSON.stringify(props.entityData?.extension ?? {})}
+          </span>
+          <button
+            data-testid="trigger-extension-update"
+            onClick={() => props.onExtensionUpdate?.({ foo: 'bar' })}>
+            Update
+          </button>
+        </div>
+      )
+    ),
 }));
 
 describe('EntitySummaryPanel component tests', () => {
@@ -368,6 +427,29 @@ describe('EntitySummaryPanel component tests', () => {
         'owners,domains,tags,extension'
       );
     });
+  });
+
+  it('adds containerClassName to the summary panel card', async () => {
+    const { container } = render(
+      <EntitySummaryPanel
+        containerClassName="tw:border"
+        entityDetails={{
+          details: {
+            ...mockTableEntityDetails,
+            entityType: EntityType.TABLE,
+          },
+        }}
+        handleClosePanel={mockHandleClosePanel}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('TableSummary')).toBeInTheDocument();
+    });
+
+    expect(container.querySelector('.summary-panel-container')).toHaveClass(
+      'tw:border'
+    );
   });
 
   it('TableSummary should render for table data', async () => {
@@ -1318,6 +1400,119 @@ describe('EntitySummaryPanel component tests', () => {
   });
 
   describe('entityData sync when onEntityUpdate is provided (Lineage drawer)', () => {
+    it('shows the column extension from the API, not the stale search hit', async () => {
+      const columnHit = {
+        ...mockTableEntityDetails,
+        entityType: EntityType.TABLE_COLUMN,
+        table: { id: 'parent-table-id' },
+        extension: {},
+      };
+      mockGetColumnByFQN.mockResolvedValueOnce({
+        name: columnHit.name,
+        extension: { helloWorld: ['hello'] },
+      });
+
+      (
+        searchClassBase.getEntitySummaryPanelComponents as jest.Mock
+      ).mockReturnValue({
+        [EntityType.TABLE_COLUMN]: (props: {
+          dataAsset?: { extension?: object; table?: object };
+        }) => (
+          <div data-testid="captured-column">
+            {JSON.stringify({
+              extension: props.dataAsset?.extension,
+              table: props.dataAsset?.table,
+            })}
+          </div>
+        ),
+      });
+
+      render(
+        <EntitySummaryPanel
+          entityDetails={{ details: columnHit as unknown as never }}
+          handleClosePanel={mockHandleClosePanel}
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('captured-column')).toHaveTextContent(
+          JSON.stringify({
+            extension: { helloWorld: ['hello'] },
+            table: { id: 'parent-table-id' },
+          })
+        );
+      });
+
+      expect(mockGetColumnByFQN).toHaveBeenCalledWith(
+        columnHit.fullyQualifiedName,
+        {
+          entityType: EntityType.TABLE,
+          fields: 'tags,extension',
+          include: Include.All,
+        }
+      );
+    });
+
+    it('ignores a late response for a previously selected column', async () => {
+      const columnHit = (fqn: string) => ({
+        ...mockTableEntityDetails,
+        id: fqn,
+        fullyQualifiedName: fqn,
+        entityType: EntityType.TABLE_COLUMN,
+        table: { id: 'parent-table-id' },
+        extension: {},
+      });
+      let resolveFirst: (value: object) => void = jest.fn();
+      mockGetColumnByFQN
+        .mockImplementationOnce(
+          () => new Promise((resolve) => (resolveFirst = resolve))
+        )
+        .mockResolvedValueOnce({ extension: { owner: 'second' } });
+
+      (
+        searchClassBase.getEntitySummaryPanelComponents as jest.Mock
+      ).mockReturnValue({
+        [EntityType.TABLE_COLUMN]: (props: {
+          dataAsset?: { extension?: object };
+        }) => (
+          <div data-testid="captured-column">
+            {JSON.stringify(props.dataAsset?.extension)}
+          </div>
+        ),
+      });
+
+      const { rerender } = render(
+        <EntitySummaryPanel
+          entityDetails={{
+            details: columnHit('svc.db.schema.t.first') as unknown as never,
+          }}
+          handleClosePanel={mockHandleClosePanel}
+        />
+      );
+      rerender(
+        <EntitySummaryPanel
+          entityDetails={{
+            details: columnHit('svc.db.schema.t.second') as unknown as never,
+          }}
+          handleClosePanel={mockHandleClosePanel}
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('captured-column')).toHaveTextContent(
+          JSON.stringify({ owner: 'second' })
+        );
+      });
+
+      await act(async () => {
+        resolveFirst({ extension: { owner: 'first' } });
+      });
+
+      expect(screen.getByTestId('captured-column')).toHaveTextContent(
+        JSON.stringify({ owner: 'second' })
+      );
+    });
+
     it('should refresh the rendered dataAsset immediately, not just notify onEntityUpdate', async () => {
       const mockOnEntityUpdate = jest.fn();
       const tableEntity = {
@@ -1375,6 +1570,508 @@ describe('EntitySummaryPanel component tests', () => {
 
       // The panel's own render must reflect the update right away, without
       // waiting for a refetch (e.g. panel close/reopen).
+      await waitFor(() => {
+        expect(screen.getByTestId('captured-tags-count')).toHaveTextContent(
+          '1'
+        );
+      });
+    });
+  });
+
+  // Regression coverage for the Lineage-drawer edit-persistence bug: when
+  // onEntityUpdate is wired, handleTagsUpdate / handleGlossaryTermsUpdate /
+  // handleOwnerUpdate / handleExtensionUpdate must still PATCH the server AND
+  // sync the panel's own entityData AND notify the parent — instead of the old
+  // early-return that only notified the parent (no PATCH, no sync), which
+  // silently dropped the edit and let a later sibling save roll it back.
+  describe('Edit persistence when onEntityUpdate is wired (Lineage drawer)', () => {
+    beforeEach(() => {
+      mockPatchTableDetails.mockReset();
+      mockUpdateTableColumn.mockReset();
+      mockGetTypeByFQN.mockReset();
+      mockGetTableDetailsByFQN.mockReset();
+      mockGetColumnByFQN.mockReset();
+    });
+
+    const capturePanel = (
+      render_: (props: {
+        dataAsset?: { tags?: unknown[]; owners?: unknown[] };
+      }) => JSX.Element
+    ) => {
+      const CapturingSummaryPanel = jest.fn().mockImplementation(render_);
+
+      (
+        searchClassBase.getEntitySummaryPanelComponents as jest.Mock
+      ).mockReturnValue({
+        [EntityType.TABLE]: CapturingSummaryPanel,
+      });
+
+      return CapturingSummaryPanel;
+    };
+
+    const latestProps = (Mock: jest.Mock) =>
+      Mock.mock.calls[Mock.mock.calls.length - 1][0];
+
+    it('handleTagsUpdate patches the server, syncs entityData, and notifies onEntityUpdate with the focused partial', async () => {
+      const mockOnEntityUpdate = jest.fn();
+      const newTag = {
+        tagFQN: 'PII.Sensitive',
+        source: 'Classification',
+        labelType: 'Manual',
+        state: 'Confirmed',
+      };
+      const tableEntity = {
+        ...mockTableEntityDetails,
+        entityType: EntityType.TABLE,
+        tags: [],
+      };
+
+      const CapturingSummaryPanel = capturePanel((props) => (
+        <div data-testid="captured-tags-count">
+          {props.dataAsset?.tags?.length ?? 0}
+        </div>
+      ));
+      mockGetTableDetailsByFQN.mockResolvedValueOnce(tableEntity);
+      mockPatchTableDetails.mockResolvedValueOnce({
+        ...tableEntity,
+        tags: [newTag],
+      });
+
+      render(
+        <EntitySummaryPanel
+          entityDetails={{ details: tableEntity }}
+          handleClosePanel={mockHandleClosePanel}
+          onEntityUpdate={mockOnEntityUpdate}
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('captured-tags-count')).toHaveTextContent(
+          '0'
+        );
+      });
+
+      await act(async () => {
+        await latestProps(CapturingSummaryPanel).onTagsUpdate([newTag]);
+      });
+
+      // 1) Server PATCH happened (the bug skipped this entirely).
+      expect(mockPatchTableDetails).toHaveBeenCalledWith(
+        tableEntity.id,
+        expect.any(Array)
+      );
+      // 2) Parent (Lineage graph) is notified with the focused, id-free partial
+      //    so updateNodeData still matches the node by its scene id.
+      expect(mockOnEntityUpdate).toHaveBeenCalledWith({ tags: [newTag] });
+
+      // 3) The panel's own entityData is synced, so it re-renders from the
+      //    server-canonical value instead of a stale snapshot.
+      await waitFor(() => {
+        expect(screen.getByTestId('captured-tags-count')).toHaveTextContent(
+          '1'
+        );
+      });
+    });
+
+    it('handleGlossaryTermsUpdate patches the server, syncs entityData, and notifies onEntityUpdate', async () => {
+      const mockOnEntityUpdate = jest.fn();
+      const newTerm = {
+        tagFQN: 'Glossary.TermA',
+        source: 'Glossary',
+        labelType: 'Manual',
+        state: 'Confirmed',
+      };
+      const tableEntity = {
+        ...mockTableEntityDetails,
+        entityType: EntityType.TABLE,
+        tags: [],
+      };
+
+      const CapturingSummaryPanel = capturePanel((props) => (
+        <div data-testid="captured-tags-count">
+          {props.dataAsset?.tags?.length ?? 0}
+        </div>
+      ));
+      mockGetTableDetailsByFQN.mockResolvedValueOnce(tableEntity);
+      mockPatchTableDetails.mockResolvedValueOnce({
+        ...tableEntity,
+        tags: [newTerm],
+      });
+
+      render(
+        <EntitySummaryPanel
+          entityDetails={{ details: tableEntity }}
+          handleClosePanel={mockHandleClosePanel}
+          onEntityUpdate={mockOnEntityUpdate}
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('captured-tags-count')).toHaveTextContent(
+          '0'
+        );
+      });
+
+      await act(async () => {
+        await latestProps(CapturingSummaryPanel).onGlossaryTermsUpdate([
+          newTerm,
+        ]);
+      });
+
+      expect(mockPatchTableDetails).toHaveBeenCalledWith(
+        tableEntity.id,
+        expect.any(Array)
+      );
+      expect(mockOnEntityUpdate).toHaveBeenCalledWith({ tags: [newTerm] });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('captured-tags-count')).toHaveTextContent(
+          '1'
+        );
+      });
+    });
+
+    it('handleOwnerUpdate patches the server, syncs entityData, and notifies onEntityUpdate', async () => {
+      const mockOnEntityUpdate = jest.fn();
+      const newOwner = {
+        id: 'user-1',
+        type: 'user',
+        name: 'alice',
+        displayName: 'Alice',
+      };
+      const tableEntity = {
+        ...mockTableEntityDetails,
+        entityType: EntityType.TABLE,
+        owners: [],
+      };
+
+      const CapturingSummaryPanel = capturePanel((props) => (
+        <div data-testid="captured-owners-count">
+          {props.dataAsset?.owners?.length ?? 0}
+        </div>
+      ));
+      mockGetTableDetailsByFQN.mockResolvedValueOnce(tableEntity);
+      mockPatchTableDetails.mockResolvedValueOnce({
+        ...tableEntity,
+        owners: [newOwner],
+      });
+
+      render(
+        <EntitySummaryPanel
+          entityDetails={{ details: tableEntity }}
+          handleClosePanel={mockHandleClosePanel}
+          onEntityUpdate={mockOnEntityUpdate}
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('captured-owners-count')).toHaveTextContent(
+          '0'
+        );
+      });
+
+      await act(async () => {
+        await latestProps(CapturingSummaryPanel).onOwnerUpdate([newOwner]);
+      });
+
+      expect(mockPatchTableDetails).toHaveBeenCalledWith(
+        tableEntity.id,
+        expect.any(Array)
+      );
+      expect(mockOnEntityUpdate).toHaveBeenCalledWith({ owners: [newOwner] });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('captured-owners-count')).toHaveTextContent(
+          '1'
+        );
+      });
+    });
+
+    it('handleTagsUpdate persists via updateTableColumn for a TABLE_COLUMN entity in the Lineage drawer', async () => {
+      const mockOnEntityUpdate = jest.fn();
+      const newTag = {
+        tagFQN: 'PII.Sensitive',
+        source: 'Classification',
+        labelType: 'Manual',
+        state: 'Confirmed',
+      };
+      const columnEntity = {
+        ...mockTableEntityDetails,
+        entityType: EntityType.TABLE_COLUMN,
+        table: { id: 'parent-table-id' },
+        tags: [],
+      };
+
+      const CapturingSummaryPanel = jest
+        .fn()
+        .mockImplementation((props) => (
+          <div data-testid="captured-tags-count">
+            {props.dataAsset?.tags?.length ?? 0}
+          </div>
+        ));
+      (
+        searchClassBase.getEntitySummaryPanelComponents as jest.Mock
+      ).mockReturnValue({
+        [EntityType.TABLE_COLUMN]: CapturingSummaryPanel,
+      });
+      mockGetColumnByFQN.mockResolvedValueOnce({
+        name: columnEntity.name,
+        tags: [],
+      });
+      mockUpdateTableColumn.mockResolvedValueOnce({
+        ...columnEntity,
+        tags: [newTag],
+      });
+
+      render(
+        <EntitySummaryPanel
+          entityDetails={{
+            details: columnEntity as unknown as never,
+          }}
+          handleClosePanel={mockHandleClosePanel}
+          onEntityUpdate={mockOnEntityUpdate}
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('captured-tags-count')).toHaveTextContent(
+          '0'
+        );
+      });
+
+      await act(async () => {
+        await latestProps(CapturingSummaryPanel).onTagsUpdate([newTag]);
+      });
+
+      // TABLE_COLUMN takes the column API, not the entityUpdateMap PATCH.
+      expect(mockUpdateTableColumn).toHaveBeenCalledWith(
+        columnEntity.fullyQualifiedName,
+        { tags: [newTag] }
+      );
+      expect(mockOnEntityUpdate).toHaveBeenCalledWith({ tags: [newTag] });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('captured-tags-count')).toHaveTextContent(
+          '1'
+        );
+      });
+    });
+
+    it('handleExtensionUpdate patches the server, syncs entityData, and notifies onEntityUpdate (Custom Properties tab)', async () => {
+      const mockOnEntityUpdate = jest.fn();
+      const tableEntity = {
+        ...mockTableEntityDetails,
+        entityType: EntityType.TABLE,
+        extension: {},
+      };
+
+      const CapturingSummaryPanel = jest
+        .fn()
+        .mockImplementation(() => (
+          <div data-testid="overview-summary">overview</div>
+        ));
+      (
+        searchClassBase.getEntitySummaryPanelComponents as jest.Mock
+      ).mockReturnValue({
+        [EntityType.TABLE]: CapturingSummaryPanel,
+      });
+      // The Custom Properties tab re-fires the entity fetch, so the table
+      // details must resolve for every call, not just the first.
+      mockGetTableDetailsByFQN.mockResolvedValue(tableEntity);
+      mockGetTypeByFQN.mockResolvedValue({ customProperties: [] });
+      mockPatchTableDetails.mockResolvedValueOnce({
+        ...tableEntity,
+        extension: { foo: 'bar' },
+      });
+
+      render(
+        <EntitySummaryPanel
+          entityDetails={{ details: tableEntity }}
+          handleClosePanel={mockHandleClosePanel}
+          onEntityUpdate={mockOnEntityUpdate}
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('overview-summary')).toBeInTheDocument();
+      });
+
+      // Switch to the Custom Properties tab, where onExtensionUpdate is wired.
+      fireEvent.click(screen.getByTestId('custom-properties-tab'));
+
+      await waitFor(() => {
+        expect(
+          screen.getByTestId('custom-properties-section-mock')
+        ).toBeInTheDocument();
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('trigger-extension-update'));
+      });
+
+      await waitFor(() => {
+        expect(mockPatchTableDetails).toHaveBeenCalledWith(
+          tableEntity.id,
+          expect.any(Array)
+        );
+      });
+
+      expect(mockOnEntityUpdate).toHaveBeenCalledWith({
+        extension: { foo: 'bar' },
+      });
+
+      // The panel's own entityData.extension is synced to the server response.
+      await waitFor(() => {
+        expect(screen.getByTestId('captured-extension')).toHaveTextContent(
+          JSON.stringify({ foo: 'bar' })
+        );
+      });
+    });
+
+    it('a tag edit survives a later sibling tier save in the Lineage drawer (no rollback)', async () => {
+      const mockOnEntityUpdate = jest.fn();
+      const tagA: TagLabel = {
+        tagFQN: 'Tag.A',
+        source: TagSource.Classification,
+        labelType: LabelType.Manual,
+        state: State.Confirmed,
+      };
+      const newTag: TagLabel = {
+        tagFQN: 'Tag.NEW',
+        source: TagSource.Classification,
+        labelType: LabelType.Manual,
+        state: State.Confirmed,
+      };
+      const tier1: TagLabel = {
+        tagFQN: 'Tier.Tier1',
+        source: TagSource.Classification,
+        labelType: LabelType.Manual,
+        state: State.Confirmed,
+      };
+      const tier2: TagLabel = {
+        tagFQN: 'Tier.Tier2',
+        source: TagSource.Classification,
+        labelType: LabelType.Manual,
+        state: State.Confirmed,
+      };
+      const tableEntity = {
+        ...mockTableEntityDetails,
+        entityType: EntityType.TABLE,
+        tags: [tagA, tier1],
+      };
+
+      const CapturingSummaryPanel = jest.fn().mockImplementation((props) => (
+        <div data-testid="captured-tags-list">
+          {(props.dataAsset?.tags ?? []).map((t: { tagFQN: string }) => (
+            <span data-testid={`tag-${t.tagFQN}`} key={t.tagFQN}>
+              {t.tagFQN}
+            </span>
+          ))}
+        </div>
+      ));
+      (
+        searchClassBase.getEntitySummaryPanelComponents as jest.Mock
+      ).mockReturnValue({
+        [EntityType.TABLE]: CapturingSummaryPanel,
+      });
+      mockGetTableDetailsByFQN.mockResolvedValueOnce(tableEntity);
+      mockPatchTableDetails.mockResolvedValueOnce({
+        ...tableEntity,
+        tags: [tier1, tagA, newTag],
+      });
+
+      render(
+        <EntitySummaryPanel
+          entityDetails={{ details: tableEntity }}
+          handleClosePanel={mockHandleClosePanel}
+          onEntityUpdate={mockOnEntityUpdate}
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('tag-Tag.A')).toBeInTheDocument();
+        expect(screen.getByTestId('tag-Tier.Tier1')).toBeInTheDocument();
+      });
+
+      // 1) Add a tag via the tags section: PATCH + sync entityData + notify.
+      await act(async () => {
+        await latestProps(CapturingSummaryPanel).onTagsUpdate([tagA, newTag]);
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('tag-Tag.NEW')).toBeInTheDocument();
+      });
+
+      // 2) Change the tier via the tier section — a sibling save that refreshes
+      //    entityData. Before the fix, entityData was never synced by the tag
+      //    edit, so this rebuilt the tags from the stale pre-edit snapshot and
+      //    the new tag visibly rolled back.
+      act(() => {
+        latestProps(CapturingSummaryPanel).onTierUpdate(tier2);
+      });
+
+      // The previously-saved tag must NOT roll back.
+      expect(screen.getByTestId('tag-Tag.NEW')).toBeInTheDocument();
+      // And the new tier is present, the old tier is gone.
+      expect(screen.getByTestId('tag-Tier.Tier2')).toBeInTheDocument();
+      expect(screen.queryByTestId('tag-Tier.Tier1')).not.toBeInTheDocument();
+    });
+
+    it('handleTagsUpdate still patches the server and calls afterEntityUpdate when onEntityUpdate is not wired (Explore path)', async () => {
+      const mockAfterEntityUpdate = jest.fn();
+      const newTag = {
+        tagFQN: 'PII.Sensitive',
+        source: 'Classification',
+        labelType: 'Manual',
+        state: 'Confirmed',
+      };
+      const tableEntity = {
+        ...mockTableEntityDetails,
+        entityType: EntityType.TABLE,
+        tags: [],
+      };
+
+      const CapturingSummaryPanel = capturePanel((props) => (
+        <div data-testid="captured-tags-count">
+          {props.dataAsset?.tags?.length ?? 0}
+        </div>
+      ));
+      mockGetTableDetailsByFQN.mockResolvedValueOnce(tableEntity);
+      mockPatchTableDetails.mockResolvedValueOnce({
+        ...tableEntity,
+        tags: [newTag],
+      });
+
+      render(
+        <EntitySummaryPanel
+          afterEntityUpdate={mockAfterEntityUpdate}
+          entityDetails={{ details: tableEntity }}
+          handleClosePanel={mockHandleClosePanel}
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('captured-tags-count')).toHaveTextContent(
+          '0'
+        );
+      });
+
+      await act(async () => {
+        await latestProps(CapturingSummaryPanel).onTagsUpdate([newTag]);
+      });
+
+      expect(mockPatchTableDetails).toHaveBeenCalledWith(
+        tableEntity.id,
+        expect.any(Array)
+      );
+      // Explore path: afterEntityUpdate receives the full merged entity.
+      expect(mockAfterEntityUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({ tags: [newTag] })
+      );
+      expect(mockAfterEntityUpdate).not.toHaveBeenCalledWith(
+        expect.objectContaining({ tags: [] })
+      );
+
       await waitFor(() => {
         expect(screen.getByTestId('captured-tags-count')).toHaveTextContent(
           '1'
@@ -1458,6 +2155,169 @@ describe('EntitySummaryPanel component tests', () => {
           expect.objectContaining({ enabled: true })
         );
       });
+    });
+  });
+
+  // Regression coverage for the lineage-drawer overview visibility bug:
+  // `EntitySummaryPanel` derived `componentType` from the URL `tab` param
+  // (`'lineage'`, lowercase, or `undefined` on platform lineage pages) compared
+  // against `DRAWER_NAVIGATION_OPTIONS.lineage` (`'Lineage'`, capitalized) — a
+  // comparison that was never true, so `componentType` always fell back to
+  // `'Explore'`, hiding every overview row marked `visible: ['Lineage']`
+  // (Service, Database, Schema, Tier, Usage, Rows, Owner, …) in the lineage drawer.
+  // The fix checks `panelPath === 'lineage'` (set by LineageOverlays) and
+  // `tab === EntityTabs.LINEAGE` (the actual lowercase URL value).
+  describe('Lineage drawer overview visibility (componentType resolution)', () => {
+    const lineageOverview = [
+      {
+        name: 'Service',
+        value: 'sample_data',
+        isLink: false,
+        visible: [DRAWER_NAVIGATION_OPTIONS.lineage],
+      },
+      {
+        name: 'Rows',
+        value: '1,000',
+        isLink: false,
+        visible: [DRAWER_NAVIGATION_OPTIONS.lineage],
+      },
+      {
+        name: 'Type',
+        value: 'Regular',
+        isLink: false,
+        visible: [
+          DRAWER_NAVIGATION_OPTIONS.explore,
+          DRAWER_NAVIGATION_OPTIONS.lineage,
+        ],
+      },
+      ...['label.owner-plural', 'label.tier', 'label.domain-plural'].map(
+        (name) => ({
+          name,
+          value: name,
+          isLink: false,
+          visible: [DRAWER_NAVIGATION_OPTIONS.lineage],
+        })
+      ),
+    ];
+
+    beforeEach(() => {
+      (getEntityOverview as jest.Mock).mockReturnValue(lineageOverview);
+    });
+
+    afterEach(() => {
+      (getEntityOverview as jest.Mock).mockReturnValue([]);
+      (useParams as jest.Mock).mockReturnValue({ tab: 'table' });
+    });
+
+    it('renders lineage-gated overview rows when panelPath is "lineage" (lineage drawer)', async () => {
+      render(
+        <EntitySummaryPanel
+          isSideDrawer
+          entityDetails={{
+            details: {
+              ...mockTableEntityDetails,
+              entityType: EntityType.TABLE,
+            },
+          }}
+          handleClosePanel={mockHandleClosePanel}
+          panelPath="lineage"
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('TableSummary')).toBeInTheDocument();
+      });
+
+      // Lineage-only items must render in the lineage drawer.
+      expect(screen.getByTestId('Service-label')).toBeInTheDocument();
+      expect(screen.getByTestId('Rows-label')).toBeInTheDocument();
+      // Common items (visible in both Explore and Lineage) are also shown.
+      expect(screen.getByTestId('Type-label')).toBeInTheDocument();
+      // Owners, Tier and Domains have their own sections, so the overview must not repeat them.
+      expect(
+        screen.queryByTestId('label.owner-plural-label')
+      ).not.toBeInTheDocument();
+      expect(screen.queryByTestId('label.tier-label')).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId('label.domain-plural-label')
+      ).not.toBeInTheDocument();
+    });
+
+    it('hides lineage-gated overview rows when panelPath is not "lineage" (Explore context)', async () => {
+      render(
+        <EntitySummaryPanel
+          entityDetails={{
+            details: {
+              ...mockTableEntityDetails,
+              entityType: EntityType.TABLE,
+            },
+          }}
+          handleClosePanel={mockHandleClosePanel}
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('TableSummary')).toBeInTheDocument();
+      });
+
+      // Lineage-only items must be hidden in the Explore context.
+      expect(screen.queryByTestId('Service-label')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('Rows-label')).not.toBeInTheDocument();
+      // Common items are still visible.
+      expect(screen.getByTestId('Type-label')).toBeInTheDocument();
+    });
+
+    it('renders lineage-gated overview rows when URL tab is lineage even without panelPath', async () => {
+      (useParams as jest.Mock).mockReturnValue({ tab: EntityTabs.LINEAGE });
+
+      render(
+        <EntitySummaryPanel
+          entityDetails={{
+            details: {
+              ...mockTableEntityDetails,
+              entityType: EntityType.TABLE,
+            },
+          }}
+          handleClosePanel={mockHandleClosePanel}
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('TableSummary')).toBeInTheDocument();
+      });
+
+      expect(screen.getByTestId('Service-label')).toBeInTheDocument();
+      expect(screen.getByTestId('Rows-label')).toBeInTheDocument();
+      expect(screen.getByTestId('Type-label')).toBeInTheDocument();
+    });
+
+    it('renders lineage-gated overview rows when tab is undefined and panelPath is lineage (platform lineage page)', async () => {
+      // Platform lineage routes (/lineage, /lineage/:entityType/:fqn) have no
+      // :tab param, so tab is undefined — the fix must still detect lineage
+      // via panelPath === 'lineage'.
+      (useParams as jest.Mock).mockReturnValue({});
+
+      render(
+        <EntitySummaryPanel
+          isSideDrawer
+          entityDetails={{
+            details: {
+              ...mockTableEntityDetails,
+              entityType: EntityType.TABLE,
+            },
+          }}
+          handleClosePanel={mockHandleClosePanel}
+          panelPath="lineage"
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('TableSummary')).toBeInTheDocument();
+      });
+
+      expect(screen.getByTestId('Service-label')).toBeInTheDocument();
+      expect(screen.getByTestId('Rows-label')).toBeInTheDocument();
+      expect(screen.getByTestId('Type-label')).toBeInTheDocument();
     });
   });
 });

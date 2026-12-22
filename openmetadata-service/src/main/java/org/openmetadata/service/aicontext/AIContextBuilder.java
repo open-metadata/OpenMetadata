@@ -15,10 +15,13 @@ package org.openmetadata.service.aicontext;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
+import com.google.common.collect.Iterators;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +29,9 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.text.StringEscapeUtils;
@@ -34,9 +39,11 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.MetricExpression;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
+import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Page;
+import org.openmetadata.schema.entity.data.PageType;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.tests.type.TestSummary;
@@ -77,12 +84,20 @@ import org.openmetadata.schema.type.aicontext.TableContext;
 import org.openmetadata.schema.type.aicontext.TableDataModel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.ContextFileRepository;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
+import org.openmetadata.service.jdbi3.MetricRepository;
 import org.openmetadata.service.jdbi3.TableRepository;
+import org.openmetadata.service.lineage.LineagePermissionFilter;
 import org.openmetadata.service.resources.context.ContextMemoryVisibility;
-import org.openmetadata.service.search.vector.OpenSearchVectorService;
+import org.openmetadata.service.resources.drive.ContextFileVisibility;
+import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.vector.PageBodyTextContributor;
+import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -102,6 +117,7 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 @Slf4j
 public class AIContextBuilder {
   private static final int MAX_KNOWLEDGE_ITEMS = 50;
+  private static final int MAX_RELATED_METRIC_LOOKAHEAD_BATCHES = 2;
   private static final int MAX_ARTICLES = 20;
 
   /** Bounds the batch of attached pills loaded to find {@link #MAX_ARTICLES} usable ones. */
@@ -136,12 +152,16 @@ public class AIContextBuilder {
   /** Max query-relevant vector lookups per bundle; items beyond it use the structural preview. */
   private static final int MAX_QUERY_EXCERPTS = 5;
 
+  /** Lets an article excerpt skip image-only hits within one bounded vector lookup. */
+  private static final int ARTICLE_EXCERPT_CANDIDATES = 3;
+
   /** Max upstream edges whose data-quality standing is checked for staleness stamping. */
   static final int MAX_UPSTREAM_DQ_CHECKS = 3;
 
   private final String entityType;
   private final String fqn;
   private Authorizer authorizer;
+  private boolean includeMetricSemantics;
   private SecurityContext securityContext;
   private int knowledgeBudgetChars = DEFAULT_KNOWLEDGE_BUDGET_CHARS;
   private String query;
@@ -159,10 +179,9 @@ public class AIContextBuilder {
   }
 
   /**
-   * Supply the user's question so a truncated knowledge item's excerpt is the passage most relevant
-   * to it (top chunk from the per-chunk embeddings, issue #4789) rather than the positional lead —
-   * giving the agent a decision-grade snippet for whether to fetch the full body. Ignored when
-   * blank or when vector search is unavailable, where the structural preview is used instead.
+   * Supply the user's question to find a relevant excerpt from the per-chunk embeddings (issue
+   * #4789). Truncated items use a structural preview when the question is absent, vector search is
+   * unavailable, or the search supplies no usable passage.
    */
   public AIContextBuilder withQuery(String query) {
     this.query = nullOrEmpty(query) ? null : query;
@@ -175,6 +194,12 @@ public class AIContextBuilder {
    */
   public AIContextBuilder withKnowledgeBudget(int budgetChars) {
     this.knowledgeBudgetChars = Math.max(budgetChars, EXCERPT_CHARS);
+    return this;
+  }
+
+  /** Structured JSON opts into metric semantics; legacy Markdown keeps its full knowledge budget. */
+  public AIContextBuilder withMetricSemantics(final boolean include) {
+    this.includeMetricSemantics = include;
     return this;
   }
 
@@ -195,6 +220,10 @@ public class AIContextBuilder {
     return buildForEntity(entity);
   }
 
+  List<EntityReference> lineageNodes() {
+    return lineage == null ? List.of() : listOrEmpty(lineage.getNodes());
+  }
+
   AIContext buildForEntity(EntityInterface<?> entity) {
     EntityLineage lineage = fetchLineage(entity);
     List<LineageEdgeContext> upstreamEdges = edgeContexts(lineage, true);
@@ -204,6 +233,7 @@ public class AIContextBuilder {
     this.assetDataQuality = dataQuality;
     this.lineage = lineage;
     this.upstreamEdgeList = lineage == null ? null : lineage.getUpstreamEdges();
+    final ResolvedMetrics resolvedMetrics = resolveMetrics(entity);
     AIContext context =
         new AIContext()
             .withId(entity.getId())
@@ -218,29 +248,30 @@ public class AIContextBuilder {
             .withTags(extractClassificationTags(entity))
             .withGlossaryTerms(resolveGlossaryTerms(entity))
             .withArticles(resolveArticles(entity))
-            .withMetrics(resolveMetrics(entity))
+            .withMetrics(resolvedMetrics.items())
             .withUpstream(edgeFqns(upstreamEdges))
             .withUpstreamEdges(upstreamEdges)
             .withDownstream(edgeFqns(downstreamEdges))
             .withDownstreamEdges(downstreamEdges)
             .withObservability(resolveObservability(entity, dataQuality))
             .withGeneratedAt(System.currentTimeMillis());
-    context.withAssetContext(
-        buildAssetContext(entity, context.getMetrics(), context.getArticles()));
+    context.withAssetContext(buildAssetContext(entity, resolvedMetrics, context.getArticles()));
     applyKnowledgeBudget(context);
     return context;
   }
 
   /**
    * Bounds the total knowledge-item content so a bundle can't overwhelm an LLM context window.
-   * Definitions come first (glossary, metrics — short and high-value), then attached articles and
+   * Structured metric semantics draw from the same budget first when requested. Knowledge
+   * definitions come next (glossary, metrics — short and high-value), then attached articles and
    * pills (potentially long). Each item is kept in full when it fits under the per-item ceiling and
    * the remaining budget, degraded to a lead excerpt when it doesn't, and finally reduced to a
    * reference (content omitted) once the budget is exhausted. Truncated items carry
-   * {@code contentTruncated=true} so the agent knows to fetch the full body via get_knowledge_content.
+   * {@code contentTruncated=true} so the agent knows to fetch the full body via
+   * {@code get_entity_details(include=["content"])}.
    */
   void applyKnowledgeBudget(AIContext context) {
-    int remaining = knowledgeBudgetChars;
+    int remaining = knowledgeBudgetChars - fitMetricSemantics(context);
     remaining = fitItems(context.getGlossaryTerms(), remaining);
     if (context.getAssetContext() != null && context.getAssetContext().getTable() != null) {
       for (FieldContext field : listOrEmpty(context.getAssetContext().getTable().getColumns())) {
@@ -250,6 +281,76 @@ public class AIContextBuilder {
     remaining = fitItems(context.getMetrics(), remaining);
     remaining = fitItems(context.getArticles(), remaining);
     logDegradation(context);
+  }
+
+  private int fitMetricSemantics(final AIContext context) {
+    final GenericAssetContext generic =
+        context.getAssetContext() == null ? null : context.getAssetContext().getGeneric();
+    if (generic == null) {
+      return 0;
+    }
+    if (!includeMetricSemantics) {
+      generic
+          .withDimensions(null)
+          .withMeasures(null)
+          .withFilters(null)
+          .withRelatedMetrics(null)
+          .withSemanticFieldsTruncated(null);
+      return 0;
+    }
+    final boolean inheritedTruncation = Boolean.TRUE.equals(generic.getSemanticFieldsTruncated());
+    final GenericAssetContext fitted = fitMetricProjection(generic, inheritedTruncation);
+    generic
+        .withFilters(fitted.getFilters())
+        .withRelatedMetrics(fitted.getRelatedMetrics())
+        .withDimensions(fitted.getDimensions())
+        .withMeasures(fitted.getMeasures())
+        .withSemanticFieldsTruncated(fitted.getSemanticFieldsTruncated());
+    return metricSemanticChars(generic);
+  }
+
+  private GenericAssetContext fitMetricProjection(
+      final GenericAssetContext input, final boolean includeMarker) {
+    final MetricContextBudget budget =
+        new MetricContextBudget(knowledgeBudgetChars, MAX_KNOWLEDGE_ITEMS, includeMarker);
+    final GenericAssetContext result =
+        new GenericAssetContext()
+            .withFilters(
+                budget.takeAll("filters", listOrEmpty(input.getFilters()), JsonUtils::pojoToJson))
+            .withRelatedMetrics(
+                budget.take(
+                    "relatedMetrics",
+                    listOrEmpty(input.getRelatedMetrics()),
+                    JsonUtils::pojoToJson))
+            .withDimensions(
+                budget.take(
+                    "dimensions", listOrEmpty(input.getDimensions()), JsonUtils::pojoToJson))
+            .withMeasures(
+                budget.take("measures", listOrEmpty(input.getMeasures()), JsonUtils::pojoToJson));
+    if (budget.truncated() && !includeMarker) {
+      return fitMetricProjection(input, true);
+    }
+    return result.withSemanticFieldsTruncated(budget.markerFits() ? Boolean.TRUE : null);
+  }
+
+  static int metricSemanticChars(final GenericAssetContext generic) {
+    if (generic.getDimensions() == null
+        && generic.getMeasures() == null
+        && generic.getFilters() == null
+        && generic.getRelatedMetrics() == null
+        && generic.getSemanticFieldsTruncated() == null) {
+      return 0;
+    }
+    return JsonUtils.pojoToJson(
+            new GenericAssetContext()
+                .withFields(null)
+                .withSourceAssets(null)
+                .withDimensions(generic.getDimensions())
+                .withMeasures(generic.getMeasures())
+                .withFilters(generic.getFilters())
+                .withRelatedMetrics(generic.getRelatedMetrics())
+                .withSemanticFieldsTruncated(generic.getSemanticFieldsTruncated()))
+        .length();
   }
 
   private int fitItems(List<KnowledgeItem> items, int remaining) {
@@ -316,23 +417,18 @@ public class AIContextBuilder {
     return subject;
   }
 
-  /** Top chunk of the item's body by relevance to the query (issue #4789), or null when absent. */
+  /** Best readable article hit or the top hit for other knowledge items, or null when absent. */
   private String queryRelevantExcerpt(KnowledgeItem item, int limit) {
     String result = null;
     try {
-      OpenSearchVectorService vectorService = OpenSearchVectorService.getInstance();
-      if (item.getType() != null
-          && vectorService != null
-          && Entity.getSearchRepository().isVectorEmbeddingEnabled()) {
-        EntityReference reference =
-            Entity.getEntityReferenceByName(
-                item.getType().value(), item.getFullyQualifiedName(), Include.NON_DELETED);
-        List<String> passages =
-            vectorService.searchChunksByParent(
-                reference.getId().toString(), query, 1, subjectContextOrNull());
-        if (!nullOrEmpty(passages)) {
-          result = excerpt(passages.getFirst(), limit);
-        }
+      SearchRepository search = Entity.getSearchRepository();
+      VectorIndexService vectorService = search.getVectorIndexService();
+      if (item.getType() != null && vectorService != null && search.isVectorEmbeddingEnabled()) {
+        String passage =
+            item.getType() == KnowledgeItem.Type.PAGE
+                ? queryPagePassage(vectorService, item.getId())
+                : queryKnowledgePassage(vectorService, item);
+        result = excerpt(passage, limit);
       }
     } catch (Exception e) {
       LOG.debug(
@@ -341,6 +437,33 @@ public class AIContextBuilder {
           e.getMessage());
     }
     return result;
+  }
+
+  private String queryPagePassage(VectorIndexService vectorService, UUID pageId) {
+    Page page = Entity.getEntity(Entity.PAGE, pageId, "", Include.NON_DELETED);
+    boolean isArticle = page.getPageType() != PageType.QUICK_LINK;
+    List<String> passages =
+        vectorService.searchChunksByParent(
+            pageId.toString(),
+            query,
+            isArticle ? ARTICLE_EXCERPT_CANDIDATES : 1,
+            subjectContextOrNull());
+    return isArticle
+        ? PageBodyTextContributor.firstReadableArticleBody(page, passages)
+        : firstPassage(passages);
+  }
+
+  private String queryKnowledgePassage(VectorIndexService vectorService, KnowledgeItem item) {
+    EntityReference reference =
+        Entity.getEntityReferenceByName(
+            item.getType().value(), item.getFullyQualifiedName(), Include.NON_DELETED);
+    return firstPassage(
+        vectorService.searchChunksByParent(
+            reference.getId().toString(), query, 1, subjectContextOrNull()));
+  }
+
+  private static String firstPassage(List<String> passages) {
+    return nullOrEmpty(passages) ? null : passages.getFirst();
   }
 
   /**
@@ -652,10 +775,29 @@ public class AIContextBuilder {
     return value == null ? null : String.valueOf(value);
   }
 
-  private EntityLineage fetchLineage(EntityInterface<?> entity) {
+  /**
+   * Depth-1 lineage of the asset. Being allowed to view this asset does not imply access to its
+   * neighbours, and the lineage section names each of them with the columns mapped on the edge, so
+   * with a caller the graph gets the same domain prune and per-node VIEW_BASIC filter as the lineage
+   * API and the MCP lineage section. A failure in either step leaves the section empty rather than
+   * unfiltered. Server-internal callers (persona materialization) have nobody to authorize and read
+   * the graph as is, like the other caller-relative checks in this builder.
+   */
+  EntityLineage fetchLineage(EntityInterface<?> entity) {
     EntityLineage lineage = null;
     try {
-      lineage = Entity.getLineageRepository().get(entityType, entity.getId().toString(), 1, 1);
+      String id = entity.getId().toString();
+      if (authorizer == null || securityContext == null) {
+        lineage = Entity.getLineageRepository().get(entityType, id, 1, 1);
+      } else {
+        SubjectContext subjectContext = DefaultAuthorizer.getSubjectContext(securityContext);
+        EntityLineage scoped =
+            Entity.getLineageRepository().get(entityType, id, 1, 1, subjectContext);
+        lineage =
+            new LineagePermissionFilter(authorizer)
+                .filter(securityContext, subjectContext, scoped)
+                .lineage();
+      }
     } catch (Exception e) {
       LOG.warn("AIContext: failed to fetch lineage for {}: {}", fqn, e.getMessage());
     }
@@ -922,9 +1064,132 @@ public class AIContextBuilder {
         items,
         capWithLog(findAttachedPages(entity), MAX_ARTICLES, "articles"),
         this::toArticleKnowledgeItem);
-    pillsForContext(loadPills(findAttachedPills(entity)), this::visibleToCaller)
+    final List<ContextMemory> attached =
+        withLinkedDocumentPills(
+            loadPills(findAttachedPills(entity)),
+            findLinkedDocuments(entity),
+            this::openableByCaller,
+            this::extractedPills);
+    pillsForContext(attached, this::visibleToCaller)
         .forEach(pill -> items.add(toPillKnowledgeItem(pill)));
     return items;
+  }
+
+  /**
+   * Adds, after the asset's own pills, the pills extracted from the documents linked to it that the
+   * caller may open; never a document's text. They share the asset's pill cap and knowledge budget
+   * (ADR:2026-12-08-linked-documents-reach-ai-context-as-their-approved-memories).
+   */
+  static List<ContextMemory> withLinkedDocumentPills(
+      final List<ContextMemory> attached,
+      final List<ContextFile> linkedDocuments,
+      final UnaryOperator<List<ContextFile>> openableByCaller,
+      final Function<List<UUID>, List<ContextMemory>> extractedPills) {
+    final List<ContextFile> live =
+        linkedDocuments.stream().filter(file -> !Boolean.TRUE.equals(file.getDeleted())).toList();
+    final List<UUID> documentIds =
+        openableByCaller.apply(live).stream().map(ContextFile::getId).toList();
+    final Map<UUID, ContextMemory> pills = new LinkedHashMap<>();
+    attached.forEach(pill -> pills.putIfAbsent(pill.getId(), pill));
+    if (!documentIds.isEmpty()) {
+      extractedPills.apply(documentIds).forEach(pill -> pills.putIfAbsent(pill.getId(), pill));
+    }
+    return new ArrayList<>(pills.values());
+  }
+
+  /**
+   * Documents linked to the asset ({@code asset --RELATED_TO--> contextFile}), read without their
+   * extracted text. Which documents a caller may open depends on who asks, so a build with no
+   * caller (persona materialization, whose shared documents drop pills anyway) reads none.
+   */
+  private List<ContextFile> findLinkedDocuments(final EntityInterface<?> entity) {
+    List<ContextFile> documents = List.of();
+    if (authorizer != null && securityContext != null) {
+      try {
+        final List<UUID> ids =
+            Entity.getEntityRepository(entityType)
+                .findToRecords(
+                    entity.getId(), entityType, Relationship.RELATED_TO, Entity.CONTEXT_FILE)
+                .stream()
+                .map(EntityRelationshipRecord::getId)
+                .distinct()
+                .toList();
+        documents = ids.isEmpty() ? List.of() : loadDocuments(ids);
+      } catch (Exception e) {
+        LOG.warn("AIContext: failed to list linked documents for {}: {}", fqn, e.getMessage());
+      }
+    }
+    return documents;
+  }
+
+  private List<ContextFile> loadDocuments(final List<UUID> ids) {
+    final ContextFileRepository files = contextFileRepository();
+    return files.getWithoutExtractedText(
+        capWithLog(ids, MAX_PILLS_SCANNED, "linked documents"),
+        ResourceContext.authorizationFields(
+            files, files.getFields(ContextFileVisibility.guardFields(null))),
+        Include.NON_DELETED);
+  }
+
+  /** The rule the Documents listing applies: the caller's row check, then the file's sharing. */
+  private List<ContextFile> openableByCaller(final List<ContextFile> documents) {
+    List<ContextFile> openable = List.of();
+    try {
+      openable =
+          documents.isEmpty()
+              ? documents
+              : contextFileRepository()
+                  .retainVisible(
+                      documents,
+                      securityContext,
+                      new ViewPermissionFilter(authorizer),
+                      List.of(MetadataOperation.VIEW_BASIC));
+    } catch (Exception e) {
+      // Fail closed: a document whose access could not be decided is left out.
+      LOG.warn("AIContext: failed to check linked documents for {}: {}", fqn, e.getMessage());
+    }
+    return openable;
+  }
+
+  /** The pills extracted from the documents, newest first, since the pill cap keeps the first ones. */
+  private List<ContextMemory> extractedPills(final List<UUID> documentIds) {
+    // The bulk read by id does not keep the query's order.
+    return loadPills(findExtractedPills(documentIds)).stream()
+        .sorted(Comparator.comparing(ContextMemory::getUpdatedAt).reversed())
+        .toList();
+  }
+
+  /**
+   * Approved, live pills extracted from the documents ({@code contextFile --MENTIONED_IN-->
+   * contextMemory}). The query filters the status, so unapproved candidates cannot fill the scan
+   * window.
+   */
+  private List<EntityReference> findExtractedPills(final List<UUID> documentIds) {
+    List<EntityReference> pills = new ArrayList<>();
+    try {
+      pills =
+          Entity.getCollectionDAO()
+              .contextMemoryDAO()
+              .listExtractedFromFiles(
+                  documentIds.stream().map(UUID::toString).toList(),
+                  Relationship.MENTIONED_IN.ordinal(),
+                  ContextMemoryStatus.APPROVED.value(),
+                  MAX_PILLS_SCANNED)
+              .stream()
+              .map(
+                  id ->
+                      new EntityReference()
+                          .withId(UUID.fromString(id))
+                          .withType(Entity.CONTEXT_MEMORY))
+              .toList();
+    } catch (Exception e) {
+      LOG.warn("AIContext: failed to list document pills for {}: {}", fqn, e.getMessage());
+    }
+    return pills;
+  }
+
+  private static ContextFileRepository contextFileRepository() {
+    return (ContextFileRepository) Entity.getEntityRepository(Entity.CONTEXT_FILE);
   }
 
   /**
@@ -1013,20 +1278,94 @@ public class AIContextBuilder {
     } else if (!nullOrEmpty(pill.getAnswer())) {
       content = pill.getAnswer();
     }
-    return unescapeRichText(content);
+    return PromptText.forContentRead(content);
   }
 
-  private List<KnowledgeItem> resolveMetrics(EntityInterface<?> entity) {
-    List<KnowledgeItem> items = new ArrayList<>();
-    List<EntityReference> references = new ArrayList<>(findAttachedMetrics(entity));
-    if (entity instanceof Metric metric) {
-      references.addAll(listOrEmpty(metric.getRelatedMetrics()));
+  record ResolvedMetrics(List<KnowledgeItem> items, boolean omittedVisibleRelation) {}
+
+  private ResolvedMetrics resolveMetrics(final EntityInterface<?> entity) {
+    final List<EntityReference> related =
+        entity instanceof Metric metric ? listOrEmpty(metric.getRelatedMetrics()) : List.of();
+    final List<EntityReference> references = new ArrayList<>(findAttachedMetrics(entity));
+    references.addAll(related);
+    return resolveBoundedMetrics(
+        references,
+        includeMetricSemantics ? related : List.of(),
+        this::toMetricKnowledgeItem,
+        this::containsEligibleRelatedMetric);
+  }
+
+  static ResolvedMetrics resolveBoundedMetrics(
+      final List<EntityReference> references,
+      final List<EntityReference> related,
+      final Function<EntityReference, KnowledgeItem> mapper,
+      final Predicate<List<EntityReference>> containsEligibleMetric) {
+    final List<EntityReference> candidates =
+        references.stream().distinct().limit(MAX_KNOWLEDGE_ITEMS).toList();
+    final List<KnowledgeItem> items =
+        candidates.stream().map(mapper).filter(Objects::nonNull).toList();
+    final boolean omittedVisibleRelation =
+        !related.isEmpty()
+            && candidates.size() == MAX_KNOWLEDGE_ITEMS
+            && hasVisibleOmittedRelation(candidates, related, containsEligibleMetric);
+    return new ResolvedMetrics(items, omittedVisibleRelation);
+  }
+
+  private static boolean hasVisibleOmittedRelation(
+      final List<EntityReference> candidates,
+      final List<EntityReference> related,
+      final Predicate<List<EntityReference>> containsEligibleMetric) {
+    final Set<String> inspected =
+        candidates.stream().map(EntityReference::getFullyQualifiedName).collect(Collectors.toSet());
+    final Iterator<EntityReference> omitted =
+        related.stream()
+            .filter(ref -> ref.getFullyQualifiedName() != null)
+            .filter(ref -> !inspected.contains(ref.getFullyQualifiedName()))
+            .iterator();
+    final Iterator<List<EntityReference>> batches =
+        Iterators.limit(
+            Iterators.partition(omitted, MAX_KNOWLEDGE_ITEMS),
+            MAX_RELATED_METRIC_LOOKAHEAD_BATCHES);
+    boolean eligible = false;
+    while (!eligible && batches.hasNext()) {
+      eligible = containsEligibleMetric.test(batches.next());
     }
-    addItems(
-        items,
-        capList(references.stream().distinct().toList(), MAX_KNOWLEDGE_ITEMS),
-        this::toMetricKnowledgeItem);
-    return items;
+    return eligible;
+  }
+
+  private boolean containsEligibleRelatedMetric(final List<EntityReference> references) {
+    boolean eligible = false;
+    try {
+      final MetricRepository repository =
+          (MetricRepository) Entity.getEntityRepository(Entity.METRIC);
+      final List<UUID> ids =
+          references.stream()
+              .map(EntityReference::getId)
+              .filter(Objects::nonNull)
+              .distinct()
+              .toList();
+      final List<Metric> approved =
+          repository
+              .get(null, ids, ResourceContext.authorizationFields(repository), Include.NON_DELETED)
+              .stream()
+              .filter(AIContextBuilder::isGovernedDefinition)
+              .toList();
+      final List<Metric> permitted =
+          authorizer == null || securityContext == null
+              ? approved
+              : new ViewPermissionFilter(authorizer)
+                  .retainPermitted(
+                      securityContext,
+                      Entity.METRIC,
+                      repository,
+                      approved,
+                      List.of(MetadataOperation.VIEW_BASIC));
+      eligible = !permitted.isEmpty();
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "AIContext: failed to check omitted related metrics for {}: {}", fqn, e.getMessage());
+    }
+    return eligible;
   }
 
   private List<EntityReference> findAttachedMetrics(EntityInterface<?> entity) {
@@ -1055,9 +1394,8 @@ public class AIContextBuilder {
   }
 
   /**
-   * The full (un-budgeted) body of a knowledge entity, for the get_knowledge_content tool's
-   * progressive-disclosure path. Keeps the per-type extraction (metric expression, pill answer)
-   * in one place so it matches what the bundle excerpts.
+   * The full (un-budgeted) body of a knowledge entity, keeping the per-type extraction (metric
+   * expression, pill answer) in one place so it matches what the bundle excerpts.
    */
   public static String fullContentOf(EntityInterface<?> entity) {
     String content;
@@ -1066,7 +1404,7 @@ public class AIContextBuilder {
     } else if (entity instanceof ContextMemory pill) {
       content = pillContent(pill);
     } else {
-      content = unescapeRichText(entity.getDescription());
+      content = PromptText.forContentRead(entity.getDescription());
     }
     return content;
   }
@@ -1082,8 +1420,9 @@ public class AIContextBuilder {
 
   static String metricContent(Metric metric) {
     StringBuilder content = new StringBuilder();
-    if (!nullOrEmpty(metric.getDescription())) {
-      content.append(unescapeRichText(metric.getDescription()));
+    String description = PromptText.forContentRead(metric.getDescription());
+    if (!nullOrEmpty(description) && !description.isBlank()) {
+      content.append(description);
     }
     MetricExpression expression = metric.getMetricExpression();
     if (expression != null && !nullOrEmpty(expression.getCode())) {
@@ -1119,7 +1458,10 @@ public class AIContextBuilder {
                 .withName(page.getName())
                 .withDisplayName(page.getDisplayName())
                 .withFullyQualifiedName(page.getFullyQualifiedName())
-                .withContent(unescapeRichText(page.getDescription()));
+                .withContent(
+                    page.getPageType() == PageType.QUICK_LINK
+                        ? unescapeRichText(page.getDescription())
+                        : PromptText.forBudgetedArticleRead(page.getDescription()));
       }
     } catch (Exception e) {
       LOG.warn(
@@ -1129,7 +1471,9 @@ public class AIContextBuilder {
   }
 
   private AssetContext buildAssetContext(
-      EntityInterface<?> entity, List<KnowledgeItem> metrics, List<KnowledgeItem> articles) {
+      final EntityInterface<?> entity,
+      final ResolvedMetrics metrics,
+      final List<KnowledgeItem> articles) {
     AssetContext context = new AssetContext();
     if (entity instanceof Table table) {
       TableContext tableContext = buildTableContext(table).withSampleData(resolveSampleData(table));
@@ -1144,10 +1488,12 @@ public class AIContextBuilder {
                       securityContext,
                       table -> resolveObservability(table, null),
                       this::resolveSampleData))
-              .build(entity, metrics, articles);
+              .build(entity, metrics.items(), articles);
       context.withConceptContext(concept);
       if (entity instanceof Metric metric) {
-        context.withGeneric(buildMetricContext(metric, concept));
+        context.withGeneric(
+            buildMetricContext(
+                metric, concept, includeMetricSemantics, metrics.omittedVisibleRelation()));
       }
     }
     return context;
@@ -1216,21 +1562,57 @@ public class AIContextBuilder {
     return new TableData().withColumns(columns).withRows(rows);
   }
 
-  /**
-   * A metric's structural context is its expression — the query that defines it. Without this, asking
-   * get_asset_context about a metric returned only its description, while the same expression was
-   * already reachable through get_knowledge_content and as attached knowledge of a table.
-   */
-  private static GenericAssetContext buildMetricContext(Metric metric, ConceptContext concept) {
-    MetricExpression expression = metric.getMetricExpression();
-    return new GenericAssetContext()
-        .withDefinition(expression == null ? null : expression.getCode())
-        .withSourceAssets(
-            listOrEmpty(concept.getBindings()).stream()
-                .filter(binding -> Entity.TABLE.equals(binding.getAssetType()))
-                .map(binding -> binding.getAssetFqn())
-                .distinct()
-                .toList());
+  static GenericAssetContext buildMetricContext(
+      final Metric metric,
+      final ConceptContext concept,
+      final boolean includeSemantics,
+      final boolean omittedVisibleRelation) {
+    final MetricExpression expression = metric.getMetricExpression();
+    final GenericAssetContext context =
+        new GenericAssetContext()
+            .withDefinition(expression == null ? null : expression.getCode())
+            .withSourceAssets(
+                listOrEmpty(concept.getBindings()).stream()
+                    .filter(binding -> Entity.TABLE.equals(binding.getAssetType()))
+                    .map(binding -> binding.getAssetFqn())
+                    .distinct()
+                    .toList());
+    if (includeSemantics) {
+      addMetricProjection(metric, concept, context, omittedVisibleRelation);
+    } else {
+      context.withDimensions(null).withMeasures(null).withFilters(null).withRelatedMetrics(null);
+    }
+    return context;
+  }
+
+  private static void addMetricProjection(
+      final Metric metric,
+      final ConceptContext concept,
+      final GenericAssetContext context,
+      final boolean omittedVisibleRelation) {
+    final List<String> related = relatedMetricFqns(metric, concept);
+    context
+        .withDimensions(nullOrEmpty(metric.getDimensions()) ? null : metric.getDimensions())
+        .withMeasures(nullOrEmpty(metric.getMeasures()) ? null : metric.getMeasures())
+        .withFilters(nullOrEmpty(concept.getFilters()) ? null : concept.getFilters())
+        .withRelatedMetrics(related)
+        .withSemanticFieldsTruncated(omittedVisibleRelation ? Boolean.TRUE : null);
+  }
+
+  private static List<String> relatedMetricFqns(final Metric metric, final ConceptContext concept) {
+    final Set<String> visible =
+        listOrEmpty(concept.getMetrics()).stream()
+            .map(KnowledgeItem::getFullyQualifiedName)
+            .filter(Objects::nonNull)
+            .collect(Collectors.toSet());
+    final List<String> related =
+        listOrEmpty(metric.getRelatedMetrics()).stream()
+            .map(EntityReference::getFullyQualifiedName)
+            .filter(Objects::nonNull)
+            .filter(visible::contains)
+            .distinct()
+            .toList();
+    return related.isEmpty() ? null : related;
   }
 
   /**

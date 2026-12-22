@@ -1,11 +1,13 @@
 package org.openmetadata.service.search;
 
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.schema.OntologyEntityInterface;
 import org.openmetadata.schema.analytics.ReportData;
 import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.entity.ai.AIFrameworkControl;
 import org.openmetadata.schema.entity.ai.AIGovernanceFramework;
 import org.openmetadata.schema.entity.ai.AIGovernancePolicy;
+import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.schema.entity.ai.AuditReport;
 import org.openmetadata.schema.entity.ai.LLMModel;
 import org.openmetadata.schema.entity.ai.McpExecution;
@@ -73,6 +75,7 @@ import org.openmetadata.service.search.indexes.AiApplicationIndex;
 import org.openmetadata.service.search.indexes.AiFrameworkControlIndex;
 import org.openmetadata.service.search.indexes.AiGovernanceFrameworkIndex;
 import org.openmetadata.service.search.indexes.AiGovernancePolicyIndex;
+import org.openmetadata.service.search.indexes.AiSkillIndex;
 import org.openmetadata.service.search.indexes.AuditReportIndex;
 import org.openmetadata.service.search.indexes.ChartIndex;
 import org.openmetadata.service.search.indexes.ClassificationIndex;
@@ -107,6 +110,7 @@ import org.openmetadata.service.search.indexes.MetricGroupIndex;
 import org.openmetadata.service.search.indexes.MetricIndex;
 import org.openmetadata.service.search.indexes.MlModelIndex;
 import org.openmetadata.service.search.indexes.MlModelServiceIndex;
+import org.openmetadata.service.search.indexes.OntologyTermIndex;
 import org.openmetadata.service.search.indexes.PageIndex;
 import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
 import org.openmetadata.service.search.indexes.PipelineIndex;
@@ -192,10 +196,13 @@ public class SearchIndexFactory {
       case Entity.METRIC_GROUP -> new MetricGroupIndex((MetricGroup) entity);
       case Entity.GLOSSARY -> new GlossaryIndex((Glossary) entity);
       case Entity.GLOSSARY_TERM -> new GlossaryTermIndex((GlossaryTerm) entity);
+      case Entity.ONTOLOGY_CONCEPT, Entity.ONTOLOGY_PROPERTY -> new OntologyTermIndex(
+          (OntologyEntityInterface) entity);
       case Entity.RELATIONSHIP_TYPE -> new RelationshipTypeIndex((RelationshipType) entity);
       case Entity.MLMODEL -> new MlModelIndex((MlModel) entity);
       case Entity.LLM_MODEL -> new LlmModelIndex((LLMModel) entity);
       case Entity.AI_APPLICATION -> new AiApplicationIndex((AIApplication) entity);
+      case Entity.AI_SKILL -> new AiSkillIndex((AISkill) entity);
       case Entity.PROMPT_TEMPLATE -> new PromptTemplateIndex((PromptTemplate) entity);
       case Entity.AI_GOVERNANCE_POLICY -> new AiGovernancePolicyIndex((AIGovernancePolicy) entity);
       case Entity.AI_GOVERNANCE_FRAMEWORK -> new AiGovernanceFrameworkIndex(

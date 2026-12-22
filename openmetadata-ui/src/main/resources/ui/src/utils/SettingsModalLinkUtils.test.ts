@@ -280,6 +280,17 @@ describe('getSettingsLink', () => {
     );
   });
 
+  it('drops the fullscreen flag so the modal is not hidden behind a fullscreen view', () => {
+    useAppModeStore.getState().setMode(AI_APP_MODE);
+    globalThis.history.replaceState(null, '', '/x?a=1&fullscreen=true');
+
+    expect(getSettingsLink('/settings/bots')).toBe('?a=1#bots');
+
+    globalThis.history.replaceState(null, '', '/x?fullscreen=true');
+
+    expect(getSettingsLink('/settings/bots')).toBe('?#bots');
+  });
+
   // The builders feed `pathname:` targets (PersonaDetailsCard, TeamDetailsV1,
   // UserTab, ImportTeamsPage), so they must stay paths in every mode.
   it('leaves the route builders pure paths in AI mode', () => {
@@ -671,6 +682,16 @@ describe('user page links', () => {
     globalThis.history.replaceState(null, '', '/x?a=1');
 
     expect(getSettingsLink(getUserPath('alice', tab))).toBe(`?a=1#${hash}`);
+  });
+
+  it('opens a task-about-user link (activity feed › tasks) on the Tasks tab', () => {
+    useAppModeStore.getState().setMode(AI_APP_MODE);
+
+    expect(
+      getSettingsLink(
+        getUserPath('alice', EntityTabs.ACTIVITY_FEED, EntityTabs.TASKS)
+      )
+    ).toBe('#members/user/alice/tasks');
   });
 
   it.each(['john.doe', 'a b', '100%', 'x/y', 'why?', 'u#1'])(

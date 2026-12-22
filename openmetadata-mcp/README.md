@@ -29,17 +29,26 @@ This module implements a complete OAuth 2.0 Authorization Code Flow with PKCE fo
 - **Rate Limiting** - Registration (10/hour per IP) and token (30/minute per IP) endpoint protection
 - **Thread-Safe Concurrent Processing** - ThreadLocal storage for request isolation
 - **Audit Logging** - OAuth operations logged via SLF4J (oauth_audit_log table available for future use)
-- **Read-only Mode** - Turn on Read-only Mode in the MCP Server app settings to expose only tools annotated `readOnlyHint`, for every user including admins. Writes are blocked at once; the tool list changes, and turning it off applies, after a restart. Through the API, send the full configuration: `PUT /api/v1/system/mcp/config` replaces every field.
-- **Disabled Tools** - Pick tools under Disabled Tools in the MCP Server app settings to turn them off for every user including admins. Calls are refused at once; the tool list changes, and enabling a tool again applies, after a restart. `GET /api/v1/system/mcp/tools` lists the tool names the server registered.
+- **Read-only Mode** - Turn on Read-only Mode in the MCP Server app settings to expose only tools annotated `readOnlyHint`, for every user including admins. A change applies at once to tool calls and to the tool list; an MCP client that already listed the tools sees the change when it lists them again. Through the API, send the full configuration: `PUT /api/v1/system/mcp/config` replaces every field.
+- **Disabled Tools** - Pick tools under Disabled Tools in the MCP Server app settings to turn them off for every user including admins. A change applies at once to tool calls and to the tool list; an MCP client that already listed the tools sees the change when it lists them again. `GET /api/v1/system/mcp/tools` lists the tool names the server registered.
+- **Offered Tools** - Choose the tools the MCP Server offers to every user, including admins. An empty list offers every registered tool, subject to Disabled Tools and Read-only Mode. Each server applies the setting to tool calls and `tools/list` when it reloads the configuration. Clients that already listed the tools see the change when they refresh their tool list.
 
 ### Database-Driven Configuration
 - **Runtime Configuration** - Update MCP settings without server restart via REST API
 - **Cluster Synchronization** - Database polling (10-second interval) ensures all cluster instances have consistent configuration
 - **Configuration Change Listeners** - Dynamic CORS origin updates when configuration changes
 - **Persistent Storage** - Configuration changes persist across server restarts (database-first, YAML fallback)
-- **HTTP Timeout Configuration** - Configurable connection and read timeouts for SSO provider metadata fetching
 
 ### MCP Integration
+
+Find an AI Skill with `search_metadata` and `entityType="aiSkill"`. Search returns `instructionsUri` and `manifestUri` when the skill has a published release. These addresses resolve the latest approved release. To read a consistent package, start with `resources/read` on the manifest. Save its `revision` and follow the returned `manifestUri`, `instructionsUri`, file `uri` and `nextUri` links verbatim. Each identifies the approved snapshot. A superseded link returns resource-not-found (`-32002`). Discard that partial package and start again from search. Each read checks the caller’s current catalog permissions.
+
+For instructions and files, inspect `contents[0].mimeType`. A Markdown or plain-text response contains the complete file. Its result-level `_meta["org.openmetadata/skill"]` includes that revision’s manifest link, digest and byte length. An `application/json` response contains a page with `text`. Append each page’s `text` exactly and follow `nextUri` until absent. Verify the assembled UTF-8 byte length and `sha256:` digest against the manifest’s `instructionsSizeBytes` and `instructionsDigest`, or the file entry’s `sizeBytes` and `digest`.
+
+Default and batch skill details return working catalog metadata and the asset references the caller may view. Authors and reviewers can read the draft package through the catalog REST API.
+
+Tools-only clients call `get_entity_details` with `entityType="aiSkill"`, the FQN and `include=["skillPackage"]`. Pass `skillRevision` from the manifest’s `revision` on subsequent calls. For the next manifest page use its `nextOffset` as `skillFileOffset`. For text, pass `skillFilePath` (including `SKILL.md` for instructions) and follow `nextOffset` as `skillTextOffset`. Read the response from `structuredContent`. The existing `include=["content"]` instruction read returns `content.content` when it fits and a pinned `content.nextUri` and `content.revision` for larger instructions. [AI Skill delivery design and client contract](../docs/decisions/2026-12-03-mcp-reads-ai-skill-instructions-through-catalog-permissions.md)
+
 - **Claude Desktop Support** - First-class integration with Claude Desktop MCP client
 - **OAuth Discovery Endpoints** - Standard .well-known endpoints for client configuration
 - **Dynamic Client Registration** - RFC 7591 compliant client registration
@@ -245,8 +254,6 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" \
   -d '{
     "baseUrl": "https://metadata.example.com",
     "allowedOrigins": ["https://app.example.com"],
-    "connectTimeout": 30000,
-    "readTimeout": 60000,
     "enabled": true
   }' \
   http://localhost:8585/api/v1/system/mcp/config
@@ -255,9 +262,11 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" \
 **Configuration Properties:**
 - `baseUrl` - OAuth issuer URL (used for metadata endpoints)
 - `allowedOrigins` - CORS whitelist for OAuth endpoints (use specific origins, not `*`)
-- `connectTimeout` - HTTP connection timeout for SSO provider metadata (milliseconds)
-- `readTimeout` - HTTP read timeout for SSO provider metadata (milliseconds)
 - `enabled` - Enable/disable MCP server
+
+`connectTimeout` and `readTimeout` are deprecated and ignored since 2.2.0, and will be removed in
+a later release. Calls to the SSO identity provider use fixed timeouts of 5000 ms to connect and
+5000 ms to read (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts).
 
 **Key Features:**
 - Changes take effect immediately across all cluster instances (10-second polling interval)
@@ -305,11 +314,6 @@ The transport provider extracts and validates the JWT on every request, setting 
 - Fixed race conditions in configuration reads with synchronized getters
 - Implemented ThreadLocal cleanup in outer finally block to prevent memory leaks
 - Added rollback mechanism for failed configuration updates
-
-**HTTP Client Configuration**
-- Replaced JVM-wide system properties with pac4j-specific HTTP timeouts
-- Configurable connection and read timeouts for SSO provider metadata fetching
-- Prevents timeout changes from affecting other HTTP clients
 
 **Session Security**
 - Added null check after session regeneration to handle invalidate/recreate fallback
@@ -391,6 +395,14 @@ OAuth components initialized in `McpServer`:
 4. OAuthHttpStatelessServerTransportProvider registration at /mcp/*
 5. SSO callback servlet and Basic Auth login servlet registration
 6. OAuthTokenCleanupJob scheduled (10-minute intervals)
+
+### Public OIDC provider setup
+
+Register `<external MCP base URL>/mcp/callback` at the identity provider for a
+server-side authorization-code exchange with PKCE. Keep the browser application's
+redirect registered separately. For an internal provider, configure its authority
+and endpoints with a DNS hostname that the OpenMetadata server can resolve.
+The outbound URL policy rejects private and loopback IP literals.
 
 ### Environment Variables
 

@@ -14,16 +14,22 @@
 package org.openmetadata.service.datacontract.odcs;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSImportIssue;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSImportIssueCategory;
 import org.openmetadata.schema.entity.datacontract.odcs.ODCSImportIssueSeverity;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.service.util.ODCSConverter;
 
 class ODCSFieldCoverageTest {
   private static final ObjectMapper YAML = new ObjectMapper(new YAMLFactory());
@@ -79,10 +85,61 @@ class ODCSFieldCoverageTest {
       """;
 
   @Test
+  void itemLevelRulesRemainExplicitlyReportedAndPreserved() throws Exception {
+    var source =
+        YAML.readTree(
+            """
+        apiVersion: v3.1.0
+        kind: DataContract
+        id: efdd9fe9-5eda-4b1d-b78d-ff9bda1c864a
+        version: 1.0.0
+        status: active
+        schema:
+          - name: customers
+            logicalType: object
+            properties:
+              - name: orders
+                logicalType: array
+                items:
+                  logicalType: object
+                  quality:
+                    - type: library
+                      metric: nullValues
+                      mustBe: 0
+                  properties:
+                    - name: id
+                      logicalType: integer
+        """);
+    assertEquals(List.of(), ODCSPublishedSchema.validate(source));
+    ODCSImportIssues issues = new ODCSImportIssues();
+    ODCSFieldCoverage.report(source, "customers", issues);
+    ODCSImportIssue quality =
+        issues.toList().stream()
+            .filter(issue -> "schema[0].properties[0].items.quality".equals(issue.getPath()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(ODCSImportIssueSeverity.INFO, quality.getSeverity());
+    assertTrue(quality.getMessage().contains("not shown or applied"));
+    var imported =
+        ODCSConverter.fromODCS(
+            ODCSLenientReader.readOrReject(YAML, source.deepCopy()),
+            new EntityReference().withName("customers").withType("table"),
+            null,
+            ODCSImportIssues.discarding(),
+            source);
+    var exported = ODCSConverter.toODCSDocument(imported, List.of());
+    assertTrue(imported.getOdcsQualityRules() == null || imported.getOdcsQualityRules().isEmpty());
+    assertEquals(
+        source.at("/schema/0/properties/0/items/quality"),
+        exported.at("/schema/0/properties/0/items/quality"));
+    assertEquals(List.of(), ODCSPublishedSchema.validate(exported));
+  }
+
+  @Test
   void fieldsWithoutAnEquivalentAreReportedOncePerKey() throws JsonProcessingException {
     ODCSImportIssue businessName = issueFor("businessName");
 
-    assertEquals(ODCSImportIssueSeverity.WARNING, businessName.getSeverity());
+    assertEquals(ODCSImportIssueSeverity.INFO, businessName.getSeverity());
     assertEquals(ODCSImportIssueCategory.SCHEMA, businessName.getCategory());
     assertEquals(2, businessName.getOccurrences());
     assertEquals("schema[0].properties[0].businessName", businessName.getPath());
@@ -134,6 +191,30 @@ class ODCSFieldCoverageTest {
     assertTrue(!fields.contains("maxLength"));
     assertTrue(!fields.contains("physicalType"));
     assertTrue(!fields.contains("username"));
+  }
+
+  @Test
+  void domainAndDataProductAreReportedAsNotImportedAndAreNotPreserved()
+      throws JsonProcessingException {
+    ObjectNode source = (ObjectNode) YAML.readTree(DOCUMENT);
+    source.put("domain", "svc.db");
+    source.put("dataProduct", "svc.db.schema.accounts");
+    ODCSImportIssues issues = new ODCSImportIssues();
+
+    ODCSFieldCoverage.report(source, "ACCOUNTS", issues);
+    JsonNode preserved =
+        ODCSPreservedFields.capture(source, JsonNodeFactory.instance.objectNode(), "ACCOUNTS");
+
+    for (String field : List.of("domain", "dataProduct")) {
+      ODCSImportIssue issue =
+          issues.toList().stream()
+              .filter(candidate -> field.equals(candidate.getField()))
+              .findFirst()
+              .orElseThrow(() -> new AssertionError("No issue for " + field));
+      assertEquals(ODCSImportIssueSeverity.WARNING, issue.getSeverity(), field);
+      assertTrue(issue.getMessage().contains("is not imported"), issue.getMessage());
+      assertFalse(preserved.path("document").asText().contains(field), field);
+    }
   }
 
   private static ODCSImportIssue issueFor(String field) throws JsonProcessingException {

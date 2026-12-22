@@ -37,17 +37,27 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.jsoup.Jsoup;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.elements.EdgeDefinition;
+import org.openmetadata.schema.tests.TestCase;
+import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskAvailableTransition;
 import org.openmetadata.schema.type.TaskComment;
@@ -57,6 +67,7 @@ import org.openmetadata.schema.type.TaskResolution;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.type.TaskReviewVote;
 import org.openmetadata.schema.type.TaskReviewVoteDecision;
+import org.openmetadata.schema.type.TestCaseProposal;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -68,20 +79,27 @@ import org.openmetadata.service.governance.approval.ApprovalDecisionService;
 import org.openmetadata.service.governance.approval.ApprovalDecisionService.ReviewOutcome;
 import org.openmetadata.service.governance.approval.ChangeRequestReview;
 import org.openmetadata.service.governance.approval.ChangeRequestTasks;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
+import org.openmetadata.service.governance.workflows.LifecycleRestart;
 import org.openmetadata.service.governance.workflows.OntologyApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.OntologyReviewReconciler;
 import org.openmetadata.service.governance.workflows.OntologyWorkflowDecision;
+import org.openmetadata.service.governance.workflows.StatusUpdateTasks;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowHandler.TaskResolutionOutcome;
 import org.openmetadata.service.governance.workflows.metadata.MetadataCollectionService;
+import org.openmetadata.service.jdbi3.DataContractRepository;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.GeneratedTestScope;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.resources.tags.TagLabelUtil;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver.TaskExecutionAction;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver.TaskExecutionBinding;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver.TaskExecutionPlan;
+import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver.WorkflowStartVariables;
 import org.openmetadata.service.util.EntityFieldPath;
 import org.openmetadata.service.util.EntityFieldUtils;
 import org.openmetadata.service.util.FieldPathUtils;
@@ -112,17 +130,76 @@ public class TaskWorkflowHandler {
   /** Suggestion payload {@code source} marking a suggestion an agent produced. */
   private static final String AGENT_SUGGESTION_SOURCE = "Agent";
 
+  private static final ConcurrentHashMap<UUID, RefCountedLock> ONTOLOGY_REVIEW_LOCKS =
+      new ConcurrentHashMap<>();
+
+  private static final class RefCountedLock {
+    private final ReentrantLock lock = new ReentrantLock();
+    private final AtomicInteger users = new AtomicInteger();
+  }
+
+  /**
+   * Serializes same-process votes and approve-and-publish calls on one ontology review task so
+   * concurrent reviewers on the same server do not collide on the workflow runtime row.
+   */
+  public static <T> T serializeOntologyReview(final UUID taskId, final Supplier<T> action) {
+    final RefCountedLock entry =
+        ONTOLOGY_REVIEW_LOCKS.compute(
+            taskId,
+            (ignored, existing) -> {
+              final RefCountedLock target = existing == null ? new RefCountedLock() : existing;
+              target.users.incrementAndGet();
+              return target;
+            });
+    entry.lock.lock();
+    try {
+      return action.get();
+    } finally {
+      entry.lock.unlock();
+      ONTOLOGY_REVIEW_LOCKS.computeIfPresent(
+          taskId, (ignored, existing) -> existing.users.decrementAndGet() == 0 ? null : existing);
+    }
+  }
+
+  static boolean isBlankReviewComment(final String comment) {
+    final boolean blank;
+    if (nullOrEmpty(comment)) {
+      blank = true;
+    } else {
+      final String plain = Jsoup.parse(comment).text().replace('\u00A0', ' ');
+      blank = plain.isBlank();
+    }
+    return blank;
+  }
+
   private static TaskWorkflowHandler instance;
   private final int runtimeTaskReadinessAttempts;
   private final long runtimeTaskReadinessDelayMillis;
+  private final Function<UUID, Task> taskRefresher;
 
   private TaskWorkflowHandler() {
     this(DEFAULT_RUNTIME_TASK_READINESS_ATTEMPTS, DEFAULT_RUNTIME_TASK_READINESS_DELAY_MILLIS);
   }
 
   TaskWorkflowHandler(int runtimeTaskReadinessAttempts, long runtimeTaskReadinessDelayMillis) {
+    this(
+        runtimeTaskReadinessAttempts,
+        runtimeTaskReadinessDelayMillis,
+        TaskWorkflowHandler::defaultTaskRefresh);
+  }
+
+  TaskWorkflowHandler(
+      int runtimeTaskReadinessAttempts,
+      long runtimeTaskReadinessDelayMillis,
+      Function<UUID, Task> taskRefresher) {
     this.runtimeTaskReadinessAttempts = Math.max(1, runtimeTaskReadinessAttempts);
     this.runtimeTaskReadinessDelayMillis = Math.max(0L, runtimeTaskReadinessDelayMillis);
+    this.taskRefresher = taskRefresher;
+  }
+
+  private static Task defaultTaskRefresh(final UUID taskId) {
+    final TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    return taskRepository.get(null, taskId, taskRepository.getFields("*"), Include.ALL, false);
   }
 
   public static synchronized TaskWorkflowHandler getInstance() {
@@ -174,9 +251,86 @@ public class TaskWorkflowHandler {
   /**
    * Resolve a task, first recording the resolver's decision in the catalog when the task reviews a
    * change request. {@code review} names the revision the resolver reviewed and, when they decided
-   * change by change, their decision on each.
+   * change by change, their decision on each. The entity change the resolution causes cannot cancel
+   * the task (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
    */
   public Task resolveTask(
+      Task task,
+      String transitionId,
+      TaskResolutionType requestedResolutionType,
+      String newValue,
+      Object resolvedPayload,
+      String comment,
+      String user,
+      ChangeRequestReview review) {
+    final ResolutionRequest request =
+        new ResolutionRequest(
+            transitionId,
+            requestedResolutionType,
+            newValue,
+            resolvedPayload,
+            comment,
+            user,
+            review);
+    final Task resolved;
+    if (OntologyApprovalWorkflow.isReview(task)) {
+      resolved =
+          serializeOntologyReview(
+              task.getId(), () -> resolveTaskInScope(refreshOntologyReviewTask(task), request));
+    } else {
+      resolved = resolveTaskInScope(task, request);
+    }
+    return resolved;
+  }
+
+  private record ResolutionRequest(
+      String transitionId,
+      TaskResolutionType requestedResolutionType,
+      String newValue,
+      Object resolvedPayload,
+      String comment,
+      String user,
+      ChangeRequestReview review) {}
+
+  private Task refreshOntologyReviewTask(final Task task) {
+    final Task current = taskRefresher.apply(task.getId());
+    return current == null ? task : current;
+  }
+
+  private Task resolveTaskInScope(final Task task, final ResolutionRequest request) {
+    Task resolved;
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(task.getId())) {
+      requireNotCancelled(task);
+      resolved =
+          resolveInScope(
+              task,
+              request.transitionId(),
+              request.requestedResolutionType(),
+              request.newValue(),
+              request.resolvedPayload(),
+              request.comment(),
+              request.user(),
+              request.review());
+    }
+    return resolved;
+  }
+
+  /**
+   * Refuses a task that is Cancelled as committed now: before this request read it, or since, when
+   * a newer run of its workflow superseded it. Checked once the scope holds the task, so no newer
+   * run on any server can cancel it from here on, and before anything records the resolver's
+   * decision or drives the cancelled run.
+   */
+  private static void requireNotCancelled(Task task) {
+    TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    Task committed = taskRepository.findCommittedTask(task.getId());
+    if (committed != null && committed.getStatus() == TaskEntityStatus.Cancelled) {
+      throw TaskStateConflictException.of(
+          "Task '%s' is already in status '%s'".formatted(task.getId(), committed.getStatus()));
+    }
+  }
+
+  private Task resolveInScope(
       Task task,
       String transitionId,
       TaskResolutionType requestedResolutionType,
@@ -197,6 +351,12 @@ public class TaskWorkflowHandler {
         effectiveResolutionType,
         user);
     TaskFieldTarget.requireToApply(task, effectiveResolutionType, resolvedPayload);
+    TableConstraintSuggestion.requireNoNewKeys(task, resolvedPayload, newValue);
+    if (isPositiveResolution(effectiveResolutionType)) {
+      TableConstraintSuggestion.requireSameSuggestionType(task, resolvedPayload);
+      TableConstraintSuggestion.requireToApply(task, resolvedPayload, newValue);
+      TestCaseSuggestion.requireToApply(task, resolvedPayload, newValue);
+    }
 
     ReviewOutcome outcome =
         ApprovalDecisionService.recordForTask(task, effectiveResolutionType, review, comment, user);
@@ -296,11 +456,12 @@ public class TaskWorkflowHandler {
       OntologyApprovalWorkflow.validateRuntime(task);
     }
 
+    Map<String, Object> variables = new HashMap<>();
+    AIAssetApprovalWorkflow.recordSkillReview(task, user, variables);
     if (payloadAssignees != null && !payloadAssignees.isEmpty()) {
       task = persistWorkflowAssignees(taskRepository, task, payloadAssignees, user);
     }
 
-    Map<String, Object> variables = new HashMap<>();
     variables.put(RESULT_VARIABLE, resolveWorkflowResult(task, transitionId, resolutionType));
     variables.put(UPDATED_BY_VARIABLE, user);
     if (transitionId != null) {
@@ -326,6 +487,10 @@ public class TaskWorkflowHandler {
     if (payloadAssignees != null) {
       workflowHandler.setProcessVariable(
           taskId, "taskAssignees", serializeWorkflowVariable(payloadAssignees));
+      if (task.getType() == TaskEntityType.TestCaseResolution) {
+        workflowHandler.setProcessVariable(
+            taskId, WorkflowStartVariables.INCIDENT_ASSIGNEES_CLEARED, payloadAssignees.isEmpty());
+      }
     }
 
     final boolean rejection = isRejection(resolutionType, selectedTransition);
@@ -338,7 +503,7 @@ public class TaskWorkflowHandler {
                     .getComments())
             : comment;
     if (rejection) {
-      if (ontologyReview && nullOrEmpty(resolvedComment == null ? null : resolvedComment.strip())) {
+      if (ontologyReview && isBlankReviewComment(resolvedComment)) {
         throw new BadRequestException("A rejection requires a reason");
       }
       recordRejection(workflowHandler, taskId, resolvedComment, user);
@@ -630,10 +795,10 @@ public class TaskWorkflowHandler {
             : "null",
         task.getAbout() != null);
 
-    // Add audit comment if assignee provided/modified the value
-    if (approved && newValue != null && !newValue.isEmpty()) {
-      addResolutionComment(task, taskRepository, newValue, user);
-    }
+    // The text is decided on the entity as it is before the change, and posted only after the
+    // change returns, so a resolution whose change throws leaves no comment on the open task.
+    Optional<String> commentMessage =
+        resolutionCommentOrEmpty(task, approved, resolvedPayload, newValue);
 
     // A memory conflict review decides on rejection too, and a refused decision must fail the
     // resolution. Other types mutate the target entity only on positive resolutions.
@@ -651,6 +816,8 @@ public class TaskWorkflowHandler {
           approved,
           task.getAbout() != null);
     }
+
+    postResolutionComment(task, taskRepository, commentMessage, user);
 
     EntityReference resolvedByRef =
         Entity.getEntityReferenceByName(Entity.USER, user, Include.NON_DELETED);
@@ -720,37 +887,37 @@ public class TaskWorkflowHandler {
     }
   }
 
-  /**
-   * Add a comment to the task recording what value was applied by whom.
-   * This creates an audit trail for task resolution.
-   */
-  private void addResolutionComment(
-      Task task, TaskRepository taskRepository, String newValue, String user) {
+  private Optional<String> resolutionCommentOrEmpty(
+      Task task, boolean approved, Object resolvedPayload, String newValue) {
     try {
-      // Check if the newValue differs from the original suggestion
-      Object payload = task.getPayload();
-      String originalSuggestion = null;
-      if (payload != null) {
-        JsonNode payloadNode = JsonUtils.valueToTree(payload);
-        originalSuggestion = payloadNode.path("suggestedValue").asText(null);
-      }
+      return resolutionComment(task, approved, resolvedPayload, newValue);
+    } catch (Exception e) {
+      LOG.warn(
+          "[TaskWorkflowHandler] Failed to build resolution comment for task '{}': {}",
+          task.getId(),
+          e.getMessage());
+      return Optional.empty();
+    }
+  }
 
-      // Only add comment if user provided a new value (not just accepting suggestion)
-      boolean userProvidedValue =
-          originalSuggestion == null
-              || originalSuggestion.isEmpty()
-              || !originalSuggestion.equals(newValue);
-
-      if (userProvidedValue) {
-        String commentMessage = buildResolutionCommentMessage(task.getType(), newValue);
-
+  /**
+   * Add the resolution's comment to the task as the resolver. The comment holds the text decided
+   * before the change: the constraint a table constraint approval adds, or that the table already
+   * has, or the value an approval of another type carries. It is posted after the change returns
+   * and before the task is resolved, so a change that throws leaves no comment. A comment that
+   * cannot be written never fails a resolution that was applied.
+   */
+  private void postResolutionComment(
+      Task task, TaskRepository taskRepository, Optional<String> commentMessage, String user) {
+    try {
+      if (commentMessage.isPresent()) {
         EntityReference authorRef =
             Entity.getEntityReferenceByName(Entity.USER, user, Include.NON_DELETED);
 
         TaskComment comment =
             new TaskComment()
                 .withId(UUID.randomUUID())
-                .withMessage(commentMessage)
+                .withMessage(commentMessage.get())
                 .withAuthor(authorRef)
                 .withCreatedAt(System.currentTimeMillis());
 
@@ -769,9 +936,43 @@ public class TaskWorkflowHandler {
   }
 
   /**
+   * The audit comment of a resolution, when it has one. A table constraint suggestion's approval
+   * names the constraint it adds, because a new value never changes that constraint. Every other
+   * task has a comment only when the approver gave a value that differs from the suggestion.
+   */
+  static Optional<String> resolutionComment(
+      Task task, boolean approved, Object resolvedPayload, String newValue) {
+    Optional<String> commentMessage = Optional.empty();
+    if (approved && TableConstraintSuggestion.isTableConstraint(task)) {
+      commentMessage =
+          Optional.of(TableConstraintSuggestion.resolutionComment(task, resolvedPayload, newValue));
+    } else if (approved && TestCaseSuggestion.isTestCase(task)) {
+      commentMessage =
+          Optional.of(TestCaseSuggestion.resolutionComment(task, resolvedPayload, newValue));
+    } else if (approved && newValue != null && !newValue.isEmpty()) {
+      commentMessage =
+          providesNewValue(task, newValue)
+              ? Optional.of(buildResolutionCommentMessage(task.getType(), newValue))
+              : Optional.empty();
+    }
+    return commentMessage;
+  }
+
+  private static boolean providesNewValue(Task task, String newValue) {
+    String originalSuggestion = null;
+    if (task.getPayload() != null) {
+      originalSuggestion =
+          JsonUtils.valueToTree(task.getPayload()).path("suggestedValue").asText(null);
+    }
+    return originalSuggestion == null
+        || originalSuggestion.isEmpty()
+        || !originalSuggestion.equals(newValue);
+  }
+
+  /**
    * Build a comment message based on task type and the applied value.
    */
-  private String buildResolutionCommentMessage(TaskEntityType taskType, String newValue) {
+  private static String buildResolutionCommentMessage(TaskEntityType taskType, String newValue) {
     String truncatedValue = newValue.length() > 200 ? newValue.substring(0, 200) + "..." : newValue;
 
     return switch (taskType) {
@@ -819,6 +1020,15 @@ public class TaskWorkflowHandler {
       EntityInterface<?> entity = Entity.getEntity(aboutRef, "*", Include.ALL);
       EntityRepository<?> repository = Entity.getEntityRepository(aboutRef.getType());
 
+      // No task form changes what approving a table constraint does: it adds the constraint and
+      // nothing else, and rejecting it writes nothing, whatever handler and actions the form names.
+      if (TableConstraintSuggestion.isKeyRestricted(task)) {
+        if (approved) {
+          applySuggestion(task, effectivePayload, entity, repository, user);
+        }
+        return;
+      }
+
       List<TaskExecutionAction> actions =
           approved ? executionPlan.approveActions() : executionPlan.rejectActions();
       if (actions == null || actions.isEmpty()) {
@@ -832,9 +1042,17 @@ public class TaskWorkflowHandler {
       }
 
       executeConfiguredActions(actions, task, entity, repository, user, effectivePayload, newValue);
+      if (approved && taskType == TaskEntityType.StatusUpdate) {
+        LifecycleRestart.afterApprovedRequest(
+            aboutRef, StatusUpdateTasks.requestedStage(task), user);
+      }
     } catch (Exception e) {
       LOG.error(
           "[TaskWorkflowHandler] Failed to apply entity changes for task '{}'", task.getId(), e);
+      if (TableConstraintSuggestion.isKeyRestricted(task)) {
+        // The task stays open: approving it must not report a constraint that was not added.
+        throw e;
+      }
     }
   }
 
@@ -929,6 +1147,7 @@ public class TaskWorkflowHandler {
       String fieldPath = null;
       List<TagLabel> tagsToAdd = null;
       List<TagLabel> tagsToRemove = null;
+      List<TagLabel> snapshot = null;
 
       if (payload != null) {
         JsonNode payloadNode = JsonUtils.valueToTree(payload);
@@ -936,20 +1155,17 @@ public class TaskWorkflowHandler {
         tagsToAdd =
             readTagLabels(payloadNode, action.addTagsField(), "tagsToAdd", "suggestedValue");
         tagsToRemove = readTagLabels(payloadNode, action.removeTagsField(), "tagsToRemove", null);
-      }
-
-      // A non-empty resolver-supplied newValue is the final desired tag set (reviewer-edited),
-      // so treat it as a full replace instead of merging with payload's add/remove split.
-      if (newValue != null && !newValue.isEmpty()) {
-        List<TagLabel> newTags =
-            JsonUtils.readValue(newValue, new TypeReference<List<TagLabel>>() {});
-        if (newTags != null && !newTags.isEmpty()) {
-          tagsToAdd = newTags;
-          tagsToRemove = null;
-        }
+        snapshot = readTagLabels(payloadNode, action.currentTagsField(), "currentTags", null);
       }
 
       EntityFieldPath path = fieldPathOf(task, fieldPath, FieldProperty.TAGS);
+      List<TagLabel> resolvedTags = readResolvedTags(newValue);
+      if (!resolvedTags.isEmpty()) {
+        tagsToRemove =
+            tagsReplacedBy(resolvedTags, snapshot, tagsToRemove, targetTags(entity, path));
+        tagsToAdd = resolvedTags;
+      }
+
       if (path.isEntityLevel()) {
         // Entity-level: patch the entity so the versioned path runs: tag_usage is synced,
         // version is bumped, change event fires. Same code path as PATCH /v1/tables/{id} tags.
@@ -960,6 +1176,57 @@ public class TaskWorkflowHandler {
     } catch (Exception e) {
       LOG.error("[TaskWorkflowHandler] Failed to apply TagUpdate", e);
     }
+  }
+
+  private static List<TagLabel> readResolvedTags(String newValue) {
+    return nullOrEmpty(newValue)
+        ? List.of()
+        : listOrEmpty(JsonUtils.readValue(newValue, new TypeReference<List<TagLabel>>() {}));
+  }
+
+  /**
+   * A resolver's newValue is the final tag list the reviewer approved, built from the task's
+   * currentTags snapshot (the UI previews snapshot - tagsToRemove + tagsToAdd). It replaces what the
+   * task saw, the snapshot plus tagsToRemove; a task without a snapshot only removes its
+   * tagsToRemove. A tag added to the target since stays, unless a newValue tag of the same mutually
+   * exclusive classification displaces it, as a direct tag edit would.
+   */
+  private static List<TagLabel> tagsReplacedBy(
+      List<TagLabel> resolvedTags,
+      List<TagLabel> snapshot,
+      List<TagLabel> tagsToRemove,
+      List<TagLabel> targetTags) {
+    Set<String> approved = tagFqns(resolvedTags);
+    Set<String> survivors =
+        tagFqns(TagLabelUtil.mergeTagsWithIncomingPrecedence(targetTags, resolvedTags));
+    List<TagLabel> replaced = new ArrayList<>(listOrEmpty(snapshot));
+    replaced.addAll(listOrEmpty(tagsToRemove));
+    replaced.removeIf(tag -> approved.contains(tag.getTagFQN()));
+    targetTags.stream().filter(tag -> !survivors.contains(tag.getTagFQN())).forEach(replaced::add);
+    return replaced;
+  }
+
+  private static Set<String> tagFqns(List<TagLabel> tags) {
+    return tags.stream().map(TagLabel::getTagFQN).collect(Collectors.toSet());
+  }
+
+  private static List<TagLabel> targetTags(EntityInterface<?> entity, EntityFieldPath path) {
+    return path.isEntityLevel()
+        ? listOrEmpty(entity.getTags())
+        : FieldPathUtils.locate(entity, path).map(TaskWorkflowHandler::fieldTags).orElse(List.of());
+  }
+
+  // FieldPathUtils.locate returns the tagged field untyped (a Column, Field, ...); each of them has
+  // getTags, so it is read reflectively, as patchFieldTags writes it.
+  @SuppressWarnings("unchecked")
+  private static List<TagLabel> fieldTags(Object field) {
+    List<TagLabel> tags = List.of();
+    try {
+      tags = listOrEmpty((List<TagLabel>) field.getClass().getMethod("getTags").invoke(field));
+    } catch (ReflectiveOperationException e) {
+      LOG.warn("[TaskWorkflowHandler] Field {} has no readable tags", field.getClass(), e);
+    }
+    return tags;
   }
 
   private void patchEntityTags(
@@ -983,7 +1250,6 @@ public class TaskWorkflowHandler {
 
   // Approval refuses a field path that names no tagged field (TaskFieldTarget), so a field that is
   // missing here has gone since; nothing is written for it.
-  @SuppressWarnings("unchecked")
   private void patchFieldTags(
       EntityInterface<?> entity,
       EntityRepository<?> repository,
@@ -1000,10 +1266,8 @@ public class TaskWorkflowHandler {
     try {
       String before = JsonUtils.pojoToJson(entity);
       Object field = target.get();
-      Method getTags = field.getClass().getMethod("getTags");
       Method setTags = field.getClass().getMethod("setTags", List.class);
-      List<TagLabel> current = (List<TagLabel>) getTags.invoke(field);
-      setTags.invoke(field, mergeTags(current, tagsToAdd, tagsToRemove));
+      setTags.invoke(field, mergeTags(fieldTags(field), tagsToAdd, tagsToRemove));
       saveChange(entity, repository, user, before, null);
     } catch (NoSuchMethodException e) {
       LOG.warn(
@@ -1028,8 +1292,7 @@ public class TaskWorkflowHandler {
       ChangeSource changeSource) {
     JsonPatch patch = JsonUtils.getJsonPatch(before, JsonUtils.pojoToJson(entity));
     if (patch != null && !patch.toJsonArray().isEmpty()) {
-      recordChangeEvent(
-          repository.patch(null, entity.getId(), user, patch, changeSource, null), user);
+      recordChangeEvent(repository.patch(null, entity.getId(), user, patch, changeSource), user);
     }
   }
 
@@ -1327,12 +1590,77 @@ public class TaskWorkflowHandler {
               tags.size(),
               entity.getName());
         }
+      } else if (TableConstraintSuggestion.isTableConstraint(task)
+          && TableConstraintSuggestion.TYPE.equals(suggestionType)) {
+        applyTableConstraint(payloadNode, entity, repository, user);
+      } else if (TestCaseSuggestion.isTestCase(task)
+          && TestCaseSuggestion.TYPE.equals(suggestionType)) {
+        applyTestCase(payloadNode, (Table) entity, user);
       } else {
         LOG.debug("[TaskWorkflowHandler] Unknown suggestion type: {}", suggestionType);
       }
     } catch (Exception e) {
       LOG.error("[TaskWorkflowHandler] Failed to apply Suggestion", e);
+      if (TableConstraintSuggestion.isKeyRestricted(task)) {
+        throw e;
+      }
     }
+  }
+
+  /**
+   * Adds the suggested constraint to the table as the approver, through the table repository's own
+   * validation. An equal constraint already on the table is left as it is.
+   */
+  private void applyTableConstraint(
+      JsonNode payloadNode,
+      EntityInterface<?> entity,
+      EntityRepository<?> repository,
+      String user) {
+    Table table = (Table) entity;
+    TableConstraint constraint = TableConstraintSuggestion.constraintOf(payloadNode);
+    Optional<TableConstraint> toAdd = TableConstraintSuggestion.toAdd(table, constraint);
+    if (toAdd.isEmpty()) {
+      LOG.info(
+          "[TaskWorkflowHandler] Table '{}' already has the suggested {} constraint",
+          table.getFullyQualifiedName(),
+          constraint.getConstraintType());
+      return;
+    }
+    String before = JsonUtils.pojoToJson(table);
+    table.setTableConstraints(TableConstraintSuggestion.withConstraint(table, toAdd.get()));
+    saveChange(table, repository, user, before, null);
+    LOG.info(
+        "[TaskWorkflowHandler] Applied {} constraint suggestion to table '{}'",
+        constraint.getConstraintType(),
+        table.getFullyQualifiedName());
+  }
+
+  /**
+   * Creates the proposed test case as the approver, in the basic test suite of its table. A test
+   * the table has already is left as it is. The suite gets a pipeline that runs daily at midnight
+   * when it has none.
+   */
+  private void applyTestCase(JsonNode payloadNode, Table table, String user) {
+    TestCaseProposal proposal = TestCaseSuggestion.proposalOf(payloadNode);
+    if (TestCaseSuggestion.exists(table, proposal.getTestCase())) {
+      LOG.info(
+          "[TaskWorkflowHandler] Table '{}' already has the suggested test case",
+          table.getFullyQualifiedName());
+      return;
+    }
+    TestCaseRepository tests = (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE);
+    TestCase created;
+    try (GeneratedTestScope.Handle ignored = GeneratedTestScope.enter()) {
+      created = tests.create(null, TestCaseSuggestion.testCaseOf(proposal, user));
+    }
+    TestSuite suite = Entity.getEntity(created.getTestSuite(), "*", Include.NON_DELETED);
+    DataContractRepository contracts =
+        (DataContractRepository) Entity.getEntityRepository(Entity.DATA_CONTRACT);
+    contracts.ensureScheduledPipeline(suite, TestCaseSuggestion.DAILY_AT_MIDNIGHT);
+    LOG.info(
+        "[TaskWorkflowHandler] Created test case '{}' on table '{}'",
+        created.getName(),
+        table.getFullyQualifiedName());
   }
 
   private void applyEntityLevelTags(

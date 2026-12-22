@@ -12,7 +12,7 @@
  */
 
 import { Tooltip, Typography } from '@openmetadata/ui-core-components';
-import { Database01 } from '@openmetadata/ui-core-components/icons';
+import { Database } from '@openmetadata/ui-core-components/icons';
 import { ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DATA_INSIGHT_DOCS } from '../../constants/docs.constants';
@@ -33,7 +33,7 @@ export const EmptyGraphPlaceholder = ({ icon }: { icon?: ReactElement }) => {
           }
         )}
         footer={
-          <Typography as="p">
+          <Typography as="p" color="secondary" size="text-xs">
             <Tooltip title={t('label.documentation')}>
               <span>
                 <Transi18next
@@ -54,7 +54,7 @@ export const EmptyGraphPlaceholder = ({ icon }: { icon?: ReactElement }) => {
             </Tooltip>
           </Typography>
         }
-        icon={icon ?? <Database01 />}
+        icon={icon ?? <Database />}
       />
     </div>
   );

@@ -13,6 +13,7 @@
 
 import type { ContextFile } from '../../../generated/entity/data/contextFile';
 import { Folder } from '../../../generated/entity/data/folder';
+import type { DocumentFileFilter } from '../../../rest/assetAPI';
 
 export interface FolderOption {
   id: string;
@@ -35,6 +36,8 @@ export interface DocumentsViewProps {
   onDownload?: (file: ContextFile) => void;
   onDeleteFile?: (file: ContextFile) => void;
   onFileMoved?: (file: ContextFile, targetFolderId: string | null) => void;
+  /** Replaces the file with a read that carries every field the list asks for. */
+  onFileRefreshed?: (file: ContextFile) => void;
   onFileUpdated?: (file: ContextFile) => void;
   onOpenPreview?: (file: ContextFile) => void;
   onPreview?: (file: ContextFile | undefined) => void;
@@ -55,8 +58,22 @@ export interface MetaRowProps {
 
 export interface DocumentPreviewPanelProps {
   file: ContextFile;
+  /** False while `file` may be a search hit; its governance stays read-only until the REST read lands. */
+  isDetailLoaded?: boolean;
   url: string;
   onClose: () => void;
+  onFileRefreshed?: (file: ContextFile) => void;
+  /** Takes a PATCH response, which carries stored fields only. */
+  onFileUpdated?: (file: ContextFile) => void;
+}
+
+export interface DocumentGovernanceCardProps {
+  file: ContextFile;
+  isDetailLoaded?: boolean;
+  /** Takes a PATCH response, which carries stored fields only. */
+  onFileUpdated?: (file: ContextFile) => void;
+  /** Takes a full read of the file, which carries every field the Documents list reads. */
+  onFileRefreshed?: (file: ContextFile) => void;
 }
 
 export interface FolderPickerMenuProps {
@@ -76,6 +93,7 @@ export interface FileActionsProps {
   isLoadingMoreFolders?: boolean;
   onDeleteFile?: (file: ContextFile) => void;
   onFileMoved?: (file: ContextFile, targetFolderId: string | null) => void;
+  onFileRefreshed?: (file: ContextFile) => void;
   onFileUpdated?: (file: ContextFile) => void;
   onLoadMoreFolders?: () => void;
 }
@@ -106,6 +124,7 @@ export interface FileRowProps {
   onDownload?: (file: ContextFile) => void;
   onDeleteFile?: (file: ContextFile) => void;
   onFileMoved?: (file: ContextFile, targetFolderId: string | null) => void;
+  onFileRefreshed?: (file: ContextFile) => void;
   onFileUpdated?: (file: ContextFile) => void;
   onOpenPreview?: (file: ContextFile) => void;
   onPreview?: (file: ContextFile) => void;
@@ -113,12 +132,7 @@ export interface FileRowProps {
   onLoadMoreFolders?: () => void;
 }
 
-export interface FolderFilesState {
-  files: ContextFile[];
-  after?: string;
-  isExpanded: boolean;
-  isLoadingMore: boolean;
-}
+export type { FolderFilesState } from '../../../hooks/discovery/context-center/useFolderTreeFilter';
 
 export interface DocumentFolderViewProps {
   folders: Folder[];
@@ -134,6 +148,8 @@ export interface DocumentFolderViewProps {
   onFoldersChanged: () => void;
   onUploadToFolder?: (folderId: string) => void;
   onLoadMoreFolders?: () => void;
+  /** The active filters and search; the tree then shows only the folders and files that match. */
+  fileFilter?: DocumentFileFilter;
 }
 
 export interface DocumentFolderViewHandle {

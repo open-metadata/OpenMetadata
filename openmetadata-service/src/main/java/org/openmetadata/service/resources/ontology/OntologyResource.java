@@ -28,6 +28,7 @@ import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.PATCH;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
@@ -53,6 +54,9 @@ import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.api.data.CaptureOntologyRelease;
 import org.openmetadata.schema.api.data.CreateOntology;
 import org.openmetadata.schema.api.data.CreateOntologyChangeSet;
+import org.openmetadata.schema.api.data.DeclineOntologyDefinitions;
+import org.openmetadata.schema.api.data.InstallNativeOntologyPack;
+import org.openmetadata.schema.api.data.MatchOntologyDeclinedDefinitions;
 import org.openmetadata.schema.api.data.NativeOntologyDataGraph;
 import org.openmetadata.schema.api.data.NativeOntologyDataGraphPage;
 import org.openmetadata.schema.api.data.NativeOntologyDataGraphPageRequest;
@@ -60,6 +64,8 @@ import org.openmetadata.schema.api.data.NativeOntologyImportDetection;
 import org.openmetadata.schema.api.data.NativeOntologyImportFormat;
 import org.openmetadata.schema.api.data.NativeOntologyImportPreview;
 import org.openmetadata.schema.api.data.NativeOntologyImportSummary;
+import org.openmetadata.schema.api.data.OntologyMappingHealth;
+import org.openmetadata.schema.api.data.OntologyPackInstallJob;
 import org.openmetadata.schema.api.data.OntologyProfileReport;
 import org.openmetadata.schema.api.data.OntologyReleaseExportOptions;
 import org.openmetadata.schema.api.data.OntologyReleaseReview;
@@ -73,11 +79,14 @@ import org.openmetadata.schema.entity.data.OntologyRelease;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.OntologyDeclinedDefinitionMatches;
+import org.openmetadata.schema.type.OntologyDeclinedDefinitionPage;
 import org.openmetadata.schema.type.OntologyReference;
 import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
 import org.openmetadata.schema.type.OntologyState;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.OntologyAxiomRepository;
@@ -86,18 +95,23 @@ import org.openmetadata.service.jdbi3.OntologyConceptRepository;
 import org.openmetadata.service.jdbi3.OntologyPropertyRepository;
 import org.openmetadata.service.jdbi3.OntologyReleaseRepository;
 import org.openmetadata.service.jdbi3.OntologyRepository;
+import org.openmetadata.service.jdbi3.OntologyShapeRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.ontology.NativeOntologyDataGraphPager;
 import org.openmetadata.service.ontology.NativeOntologyDataGraphService;
 import org.openmetadata.service.ontology.NativeOntologyDataGraphService.Query;
 import org.openmetadata.service.ontology.NativeOntologyTopologyCursorCodec;
+import org.openmetadata.service.ontology.OntologyCheckReconcileQueue;
 import org.openmetadata.service.ontology.OntologyConceptBindingService;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 import org.openmetadata.service.ontology.OntologyDraftQuery;
 import org.openmetadata.service.ontology.OntologyFormatDetector;
+import org.openmetadata.service.ontology.OntologyMappingHealthService;
 import org.openmetadata.service.ontology.OntologyPackCatalog;
 import org.openmetadata.service.ontology.OntologyPackContentLoader;
+import org.openmetadata.service.ontology.OntologyPackInstallJobManager;
 import org.openmetadata.service.ontology.OntologyPackInstallations;
+import org.openmetadata.service.ontology.OntologyPackModels;
 import org.openmetadata.service.ontology.OntologyReleaseActivation;
 import org.openmetadata.service.ontology.OntologyReleaseCapture;
 import org.openmetadata.service.ontology.OntologyReleaseComparison;
@@ -109,6 +123,7 @@ import org.openmetadata.service.ontology.OntologyWorkingSnapshot;
 import org.openmetadata.service.rdf.NativeOntologyRdfImporter;
 import org.openmetadata.service.rdf.OntologyExportFormat;
 import org.openmetadata.service.rdf.OntologyReleaseExporter;
+import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
 import org.openmetadata.service.rdf.federation.SparqlFederationGuard;
@@ -128,12 +143,15 @@ import org.openmetadata.service.security.policyevaluator.ResourceContext;
 @Collection(name = "ontologies", order = 3)
 public class OntologyResource extends EntityResource<Ontology, OntologyRepository> {
   public static final String COLLECTION_PATH = "/v1/ontologies/";
+  private static final String MAPPING_SOURCE = "mappingSource";
+  private static final String VIEW_BASIC_FIELDS = "publicationStatus," + MAPPING_SOURCE;
   private final OntologyMapper mapper = new OntologyMapper();
   private final OntologyReleaseCapture releaseCapture;
   private final OntologyReleaseActivation releaseActivation;
   private final OntologyReleaseHistory releaseHistory;
   private final OntologyPackCatalog packCatalog;
   private final OntologyPackContentLoader packContentLoader;
+  private final OntologyPackInstallJobManager installJobs;
   private final OntologyConceptBindingStore bindingStore =
       new OntologyConceptBindingStore(
           Entity.getCollectionDAO(), OntologyConceptBindingStore.registeredAssetTables());
@@ -143,7 +161,8 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
           bindingStore,
           (OntologyConceptRepository) Entity.getEntityRepository(Entity.ONTOLOGY_CONCEPT),
           authorizer,
-          Entity::getEntityReferencesByIds);
+          Entity::getEntityReferencesByIds,
+          Entity::getEntityRepository);
   private final NativeOntologyDataGraphPager dataGraphPages =
       new NativeOntologyDataGraphPager(
           dataGraph,
@@ -151,12 +170,17 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
           bindingStore,
           new OntologyConceptBindingService(bindingStore, authorizer, Entity::getEntityRepository),
           NativeOntologyTopologyCursorCodec.forServerKeys(Fernet.getInstance().getCachedKeys()));
+  private final OntologyMappingHealthService mappingHealth =
+      new OntologyMappingHealthService(bindingStore, authorizer, Entity::getEntityRepository);
+  private final OntologyDeclinedDefinitionEndpoint declinedDefinitions =
+      new OntologyDeclinedDefinitionEndpoint(authorizer);
 
   public OntologyResource(final Authorizer authorizer, final Limits limits) {
     super(Entity.ONTOLOGY, authorizer, limits);
-    addViewOperation("publicationStatus", MetadataOperation.VIEW_BASIC);
+    addViewOperation(VIEW_BASIC_FIELDS, MetadataOperation.VIEW_BASIC);
     packCatalog = new OntologyPackCatalog(getClass().getClassLoader());
     packContentLoader = new OntologyPackContentLoader(getClass().getClassLoader());
+    installJobs = new OntologyPackInstallJobManager(Entity.getJobDAO(), Clock.systemUTC());
     releaseHistory = new OntologyReleaseHistory(repository.getDaoCollection().ontologyReleaseDAO());
     releaseActivation =
         new OntologyReleaseActivation(
@@ -174,7 +198,9 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
                 MemberKind.PROPERTY,
                 (OntologyPropertyRepository) Entity.getEntityRepository(Entity.ONTOLOGY_PROPERTY),
                 MemberKind.AXIOM,
-                (OntologyAxiomRepository) Entity.getEntityRepository(Entity.ONTOLOGY_AXIOM)),
+                (OntologyAxiomRepository) Entity.getEntityRepository(Entity.ONTOLOGY_AXIOM),
+                MemberKind.SHAPE,
+                (OntologyShapeRepository) Entity.getEntityRepository(Entity.ONTOLOGY_SHAPE)),
             Clock.systemUTC());
   }
 
@@ -197,7 +223,7 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       operationId = "queryActiveOntologyRelease",
       summary = "Query the active ontology release",
       description =
-          "Runs read-only SPARQL over the active release's verified SQL projection. Requires view access to every captured member and cannot access other graphs or external services. Working edits are excluded unless scope=draft, which queries the working draft and requires EditAll on the ontology.")
+          "Runs read-only SPARQL over the active release's verified SQL projection. Requires view access to every captured member and cannot access other graphs or external services. Working edits are excluded unless scope=draft, which queries the working draft and requires EditAll on the ontology. A release too large to evaluate in memory is answered from its served knowledge-graph copy, without statement sources or inference.")
   public Response query(
       @Context final UriInfo uriInfo,
       @Context final SecurityContext context,
@@ -219,7 +245,8 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
     final var release =
         new OntologyReleaseQuery(
             repository,
-            (OntologyReleaseRepository) Entity.getEntityRepository(Entity.ONTOLOGY_RELEASE));
+            (OntologyReleaseRepository) Entity.getEntityRepository(Entity.ONTOLOGY_RELEASE),
+            RdfRepository::getInstanceOrNull);
     try {
       final var result =
           SparqlQueryExecutionGuard.shared()
@@ -227,7 +254,7 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
                   user(context),
                   () ->
                       draft
-                          ? new OntologyDraftQuery(releaseCapture.snapshot()::read)
+                          ? new OntologyDraftQuery(releaseCapture.snapshot()::readUnlocked)
                               .query(id, request, authorize)
                           : release.query(id, request, authorize));
       return Response.ok(result.body(), result.mediaType()).build();
@@ -257,17 +284,72 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       @Context final SecurityContext securityContext,
       @PathParam("id") final UUID id,
       @Valid final ActivateOntologyRelease request) {
+    if (request == null) {
+      throw new BadRequestException("Activation request body is required");
+    }
+    final String caller = user(securityContext);
+    final var resourceContext = getResourceContextById(id);
     authorizer.authorize(
         securityContext,
-        new OperationContext(Entity.ONTOLOGY, MetadataOperation.EDIT_ALL),
-        getResourceContextById(id));
-    return releaseActivation.activate(
-        id,
-        request,
-        new OntologyReleaseActivation.Access(
-            user(securityContext),
-            definition ->
-                OntologyResourceAccess.requireView(authorizer, securityContext, definition)));
+        new OperationContext(Entity.ONTOLOGY, MetadataOperation.VIEW_BASIC),
+        resourceContext);
+    final Runnable requireEditAll =
+        () ->
+            authorizer.authorize(
+                securityContext,
+                new OperationContext(Entity.ONTOLOGY, MetadataOperation.EDIT_ALL),
+                resourceContext);
+    if (!releaseActivation.isDecidingReviewer(id, request.getReleaseId(), caller)) {
+      requireEditAll.run();
+    }
+    final OntologyState state =
+        releaseActivation.activate(
+            id,
+            request,
+            new OntologyReleaseActivation.Access(
+                caller,
+                definition ->
+                    OntologyResourceAccess.requireView(authorizer, securityContext, definition),
+                requireEditAll));
+    OntologyCheckReconcileQueue.instance().afterActivation(id, caller);
+    return state;
+  }
+
+  @POST
+  @Path("/{id}/declinedDefinitions")
+  @Operation(
+      operationId = "declineOntologyDefinitions",
+      summary = "Decline the definitions of operations of a change set")
+  public OntologyDeclinedDefinitionPage declineDefinitions(
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @Valid final DeclineOntologyDefinitions request) {
+    return declinedDefinitions.decline(securityContext, id, request);
+  }
+
+  @GET
+  @Path("/{id}/declinedDefinitions")
+  @Operation(
+      operationId = "listOntologyDeclinedDefinitions",
+      summary = "List the definitions declined for an ontology")
+  public OntologyDeclinedDefinitionPage listDeclinedDefinitions(
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @QueryParam("limit") @DefaultValue("50") @Min(1) @Max(1000) final int limit,
+      @QueryParam("after") final String after) {
+    return declinedDefinitions.list(securityContext, id, limit, after);
+  }
+
+  @POST
+  @Path("/{id}/declinedDefinitions/match")
+  @Operation(
+      operationId = "matchOntologyDeclinedDefinitions",
+      summary = "Match candidate operations against the declined definitions")
+  public OntologyDeclinedDefinitionMatches matchDeclinedDefinitions(
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @Valid final MatchOntologyDeclinedDefinitions request) {
+    return declinedDefinitions.match(securityContext, id, request);
   }
 
   @GET
@@ -307,7 +389,7 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
         definitions -> OntologyResourceAccess.requireView(authorizer, securityContext, definitions);
     return releaseCapture
         .snapshot()
-        .read(
+        .readUnlocked(
             id,
             authorize,
             working ->
@@ -332,7 +414,7 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
         definitions -> OntologyResourceAccess.requireView(authorizer, securityContext, definitions);
     return releaseCapture
         .snapshot()
-        .read(
+        .readUnlocked(
             id,
             authorize,
             working ->
@@ -357,6 +439,22 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
   }
 
   @POST
+  @Path("/{id}/library/{packId}/summary")
+  @Operation(
+      operationId = "summarizeNativeOntologyPack",
+      summary = "Review verified library modules without returning draft operations",
+      description =
+          "Returns counts, at most 5,000 definition statuses, and any disjointness clash the install would create against the current working draft. Nothing is persisted.")
+  public NativeOntologyImportSummary summarizeLibraryPack(
+      @Context final UriInfo uriInfo,
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @PathParam("packId") final String packId,
+      @NotNull @Valid final PreviewNativeOntologyPack request) {
+    return reviewLibraryPack(uriInfo, securityContext, id, packId, request).getSummary();
+  }
+
+  @POST
   @Path("/{id}/library/{packId}/review")
   @Operation(
       operationId = "reviewNativeOntologyPack",
@@ -370,18 +468,90 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       @PathParam("packId") final String packId,
       @NotNull @Valid final PreviewNativeOntologyPack request) {
     getInternal(uriInfo, securityContext, id, "", Include.NON_DELETED, null);
-    final var selected =
-        packContentLoader.loadSelected(packCatalog, packId, request.getModuleIds());
+    final var selected = packContentLoader.select(packCatalog, packId, request.getModuleIds());
+    final NativeOntologyRdfImporter importer =
+        new NativeOntologyRdfImporter(OntologyPackInstallations.namePrefix(packId));
+    final NativeOntologyRdfImporter.Source source = bundledSource(selected);
     final NativeOntologyImportPreview preview =
-        previewImport(
-            uriInfo,
-            securityContext,
-            id,
-            new PreviewNativeOntologyImport()
-                .withFormat(NativeOntologyImportFormat.fromValue(selected.format()))
-                .withData(selected.body()));
-    preview.getChangeSet().withSourcePack(OntologyPackInstallations.sourcePack(selected));
+        releaseCapture
+            .snapshot()
+            .readUnlocked(
+                id,
+                definitions ->
+                    OntologyResourceAccess.requireView(authorizer, securityContext, definitions),
+                working -> importer.previewUnbounded(source, working));
+    preview
+        .getChangeSet()
+        .withSourcePack(
+            OntologyPackInstallations.sourcePack(selected.manifest(), selected.modules()));
     return preview;
+  }
+
+  private NativeOntologyRdfImporter.Source bundledSource(
+      final OntologyPackContentLoader.Selection selected) {
+    return new NativeOntologyRdfImporter.Source(
+        NativeOntologyImportFormat.fromValue(selected.format()),
+        OntologyPackModels.bundled().document(selected));
+  }
+
+  @POST
+  @Path("/{id}/library/{packId}/install")
+  @Operation(
+      operationId = "installNativeOntologyPack",
+      summary = "Install verified library modules into a native ontology as a background job",
+      description =
+          "Queues one job that applies the modules in dependency-ordered slices of at most 1,000 definitions. Poll the job for progress; installing again after a failure or cancellation resumes from what already landed.")
+  public Response installLibraryPack(
+      @Context final UriInfo uriInfo,
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @PathParam("packId") final String packId,
+      @NotNull @Valid final InstallNativeOntologyPack request) {
+    final Ontology ontology =
+        getInternal(uriInfo, securityContext, id, "", Include.NON_DELETED, null);
+    OntologyResourceAccess.requireLibraryInstall(authorizer, securityContext, ontology);
+    final OntologyPackInstallJob job =
+        installJobs.start(packCatalog, id, packId, request.getModuleIds(), user(securityContext));
+    return Response.accepted(job).build();
+  }
+
+  @GET
+  @Path("/{id}/library/jobs/{jobId}")
+  @Operation(
+      operationId = "getNativeOntologyPackInstallJob",
+      summary = "Get a library install job of this ontology")
+  public OntologyPackInstallJob getLibraryInstallJob(
+      @Context final UriInfo uriInfo,
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @PathParam("jobId") final long jobId) {
+    getInternal(uriInfo, securityContext, id, "", Include.NON_DELETED, null);
+    return requireJobOf(id, jobId);
+  }
+
+  @PUT
+  @Path("/{id}/library/jobs/{jobId}/cancel")
+  @Operation(
+      operationId = "cancelNativeOntologyPackInstallJob",
+      summary = "Cancel a library install job after its current slice")
+  public OntologyPackInstallJob cancelLibraryInstallJob(
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @PathParam("jobId") final long jobId) {
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(Entity.ONTOLOGY, MetadataOperation.EDIT_ALL),
+        getResourceContextById(id));
+    requireJobOf(id, jobId);
+    return installJobs.requestCancel(jobId);
+  }
+
+  private OntologyPackInstallJob requireJobOf(final UUID ontologyId, final long jobId) {
+    final OntologyPackInstallJob job = installJobs.get(jobId);
+    if (!ontologyId.equals(job.getOntologyId())) {
+      throw new NotFoundException("Library install job '" + jobId + "' was not found");
+    }
+    return job;
   }
 
   @POST
@@ -401,7 +571,7 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
     final NativeOntologyRdfImporter.Source source = importer.read(request);
     return releaseCapture
         .snapshot()
-        .read(
+        .readUnlocked(
             id,
             definitions ->
                 OntologyResourceAccess.requireView(authorizer, securityContext, definitions),
@@ -536,6 +706,27 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
   }
 
   @GET
+  @Path("/{id}/mappingHealth")
+  @Operation(
+      operationId = "getOntologyMappingHealth",
+      summary =
+          "List what the table bindings of an ontology's classes still need before their rows can be read as records, from catalog metadata alone")
+  public OntologyMappingHealth getMappingHealth(
+      @Context final UriInfo uriInfo,
+      @Context final SecurityContext securityContext,
+      @PathParam("id") final UUID id,
+      @QueryParam("limit")
+          @DefaultValue("50")
+          @Min(1)
+          @Max(OntologyMappingHealthService.MAX_PAGE_SIZE)
+          final int limit,
+      @QueryParam("after") final String after) {
+    final Ontology ontology =
+        getInternal(uriInfo, securityContext, id, MAPPING_SOURCE, Include.NON_DELETED, null);
+    return mappingHealth.page(new Access(uriInfo, securityContext), ontology, after, limit);
+  }
+
+  @GET
   @Path("/reviews")
   @Operation(
       operationId = "listOntologyReleaseReviews",
@@ -602,7 +793,7 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
     final String content =
         releaseCapture
             .snapshot()
-            .read(
+            .readUnlocked(
                 id,
                 definitions ->
                     OntologyResourceAccess.requireView(authorizer, securityContext, definitions),
@@ -678,7 +869,10 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       @QueryParam("after") final String after,
       @QueryParam("include") @DefaultValue("non-deleted") final Include include) {
     final ListFilter filter = new ListFilter(include);
-    return listInternal(uriInfo, securityContext, fields, filter, limit, before, after);
+    final var page = listInternal(uriInfo, securityContext, fields, filter, limit, before, after);
+    final Access access = new Access(uriInfo, securityContext);
+    page.getData().forEach(ontology -> mappingHealth.withViewableMappingSource(access, ontology));
+    return page;
   }
 
   @GET
@@ -690,7 +884,8 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       @PathParam("id") final UUID id,
       @QueryParam("fields") final String fields,
       @QueryParam("include") @DefaultValue("non-deleted") final Include include) {
-    return getInternal(uriInfo, securityContext, id, fields, include, null);
+    final Ontology ontology = getInternal(uriInfo, securityContext, id, fields, include, null);
+    return mappingHealth.withViewableMappingSource(new Access(uriInfo, securityContext), ontology);
   }
 
   @GET
@@ -702,7 +897,9 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       @PathParam("fqn") final String fqn,
       @QueryParam("fields") final String fields,
       @QueryParam("include") @DefaultValue("non-deleted") final Include include) {
-    return getByNameInternal(uriInfo, securityContext, fqn, fields, include, null);
+    final Ontology ontology =
+        getByNameInternal(uriInfo, securityContext, fqn, fields, include, null);
+    return mappingHealth.withViewableMappingSource(new Access(uriInfo, securityContext), ontology);
   }
 
   @POST
@@ -712,7 +909,11 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       @Context final SecurityContext securityContext,
       @Valid final CreateOntology request) {
     final Ontology entity = mapper.createToEntity(request, user(securityContext));
-    return create(uriInfo, securityContext, entity);
+    return OntologyResourceAccess.createOrRecreate(
+        repository,
+        entity,
+        () -> create(uriInfo, securityContext, entity),
+        () -> createOrUpdate(uriInfo, securityContext, entity));
   }
 
   @PUT
@@ -790,7 +991,12 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       @Context final UriInfo uriInfo,
       @Context final SecurityContext securityContext,
       @Valid final RestoreEntity restore) {
-    return restoreEntity(uriInfo, securityContext, restore.getId());
+    return OntologyResourceAccess.restoreOrKeepLive(
+        authorizer,
+        securityContext,
+        repository,
+        restore.getId(),
+        () -> restoreEntity(uriInfo, securityContext, restore.getId()));
   }
 
   private static String user(final SecurityContext securityContext) {

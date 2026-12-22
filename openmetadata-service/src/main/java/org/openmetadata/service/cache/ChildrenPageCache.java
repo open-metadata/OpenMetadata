@@ -4,11 +4,13 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.data.Container;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
+import org.openmetadata.service.monitoring.RequestLatencyContext;
 
 /**
  * Cache for paginated children listings of a hierarchical entity (today: containers). Keyed by
@@ -20,8 +22,8 @@ import org.openmetadata.schema.utils.ResultList;
  * unreachable in one Redis SET. The orphaned page entries TTL-expire on their own — no
  * SCAN-and-delete fanout needed and no per-page bookkeeping.
  *
- * <p>Default version is the literal string {@code "0"} when no rotation has happened yet, so
- * a cold parent with no writes still gets cache hits.
+ * <p>A missing version starts a fresh generation so expiry or eviction of the stamp cannot
+ * make an old page reachable again.
  *
  * <p>Currently {@link Container}-specific because that's the only entity type with a
  * {@code /children} sub-resource. If we add it elsewhere, generalise the value type via
@@ -29,7 +31,6 @@ import org.openmetadata.schema.utils.ResultList;
  */
 @Slf4j
 public class ChildrenPageCache {
-  private static final String DEFAULT_VERSION = "0";
   private static final TypeReference<ResultList<Container>> PAGE_REF = new TypeReference<>() {};
 
   private final CacheProvider cache;
@@ -42,28 +43,47 @@ public class ChildrenPageCache {
     this.config = config;
   }
 
-  public ResultList<Container> get(
-      String entityType, String parentFqn, int limit, int offset, Include include) {
-    if (parentFqn == null || EntityCacheBypass.isSkipped()) {
-      return null;
+  public record PageRequest(
+      String entityType, String parentFqn, int limit, int offset, Include include) {}
+
+  /** Bind a cache miss to the generation that was current before the database read. */
+  public ResultList<Container> getOrCompute(
+      PageRequest request, Supplier<ResultList<Container>> load) {
+    final String key;
+    ResultList<Container> page;
+    try (var ignored = RequestLatencyContext.phase("listChildrenCacheGet")) {
+      key = pageKey(request);
+      page = readPage(key);
     }
-    String version = currentVersion(entityType, parentFqn);
-    String pageKey =
-        keys.childrenPage(entityType, parentFqn, version, limit, offset, includeTag(include));
-    try {
-      Optional<String> json = cache.get(pageKey);
-      if (json.isEmpty()) {
-        return null;
-      }
-      return JsonUtils.readValue(json.get(), PAGE_REF);
-    } catch (Exception e) {
-      LOG.warn(
-          "Bad children-page cache entry, evicting: {} {} v={}", entityType, parentFqn, version, e);
-      cache.del(pageKey);
-      return null;
+    if (page == null) {
+      page = load.get();
+      writePage(key, page);
     }
+    return page;
   }
 
+  public ResultList<Container> get(
+      String entityType, String parentFqn, int limit, int offset, Include include) {
+    return readPage(pageKey(new PageRequest(entityType, parentFqn, limit, offset, include)));
+  }
+
+  private ResultList<Container> readPage(String key) {
+    ResultList<Container> page = null;
+    if (key != null) {
+      try {
+        final Optional<String> json = cache.get(key);
+        if (json.isPresent()) {
+          page = JsonUtils.readValue(json.get(), PAGE_REF);
+        }
+      } catch (RuntimeException e) {
+        LOG.warn("Bad children-page cache entry, evicting: {}", key, e);
+        cache.del(key);
+      }
+    }
+    return page;
+  }
+
+  /** Stores a page in the current generation. Use {@link #getOrCompute} for read-through fills. */
   public void put(
       String entityType,
       String parentFqn,
@@ -71,21 +91,41 @@ public class ChildrenPageCache {
       int offset,
       Include include,
       ResultList<Container> page) {
-    if (parentFqn == null || page == null || EntityCacheBypass.isSkipped()) {
-      return;
+    if (page != null) {
+      writePage(pageKey(new PageRequest(entityType, parentFqn, limit, offset, include)), page);
     }
-    // Re-read the version: if a writer rotated between our DB fetch and now, populate against
-    // the fresh stamp so the next reader at the new stamp consumes our page. The previous
-    // version's slot would be unreachable and TTL out anyway.
-    String version = currentVersion(entityType, parentFqn);
-    String pageKey =
-        keys.childrenPage(entityType, parentFqn, version, limit, offset, includeTag(include));
-    try {
-      String json = JsonUtils.pojoToJson(page);
-      cache.set(pageKey, json, Duration.ofSeconds(config.entityTtlSeconds));
-    } catch (Exception e) {
-      LOG.warn("Failed to cache children page: {} {} v={}", entityType, parentFqn, version, e);
+  }
+
+  private void writePage(String key, ResultList<Container> page) {
+    if (key != null && page != null) {
+      try {
+        cache.set(key, JsonUtils.pojoToJson(page), Duration.ofSeconds(config.entityTtlSeconds));
+      } catch (RuntimeException e) {
+        LOG.warn("Failed to cache children page: {}", key, e);
+      }
     }
+  }
+
+  private String pageKey(PageRequest request) {
+    String key = null;
+    if (request.parentFqn() != null
+        && !EntityCacheBypass.isSkipped()
+        && cache.available()
+        && config.entityTtlSeconds > 0) {
+      final String version =
+          currentVersion(keys.childrenVersion(request.entityType(), request.parentFqn()));
+      if (version != null) {
+        key =
+            keys.childrenPage(
+                request.entityType(),
+                request.parentFqn(),
+                version,
+                request.limit(),
+                request.offset(),
+                includeTag(request.include()));
+      }
+    }
+    return key;
   }
 
   /**
@@ -107,37 +147,37 @@ public class ChildrenPageCache {
 
   /**
    * Rotate the version stamp for {@code parentFqn} so every page cached under the previous
-   * stamp is unreachable. The version key carries a long TTL — outliving the page TTL — so
-   * a parent that goes idle doesn't drop back to {@link #DEFAULT_VERSION} while stale pages
-   * are still in Redis.
+   * stamp is unreachable. The version outlives the pages so an idle parent can reuse its stamp.
    */
   public void invalidate(String entityType, String parentFqn) {
-    if (parentFqn == null || EntityCacheBypass.isSkipped()) {
-      return;
-    }
-    String verKey = keys.childrenVersion(entityType, parentFqn);
-    String newVersion = UUID.randomUUID().toString();
-    Duration verTtl = Duration.ofSeconds(Math.max(config.entityTtlSeconds * 4L, 86_400L));
-    try {
-      cache.set(verKey, newVersion, verTtl);
-    } catch (Exception e) {
-      LOG.warn("Failed to rotate children-page version: {} {}", entityType, parentFqn, e);
+    if (parentFqn != null && !EntityCacheBypass.isSkipped()) {
+      final String key = keys.childrenVersion(entityType, parentFqn);
+      try {
+        cache.set(key, UUID.randomUUID().toString(), versionTtl());
+      } catch (RuntimeException e) {
+        LOG.warn("Failed to rotate children-page version: {} {}", entityType, parentFqn, e);
+      }
     }
   }
 
-  private String currentVersion(String entityType, String parentFqn) {
-    if (EntityCacheBypass.isSkipped()) {
-      return DEFAULT_VERSION;
-    }
-    String verKey = keys.childrenVersion(entityType, parentFqn);
+  private Duration versionTtl() {
+    return Duration.ofSeconds(Math.max(config.entityTtlSeconds * 4L, 86_400L));
+  }
+
+  private String currentVersion(String key) {
+    String version = null;
     try {
-      return cache.get(verKey).orElse(DEFAULT_VERSION);
-    } catch (Exception e) {
-      // Cache provider issue — treat as default version. The page lookup may miss, but
-      // correctness is preserved: a stale entry from an older version becomes unreachable as
-      // soon as the version key recovers.
-      LOG.debug("Children-page version read failed for {} {}", entityType, parentFqn, e);
-      return DEFAULT_VERSION;
+      version = cache.get(key).orElse(null);
+      if (version == null) {
+        final String candidate = UUID.randomUUID().toString();
+        version =
+            cache.setIfAbsent(key, candidate, versionTtl())
+                ? candidate
+                : cache.get(key).orElse(null);
+      }
+    } catch (RuntimeException e) {
+      LOG.debug("Children-page version unavailable for {}", key, e);
     }
+    return version;
   }
 }

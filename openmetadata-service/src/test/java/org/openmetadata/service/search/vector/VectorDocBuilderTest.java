@@ -7,21 +7,41 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServiceType;
+import org.openmetadata.schema.configuration.LLMConfiguration;
+import org.openmetadata.schema.configuration.LLMEmbeddingsConfig;
+import org.openmetadata.schema.configuration.LLMGoogleConfig;
+import org.openmetadata.schema.configuration.LLMGoogleEmbeddingConfig;
+import org.openmetadata.schema.entity.context.MemoryShareConfig;
+import org.openmetadata.schema.entity.context.MemorySharedPrincipal;
+import org.openmetadata.schema.entity.context.MemoryVisibility;
+import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TermRelation;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.clients.llm.LlmConfigHolder;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
+import org.openmetadata.service.search.vector.utils.TextChunkManager;
 
 class VectorDocBuilderTest {
 
@@ -32,6 +52,36 @@ class VectorDocBuilderTest {
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("table", "table");
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("database", "database");
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("glossaryterm", "glossaryTerm");
+  }
+
+  @Test
+  void vertexFingerprintTracksTheEmbeddingSpaceAndPreservesLegacyFingerprints() {
+    Table table = new Table().withName("orders").withDescription("Orders");
+    LLMGoogleEmbeddingConfig google = new LLMGoogleEmbeddingConfig();
+    LLMConfiguration config =
+        new LLMConfiguration()
+            .withGoogle(new LLMGoogleConfig())
+            .withEmbeddings(
+                new LLMEmbeddingsConfig()
+                    .withGoogle(google)
+                    .withProvider(LLMEmbeddingsConfig.Provider.GOOGLE));
+    try (var holder = mockStatic(LlmConfigHolder.class)) {
+      String legacy = VectorDocBuilder.computeFingerprintForEntity(table);
+      holder.when(LlmConfigHolder::get).thenReturn(config);
+      assertEquals(legacy, VectorDocBuilder.computeFingerprintForEntity(table));
+      config.getGoogle().setVertexProject("   ");
+      assertEquals(legacy, VectorDocBuilder.computeFingerprintForEntity(table));
+      config.getGoogle().setVertexProject("test-project");
+      String vertex = VectorDocBuilder.computeFingerprintForEntity(table);
+      assertNotEquals(legacy, vertex);
+      google.setEmbeddingDimension(512);
+      assertNotEquals(vertex, VectorDocBuilder.computeFingerprintForEntity(table));
+      google.setEmbeddingDimension(768);
+      google.setEmbeddingModelId("another-model");
+      assertNotEquals(vertex, VectorDocBuilder.computeFingerprintForEntity(table));
+      config.getEmbeddings().setProvider(LLMEmbeddingsConfig.Provider.OPENAI);
+      assertEquals(legacy, VectorDocBuilder.computeFingerprintForEntity(table));
+    }
   }
 
   @Test
@@ -224,6 +274,83 @@ class VectorDocBuilderTest {
   }
 
   @Test
+  void onlyChangedChunkListsInvalidateLegacyFingerprints() {
+    Table table =
+        new Table()
+            .withName("orders")
+            .withFullyQualifiedName("svc.db.schema.orders")
+            .withDescription("Orders placed online");
+    try (var holder = mockStatic(LlmConfigHolder.class)) {
+      assertEquals(
+          "12c022bd7a37c32de01e75aa6710ae49", VectorDocBuilder.computeFingerprintForEntity(table));
+      String japanese = "受注データを毎朝集計し、前日の配送状況を担当者が確認します。";
+      table.setDescription(japanese);
+      assertEquals(legacyFingerprint(table), VectorDocBuilder.computeFingerprintForEntity(table));
+      table.setDescription(japanese.repeat(23));
+      assertNotEquals(
+          legacyFingerprint(table), VectorDocBuilder.computeFingerprintForEntity(table));
+    }
+  }
+
+  @Test
+  void semanticOnlyChunkChangesInvalidateLegacyFingerprints() {
+    Database database =
+        new Database()
+            .withId(UUID.randomUUID())
+            .withName("warehouse")
+            .withDescription("Stores order records")
+            .withDatabaseSchemas(
+                List.of(new EntityReference().withDisplayName("注文履歴と配送実績の記録".repeat(34))));
+
+    try (var holder = mockStatic(LlmConfigHolder.class)) {
+      String fingerprint = VectorDocBuilder.computeFingerprintForEntity(database);
+      assertNotEquals(legacyFingerprint(database), fingerprint);
+      assertEquals(
+          fingerprint,
+          VectorDocBuilder.buildEmbeddingFields(database, MOCK_CLIENT).get("fingerprint"));
+      assertEquals(
+          fingerprint,
+          VectorDocBuilder.buildChunkFields(database, MOCK_CLIENT).getFirst().get("fingerprint"));
+    }
+  }
+
+  private static String legacyFingerprint(EntityInterface<?> entity) {
+    String type = entity.getEntityReference().getType();
+    return TextChunkManager.computeFingerprint(
+        VectorDocBuilder.buildMetaLightText(entity, type)
+            + "|"
+            + VectorDocBuilder.buildBodyText(entity, type));
+  }
+
+  @Test
+  void liveAndReindexReadsOfTheSameCustomPropertiesShareOneFingerprint() {
+    Map<String, Object> asWritten = new LinkedHashMap<>();
+    asWritten.put("region", "emea");
+    asWritten.put("costCenter", "finance");
+    asWritten.put("retentionDays", 30);
+    ObjectNode asReindexed =
+        JsonUtils.getObjectNode().put("costCenter", "finance").put("region", "emea");
+    asReindexed.put("retentionDays", 30);
+
+    Table table = createTestTable("cp_table", null, "Orders");
+    String liveFingerprint =
+        VectorDocBuilder.computeFingerprintForEntity(table.withExtension(asWritten));
+    String reindexFingerprint =
+        VectorDocBuilder.computeFingerprintForEntity(table.withExtension(asReindexed));
+
+    assertEquals(liveFingerprint, reindexFingerprint);
+  }
+
+  @Test
+  void customPropertiesWithSortedKeysRenderAsBeforeSoStoredFingerprintsStillMatch() {
+    ObjectNode sorted =
+        JsonUtils.getObjectNode().put("costCenter", "finance").put("region", "emea");
+
+    assertEquals(String.valueOf(sorted), VectorDocBuilder.customPropertiesText(sorted));
+    assertEquals("[]", VectorDocBuilder.customPropertiesText(null));
+  }
+
+  @Test
   void testFingerprintChangesWithContent() {
     Table table = createTestTable("fp_table", null, "Original description");
     String fp1 = VectorDocBuilder.computeFingerprintForEntity(table);
@@ -344,6 +471,106 @@ class VectorDocBuilderTest {
     String result = VectorDocBuilder.columnsToString(List.of(c1, c2));
     assertTrue(result.contains("col1"));
     assertTrue(result.contains("col2"));
+  }
+
+  @Test
+  void columnsToString_keepsItsExactFormatForEveryDescriptionShape() {
+    assertEquals(
+        "order_id (Order key), blank, none, literal",
+        VectorDocBuilder.columnsToString(describedBlankNullAndLiteralNullColumns()));
+  }
+
+  // Expected values were produced by origin/main's VectorDocBuilder before topics shared the
+  // column formatting and chunk-overflow code. Any drift changes the fingerprint or chunk text of
+  // every table and re-embeds them all.
+  @Test
+  void tableChunkText_isByteIdenticalToTheFormatBeforeTopicFields() {
+    Table table =
+        createTestTable("orders", null, "Customer orders")
+            .withFullyQualifiedName("svc.db.sch.orders")
+            .withColumns(describedBlankNullAndLiteralNullColumns());
+
+    Map<String, Object> chunk = VectorDocBuilder.fromEntity(table, MOCK_CLIENT).getFirst();
+
+    assertEquals(
+        "table orders. Customer orders. Columns include order_id (Order key), blank, none, literal",
+        chunk.get("textToEmbed"));
+    assertEquals(
+        "name: orders; displayName: []; entityType: table; serviceType: []; fullyQualifiedName:"
+            + " svc.db.sch.orders; tier: []; certification: []; domains: []; tags: []; Associated"
+            + " glossary terms: []; owners: []; customProperties: [] | description: Customer"
+            + " orders; columns: order_id (Order key), blank, none, literal | chunk 1/1",
+        chunk.get("textToLLMContext"));
+  }
+
+  @Test
+  void wideTableChunks_areByteIdenticalToTheFormatBeforeTopicFields() {
+    List<Column> columns = new ArrayList<>();
+    for (int i = 0; i < 300; i++) {
+      columns.add(column("column_" + i, "Description of column number " + i));
+    }
+    Table table =
+        createTestTable("wide", null, "Wide table")
+            .withFullyQualifiedName("svc.db.sch.wide")
+            .withColumns(columns);
+
+    List<Map<String, Object>> chunks = VectorDocBuilder.fromEntity(table, MOCK_CLIENT);
+
+    StringBuilder allText = new StringBuilder();
+    for (Map<String, Object> chunk : chunks) {
+      allText.append(chunk.get("textToEmbed")).append('\n');
+      allText.append(chunk.get("textToLLMContext")).append('\n');
+    }
+    assertEquals(5, chunks.size());
+    assertEquals("9ea24f4c98b8a02850263d6e1db25b67", chunks.getFirst().get("fingerprint"));
+    assertEquals(
+        "a03ea0d79efb05b3bcf5fdcd53811526",
+        TextChunkManager.computeFingerprint(allText.toString()));
+  }
+
+  @Test
+  void semanticChunkFor_givesTheLastDocEveryOverflowChunk() {
+    List<String> contextChunks = List.of("c0", "c1");
+
+    assertEquals("s0", VectorDocBuilder.semanticChunkFor(contextChunks, List.of("s0", "s1"), 0));
+    assertEquals("s1", VectorDocBuilder.semanticChunkFor(contextChunks, List.of("s0", "s1"), 1));
+    assertEquals(
+        "s1 s2", VectorDocBuilder.semanticChunkFor(contextChunks, List.of("s0", "s1", "s2"), 1));
+    assertEquals("", VectorDocBuilder.semanticChunkFor(contextChunks, List.of("s0"), 1));
+  }
+
+  @Test
+  void containerChildNames_reachTheEmbeddingWhenTheSemanticBodyOverflows() {
+    // A 379-word description fills the single context chunk ("description: " + 379 words), so the
+    // semantic body's "Contains schemas ..." phrase lands in a second semantic chunk.
+    StringBuilder description = new StringBuilder("word0");
+    for (int i = 1; i < 379; i++) {
+      description.append(" word").append(i);
+    }
+    Database database = new Database();
+    database.setId(UUID.randomUUID());
+    database.setName("sales");
+    database.setFullyQualifiedName("svc.sales");
+    database.setDescription(description.toString());
+    database.setDatabaseSchemas(
+        List.of(
+            new EntityReference()
+                .withId(UUID.randomUUID())
+                .withType("databaseSchema")
+                .withName("schema_a"),
+            new EntityReference()
+                .withId(UUID.randomUUID())
+                .withType("databaseSchema")
+                .withName("schema_b")));
+
+    List<Map<String, Object>> chunks = VectorDocBuilder.fromEntity(database, MOCK_CLIENT);
+
+    assertEquals(1, chunks.size());
+    String embedded = (String) chunks.getFirst().get("textToEmbed");
+    assertTrue(embedded.endsWith("word378. Contains schemas schema_a, schema_b"), embedded);
+    assertTrue(
+        ((String) VectorDocBuilder.buildEmbeddingFields(database, MOCK_CLIENT).get("textToEmbed"))
+            .endsWith("Contains schemas schema_a, schema_b"));
   }
 
   @Test
@@ -545,6 +772,266 @@ class VectorDocBuilderTest {
     String body = VectorDocBuilder.buildBodyText(table, null);
 
     assertTrue(body.contains("some desc"));
+  }
+
+  @Test
+  void accessFieldsAreTheAccessFieldsEveryChunkCarries() {
+    Table table =
+        createTestTable("orders", "Orders", "Orders placed online.")
+            .withOwners(
+                List.of(
+                    new EntityReference()
+                        .withId(UUID.randomUUID())
+                        .withType("user")
+                        .withName("alice")))
+            .withDomains(
+                List.of(
+                    new EntityReference()
+                        .withId(UUID.randomUUID())
+                        .withType("domain")
+                        .withName("Sales")
+                        .withFullyQualifiedName("Sales")))
+            .withTags(
+                List.of(
+                    new TagLabel()
+                        .withTagFQN("PII.Sensitive")
+                        .withSource(TagLabel.TagSource.CLASSIFICATION)));
+
+    Map<String, Object> access = VectorDocBuilder.accessFields(table);
+
+    for (Map<String, Object> chunk : VectorDocBuilder.fromEntity(table, MOCK_CLIENT)) {
+      access.forEach(
+          (field, value) ->
+              assertEquals(
+                  JsonUtils.valueToTree(value), JsonUtils.valueToTree(chunk.get(field)), field));
+    }
+  }
+
+  @Test
+  void accessFieldsClearWhatTheEntityHasNoValueFor() {
+    Table table = createTestTable("orders", "Orders", "Orders placed online.");
+
+    Map<String, Object> access = VectorDocBuilder.accessFields(table);
+
+    access.forEach(
+        (field, value) -> {
+          if (!List.of("deleted", VectorDocBuilder.ACCESS_FINGERPRINT_FIELD).contains(field)) {
+            assertNull(value, field);
+          }
+        });
+    assertEquals(false, access.get("deleted"));
+    assertEquals(
+        VectorDocBuilder.computeAccessFingerprint(table),
+        access.get(VectorDocBuilder.ACCESS_FINGERPRINT_FIELD));
+    assertEquals(
+        List.of(
+            "deleted",
+            "serviceType",
+            "service",
+            "tags",
+            "domains",
+            "tier",
+            "certification",
+            "owners",
+            "reviewers",
+            "policyTags",
+            VectorDocBuilder.ACCESS_FINGERPRINT_FIELD),
+        List.copyOf(access.keySet()));
+  }
+
+  /**
+   * The rewrite stamps the access fingerprint on chunks, which tells every later update they are
+   * current. So each value the fingerprint covers must be among the fields the rewrite writes, or a
+   * change of it would be marked current while the chunks keep the old value.
+   */
+  @Test
+  void everyChangeTheAccessFingerprintSeesChangesAFieldTheRewriteWrites() {
+    Map<String, UnaryOperator<Table>> changes = new LinkedHashMap<>();
+    changes.put("deleted", table -> table.withDeleted(true));
+    changes.put(
+        "service",
+        table ->
+            table.withService(
+                new EntityReference()
+                    .withId(UUID.randomUUID())
+                    .withType("databaseService")
+                    .withName("warehouse")));
+    changes.put("serviceType", table -> table.withServiceType(DatabaseServiceType.Snowflake));
+    changes.put("tier", table -> table.withTags(List.of(tagLabel("Tier.Tier1"))));
+    changes.put(
+        "certification",
+        table ->
+            table.withCertification(
+                new AssetCertification().withTagLabel(tagLabel("Certification.Gold"))));
+    changes.put("owners", table -> table.withOwners(List.of(reference("user", "alice"))));
+    changes.put("domains", table -> table.withDomains(List.of(reference("domain", "Sales"))));
+    changes.put(
+        "column tags",
+        table ->
+            table.withColumns(
+                List.of(
+                    new Column()
+                        .withName("email")
+                        .withDataType(ColumnDataType.STRING)
+                        .withTags(List.of(tagLabel("PII.Sensitive"))))));
+
+    changes.forEach(
+        (change, apply) -> {
+          Table changed = apply.apply(accessBaseTable());
+          assertNotEquals(
+              VectorDocBuilder.computeAccessFingerprint(accessBaseTable()),
+              VectorDocBuilder.computeAccessFingerprint(changed),
+              change + " is in the access fingerprint");
+          assertNotEquals(
+              writtenAccessValues(accessBaseTable()),
+              writtenAccessValues(changed),
+              change + " is written by the rewrite");
+        });
+  }
+
+  /**
+   * A rename or delete lists the chunks by the field paths these constants name, so each path must
+   * reach the value the rewrite writes; a path that drifts from the written shape would match no
+   * chunk and leave the old value in place.
+   */
+  @Test
+  void theNameFieldPathsReachTheValuesTheRewriteWrites() {
+    final Table table =
+        accessBaseTable()
+            .withDomains(List.of(reference("domain", "Sales.Emea")))
+            .withTags(List.of(tagLabel("PII.Sensitive"), tagLabel("Tier.Tier1")))
+            .withCertification(
+                new AssetCertification().withTagLabel(tagLabel("Certification.Gold")));
+    final JsonNode written = JsonUtils.valueToTree(VectorDocBuilder.accessFields(table));
+    final UUID reviewer = UUID.randomUUID();
+    final JsonNode writtenWithReviewer =
+        JsonUtils.valueToTree(
+            VectorDocBuilder.accessFields(
+                new GlossaryTerm()
+                    .withId(UUID.randomUUID())
+                    .withName("term")
+                    .withFullyQualifiedName("Glossary.term")
+                    .withReviewers(List.of(reference("user", "alice").withId(reviewer)))));
+
+    assertEquals(
+        List.of("Sales.Emea"), valuesAt(written, VectorDocBuilder.DOMAIN_NAME_FIELDS.getFirst()));
+    assertEquals(
+        List.of(
+            List.of("PII.Sensitive", "Tier.Tier1"),
+            List.of("PII.Sensitive", "Tier.Tier1"),
+            List.of("Tier.Tier1"),
+            List.of("Certification.Gold")),
+        VectorDocBuilder.LABEL_NAME_FIELDS.stream().map(path -> valuesAt(written, path)).toList());
+    assertEquals(
+        List.of(reviewer.toString()),
+        valuesAt(writtenWithReviewer, VectorDocBuilder.REVIEWER_ID_FIELD));
+  }
+
+  /** The text values at a dotted path, through objects and arrays alike. */
+  private static List<String> valuesAt(JsonNode node, String path) {
+    List<JsonNode> level = List.of(node);
+    for (String segment : path.split("\\.")) {
+      level =
+          level.stream()
+              .flatMap(n -> n.isArray() ? toList(n).stream() : Stream.of(n))
+              .map(n -> n.path(segment))
+              .flatMap(n -> n.isArray() ? toList(n).stream() : Stream.of(n))
+              .filter(n -> !n.isMissingNode() && !n.isNull())
+              .toList();
+    }
+    return level.stream().map(JsonNode::asText).toList();
+  }
+
+  private static List<JsonNode> toList(JsonNode array) {
+    final List<JsonNode> items = new ArrayList<>();
+    array.forEach(items::add);
+    return items;
+  }
+
+  @Test
+  void aContextFilesSharingIsWrittenByTheRewrite() {
+    UUID reader = UUID.randomUUID();
+    UUID id = UUID.randomUUID();
+    ContextFile wide = contextFile(id, sharedWith(reader, UUID.randomUUID()));
+    ContextFile narrow = contextFile(id, sharedWith(reader));
+
+    Map<String, Object> access = VectorDocBuilder.accessFields(narrow);
+
+    assertNotEquals(
+        VectorDocBuilder.computeAccessFingerprint(wide),
+        VectorDocBuilder.computeAccessFingerprint(narrow));
+    assertEquals(List.of(reader.toString()), access.get("sharedWithIds"));
+    assertEquals(MemoryVisibility.SHARED.value(), access.get("visibility"));
+  }
+
+  private static final UUID ACCESS_BASE_ID = UUID.randomUUID();
+  private static final UUID ACCESS_BASE_SERVICE_ID = UUID.randomUUID();
+
+  private static Table accessBaseTable() {
+    return new Table()
+        .withId(ACCESS_BASE_ID)
+        .withName("orders")
+        .withFullyQualifiedName("mysql.shop.public.orders")
+        .withDeleted(false)
+        .withServiceType(DatabaseServiceType.Mysql)
+        .withService(
+            new EntityReference()
+                .withId(ACCESS_BASE_SERVICE_ID)
+                .withType("databaseService")
+                .withName("mysql"));
+  }
+
+  private static Object writtenAccessValues(EntityInterface<?> entity) {
+    Map<String, Object> written = new LinkedHashMap<>(VectorDocBuilder.accessFields(entity));
+    written.remove(VectorDocBuilder.ACCESS_FINGERPRINT_FIELD);
+    return JsonUtils.valueToTree(written);
+  }
+
+  private static TagLabel tagLabel(String fqn) {
+    return new TagLabel().withTagFQN(fqn).withSource(TagLabel.TagSource.CLASSIFICATION);
+  }
+
+  private static EntityReference reference(String type, String name) {
+    return new EntityReference()
+        .withId(UUID.randomUUID())
+        .withType(type)
+        .withName(name)
+        .withFullyQualifiedName(name);
+  }
+
+  private static ContextFile contextFile(UUID id, MemoryShareConfig shareConfig) {
+    return new ContextFile()
+        .withId(id)
+        .withName("recovery-plan")
+        .withFullyQualifiedName("recovery-plan")
+        .withShareConfig(shareConfig);
+  }
+
+  private static MemoryShareConfig sharedWith(UUID... readers) {
+    return new MemoryShareConfig()
+        .withVisibility(MemoryVisibility.SHARED)
+        .withSharedWith(
+            List.of(readers).stream()
+                .map(
+                    reader ->
+                        new MemorySharedPrincipal()
+                            .withPrincipal(new EntityReference().withId(reader).withType("user")))
+                .toList());
+  }
+
+  private static List<Column> describedBlankNullAndLiteralNullColumns() {
+    return List.of(
+        column("order_id", "Order key"),
+        column("blank", "  "),
+        column("none", null),
+        column("literal", "null"));
+  }
+
+  private static Column column(String name, String description) {
+    return new Column()
+        .withName(name)
+        .withDataType(ColumnDataType.STRING)
+        .withDescription(description);
   }
 
   private Table createTestTable(String name, String displayName, String description) {

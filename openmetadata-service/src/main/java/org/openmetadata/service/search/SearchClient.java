@@ -6,8 +6,10 @@ import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BiFunction;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipRequest;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
@@ -18,13 +20,17 @@ import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearch
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.exception.CustomExceptionMessage;
-import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.search.lineage.LineageVisibility;
+import org.openmetadata.service.search.queries.SearchQueryDsl;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
+import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 
 public interface SearchClient
     extends IndexManagementClient,
         EntityManagementClient,
         GenericClient,
-        AggregationManagementClient,
         DataInsightAggregatorClient,
         SearchManagementClient {
   String UPSTREAM_LINEAGE_FIELD = "upstreamLineage";
@@ -214,7 +220,8 @@ public interface SearchClient
   /**
    * Drops references to {@code params.ids} (lowercase UUIDs) from custom-property values: {@code
    * extension} entries (a single reference or a list), {@code customPropertiesTyped}, and the same
-   * fields on every column and nested child column. A property left without references is removed.
+   * fields on every column, topic schema field and nested child. A property left without
+   * references is removed.
    * Ids are compared in lower case, since documents written before 2.1 may hold them as sent. The
    * ids are held in a set, so each element of a reference list costs one hash lookup.
    */
@@ -247,7 +254,7 @@ public interface SearchClient
             && typed.removeIf(e -> e instanceof Map && isDead(e.get('refId'), dead))) {
           changed = true;
         }
-        for (def nestedKey : ['columns', 'children']) {
+        for (def nestedKey : ['columns', 'children', 'schemaFields']) {
           def nested = holder.get(nestedKey);
           if (nested instanceof List) {
             for (def child : nested) {
@@ -255,6 +262,8 @@ public interface SearchClient
             }
           }
         }
+        def messageSchema = holder.get('messageSchema');
+        if (messageSchema instanceof Map && dropRefs(messageSchema, dead)) { changed = true; }
         return changed;
       }
       Set dead = new HashSet(params.ids);
@@ -833,6 +842,9 @@ public interface SearchClient
       """
       for (String field : params.fields) {
         def refs = ctx._source[field];
+        if (refs instanceof Map && refs.get('id') == params.id) {
+          refs.putAll(params.label);
+        }
         if (refs instanceof List) {
           for (def ref : refs) {
             if (ref instanceof Map && ref.get('id') == params.id) {
@@ -946,13 +958,49 @@ public interface SearchClient
           "tier",
           "changeDescription");
 
-  Set<String> FIELDS_TO_REMOVE_WHEN_NULL = Set.of("tier", "certification", "metricGroup");
+  Set<String> FIELDS_TO_REMOVE_WHEN_NULL =
+      Set.of(
+          "tier",
+          "certification",
+          "metricGroup",
+          "primaryEntity",
+          "sourceEntity",
+          "sourceFile",
+          "embedding",
+          "textToEmbed",
+          "textToLLMContext",
+          "fingerprint",
+          "parentId",
+          "chunkIndex",
+          "chunkCount");
 
   String FIELDS_TO_REMOVE = "fieldsToRemove";
+
+  /** Returns the policy-scoped {@link SearchEngine} port backed by this client. */
+  SearchEngine searchEngine();
+
+  /** Returns the {@link RBACConditionEvaluator} bound to this client, if configured. */
+  default RBACConditionEvaluator getRbacConditionEvaluator() {
+    return null;
+  }
+
+  /**
+   * The concrete indexes {@code indexExpression} reaches whose {@code owners} field is mapped but
+   * not nested ({@link NonNestedOwnerIndexes}).
+   */
+  NonNestedOwnerIndexes.Found nonNestedOwnerIndexes(String indexExpression) throws IOException;
 
   boolean isClientAvailable();
 
   boolean isNewClientAvailable();
+
+  /**
+   * True once one of this client's HTTP I/O threads has died. Unlike {@link #isClientAvailable()}
+   * it does no I/O and never recovers: only a restart replaces the thread.
+   */
+  default boolean hasDeadIoThread() {
+    return false;
+  }
 
   ElasticSearchConfiguration.SearchType getSearchType();
 
@@ -967,8 +1015,8 @@ public interface SearchClient
    * Executes a low-level request against the search engine and returns the raw response (the body
    * may be JSON or, for {@code _cat/*}, plain text). Backs the typed {@code /v1/test-support/search}
    * endpoints so integration tests can inspect index internals (counts, aliases, {@code
-   * _cat/indices}) against a remote cluster without a direct {@code :9200} connection. Not part of
-   * the normal query path.
+   * _cat/indices}) against a remote cluster without a direct {@code :9200} connection. Also used
+   * for engine-side validation of persona rule filters before persistence.
    */
   default RawSearchResponse rawSearchRequest(String method, String endpoint, String jsonBody)
       throws IOException {
@@ -976,14 +1024,46 @@ public interface SearchClient
         "rawSearchRequest is not supported by " + getClass().getSimpleName());
   }
 
+  /**
+   * Renders this engine's typed query builders as query DSL JSON, for callers that compose raw
+   * requests for {@link #rawSearchRequest}.
+   */
+  default SearchQueryDsl getQueryDsl() {
+    throw new UnsupportedOperationException(
+        "getQueryDsl is not supported by " + getClass().getSimpleName());
+  }
+
   default ExecutorService getAsyncExecutor() {
     return asyncExecutor;
   }
 
+  /**
+   * Runs a task on the shared async pool. Its thread never serves HTTP, so each task starts and ends
+   * with a clean per-request context (e.g. no entity cached on the thread by an earlier task).
+   */
+  default void submitAsync(Runnable task) {
+    getAsyncExecutor().submit(() -> PerRequestContextCleaner.runInCleanContext(task));
+  }
+
   SearchLineageResult searchLineage(SearchLineageRequest lineageRequest) throws IOException;
+
+  LineageVisibility.Graph searchScopedLineageGraph(
+      SearchLineageRequest request,
+      BiFunction<SearchLineageResult, Set<String>, LineageVisibility> resolveVisibility)
+      throws IOException;
 
   SearchLineageResult searchLineageWithDirection(SearchLineageRequest lineageRequest)
       throws IOException;
+
+  /**
+   * {@code request} walked in its direction to decide what a caller may see of it, stopping after
+   * the hop at which it holds more than {@code nodeLimit} nodes, the most nodes the caller decides.
+   * A client that cannot stop early walks the whole lineage, which decides the same.
+   */
+  default SearchLineageResult walkLineage(SearchLineageRequest request, int nodeLimit)
+      throws IOException {
+    return searchLineage(request);
+  }
 
   /**
    * The entity search lineage roots a graph on for {@code fqn}: the indexed document with that FQN,
@@ -1003,7 +1083,7 @@ public interface SearchClient
         fqn, upstreamDepth, downstreamDepth, queryFilter, includeDeleted, entityType, null, null);
   }
 
-  LineagePaginationInfo getLineagePaginationInfo(
+  default LineagePaginationInfo getLineagePaginationInfo(
       String fqn,
       int upstreamDepth,
       int downstreamDepth,
@@ -1012,58 +1092,67 @@ public interface SearchClient
       String entityType,
       Long startTime,
       Long endTime)
+      throws IOException {
+    return getLineagePaginationInfo(
+        fqn,
+        upstreamDepth,
+        downstreamDepth,
+        queryFilter,
+        includeDeleted,
+        entityType,
+        startTime,
+        endTime,
+        null);
+  }
+
+  /** {@code rootId} is the root the caller resolved; null finds it by FQN and entity type. */
+  LineagePaginationInfo getLineagePaginationInfo(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean includeDeleted,
+      String entityType,
+      Long startTime,
+      Long endTime,
+      UUID rootId)
       throws IOException;
+
+  /**
+   * The pagination info of the lineage {@code counted} describes (its root, depths, filter and time
+   * window), counting in each direction only the nodes {@code visibility} counts there.
+   */
+  LineagePaginationInfo getLineagePaginationInfo(
+      SearchLineageRequest counted, LineageVisibility visibility) throws IOException;
 
   SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
       throws IOException;
 
+  /**
+   * {@link #searchLineageByEntityCount(EntityCountLineageRequest)} with its page cut from, and its
+   * counts taken over, only the nodes {@code visibility} counts in each direction.
+   */
+  SearchLineageResult searchLineageByEntityCount(
+      EntityCountLineageRequest request, LineageVisibility visibility) throws IOException;
+
   SearchLineageResult searchPlatformLineage(String index, String queryFilter, boolean deleted)
       throws IOException;
 
-  /*
-   Used for listing knowledge page hierarchy for a given parent and page type, used in Elastic/Open SearchClientExtension
-  */
-  @SuppressWarnings("unused")
-  default ResultList listPageHierarchy(
-      String parent, String pageType, SearchSortFilter sortFilter, int offset, int limit) {
-    throw new CustomExceptionMessage(
-        Response.Status.NOT_IMPLEMENTED, NOT_IMPLEMENTED_ERROR_TYPE, NOT_IMPLEMENTED_METHOD);
-  }
-
-  /*
-   Used for listing knowledge page hierarchy for a given active Page and page type, used in Elastic/Open SearchClientExtension
-  */
-  @SuppressWarnings("unused")
-  default ResultList listPageHierarchyForActivePage(
-      String activeFqn, String pageType, SearchSortFilter sortFilter, int offset, int limit) {
-    throw new CustomExceptionMessage(
-        Response.Status.NOT_IMPLEMENTED, NOT_IMPLEMENTED_ERROR_TYPE, NOT_IMPLEMENTED_METHOD);
-  }
-
-  /** As {@link #listPageHierarchy}, leaving out pages {@code caller}'s access policies deny. */
-  default ResultList listPageHierarchy(
+  ResultList listPageHierarchy(
       String parent,
       String pageType,
       SearchSortFilter sortFilter,
       int offset,
       int limit,
-      SubjectContext caller) {
-    return listPageHierarchy(parent, pageType, sortFilter, offset, limit);
-  }
+      AccessScope scope);
 
-  /**
-   * As {@link #listPageHierarchyForActivePage}, leaving out pages {@code caller}'s access policies
-   * deny.
-   */
-  default ResultList listPageHierarchyForActivePage(
+  ResultList listPageHierarchyForActivePage(
       String activeFqn,
       String pageType,
       SearchSortFilter sortFilter,
       int offset,
       int limit,
-      SubjectContext caller) {
-    return listPageHierarchyForActivePage(activeFqn, pageType, sortFilter, offset, limit);
-  }
+      AccessScope scope);
 
   @SuppressWarnings("unused")
   default ResultList searchPageHierarchy(String query, String pageType, int offset, int limit) {

@@ -67,7 +67,8 @@ public final class NativeOntologyCsvCodec {
   }
 
   static boolean isHeaderRecord(final CSVRecord record) {
-    return record.toList().equals(HEADERS);
+    return record.toList().equals(HEADERS)
+        || record.toList().equals(HEADERS.subList(0, Column.FUNCTIONAL_SYNTAX.ordinal()));
   }
 
   static String stripBom(final String text) {
@@ -93,6 +94,7 @@ public final class NativeOntologyCsvCodec {
     CHARACTERISTICS("characteristics"),
     PROPERTY_CHAIN("propertyChain"),
     DISJOINT_WITH("disjointWith"),
+    SUPER_PROPERTIES("superProperties"),
     AXIOM_TYPE("axiomType"),
     PROPERTY("property"),
     TARGET("target"),
@@ -101,7 +103,9 @@ public final class NativeOntologyCsvCodec {
     ABSTRACT("abstract"),
     DEFINITION_SOURCE("definitionSource"),
     DEPRECATED("deprecated"),
-    REPLACED_BY("replacedBy");
+    REPLACED_BY("replacedBy"),
+    FUNCTIONAL_SYNTAX("functionalSyntax"),
+    TEXT_ANNOTATIONS("textAnnotations");
 
     private final String header;
 
@@ -123,6 +127,7 @@ public final class NativeOntologyCsvCodec {
         EnumSet.of(
             Column.LABEL,
             Column.DESCRIPTION,
+            Column.TEXT_ANNOTATIONS,
             Column.PARENTS,
             Column.SYNONYMS,
             Column.MAPPINGS,
@@ -135,6 +140,7 @@ public final class NativeOntologyCsvCodec {
         EnumSet.of(
             Column.LABEL,
             Column.DESCRIPTION,
+            Column.TEXT_ANNOTATIONS,
             Column.DOMAIN,
             Column.RANGE,
             Column.ENUM_VALUES,
@@ -144,11 +150,17 @@ public final class NativeOntologyCsvCodec {
             Column.CHARACTERISTICS,
             Column.PROPERTY_CHAIN,
             Column.DISJOINT_WITH,
+            Column.SUPER_PROPERTIES,
             Column.DEPRECATED,
             Column.REPLACED_BY)),
     AXIOM(
         EnumSet.of(Column.IRI, Column.AXIOM_TYPE),
-        EnumSet.of(Column.PROPERTY, Column.TARGET, Column.LITERAL, Column.EXPRESSIONS));
+        EnumSet.of(
+            Column.PROPERTY,
+            Column.TARGET,
+            Column.LITERAL,
+            Column.EXPRESSIONS,
+            Column.FUNCTIONAL_SYNTAX));
 
     private final Set<Column> required;
     private final Set<Column> allowed;

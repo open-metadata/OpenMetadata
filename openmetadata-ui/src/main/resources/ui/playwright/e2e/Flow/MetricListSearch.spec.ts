@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import test, { expect, Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { MetricClass } from '../../support/entity/MetricClass';
 import { createNewPage, redirectToHomePage, uuid } from '../../utils/common';
@@ -96,60 +97,66 @@ test.describe('Metric List Page - Search', { tag: ['@Discovery'] }, () => {
     await afterAction();
   });
 
-  test('typing in the search box filters the metric list server-side', async ({
-    page,
-  }) => {
-    test.slow();
+  test(
+    'typing in the search box filters the metric list server-side',
+    migratedTo.browser(
+      'src/test/browser/metrics/MetricListSearch.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      test.slow();
 
-    await goToMetricList(page);
+      await goToMetricList(page);
 
-    const searchInput = page.getByTestId('metric-search').getByRole('textbox');
-    await expect(searchInput).toBeVisible();
+      const searchInput = page
+        .getByTestId('metric-search')
+        .getByRole('textbox');
+      await expect(searchInput).toBeVisible();
 
-    await expect(
-      page.getByTestId('metric-name').filter({ visible: true })
-    ).not.toHaveCount(0);
-
-    await test.step('search fires a scoped metric query and narrows the results', async () => {
-      // The debounced search must actually reach the API. Regression #29538
-      // cancelled this request on the re-render that typing triggered, so the
-      // list never filtered — this waitForResponse would then time out.
-      const searchResponse = waitForMetricHierarchyResponse(page, matchName);
-
-      await searchInput.fill(matchName);
-
-      const response = await searchResponse;
-      expect(response.status()).toBe(200);
-
-      await waitForAllLoadersToDisappear(page);
-
-      // Parallel specs may create metrics that partially match, so >= 1 is correct.
-      const count = await page.getByTestId('metric-name').count();
-      expect(count).toBeGreaterThanOrEqual(1);
       await expect(
-        page.getByTestId('metric-name').filter({ hasText: matchName })
-      ).toBeVisible();
-      await expect(page.getByText(otherName)).not.toBeVisible();
-    });
+        page.getByTestId('metric-name').filter({ visible: true })
+      ).not.toHaveCount(0);
 
-    await test.step('clearing the search restores the full list', async () => {
-      const clearResponse = waitForMetricHierarchyResponse(page);
+      await test.step('search fires a scoped metric query and narrows the results', async () => {
+        // The debounced search must actually reach the API. Regression #29538
+        // cancelled this request on the re-render that typing triggered, so the
+        // list never filtered — this waitForResponse would then time out.
+        const searchResponse = waitForMetricHierarchyResponse(page, matchName);
 
-      await searchInput.fill('');
+        await searchInput.fill(matchName);
 
-      const clearHttpResponse = await clearResponse;
-      const clearData: { data?: unknown[] } = await clearHttpResponse.json();
-      await waitForAllLoadersToDisappear(page);
+        const response = await searchResponse;
+        expect(response.status()).toBe(200);
 
-      // Derive the restored row count from the clear response that repopulates
-      // the table, never from a snapshot taken before the search. Parallel
-      // specs mutate the shared metric index, so a pre-search count drifts by
-      // the time the full list is restored — the source of this step's flake.
-      // The table renders exactly the items this response returns for the
-      // current (first) page.
-      await expect(page.getByTestId('metric-name')).toHaveCount(
-        clearData.data?.length ?? 0
-      );
-    });
-  });
+        await waitForAllLoadersToDisappear(page);
+
+        // Parallel specs may create metrics that partially match, so >= 1 is correct.
+        const count = await page.getByTestId('metric-name').count();
+        expect(count).toBeGreaterThanOrEqual(1);
+        await expect(
+          page.getByTestId('metric-name').filter({ hasText: matchName })
+        ).toBeVisible();
+        await expect(page.getByText(otherName)).not.toBeVisible();
+      });
+
+      await test.step('clearing the search restores the full list', async () => {
+        const clearResponse = waitForMetricHierarchyResponse(page);
+
+        await searchInput.fill('');
+
+        const clearHttpResponse = await clearResponse;
+        const clearData: { data?: unknown[] } = await clearHttpResponse.json();
+        await waitForAllLoadersToDisappear(page);
+
+        // Derive the restored row count from the clear response that repopulates
+        // the table, never from a snapshot taken before the search. Parallel
+        // specs mutate the shared metric index, so a pre-search count drifts by
+        // the time the full list is restored — the source of this step's flake.
+        // The table renders exactly the items this response returns for the
+        // current (first) page.
+        await expect(page.getByTestId('metric-name')).toHaveCount(
+          clearData.data?.length ?? 0
+        );
+      });
+    }
+  );
 });

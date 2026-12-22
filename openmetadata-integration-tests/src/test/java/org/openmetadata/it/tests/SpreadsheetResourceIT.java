@@ -33,6 +33,7 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.services.drives.SpreadsheetService;
 import org.openmetadata.sdk.services.drives.WorksheetService;
+import org.openmetadata.service.resources.drives.SpreadsheetResource;
 
 /**
  * Integration tests for Spreadsheet entity operations.
@@ -44,6 +45,8 @@ import org.openmetadata.sdk.services.drives.WorksheetService;
 public class SpreadsheetResourceIT extends BaseEntityIT<Spreadsheet, CreateSpreadsheet> {
 
   {
+    supportsLineage = true;
+    supportsAsyncDelete = true;
     supportsFollowers = false;
     supportsDomains = false;
     supportsDataProducts = false;
@@ -77,6 +80,11 @@ public class SpreadsheetResourceIT extends BaseEntityIT<Spreadsheet, CreateSprea
   // ===================================================================
   // ABSTRACT METHOD IMPLEMENTATIONS (Required by BaseEntityIT)
   // ===================================================================
+
+  @Override
+  protected String getResourcePath() {
+    return SpreadsheetResource.COLLECTION_PATH;
+  }
 
   @Override
   protected CreateSpreadsheet createMinimalRequest(TestNamespace ns) {

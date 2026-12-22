@@ -23,6 +23,7 @@ from ..features.database.entities import (
     column_has_tag,
     entity_exists,
     table_has_foreign_key,
+    table_has_schema_definition,
     table_is_deleted,
 )
 from ..features.database.lineage import lineage_has_columns, lineage_has_edge, lineage_query
@@ -50,6 +51,8 @@ def _expected(bigquery, *, tables=None):
 def test_catalog(cli, bigquery):
     cli.run(bigquery.invocation(MetadataPipeline(includeDDL=True, includeStoredProcedures=True)))
     expect.poll(bigquery.catalog_query()).satisfies(catalog_matches(_expected(bigquery)))
+    # includeDDL stores a table's DDL too, not only a view's definition.
+    expect.poll(bigquery.table_query("customers")).satisfies(table_has_schema_definition("CREATE TABLE"))
 
 
 @pytest.mark.e2e_contract("catalog.multi-project")
@@ -103,11 +106,57 @@ def test_lineage_view_references_tables(cli, bigquery):
     def check(graph):
         lineage_has_edge(bigquery.table_fqn("customers"), view)(graph)
         lineage_has_edge(bigquery.table_fqn("transactions"), view)(graph)
+        # Every projected column of the view, as its SELECT list names them.
         lineage_has_columns(
-            (bigquery.column_fqn("customers", "id"), bigquery.column_fqn("transactions", "amount")),
             (
-                bigquery.column_fqn("customer_txn_summary", "customer_id"),
-                bigquery.column_fqn("customer_txn_summary", "total_amount"),
+                bigquery.column_fqn("customers", "id"),
+                bigquery.column_fqn("customers", "full_name"),
+                bigquery.column_fqn("customers", "status"),
+                bigquery.column_fqn("transactions", "id"),
+                bigquery.column_fqn("transactions", "amount"),
+            ),
+            tuple(
+                bigquery.column_fqn("customer_txn_summary", name)
+                for name in ("customer_id", "full_name", "customer_status", "txn_count", "total_amount")
+            ),
+        )(graph)
+
+    expect.poll(lineage_query(bigquery.om, view)).satisfies(check)
+
+
+@pytest.mark.e2e_contract("lineage.view.nested-fields")
+def test_lineage_view_reaches_struct_fields(cli, bigquery):
+    """A STRUCT selected as-is maps field to field; `struct_col.*` maps each field to its own column."""
+    cli.run(bigquery.invocation(MetadataPipeline(includeDDL=True)))
+    view = bigquery.table_fqn("struct_fields_view")
+    expect.poll(bigquery.table_query("all_types")).satisfies(entity_exists)
+    expect.poll(indexed_table_query(bigquery.om, view)).satisfies(indexed_schema_definition_contains("struct_col.*"))
+    cli.run(
+        bigquery.invocation(
+            LineagePipeline(processViewLineage=True, processQueryLineage=False, processStoredProcedureLineage=False)
+        )
+    )
+    source_struct = bigquery.column_fqn("all_types", "struct_col")
+    view_struct = bigquery.column_fqn("struct_fields_view", "struct_col")
+
+    def check(graph):
+        lineage_has_edge(bigquery.table_fqn("all_types"), view)(graph)
+        lineage_has_columns(
+            (
+                bigquery.column_fqn("all_types", "id"),
+                source_struct,
+                f"{source_struct}.x",
+                f"{source_struct}.y",
+                f"{source_struct}.x",
+                f"{source_struct}.y",
+            ),
+            (
+                bigquery.column_fqn("struct_fields_view", "id"),
+                view_struct,
+                f"{view_struct}.x",
+                f"{view_struct}.y",
+                bigquery.column_fqn("struct_fields_view", "x"),
+                bigquery.column_fqn("struct_fields_view", "y"),
             ),
         )(graph)
 
@@ -194,7 +243,7 @@ def test_repeat_ingest_preserves_ids_and_updates_metadata(cli, bigquery):
         ),
         pytest.param(
             {"tableFilterPattern": {"excludes": ["transactions"]}},
-            {"customers", "all_types", "customer_txn_summary"},
+            {"customers", "all_types", "customer_txn_summary", "struct_fields_view"},
             id="exclude-one",
             marks=pytest.mark.e2e_contract("filter.table.exclude-one"),
         ),
@@ -208,7 +257,7 @@ def test_repeat_ingest_preserves_ids_and_updates_metadata(cli, bigquery):
             {
                 "tableFilterPattern": {
                     "includes": [".*"],
-                    "excludes": ["transactions", "all_types", "customer_txn_summary"],
+                    "excludes": ["transactions", "all_types", "customer_txn_summary", "struct_fields_view"],
                 }
             },
             {"customers"},

@@ -30,6 +30,8 @@ import java.util.Set;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -39,6 +41,8 @@ import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.CsvJobClient;
+import org.openmetadata.it.util.DenyPolicyPrincipals;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -53,6 +57,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.tests.type.TestCaseStatus;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
@@ -71,20 +76,69 @@ public class TestCaseExportFilterIT {
   private static final CsvJobClient CLIENT = CsvJobClient.onDefaultServer();
   private static final String TEST_CASES_PATH = "/v1/dataQuality/testCases";
   private static final Duration SEARCH_CONVERGENCE_TIMEOUT = Duration.ofSeconds(90);
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("TestCaseExportFilterIT");
+  private static volatile DatabaseSchema sharedSchema;
+
+  @BeforeAll
+  static void createSharedSchema() {
+    final String shortId = CLASS_NAMESPACE.uniqueShortId();
+    final DatabaseService service =
+        DatabaseServiceTestFactory.createPostgresWithName("svc_" + shortId, CLASS_NAMESPACE);
+    sharedSchema =
+        DatabaseSchemaTestFactory.createSimpleWithName("s_" + shortId, CLASS_NAMESPACE, service);
+  }
+
+  @AfterAll
+  static void deleteSharedSchema() {
+    sharedSchema = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
 
   private OpenMetadataClient exportClient;
 
   @BeforeEach
   void createExportCaller(TestNamespace ns) {
+    exportClient = createCaller(ns, new CreateUser().withIsAdmin(true));
+  }
+
+  private static OpenMetadataClient createCaller(TestNamespace ns, CreateUser user) {
     // Export retention is capped per user; sharing admin lets concurrent tests evict our result.
     String name = "export_caller_" + ns.uniqueShortId();
     String email = name + "@example.com";
     ns.trackRoot(
-        Entity.USER,
-        SdkClients.adminClient()
-            .users()
-            .create(new CreateUser().withName(name).withEmail(email).withIsAdmin(true)));
-    exportClient = SdkClients.createClient(email, email, new String[] {});
+        Entity.USER, SdkClients.adminClient().users().create(user.withName(name).withEmail(email)));
+    return SdkClients.createClient(email, email, new String[] {});
+  }
+
+  @Test
+  void test_exportAllowedForNonAdminViewers(TestNamespace ns) throws Exception {
+    Table table = createTable(ns);
+    TestCase testCase =
+        createTestCase(
+            SdkClients.adminClient(),
+            "exp_viewer_" + ns.uniqueShortId(),
+            table,
+            null,
+            TestCaseStatus.Success);
+    Set<String> names = Set.of(testCase.getName());
+    String tableFqn = table.getFullyQualifiedName();
+    awaitIndexed(tableFqn, 1, 0);
+    // Every user inherits DataConsumer's ViewAll on all resources, so a Data Steward role or a
+    // ViewAll grant on testCase cannot change the outcome; the deny test pins the operation.
+    exportClient = createCaller(ns, new CreateUser());
+
+    assertEquals(names, exportedNames(tableFqn, "", names));
+  }
+
+  @Test
+  void test_exportForbiddenWhenViewAllDeniedOnTestCase(TestNamespace ns) {
+    String tableFqn = createTable(ns).getFullyQualifiedName();
+    exportClient =
+        DenyPolicyPrincipals.clientDenied(ns, Entity.TEST_CASE, MetadataOperation.VIEW_ALL);
+
+    for (String endpoint : List.of("export", "exportAsync")) {
+      assertRejected(exportPath(tableFqn, endpoint, ""), 403);
+    }
   }
 
   @Test
@@ -313,12 +367,8 @@ public class TestCaseExportFilterIT {
   // Short names keep the generated test suite FQN within the 256 character column.
   private Table createTable(TestNamespace ns) {
     String shortId = ns.uniqueShortId();
-    DatabaseService service =
-        DatabaseServiceTestFactory.createPostgresWithName("svc_" + shortId, ns);
-    DatabaseSchema schema =
-        DatabaseSchemaTestFactory.createSimpleWithName("s_" + shortId, ns, service);
     return TableTestFactory.createSimpleWithName(
-        "t_" + shortId, ns, schema.getFullyQualifiedName());
+        "t_" + shortId, ns, sharedSchema.getFullyQualifiedName());
   }
 
   private TestCase createTestCase(
@@ -345,7 +395,8 @@ public class TestCaseExportFilterIT {
   private void awaitIndexed(String tableFqn, int total, int failed) {
     Awaitility.await("test cases and their results are indexed")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -394,9 +445,13 @@ public class TestCaseExportFilterIT {
   }
 
   private void assertBadRequest(String path) {
+    assertRejected(path, 400);
+  }
+
+  private void assertRejected(String path, int status) {
     OpenMetadataException exception =
         assertThrows(OpenMetadataException.class, () -> exportBody(path));
-    assertEquals(400, exception.getStatusCode(), exception.getMessage());
+    assertEquals(status, exception.getStatusCode(), exception.getMessage());
   }
 
   private String exportBody(String path) {
@@ -412,7 +467,8 @@ public class TestCaseExportFilterIT {
   private JsonNode awaitExport(String jobId) throws Exception {
     return Awaitility.await("export " + jobId + " completes")
         .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(150))
         .until(
             () -> MAPPER.readTree(exportBody("/v1/csvAsyncJobs/" + jobId)),
             job -> "COMPLETED".equals(job.path("status").asText()));

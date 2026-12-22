@@ -19,12 +19,16 @@ import {
   Input,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Check, Edit01, XClose } from '@openmetadata/ui-core-components/icons';
+import {
+  BotProfile as IconBotProfile,
+  Check,
+  Edit01,
+  XClose,
+} from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { debounce, toLower, uniqBy } from 'lodash';
 import { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as IconBotProfile } from '../../../../assets/svg/bot-profile.svg';
 import { TERM_ADMIN } from '../../../../constants/constants';
 import { GlobalSettingOptions } from '../../../../constants/GlobalSettings.constants';
 import { useLimitStore } from '../../../../context/LimitsProvider/useLimitsStore';
@@ -136,7 +140,7 @@ const BotDetails: FC<BotsDetailProps> = ({
             <Card.Content>
               <div data-testid="left-panel">
                 <div className="d-flex flex-col gap-5">
-                  <IconBotProfile widths="280px" />
+                  <IconBotProfile height="100%" width="100%" />
 
                   <div className="d-flex gap-2 items-center">
                     {isDisplayNameEdit ? (

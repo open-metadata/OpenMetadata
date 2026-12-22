@@ -27,20 +27,23 @@ export interface CreateOntologyProperty {
      * Semantic IRI preserved for imported definitions. If omitted, creation mints an IRI from
      * the ontology namespace and entity UUID; updates preserve the stored IRI.
      */
-    iri?:          string;
-    isIdentifier?: boolean;
-    kind:          Kind;
-    name:          string;
+    iri?:           string;
+    isDisplayName?: boolean;
+    isIdentifier?:  boolean;
+    kind:           Kind;
+    name:           string;
     /**
      * Fully qualified name of the owning ontology.
      */
-    ontology:       string;
-    owners?:        EntityReference[];
-    propertyChain?: string[];
-    provider?:      ProviderType;
-    range?:         string[];
-    replacedBy?:    string;
-    unit?:          string;
+    ontology:         string;
+    owners?:          EntityReference[];
+    propertyChain?:   string[];
+    provider?:        ProviderType;
+    range?:           string[];
+    replacedBy?:      string;
+    superProperties?: string[];
+    textAnnotations?: OntologyTextAnnotation[];
+    unit?:            string;
 }
 
 export enum Characteristic {
@@ -131,4 +134,22 @@ export enum ProviderType {
     Automation = "automation",
     System = "system",
     User = "user",
+}
+
+/**
+ * An RDF text annotation in its source language. An absent language represents a plain
+ * string.
+ */
+export interface OntologyTextAnnotation {
+    language?: string;
+    predicate: Predicate;
+    value:     string;
+}
+
+export enum Predicate {
+    HTTPWWWW3Org200001RDFSchemaComment = "http://www.w3.org/2000/01/rdf-schema#comment",
+    HTTPWWWW3Org200001RDFSchemaLabel = "http://www.w3.org/2000/01/rdf-schema#label",
+    HTTPWWWW3Org200402SkosCoreAltLabel = "http://www.w3.org/2004/02/skos/core#altLabel",
+    HTTPWWWW3Org200402SkosCoreDefinition = "http://www.w3.org/2004/02/skos/core#definition",
+    HTTPWWWW3Org200402SkosCorePrefLabel = "http://www.w3.org/2004/02/skos/core#prefLabel",
 }

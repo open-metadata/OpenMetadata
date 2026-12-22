@@ -34,16 +34,22 @@ import static org.mockito.Mockito.when;
 import jakarta.json.JsonPatch;
 import jakarta.ws.rs.core.Response;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.ChangeEvent;
@@ -68,6 +74,9 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
+import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.tasks.TaskFormExecutionResolver.ActionType;
+import org.openmetadata.service.tasks.TaskFormExecutionResolver.TaskExecutionAction;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.RestUtil.PatchResponse;
 
@@ -145,6 +154,93 @@ class TaskWorkflowHandlerTest {
                           task, "reject", TaskResolutionType.Rejected, null, null, null, "alice"));
 
       assertSame(refreshedTask, result);
+    }
+  }
+
+  @Test
+  void anApprovalPostsItsCommentAndThenResolvesTheTask() {
+    Task task = standaloneDescriptionTask();
+    TaskRepository taskRepository = mock(TaskRepository.class);
+    when(taskRepository.resolveTask(any(), any(TaskResolution.class), any(), anyString(), any()))
+        .thenReturn(task);
+
+    resolveStandalone(task, taskRepository, TaskResolutionType.Approved, "An edited description");
+
+    ArgumentCaptor<TaskComment> posted = ArgumentCaptor.forClass(TaskComment.class);
+    var order = Mockito.inOrder(taskRepository);
+    order.verify(taskRepository).addComment(eq(task), posted.capture());
+    order
+        .verify(taskRepository)
+        .resolveTask(eq(task), any(TaskResolution.class), any(), eq("alice"), any());
+    assertEquals(
+        "Resolved with description: An edited description", posted.getValue().getMessage());
+  }
+
+  @Test
+  void aRejectionPostsNoCommentEvenWhenItCarriesAValue() {
+    Task task = standaloneDescriptionTask();
+    TaskRepository taskRepository = mock(TaskRepository.class);
+    when(taskRepository.resolveTask(any(), any(TaskResolution.class), any(), anyString(), any()))
+        .thenReturn(task);
+
+    resolveStandalone(
+        task, taskRepository, TaskResolutionType.Rejected, "An edited description", "Not right");
+
+    verify(taskRepository, never()).addComment(any(), any());
+    verify(taskRepository)
+        .resolveTask(eq(task), any(TaskResolution.class), any(), eq("alice"), any());
+  }
+
+  @Test
+  void theCommentIsAlreadyPostedWhenTheResolutionThrows() {
+    Task task = standaloneDescriptionTask();
+    TaskRepository taskRepository = mock(TaskRepository.class);
+    when(taskRepository.resolveTask(any(), any(TaskResolution.class), any(), anyString(), any()))
+        .thenThrow(new IllegalStateException("the task could not be saved"));
+
+    IllegalStateException thrown =
+        assertThrows(
+            IllegalStateException.class,
+            () ->
+                resolveStandalone(
+                    task, taskRepository, TaskResolutionType.Approved, "An edited description"));
+
+    assertEquals("the task could not be saved", thrown.getMessage());
+    ArgumentCaptor<TaskComment> posted = ArgumentCaptor.forClass(TaskComment.class);
+    verify(taskRepository).addComment(eq(task), posted.capture());
+    assertEquals(
+        "Resolved with description: An edited description", posted.getValue().getMessage());
+  }
+
+  private static Task standaloneDescriptionTask() {
+    return new Task()
+        .withId(UUID.randomUUID())
+        .withStatus(TaskEntityStatus.Open)
+        .withType(TaskEntityType.DescriptionUpdate);
+  }
+
+  private static void resolveStandalone(
+      Task task, TaskRepository taskRepository, TaskResolutionType type, String newValue) {
+    resolveStandalone(task, taskRepository, type, newValue, null);
+  }
+
+  private static void resolveStandalone(
+      Task task,
+      TaskRepository taskRepository,
+      TaskResolutionType type,
+      String newValue,
+      String comment) {
+    WorkflowHandler workflowHandler = mock(WorkflowHandler.class);
+    EntityUtil.Fields fields = new EntityUtil.Fields(Set.of("about"));
+    try (MockedStatic<WorkflowHandler> workflowMock = Mockito.mockStatic(WorkflowHandler.class);
+        MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
+      workflowMock.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
+      when(workflowHandler.hasActiveRuntimeTask(task.getId())).thenReturn(false);
+      entityMock.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
+      when(taskRepository.getFields(anyString())).thenReturn(fields);
+
+      TaskWorkflowHandler.getInstance()
+          .resolveTask(task, null, type, newValue, null, comment, "alice");
     }
   }
 
@@ -427,6 +523,53 @@ class TaskWorkflowHandlerTest {
                           task, "approve", TaskResolutionType.Approved, null, null, null, "alice"));
 
       assertTrue(exception.getMessage().contains("already in status"));
+      verify(taskRepository, never())
+          .resolveTask(any(), any(TaskResolution.class), any(), anyString(), any());
+    }
+  }
+
+  @Test
+  void testResolutionRefusesATaskANewerRunCancelledAfterTheRequestReadIt() {
+    UUID taskId = UUID.randomUUID();
+    UUID instanceId = UUID.randomUUID();
+    Task requested =
+        new Task()
+            .withId(taskId)
+            .withWorkflowInstanceId(instanceId)
+            .withStatus(TaskEntityStatus.Open)
+            .withType(TaskEntityType.RequestApproval);
+    Task superseded =
+        new Task()
+            .withId(taskId)
+            .withWorkflowInstanceId(instanceId)
+            .withStatus(TaskEntityStatus.Cancelled)
+            .withType(TaskEntityType.RequestApproval);
+
+    WorkflowHandler workflowHandler = mock(WorkflowHandler.class);
+    TaskRepository taskRepository = mock(TaskRepository.class);
+
+    try (MockedStatic<WorkflowHandler> workflowMock = Mockito.mockStatic(WorkflowHandler.class);
+        MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
+      workflowMock.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
+      entityMock.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
+      when(taskRepository.findCommittedTask(taskId)).thenReturn(superseded);
+
+      TaskStateConflictException exception =
+          assertThrows(
+              TaskStateConflictException.class,
+              () ->
+                  TaskWorkflowHandler.getInstance()
+                      .resolveTask(
+                          requested,
+                          "approve",
+                          TaskResolutionType.Approved,
+                          null,
+                          null,
+                          null,
+                          "alice"));
+
+      assertTrue(exception.getMessage().contains("already in status 'Cancelled'"));
+      verify(workflowHandler, never()).resolveTask(any(UUID.class), any());
       verify(taskRepository, never())
           .resolveTask(any(), any(TaskResolution.class), any(), anyString(), any());
     }
@@ -886,6 +1029,169 @@ class TaskWorkflowHandlerTest {
         "Column tag suggestion must not tag the parent table");
   }
 
+  private static List<String> applyColumnTagUpdate(
+      List<TagLabel> columnTags, Map<String, Object> payload, List<TagLabel> newValue)
+      throws Exception {
+    return applyColumnTagUpdate(
+        columnTags,
+        payload,
+        newValue,
+        new TaskExecutionAction(
+            ActionType.MERGE_TAGS, null, null, null, null, null, null, null, null));
+  }
+
+  private static List<String> applyColumnTagUpdate(
+      List<TagLabel> columnTags,
+      Map<String, Object> payload,
+      List<TagLabel> newValue,
+      TaskExecutionAction action)
+      throws Exception {
+    Column email = new Column().withName("email").withTags(new ArrayList<>(columnTags));
+    Table table =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("my_table")
+            .withFullyQualifiedName("svc.db.schema.my_table")
+            .withColumns(List.of(email));
+
+    Method applyMergeTagsAction =
+        TaskWorkflowHandler.class.getDeclaredMethod(
+            "applyMergeTagsAction",
+            Task.class,
+            EntityInterface.class,
+            EntityRepository.class,
+            String.class,
+            String.class,
+            Object.class,
+            TaskExecutionAction.class);
+    applyMergeTagsAction.setAccessible(true);
+    applyMergeTagsAction.invoke(
+        TaskWorkflowHandler.getInstance(),
+        new Task()
+            .withId(UUID.randomUUID())
+            .withAbout(new EntityReference().withId(table.getId()).withType(Entity.TABLE)),
+        table,
+        mock(EntityRepository.class),
+        "admin",
+        JsonUtils.pojoToJson(newValue),
+        payload,
+        action);
+
+    return table.getColumns().getFirst().getTags().stream().map(TagLabel::getTagFQN).toList();
+  }
+
+  private static TagLabel tag(String fqn) {
+    return new TagLabel().withTagFQN(fqn).withSource(TagLabel.TagSource.CLASSIFICATION);
+  }
+
+  @Test
+  void testTagUpdate_resolvedWithNewValue_replacesTheColumnTags() throws Exception {
+    Map<String, Object> payload =
+        Map.of(
+            "fieldPath", "columns.email.tags",
+            "operation", "Replace",
+            "tagsToAdd", List.of(tag("Tier.B")),
+            "tagsToRemove", List.of(tag("Tier.A")),
+            "currentTags", List.of(tag("Tier.A")));
+
+    assertEquals(
+        List.of("Tier.B"),
+        applyColumnTagUpdate(List.of(tag("Tier.A")), payload, List.of(tag("Tier.B"))));
+  }
+
+  @Test
+  void testTagUpdate_resolvedWithNewValue_keepsTagsAddedAfterTheTask() throws Exception {
+    Map<String, Object> payload =
+        Map.of(
+            "fieldPath", "columns.email.tags",
+            "operation", "Replace",
+            "tagsToAdd", List.of(tag("Tier.B")),
+            "tagsToRemove", List.of(tag("Tier.A")),
+            "currentTags", List.of(tag("Tier.A")));
+
+    // PII.Sensitive was added to the column after the task was created, so the task never saw it
+    assertEquals(
+        Set.of("Tier.B", "PII.Sensitive"),
+        Set.copyOf(
+            applyColumnTagUpdate(
+                List.of(tag("Tier.A"), tag("PII.Sensitive")), payload, List.of(tag("Tier.B")))));
+  }
+
+  @Test
+  void testTagUpdate_resolvedWithNewValue_dropsALiveTagFromTheSameExclusiveClassification()
+      throws Exception {
+    Map<String, Object> payload =
+        Map.of(
+            "fieldPath", "columns.email.tags",
+            "operation", "Replace",
+            "tagsToAdd", List.of(tag("Tier.B")),
+            "tagsToRemove", List.of(tag("Tier.A")),
+            "currentTags", List.of(tag("Tier.A")));
+
+    // Tier.A was swapped for Tier.C after the task was created, and PII.Sensitive was added
+    try (MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
+      entityMock
+          .when(
+              () -> Entity.getEntityByName(Entity.CLASSIFICATION, "Tier", "", Include.NON_DELETED))
+          .thenReturn(new Classification().withMutuallyExclusive(true));
+      entityMock
+          .when(() -> Entity.getEntityByName(Entity.CLASSIFICATION, "PII", "", Include.NON_DELETED))
+          .thenReturn(new Classification().withMutuallyExclusive(false));
+
+      assertEquals(
+          Set.of("Tier.B", "PII.Sensitive"),
+          Set.copyOf(
+              applyColumnTagUpdate(
+                  List.of(tag("Tier.C"), tag("PII.Sensitive")), payload, List.of(tag("Tier.B")))));
+    }
+  }
+
+  @Test
+  void testTagUpdate_resolvedWithNewValue_readsTheSnapshotFromTheConfiguredField()
+      throws Exception {
+    Map<String, Object> payload =
+        Map.of(
+            "fieldPath",
+            "columns.email.tags",
+            "operation",
+            "Replace",
+            "tagsToAdd",
+            List.of(tag("Tier.B")),
+            "seenTags",
+            List.of(tag("Tier.A")));
+    TaskExecutionAction action =
+        new TaskExecutionAction(
+            ActionType.MERGE_TAGS, null, null, "seenTags", null, null, null, null, null);
+
+    assertEquals(
+        Set.of("Tier.B", "PII.Sensitive"),
+        Set.copyOf(
+            applyColumnTagUpdate(
+                List.of(tag("Tier.A"), tag("PII.Sensitive")),
+                payload,
+                List.of(tag("Tier.B")),
+                action)));
+  }
+
+  @Test
+  void testTagUpdate_resolvedWithNewValue_removesWhatTheReviewerDropped() throws Exception {
+    Map<String, Object> payload =
+        Map.of(
+            "fieldPath",
+            "columns.email.tags",
+            "operation",
+            "Remove",
+            "tagsToRemove",
+            List.of(tag("PII.Sensitive")),
+            "currentTags",
+            List.of(tag("PII.Sensitive"), tag("Tier.A")));
+
+    assertEquals(
+        List.of("Tier.A"),
+        applyColumnTagUpdate(
+            List.of(tag("PII.Sensitive"), tag("Tier.A")), payload, List.of(tag("Tier.A"))));
+  }
+
   @Test
   void aRejectionWithoutItsOwnCommentUsesTheReviewersLatestTaskComment() {
     EntityReference karan = new EntityReference().withName("karan").withType("user");
@@ -929,6 +1235,31 @@ class TaskWorkflowHandlerTest {
     }
   }
 
+  // The change is applied and recorded for the request that resolved the task, bot included.
+  @Test
+  void anApprovedChangeNamesTheBotOfTheResolvingRequest() throws Exception {
+    Table table = new Table().withId(UUID.randomUUID()).withName("orders").withDescription("old");
+    String before = JsonUtils.pojoToJson(table);
+    table.setDescription("approved");
+    EntityRepository<?> repository = repositoryAnswering(table, EventType.ENTITY_UPDATED);
+    CollectionDAO.ChangeEventDAO changeEventDAO = mock(CollectionDAO.ChangeEventDAO.class);
+    CollectionDAO collectionDAO = collectionDAOWith(changeEventDAO);
+
+    ImpersonationContext.setImpersonatedBy("caip-bot");
+    try (MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
+      entityMock.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+      saveChange(table, repository, "steward", before);
+
+      ArgumentCaptor<String> inserted = ArgumentCaptor.forClass(String.class);
+      verify(changeEventDAO).insert(inserted.capture());
+      ChangeEvent event = JsonUtils.readValue(inserted.getValue(), ChangeEvent.class);
+      assertEquals("steward", event.getUserName());
+      assertEquals("caip-bot", event.getImpersonatedBy());
+    } finally {
+      ImpersonationContext.clear();
+    }
+  }
+
   // A write that changed nothing, or that is held until someone approves it, records no event.
   @Test
   void aWriteThatChangedNothingRecordsNoEvent() throws Exception {
@@ -957,11 +1288,64 @@ class TaskWorkflowHandlerTest {
     verifyNoInteractions(repository);
   }
 
+  @Test
+  void ontologyReviewBlankCommentRejectsEmptyHtmlMarkup() {
+    assertTrue(TaskWorkflowHandler.isBlankReviewComment(null));
+    assertTrue(TaskWorkflowHandler.isBlankReviewComment(""));
+    assertTrue(TaskWorkflowHandler.isBlankReviewComment("   \n\t "));
+    assertTrue(TaskWorkflowHandler.isBlankReviewComment("<p><br/></p>"));
+    assertTrue(TaskWorkflowHandler.isBlankReviewComment("<p>&nbsp; </p>"));
+    assertFalse(TaskWorkflowHandler.isBlankReviewComment("<p>Fix customer definition</p>"));
+    assertFalse(TaskWorkflowHandler.isBlankReviewComment("Needs rework"));
+  }
+
+  @Test
+  void serializeOntologyReviewRunsSameTaskRequestsSequentially() throws Exception {
+    final UUID taskId = UUID.randomUUID();
+    final CountDownLatch firstEntered = new CountDownLatch(1);
+    final CountDownLatch releaseFirst = new CountDownLatch(1);
+    final List<String> order = Collections.synchronizedList(new ArrayList<>());
+
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      final var first =
+          executor.submit(
+              () ->
+                  TaskWorkflowHandler.serializeOntologyReview(
+                      taskId,
+                      () -> {
+                        order.add("first-start");
+                        firstEntered.countDown();
+                        try {
+                          assertTrue(releaseFirst.await(5, TimeUnit.SECONDS));
+                        } catch (InterruptedException interrupted) {
+                          Thread.currentThread().interrupt();
+                          throw new AssertionError(interrupted);
+                        }
+                        order.add("first-end");
+                        return "first";
+                      }));
+      assertTrue(firstEntered.await(5, TimeUnit.SECONDS));
+      final var second =
+          executor.submit(
+              () ->
+                  TaskWorkflowHandler.serializeOntologyReview(
+                      taskId,
+                      () -> {
+                        order.add("second-start");
+                        return "second";
+                      }));
+      releaseFirst.countDown();
+      assertEquals("first", first.get(5, TimeUnit.SECONDS));
+      assertEquals("second", second.get(5, TimeUnit.SECONDS));
+    }
+    assertEquals(List.of("first-start", "first-end", "second-start"), order);
+  }
+
   private static EntityRepository<?> repositoryAnswering(Table patched, EventType changeType) {
     EntityRepository<?> repository = mock(EntityRepository.class);
     Mockito.doReturn(new PatchResponse<>(Response.Status.OK, patched, changeType))
         .when(repository)
-        .patch(any(), any(UUID.class), anyString(), any(JsonPatch.class), any(), any());
+        .patch(any(), any(UUID.class), anyString(), any(JsonPatch.class), any());
     return repository;
   }
 

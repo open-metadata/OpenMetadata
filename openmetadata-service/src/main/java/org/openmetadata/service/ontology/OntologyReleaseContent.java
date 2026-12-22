@@ -8,6 +8,7 @@ import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.utils.JsonUtils;
 
 /** The explicit ontology-release-v1 content contract, independent of live entity metadata. */
@@ -21,6 +22,7 @@ public final class OntologyReleaseContent {
     fields.addAll(semanticFields(definition));
     final ObjectNode content = JsonUtils.getObjectMapper().valueToTree(definition);
     content.retain(fields);
+    OntologyJson.normalizeTextAnnotations(content);
     if (content.get("ontology") instanceof ObjectNode reference) {
       reference.retain("id", "type");
     }
@@ -32,6 +34,7 @@ public final class OntologyReleaseContent {
       case Ontology ignored -> List.of("iri", "namespace", "layer", "prefixes");
       case OntologyConcept ignored -> List.of(
           "iri",
+          "textAnnotations",
           "conceptType",
           "synonyms",
           "conceptMappings",
@@ -41,26 +44,31 @@ public final class OntologyReleaseContent {
           "replacedBy");
       case OntologyProperty ignored -> List.of(
           "iri",
+          "textAnnotations",
           "kind",
           "domain",
           "range",
           "enumValues",
           "unit",
           "isIdentifier",
+          "isDisplayName",
           "inverse",
           "characteristics",
           "propertyChain",
           "disjointWith",
+          "superProperties",
           "deprecated",
           "replacedBy");
       case OntologyAxiom ignored -> List.of(
           "axiomType",
           "subjectIri",
+          "functionalSyntax",
           "expressions",
           "propertyIri",
           "targetIri",
           "literal",
           "provenance");
+      case OntologyShape ignored -> List.of("targetConcept", "severity", "constraints");
       default -> throw new IllegalArgumentException(
           "Unsupported ontology content: " + definition.getClass());
     };

@@ -1,13 +1,14 @@
 # Search documents load computed counts on every write
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-29 (initial)
+- **Revisions:** v1 2026-10-29 (initial) · v2 2026-11-14 (folders index no `childrenCount`) ·
+  v3 2026-12-16 (CSV imports load the indexed fields they did not read)
 - **Deciders:** Vishnu Jain
 - **Guard:** `SearchIndexFactoryTest#fieldsLoadedOnWriteAreAlsoReindexFields`,
   `SearchIndexFactoryTest#computedCountsAreLoadedOnWrite`,
   `TeamMembershipSearchIT#teamCreatedWithAUserKeepsItsUserCountThroughAPlainEdit`,
   `MetricGroupResourceIT#csvReimportKeepsAParentsChildrenCount`,
-  `FolderResourceIT#test_folderKeepsItsChildrenCountInSearchThroughAPlainEdit`,
+  `FolderResourceIT#test_folderSearchDocumentCarriesNoChildrenCount`,
   `SearchRepositoryTest#testUpdateEntitiesBulkQueuesRetryWhenFieldsLoadedOnWriteFail`,
   `SearchRepositoryTest#testCreateEntitiesIndexQueuesRetryWhenFieldsLoadedOnWriteFail`,
   `EntityRepositoryBulkFieldsTest#loadFieldsForSearchIndex_rejectsAFieldWithNoFetcher`
@@ -23,7 +24,7 @@ The bulk updater path already reloads every reindex field before it writes; the 
 ## Decision
 - `SearchIndex#getFieldsLoadedOnWrite()` names the computed fields an index writes that a live
   write never carries. Today: metric `childrenCount`, metric group `metricCount`, team
-  `userCount`, folder `childrenCount`, glossary term `childrenCount`.
+  `userCount`, glossary term `childrenCount`.
 - `SearchRepository` loads those fields onto a copy of the entity, with the repository's field
   fetchers, before building the document on create, on a full-document update, on bulk create and
   on bulk update (CSV import). The caller's entity, and so the API response, is not changed.
@@ -38,8 +39,8 @@ The bulk updater path already reloads every reindex field before it writes; the 
   path or reindex ever loaded.
 
 ## Consequences
-- Each write of a declaring type reads its counts once, batched on the bulk paths. A metric,
-  metric group or folder count is one query; a team's `userCount` walks the team's sub-tree, so a
+- Each write of a declaring type reads its counts once, batched on the bulk paths. A metric or
+  metric group count is one query; a team's `userCount` walks the team's sub-tree, so a
   write to a large team or the organization costs that walk. A glossary term count is one prefix
   query per term, so a glossary reindex also runs one per term.
 - The parent refresh path, which already reads every reindex field, counts once more.
@@ -49,3 +50,30 @@ The bulk updater path already reloads every reindex field before it writes; the 
 - A new computed field that an index writes has to be declared here, or it is indexed as 0 again.
   Loading every reindex field on every write would remove that step, but adds reads such as table
   joins and usage to every write of every type.
+
+## Amendment
+
+### v2 2026-11-14 — folders index no `childrenCount`
+
+A folder's `childrenCount` counts only the files its reader may see
+(ADR:2026-11-03-context-center-listings-show-and-count-only-what-the-caller-may-read), so no single
+indexed value is right for every reader. `FolderIndex` no longer writes it, and a folder declares
+no field loaded on write. Documents indexed earlier keep the old value until the folder is next
+written or reindexed.
+
+### v3 2026-12-16 — CSV imports load the indexed fields they did not read
+
+A CSV import loads only the fields it can write back, so its search documents lost the rest, such as
+`usageSummary`. `SearchRepository#updateEntitiesBulk`, which only imports call, now loads, once per
+batch, the fields the index reads
+(`getRequiredReindexFields()`) that those entities do not carry, plus `getFieldsLoadedOnWrite()`, and
+fills in the owners and domains they inherit (`EntityRepository#loadUnsetFieldsForSearchIndex`). What
+the import holds, such as a table's columns, is not read again, so the import keeps the narrow reads
+that make it fast. An unset patch field without a fetcher (e.g. `tableConstraints`) is stored in the
+entity's JSON as the import wrote it, so it is not read either. The fields are loaded onto the
+written entities, not copies: the import has already recorded their change events and drops them
+after this write. A type with an unset field that is neither falls back to the full reload of
+`EntityRepository#hydrateForSearchIndex`, on copies. On a local stack this load took about 1.5 ms
+per edited table and 20 ms per 1,000-column table, against 1.8 ms and 56 ms for the full reload. Other live writes still load only
+`getFieldsLoadedOnWrite()`. Guards: `DatabaseHierarchyCsvImportIT#test_importKeepsUsageInSearch`,
+`UserResourceIT` (an imported user keeps its personas).

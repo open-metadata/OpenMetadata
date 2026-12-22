@@ -27,6 +27,9 @@
     "subjectIri": {
       "$ref": "../../type/ontologyIri.json"
     },
+    "functionalSyntax": {
+      "$ref": "../../entity/data/ontologyAxiom.json#/properties/functionalSyntax"
+    },
     "expressions": {
       "type": "array",
       "items": {

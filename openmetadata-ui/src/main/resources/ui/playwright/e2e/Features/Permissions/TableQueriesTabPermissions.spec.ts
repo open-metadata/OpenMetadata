@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { DATA_CONSUMER_RULES } from '../../../constant/permission';
 import {
   PolicyClass,
@@ -77,9 +78,10 @@ const scenarioRules: Record<ScenarioName, PolicyRulesType[]> = {
   allowed: DATA_CONSUMER_RULES,
 };
 
-const queryText = `select id from pw_queries_tab_${uuid()}`;
-
 // Created in beforeAll: under fullyParallel the hook can run more than once per worker.
+// The query text must be regenerated too: the query is named by the checksum of its text
+// under the shared service and outlives the table's hard delete, so a reused text 409s.
+let queryText: string;
 let table: TableClass;
 let scenarios: Record<ScenarioName, { policy: PolicyClass; role: RolesClass }>;
 
@@ -152,12 +154,23 @@ const openTableWithRole = async (
   };
 };
 
+const BROWSER_FILE =
+  'src/test/browser/entity-matrix/TableQueriesTabPermissions.browser.test.tsx';
+const BROWSER_TEST = migratedTo.browser(BROWSER_FILE);
+// The browser test's persona fake supplies the Query permissions; the server's
+// answers for these roles are PermissionsResourceIT's.
+const QUERY_ACCESS_SPLIT = migratedTo.split(
+  BROWSER_FILE,
+  'PermissionsResourceIT#queryResourcePermissions_followTheRolesQueryViewRules'
+);
+
 test.describe(
   'Table Queries tab follows Query resource permissions',
   { tag: ['@Features', '@Governance'] },
   () => {
     test.beforeAll('Create table, query and roles', async ({ browser }) => {
       table = new TableClass();
+      queryText = `select id from pw_queries_tab_${uuid()}`;
       scenarios = {} as typeof scenarios;
 
       const { apiContext, afterAction } = await performAdminLogin(browser);
@@ -187,103 +200,113 @@ test.describe(
       await afterAction();
     });
 
-    test('hides the Queries tab and skips the count when Query view is denied', async ({
-      freshUserPage: { page, user },
-    }) => {
-      test.slow();
+    test(
+      'hides the Queries tab and skips the count when Query view is denied',
+      QUERY_ACCESS_SPLIT,
+      async ({ freshUserPage: { page, user } }) => {
+        test.slow();
 
-      const { countRequests, queryAccess } = await openTableWithRole(
-        page,
-        user,
-        scenarios.queryDenied.role
-      );
+        const { countRequests, queryAccess } = await openTableWithRole(
+          page,
+          user,
+          scenarios.queryDenied.role
+        );
 
-      expect(queryAccess.ViewBasic).toBe('deny');
-      await expect(page.getByTestId('schema')).toBeVisible();
-      await expect(page.getByTestId('lineage')).toBeVisible();
-      await expect(page.getByTestId('table_queries')).toHaveCount(0);
-      expect(countRequests).toHaveLength(0);
-    });
+        expect(queryAccess.ViewBasic).toBe('deny');
+        await expect(page.getByTestId('schema')).toBeVisible();
+        await expect(page.getByTestId('lineage')).toBeVisible();
+        await expect(page.getByTestId('table_queries')).toHaveCount(0);
+        expect(countRequests).toHaveLength(0);
+      }
+    );
 
-    test('hides the Queries tab when only Query ViewBasic is denied and ViewAll is allowed', async ({
-      freshUserPage: { page, user },
-    }) => {
-      test.slow();
+    test(
+      'hides the Queries tab when only Query ViewBasic is denied and ViewAll is allowed',
+      QUERY_ACCESS_SPLIT,
+      async ({ freshUserPage: { page, user } }) => {
+        test.slow();
 
-      const { countRequests, queryAccess } = await openTableWithRole(
-        page,
-        user,
-        scenarios.queryViewBasicDenied.role
-      );
+        const { countRequests, queryAccess } = await openTableWithRole(
+          page,
+          user,
+          scenarios.queryViewBasicDenied.role
+        );
 
-      expect(queryAccess.ViewBasic).toBe('deny');
-      expect(queryAccess.ViewAll).toBe('allow');
-      await expect(page.getByTestId('schema')).toBeVisible();
-      await expect(page.getByTestId('table_queries')).toHaveCount(0);
-      expect(countRequests).toHaveLength(0);
-    });
+        expect(queryAccess.ViewBasic).toBe('deny');
+        expect(queryAccess.ViewAll).toBe('allow');
+        await expect(page.getByTestId('schema')).toBeVisible();
+        await expect(page.getByTestId('table_queries')).toHaveCount(0);
+        expect(countRequests).toHaveLength(0);
+      }
+    );
 
-    test('keeps the Queries tab when Query view is only conditionally allowed', async ({
-      freshUserPage: { page, user },
-    }) => {
-      test.slow();
+    test(
+      'keeps the Queries tab when Query view is only conditionally allowed',
+      QUERY_ACCESS_SPLIT,
+      async ({ freshUserPage: { page, user } }) => {
+        test.slow();
 
-      const { queryAccess } = await openTableWithRole(
-        page,
-        user,
-        scenarios.queryViewConditional.role
-      );
+        const { queryAccess } = await openTableWithRole(
+          page,
+          user,
+          scenarios.queryViewConditional.role
+        );
 
-      expect(queryAccess.ViewBasic).toBe('conditionalAllow');
-      await expect(page.getByTestId('table_queries')).toBeVisible();
-    });
+        expect(queryAccess.ViewBasic).toBe('conditionalAllow');
+        await expect(page.getByTestId('table_queries')).toBeVisible();
+      }
+    );
 
-    test('keeps the Queries tab with a permission placeholder and no count when table ViewQueries is denied', async ({
-      freshUserPage: { page, user },
-    }) => {
-      test.slow();
+    test(
+      'keeps the Queries tab with a permission placeholder and no count when table ViewQueries is denied',
+      BROWSER_TEST,
+      async ({ freshUserPage: { page, user } }) => {
+        test.slow();
 
-      const { countRequests } = await openTableWithRole(
-        page,
-        user,
-        scenarios.tableViewQueriesDenied.role
-      );
+        const { countRequests } = await openTableWithRole(
+          page,
+          user,
+          scenarios.tableViewQueriesDenied.role
+        );
 
-      const queriesTab = page.getByTestId('table_queries');
-      await expect(queriesTab).toBeVisible();
-      await queriesTab.click();
+        const queriesTab = page.getByTestId('table_queries');
+        await expect(queriesTab).toBeVisible();
+        await queriesTab.click();
 
-      await expect(
-        page
-          .getByTestId('permission-error-placeholder')
-          .getByText(
-            "You don't have necessary permissions. Please check with the admin to get the View Queries permission."
-          )
-      ).toBeVisible();
-      expect(countRequests).toHaveLength(0);
-    });
+        await expect(
+          page
+            .getByTestId('permission-error-placeholder')
+            .getByText(
+              "You don't have necessary permissions. Please check with the admin to get the View Queries permission."
+            )
+        ).toBeVisible();
+        expect(countRequests).toHaveLength(0);
+      }
+    );
 
-    test('shows the Queries tab with its count and query when Query view is allowed', async ({
-      freshUserPage: { page, user },
-    }) => {
-      test.slow();
+    test(
+      'shows the Queries tab with its count and query when Query view is allowed',
+      BROWSER_TEST,
+      async ({ freshUserPage: { page, user } }) => {
+        test.slow();
 
-      const { countRequests } = await openTableWithRole(
-        page,
-        user,
-        scenarios.allowed.role
-      );
+        const { countRequests } = await openTableWithRole(
+          page,
+          user,
+          scenarios.allowed.role
+        );
 
-      const queriesTab = page.getByTestId('table_queries');
-      await expect(queriesTab.getByTestId('count')).toHaveText('1');
-      expect(countRequests).not.toHaveLength(0);
+        const queriesTab = page.getByTestId('table_queries');
+        await expect(queriesTab.getByTestId('count')).toHaveText('1');
+        expect(countRequests).not.toHaveLength(0);
 
-      await queriesTab.click();
-      await waitForAllLoadersToDisappear(page);
+        await queriesTab.click();
+        await waitForAllLoadersToDisappear(page);
 
-      await expect(
-        page.getByTestId('query-card').filter({ hasText: queryText })
-      ).toBeVisible();
-    });
+        await expect(
+          page.getByTestId('query-card').filter({ hasText: queryText })
+        ).toBeVisible();
+      }
+    );
   }
 );

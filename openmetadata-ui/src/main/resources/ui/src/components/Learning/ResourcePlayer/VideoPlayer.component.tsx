@@ -11,26 +11,35 @@
  *  limitations under the License.
  */
 
-import { Typography } from '@openmetadata/ui-core-components';
+import { Box, Typography } from '@openmetadata/ui-core-components';
 import React, { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LearningResource } from '../../../rest/learningResourceAPI';
-import { getSafeHttpUrl } from '../../../utils/StringUtils';
+import { getSafeEmbedUrl } from '../../../utils/StringUtils';
 import Loader from '../../common/Loader/Loader';
-import './video-player.less';
+import {
+  PLAYER_CONTAINER_CLASS,
+  PLAYER_IFRAME_CLASS,
+  PLAYER_LOADING_CLASS,
+  PLAYER_PADDING_CLASS,
+} from './ResourcePlayer.constants';
 
 interface VideoPlayerProps {
   resource: LearningResource;
 }
 
-const YOUTUBE_HOSTNAMES = [
+const YOUTUBE_HOSTNAMES = new Set([
   'youtube.com',
   'www.youtube.com',
   'm.youtube.com',
   'youtu.be',
-];
+]);
 
-const VIMEO_HOSTNAMES = ['vimeo.com', 'www.vimeo.com', 'player.vimeo.com'];
+const VIMEO_HOSTNAMES = new Set([
+  'vimeo.com',
+  'www.vimeo.com',
+  'player.vimeo.com',
+]);
 
 const buildYouTubeEmbedUrl = (videoId: string) =>
   `https://www.youtube.com/embed/${videoId}?enablejsapi=1&origin=${window.location.origin}`;
@@ -70,17 +79,17 @@ const getVimeoEmbedUrl = (parsedUrl: URL, originalUrl: string): string => {
   return videoId ? `https://player.vimeo.com/video/${videoId}` : originalUrl;
 };
 
-// Takes a URL getSafeHttpUrl has already accepted, so it always parses.
+// Takes a URL getSafeEmbedUrl has already accepted, so it always parses.
 const getEmbedUrl = (url: string): string => {
   const parsedUrl = new URL(url);
   const hostname = parsedUrl.hostname.toLowerCase();
 
-  if (YOUTUBE_HOSTNAMES.includes(hostname)) {
+  if (YOUTUBE_HOSTNAMES.has(hostname)) {
     // Handle different YouTube URL formats
     return getYouTubeEmbedUrl(parsedUrl, url);
   }
 
-  if (VIMEO_HOSTNAMES.includes(hostname)) {
+  if (VIMEO_HOSTNAMES.has(hostname)) {
     return getVimeoEmbedUrl(parsedUrl, url);
   }
 
@@ -91,10 +100,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ resource }) => {
   const { t } = useTranslation();
   const [isLoading, setIsLoading] = useState(true);
 
-  // Only an http(s) URL may become the frame's src: with allow-scripts and
-  // allow-same-origin, a javascript: or data: src would run as this page.
+  // allow-scripts with allow-same-origin: refuse non-web and same-origin URLs.
   const embedUrl = useMemo(() => {
-    const safeUrl = getSafeHttpUrl(resource.source.url);
+    const safeUrl = getSafeEmbedUrl(resource.source.url);
 
     return safeUrl && getEmbedUrl(safeUrl);
   }, [resource.source.url]);
@@ -114,10 +122,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ resource }) => {
   }
 
   return (
-    <div className="video-player-wrapper">
-      <div className="video-player-container">
+    <Box
+      align="center"
+      className={`video-player-wrapper ${PLAYER_PADDING_CLASS}`}
+      justify="center">
+      <div className={`video-player-container ${PLAYER_CONTAINER_CLASS}`}>
         {isLoading && (
-          <div className="video-player-loading">
+          <div className={`video-player-loading ${PLAYER_LOADING_CLASS}`}>
             <Loader />
           </div>
         )}
@@ -125,7 +136,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ resource }) => {
         <iframe
           allowFullScreen
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-          className="video-player-iframe"
+          className={`video-player-iframe ${PLAYER_IFRAME_CLASS}`}
           frameBorder="0"
           sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
           src={embedUrl}
@@ -133,6 +144,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ resource }) => {
           onLoad={handleLoad}
         />
       </div>
-    </div>
+    </Box>
   );
 };

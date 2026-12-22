@@ -27,6 +27,8 @@ import i18n from '../../../utils/i18next/LocalUtil';
 
 interface RelatedDataAssetsFormProps {
   initialOptions?: DataAssetOption[];
+  /** What the picker offers; defaults to every data asset an article can relate to. */
+  queryFilter?: Record<string, unknown>;
   onSubmit: (option: DataAssetOption[]) => Promise<void>;
   onCancel: () => void;
 }
@@ -48,6 +50,7 @@ const knowledgeCenterQueryFilter = {
 
 export const RelatedDataAssetsForm: FC<RelatedDataAssetsFormProps> = ({
   initialOptions,
+  queryFilter = knowledgeCenterQueryFilter,
   onCancel,
   onSubmit,
 }) => {
@@ -91,12 +94,7 @@ export const RelatedDataAssetsForm: FC<RelatedDataAssetsFormProps> = ({
         <Grid.Item
           className="layout-column gutter-row d-flex justify-end"
           span={24}>
-          <Box
-            inline
-            align="center"
-            className="layout-space layout-space-horizontal"
-            gap={2}
-            itemClassName="layout-space-item">
+          <Box align="center" gap={2}>
             <ButtonUtility
               data-testid="cancelDataAssets"
               icon={XClose}
@@ -120,7 +118,7 @@ export const RelatedDataAssetsForm: FC<RelatedDataAssetsFormProps> = ({
             initialOptions={initialOptions}
             placeholder={placeholder}
             popoverPlacement="top end"
-            queryFilter={knowledgeCenterQueryFilter}
+            queryFilter={queryFilter}
             renderTrigger={({ open }) => (
               <Pressable onClick={open}>
                 <Box

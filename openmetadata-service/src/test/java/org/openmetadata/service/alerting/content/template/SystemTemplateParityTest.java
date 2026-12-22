@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.github.jknack.handlebars.EscapingStrategy;
 import com.github.jknack.handlebars.Handlebars;
+import com.github.jknack.handlebars.Template;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -60,6 +61,7 @@ class SystemTemplateParityTest {
           "system-notification-logical-test-case-added",
           "system-notification-post-created",
           "system-notification-task-closed",
+          "system-notification-task-entity-created",
           "system-notification-task-entity-updated",
           "system-notification-task-resolved",
           "system-notification-thread-created",
@@ -135,19 +137,20 @@ class SystemTemplateParityTest {
     List<String> differences = new ArrayList<>();
     int renders = 0;
     for (String templateName : TEMPLATE_NAMES) {
-      JsonNode template = readJson(TEMPLATES + templateName + ".json");
+      List<ComparedField> template =
+          compileFields(templateName, readJson(TEMPLATES + templateName + ".json"));
       for (String resource : RESOURCES) {
         for (EventType eventType : EventType.values()) {
           ChangeEvent event = events.create(resource, eventType).withEventType(eventType);
           Map<String, Object> context = eventContext(event);
-          renders += compare(templateName, template, context, differences);
+          renders += compare(template, context, differences);
         }
         ChangeEvent changed =
             events
                 .create(resource, EventType.ENTITY_UPDATED)
                 .withEventType(EventType.ENTITY_UPDATED)
                 .withChangeDescription(changes());
-        renders += compare(templateName, template, eventContext(changed), differences);
+        renders += compare(template, eventContext(changed), differences);
       }
     }
 
@@ -184,29 +187,39 @@ class SystemTemplateParityTest {
         Map.of("content", "<p>Body &amp; more</p>", "organizationName", "Acme");
     List<String> differences = new ArrayList<>();
 
-    compare("envelope", envelope, context, differences);
+    compare(compileFields("envelope", envelope), context, differences);
 
     assertEquals(List.of(), differences);
   }
 
-  private int compare(
-      String name, JsonNode template, Map<String, Object> context, List<String> differences)
-      throws IOException {
-    int renders = 0;
+  // The reference engine compiles each template field once; the sandbox render under test still
+  // compiles on every call, as production does.
+  private List<ComparedField> compileFields(String name, JsonNode template) throws IOException {
+    List<ComparedField> fields = new ArrayList<>();
     for (String field : List.of("templateBody", "templateSubject")) {
       String source = template.path(field).asText("");
-      String expected = reference.compileInline(source).apply(context);
-      String actual = sandbox.render(source, context);
+      fields.add(new ComparedField(name, field, source, reference.compileInline(source)));
+    }
+    return fields;
+  }
+
+  private int compare(
+      List<ComparedField> fields, Map<String, Object> context, List<String> differences)
+      throws IOException {
+    for (ComparedField field : fields) {
+      String expected = field.reference().apply(context);
+      String actual = sandbox.render(field.source(), context);
       if (!expected.equals(actual)) {
         differences.add(
             String.format(
                 "%s %s for %s:%nexpected: %s%nactual:   %s",
-                name, field, context.get("event"), expected, actual));
+                field.name(), field.field(), context.get("event"), expected, actual));
       }
-      renders++;
     }
-    return renders;
+    return fields.size();
   }
+
+  private record ComparedField(String name, String field, String source, Template reference) {}
 
   // The context the alert delivery builds: the event, its entity as a map, and server settings.
   private static Map<String, Object> eventContext(ChangeEvent event) {

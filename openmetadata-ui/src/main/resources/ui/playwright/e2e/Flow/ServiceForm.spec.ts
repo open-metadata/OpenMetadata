@@ -13,6 +13,7 @@
 
 import { APIRequestContext } from '@playwright/test';
 import { PLAYWRIGHT_INGESTION_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { SERVICE_TYPE } from '../../constant/service';
 import {
   CERT_FILE,
@@ -67,6 +68,10 @@ const getIngestionBotToken = async (apiContext: APIRequestContext) => {
 };
 
 // use the admin user to login
+const BROWSER_TEST = migratedTo.browser(
+  'src/test/browser/service-connection/ServiceForm.browser.test.tsx'
+);
+
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
 test.describe(
@@ -91,223 +96,234 @@ test.describe(
     });
 
     test.describe('Superset', () => {
-      test('Verify form selects are working properly', async ({ page }) => {
-        test.slow();
+      test(
+        'Verify form selects are working properly',
+        BROWSER_TEST,
+        async ({ page }) => {
+          test.slow();
 
-        await page.goto('/dashboardServices/add-service', {
-          waitUntil: 'domcontentloaded',
-        });
-        await waitForAllLoadersToDisappear(page);
-        await selectServiceConnector(page, 'Superset');
+          await page.goto('/dashboardServices/add-service', {
+            waitUntil: 'domcontentloaded',
+          });
+          await waitForAllLoadersToDisappear(page);
+          await selectServiceConnector(page, 'Superset');
 
-        await page.fill('#service-name', 'test-superset');
-        await advanceToServiceConnectionStep(page);
+          await page.fill('#service-name', 'test-superset');
+          await advanceToServiceConnectionStep(page);
 
-        // Fill superset form details - 1
-        await fillSupersetFormDetails({ page, ...supersetFormDetails1 });
+          // Fill superset form details - 1
+          await fillSupersetFormDetails({ page, ...supersetFormDetails1 });
 
-        const testConnectionResponse1 = page.waitForResponse(
-          'api/v1/automations/workflows'
-        );
+          const testConnectionResponse1 = page.waitForResponse(
+            'api/v1/automations/workflows'
+          );
 
-        await page.getByTestId('test-connection-btn').click();
+          await page.getByTestId('test-connection-btn').click();
 
-        const testConnection1 = await (await testConnectionResponse1).json();
+          const testConnection1 = await (await testConnectionResponse1).json();
 
-        // Verify form details submission - 1
-        expect(testConnection1.request.connection.config.hostPort).toEqual(
-          supersetFormDetails1.hostPort
-        );
-        expect(
-          testConnection1.request.connection.config.connection.username
-        ).toEqual(supersetFormDetails1.connection.username);
-        expect(
-          testConnection1.request.connection.config.connection.provider
-        ).toEqual(supersetFormDetails1.connection.provider);
+          // Verify form details submission - 1
+          expect(testConnection1.request.connection.config.hostPort).toEqual(
+            supersetFormDetails1.hostPort
+          );
+          expect(
+            testConnection1.request.connection.config.connection.username
+          ).toEqual(supersetFormDetails1.connection.username);
+          expect(
+            testConnection1.request.connection.config.connection.provider
+          ).toEqual(supersetFormDetails1.connection.provider);
 
-        await page.getByTestId('test-connection-close').click();
+          await page.getByTestId('test-connection-close').click();
 
-        // Fill superset form details - 2
-        await fillSupersetFormDetails({ page, ...supersetFormDetails2 });
+          // Fill superset form details - 2
+          await fillSupersetFormDetails({ page, ...supersetFormDetails2 });
 
-        const testConnectionResponse2 = page.waitForResponse(
-          'api/v1/automations/workflows'
-        );
+          const testConnectionResponse2 = page.waitForResponse(
+            'api/v1/automations/workflows'
+          );
 
-        await page.getByTestId('test-connection-btn').click();
+          await page.getByTestId('test-connection-btn').click();
 
-        const testConnection2 = await (await testConnectionResponse2).json();
+          const testConnection2 = await (await testConnectionResponse2).json();
 
-        // Verify form details submission - 2
-        expect(testConnection2.request.connection.config.hostPort).toEqual(
-          supersetFormDetails2.hostPort
-        );
-        expect(
-          testConnection2.request.connection.config.connection.username
-        ).toEqual(supersetFormDetails2.connection.username);
-        expect(
-          testConnection2.request.connection.config.connection.provider
-        ).toEqual(supersetFormDetails2.connection.provider);
+          // Verify form details submission - 2
+          expect(testConnection2.request.connection.config.hostPort).toEqual(
+            supersetFormDetails2.hostPort
+          );
+          expect(
+            testConnection2.request.connection.config.connection.username
+          ).toEqual(supersetFormDetails2.connection.username);
+          expect(
+            testConnection2.request.connection.config.connection.provider
+          ).toEqual(supersetFormDetails2.connection.provider);
 
-        await page.getByTestId('test-connection-close').click();
+          await page.getByTestId('test-connection-close').click();
 
-        // Fill superset form details - 3
-        await fillSupersetFormDetails({ page, ...supersetFormDetails3 });
+          // Fill superset form details - 3
+          await fillSupersetFormDetails({ page, ...supersetFormDetails3 });
 
-        const testConnectionResponse3 = page.waitForResponse(
-          'api/v1/automations/workflows'
-        );
+          const testConnectionResponse3 = page.waitForResponse(
+            'api/v1/automations/workflows'
+          );
 
-        await page.getByTestId('test-connection-btn').click();
+          await page.getByTestId('test-connection-btn').click();
 
-        const testConnection3 = await (await testConnectionResponse3).json();
+          const testConnection3 = await (await testConnectionResponse3).json();
 
-        // Verify form details submission - 3
-        expect(testConnection3.request.connection.config.hostPort).toEqual(
-          supersetFormDetails3.hostPort
-        );
-        expect(
-          testConnection3.request.connection.config.connection.username
-        ).toEqual(supersetFormDetails3.connection.username);
-        expect(
-          testConnection3.request.connection.config.connection.hostPort
-        ).toEqual(supersetFormDetails3.connection.hostPort);
-        expect(
-          testConnection3.request.connection.config.connection.database
-        ).toEqual(supersetFormDetails3.connection.database);
-        expect(
-          testConnection3.request.connection.config.connection.scheme
-        ).toEqual(supersetFormDetails3.connection.scheme);
+          // Verify form details submission - 3
+          expect(testConnection3.request.connection.config.hostPort).toEqual(
+            supersetFormDetails3.hostPort
+          );
+          expect(
+            testConnection3.request.connection.config.connection.username
+          ).toEqual(supersetFormDetails3.connection.username);
+          expect(
+            testConnection3.request.connection.config.connection.hostPort
+          ).toEqual(supersetFormDetails3.connection.hostPort);
+          expect(
+            testConnection3.request.connection.config.connection.database
+          ).toEqual(supersetFormDetails3.connection.database);
+          expect(
+            testConnection3.request.connection.config.connection.scheme
+          ).toEqual(supersetFormDetails3.connection.scheme);
 
-        await page.getByTestId('test-connection-close').click();
+          await page.getByTestId('test-connection-close').click();
 
-        // Fill superset form details - 4
-        await fillSupersetFormDetails({ page, ...supersetFormDetails4 });
+          // Fill superset form details - 4
+          await fillSupersetFormDetails({ page, ...supersetFormDetails4 });
 
-        const testConnectionResponse4 = page.waitForResponse(
-          'api/v1/automations/workflows'
-        );
+          const testConnectionResponse4 = page.waitForResponse(
+            'api/v1/automations/workflows'
+          );
 
-        await page.getByTestId('test-connection-btn').click();
+          await page.getByTestId('test-connection-btn').click();
 
-        const testConnection4 = await (await testConnectionResponse4).json();
+          const testConnection4 = await (await testConnectionResponse4).json();
 
-        // Verify form details submission - 4
-        expect(testConnection4.request.connection.config.hostPort).toEqual(
-          supersetFormDetails4.hostPort
-        );
-        expect(
-          testConnection4.request.connection.config.connection.username
-        ).toEqual(supersetFormDetails4.connection.username);
-        expect(
-          testConnection4.request.connection.config.connection.hostPort
-        ).toEqual(supersetFormDetails4.connection.hostPort);
-        expect(
-          testConnection4.request.connection.config.connection.scheme
-        ).toEqual(supersetFormDetails4.connection.scheme);
-      });
+          // Verify form details submission - 4
+          expect(testConnection4.request.connection.config.hostPort).toEqual(
+            supersetFormDetails4.hostPort
+          );
+          expect(
+            testConnection4.request.connection.config.connection.username
+          ).toEqual(supersetFormDetails4.connection.username);
+          expect(
+            testConnection4.request.connection.config.connection.hostPort
+          ).toEqual(supersetFormDetails4.connection.hostPort);
+          expect(
+            testConnection4.request.connection.config.connection.scheme
+          ).toEqual(supersetFormDetails4.connection.scheme);
+        }
+      );
 
-      test('Verify SSL cert upload with long filename and UI overflow handling', async ({
-        page,
-      }) => {
-        await page.goto('/dashboardServices/add-service', {
-          waitUntil: 'domcontentloaded',
-        });
-        await waitForAllLoadersToDisappear(page);
-        await selectServiceConnector(page, 'Superset');
+      test(
+        'Verify SSL cert upload with long filename and UI overflow handling',
+        BROWSER_TEST,
+        async ({ page }) => {
+          await page.goto('/dashboardServices/add-service', {
+            waitUntil: 'domcontentloaded',
+          });
+          await waitForAllLoadersToDisappear(page);
+          await selectServiceConnector(page, 'Superset');
 
-        await page.fill('#service-name', 'test-superset');
-        await advanceToServiceConnectionStep(page);
+          await page.fill('#service-name', 'test-superset');
+          await advanceToServiceConnectionStep(page);
 
-        await fillSupersetFormDetails({ page, ...supersetFormDetails1 });
+          await fillSupersetFormDetails({ page, ...supersetFormDetails1 });
 
-        await page
-          .getByRole('button', { name: 'Show advanced credential' })
-          .click();
+          await page
+            .getByRole('button', { name: 'Show advanced credential' })
+            .click();
 
-        // Upload the test certificate file
-        const caCertificateField = page.locator(
-          '[data-field-name="caCertificate"]'
-        );
-        // main's locator, this branch's in-memory file. Uploading a buffer
-        // keeps the name the assertion below checks under this test's control
-        // and needs no temp file on disk, so there is nothing to write in a
-        // hook or clean up afterwards.
-        await caCertificateField.locator('input[type="file"]').setInputFiles({
-          name: CERT_FILE,
-          mimeType: 'application/x-pem-file',
-          buffer: Buffer.from(CERT_FILE),
-        });
+          // Upload the test certificate file
+          const caCertificateField = page.locator(
+            '[data-field-name="caCertificate"]'
+          );
+          // main's locator, this branch's in-memory file. Uploading a buffer
+          // keeps the name the assertion below checks under this test's control
+          // and needs no temp file on disk, so there is nothing to write in a
+          // hook or clean up afterwards.
+          await caCertificateField.locator('input[type="file"]').setInputFiles({
+            name: CERT_FILE,
+            mimeType: 'application/x-pem-file',
+            buffer: Buffer.from(CERT_FILE),
+          });
 
-        // An attached credential is represented by its chip, not by its content
-        // in the paste box — the two would otherwise show the same secret twice.
-        // The chip carrying the (very long) file name is what has to survive
-        // without overflowing.
-        await expect(
-          caCertificateField.getByTestId('credential-file-name')
-        ).toHaveText(CERT_FILE);
+          // An attached credential is represented by its chip, not by its content
+          // in the paste box — the two would otherwise show the same secret twice.
+          // The chip carrying the (very long) file name is what has to survive
+          // without overflowing.
+          await expect(
+            caCertificateField.getByTestId('credential-file-name')
+          ).toHaveText(CERT_FILE);
 
-        // Verify the certificate content is sent correctly.
-        const testConnectionResponse1 = page.waitForResponse(
-          'api/v1/automations/workflows'
-        );
+          // Assert on what the form sent: caCertificate is a password field, so
+          // the server masks it in the workflow response.
+          const testConnectionRequest = page.waitForRequest(
+            (request) =>
+              request.url().endsWith('/api/v1/automations/workflows') &&
+              request.method() === 'POST'
+          );
 
-        await page.getByTestId('test-connection-btn').click();
+          await page.getByTestId('test-connection-btn').click();
 
-        const testConnection1 = await (await testConnectionResponse1).json();
+          const testConnection1 = (await testConnectionRequest).postDataJSON();
 
-        // Verify form details submission - 1
-        expect(
-          testConnection1.request.connection.config.connection.sslConfig
-            .caCertificate
-        ).toEqual(CERT_FILE);
+          expect(
+            testConnection1.request.connection.config.connection.sslConfig
+              .caCertificate
+          ).toEqual(CERT_FILE);
 
-        await page.getByTestId('test-connection-close').click();
-      });
+          await page.getByTestId('test-connection-close').click();
+        }
+      );
     });
 
     test.describe('Database service', () => {
-      test('Verify service name field validation errors', async ({
-        browser,
-        page,
-      }) => {
-        test.slow();
+      test(
+        'Verify service name field validation errors',
+        BROWSER_TEST,
+        async ({ browser, page }) => {
+          test.slow();
 
-        await page.goto('/databaseServices/add-service', {
-          waitUntil: 'domcontentloaded',
-        });
-        await waitForAllLoadersToDisappear(page);
+          await page.goto('/databaseServices/add-service', {
+            waitUntil: 'domcontentloaded',
+          });
+          await waitForAllLoadersToDisappear(page);
 
-        await selectServiceConnector(page, 'BigQuery');
+          await selectServiceConnector(page, 'BigQuery');
 
-        await expect(page.getByTestId('next-button')).toBeDisabled();
+          await expect(page.getByTestId('next-button')).toBeDisabled();
 
-        await page.locator('#service-name').click();
-        await page.locator('#service-name').fill(`${SERVICE_NAMES.service1}`);
-        await advanceToServiceConnectionStep(page);
+          await page.locator('#service-name').click();
+          await page.locator('#service-name').fill(`${SERVICE_NAMES.service1}`);
+          await advanceToServiceConnectionStep(page);
 
-        const { apiContext, afterAction } = await createNewPage(browser);
-        const databaseService = new DatabaseServiceClass(
-          SERVICE_NAMES.service1
-        );
-        await databaseService.create(apiContext);
-        await afterAction();
+          const { apiContext, afterAction } = await createNewPage(browser);
+          const databaseService = new DatabaseServiceClass(
+            SERVICE_NAMES.service1
+          );
+          await databaseService.create(apiContext);
+          await afterAction();
 
-        await page.goto('/databaseServices/add-service', {
-          waitUntil: 'domcontentloaded',
-        });
-        await waitForAllLoadersToDisappear(page);
-        await selectServiceConnector(page, 'Databricks');
+          await page.goto('/databaseServices/add-service', {
+            waitUntil: 'domcontentloaded',
+          });
+          await waitForAllLoadersToDisappear(page);
+          await selectServiceConnector(page, 'Databricks');
 
-        await page.locator('#service-name').click();
-        await page.locator('#service-name').fill(`${SERVICE_NAMES.service1}`);
+          await page.locator('#service-name').click();
+          await page.locator('#service-name').fill(`${SERVICE_NAMES.service1}`);
 
-        await expect(
-          page.getByTestId('service-name-card').locator('[slot="errorMessage"]')
-        ).toContainText(
-          `A database service named ${SERVICE_NAMES.service1} already exists. `
-        );
-      });
+          await expect(
+            page
+              .getByTestId('service-name-card')
+              .locator('[slot="errorMessage"]')
+          ).toContainText(
+            `A database service named ${SERVICE_NAMES.service1} already exists. `
+          );
+        }
+      );
 
       test.afterAll(async ({ browser }) => {
         const { apiContext, afterAction } = await createNewPage(browser);
@@ -324,79 +340,81 @@ test.describe(
     });
 
     test.describe('Looker', () => {
-      test('Verify if string input inside oneOf config works properly', async ({
-        page,
-      }) => {
-        await page.goto('/dashboardServices/add-service', {
-          waitUntil: 'domcontentloaded',
-        });
-        await waitForAllLoadersToDisappear(page);
+      test(
+        'Verify if string input inside oneOf config works properly',
+        BROWSER_TEST,
+        async ({ page }) => {
+          await page.goto('/dashboardServices/add-service', {
+            waitUntil: 'domcontentloaded',
+          });
+          await waitForAllLoadersToDisappear(page);
 
-        await selectServiceConnector(page, 'Looker');
+          await selectServiceConnector(page, 'Looker');
 
-        await page.locator('#service-name').click();
-        await page.locator('#service-name').fill(`${SERVICE_NAMES.service2}`);
-        await advanceToServiceConnectionStep(page);
-        await selectIngestionRunnerFromDropdown(page, COLLATE_SAAS_RUNNER);
+          await page.locator('#service-name').click();
+          await page.locator('#service-name').fill(`${SERVICE_NAMES.service2}`);
+          await advanceToServiceConnectionStep(page);
+          await selectIngestionRunnerFromDropdown(page, COLLATE_SAAS_RUNNER);
 
-        await page.locator(String.raw`#root\/clientId`).clear();
-        await page.fill(
-          String.raw`#root\/clientId`,
-          lookerFormDetails.clientId
-        );
+          await page.locator(String.raw`#root\/clientId`).clear();
+          await page.fill(
+            String.raw`#root\/clientId`,
+            lookerFormDetails.clientId
+          );
 
-        await page.locator(String.raw`#root\/clientSecret`).clear();
-        await page.fill(
-          String.raw`#root\/clientSecret`,
-          lookerFormDetails.clientSecret
-        );
+          await page.locator(String.raw`#root\/clientSecret`).clear();
+          await page.fill(
+            String.raw`#root\/clientSecret`,
+            lookerFormDetails.clientSecret
+          );
 
-        await page.locator(String.raw`#root\/hostPort`).clear();
-        await page.fill(
-          String.raw`#root\/hostPort`,
-          lookerFormDetails.hostPort
-        );
-        await page.getByTestId('connection-section-scope').click();
+          await page.locator(String.raw`#root\/hostPort`).clear();
+          await page.fill(
+            String.raw`#root\/hostPort`,
+            lookerFormDetails.hostPort
+          );
+          await page.getByTestId('connection-section-scope').click();
 
-        await selectOneOfOption(
-          page,
-          'root/gitCredentials',
-          'select-widget-root/gitCredentials__oneof_select',
-          'Local Path'
-        );
+          await selectOneOfOption(
+            page,
+            'root/gitCredentials',
+            'select-widget-root/gitCredentials__oneof_select',
+            'Local Path'
+          );
 
-        await page.locator(String.raw`#root\/gitCredentials`).waitFor({
-          state: 'visible',
-        });
+          await page.locator(String.raw`#root\/gitCredentials`).waitFor({
+            state: 'visible',
+          });
 
-        await page.locator(String.raw`#root\/gitCredentials`).clear();
-        await page.fill(
-          String.raw`#root\/gitCredentials`,
-          lookerFormDetails.gitCredentials
-        );
+          await page.locator(String.raw`#root\/gitCredentials`).clear();
+          await page.fill(
+            String.raw`#root\/gitCredentials`,
+            lookerFormDetails.gitCredentials
+          );
 
-        const testConnectionResponse = page.waitForResponse(
-          'api/v1/automations/workflows'
-        );
+          const testConnectionResponse = page.waitForResponse(
+            'api/v1/automations/workflows'
+          );
 
-        await page.getByTestId('test-connection-btn').click();
+          await page.getByTestId('test-connection-btn').click();
 
-        const testConnection = await (await testConnectionResponse).json();
+          const testConnection = await (await testConnectionResponse).json();
 
-        // Verify form details submission
-        expect(testConnection.request.connection.config.clientId).toEqual(
-          lookerFormDetails.clientId
-        );
-        expect(testConnection.request.connection.config.hostPort).toEqual(
-          lookerFormDetails.hostPort
-        );
-        expect(testConnection.request.connection.config.type).toEqual(
-          lookerFormDetails.type
-        );
-        expect(testConnection.request.connection.config.gitCredentials).toEqual(
-          lookerFormDetails.gitCredentials
-        );
-      });
+          // Verify form details submission
+          expect(testConnection.request.connection.config.clientId).toEqual(
+            lookerFormDetails.clientId
+          );
+          expect(testConnection.request.connection.config.hostPort).toEqual(
+            lookerFormDetails.hostPort
+          );
+          expect(testConnection.request.connection.config.type).toEqual(
+            lookerFormDetails.type
+          );
+          expect(
+            testConnection.request.connection.config.gitCredentials
+          ).toEqual(lookerFormDetails.gitCredentials);
+        }
+      );
     });
 
     // Regression coverage for issue #25434:
@@ -560,65 +578,188 @@ test.describe(
       });
     });
 
-    test.describe('Test Connection service name validation', () => {
-      test('should show service name error and not open modal when test connection clicked without service name', async ({
-        page,
-      }) => {
-        await page.goto('/databaseServices/add-service', {
-          waitUntil: 'domcontentloaded',
-        });
-        await waitForAllLoadersToDisappear(page);
+    // Clearing `csvEscapeChar` disables CSV escaping, so the form must send an
+    // empty string instead of dropping the field and restoring the backslash
+    // default (issue #35778).
+    test.describe('Datalake', () => {
+      const datalakeService = new DatabaseServiceClass(
+        `pw-datalake-csv-escape-${uuid()}`,
+        {
+          serviceType: 'Datalake',
+          connection: {
+            config: {
+              type: 'Datalake',
+              configSource: {
+                securityConfig: {
+                  awsAccessKeyId: 'aws-access-key-id',
+                  awsSecretAccessKey: 'aws-secret-access-key',
+                  awsRegion: 'us-east-1',
+                },
+              },
+              bucketName: 'pw-bucket',
+            },
+          },
+        }
+      );
 
-        await selectServiceConnector(page, 'Mysql');
-        await waitForServiceConnectionForm(page);
-
-        // Click test connection without filling service name
-        await page.getByTestId('test-connection-btn').click();
-
-        // Service name error should appear on the name card
-        await expect(
-          page.getByTestId('service-name-card').locator('[slot="errorMessage"]')
-        ).toContainText('Service Name is required.');
-
-        // Test connection modal must NOT have opened
-        await expect(
-          page.getByTestId('test-connection-status-modal')
-        ).not.toBeVisible();
+      test.beforeAll('Create Datalake service', async ({ browser }) => {
+        const { apiContext, afterAction } = await createNewPage(browser);
+        await datalakeService.create(apiContext);
+        await afterAction();
       });
 
-      test('should include service name in missing required field count shown on test connection card', async ({
+      test.afterAll('Cleanup Datalake service', async ({ browser }) => {
+        const { apiContext, afterAction } = await createNewPage(browser);
+        await datalakeService.delete(apiContext);
+        await afterAction();
+      });
+
+      test('should persist an empty csvEscapeChar when the field is cleared', async ({
+        browser,
         page,
       }) => {
-        await page.goto('/databaseServices/add-service', {
-          waitUntil: 'domcontentloaded',
-        });
-        await waitForAllLoadersToDisappear(page);
-
-        await selectServiceConnector(page, 'Mysql');
-        await waitForServiceConnectionForm(page);
-
-        // The test connection description should warn about filling required fields
-        // (service name counts as one of those required fields)
-        await expect(page.getByTestId('message-container')).toContainText(
-          'more required field'
+        await visitServiceDetailsPage(
+          page,
+          {
+            name: datalakeService.entity.name,
+            type: SERVICE_TYPE.Database,
+          },
+          false,
+          false
         );
-      });
 
-      test('should focus the service name input when test connection is clicked without a name', async ({
-        page,
-      }) => {
-        await page.goto('/databaseServices/add-service', {
-          waitUntil: 'domcontentloaded',
-        });
+        await page.getByRole('tab', { name: 'Connection' }).click();
+        await page.getByTestId('edit-connection-button').click();
         await waitForAllLoadersToDisappear(page);
-
-        await selectServiceConnector(page, 'Mysql');
         await waitForServiceConnectionForm(page);
 
-        await page.getByTestId('test-connection-btn').click();
+        await page.getByTestId('connection-section-scope').click();
 
-        await expect(page.getByTestId('service-name')).toBeFocused();
+        const escapeInput = page.locator(String.raw`#root\/csvEscapeChar`);
+
+        await expect(escapeInput).toHaveValue('\\');
+        await escapeInput.clear();
+        await expect(escapeInput).toHaveValue('');
+
+        const patchResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/services/databaseServices') &&
+            response.request().method() === 'PATCH'
+        );
+
+        await page.getByTestId('next-button').click();
+        await page.getByRole('button', { name: 'Save' }).click();
+
+        const patch = await patchResponse;
+
+        expect(patch.status()).toBe(200);
+
+        const patchBody = patch.request().postDataJSON() as Array<{
+          op: string;
+          path: string;
+          value?: unknown;
+        }>;
+        const escapeOp = patchBody.find(
+          (op) => op.path === '/connection/config/csvEscapeChar'
+        );
+
+        expect(escapeOp?.value).toBe('');
+
+        const { apiContext, afterAction } = await createNewPage(browser);
+        try {
+          const serviceResponse = await apiContext.get(
+            `/api/v1/services/databaseServices/${datalakeService.entityResponseData['id']}`
+          );
+
+          expect(serviceResponse.status()).toBe(200);
+
+          const service = await serviceResponse.json();
+
+          expect(service.connection.config.csvEscapeChar).toBe('');
+        } finally {
+          await afterAction();
+        }
+
+        await waitForAllLoadersToDisappear(page);
+        await page.getByTestId('edit-connection-button').click();
+        await waitForAllLoadersToDisappear(page);
+        await waitForServiceConnectionForm(page);
+
+        await page.getByTestId('connection-section-scope').click();
+
+        await expect(
+          page.locator(String.raw`#root\/csvEscapeChar`)
+        ).toHaveValue('');
       });
+    });
+
+    test.describe('Test Connection service name validation', () => {
+      test(
+        'should show service name error and not open modal when test connection clicked without service name',
+        BROWSER_TEST,
+        async ({ page }) => {
+          await page.goto('/databaseServices/add-service', {
+            waitUntil: 'domcontentloaded',
+          });
+          await waitForAllLoadersToDisappear(page);
+
+          await selectServiceConnector(page, 'Mysql');
+          await waitForServiceConnectionForm(page);
+
+          // Click test connection without filling service name
+          await page.getByTestId('test-connection-btn').click();
+
+          // Service name error should appear on the name card
+          await expect(
+            page
+              .getByTestId('service-name-card')
+              .locator('[slot="errorMessage"]')
+          ).toContainText('Service Name is required.');
+
+          // Test connection modal must NOT have opened
+          await expect(
+            page.getByTestId('test-connection-status-modal')
+          ).not.toBeVisible();
+        }
+      );
+
+      test(
+        'should include service name in missing required field count shown on test connection card',
+        BROWSER_TEST,
+        async ({ page }) => {
+          await page.goto('/databaseServices/add-service', {
+            waitUntil: 'domcontentloaded',
+          });
+          await waitForAllLoadersToDisappear(page);
+
+          await selectServiceConnector(page, 'Mysql');
+          await waitForServiceConnectionForm(page);
+
+          // The test connection description should warn about filling required fields
+          // (service name counts as one of those required fields)
+          await expect(page.getByTestId('message-container')).toContainText(
+            'more required field'
+          );
+        }
+      );
+
+      test(
+        'should focus the service name input when test connection is clicked without a name',
+        BROWSER_TEST,
+        async ({ page }) => {
+          await page.goto('/databaseServices/add-service', {
+            waitUntil: 'domcontentloaded',
+          });
+          await waitForAllLoadersToDisappear(page);
+
+          await selectServiceConnector(page, 'Mysql');
+          await waitForServiceConnectionForm(page);
+
+          await page.getByTestId('test-connection-btn').click();
+
+          await expect(page.getByTestId('service-name')).toBeFocused();
+        }
+      );
     });
   }
 );

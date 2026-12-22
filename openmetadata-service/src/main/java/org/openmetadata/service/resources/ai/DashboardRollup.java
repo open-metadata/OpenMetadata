@@ -38,6 +38,7 @@ import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.type.AICompliance;
 import org.openmetadata.schema.type.AIComplianceRecord;
 import org.openmetadata.schema.type.AIDetection;
+import org.openmetadata.schema.type.ComplianceFramework;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
@@ -68,11 +69,11 @@ final class DashboardRollup {
 
   private DashboardRollup() {}
 
-  static AIGovernanceDashboardResponse compute() {
+  static AIGovernanceDashboardResponse compute(final AIGovernanceAssetReader reader) {
     List<RolledAsset> assets = new ArrayList<>();
-    collectAssets(Entity.AI_APPLICATION, "owners,domains,governanceMetadata", assets);
-    collectAssets(Entity.MCP_SERVER, "owners,domains,governanceMetadata", assets);
-    collectAssets(Entity.LLM_MODEL, "owners,domains,governanceStatus,detection", assets);
+    collectAssets(reader, Entity.AI_APPLICATION, "owners,domains,governanceMetadata", assets);
+    collectAssets(reader, Entity.MCP_SERVER, "owners,domains,governanceMetadata", assets);
+    collectAssets(reader, Entity.LLM_MODEL, "owners,domains,governanceStatus,detection", assets);
 
     return new AIGovernanceDashboardResponse()
         .withEstateStats(estateStats(assets))
@@ -83,21 +84,13 @@ final class DashboardRollup {
         .withGeneratedAt(System.currentTimeMillis());
   }
 
-  private static void collectAssets(String entityType, String fields, List<RolledAsset> out) {
+  private static void collectAssets(
+      final AIGovernanceAssetReader reader,
+      String entityType,
+      String fields,
+      List<RolledAsset> out) {
     try {
-      EntityRepository<? extends EntityInterface<?>> repository =
-          Entity.getEntityRepository(entityType);
-      Fields parsedFields = repository.getFields(fields);
-      ListFilter filter = new ListFilter();
-      String after = null;
-      do {
-        ResultList<? extends EntityInterface<?>> page =
-            repository.listAfter(null, parsedFields, filter, PAGE_SIZE, after);
-        for (EntityInterface<?> entity : page.getData()) {
-          out.add(RolledAsset.from(entityType, entity));
-        }
-        after = page.getPaging() == null ? null : page.getPaging().getAfter();
-      } while (after != null);
+      reader.forEach(entityType, fields, entity -> out.add(RolledAsset.from(entityType, entity)));
     } catch (Exception error) {
       LOG.warn("Dashboard rollup: failed to list {}", entityType, error);
     }
@@ -214,9 +207,24 @@ final class DashboardRollup {
 
   private static void collectEnabledFramework(EntityInterface<?> entity, Map<String, Long> out) {
     if (entity instanceof AIGovernanceFramework framework
-        && Boolean.TRUE.equals(framework.getEnabled())
-        && framework.getName() != null) {
-      out.put(framework.getName().toUpperCase(Locale.ROOT), framework.getNextDeadline());
+        && Boolean.TRUE.equals(framework.getEnabled())) {
+      // Key the deadline by the resolved ComplianceFramework enum so it matches the readiness
+      // buckets (which are keyed by the enum value stored on each compliance record) even when
+      // the framework's free-form name does not equal an enum value.
+      ComplianceFramework resolved = ComplianceFrameworkResolver.resolve(framework);
+      if (resolved != null) {
+        // A source and its fork can share an enum but carry different deadlines (or none). Keep
+        // the earliest non-null deadline so the dashboard never highlights a later one over the
+        // nearest for the same enum.
+        String key = resolved.value().toUpperCase(Locale.ROOT);
+        Long candidate = framework.getNextDeadline();
+        Long existing = out.get(key);
+        if (existing == null) {
+          out.put(key, candidate);
+        } else if (candidate != null && candidate < existing) {
+          out.put(key, candidate);
+        }
+      }
     }
   }
 

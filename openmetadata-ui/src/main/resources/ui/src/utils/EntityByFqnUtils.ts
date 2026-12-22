@@ -12,9 +12,11 @@
  */
 
 import { EntityUnion } from '../components/Explore/ExplorePage.interface';
+import { AI_REGISTRY_ASSETS } from '../constants/aiRegistry.constants';
 import { EntityType, TabSpecificField } from '../enums/entity.enum';
 import { ServiceCategoryPlural } from '../enums/service.enum';
 import { Include } from '../generated/type/include';
+import { getRegistryAsset } from '../rest/aiRegistryAPI';
 import { getAlertsFromName } from '../rest/alertsAPI';
 import { getApiCollectionByFQN } from '../rest/apiCollectionsAPI';
 import { getApiEndPointByFQN } from '../rest/apiEndpointsAPI';
@@ -73,6 +75,10 @@ const SERVICE_ENTITY_TYPES: readonly (keyof typeof ServiceCategoryPlural)[] = [
 ];
 
 const entityByFqnHandlerEntries: [string, EntityByFqnHandler][] = [
+  ...AI_REGISTRY_ASSETS.map<[string, EntityByFqnHandler]>(({ entityType }) => [
+    entityType,
+    (fqn, fields) => getRegistryAsset(entityType, fqn, fields),
+  ]),
   [EntityType.TABLE, (fqn, fields) => getTableDetailsByFQN(fqn, { fields })],
   [
     EntityType.TEST_CASE,
@@ -181,7 +187,10 @@ const entityByFqnHandlerEntries: [string, EntityByFqnHandler][] = [
   [EntityType.USER, (fqn) => getUserByName(fqn)],
   [EntityType.TEST_SUITE, (fqn) => getTestSuiteByName(fqn)],
   [EntityType.KPI, (fqn) => getKPIByName(fqn)],
-  [EntityType.SEARCH_INDEX, (fqn) => getSearchIndexDetailsByFQN(fqn)],
+  [
+    EntityType.SEARCH_INDEX,
+    (fqn, fields) => getSearchIndexDetailsByFQN(fqn, { fields }),
+  ],
   [
     EntityType.APP_MARKET_PLACE_DEFINITION,
     (fqn) => getMarketPlaceApplicationByFqn(fqn),

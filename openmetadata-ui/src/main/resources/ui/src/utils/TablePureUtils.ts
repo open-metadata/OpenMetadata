@@ -147,9 +147,7 @@ export const generateEntityLink = (fqn: string, includeColumn = false) => {
   return EntityLink.getTableEntityLink(fqn);
 };
 
-export const getAllRowKeysByKeyName = <
-  T extends Column | Field | SearchIndexField
->(
+export const getAllRowKeysByKeyName = <T extends { children?: unknown[] }>(
   data: T[],
   keyName: keyof T
 ) => {
@@ -335,6 +333,18 @@ export const createTableConstraintObject = (
   type: ConstraintType
 ) =>
   isEmpty(constraints) ? [] : [{ columns: constraints, constraintType: type }];
+
+export const getConstraintGroupLabel = (index: number): string => {
+  let label = '';
+  let remaining = index;
+
+  do {
+    label = String.fromCharCode(65 + (remaining % 26)) + label;
+    remaining = Math.floor(remaining / 26) - 1;
+  } while (remaining >= 0);
+
+  return label;
+};
 
 export const getColumnOptionsFromTableColumn = (
   columns: Column[],
@@ -580,6 +590,88 @@ export const findFieldByFQN = <
   }
 
   return undefined;
+};
+
+const compareNullsLast = <V>(
+  a: V | undefined,
+  b: V | undefined,
+  compare: (x: V, y: V) => number
+): number => {
+  if (a === undefined || a === null) {
+    return b === undefined || b === null ? 0 : 1;
+  }
+  if (b === undefined || b === null) {
+    return -1;
+  }
+
+  return compare(a, b);
+};
+
+const compareCaseInsensitive = (x: string, y: string): number => {
+  const left = x.toLowerCase();
+  const right = y.toLowerCase();
+
+  if (left === right) {
+    return 0;
+  }
+
+  return left < right ? -1 : 1;
+};
+
+// The label a column shows: its display name, or its name when the display name is blank.
+// Mirrors ChildFieldPageReader.shownName.
+const shownColumnName = (column: { name?: string; displayName?: string }) =>
+  column.displayName?.trim() ? column.displayName : column.name;
+
+/**
+ * Page (1-based) of the server-paginated column list that holds `targetFqn`, or of its
+ * top-level ancestor when the target is nested. The ordering must stay in lockstep with the
+ * backend's ColumnSortOrder.comparator so the computed page matches what the API returns.
+ * ADR:2026-11-24-column-deep-link-page-mirrors-server-column-sort
+ */
+export const getColumnPageForFqn = <
+  T extends {
+    name?: string;
+    displayName?: string;
+    ordinalPosition?: number;
+    fullyQualifiedName?: string;
+    children?: T[];
+  }
+>(
+  columns: T[],
+  targetFqn: string,
+  sortBy: 'name' | 'displayName' | 'ordinalPosition',
+  sortOrder: 'asc' | 'desc',
+  pageSize: number
+): number | undefined => {
+  const direction = sortOrder === 'desc' ? -1 : 1;
+  const compareColumns = (a: T, b: T): number => {
+    if (sortBy === 'ordinalPosition') {
+      return compareNullsLast(
+        a.ordinalPosition,
+        b.ordinalPosition,
+        (x, y) => x - y
+      );
+    }
+    const byName = compareNullsLast(a.name, b.name, compareCaseInsensitive);
+    if (sortBy === 'name') {
+      return byName;
+    }
+
+    return (
+      compareNullsLast(
+        shownColumnName(a),
+        shownColumnName(b),
+        compareCaseInsensitive
+      ) || byName
+    );
+  };
+  const sorted = [...columns].sort((a, b) => direction * compareColumns(a, b));
+  const index = sorted.findIndex((column) =>
+    findFieldByFQN([column], targetFqn)
+  );
+
+  return index === -1 ? undefined : Math.floor(index / pageSize) + 1;
 };
 
 export const fieldExistsByFQN = <

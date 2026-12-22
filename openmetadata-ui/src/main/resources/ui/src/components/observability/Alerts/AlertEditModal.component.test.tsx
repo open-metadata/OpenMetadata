@@ -77,6 +77,7 @@ jest.mock('./AlertAiForm.component', () => ({
       <span data-testid="form-name">{value.name}</span>
       <span data-testid="form-display-name">{value.displayName}</span>
       <span data-testid="form-show-hint">{String(showHint)}</span>
+      <span data-testid="form-enabled">{String(value.enabled)}</span>
       <button
         data-testid="change-form"
         onClick={() => onChange({ ...value, name: 'updated-alert' })}>
@@ -166,7 +167,7 @@ describe('AlertEditModal', () => {
     );
   });
 
-  it('passes the form values, and no antd form, to extra form buttons', async () => {
+  it('passes the form values, not a form ref, to extra form buttons', async () => {
     const ExtraButton = jest.fn(
       ({ values }: { values?: ModifiedCreateEventSubscription }) => (
         <span data-testid="extra-button">{values?.resources?.[0]}</span>
@@ -258,6 +259,19 @@ describe('AlertEditModal', () => {
     );
   });
 
+  it('starts a new alert enabled', () => {
+    render(
+      <AlertEditModal
+        isOpen
+        mode="add"
+        onClose={jest.fn()}
+        onSaved={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('form-enabled')).toHaveTextContent('true');
+  });
+
   it('renders add form with empty alert values', () => {
     render(
       <AlertEditModal
@@ -291,6 +305,22 @@ describe('AlertEditModal', () => {
     expect(header).toContainElement(
       screen.getByRole('switch', { name: 'label.show-hint' })
     );
+  });
+
+  it('uses the floating creation drawer with the close button after the Show Hint toggle', () => {
+    render(<AlertEditModal isOpen onClose={jest.fn()} onSaved={jest.fn()} />);
+
+    const toggle = screen.getByRole('switch', { name: 'label.show-hint' });
+    const close = screen.getByRole('button', { name: 'label.close' });
+
+    expect(screen.getByRole('dialog')).toHaveAttribute(
+      'data-variant',
+      'floating'
+    );
+    expect(screen.getByRole('banner')).toHaveClass('tw:flex', 'tw:min-h-18');
+    expect(
+      toggle.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
   it('keeps the Show Hint toggle and the AI form on the same show hint state', async () => {

@@ -21,10 +21,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Reports the fields of an ODCS document that OpenMetadata does not import, or keeps only so the
- * document can be exported again. This is the catalogue of how each ODCS field is treated: a field
- * is mapped onto the contract, stored for export, or not imported, and any key ODCS does not
- * define is reported as unknown.
+ * Describes the native ODCS mappings and reports metadata retained only for export. Unknown fields
+ * are preserved without extending this catalogue; known mappings still decide what OpenMetadata
+ * applies to the contract.
  */
 public final class ODCSFieldCoverage {
   private static final String SCHEMA = "schema";
@@ -45,11 +44,12 @@ public final class ODCSFieldCoverage {
     NESTED
   }
 
-  private enum Section {
+  enum Section {
     ROOT,
     DESCRIPTION,
     SCHEMA_OBJECT,
     PROPERTY,
+    ARRAY_ITEM,
     LOGICAL_TYPE_OPTIONS,
     TEAM,
     TEAM_MEMBER,
@@ -85,7 +85,24 @@ public final class ODCSFieldCoverage {
 
   private static final Map<Section, Map<String, FieldRule>> CATALOGUE = catalogue();
 
+  /**
+   * Root fields every export writes itself: an import never stores them and an export never
+   * restores a stored value, so a report calls them not imported.
+   */
+  static final Set<String> EXPORT_OWNED_ROOT_FIELDS =
+      Set.of("version", "contractCreatedTs", "domain", "dataProduct");
+
   private ODCSFieldCoverage() {}
+
+  static boolean isMapped(Section section, String key) {
+    FieldRule rule = CATALOGUE.get(section).get(key);
+    return rule != null && rule.treatment() == Treatment.MAPPED;
+  }
+
+  static Section nestedSection(Section section, String key) {
+    FieldRule rule = CATALOGUE.get(section).get(key);
+    return rule == null ? null : rule.nested();
+  }
 
   /**
    * @param importedObject name of the schema object whose properties become the contract's columns;
@@ -98,7 +115,7 @@ public final class ODCSFieldCoverage {
             field -> {
               if (SCHEMA.equals(field.getKey())) {
                 reportSchema(field.getValue(), importedObject, issues);
-              } else {
+              } else if (!"customProperties".equals(field.getKey())) {
                 visit(field.getKey(), field.getValue(), Section.ROOT, "", issues);
               }
             });
@@ -164,13 +181,28 @@ public final class ODCSFieldCoverage {
             key,
             location,
             String.format("`%s` is kept for ODCS export but not shown in OpenMetadata.", key));
-        case NOT_IMPORTED -> issues.warning(
-            ODCSPaths.category(location),
-            key,
-            location,
-            String.format("`%s` is not imported. %s", key, rule.reason()));
+        case NOT_IMPORTED -> reportPreserved(key, location, rule.reason(), issues);
         case NESTED -> visitNested(value, rule.nested(), location, issues);
       }
+    }
+  }
+
+  private static void reportPreserved(
+      String key, String location, String reason, ODCSImportIssues issues) {
+    if (EXPORT_OWNED_ROOT_FIELDS.contains(key) && !location.contains(".")) {
+      issues.warning(
+          ODCSPaths.category(location),
+          key,
+          location,
+          String.format("`%s` is not imported. %s", key, reason));
+    } else {
+      issues.info(
+          ODCSPaths.category(location),
+          key,
+          location,
+          String.format(
+              "`%s` is kept for ODCS export but not shown or applied in OpenMetadata. %s",
+              key, reason));
     }
   }
 
@@ -199,9 +231,17 @@ public final class ODCSFieldCoverage {
               "`%s` is not an ODCS field, so its rules are not imported; ODCS quality rules go under `quality`.",
               key);
     } else {
-      message = String.format("`%s` is not an ODCS field, so it is not imported.", key);
+      message =
+          String.format(
+              "`%s` is not mapped by this OpenMetadata version; it is kept for ODCS export but not shown or applied.",
+              key);
     }
-    issues.warning(ODCSPaths.category(location), key, location, message);
+    if (MISSPELLED_QUALITY_KEYS.contains(key)) {
+      issues.warning(
+          ODCSPaths.category(location), key, location, message + " The value is kept for export.");
+    } else {
+      issues.info(ODCSPaths.category(location), key, location, message);
+    }
   }
 
   /** Nothing is lost by leaving out an empty value or a default like {@code false} or -1. */
@@ -231,6 +271,18 @@ public final class ODCSFieldCoverage {
     catalogue.put(Section.DESCRIPTION, descriptionFields());
     catalogue.put(Section.SCHEMA_OBJECT, schemaObjectFields());
     catalogue.put(Section.PROPERTY, propertyFields());
+    catalogue.put(
+        Section.ARRAY_ITEM,
+        Map.of(
+            LOGICAL_TYPE,
+            FieldRule.mapped(),
+            "physicalType",
+            FieldRule.mapped(),
+            PROPERTIES,
+            FieldRule.nested(Section.PROPERTY),
+            "quality",
+            FieldRule.dropped(
+                "Rules on array item nodes are not applied as OpenMetadata test cases.")));
     catalogue.put(Section.LOGICAL_TYPE_OPTIONS, Map.of("maxLength", FieldRule.mapped()));
     catalogue.put(Section.TEAM, teamFields());
     catalogue.put(Section.TEAM_MEMBER, teamMemberFields());
@@ -254,10 +306,11 @@ public final class ODCSFieldCoverage {
         entry("authoritativeDefinitions", FieldRule.stored()),
         entry("version", FieldRule.dropped("OpenMetadata versions the contract itself.")),
         entry("tenant", FieldRule.dropped(NO_CONTRACT_EQUIVALENT)),
-        entry("domain", FieldRule.dropped("The contract takes its domain from the table.")),
+        entry(
+            "domain", FieldRule.dropped("The export takes it from the governed asset's domains.")),
         entry(
             "dataProduct",
-            FieldRule.dropped("The contract takes its data product from the table.")),
+            FieldRule.dropped("The export takes it from the governed asset's data products.")),
         entry("tags", FieldRule.dropped(NO_CONTRACT_EQUIVALENT)),
         entry("support", FieldRule.dropped(NO_CONTRACT_EQUIVALENT)),
         entry("price", FieldRule.dropped(NO_CONTRACT_EQUIVALENT)),
@@ -331,8 +384,7 @@ public final class ODCSFieldCoverage {
             "transformDescription",
             "customProperties",
             "relationships",
-            "id",
-            "items")) {
+            "id")) {
       fields.put(key, FieldRule.dropped(NO_COLUMN_EQUIVALENT));
     }
     V3_2_PROPERTY_FIELDS.forEach(key -> fields.put(key, FieldRule.dropped(ADDED_IN_V3_2)));
@@ -352,6 +404,7 @@ public final class ODCSFieldCoverage {
             "quality")) {
       fields.put(key, FieldRule.mapped());
     }
+    fields.put("items", FieldRule.nested(Section.ARRAY_ITEM));
     fields.put("logicalTypeOptions", FieldRule.nested(Section.LOGICAL_TYPE_OPTIONS));
     fields.put(PROPERTIES, FieldRule.nested(Section.PROPERTY));
     fields.put("authoritativeDefinitions", FieldRule.stored());
@@ -364,7 +417,7 @@ public final class ODCSFieldCoverage {
         "members",
         FieldRule.nested(Section.TEAM_MEMBER),
         NAME,
-        FieldRule.dropped("Only the members who are owners are imported."),
+        FieldRule.dropped("Only the members who are owners or reviewers are imported."),
         "description",
         FieldRule.dropped(NO_CONTRACT_EQUIVALENT),
         "tags",
@@ -378,19 +431,20 @@ public final class ODCSFieldCoverage {
   }
 
   private static Map<String, FieldRule> teamMemberFields() {
-    String ownersOnly = "OpenMetadata keeps the owners of the contract, not the rest of the team.";
+    String ownersAndReviewersOnly =
+        "OpenMetadata keeps the owners and reviewers of the contract, not the rest of the team.";
     return Map.ofEntries(
         entry("username", FieldRule.mapped()),
         entry(NAME, FieldRule.mapped()),
         entry("role", FieldRule.mapped()),
-        entry("description", FieldRule.dropped(ownersOnly)),
-        entry("dateIn", FieldRule.dropped(ownersOnly)),
-        entry("dateOut", FieldRule.dropped(ownersOnly)),
-        entry("replacedByUsername", FieldRule.dropped(ownersOnly)),
-        entry("tags", FieldRule.dropped(ownersOnly)),
-        entry("customProperties", FieldRule.dropped(ownersOnly)),
-        entry("authoritativeDefinitions", FieldRule.dropped(ownersOnly)),
-        entry("id", FieldRule.dropped(ownersOnly)));
+        entry("description", FieldRule.dropped(ownersAndReviewersOnly)),
+        entry("dateIn", FieldRule.dropped(ownersAndReviewersOnly)),
+        entry("dateOut", FieldRule.dropped(ownersAndReviewersOnly)),
+        entry("replacedByUsername", FieldRule.dropped(ownersAndReviewersOnly)),
+        entry("tags", FieldRule.dropped(ownersAndReviewersOnly)),
+        entry("customProperties", FieldRule.dropped(ownersAndReviewersOnly)),
+        entry("authoritativeDefinitions", FieldRule.dropped(ownersAndReviewersOnly)),
+        entry("id", FieldRule.dropped(ownersAndReviewersOnly)));
   }
 
   private static Map<String, FieldRule> roleFields() {

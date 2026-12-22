@@ -7,11 +7,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateStoredProcedure;
@@ -39,11 +42,37 @@ public class StoredProcedureResourceIT
     extends BaseEntityIT<StoredProcedure, CreateStoredProcedure> {
 
   {
+    supportsLineage = true;
     supportsSearchIndex = false;
+    supportsAsyncDelete = true;
+    supportsCustomExtension = true;
     supportsLifeCycle = true;
     supportsListHistoryByTimestamp = true;
     supportsBulkAPI = true;
     supportsDataContract = true;
+  }
+
+  private static final TestNamespace CLASS_NAMESPACE =
+      new TestNamespace("StoredProcedureResourceIT");
+  private static volatile DatabaseSchema sharedSchema;
+
+  @BeforeAll
+  static void createSharedSchema() {
+    final DatabaseService service = DatabaseServiceTestFactory.createPostgres(CLASS_NAMESPACE);
+    sharedSchema = DatabaseSchemaTestFactory.createSimple(CLASS_NAMESPACE, service);
+  }
+
+  @AfterAll
+  static void deleteSharedSchema() {
+    sharedSchema = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DatabaseSchema resolveSchema(TestNamespace ns) {
+    DatabaseSchema schema = sharedSchema;
+    return schema != null && ns.belongsTo(StoredProcedureResourceIT.class)
+        ? schema
+        : DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
   }
 
   // ===================================================================
@@ -52,9 +81,6 @@ public class StoredProcedureResourceIT
 
   @Override
   protected CreateStoredProcedure createMinimalRequest(TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-
     StoredProcedureCode code =
         new StoredProcedureCode()
             .withCode(
@@ -63,7 +89,7 @@ public class StoredProcedureResourceIT
 
     CreateStoredProcedure request = new CreateStoredProcedure();
     request.setName(ns.prefix("storedproc"));
-    request.setDatabaseSchema(schema.getFullyQualifiedName());
+    request.setDatabaseSchema(resolveSchema(ns).getFullyQualifiedName());
     request.setDescription("Test stored procedure created by integration test");
     request.setStoredProcedureCode(code);
 
@@ -72,9 +98,6 @@ public class StoredProcedureResourceIT
 
   @Override
   protected CreateStoredProcedure createRequest(String name, TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-
     StoredProcedureCode code =
         new StoredProcedureCode()
             .withCode(
@@ -85,7 +108,7 @@ public class StoredProcedureResourceIT
 
     CreateStoredProcedure request = new CreateStoredProcedure();
     request.setName(name);
-    request.setDatabaseSchema(schema.getFullyQualifiedName());
+    request.setDatabaseSchema(resolveSchema(ns).getFullyQualifiedName());
     request.setStoredProcedureCode(code);
 
     return request;
@@ -622,5 +645,39 @@ public class StoredProcedureResourceIT
     assertTrue(
         response.getData().stream()
             .allMatch(proc -> proc.getFullyQualifiedName().startsWith(service.getName() + ".")));
+  }
+
+  /**
+   * StoredProcedure strips {@code service} from its stored JSON and re-derives it from the schema.
+   * The list endpoint and reindex share the bulk field path, so a field set that leaves out
+   * service, databaseSchema and database (as selective reindex does, #27876) must still return it.
+   */
+  @Test
+  void list_withoutServiceFieldStillCarriesService(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    CreateStoredProcedure request = new CreateStoredProcedure();
+    request.setName(ns.prefix("bulk_service_proc"));
+    request.setDatabaseSchema(schema.getFullyQualifiedName());
+    request.setStoredProcedureCode(
+        new StoredProcedureCode()
+            .withCode("CREATE PROCEDURE p() AS BEGIN RETURN; END;")
+            .withLanguage(StoredProcedureLanguage.SQL));
+    StoredProcedure created = client.storedProcedures().create(request);
+
+    ListResponse<StoredProcedure> response =
+        client
+            .storedProcedures()
+            .list(
+                new ListParams()
+                    .setDatabaseSchema(schema.getFullyQualifiedName())
+                    .setFields("owners")
+                    .setLimit(50));
+
+    assertEquals(
+        List.of(created.getId()), response.getData().stream().map(StoredProcedure::getId).toList());
+    assertNotNull(response.getData().getFirst().getService());
+    assertEquals(service.getId(), response.getData().getFirst().getService().getId());
   }
 }

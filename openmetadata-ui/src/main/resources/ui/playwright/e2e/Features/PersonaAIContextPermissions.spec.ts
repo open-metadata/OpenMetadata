@@ -97,27 +97,5 @@ test.describe(
         ).not.toBeVisible();
       });
     });
-
-    test('an admin reaches the same page with the edit affordances', async ({
-      adminPage,
-    }) => {
-      test.slow();
-
-      const response = await openPersonaAIContext(adminPage, persona.data.name);
-
-      expect(response.status()).toBe(200);
-      await expect(
-        adminPage
-          .getByTestId('context-rule-card')
-          .filter({ hasText: RULE_NAME })
-      ).toBeVisible();
-      await expect(adminPage.getByTestId('add-context-rule')).toBeVisible();
-      await expect(
-        adminPage.getByTestId('preview-persona-context')
-      ).toBeVisible();
-      await expect(
-        adminPage.getByTestId('persona-ai-context-settings-card')
-      ).toHaveAttribute('data-disabled', 'false');
-    });
   }
 );

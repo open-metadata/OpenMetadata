@@ -14,6 +14,7 @@
 import {
   Box,
   Button,
+  ButtonUtility,
   Grid,
   Select,
   Toggle,
@@ -44,6 +45,7 @@ import { useAlertRuleKeys } from './useAlertRuleKeys';
 const ARGUMENT_TEST_IDS: Record<string, string> = {
   fqnList: 'fqn-list-select',
   domainList: 'domain-select',
+  dataProductIdList: 'data-product-select',
   tableNameList: 'table-name-select',
   entityNameList: 'entity-name-select',
   ownerNameList: 'owner-name-select',
@@ -218,13 +220,13 @@ export const ClassicAlertRuleSection = ({
                   </Box>
                 </Box>
                 {!isViewOnly && (
-                  <Button
+                  <ButtonUtility
                     aria-label={t('label.remove-entity', {
                       entity: copy.label,
                     })}
                     data-testid={'remove-' + prefix + '-' + ruleIndex}
-                    iconLeading={XClose}
-                    size="sm"
+                    icon={XClose}
+                    size="lg"
                     onPress={() => {
                       removeKey(ruleIndex);
                       changeRules(getRulesWithoutIndex(rules, ruleIndex));

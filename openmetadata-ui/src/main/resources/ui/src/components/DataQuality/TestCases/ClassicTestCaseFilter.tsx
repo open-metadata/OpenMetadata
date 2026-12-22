@@ -13,10 +13,9 @@
 import {
   Autocomplete,
   Box,
-  Button,
+  ButtonUtility,
   FormSelectItem,
   Select,
-  Tooltip,
   Typography,
 } from '@openmetadata/ui-core-components';
 import { XClose } from '@openmetadata/ui-core-components/icons';
@@ -64,8 +63,14 @@ const ClassicSingleSelect = ({
       filter.onChange(String(key));
     }
   };
+  // Select.Item's default textValue appends the supporting text. A ComboBox
+  // writes textValue into its input, so a pick showed "name fqn" until blur
+  // reset it to "name", and that shrink moved the Clear button mid-click.
   const renderItem = (item: FormSelectItem) => (
-    <Select.Item id={item.id} supportingText={item.supportingText}>
+    <Select.Item
+      id={item.id}
+      supportingText={item.supportingText}
+      textValue={item.label ?? String(item.id)}>
       {item.label}
     </Select.Item>
   );
@@ -197,15 +202,13 @@ export const ClassicTestCaseFilter = ({
             />
           )}
           {selection.selectedValues.length > 0 && (
-            <Tooltip title={t('label.clear')}>
-              <Button
-                aria-label={t('label.clear') + ' ' + filter.label}
-                color="tertiary"
-                iconLeading={XClose}
-                size="xs"
-                onPress={() => filter.onChange(undefined)}
-              />
-            </Tooltip>
+            <ButtonUtility
+              aria-label={t('label.clear') + ' ' + filter.label}
+              icon={XClose}
+              size="xs"
+              tooltip={t('label.clear')}
+              onPress={() => filter.onChange(undefined)}
+            />
           )}
         </Box>
       )}

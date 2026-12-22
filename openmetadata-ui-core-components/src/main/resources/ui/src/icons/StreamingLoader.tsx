@@ -24,16 +24,32 @@ export const StreamingLoader: FC<Props> = ({
 }) => (
   <svg
     aria-hidden="true"
+    color={color}
     fill="none"
     height={size}
-    stroke={color}
     strokeLinecap="round"
     strokeLinejoin="round"
     viewBox="0 0 20 20"
     width={size}
     {...props}>
     <path
-      d="M2.8 4.4 10 2l7.2 2.4L10 6.8zm0 4.8L10 6.8l7.2 2.4-7.2 2.4zm0 4.802 7.2-2.4 7.2 2.4-7.2 2.4z"
+      className="layer-1"
+      d="M2.8 4.4 10 2l7.2 2.4L10 6.8z"
+      pathLength={100}
+      stroke="currentColor"
+      strokeWidth={1.3}
+    />
+    <path
+      className="layer-2"
+      d="M2.8 9.2 10 6.8l7.2 2.4-7.2 2.4z"
+      pathLength={100}
+      stroke="currentColor"
+      strokeWidth={1.3}
+    />
+    <path
+      className="layer-3"
+      d="m2.8 14.002 7.2-2.4 7.2 2.4-7.2 2.4z"
+      pathLength={100}
       stroke="currentColor"
       strokeWidth={1.3}
     />

@@ -12,6 +12,7 @@
  */
 
 import {
+  Box,
   Button,
   Card,
   FieldProp,
@@ -126,38 +127,40 @@ const ResetPassword = () => {
       <Card
         className="tw:mx-auto tw:w-full tw:max-w-[450px] tw:shadow-xl"
         variant="elevated">
-        <Card.Content className="tw:flex tw:flex-col tw:gap-6 tw:p-12">
-          <BrandImage
-            isMonoGram
-            className="tw:mx-auto"
-            height="auto"
-            width={50}
-          />
+        <Card.Content className="tw:p-12">
+          <Box direction="col" gap={6}>
+            <BrandImage
+              isMonoGram
+              className="tw:mx-auto"
+              height="auto"
+              width={50}
+            />
 
-          <Typography
-            as="p"
-            className="tw:text-center"
-            color="secondary"
-            size="text-xl"
-            weight="medium">
-            {t('label.reset-your-password')}
-          </Typography>
+            <Typography
+              as="p"
+              className="tw:text-center"
+              color="secondary"
+              size="text-xl"
+              weight="medium">
+              {t('label.reset-your-password')}
+            </Typography>
 
-          <HookForm
-            className="tw:flex tw:w-full tw:flex-col tw:gap-6"
-            form={form}
-            onSubmit={form.handleSubmit(handleSubmit)}>
-            <FormFields fields={[passwordField, confirmPasswordField]} />
+            <HookForm
+              className="tw:flex tw:w-full tw:flex-col tw:gap-6"
+              form={form}
+              onSubmit={form.handleSubmit(handleSubmit)}>
+              <FormFields fields={[passwordField, confirmPasswordField]} />
 
-            <Button
-              className="tw:mt-2 tw:w-full tw:justify-center"
-              color="primary"
-              data-testid="submit-button"
-              size="lg"
-              type="submit">
-              {t('label.save')}
-            </Button>
-          </HookForm>
+              <Button
+                className="tw:mt-2 tw:w-full tw:justify-center"
+                color="primary"
+                data-testid="submit-button"
+                size="lg"
+                type="submit">
+                {t('label.save')}
+              </Button>
+            </HookForm>
+          </Box>
         </Card.Content>
       </Card>
     </div>

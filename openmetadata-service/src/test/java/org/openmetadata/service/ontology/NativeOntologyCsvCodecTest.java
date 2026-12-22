@@ -4,11 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
@@ -19,6 +23,7 @@ import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.type.OntologyAxiomType;
 import org.openmetadata.schema.type.OntologyConceptType;
 import org.openmetadata.schema.type.OntologyPropertyKind;
+import org.openmetadata.schema.type.OntologyTextAnnotation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.ontology.NativeOntologyCsvCodec.Column;
@@ -65,6 +70,7 @@ class NativeOntologyCsvCodecTest {
         owl:inverseOf <https://example.org/boughtBy> ;
         owl:propertyDisjointWith <https://example.org/sells> .
       <https://example.org/grandparentOf> a owl:ObjectProperty ;
+        rdfs:subPropertyOf <https://example.org/ancestorOf> ;
         owl:propertyChainAxiom ( <https://example.org/parentOf> <https://example.org/parentOf> ) .
       <https://example.org/size> a owl:DatatypeProperty ;
         rdfs:range [ a rdfs:Datatype ; owl:oneOf ( "small" "4"^^xsd:integer "a;b\\\"c" ) ] .
@@ -95,7 +101,7 @@ class NativeOntologyCsvCodecTest {
 
   private static String row(final String... columnAndText) {
     final String[] cells = new String[Column.values().length];
-    java.util.Arrays.fill(cells, "");
+    Arrays.fill(cells, "");
     for (int index = 0; index < columnAndText.length; index += 2) {
       cells[Column.valueOf(columnAndText[index]).ordinal()] = columnAndText[index + 1];
     }
@@ -129,6 +135,45 @@ class NativeOntologyCsvCodecTest {
   void writesTheCanonicalCsvForAnOntologyThatUsesEveryColumn() {
     final String expected = readResource("every-column.csv");
     assertEquals(expected, NativeOntologyCsvCodec.write(fromTurtle()));
+  }
+
+  @Test
+  void superpropertiesReadAsASetAndRefuseTheRowsOwnIri() {
+    final NativeOntologyDocument document =
+        NativeOntologyCsvCodec.read(readResource("every-column.csv"));
+    assertEquals(
+        List.of(URI.create("https://example.org/ancestorOf")),
+        document.properties().stream()
+            .filter(property -> property.getIri().toString().endsWith("grandparentOf"))
+            .findFirst()
+            .orElseThrow()
+            .getSuperProperties());
+    assertEquals(
+        "CSV row 2, column superProperties: 'urn:p' is listed twice",
+        errorOf(
+            csv(
+                row(
+                    "KIND",
+                    "PROPERTY",
+                    "IRI",
+                    "urn:x",
+                    "PROPERTY_KIND",
+                    "OBJECT",
+                    "SUPER_PROPERTIES",
+                    "urn:p;urn:p"))));
+    assertEquals(
+        "CSV row 2, column superProperties: A property cannot be its own superproperty",
+        previewErrorOf(
+            csv(
+                row(
+                    "KIND",
+                    "PROPERTY",
+                    "IRI",
+                    "urn:x",
+                    "PROPERTY_KIND",
+                    "DATA",
+                    "SUPER_PROPERTIES",
+                    "urn:x"))));
   }
 
   @Test
@@ -179,6 +224,14 @@ class NativeOntologyCsvCodecTest {
         .withDeprecated(true)
         .withReplacedBy(URI.create(EX + "grandparentOf"));
 
+    final var annotations =
+        Set.of(
+            new OntologyTextAnnotation()
+                .withPredicate(OntologyTextAnnotation.Predicate.RDFS_LABEL)
+                .withValue("Arbre")
+                .withLanguage("fr"));
+    document.concepts().getFirst().setTextAnnotations(annotations);
+    document.properties().getFirst().setTextAnnotations(annotations);
     final String written = NativeOntologyCsvCodec.write(document);
     final NativeOntologyDocument reread = NativeOntologyCsvCodec.read(written);
     assertEquals(document, reread);
@@ -275,12 +328,11 @@ class NativeOntologyCsvCodecTest {
             .withAxiomType(OntologyAxiomType.SUBCLASS_OF)
             .withSubjectIri(URI.create(EX + "A"))
             .withExpressions(
-                new java.util.ArrayList<>(
-                    List.of(NativeOntologyCsvReader.namedClass(URI.create(EX + "B")))));
+                new ArrayList<>(List.of(NativeOntologyCsvReader.namedClass(URI.create(EX + "B")))));
     final var concept =
-        new org.openmetadata.schema.entity.data.OntologyConcept()
+        new OntologyConcept()
             .withIri(URI.create(EX + "A"))
-            .withConceptType(org.openmetadata.schema.type.OntologyConceptType.OWL_CLASS);
+            .withConceptType(OntologyConceptType.OWL_CLASS);
     final NativeOntologyDocument twice =
         new NativeOntologyDocument(
             null,
@@ -447,7 +499,7 @@ class NativeOntologyCsvCodecTest {
   @Test
   void previewRefusesPropertyMetadataTheKindCannotCarryNamingTheColumn() {
     final String dataOnly =
-        "Only data properties can define enum values, units or identifier intent";
+        "Only data properties can define enum values, units, identifier intent or display-name intent";
     assertEquals(
         "CSV row 2, column unit: " + dataOnly,
         previewErrorOf(
@@ -575,7 +627,7 @@ class NativeOntologyCsvCodecTest {
         "CSV row 3: a second ONTOLOGY row; the first is row 2",
         errorOf(csv(row("KIND", "ONTOLOGY"), row("KIND", "ONTOLOGY"))));
     assertEquals(
-        "CSV row 2: expected 27 cells but found 2",
+        "CSV row 2: expected " + Column.values().length + " cells but found 2",
         errorOf(NativeOntologyCsvCodec.HEADER + "\r\nCONCEPT,x\r\n"));
   }
 
@@ -699,6 +751,8 @@ class NativeOntologyCsvCodecTest {
   void enforcesTheInputAndStatementBudgets() {
     final String oversized = "x".repeat(SafeRdfModelParser.MAX_INPUT_BYTES + 1);
     assertEquals("Native ontology CSV must contain at most 10 MiB of data", errorOf(oversized));
+    assertEquals("Native ontology CSV is empty", errorOf(""));
+    assertEquals("Native ontology CSV is empty", errorOf("  \n"));
     final String parents =
         IntStream.range(0, SafeRdfModelParser.MAX_TRIPLES)
             .mapToObj(index -> EX + "P" + index)
@@ -725,8 +779,7 @@ class NativeOntologyCsvCodecTest {
             .mapToObj(index -> concept(EX + "C" + index))
             .toArray(String[]::new);
     assertEquals(
-        1000,
-        NativeOntologyCsvCodec.read(csv(java.util.Arrays.copyOf(rows, 1000))).concepts().size());
+        1000, NativeOntologyCsvCodec.read(csv(Arrays.copyOf(rows, 1000))).concepts().size());
     assertEquals("CSV row 1002: at most 1000 definitions are allowed", errorOf(csv(rows)));
   }
 
@@ -742,7 +795,7 @@ class NativeOntologyCsvCodecTest {
     try (var stream =
         NativeOntologyCsvCodecTest.class.getResourceAsStream("/ontology/csv/" + name)) {
       return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-    } catch (java.io.IOException exception) {
+    } catch (IOException exception) {
       throw new IllegalStateException(exception);
     }
   }

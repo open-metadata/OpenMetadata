@@ -18,6 +18,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.jdbi3.DataContractRepository.RESULT_EXTENSION;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
@@ -54,6 +55,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.CreateDataContract;
@@ -69,24 +71,34 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.schema.utils.RefreshFrequencyDeserializer;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
+import org.openmetadata.service.TypeRegistry;
+import org.openmetadata.service.apps.bundles.dataContracts.SchemaContractTableValidator;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
+import org.openmetadata.service.datacontract.odcs.ODCSExportContext;
+import org.openmetadata.service.datacontract.odcs.ODCSExportService;
 import org.openmetadata.service.datacontract.odcs.ODCSImportAnalyzer;
-import org.openmetadata.service.datacontract.odcs.ODCSLenientReader;
+import org.openmetadata.service.datacontract.odcs.ODCSImportIssues;
+import org.openmetadata.service.datacontract.odcs.ODCSImportService;
+import org.openmetadata.service.datacontract.odcs.ODCSNativeCustomProperties;
 import org.openmetadata.service.datacontract.odcs.ODCSQualityRuleExporter;
 import org.openmetadata.service.datacontract.odcs.ODCSQualityRuleImporter;
+import org.openmetadata.service.datacontract.odcs.ODCSRuleOutcome;
 import org.openmetadata.service.datacontract.odcs.ODCSTestCaseMaterializer;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.DataContractRepository;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
+import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -110,15 +122,21 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
   static final String EXPORT_FIELDS = "owners,reviewers,extension,schema,sla,security";
 
   private static final String REPLACE_MODE = "replace";
+  private static final String SKIPPED_QUALITY_RULES_HEADER = "X-OpenMetadata-Skipped-Quality-Rules";
   private static final String TEST_DEFINITION_FIELD = "testDefinition";
-  private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+  private static final ObjectMapper JSON_MAPPER =
+      new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
   private static final ObjectMapper YAML_MAPPER =
       new ObjectMapper(new YAMLFactory())
+          .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+          .registerModule(RefreshFrequencyDeserializer.module())
           .setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL);
 
   private final ODCSQualityRuleImporter qualityRuleImporter;
   private final ODCSQualityRuleExporter qualityRuleExporter;
+  private final ODCSExportService exportService;
   private final ODCSImportAnalyzer importAnalyzer;
+  private final ODCSNativeCustomProperties nativeCustomProperties;
 
   @Override
   public DataContract addHref(UriInfo uriInfo, DataContract dataContract) {
@@ -136,13 +154,21 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
             new ODCSTestCaseMaterializer(
                 (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE)),
             DataContractResource::loadTableWithColumns);
+    this.nativeCustomProperties =
+        new ODCSNativeCustomProperties(
+            name -> TypeRegistry.instance().getSchema(Entity.DATA_CONTRACT, name) != null,
+            values -> EntityRepository.validateAndTransformExtension(values, Entity.DATA_CONTRACT));
     this.importAnalyzer =
-        new ODCSImportAnalyzer(qualityRuleImporter, repository::validateContractWithoutThrowing);
+        new ODCSImportAnalyzer(
+            qualityRuleImporter,
+            repository::validateContractWithoutThrowing,
+            nativeCustomProperties);
     this.qualityRuleExporter =
         new ODCSQualityRuleExporter(
             testCase ->
                 Entity.getEntityOrNull(testCase, TEST_DEFINITION_FIELD, Include.NON_DELETED),
             DataContractResource::loadTableWithColumns);
+    this.exportService = new ODCSExportService(qualityRuleExporter::nativeTestCaseRules);
   }
 
   private static Table loadTableWithColumns(EntityReference table) {
@@ -742,20 +768,13 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
   @Override
   public Response createOrUpdate(
       UriInfo uriInfo, SecurityContext securityContext, DataContract dataContract) {
-    if (hasSupportedTarget(dataContract.getEntity())) {
+    if (DataContractRepository.isSupportedTarget(dataContract.getEntity())) {
       repository.setFullyQualifiedName(dataContract);
       ResourceContext<DataContract> stored =
           getResourceContextByName(dataContract.getFullyQualifiedName());
       authorizeContractWrite(securityContext, dataContract, (DataContract) stored.getEntity());
     }
     return super.createOrUpdate(uriInfo, securityContext, dataContract);
-  }
-
-  private boolean hasSupportedTarget(EntityReference target) {
-    return target != null
-        && target.getId() != null
-        && target.getType() != null
-        && repository.isEntityTypeSupported(target.getType());
   }
 
   private DataContract getDataContract(CreateDataContract create, String user) {
@@ -1043,6 +1062,10 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
 
     RestUtil.PutResponse<DataContractResult> result =
         repository.validateContractWithEffective(dataContract, effectiveContract);
+    if (SchemaContractTableValidator.isApprovedSchemaContract(dataContract)) {
+      SchemaContractTableValidator.validateTablesInBackground(
+          dataContract, securityContext.getUserPrincipal().getName());
+    }
     return result.toResponse();
   }
 
@@ -1106,7 +1129,7 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
   @Operation(
       operationId = "exportDataContractToODCS",
       summary = "Export data contract to ODCS format",
-      description = "Export a data contract to Open Data Contract Standard (ODCS) v3.1.0 format.",
+      description = "Export a data contract to the requested ODCS version; the default is v3.1.0.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -1114,10 +1137,13 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
             content =
                 @Content(
                     mediaType = "application/json",
-                    schema = @Schema(implementation = ODCSDataContract.class))),
+                    schema =
+                        @Schema(
+                            type = "object",
+                            description = "ODCS document matching the requested export version"))),
         @ApiResponse(responseCode = "404", description = "Data contract not found")
       })
-  public ODCSDataContract exportToODCS(
+  public JsonNode exportToODCS(
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
       @Parameter(description = "Id of the data contract", schema = @Schema(type = "UUID"))
@@ -1127,11 +1153,20 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
               description = "Fields requested in the returned resource",
               schema = @Schema(type = "string", example = FIELDS))
           @QueryParam("fields")
-          String fieldsParam) {
-    String fields = (fieldsParam == null || fieldsParam.isEmpty()) ? EXPORT_FIELDS : fieldsParam;
+          String fieldsParam,
+      @Parameter(
+              description =
+                  "Requested ODCS export version; only profiles with published schemas are supported")
+          @QueryParam("odcsVersion")
+          @DefaultValue(ODCSExportService.DEFAULT_VERSION)
+          String odcsVersion) {
+    String fields =
+        (fieldsParam == null || fieldsParam.isEmpty())
+            ? EXPORT_FIELDS
+            : EXPORT_FIELDS + "," + fieldsParam;
     DataContract dataContract =
         getInternal(uriInfo, securityContext, id, fields, Include.NON_DELETED);
-    return toODCS(dataContract);
+    return toODCS(securityContext, dataContract, odcsVersion);
   }
 
   @GET
@@ -1141,7 +1176,7 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
       operationId = "exportDataContractToODCSYaml",
       summary = "Export data contract to ODCS YAML format",
       description =
-          "Export a data contract to Open Data Contract Standard (ODCS) v3.1.0 YAML format.",
+          "Export a data contract as YAML for the requested ODCS version; the default is v3.1.0.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -1159,11 +1194,20 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
               description = "Fields requested in the returned resource",
               schema = @Schema(type = "string", example = FIELDS))
           @QueryParam("fields")
-          String fieldsParam) {
-    String fields = (fieldsParam == null || fieldsParam.isEmpty()) ? EXPORT_FIELDS : fieldsParam;
+          String fieldsParam,
+      @Parameter(
+              description =
+                  "Requested ODCS export version; only profiles with published schemas are supported")
+          @QueryParam("odcsVersion")
+          @DefaultValue(ODCSExportService.DEFAULT_VERSION)
+          String odcsVersion) {
+    String fields =
+        (fieldsParam == null || fieldsParam.isEmpty())
+            ? EXPORT_FIELDS
+            : EXPORT_FIELDS + "," + fieldsParam;
     DataContract dataContract =
         getInternal(uriInfo, securityContext, id, fields, Include.NON_DELETED);
-    ODCSDataContract odcs = toODCS(dataContract);
+    JsonNode odcs = toODCS(securityContext, dataContract, odcsVersion);
     try {
       String yamlContent = YAML_MAPPER.writeValueAsString(odcs);
       return Response.ok(yamlContent, "application/yaml").build();
@@ -1178,7 +1222,7 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
       operationId = "exportDataContractToODCSByFQN",
       summary = "Export data contract to ODCS format by FQN",
       description =
-          "Export a data contract to Open Data Contract Standard (ODCS) v3.1.0 format by fully qualified name.",
+          "Export a data contract by fully qualified name to the requested ODCS version; the default is v3.1.0.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -1186,10 +1230,13 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
             content =
                 @Content(
                     mediaType = "application/json",
-                    schema = @Schema(implementation = ODCSDataContract.class))),
+                    schema =
+                        @Schema(
+                            type = "object",
+                            description = "ODCS document matching the requested export version"))),
         @ApiResponse(responseCode = "404", description = "Data contract not found")
       })
-  public ODCSDataContract exportToODCSByFqn(
+  public JsonNode exportToODCSByFqn(
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
       @Parameter(
@@ -1201,11 +1248,20 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
               description = "Fields requested in the returned resource",
               schema = @Schema(type = "string", example = FIELDS))
           @QueryParam("fields")
-          String fieldsParam) {
-    String fields = (fieldsParam == null || fieldsParam.isEmpty()) ? EXPORT_FIELDS : fieldsParam;
+          String fieldsParam,
+      @Parameter(
+              description =
+                  "Requested ODCS export version; only profiles with published schemas are supported")
+          @QueryParam("odcsVersion")
+          @DefaultValue(ODCSExportService.DEFAULT_VERSION)
+          String odcsVersion) {
+    String fields =
+        (fieldsParam == null || fieldsParam.isEmpty())
+            ? EXPORT_FIELDS
+            : EXPORT_FIELDS + "," + fieldsParam;
     DataContract dataContract =
         getByNameInternal(uriInfo, securityContext, fqn, fields, Include.NON_DELETED);
-    return toODCS(dataContract);
+    return toODCS(securityContext, dataContract, odcsVersion);
   }
 
   @GET
@@ -1215,7 +1271,7 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
       operationId = "exportDataContractToODCSYamlByFQN",
       summary = "Export data contract to ODCS YAML format by FQN",
       description =
-          "Export a data contract to Open Data Contract Standard (ODCS) v3.1.0 YAML format by fully qualified name.",
+          "Export a data contract by fully qualified name as YAML for the requested ODCS version; the default is v3.1.0.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -1235,11 +1291,20 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
               description = "Fields requested in the returned resource",
               schema = @Schema(type = "string", example = FIELDS))
           @QueryParam("fields")
-          String fieldsParam) {
-    String fields = (fieldsParam == null || fieldsParam.isEmpty()) ? EXPORT_FIELDS : fieldsParam;
+          String fieldsParam,
+      @Parameter(
+              description =
+                  "Requested ODCS export version; only profiles with published schemas are supported")
+          @QueryParam("odcsVersion")
+          @DefaultValue(ODCSExportService.DEFAULT_VERSION)
+          String odcsVersion) {
+    String fields =
+        (fieldsParam == null || fieldsParam.isEmpty())
+            ? EXPORT_FIELDS
+            : EXPORT_FIELDS + "," + fieldsParam;
     DataContract dataContract =
         getByNameInternal(uriInfo, securityContext, fqn, fields, Include.NON_DELETED);
-    ODCSDataContract odcs = toODCS(dataContract);
+    JsonNode odcs = toODCS(securityContext, dataContract, odcsVersion);
     try {
       String yamlContent = YAML_MAPPER.writeValueAsString(odcs);
       return Response.ok(yamlContent, "application/yaml").build();
@@ -1376,10 +1441,8 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
   public Response parseODCSYaml(
       @Context UriInfo uriInfo, @Context SecurityContext securityContext, String yamlContent) {
     try {
-      ObjectMapper yamlMapper = YAML_MAPPER;
-      JsonNode rootNode = yamlMapper.readTree(yamlContent);
-      ODCSConverter.normalizeODCSInput(rootNode);
-      ODCSDataContract odcs = yamlMapper.treeToValue(rootNode, ODCSDataContract.class);
+      JsonNode rootNode = YAML_MAPPER.readTree(yamlContent);
+      ODCSDataContract odcs = ODCSImportService.readOrReject(YAML_MAPPER, rootNode).contract();
 
       ODCSParseResult result = new ODCSParseResult();
       result.setName(odcs.getName());
@@ -1692,8 +1755,12 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
    * Values the model cannot read, such as a logical type from a newer ODCS version, are left out
    * rather than failing the import; the validate endpoint reports them.
    */
-  private static ODCSDataContract readODCS(ObjectMapper mapper, String content, String format) {
-    return ODCSLenientReader.readOrReject(mapper, readTree(mapper, content, format));
+  private record ODCSImportDocument(ODCSDataContract contract, JsonNode original) {}
+
+  private static ODCSImportDocument readODCS(ObjectMapper mapper, String content, String format) {
+    ODCSImportService.Document document =
+        ODCSImportService.readOrReject(mapper, readTree(mapper, content, format));
+    return new ODCSImportDocument(document.contract(), document.original());
   }
 
   private static JsonNode readTree(ObjectMapper mapper, String content, String format) {
@@ -1709,12 +1776,19 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
       UriInfo uriInfo,
       SecurityContext securityContext,
       ODCSImportRequest request,
-      ODCSDataContract odcs) {
-    DataContract contract = ODCSConverter.fromODCS(odcs, request.entityRef(), request.objectName());
+      ODCSImportDocument document) {
+    DataContract contract =
+        ODCSConverter.fromODCS(
+            document.contract(),
+            request.entityRef(),
+            request.objectName(),
+            ODCSImportIssues.discarding(),
+            document.original());
+    nativeCustomProperties.apply(contract, document.original(), ODCSImportIssues.discarding());
     qualityRuleImporter.resolveSlaColumn(contract);
-    importQualityRules(securityContext, request, contract, null);
+    List<ODCSRuleOutcome> outcomes = importQualityRules(securityContext, request, contract, null);
     stampUpdate(contract, securityContext);
-    return create(uriInfo, securityContext, contract);
+    return withSkippedQualityRules(create(uriInfo, securityContext, contract), outcomes);
   }
 
   private Response upsertFromODCS(
@@ -1722,14 +1796,22 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
       SecurityContext securityContext,
       ODCSImportRequest request,
       String mode,
-      ODCSDataContract odcs) {
-    DataContract imported = ODCSConverter.fromODCS(odcs, request.entityRef(), request.objectName());
+      ODCSImportDocument document) {
+    DataContract imported =
+        ODCSConverter.fromODCS(
+            document.contract(),
+            request.entityRef(),
+            request.objectName(),
+            ODCSImportIssues.discarding(),
+            document.original());
+    nativeCustomProperties.apply(imported, document.original(), ODCSImportIssues.discarding());
     qualityRuleImporter.resolveSlaColumn(imported);
     DataContract existing = loadExistingContract(request.entityRef());
-    importQualityRules(securityContext, request, imported, existing);
+    List<ODCSRuleOutcome> outcomes =
+        importQualityRules(securityContext, request, imported, existing);
     DataContract contract = existing == null ? imported : mergeImport(existing, imported, mode);
     stampUpdate(contract, securityContext);
-    return createOrUpdate(uriInfo, securityContext, contract);
+    return withSkippedQualityRules(createOrUpdate(uriInfo, securityContext, contract), outcomes);
   }
 
   private static DataContract mergeImport(
@@ -1747,23 +1829,35 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
    *
    * @param existing the contract the import updates, or null when it creates one
    */
-  private void importQualityRules(
+  private List<ODCSRuleOutcome> importQualityRules(
       SecurityContext securityContext,
       ODCSImportRequest request,
       DataContract contract,
       DataContract existing) {
+    List<ODCSRuleOutcome> outcomes = List.of();
     if (!request.createTestCases()) {
       keepLinkedTestCases(contract, existing);
     } else if (!nullOrEmpty(contract.getOdcsQualityRules())) {
       authorizeContractWrite(securityContext, contract, existing);
       repository.assertImportable(contract, existing != null);
-      qualityRuleImporter.apply(
-          new ODCSQualityRuleImporter.Request(
-              contract,
-              linkedTestCaseIds(existing),
-              new ODCSTestCaseWriteGuard(authorizer, limits, securityContext),
-              securityContext.getUserPrincipal().getName()));
+      outcomes =
+          qualityRuleImporter.apply(
+              new ODCSQualityRuleImporter.Request(
+                  contract,
+                  linkedTestCaseIds(existing),
+                  new ODCSTestCaseWriteGuard(authorizer, limits, securityContext),
+                  securityContext.getUserPrincipal().getName()));
     }
+    return outcomes;
+  }
+
+  private static Response withSkippedQualityRules(
+      Response response, List<ODCSRuleOutcome> outcomes) {
+    long skipped =
+        outcomes.stream().filter(ODCSRuleOutcome.UnsupportedOutcome.class::isInstance).count();
+    return skipped == 0
+        ? response
+        : Response.fromResponse(response).header(SKIPPED_QUALITY_RULES_HEADER, skipped).build();
   }
 
   /** The checks {@link #create} and {@link #createOrUpdate} make before storing the contract. */
@@ -1804,8 +1898,38 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
     contract.setUpdatedAt(System.currentTimeMillis());
   }
 
-  private ODCSDataContract toODCS(DataContract contract) {
-    return ODCSConverter.toODCS(contract, qualityRuleExporter.nativeTestCaseRules(contract));
+  private JsonNode toODCS(SecurityContext securityContext, DataContract contract, String version) {
+    EntityReference target = contract.getEntity();
+    ODCSExportContext context =
+        canViewGovernedAsset(securityContext, target)
+            ? ODCSExportContext.fromEntity(loadExportEntity(target), target)
+            : ODCSExportContext.EMPTY;
+    return exportService.export(contract, version, context).requireValid();
+  }
+
+  /**
+   * The data product and domain names come from the governed asset, so a caller who may not view
+   * it gets the export without them; reading the contract alone was always enough to export it.
+   */
+  private boolean canViewGovernedAsset(SecurityContext securityContext, EntityReference target) {
+    boolean visible = isResolvableReference(target);
+    if (visible) {
+      try {
+        authorizeContractTargetView(securityContext, target);
+      } catch (AuthorizationException | EntityNotFoundException e) {
+        visible = false;
+      }
+    }
+    return visible;
+  }
+
+  private static EntityInterface<?> loadExportEntity(EntityReference target) {
+    Set<String> allowed = Entity.getEntityRepository(target.getType()).getAllowedFields();
+    String fields =
+        Stream.of(Entity.FIELD_DATA_PRODUCTS, Entity.FIELD_DOMAINS)
+            .filter(allowed::contains)
+            .collect(Collectors.joining(","));
+    return Entity.getEntityOrNull(target, fields, Include.NON_DELETED);
   }
 
   private DataContract loadExistingContract(EntityReference entityRef) {
@@ -1813,6 +1937,9 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
     if (entityRef != null && entityRef.getId() != null) {
       try {
         existing = repository.loadEntityDataContract(entityRef);
+        if (existing != null) {
+          repository.setFieldsInternal(existing, repository.getPutFields());
+        }
       } catch (JsonParsingException e) {
         LOG.debug(
             "Could not read the stored contract for entity {}: {}",

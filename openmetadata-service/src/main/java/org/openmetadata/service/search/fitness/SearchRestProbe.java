@@ -93,22 +93,28 @@ public class SearchRestProbe {
                 .method("GET")
                 .endpoint(endpoint)
                 .build())) {
+      // The generic client returns an error status with its JSON body instead of throwing, as
+      // the Elasticsearch client does; a 403 or 404 body is not the answer that was asked for.
       body =
-          response
-              .getBody()
-              .map(
-                  b -> {
-                    String content;
-                    try {
-                      content = new String(b.bodyAsBytes(), StandardCharsets.UTF_8);
-                    } catch (Exception e) {
-                      LOG.debug(
-                          "Failed to read OS response body for {}: {}", endpoint, e.getMessage());
-                      content = null;
-                    }
-                    return content;
-                  })
-              .orElse(null);
+          response.getStatus() >= 300
+              ? null
+              : response
+                  .getBody()
+                  .map(
+                      b -> {
+                        String content;
+                        try {
+                          content = new String(b.bodyAsBytes(), StandardCharsets.UTF_8);
+                        } catch (Exception e) {
+                          LOG.debug(
+                              "Failed to read OS response body for {}: {}",
+                              endpoint,
+                              e.getMessage());
+                          content = null;
+                        }
+                        return content;
+                      })
+                  .orElse(null);
     }
     return body;
   }

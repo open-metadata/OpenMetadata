@@ -23,10 +23,10 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
@@ -39,7 +39,6 @@ import org.openmetadata.schema.type.OntologyChangeOperation;
 import org.openmetadata.schema.type.OntologyChangeOperationResult;
 import org.openmetadata.schema.type.OntologyChangeOperationResultStatus;
 import org.openmetadata.schema.type.OntologyChangeSetState;
-import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exception.WebServiceException;
 import org.openmetadata.service.Entity;
@@ -51,7 +50,9 @@ import org.openmetadata.service.jdbi3.OntologyChangeSetRepository;
 import org.openmetadata.service.jdbi3.OntologyConceptRepository;
 import org.openmetadata.service.jdbi3.OntologyPropertyRepository;
 import org.openmetadata.service.jdbi3.OntologyRepository;
+import org.openmetadata.service.jdbi3.OntologyShapeRepository;
 import org.openmetadata.service.ontology.OntologyChangeOperationExecutor.OperationOutcome;
+import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 import org.openmetadata.service.ontology.OntologyPackInstallations.PreparedPackInstall;
 import org.openmetadata.service.util.RestUtil.PutResponse;
 
@@ -77,13 +78,34 @@ public final class OntologyChangeApplicationService {
   private final OntologyPackCatalog packs;
   private final OntologyWorkingSnapshot workingSnapshot;
   private final PackInstallWriter installWriter;
+  private final OntologyPackInstallations.PlanLedger planLedger;
+  private final BindingWriter bindings;
   private final Clock clock;
 
+  /** For a job, which applies with no caller and so writes no binding. */
   public OntologyChangeApplicationService(
       final OntologyChangeSetRepository changeSetRepository,
       final GlossaryTermRepository termRepository,
       final Clock clock) {
-    this(changeSetRepository, productionDependencies(termRepository, clock), clock);
+    this(
+        changeSetRepository,
+        productionDependencies(
+            termRepository,
+            clock,
+            (caller, changeSet) -> OntologyChangeApplicationService::withoutCaller),
+        clock);
+  }
+
+  /** For the change set API, where a caller applies and each binding is written as that caller. */
+  public OntologyChangeApplicationService(
+      final OntologyChangeSetRepository changeSetRepository,
+      final GlossaryTermRepository termRepository,
+      final Clock clock,
+      final OntologyBindingChangeExecutor bindings) {
+    this(
+        changeSetRepository,
+        productionDependencies(termRepository, clock, bindings::attempt),
+        clock);
   }
 
   OntologyChangeApplicationService(
@@ -99,20 +121,55 @@ public final class OntologyChangeApplicationService {
     this.packs = dependencies.packs();
     this.workingSnapshot = dependencies.workingSnapshot();
     this.installWriter = dependencies.installWriter();
+    this.planLedger = dependencies.planLedger();
+    this.bindings = dependencies.bindings();
     this.clock = clock;
   }
 
+  /** Applies with no caller at hand, as a job does. A binding operation is refused. */
   public PutResponse<OntologyChangeSet> apply(
       final UriInfo uriInfo, final UUID changeSetId, final String user) {
+    return apply(
+        requireApplicable(changeSetId),
+        uriInfo,
+        user,
+        () -> OntologyChangeApplicationService::withoutCaller);
+  }
+
+  /**
+   * Applies as the caller. Each binding operation is written with the rights this caller holds when
+   * the set is applied, whoever built the set.
+   */
+  public PutResponse<OntologyChangeSet> apply(final Access caller, final UUID changeSetId) {
     final OntologyChangeSet changeSet = requireApplicable(changeSetId);
+    return apply(
+        changeSet,
+        caller.uriInfo(),
+        caller.securityContext().getUserPrincipal().getName(),
+        () -> bindings.attempt(caller, changeSet));
+  }
+
+  private PutResponse<OntologyChangeSet> apply(
+      final OntologyChangeSet changeSet,
+      final UriInfo uriInfo,
+      final String user,
+      final Supplier<Function<OntologyChangeOperation, OperationOutcome>> bindingAttempt) {
     final List<OntologyChangeOperation> operations = activeOperations(changeSet);
     preflight.validate(changeSet, operations);
     final ApplicationExecution execution =
-        new ApplicationExecution(uriInfo, changeSetId, user, new ArrayList<>());
+        new ApplicationExecution(
+            uriInfo, changeSet.getId(), user, new ArrayList<>(), bindingAttempt);
     final PutResponse<OntologyChangeSet> response =
         applyOperations(execution, changeSet, operations);
     publishApplied(response.getEntity(), user);
     return response;
+  }
+
+  private static OperationOutcome withoutCaller(final OntologyChangeOperation operation) {
+    throw new BadRequestException(
+        "Ontology operation '"
+            + operation.getId()
+            + "' writes a binding, which only a caller of the change set API can apply");
   }
 
   private PutResponse<OntologyChangeSet> applyOperations(
@@ -123,6 +180,7 @@ public final class OntologyChangeApplicationService {
     try {
       response =
           transaction.execute(
+              changeSet,
               () -> {
                 if (changeSet.getOntology() == null) {
                   return applyAtomically(execution, operations, null);
@@ -153,14 +211,21 @@ public final class OntologyChangeApplicationService {
     if (changeSet.getSourcePack() == null) {
       return applyAtomically(execution, operations, null);
     }
-    final PreparedPackInstall install =
-        workingSnapshot.read(
-            changeSet.getOntology().getId(),
-            ignored -> {},
-            snapshot ->
-                OntologyPackInstallations.prepare(
-                    packs, snapshot, changeSet, execution.user(), clock.millis()));
-    return applyAtomically(execution, operations, install);
+    return applyAtomically(execution, operations, preparedInstall(execution, changeSet));
+  }
+
+  private PreparedPackInstall preparedInstall(
+      final ApplicationExecution execution, final OntologyChangeSet changeSet) {
+    if (changeSet.getSourcePack().getSlice() != null) {
+      return OntologyPackInstallations.prepareSlice(
+          packs, planLedger, changeSet, execution.user(), clock.millis());
+    }
+    return workingSnapshot.read(
+        changeSet.getOntology().getId(),
+        ignored -> {},
+        snapshot ->
+            OntologyPackInstallations.prepare(
+                packs, snapshot, changeSet, execution.user(), clock.millis()));
   }
 
   private void invalidateMutationCaches(final ApplicationExecution execution) {
@@ -185,14 +250,33 @@ public final class OntologyChangeApplicationService {
     return transition(execution, OntologyChangeSetState.APPLIED, result);
   }
 
+  /** The transaction can run this more than once, so each run starts its own binding writes. */
   private void executeOperations(
       final ApplicationExecution execution, final List<OntologyChangeOperation> operations) {
+    final Function<OntologyChangeOperation, OperationOutcome> bindingWrite =
+        execution.bindingAttempt().get();
     for (final OntologyChangeOperation operation : operations) {
-      executeOperation(execution, operation);
+      executeOperation(execution, bindingWrite, operation);
     }
   }
 
+  /**
+   * A binding operation is checked as a request to the bindings API is. A refusal leaves the
+   * transaction and answers the apply with its own status, so nothing is written and the set keeps
+   * its state. Any other operation that fails records a failed application.
+   */
   private void executeOperation(
+      final ApplicationExecution execution,
+      final Function<OntologyChangeOperation, OperationOutcome> bindingWrite,
+      final OntologyChangeOperation operation) {
+    if (OntologyBindingChanges.isBinding(operation)) {
+      execution.results().add(appliedResult(operation, bindingWrite.apply(operation)));
+    } else {
+      executeDefinition(execution, operation);
+    }
+  }
+
+  private void executeDefinition(
       final ApplicationExecution execution, final OntologyChangeOperation operation) {
     try {
       final OperationOutcome outcome =
@@ -343,7 +427,11 @@ public final class OntologyChangeApplicationService {
   }
 
   private static Dependencies productionDependencies(
-      final GlossaryTermRepository termRepository, final Clock clock) {
+      final GlossaryTermRepository termRepository,
+      final Clock clock,
+      final BindingWriter bindings) {
+    final OntologyRepository ontologies =
+        (OntologyRepository) Entity.getEntityRepository(Entity.ONTOLOGY);
     return new Dependencies(
         productionPreflight(),
         new OntologyChangeOperationExecutor(
@@ -351,28 +439,27 @@ public final class OntologyChangeApplicationService {
             termRepository,
             clock,
             new NativeOntologyChangeExecutor(
-                (OntologyRepository) Entity.getEntityRepository(Entity.ONTOLOGY),
-                (OntologyConceptRepository) Entity.getEntityRepository(Entity.ONTOLOGY_CONCEPT),
-                (OntologyPropertyRepository) Entity.getEntityRepository(Entity.ONTOLOGY_PROPERTY),
-                (OntologyAxiomRepository) Entity.getEntityRepository(Entity.ONTOLOGY_AXIOM),
+                ontologies,
+                new NativeOntologyChangeExecutor.Definitions(
+                    (OntologyConceptRepository) Entity.getEntityRepository(Entity.ONTOLOGY_CONCEPT),
+                    (OntologyPropertyRepository)
+                        Entity.getEntityRepository(Entity.ONTOLOGY_PROPERTY),
+                    (OntologyAxiomRepository) Entity.getEntityRepository(Entity.ONTOLOGY_AXIOM),
+                    (OntologyShapeRepository) Entity.getEntityRepository(Entity.ONTOLOGY_SHAPE)),
                 clock)),
         new OntologyChangeEventPublisher(),
-        work -> termRepository.executeInTransaction(work),
+        (changeSet, work) ->
+            changeSet.getOntology() == null
+                ? termRepository.executeInTransaction(work)
+                : ontologies.executeInTransaction(work),
         OntologyChangeApplicationService::invalidateEntityCache,
         OntologyPackCatalog.bundled(),
-        new OntologyWorkingSnapshot(
-            (OntologyRepository) Entity.getEntityRepository(Entity.ONTOLOGY),
-            Map.of(
-                MemberKind.CONCEPT,
-                (OntologyConceptRepository) Entity.getEntityRepository(Entity.ONTOLOGY_CONCEPT),
-                MemberKind.PROPERTY,
-                (OntologyPropertyRepository) Entity.getEntityRepository(Entity.ONTOLOGY_PROPERTY),
-                MemberKind.AXIOM,
-                (OntologyAxiomRepository) Entity.getEntityRepository(Entity.ONTOLOGY_AXIOM))),
+        OntologyWorkingSnapshot.production(),
         (install, user) ->
-            ((OntologyRepository) Entity.getEntityRepository(Entity.ONTOLOGY))
-                .recordPackInstallation(
-                    install.ontologyId(), install.installation(), install.moduleOrder(), user));
+            ontologies.recordPackInstallation(
+                install.ontologyId(), install.installation(), install.moduleOrder(), user),
+        OntologyPackInstallJobManager.ledger(Entity.getJobDAO()),
+        bindings);
   }
 
   private static void invalidateEntityCache(final EntityReference entity) {
@@ -386,7 +473,7 @@ public final class OntologyChangeApplicationService {
         OntologyChangeApplicationService::declaredConcepts);
   }
 
-  private static Set<String> declaredConcepts(final UUID ontologyId, final Set<String> iris) {
+  public static Set<String> declaredConcepts(final UUID ontologyId, final Set<String> iris) {
     final var concepts = Entity.getCollectionDAO().ontologyConceptDAO();
     final Set<String> declared = new HashSet<>();
     Lists.partition(new ArrayList<>(iris), DECLARATION_BATCH)
@@ -416,7 +503,16 @@ public final class OntologyChangeApplicationService {
       EntityCacheInvalidator cacheInvalidator,
       OntologyPackCatalog packs,
       OntologyWorkingSnapshot workingSnapshot,
-      PackInstallWriter installWriter) {}
+      PackInstallWriter installWriter,
+      OntologyPackInstallations.PlanLedger planLedger,
+      BindingWriter bindings) {}
+
+  /** Starts the binding writes of one attempt to apply a set, as the caller who applies it. */
+  @FunctionalInterface
+  interface BindingWriter {
+    Function<OntologyChangeOperation, OperationOutcome> attempt(
+        Access caller, OntologyChangeSet changeSet);
+  }
 
   @FunctionalInterface
   interface PackInstallWriter {
@@ -425,7 +521,8 @@ public final class OntologyChangeApplicationService {
 
   @FunctionalInterface
   interface ChangeTransaction {
-    PutResponse<OntologyChangeSet> execute(Supplier<PutResponse<OntologyChangeSet>> work);
+    PutResponse<OntologyChangeSet> execute(
+        OntologyChangeSet changeSet, Supplier<PutResponse<OntologyChangeSet>> work);
   }
 
   @FunctionalInterface
@@ -437,7 +534,8 @@ public final class OntologyChangeApplicationService {
       UriInfo uriInfo,
       UUID changeSetId,
       String user,
-      List<OntologyChangeOperationResult> results) {}
+      List<OntologyChangeOperationResult> results,
+      Supplier<Function<OntologyChangeOperation, OperationOutcome>> bindingAttempt) {}
 
   private static final class OperationApplicationException extends RuntimeException {
     private OperationApplicationException(final RuntimeException cause) {

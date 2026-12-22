@@ -19,6 +19,7 @@ import {
 } from '../constants/constants';
 import { EntityTabs, EntityType } from '../enums/entity.enum';
 import { TestCasePageTabs } from '../enums/TestSuite.enum';
+import { TaskType } from '../generated/entity/tasks/task';
 import { TaskEntityStatus, type Task as TaskEntity } from '../rest/tasksAPI';
 import {
   getEntityDetailsPath,
@@ -26,6 +27,10 @@ import {
   getTestCaseDetailPagePath,
   getUserPath,
 } from './RouterUtils';
+import {
+  getSettingsHashForHref,
+  getSettingsLink,
+} from './SettingsModalLinkUtils';
 import { getEncodedFqn } from './StringUtils';
 import { getTaskDetailPath, isOntologyReviewTask } from './TaskUtils';
 
@@ -149,6 +154,41 @@ export const isTaskTerminalStatus = (status?: TaskEntityStatus) =>
 export const isTaskPendingFurtherApproval = (task?: TaskEntity) =>
   Boolean(task) && !isTaskTerminalStatus(task?.status);
 
+/** Votes counted in the task's current stage; an earlier stage's vote does not decide this one. */
+export const getCurrentStageVotes = (task?: TaskEntity) =>
+  (task?.reviewVotes ?? []).filter(
+    (vote) => vote.stage === task?.workflowStageId
+  );
+
+export const hasVotedInCurrentStage = (
+  task?: TaskEntity,
+  user?: { id?: string }
+) =>
+  Boolean(user?.id) &&
+  getCurrentStageVotes(task).some((vote) => vote.voter.id === user?.id);
+
+/**
+ * A workflow approval, and every status request, is decided by its assignees
+ * only (the server refuses anyone else), so the ResolveTask permission alone
+ * does not let a reviewer act.
+ */
+export const isDecidedByAssignees = (task: TaskEntity) =>
+  task.type === TaskType.StatusUpdate ||
+  (Boolean(task.workflowInstanceId) &&
+    (task.type === TaskType.RequestApproval ||
+      typeof task.payload?.changeRequestId === 'string'));
+
+/**
+ * Whether the assignee rule lets the viewer decide: any task that is not a
+ * workflow approval, or one assigned to the viewer directly or through a team.
+ */
+export const isAllowedDecider = (
+  task: TaskEntity,
+  currentUserIds: ReadonlySet<string>
+) =>
+  !isDecidedByAssignees(task) ||
+  (task.assignees ?? []).some((assignee) => currentUserIds.has(assignee.id));
+
 export const getRequestDescriptionPath = (
   entityType: string,
   entityFqn: string,
@@ -228,3 +268,16 @@ export const getUpdateTagsPath = (
 
   return { pathname, search: searchParams.toString() };
 };
+
+/**
+ * A task path (`getEntityTasksPath`, `getTaskDetailPathFromTask`,
+ * `getTaskAboutPath`) as a link for the current mode: a task about a user
+ * opens the settings modal in AI mode, which serves no `/users` page; every
+ * other path is returned unchanged. Reads the mode and search, so call it at
+ * click or render time, never inside a memo.
+ * ADR:2026-10-21-settings-pages-are-classic-only
+ */
+export const resolveTaskLink = (path: string): string =>
+  path && getSettingsHashForHref(path) !== undefined
+    ? getSettingsLink(path)
+    : path;

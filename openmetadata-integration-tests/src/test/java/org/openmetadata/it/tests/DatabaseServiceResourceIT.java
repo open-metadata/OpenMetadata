@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.service.secrets.masker.PasswordEntityMasker.PASSWORD_MASK;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.EntityRulesUtil;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -57,13 +59,16 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.entity.type.CustomProperty;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceMetadataPipeline;
 import org.openmetadata.schema.metadataIngestion.SourceConfig;
+import org.openmetadata.schema.security.credentials.AWSCredentials;
 import org.openmetadata.schema.services.connections.database.ConnectionArguments;
 import org.openmetadata.schema.services.connections.database.ConnectionOptions;
+import org.openmetadata.schema.services.connections.database.DatalakeConnection;
 import org.openmetadata.schema.services.connections.database.MysqlConnection;
 import org.openmetadata.schema.services.connections.database.PostgresConnection;
 import org.openmetadata.schema.services.connections.database.RedshiftConnection;
 import org.openmetadata.schema.services.connections.database.SnowflakeConnection;
 import org.openmetadata.schema.services.connections.database.common.basicAuth;
+import org.openmetadata.schema.services.connections.database.datalake.S3Config;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
@@ -81,6 +86,7 @@ import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 
 /**
@@ -318,6 +324,191 @@ public class DatabaseServiceResourceIT
   }
 
   @Test
+  void serviceAcceptsAnEncryptedPasswordOnlyAsItsOwnStoredValue(TestNamespace ns) {
+    DatabaseService source = createEntity(mysqlService(ns.prefix("cipher_source"), "source-pw"));
+    String sourceToken = storedPassword(source.getId());
+    assertTrue(sourceToken.startsWith("fernet:"), "The test server must encrypt secrets at rest");
+
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> createEntity(mysqlService(ns.prefix("cipher_copy"), sourceToken)))
+            .getStatusCode());
+
+    putService(mysqlService(source.getName(), sourceToken));
+    assertEquals("source-pw", Fernet.getInstance().decrypt(storedPassword(source.getId())));
+    putService(mysqlService(source.getName(), PASSWORD_MASK));
+    assertEquals("source-pw", Fernet.getInstance().decrypt(storedPassword(source.getId())));
+
+    DatabaseService target = createEntity(mysqlService(ns.prefix("cipher_target"), "target-pw"));
+    String targetToken = storedPassword(target.getId());
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> putService(mysqlService(target.getName(), sourceToken)))
+            .getStatusCode());
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/connection/config/authType/password")
+        .put("value", sourceToken);
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () ->
+                    SdkClients.adminClient()
+                        .databaseServices()
+                        .patch(target.getId().toString(), patch))
+            .getStatusCode());
+    assertEquals(targetToken, storedPassword(target.getId()));
+  }
+
+  /**
+   * The edit-connection form shows a stored password as the mask the server returns, and clearing
+   * it sends a JSON-patch remove: the stored secret must go, not be kept or saved as "".
+   */
+  @Test
+  void mysqlPassword_isMaskedOnRead_andRemovedByPatch(TestNamespace ns) {
+    DatabaseService service = createEntity(mysqlService(ns.prefix("mask_remove"), "stored-pw"));
+    String passwordPath = "/connection/config/authType/password";
+
+    assertEquals(
+        PASSWORD_MASK,
+        JsonUtils.valueToTree(
+                SdkClients.adminClient()
+                    .databaseServices()
+                    .getByName(service.getFullyQualifiedName()))
+            .at(passwordPath)
+            .asText());
+
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch.addObject().put("op", "remove").put("path", passwordPath);
+    SdkClients.adminClient().databaseServices().patch(service.getId().toString(), patch);
+
+    assertTrue(
+        storedJson(service.getId()).at(passwordPath).isMissingNode(),
+        "The stored password must be gone, not saved as \"\"");
+    assertTrue(
+        JsonUtils.valueToTree(getEntity(service.getId().toString()))
+            .at(passwordPath)
+            .isMissingNode(),
+        "Admin GET after remove must not show a mask");
+  }
+
+  /**
+   * The edit-connection form sends an empty string when the CSV escape character is cleared, for
+   * files that use doubled quotes. The server must keep it as "", not drop it back to the schema's
+   * backslash default.
+   */
+  @Test
+  void patch_datalakeCsvEscapeCharToEmpty_keepsTheEmptyString(TestNamespace ns) {
+    DatabaseService service =
+        createEntity(
+            new CreateDatabaseService()
+                .withName(ns.prefix("datalake_csv_escape"))
+                // By value: databaseServiceType's javaEnums lacks Clickzetta, so the generated
+                // constant names after it are shifted by one.
+                .withServiceType(DatabaseServiceType.fromValue("Datalake"))
+                .withConnection(
+                    new DatabaseConnection()
+                        .withConfig(
+                            new DatalakeConnection()
+                                .withType(DatalakeConnection.DatalakeType.DATALAKE)
+                                .withConfigSource(
+                                    new S3Config()
+                                        .withSecurityConfig(
+                                            new AWSCredentials().withAwsRegion("us-east-1")))
+                                .withBucketName("pw-bucket"))));
+    String escapePath = "/connection/config/csvEscapeChar";
+
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch.addObject().put("op", "add").put("path", escapePath).put("value", "");
+    SdkClients.adminClient().databaseServices().patch(service.getId().toString(), patch);
+
+    assertEquals("", storedJson(service.getId()).at(escapePath).textValue());
+    assertEquals(
+        "",
+        JsonUtils.valueToTree(
+                SdkClients.adminClient()
+                    .databaseServices()
+                    .getByName(service.getFullyQualifiedName()))
+            .at(escapePath)
+            .textValue(),
+        "GET after the patch must return the empty escape character");
+  }
+
+  @Test
+  void serviceWithNoStoredConnectionAcceptsOnlySecretsAsTyped(TestNamespace ns) {
+    DatabaseService source = createEntity(mysqlService(ns.prefix("cipher_origin"), "origin-pw"));
+    String sourceToken = storedPassword(source.getId());
+
+    DatabaseService bare =
+        createEntity(
+            new CreateDatabaseService()
+                .withName(ns.prefix("cipher_bare"))
+                .withServiceType(DatabaseServiceType.Mysql));
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> patchConnection(bare, mysqlService(bare.getName(), sourceToken)))
+            .getStatusCode());
+    assertEquals("", storedPassword(bare.getId()));
+    patchConnection(bare, mysqlService(bare.getName(), "typed-pw"));
+    assertEquals("typed-pw", Fernet.getInstance().decrypt(storedPassword(bare.getId())));
+  }
+
+  private static void patchConnection(DatabaseService service, CreateDatabaseService request) {
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch
+        .addObject()
+        .put("op", "add")
+        .put("path", "/connection")
+        .set("value", JsonUtils.valueToTree(request.getConnection()));
+    SdkClients.adminClient().databaseServices().patch(service.getId().toString(), patch);
+  }
+
+  private static CreateDatabaseService mysqlService(String name, String password) {
+    return new CreateDatabaseService()
+        .withName(name)
+        .withServiceType(DatabaseServiceType.Mysql)
+        .withConnection(
+            new DatabaseConnection()
+                .withConfig(
+                    new MysqlConnection()
+                        .withHostPort("localhost:3306")
+                        .withUsername("test_user")
+                        .withAuthType(new basicAuth().withPassword(password))));
+  }
+
+  private static void putService(CreateDatabaseService request) {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(HttpMethod.PUT, "/v1/services/databaseServices", request, DatabaseService.class);
+  }
+
+  private static String storedPassword(UUID id) {
+    return storedJson(id).at("/connection/config/authType/password").asText();
+  }
+
+  private static JsonNode storedJson(UUID id) {
+    String json =
+        TestSuiteBootstrap.getJdbi()
+            .withHandle(
+                handle ->
+                    handle
+                        .createQuery("SELECT json FROM dbservice_entity WHERE id = :id")
+                        .bind("id", id.toString())
+                        .mapTo(String.class)
+                        .one());
+    return JsonUtils.readTree(json);
+  }
+
+  @Test
   void post_databaseServiceWithMysqlConnection_200_OK(TestNamespace ns) {
     MysqlConnection conn =
         new MysqlConnection()
@@ -338,6 +529,42 @@ public class DatabaseServiceResourceIT
   }
 
   @Test
+  void post_mysqlServiceWithUnknownSslConfigField_400(TestNamespace ns) {
+    MysqlConnection conn =
+        new MysqlConnection()
+            .withHostPort("localhost:3306")
+            .withUsername("test_user")
+            .withSslConfig(Map.of("sslMode", "require"));
+    CreateDatabaseService request =
+        new CreateDatabaseService()
+            .withName(ns.prefix("mysql_bad_ssl"))
+            .withServiceType(DatabaseServiceType.Mysql)
+            .withConnection(new DatabaseConnection().withConfig(conn));
+
+    OpenMetadataException e =
+        assertThrows(OpenMetadataException.class, () -> createEntity(request));
+    assertEquals(400, e.getStatusCode());
+    assertTrue(e.getMessage().contains("[sslMode]"), e.getMessage());
+  }
+
+  @Test
+  void post_mysqlServiceWithValidSslConfig_200_OK(TestNamespace ns) {
+    MysqlConnection conn =
+        new MysqlConnection()
+            .withHostPort("localhost:3306")
+            .withUsername("test_user")
+            .withSslConfig(Map.of("caCertificate", "ca-pem"));
+
+    DatabaseService service =
+        createEntity(
+            new CreateDatabaseService()
+                .withName(ns.prefix("mysql_ssl"))
+                .withServiceType(DatabaseServiceType.Mysql)
+                .withConnection(new DatabaseConnection().withConfig(conn)));
+    assertNotNull(service.getConnection());
+  }
+
+  @Test
   void put_databaseServiceDescription_200_OK(TestNamespace ns) {
     CreateDatabaseService request = createMinimalRequest(ns);
     request.setName(ns.prefix("service_update_desc"));
@@ -350,6 +577,59 @@ public class DatabaseServiceResourceIT
     service.setDescription("Updated description");
     DatabaseService updated = patchEntity(service.getId().toString(), service);
     assertEquals("Updated description", updated.getDescription());
+  }
+
+  @Test
+  void put_updateWithoutConnection_preservesExistingConnection_200(TestNamespace ns) {
+    CreateDatabaseService request = createMinimalRequest(ns);
+    request.setName(ns.prefix("service_unmask_null_conn"));
+
+    DatabaseService service = createEntity(request);
+    assertNotNull(service.getConnection());
+
+    CreateDatabaseService updateRequest =
+        new CreateDatabaseService()
+            .withName(service.getName())
+            .withServiceType(DatabaseServiceType.Postgres)
+            .withDescription("Updated via PUT without connection");
+
+    HttpResponse<String> response = putAs(updateRequest, SdkClients.getAdminToken());
+    assertTrue(
+        response.statusCode() == 200 || response.statusCode() == 201,
+        "PUT omitting connection on an existing service with a connection must not NPE: "
+            + response.statusCode()
+            + " "
+            + response.body());
+
+    DatabaseService reFetched = getEntity(service.getId().toString());
+    assertEquals("Updated via PUT without connection", reFetched.getDescription());
+    assertNotNull(reFetched.getConnection(), "Existing connection must be preserved, not wiped");
+  }
+
+  @Test
+  void put_updateWithoutConnection_whenNoExistingConnection_200(TestNamespace ns) {
+    CreateDatabaseService request =
+        new CreateDatabaseService()
+            .withName(ns.prefix("service_no_conn_at_all"))
+            .withServiceType(DatabaseServiceType.Postgres)
+            .withDescription("Initial description");
+
+    DatabaseService service = createEntity(request);
+    assertNull(service.getConnection());
+
+    CreateDatabaseService updateRequest =
+        new CreateDatabaseService()
+            .withName(service.getName())
+            .withServiceType(DatabaseServiceType.Postgres)
+            .withDescription("Updated description, still no connection");
+
+    HttpResponse<String> response = putAs(updateRequest, SdkClients.getAdminToken());
+    assertTrue(
+        response.statusCode() == 200 || response.statusCode() == 201,
+        "PUT with no connection on either side must not NPE: "
+            + response.statusCode()
+            + " "
+            + response.body());
   }
 
   @Test
@@ -1422,12 +1702,13 @@ public class DatabaseServiceResourceIT
                             new Column()
                                 .withName("id")
                                 .withDataType(ColumnDataType.INT)
-                                .withDescription("Original column description"))));
+                                .withDisplayName("Original column name"))));
 
-    // Only the column rows of the foreign table, so the table-level check does not run
+    // Only the column rows of the foreign table, so the table-level check does not run. Edits the
+    // display name, since the default role may edit any description.
     List<String> lines =
         exportCsvRecursive(otherService.getFullyQualifiedName())
-            .replace("Original column description", "Rewritten column")
+            .replace("Original column name", "Rewritten column name")
             .lines()
             .toList();
     String columnRows =
@@ -1435,20 +1716,23 @@ public class DatabaseServiceResourceIT
             + "\n"
             + String.join(
                 "\n",
-                lines.stream().skip(1).filter(line -> line.contains("Rewritten column")).toList());
+                lines.stream()
+                    .skip(1)
+                    .filter(line -> line.contains("Rewritten column name"))
+                    .toList());
     for (boolean dryRun : List.of(true, false)) {
       CsvImportResult result =
           importCsvRecursive(ownedService.getFullyQualifiedName(), columnRows, dryRun, ownerToken);
       assertTrue(result.getNumberOfRowsFailed() > 0, result.getImportResultsCsv());
     }
     assertEquals(
-        "Original column description",
+        "Original column name",
         admin
             .tables()
             .get(table.getId().toString(), "columns")
             .getColumns()
             .getFirst()
-            .getDescription());
+            .getDisplayName());
   }
 
   @Test

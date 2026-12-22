@@ -11,7 +11,10 @@
  *  limitations under the License.
  */
 
-import { isFocusWithinSearchControl } from './ExploreSearchInput.utils';
+import {
+  isFocusWithinSearchControl,
+  isSearchFocusShortcut,
+} from './ExploreSearchInput.utils';
 
 describe('isFocusWithinSearchControl', () => {
   it('returns true for focus within the search container', () => {
@@ -39,5 +42,39 @@ describe('isFocusWithinSearchControl', () => {
       false
     );
     expect(isFocusWithinSearchControl(null, searchContainer)).toBe(false);
+  });
+});
+
+describe('isSearchFocusShortcut', () => {
+  const keyDownOn = (target: EventTarget, init: KeyboardEventInit) => {
+    const event = new KeyboardEvent('keydown', { bubbles: true, ...init });
+    Object.defineProperty(event, 'target', { value: target });
+
+    return event;
+  };
+
+  it('matches a bare / outside text fields', () => {
+    expect(isSearchFocusShortcut(keyDownOn(document.body, { key: '/' }))).toBe(
+      true
+    );
+  });
+
+  it('ignores other keys and modified /', () => {
+    expect(isSearchFocusShortcut(keyDownOn(document.body, { key: 'k' }))).toBe(
+      false
+    );
+    expect(
+      isSearchFocusShortcut(
+        keyDownOn(document.body, { key: '/', metaKey: true })
+      )
+    ).toBe(false);
+  });
+
+  it('ignores / typed into a text field', () => {
+    const textarea = document.createElement('textarea');
+
+    expect(isSearchFocusShortcut(keyDownOn(textarea, { key: '/' }))).toBe(
+      false
+    );
   });
 });

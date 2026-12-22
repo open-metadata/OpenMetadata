@@ -22,10 +22,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.app.AppRunRecord;
-import org.openmetadata.schema.entity.app.FailureContext;
-import org.openmetadata.schema.entity.app.SuccessContext;
 import org.openmetadata.schema.system.EntityStats;
 import org.openmetadata.schema.system.EventPublisherJob;
 import org.openmetadata.schema.system.IndexingError;
@@ -43,6 +42,7 @@ import org.openmetadata.service.monitoring.OntologyMetrics;
 import org.openmetadata.service.rdf.RdfBackgroundScheduler;
 import org.openmetadata.service.rdf.RdfExcludedEntities;
 import org.openmetadata.service.rdf.RdfProjectionHealth;
+import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.rdf.rebuild.RdfDatasetManager.BuildTarget;
@@ -95,6 +95,10 @@ public class RdfIndexApp extends AbstractNativeApplication {
   private long initialProjectionFailureVersion;
   private boolean rebuildsEntireProjection;
   private volatile boolean stopped = false;
+  private boolean projectionUnchanged;
+  private boolean priorAuthProjectionCurrent;
+  // Set from reader threads when an entity is indexed without its loaded authorization fields.
+  private volatile boolean authFieldsIncomplete;
   private volatile long lastWebSocketUpdate = 0;
 
   @Getter private EventPublisherJob jobData;
@@ -156,6 +160,9 @@ public class RdfIndexApp extends AbstractNativeApplication {
   private void executeInternal(JobExecutionContext jobExecutionContext) {
     this.jobExecutionContext = jobExecutionContext;
     stopped = false;
+    projectionUnchanged = false;
+    priorAuthProjectionCurrent = false;
+    authFieldsIncomplete = false;
 
     if (jobData == null) {
       String appConfigJson =
@@ -172,9 +179,9 @@ public class RdfIndexApp extends AbstractNativeApplication {
 
     RdfRepository repository = rdfOrNull();
     if (repository == null || !repository.isEnabled()) {
-      // RDF is optional, so a server without it completes the run with nothing indexed, as
-      // RdfInferenceApp does. Set directly: no rebuild ran, so no rebuild metrics are recorded.
+      // Skip reporting rebuild metrics when RDF is disabled.
       LOG.info("RDF is not configured on this server, skipping RDF indexing");
+      projectionUnchanged = true;
       jobData.setStatus(EventPublisherJob.Status.COMPLETED);
       sendUpdates(jobExecutionContext, true);
       return;
@@ -220,6 +227,7 @@ public class RdfIndexApp extends AbstractNativeApplication {
     boolean writesServingGraph = false;
     try {
       initialProjectionFailureVersion = RdfProjectionHealth.failureVersion();
+      priorAuthProjectionCurrent = resolvePriorAuthProjectionCurrent(jobExecutionContext);
       jobData.setRdfBuildDataset(null);
       jobData.setRdfRebuildId(null);
       rebuildLeaseFailure = null;
@@ -339,7 +347,9 @@ public class RdfIndexApp extends AbstractNativeApplication {
 
   /**
    * A run that finds another run holding the lock is redundant rather than broken, so it ends
-   * STOPPED with the holder named, as a deferred run does, and does not trip failure alerting.
+   * STOPPED with the holder named, as a deferred run does, and does not trip failure alerting. A
+   * run that ends here, either way, never touched the projection, so it leaves the projection state
+   * as the last indexing run left it.
    */
   private boolean acquireRunLockOrSkip(JobExecutionContext jobExecutionContext) {
     boolean acquired = false;
@@ -348,9 +358,11 @@ public class RdfIndexApp extends AbstractNativeApplication {
       acquired = true;
     } catch (RdfReindexRunLock.HeldByAnotherRun held) {
       LOG.warn(held.getMessage());
+      projectionUnchanged = true;
       endBeforeIndexing(jobExecutionContext, EventPublisherJob.Status.STOPPED, held.getMessage());
     } catch (RuntimeException lockUnavailable) {
       LOG.error("Could not take the RDF reindex lock", lockUnavailable);
+      projectionUnchanged = true;
       endBeforeIndexing(
           jobExecutionContext,
           EventPublisherJob.Status.FAILED,
@@ -425,6 +437,7 @@ public class RdfIndexApp extends AbstractNativeApplication {
                 + "to override the guard.",
             TimeUnit.MILLISECONDS.toMinutes(result.waitedMs()), result.contention());
     LOG.warn(message);
+    projectionUnchanged = true;
     updateJobStatus(EventPublisherJob.Status.STOPPED);
     jobData.setFailure(
         new IndexingError().withErrorSource(IndexingError.ErrorSource.JOB).withMessage(message));
@@ -745,7 +758,9 @@ public class RdfIndexApp extends AbstractNativeApplication {
               });
     } catch (RuntimeException e) {
       LOG.error("Failed to clear RDF data", e);
-      throw new IllegalStateException("Failed to clear RDF data", e);
+      // The run's failure message is all CI keeps, so it names the underlying cause.
+      throw new IllegalStateException(
+          "Failed to clear RDF data: " + ExceptionUtils.getRootCauseMessage(e), e);
     }
   }
 
@@ -849,6 +864,22 @@ public class RdfIndexApp extends AbstractNativeApplication {
       updateEntityStats(
           entityType, new StepStats().withSuccessRecords(0).withFailedRecords(unread));
       recordIndexingFailure(entityType, unread, "could not read them: " + reason);
+    }
+
+    /**
+     * The entities stay indexed (#29211), but a graph missing their loaded authorization fields
+     * cannot be declared current for non-admin reads, so this run neither stamps nor preserves the
+     * authorization projection version.
+     */
+    @Override
+    public void onStoredDataOnly(final String entityType, final int entities, final String reason) {
+      authFieldsIncomplete = true;
+      LOG.warn(
+          "RDF reindex indexed {} {} entities without their loaded fields, so non-admin SPARQL "
+              + "reads stay closed until a clean run; first reason: {}",
+          entities,
+          entityType,
+          reason);
     }
   }
 
@@ -1023,11 +1054,20 @@ public class RdfIndexApp extends AbstractNativeApplication {
     appRecord.setStatus(AppRunRecord.Status.fromValue(jobData.getStatus().value()));
     if (jobData.getFailure() != null) {
       appRecord.setFailureContext(
-          new FailureContext().withAdditionalProperty("failure", jobData.getFailure()));
+          RdfProjectionStateResolver.failureContext(jobData.getFailure(), projectionUnchanged));
     }
+    boolean preservesAuthProjection = authProjectionCurrentAfterRun();
     if (jobData.getStats() != null) {
       appRecord.setSuccessContext(
-          new SuccessContext().withAdditionalProperty("stats", jobData.getStats()));
+          RdfProjectionStateResolver.successContextForProjection(
+              jobData.getStats(), preservesAuthProjection));
+    } else if (preservesAuthProjection
+        && jobData.getStatus() == EventPublisherJob.Status.COMPLETED) {
+      appRecord.setSuccessContext(
+          RdfProjectionStateResolver.successContextForProjection(null, true));
+    }
+    if (projectionUnchanged && jobData.getFailure() == null) {
+      appRecord.setSuccessContext(RdfProjectionStateResolver.successContextOfUnchangedProjection());
     }
     pushAppStatusUpdates(jobExecutionContext, appRecord, true);
 
@@ -1036,6 +1076,21 @@ public class RdfIndexApp extends AbstractNativeApplication {
       WebSocketManager.getInstance()
           .broadCastMessageToAll(RDF_INDEX_JOB_BROADCAST_CHANNEL, messageJson);
     }
+  }
+
+  /**
+   * Whether this run leaves the graph's authorization projection current: a clean run over every
+   * entity type, or a clean non-destructive partial run over a graph that was already current. A
+   * run that indexed any entity without its loaded authorization fields never qualifies.
+   */
+  boolean authProjectionCurrentAfterRun() {
+    boolean cleanRun =
+        !projectionUnchanged && jobData.getFailure() == null && !authFieldsIncomplete;
+    boolean coversAllEntities =
+        jobData.getEntities() != null && jobData.getEntities().containsAll(getAll());
+    boolean extendsCurrentProjection =
+        !Boolean.TRUE.equals(jobData.getRecreateIndex()) && priorAuthProjectionCurrent;
+    return cleanRun && (coversAllEntities || extendsCurrentProjection);
   }
 
   private void handleJobFailure(Exception ex) {
@@ -1060,11 +1115,28 @@ public class RdfIndexApp extends AbstractNativeApplication {
 
   @Override
   protected void validateConfig(Map<String, Object> appConfig) {
+    validateConfigForSave(appConfig);
+  }
+
+  @Override
+  public void validateConfigForSave(Map<String, Object> appConfig) {
     try {
       JsonUtils.convertValue(appConfig, EventPublisherJob.class);
     } catch (IllegalArgumentException e) {
       throw AppException.byMessage(Response.Status.BAD_REQUEST, "Invalid App Configuration");
     }
+  }
+
+  private boolean resolvePriorAuthProjectionCurrent(JobExecutionContext jobExecutionContext) {
+    boolean current = false;
+    if (collectionDAO != null && collectionDAO.appExtensionTimeSeriesDao() != null) {
+      AppRunRecord currentRecord = getJobRecord(jobExecutionContext);
+      Long currentStartTime = currentRecord == null ? null : currentRecord.getStartTime();
+      current =
+          new RdfProjectionStateResolver(collectionDAO.appExtensionTimeSeriesDao())
+              .hasPriorCurrentAuthProjection(currentStartTime);
+    }
+    return current;
   }
 
   private Set<String> getAll() {

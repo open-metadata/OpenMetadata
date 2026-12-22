@@ -1,7 +1,7 @@
 # A feed post's actions sit in a menu of Edit and Delete, and the feed offers no Resolve
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-27 (initial)
+- **Revisions:** v1 2026-10-27 (initial) · v2 2026-12-04 (Delete follows `canDeleteFeedPost`)
 - **Deciders:** UI team
 - **Guard:** `ActivityFeedActions.test.tsx` (the menu offers exactly Edit and Delete), and the
   `ActivityFeed: conversation actions on the Activity tab` Playwright test
@@ -29,3 +29,9 @@ Every surface built on `ActivityFeedActions` shows the same actions in the same 
 needs no hover to be reached by keyboard or touch. The Inbox renders its own reply actions and is
 not covered here. A conversation cannot be resolved from the UI; bringing Resolve back
 means adding it to this menu (and revising this record), not restoring a separate hover bar.
+
+## Amendment
+v2, 2026-12-04: Delete in this menu is no longer shown by the author-or-admin rule. It follows
+`canDeleteFeedPost`, the conversation Delete policy that AI mode already used
+(ADR:2026-12-04-feed-delete-follows-the-conversation-delete-policy). Edit keeps the author-or-admin
+rule, and a caller's `canEdit`/`canDelete` still win. The rest of this record stands.

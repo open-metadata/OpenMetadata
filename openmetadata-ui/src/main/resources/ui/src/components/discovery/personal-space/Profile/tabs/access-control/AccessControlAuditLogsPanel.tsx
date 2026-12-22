@@ -43,7 +43,6 @@ import React, {
 import type { DateValue } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import AuditLogList from '../../../../../../components/AuditLog/AuditLogList.component';
-import '../../../../../../components/common/atoms/filters/FilterSelection.less';
 import Banner from '../../../../../../components/common/Banner/Banner';
 import { CSVExportWebsocketResponse } from '../../../../../../components/Entity/EntityExportModalProvider/EntityExportModalProvider.interface';
 import {
@@ -569,6 +568,7 @@ const AccessControlAuditLogsPanel: React.FC<
         data-testid="export-audit-logs-button"
         iconLeading={Download01}
         ref={exportButtonRef}
+        size="xs"
         onPress={() => setIsExportModalOpen(true)}>
         {t('label.export')}
       </Button>
@@ -658,7 +658,7 @@ const AccessControlAuditLogsPanel: React.FC<
 
   return (
     <Box
-      className="tw:flex-1 tw:min-h-0 tw:overflow-hidden tw:px-6"
+      className="tw:flex-1 tw:min-h-0 tw:overflow-hidden tw:px-8"
       data-testid="audit-logs-page"
       direction="col">
       {/* Card wrapping filters + log list */}

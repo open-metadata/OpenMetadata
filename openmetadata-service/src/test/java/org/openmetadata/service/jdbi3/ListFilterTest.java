@@ -31,6 +31,7 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.ContextFileRepository.ContextFileListFilter;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -142,6 +143,66 @@ class ListFilterTest {
         }
       }
     }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"true", "false"})
+  void queryRunnerRequesterKeepsOnlyThatRequestersQueryRunnerWorkflows(boolean mysql) {
+    try (MockedStatic<DatasourceConfig> datasource = mockStatic(DatasourceConfig.class)) {
+      DatasourceConfig config = mock(DatasourceConfig.class);
+      datasource.when(DatasourceConfig::getInstance).thenReturn(config);
+      when(config.isMySQL()).thenReturn(mysql);
+      ListFilter unscoped = new ListFilter();
+      assertFalse(unscoped.getCondition("automations_workflow").contains("QUERY_RUNNER"));
+
+      ListFilter filter = new ListFilter();
+      filter.addQueryParam(ListFilter.QUERY_RUNNER_REQUESTER_ID, "requester-id");
+      String storedRequester =
+          mysql
+              ? "JSON_UNQUOTE(JSON_EXTRACT(json, '$.request.userId'))"
+              : "json->'request'->>'userId'";
+      assertTrue(
+          filter
+              .getCondition("automations_workflow")
+              .contains(
+                  "(workflowType <> 'QUERY_RUNNER' OR "
+                      + storedRequester
+                      + " = :queryRunnerRequesterId)"));
+    }
+  }
+
+  @Test
+  void relatedEntityIdKeepsOnlyFilesLinkedToThatAsset() {
+    String assetId = UUID.randomUUID().toString();
+    ContextFileListFilter filter = new ContextFileListFilter(Include.NON_DELETED);
+    assertEquals("", filter.getRelatedEntityCondition());
+    assertEquals(new ListFilter(Include.NON_DELETED).getCondition(), filter.getCondition());
+
+    filter.addQueryParam(ContextFileListFilter.RELATED_ENTITY_ID, assetId);
+    String condition = filter.getCondition("context_file");
+
+    assertTrue(
+        condition.contains(
+            "(id IN (SELECT entity_relationship.toId FROM entity_relationship "
+                + "WHERE entity_relationship.fromId = :relatedEntityIdParam "
+                + "AND entity_relationship.toEntity = 'contextFile' "
+                + "AND entity_relationship.relation = "
+                + Relationship.RELATED_TO.ordinal()
+                + "))"),
+        condition);
+    assertFalse(condition.contains(assetId), "the id is bound, never inlined: " + condition);
+    assertEquals(assetId, filter.getQueryParam("relatedEntityIdParam"));
+  }
+
+  @Test
+  void relatedEntityIdFiltersNoListingButTheDocumentsOne() {
+    ListFilter filter = new ListFilter(Include.NON_DELETED);
+    String unfiltered = filter.getCondition("table_entity");
+
+    filter.addQueryParam(ContextFileListFilter.RELATED_ENTITY_ID, UUID.randomUUID().toString());
+
+    assertEquals(unfiltered, filter.getCondition("table_entity"));
+    assertNull(filter.getQueryParam("relatedEntityIdParam"));
   }
 
   @Test
@@ -331,6 +392,29 @@ class ListFilterTest {
         condition.contains(
             "fromId IN ('11111111-1111-1111-1111-111111111111','22222222-2222-2222-2222-222222222222')"));
     assertFalse(condition.contains("domain_entity"));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"true", "false"})
+  void getDomainCondition_keepsSystemProvidedItemsWhenAsked(boolean mysql) {
+    try (MockedStatic<DatasourceConfig> datasource = mockStatic(DatasourceConfig.class)) {
+      DatasourceConfig config = mock(DatasourceConfig.class);
+      datasource.when(DatasourceConfig::getInstance).thenReturn(config);
+      when(config.isMySQL()).thenReturn(mysql);
+      ListFilter filter = new ListFilter();
+      filter.addQueryParam("domainId", "11111111-1111-1111-1111-111111111111");
+      filter.addQueryParam("domainAccessControl", "true");
+      assertFalse(filter.getDomainCondition("classification").contains("provider"));
+
+      filter.addQueryParam(ListFilter.KEEPS_SYSTEM_PROVIDED, "true");
+      String provider =
+          mysql
+              ? "JSON_UNQUOTE(JSON_EXTRACT(classification.json, '$.provider'))"
+              : "classification.json->>'provider'";
+      assertTrue(
+          filter.getDomainCondition("classification").endsWith(" OR " + provider + " = 'system')"),
+          filter.getDomainCondition("classification"));
+    }
   }
 
   @Test
@@ -959,5 +1043,21 @@ class ListFilterTest {
     assertEquals("deleted = FALSE", new ListFilter().getIncludeCondition(null));
     assertEquals("deleted = TRUE", new ListFilter(Include.DELETED).getIncludeCondition(null));
     assertEquals("", new ListFilter(Include.ALL).getIncludeCondition(null));
+  }
+
+  // An incident list filtered by a domain covers its sub-domains, so the param holds several ids.
+  @Test
+  void incidentDomainFilterMatchesEveryGivenDomainId() {
+    ListFilter grouped = new ListFilter(Include.ALL).addQueryParam("incidentDomainId", "d1,d2");
+    ListFilter flat = new ListFilter(Include.ALL).addQueryParam("incidentListDomainId", "d1,d2");
+
+    String groupedCondition = grouped.getCondition();
+    String flatCondition = flat.getCondition();
+
+    assertTrue(groupedCondition.contains(".fromId IN (:incidentDomainId_0,:incidentDomainId_1)"));
+    assertTrue(
+        flatCondition.contains(".fromId IN (:incidentListDomainId_0,:incidentListDomainId_1)"));
+    assertEquals("d2", grouped.getQueryParams().get("incidentDomainId_1"));
+    assertFalse(groupedCondition.contains(".fromId = :incidentDomainId"));
   }
 }

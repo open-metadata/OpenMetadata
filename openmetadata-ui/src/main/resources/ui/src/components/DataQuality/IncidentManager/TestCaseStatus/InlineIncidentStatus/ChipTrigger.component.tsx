@@ -18,7 +18,6 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { type RefObject } from 'react';
-import { Focusable } from 'react-aria-components';
 
 export type ChipPalette = {
   bg: string;
@@ -91,7 +90,7 @@ export const ChipTrigger = ({
   const ChevronIcon = overlayOpen ? ArrowUpIcon : ArrowDownIcon;
   const isBounded = Boolean(maxChipWidth);
 
-  return (
+  const chip = (
     <Button
       noTextPadding
       className={CHIP_TRIGGER_BTN_CLASS}
@@ -114,28 +113,13 @@ export const ChipTrigger = ({
           borderColor: palette.border,
           color: palette.color,
         }}>
-        {/* Truncation is visual only — the full label stays in the DOM for the
-            button's accessible name, and the Tooltip surfaces it on hover. Both
-            are gated on the bound: an unbounded chip cannot clip, so a tooltip
-            there would only repeat text the user can already read (isDisabled).
-
-            The label lives inside the chip's core <Button>, so the Tooltip's
-            trigger must not be another button (nested buttons are invalid) and
-            must still open on hover. <Focusable> makes the label span consume
-            react-aria's FocusableContext — so the Tooltip opens on hover —
-            without rendering a button or a wrapper element that would break the
-            pill's flex/truncation chain (it clones props onto the span).
-            excludeFromTabOrder keeps the span out of the tab order; the chip
-            <Button> is the focusable control. */}
-        <Tooltip isDisabled={!isBounded} title={chipLabel}>
-          <Focusable excludeFromTabOrder>
-            <span
-              className={isBounded ? 'tw:min-w-0 tw:truncate' : undefined}
-              data-testid={`${dataTestId}-label`}>
-              {chipLabel}
-            </span>
-          </Focusable>
-        </Tooltip>
+        {/* Truncation is visual only: the full label stays in the DOM for the
+            button's accessible name. */}
+        <span
+          className={isBounded ? 'tw:min-w-0 tw:truncate' : undefined}
+          data-testid={`${dataTestId}-label`}>
+          {chipLabel}
+        </span>
         {hasEditPermission && (
           <ChevronIcon
             aria-hidden
@@ -146,4 +130,9 @@ export const ChipTrigger = ({
       </span>
     </Button>
   );
+
+  // Only a bounded chip can clip, so only it surfaces the full label on hover.
+  // The chip button itself is the trigger: an interactive element announces
+  // the tooltip, where the label span inside it could not.
+  return isBounded ? <Tooltip title={chipLabel}>{chip}</Tooltip> : chip;
 };

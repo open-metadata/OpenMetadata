@@ -43,8 +43,19 @@ public final class PerRequestContextCleaner {
     ActiveDomainContext.clear();
     ETagRequestFilter.clearIfMatchHeader();
     RequestEntityCache.clear();
+    EntityUtil.clearRequestDomainSubtrees();
     ServiceAttributeCache.clear();
     ReadBundleContext.clear();
     Entity.clearRepositoryThreadLocals();
+  }
+
+  /** Runs one unit of work on a pooled thread, starting it clean and leaving the thread clean. */
+  public static void runInCleanContext(Runnable work) {
+    clear();
+    try {
+      work.run();
+    } finally {
+      clear();
+    }
   }
 }

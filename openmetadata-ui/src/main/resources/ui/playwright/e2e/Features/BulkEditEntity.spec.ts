@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { APIRequestContext } from '@playwright/test';
-import { expect, test } from '../../support/fixtures/base';
+import { expect, test } from '../../support/fixtures/isolatedUser';
 
 import { RDG_ACTIVE_CELL_SELECTOR } from '../../constant/bulkImportExport';
 import { SERVICE_TYPE } from '../../constant/service';
@@ -60,9 +60,11 @@ interface GlossaryDetails {
   parent: string;
 }
 
-// use the admin user to login
+// An admin of its own per worker: the server caps each user at 5 queued or
+// running import/export jobs, and the shared admin's slots are taken by every
+// other import/export spec running in parallel.
 test.use({
-  storageState: 'playwright/.auth/admin.json',
+  isolatedUserOptions: { isAdmin: true },
 });
 
 let user1: UserClass;
@@ -96,7 +98,7 @@ let columnDetails1: ReturnType<typeof createColumnRowDetails> & {
 
 test.describe('Bulk Edit Entity', { tag: '@quarantine' }, () => {
   test.beforeAll('setup pre-test', async ({ browser }) => {
-    test.slow();
+    test.setTimeout(test.info().timeout * 3);
     user1 = new UserClass();
     user2 = new UserClass();
     glossary = new Glossary();
@@ -166,7 +168,7 @@ test.describe('Bulk Edit Entity', { tag: '@quarantine' }, () => {
     await afterAction();
   });
 
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ isolatedUserPage: page }) => {
     await redirectToHomePage(page);
   });
 
@@ -181,7 +183,7 @@ test.describe('Bulk Edit Entity', { tag: '@quarantine' }, () => {
     await afterAction();
   });
 
-  test('Database service', async ({ page }) => {
+  test('Database service', async ({ isolatedUserPage: page }) => {
     test.slow(true);
 
     // Bulk-edit mutates the database/schema (owners, tags, tier) —
@@ -264,7 +266,7 @@ test.describe('Bulk Edit Entity', { tag: '@quarantine' }, () => {
       // the parent).
       await expect(
         page.getByTestId('column-name').filter({ hasText: table.database.name })
-      ).toHaveText(`${table.database.name}${databaseDetails.displayName}`);
+      ).toHaveText(`${databaseDetails.displayName}${table.database.name}`);
 
       await expect(page.locator(`td ${descriptionBoxReadOnly}`)).toContainText(
         'Playwright Database description.'
@@ -312,7 +314,7 @@ test.describe('Bulk Edit Entity', { tag: '@quarantine' }, () => {
     await afterAction();
   });
 
-  test('Database', async ({ page }) => {
+  test('Database', async ({ isolatedUserPage: page }) => {
     test.slow(true);
     // Bulk-edit mutates the database/schema (owners, tags, tier) —
     // must own the parent chain so concurrent tests do not see the
@@ -403,7 +405,7 @@ test.describe('Bulk Edit Entity', { tag: '@quarantine' }, () => {
       // Verify Details updated. See sibling-row note in the Database step.
       await expect(
         page.getByTestId('column-name').filter({ hasText: table.schema.name })
-      ).toHaveText(`${table.schema.name}${databaseSchemaDetails1.displayName}`);
+      ).toHaveText(`${databaseSchemaDetails1.displayName}${table.schema.name}`);
 
       await expect(page.locator(`td ${descriptionBoxReadOnly}`)).toContainText(
         'Playwright Database Schema description.'
@@ -456,7 +458,7 @@ test.describe('Bulk Edit Entity', { tag: '@quarantine' }, () => {
     await afterAction();
   });
 
-  test('Database Schema', async ({ page }) => {
+  test('Database Schema', async ({ isolatedUserPage: page }) => {
     test.slow(true);
     // Bulk-edit mutates the database/schema (owners, tags, tier) —
     // must own the parent chain so concurrent tests do not see the
@@ -544,7 +546,7 @@ test.describe('Bulk Edit Entity', { tag: '@quarantine' }, () => {
       // column-name span), so this narrows to the just-edited table.
       await expect(
         page.getByTestId('column-name').filter({ hasText: table.entity.name })
-      ).toHaveText(`${table.entity.name}${tableDetails1.displayName}`);
+      ).toHaveText(`${tableDetails1.displayName}${table.entity.name}`);
 
       await expect(page.locator(`td ${descriptionBoxReadOnly}`)).toContainText(
         'Playwright Table description'
@@ -605,7 +607,7 @@ test.describe('Bulk Edit Entity', { tag: '@quarantine' }, () => {
     await afterAction();
   });
 
-  test('Table', async ({ page }) => {
+  test('Table', async ({ isolatedUserPage: page }) => {
     test.slow(true);
 
     const tableEntity = new TableClass({ service: new DatabaseServiceClass() });
@@ -694,7 +696,7 @@ test.describe('Bulk Edit Entity', { tag: '@quarantine' }, () => {
     await afterAction();
   });
 
-  test('Glossary', async ({ page }) => {
+  test('Glossary', async ({ isolatedUserPage: page }) => {
     test.slow();
 
     const additionalGlossaryTerm = createGlossaryTermRowDetails();
@@ -819,7 +821,7 @@ test.describe('Bulk Edit Entity', { tag: '@quarantine' }, () => {
     await cleanup.afterAction();
   });
 
-  test('Glossary Term (Nested)', async ({ page }) => {
+  test('Glossary Term (Nested)', async ({ isolatedUserPage: page }) => {
     test.slow();
 
     const additionalNestedGlossaryTerm = createGlossaryTermRowDetails();

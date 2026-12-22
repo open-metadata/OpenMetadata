@@ -16,12 +16,11 @@ import functools
 import itertools
 import re
 import traceback
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterable
 from copy import deepcopy
 from typing import Any, cast
 
-import networkx as nx
 from collate_sqllineage.core.holders import SQLLineageHolder
 from collate_sqllineage.core.models import Column, DataFunction
 from collate_sqllineage.core.models import Table as LineageTable
@@ -40,6 +39,7 @@ from metadata.generated.schema.entity.data.storedProcedure import (
     StoredProcedure,
     StoredProcedureType,
 )
+from metadata.generated.schema.entity.data.table import Column as TableColumn
 from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.entity.services.ingestionPipelines.status import (
     StackTraceError,
@@ -50,12 +50,18 @@ from metadata.generated.schema.metadataIngestion.parserconfig.queryParserConfig 
 from metadata.generated.schema.type.entityLineage import (
     ColumnLineage,
     LineageDetails,
+    TempLineageTable,
 )
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.lineage.models import Dialect
-from metadata.ingestion.lineage.parser import LINEAGE_PARSING_TIMEOUT, LineageParser
+from metadata.ingestion.lineage.parser import (
+    LINEAGE_PARSING_TIMEOUT,
+    NOTHING_COPIED,
+    CopiedColumns,
+    LineageParser,
+)
 from metadata.ingestion.models.ometa_lineage import (
     LineageRequest,
     OMetaFQNLineageRequest,
@@ -66,11 +72,11 @@ from metadata.utils import fqn
 from metadata.utils.elasticsearch import get_entity_from_es_result
 from metadata.utils.fqn import build_es_fqn_search_string
 from metadata.utils.logger import utils_logger
-from metadata.utils.timeout import timeout
 
 logger = utils_logger()
-CUTOFF_NODES = 20
-NODE_PROCESSING_TIMEOUT = 30  # seconds
+# Column lineage map key for fields read through a STRUCT path (`customer.email`,
+# `customer.*`): the parser reports `customer` as a table the query never reads.
+STRUCT_FIELD_PARENT = "<struct>"
 
 
 # pylint: disable=too-many-function-args,protected-access
@@ -388,6 +394,64 @@ def get_table_entities_from_query(
         if table_entities:
             return table_entities
 
+    return _cross_database_fallback(
+        metadata=metadata,
+        service_names=service_names,
+        database_query=database_query,
+        database_schema=schema_query if schema_query else database_schema,
+        table=table,
+    )
+
+
+def _cross_database_fallback(
+    metadata: OpenMetadata,
+    service_names: str | list[str],
+    database_query: str | None,
+    database_schema: str | None,
+    table: str | None,
+) -> list[Table] | None:
+    """
+    Resolve a table that a cross-database service ingested under a different database
+    name than the one the query runs in.
+
+    A view in one catalog can read `schema.table` from data another service ingested
+    under another database name (the same storage exposed through two catalogs). The
+    lookups above use the view's database, so they never match and no lineage edge is
+    created even with `crossDatabaseServiceNames` configured. This retries with the
+    database wildcarded (`<service>.*.<schema>.<table>`), and only:
+
+    - when the query did not name a database: one the query names is never overridden;
+    - across the cross-database services, never the current one: `service_names` is the
+      current service followed by `crossDatabaseServiceNames`, so this is a no-op when
+      cross-database lineage is off, and within the current service the database from
+      the query's context stays authoritative;
+    - when exactly one table matches: several candidates are ambiguous and left
+      unresolved rather than linked.
+
+    ADR:2026-11-12-cross-database-lineage-wildcards-the-database-only-for-an-unnamed-database-in-cross-database-services
+    """
+    if database_query or not table:
+        return None
+    services = [service_names] if isinstance(service_names, str) else list(service_names)
+    cross_database_services = services[1:]
+    if not cross_database_services:
+        return None
+    table_entities = search_table_entities(
+        metadata=metadata,
+        service_names=cross_database_services,
+        database=None,
+        database_schema=database_schema,
+        table=table,
+    )
+    if table_entities and len(table_entities) == 1:
+        return table_entities
+    if table_entities:
+        logger.debug(
+            "Cross-database fallback for [%s.%s] matched %d tables; leaving it unresolved",
+            database_schema,
+            table,
+            len(table_entities),
+        )
     return None
 
 
@@ -397,6 +461,7 @@ def get_column_lineage(
     to_table_raw_name: str,
     from_table_raw_name: str,
     column_lineage_map: dict,
+    copied_columns: CopiedColumns = NOTHING_COPIED,
 ) -> list[ColumnLineage]:
     """Get column lineage
 
@@ -406,6 +471,8 @@ def get_column_lineage(
         to_table_raw_name (str): table entity raw name we link to
         from_table_raw_name (str): table entity raw name we link from
         column_lineage_map (dict): map of the column lineage
+        copied_columns (CopiedColumns): the columns the query copies unchanged
+            (`LineageParser.copied_columns`); only those carry nested fields by name
 
     Returns:
         List[ColumnLineage]
@@ -413,7 +480,8 @@ def get_column_lineage(
     if "*" in to_table_raw_name:
         return []
     column_lineage = []
-    pairs = column_lineage_map.get(to_table_raw_name, {}).get(from_table_raw_name, [])
+    sources = column_lineage_map.get(to_table_raw_name, {})
+    pairs = sources.get(from_table_raw_name, [])
     if "*" in from_table_raw_name:
         pairs = [(to_col, from_col) for to_col, from_col in pairs if "*" not in to_col and "*" not in from_col]
     if pairs:
@@ -425,11 +493,122 @@ def get_column_lineage(
             column_lineage_map[to_table_raw_name][from_table_raw_name] = pairs
 
         for to_col, from_col in pairs:
-            to_col_fqn = get_column_fqn(to_entity, to_col)
-            from_col_fqn = get_column_fqn(from_entity, from_col)
-            if to_col_fqn and from_col_fqn:
-                column_lineage.append(ColumnLineage(fromColumns=[from_col_fqn], toColumn=to_col_fqn))
+            from_column = _find_column(from_entity.columns, from_col)
+            to_column = _find_column(to_entity.columns, to_col)
+            if from_column and to_column:
+                copied = copied_columns.copies(to_col, from_col)
+                column_lineage.extend(_nested_column_lineage(from_column, to_column, copied))
+    for key, struct_pairs in sources.items():
+        if key.startswith(f"{STRUCT_FIELD_PARENT}."):
+            struct_name = key.removeprefix(f"{STRUCT_FIELD_PARENT}.")
+            column_lineage.extend(
+                _struct_field_lineage(from_entity, to_entity, struct_name, struct_pairs, copied_columns)
+            )
     return column_lineage
+
+
+def _find_column(columns: list[TableColumn] | None, name: str) -> TableColumn | None:
+    """Column of that name among `columns`, ignoring case"""
+    return next((column for column in columns or [] if column.name.root.lower() == name.lower()), None)
+
+
+def _nested_column_lineage(from_column: TableColumn, to_column: TableColumn, copied: bool) -> list[ColumnLineage]:
+    """
+    Lineage from one column to another and, when the query copies the column unchanged, one
+    edge per nested field the two share by name, at any depth: selecting a STRUCT or
+    ARRAY<STRUCT> as-is carries every field with it. A column built by an expression
+    (`STRUCT(billing AS address)`) keeps only the column edge: its fields may sit anywhere.
+    """
+    if not from_column.fullyQualifiedName or not to_column.fullyQualifiedName:
+        return []
+    edges = [
+        ColumnLineage(
+            fromColumns=[from_column.fullyQualifiedName],
+            toColumn=to_column.fullyQualifiedName,
+        )
+    ]
+    for from_child in from_column.children or [] if copied else []:
+        if to_child := _find_column(to_column.children, from_child.name.root):
+            edges.extend(_nested_column_lineage(from_child, to_child, copied))
+    return edges
+
+
+def _find_struct(columns: list[TableColumn], name: str) -> TableColumn | None:
+    """
+    The STRUCT a field path runs through. The parser keeps only the path segment above the
+    field, so `address.zip` and `customer.address.zip` both arrive as `address`: the path is
+    resolved only when exactly one STRUCT, at any depth, has that name.
+    """
+    found = []
+    pending = list(columns or [])
+    while pending:
+        column = pending.pop()
+        if column.children:
+            pending.extend(column.children)
+            if column.name.root.lower() == name.lower():
+                found.append(column)
+    return found[0] if len(found) == 1 else None
+
+
+def _struct_field_lineage(
+    from_entity: Table,
+    to_entity: Table,
+    struct_name: str,
+    pairs: list[tuple[str, str]],
+    copied_columns: CopiedColumns,
+) -> list[ColumnLineage]:
+    """Lineage for fields read through a STRUCT path: `struct.field AS alias` or `struct.*`"""
+    struct = _find_struct(from_entity.columns, struct_name)
+    if struct is None:
+        return []
+    edges = []
+    for to_col, from_col in pairs:
+        if from_col == "*":
+            # A plain `struct.*` copies each field under its own name, except one another item produces.
+            fields = [
+                (field, field.name.root, True)
+                for field in struct.children or []
+                if copied_columns.star_copies(field.name.root)
+            ]
+        else:
+            field = _find_column(struct.children, from_col)
+            fields = [(field, to_col, copied_columns.copies(to_col, from_col, struct_field=True))] if field else []
+        for field, target_name, copied in fields:
+            if target := _find_column(to_entity.columns, target_name):
+                edges.extend(_nested_column_lineage(field, target, copied))
+    return edges
+
+
+def _key_struct_field_parents(column_lineage_map: dict, lineage_parser: LineageParser) -> None:
+    """
+    Move the column lineage the parser attributes to a table the query never reads under
+    STRUCT_FIELD_PARENT. The parser reads `customer.email` and `customer.*` as columns of a
+    table `customer`; only an unqualified name can be such a STRUCT, and a name the query
+    does read as a table keeps its key.
+
+    The parser drops the qualifier of such a path, so it is resolved only when nothing else
+    in the query can own that name: one source, which is a table (a table-valued function or a
+    stage can read several), no intermediate table, and no subquery or CTE that could rename a
+    column to it. Otherwise the path keeps its key and gets no lineage rather than lineage from
+    the wrong column. ADR:2026-11-06-sql-column-lineage-follows-nested-fields
+    """
+    source_tables = cast("list", lineage_parser.source_tables)
+    intermediate_tables = cast("list", lineage_parser.intermediate_tables)
+    target_tables = cast("list", lineage_parser.target_tables)
+    single_table_source = len(source_tables) == 1 and isinstance(source_tables[0], LineageTable)
+    if not single_table_source or intermediate_tables or lineage_parser.has_subqueries:
+        return
+    read_tables = {str(table) for table in (*source_tables, *intermediate_tables, *target_tables)}
+    default_prefix = f"{DEFAULT_SCHEMA_NAME}."
+    for sources in column_lineage_map.values():
+        struct_keys = [
+            key
+            for key in sources
+            if key.startswith(default_prefix) and "." not in key.removeprefix(default_prefix) and key not in read_tables
+        ]
+        for key in struct_keys:
+            name = key.removeprefix(default_prefix)
+            sources.setdefault(f"{STRUCT_FIELD_PARENT}.{name}", []).extend(sources.pop(key))
 
 
 # pylint: disable=too-many-arguments
@@ -443,6 +622,7 @@ def _build_table_lineage(
     lineage_source: LineageSource = LineageSource.QueryLineage,
     procedure: EntityReference | None = None,
     temp_lineage_tables: list | None = None,
+    copied_columns: CopiedColumns = NOTHING_COPIED,
 ) -> Either[LineageRequest]:
     """
     Prepare the lineage request generator
@@ -482,6 +662,7 @@ def _build_table_lineage(
             from_entity=from_entity,
             from_table_raw_name=str(from_table_raw_name),
             column_lineage_map=column_lineage_map,
+            copied_columns=copied_columns,
         )
         lineage_details = LineageDetails(sqlQuery=masked_query, source=lineage_source, pipeline=procedure)
         if temp_lineage_tables:
@@ -523,6 +704,7 @@ def _create_lineage_by_table_name(
     graph: DiGraph | None = None,
     schema_fallback: bool = False,
     to_table_entities: list[Table] | None = None,
+    copied_columns: CopiedColumns = NOTHING_COPIED,
 ) -> Iterable[Either[LineageRequest]]:
     """
     This method is to create a lineage between two tables
@@ -582,6 +764,7 @@ def _create_lineage_by_table_name(
                     column_lineage_map=column_lineage_map,
                     lineage_source=lineage_source,
                     procedure=procedure,
+                    copied_columns=copied_columns,
                 )
 
     except Exception as exc:
@@ -683,6 +866,9 @@ def get_lineage_by_query(
 
         raw_column_lineage = lineage_parser.column_lineage
         column_lineage.update(populate_column_lineage_map(raw_column_lineage))
+        _key_struct_field_parents(column_lineage, lineage_parser)
+        # Read the projections only when there is column lineage to follow into nested fields.
+        copied_columns = cast("CopiedColumns", lineage_parser.copied_columns) if column_lineage else NOTHING_COPIED
 
         for intermediate_table in lineage_parser.intermediate_tables:
             for source_table in lineage_parser.source_tables:
@@ -705,6 +891,7 @@ def get_lineage_by_query(
                         schema_name=schema_name,
                         masked_query=masked_query,
                         column_lineage_map=column_lineage,
+                        copied_columns=copied_columns,
                         lineage_source=lineage_source,
                         procedure=procedure,
                         graph=graph,
@@ -720,6 +907,7 @@ def get_lineage_by_query(
                     schema_name=schema_name,
                     masked_query=masked_query,
                     column_lineage_map=column_lineage,
+                    copied_columns=copied_columns,
                     lineage_source=lineage_source,
                     schema_fallback=schema_fallback,
                     graph=graph,
@@ -747,6 +935,7 @@ def get_lineage_by_query(
                             schema_name=schema_name,
                             masked_query=masked_query,
                             column_lineage_map=column_lineage,
+                            copied_columns=copied_columns,
                             lineage_source=lineage_source,
                             procedure=procedure,
                             graph=graph,
@@ -911,123 +1100,54 @@ def _get_lineage_for_path(
     return None
 
 
-def _process_sequence(
-    sequence: list[Any],
-    graph: DiGraph,
-    metadata: OpenMetadata,
-    hops_map: dict[tuple, list] | None = None,
-    seen_pairs: set | None = None,
-) -> Iterable[Either[LineageRequest]]:
+def _chain_name(node: Any) -> str:
+    return str(node).replace(f"{DEFAULT_SCHEMA_NAME}.", "")
+
+
+def _stitchable_targets(graph: DiGraph, source: Any) -> tuple[set[Any], list[Any]]:
     """
-    Process a sequence of nodes to generate lineage information.
-    When hops_map is provided, uses pre-merged temp lineage hops and skips
-    duplicate (from_fqn, to_fqn) pairs already emitted via seen_pairs.
+    Walk forward from a table found in OpenMetadata through tables that are not,
+    stopping at each next table that is. Returns the unresolved tables passed through
+    and the resolved tables reached. Each node is visited once, so this is linear in
+    the graph and a cycle (a load that also reads its own target) cannot stall it.
     """
-    from_node = None
-    table_chain = []
-    for node in sequence:
-        try:
-            current_node = graph.nodes[node]
-            current_fqns = current_node.get("fqns", [])
-
-            # Add the current node name to the chain
-            table_chain.append(str(node).replace(f"{DEFAULT_SCHEMA_NAME}.", ""))
-
-            if current_fqns and from_node is not None:
-                from_fqns = from_node.get("fqns", [])
-                for from_fqn, to_fqn in itertools.product(from_fqns, current_fqns):
-                    pair_key = (from_fqn, to_fqn)
-                    if seen_pairs is not None:
-                        if pair_key in seen_pairs:
-                            continue
-                        seen_pairs.add(pair_key)
-                    lineage = _get_lineage_for_path(
-                        from_fqn=from_fqn,
-                        to_fqn=to_fqn,
-                        from_node=from_node,
-                        current_node=node,
-                        table_chain=table_chain,
-                        metadata=metadata,
-                        merged_hops=hops_map.get(pair_key) if hops_map else None,
-                    )
-                    if lineage:
-                        yield lineage
-
-            if current_fqns:
-                from_node = graph.nodes[node]
-                table_chain = [str(node).replace(f"{DEFAULT_SCHEMA_NAME}.", "")]
-        except Exception as exc:
-            logger.debug(traceback.format_exc())
-            logger.error(f"Error creating lineage for node [{node}]: {exc}")
+    unresolved: set[Any] = set()
+    targets: dict[Any, None] = {}
+    queue = deque([source])
+    while queue:
+        for successor in graph.successors(queue.popleft()):
+            if successor == source or successor in unresolved or successor in targets:
+                continue
+            if graph.nodes[successor].get("fqns"):
+                targets[successor] = None
+            else:
+                unresolved.add(successor)
+                queue.append(successor)
+    return unresolved, list(targets)
 
 
-def _get_paths_from_subtree(subtree: DiGraph) -> list[list[Any]]:
-    """
-    Get all paths from root nodes to leaf nodes in a subtree
-    """
-    paths = []
-    # Find all root nodes (nodes with no incoming edges)
-    root_nodes = [node for node in subtree if subtree.in_degree(node) == 0]
-    # Find all leaf nodes (nodes with no outgoing edges)
-    leaf_set = {node for node in subtree if subtree.out_degree(node) == 0}
+def _hops_between(graph: DiGraph, source: Any, target: Any, unresolved: set[Any]) -> list[tuple[Any, Any]]:
+    """Every edge on some path `source -> target` through `unresolved` tables, in walk order."""
+    leads_to_target: set[Any] = set()
+    queue = deque([target])
+    while queue:
+        for predecessor in graph.predecessors(queue.popleft()):
+            if predecessor in unresolved and predecessor not in leads_to_target:
+                leads_to_target.add(predecessor)
+                queue.append(predecessor)
 
-    # Isolated nodes have no edges at all (both root and leaf).
-    # nx.all_simple_paths(G, node, node) returns nothing for same source/target,
-    # so we handle them directly by emitting a single-element path.
-    isolated_nodes = [node for node in root_nodes if node in leaf_set]
-    for node in isolated_nodes:
-        paths.append([node])  # noqa: PERF401
-
-    # Only process roots that have at least one outgoing edge
-    non_isolated_roots = [node for node in root_nodes if node not in leaf_set]
-
-    @timeout(seconds=NODE_PROCESSING_TIMEOUT)
-    def process_root_node(root, leaf_nodes):
-        """Process a single root node and return all paths to leaf nodes."""
-        logger.debug(f"Processing root node {root}")
-        node_paths = []
-        for leaf in leaf_nodes:
-            node_paths.extend(nx.all_simple_paths(subtree, root, leaf, cutoff=CUTOFF_NODES))
-        return node_paths
-
-    # Find all simple paths from each root to each leaf
-    for root in non_isolated_roots:
-        try:
-            root_paths = process_root_node(root, leaf_set)
-            paths.extend(root_paths)
-        except TimeoutError:
-            logger.warning(f"Processing root node {root} failed after timeout of {NODE_PROCESSING_TIMEOUT} seconds")
-    return paths
-
-
-def _collect_temp_lineage_hops(paths: list[list[Any]], graph: DiGraph) -> dict[tuple, list]:
-    """
-    Pre-compute all temp lineage hops per (from_fqn, to_fqn) pair from paths.
-    This walks through each path without making any ES calls, collecting only
-    the lightweight TempLineageTable objects grouped by endpoint FQN pair.
-    """
-    hops_map: dict[tuple, list] = {}
-    for sequence in paths:
-        from_node = None
-        table_chain: list[str] = []
-        for node in sequence:
-            current_node = graph.nodes[node]
-            current_fqns = current_node.get("fqns", [])
-            table_chain.append(str(node).replace(f"{DEFAULT_SCHEMA_NAME}.", ""))
-            if current_fqns and from_node is not None:
-                from_fqns = from_node.get("fqns", [])
-                for from_fqn, to_fqn in itertools.product(from_fqns, current_fqns):
-                    key = (from_fqn, to_fqn)
-                    temp_hops = _build_temp_table_lineage(
-                        table_chain=table_chain,
-                        from_fqn=from_fqn,
-                        to_fqn=to_fqn,
-                    )
-                    hops_map.setdefault(key, []).extend(temp_hops)
-            if current_fqns:
-                from_node = graph.nodes[node]
-                table_chain = [str(node).replace(f"{DEFAULT_SCHEMA_NAME}.", "")]
-    return hops_map
+    hops = []
+    visited = {source}
+    queue = deque([source])
+    while queue:
+        node = queue.popleft()
+        for successor in graph.successors(node):
+            if successor == target or successor in leads_to_target:
+                hops.append((node, successor))
+                if successor in leads_to_target and successor not in visited:
+                    visited.add(successor)
+                    queue.append(successor)
+    return hops
 
 
 def get_lineage_by_graph(
@@ -1035,31 +1155,59 @@ def get_lineage_by_graph(
     metadata: OpenMetadata,
 ) -> Iterable[Either[LineageRequest]]:
     """
-    Generate lineage information from a directed graph.
-    This method processes a directed graph to extract lineage information by identifying
-    weakly connected components and traversing each component to generate sequences of nodes.
-    It then yields lineage information for each sequence.
-    Args:
-        graph (DiGraph): A directed graph representing the lineage.
-        metadata (OpenMetadata): OpenMetadata client instance to fetch table entities
-    Raises:
-        Exception: If an error occurs during the lineage creation process, it logs the error.
+    Join lineage through tables that are not in OpenMetadata (temporary tables, mostly).
+    For every table that is, emit one edge to each table reachable from it through such
+    tables only, with every hop on those paths merged into `tempLineageTables`. Nodes
+    named differently (`A`, `DB.S.A`) can resolve to the same table, so all nodes of one
+    source table are walked and their hops merged before its edges are emitted. Only one
+    source table's routes are held at a time: many sources feeding many targets through
+    a shared temp chain would otherwise retain sources x targets x hops entries.
     """
     if graph is None:
         return
 
     logger.info(f"Processing graph with {graph.number_of_nodes()} nodes and {graph.number_of_edges()} edges")
-    # Get all weakly connected components
-    components = list(nx.weakly_connected_components(graph))
+    sources_by_fqn: dict[str, list[Any]] = {}
+    for node, fqns in graph.nodes(data="fqns"):
+        for node_fqn in fqns or ():
+            sources_by_fqn.setdefault(node_fqn, []).append(node)
 
-    # Extract each component as an independent subgraph and process paths
-    for component in components:
-        subtree = cast("DiGraph", graph.subgraph(component).copy())
-        paths = _get_paths_from_subtree(subtree)
-        hops_map = _collect_temp_lineage_hops(paths, subtree)
-        seen_pairs = set()
-        for path in paths:
-            yield from _process_sequence(path, subtree, metadata, hops_map, seen_pairs)
+    for from_fqn, sources in sources_by_fqn.items():
+        routes: dict[str, tuple[Any, Any, dict[tuple[str, str], None]]] = {}
+        for source in sources:
+            unresolved, targets = _stitchable_targets(graph, source)
+            for target in targets:
+                hops = _hops_between(graph, source, target, unresolved)
+                for to_fqn in graph.nodes[target]["fqns"]:
+                    # The walk excludes only the source node, not another name of the same table.
+                    if to_fqn == from_fqn:
+                        continue
+                    _, _, merged = routes.setdefault(to_fqn, (source, target, {}))
+                    for hop_from, hop_to in hops:
+                        merged[
+                            (
+                                from_fqn if hop_from == source else _chain_name(hop_from),
+                                to_fqn if hop_to == target else _chain_name(hop_to),
+                            )
+                        ] = None
+
+        for to_fqn, (source, target, merged) in routes.items():
+            try:
+                lineage = _get_lineage_for_path(
+                    from_fqn=from_fqn,
+                    to_fqn=to_fqn,
+                    from_node=source,
+                    current_node=target,
+                    table_chain=[_chain_name(source), _chain_name(target)],
+                    metadata=metadata,
+                    merged_hops=[TempLineageTable(fromEntity=hop_from, toEntity=hop_to) for hop_from, hop_to in merged],
+                )
+            except Exception as exc:
+                logger.debug(traceback.format_exc())
+                logger.error("Error creating lineage [%s -> %s]: %s", from_fqn, to_fqn, exc)
+                continue
+            if lineage:
+                yield lineage
 
 
 def get_lineage_by_procedure_graph(

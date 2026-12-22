@@ -34,7 +34,10 @@ import type { WidgetCommonProps } from '../../../pages/CustomizablePage/Customiz
 import { useCustomizeStore } from '../../../pages/CustomizablePage/CustomizeStore';
 import { getEntityTypeFromPageType } from '../../../pages/CustomizeDetailsPage/CustomizeDetailPage.interface';
 import { getGlossaryChildTermsForCustomization } from '../../../utils/CustomizeGlossaryTerm/CustomizeGlossaryTermPureUtils';
-import { getDummyDataByPage } from '../../../utils/CustomizePage/CustomizePageDispatchUtils';
+import {
+  getCustomizableWidgetByPage,
+  getDummyDataByPage,
+} from '../../../utils/CustomizePage/CustomizePageDispatchUtils';
 import { WIDGET_COMPONENTS } from '../../../utils/GenericWidget/GenericWidgetUtils';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { CUSTOM_PROPERTIES_WIDGET_GRID_WIDTH } from '../../common/CustomPropertyTable/CustomPropertiesWidget/CustomPropertiesWidget.constants';
@@ -109,9 +112,24 @@ export const GenericWidget = (props: WidgetCommonProps) => {
     }
   }, [props.widgetKey, props.isEditView, setGlossaryChildTerms]);
 
-  const widgetName = startCase(
-    props.widgetKey.replace('KnowledgePanel.', '').replace(/\d+$/, '')
-  );
+  // Same name the add-widget list shows; widgets missing from it fall back to their key.
+  const widgetName = useMemo(() => {
+    const widgets = getCustomizableWidgetByPage(currentPageType as PageType);
+    const key = resolveWidgetKey(
+      props.widgetKey,
+      widgets.map(({ fullyQualifiedName }) => fullyQualifiedName)
+    );
+
+    return (
+      widgets.find(({ fullyQualifiedName }) => fullyQualifiedName === key)
+        ?.name ??
+      startCase(
+        props.widgetKey.replace('KnowledgePanel.', '').replace(/\d+$/, '')
+      )
+    );
+  }, [currentPageType, props.widgetKey]);
+  const widgetTitle =
+    (isCustomPropertiesWidget && customPropertiesSettings.title) || widgetName;
 
   const cardContent = useMemo(() => {
     // Find the matching widget component based on prefix matching
@@ -154,9 +172,11 @@ export const GenericWidget = (props: WidgetCommonProps) => {
           <DotsGrid className="tw:size-4" />
         </span>
         <Typography
-          className="tw:min-w-0 tw:truncate tw:font-medium tw:text-primary"
-          size="text-sm">
-          {widgetName}
+          className="tw:min-w-0 tw:text-primary"
+          ellipsis={{ tooltip: true, excludeTriggerFromTabOrder: true }}
+          size="text-sm"
+          weight="medium">
+          {widgetTitle}
         </Typography>
         <Box align="center" className="tw:ml-auto tw:shrink-0" gap={2}>
           {isCustomPropertiesWidget && (
@@ -181,7 +201,7 @@ export const GenericWidget = (props: WidgetCommonProps) => {
               data-testid="widget-settings-button"
               icon={Settings01}
               size="lg"
-              tooltip={t('label.configure-entity', { entity: widgetName })}
+              tooltip={t('label.configure-entity', { entity: widgetTitle })}
               onClick={() => setIsSettingsOpen(true)}
             />
           )}

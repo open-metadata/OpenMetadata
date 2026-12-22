@@ -26,6 +26,7 @@ import {
   ContractExecutionStatus,
   ContractSecurity,
   DataContract,
+  EntityStatus,
 } from '../../../generated/entity/data/dataContract';
 import { Column } from '../../../generated/entity/data/table';
 import { DataContractResult } from '../../../generated/entity/datacontract/dataContractResult';
@@ -44,6 +45,11 @@ import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { ContractDetail } from './ContractDetail';
 
 jest.mock('@openmetadata/ui-core-components', () => ({
+  Dialog: jest.requireActual('@openmetadata/ui-core-components').Dialog,
+  Modal: jest.requireActual('@openmetadata/ui-core-components').Modal,
+  ModalOverlay: jest.requireActual('@openmetadata/ui-core-components')
+    .ModalOverlay,
+  Select: jest.requireActual('@openmetadata/ui-core-components').Select,
   EmptyPlaceholder: jest.requireActual('@openmetadata/ui-core-components')
     .EmptyPlaceholder,
   Badge: jest.fn(({ children }: { children?: React.ReactNode }) => (
@@ -72,14 +78,21 @@ jest.mock('@openmetadata/ui-core-components', () => ({
       children,
       isDisabled,
       onClick,
+      onPress,
+      isLoading,
       ...rest
     }: {
       children: React.ReactNode;
       isDisabled?: boolean;
       onClick?: () => void;
+      onPress?: () => void;
+      isLoading?: boolean;
       [key: string]: unknown;
     }) => (
-      <button disabled={isDisabled} onClick={onClick} {...rest}>
+      <button
+        disabled={isDisabled || isLoading}
+        onClick={onPress ?? onClick}
+        {...rest}>
         {children}
       </button>
     )
@@ -246,6 +259,10 @@ jest.mock('../../../utils/DataContract/DataContractUtils', () => ({
   downloadContractAsODCSYaml: jest.fn(),
   downloadContractYamlFile: jest.fn(),
   getConstraintStatus: jest.fn(),
+  getContractVersionHistoryPath: jest.requireActual(
+    '../../../utils/DataContract/DataContractUtils'
+  ).getContractVersionHistoryPath,
+  getDataContractStatusIcon: jest.fn().mockReturnValue(null),
 }));
 
 jest.mock('../../../utils/BlockEditorUtils', () => ({
@@ -319,11 +336,13 @@ jest.mock('../ContractViewSwitchTab/ContractViewSwitchTab.component', () => {
 
 jest.mock('../ODCSImportModal', () => {
   return function MockContractImportModal({
+    existingContract,
     format,
     visible,
     onSuccess,
     onClose,
   }: {
+    existingContract?: { id?: string } | null;
     format: string;
     visible: boolean;
     onSuccess: () => void;
@@ -331,6 +350,9 @@ jest.mock('../ODCSImportModal', () => {
   }) {
     return (
       <div data-testid="contract-import-modal">
+        <span data-testid="import-modal-existing-contract">
+          {existingContract?.id ?? 'none'}
+        </span>
         <span data-testid="import-modal-format">{format}</span>
         <span data-testid="import-modal-visible">
           {visible ? 'true' : 'false'}
@@ -525,6 +547,50 @@ describe('ContractDetail', () => {
       ).toBeGreaterThan(0);
     });
 
+    it('links to the version history of the contract version shown', () => {
+      render(
+        <ContractDetail
+          contract={{
+            ...mockContract,
+            fullyQualifiedName: 'svc.db.schema.orders.dataContract_Test',
+            version: 0.3,
+          }}
+          entityId="test-entity-id"
+          entityType="table"
+          onDelete={mockOnDelete}
+          onEdit={mockOnEdit}
+        />,
+        { wrapper: MemoryRouter }
+      );
+
+      expect(screen.getByTestId('view-version-history')).toHaveAttribute(
+        'href',
+        '/dataContract/svc.db.schema.orders.dataContract_Test/versions/0.3'
+      );
+    });
+
+    it('has no version history link for a contract inherited from a data product', () => {
+      render(
+        <ContractDetail
+          contract={{
+            ...mockContract,
+            fullyQualifiedName: 'domain.product.dataContract_Test',
+            inherited: true,
+            version: 0.3,
+          }}
+          entityId="test-entity-id"
+          entityType="table"
+          onDelete={mockOnDelete}
+          onEdit={mockOnEdit}
+        />,
+        { wrapper: MemoryRouter }
+      );
+
+      expect(
+        screen.queryByTestId('view-version-history')
+      ).not.toBeInTheDocument();
+    });
+
     it('should display contract actions', () => {
       const { getByTestId } = render(
         <ContractDetail
@@ -539,6 +605,31 @@ describe('ContractDetail', () => {
 
       expect(getByTestId('manage-contract-actions')).toBeInTheDocument();
     });
+
+    it.each([
+      [EntityStatus.Approved, true],
+      [undefined, true],
+      [EntityStatus.Draft, false],
+      [EntityStatus.Rejected, false],
+    ])(
+      'shows the approved stamp only for an approved contract (%s)',
+      (entityStatus, visible) => {
+        render(
+          <ContractDetail
+            contract={{ ...mockContract, entityStatus }}
+            entityId="test-entity-id"
+            entityType="table"
+            onDelete={mockOnDelete}
+            onEdit={mockOnEdit}
+          />,
+          { wrapper: MemoryRouter }
+        );
+
+        expect(screen.queryByTestId('contract-approved-stamp') !== null).toBe(
+          visible
+        );
+      }
+    );
 
     it('should not render description and terms when content is empty', () => {
       (isDescriptionContentEmpty as jest.Mock).mockReturnValue(true);
@@ -679,6 +770,39 @@ describe('ContractDetail', () => {
       expect(deleteButton.closest('[class*="disabled"]')).toBeTruthy();
     });
 
+    it('should import over an own contract, but create a new one over an inherited contract', () => {
+      const { rerender } = render(
+        <ContractDetail
+          hasEditPermission
+          contract={{ ...mockContract, inherited: false }}
+          entityId="test-entity-id"
+          entityType="table"
+          onDelete={mockOnDelete}
+          onEdit={mockOnEdit}
+        />,
+        { wrapper: MemoryRouter }
+      );
+
+      expect(
+        screen.getByTestId('import-modal-existing-contract')
+      ).toHaveTextContent(mockContract.id ?? '');
+
+      rerender(
+        <ContractDetail
+          hasEditPermission
+          contract={{ ...mockContract, inherited: true }}
+          entityId="test-entity-id"
+          entityType="table"
+          onDelete={mockOnDelete}
+          onEdit={mockOnEdit}
+        />
+      );
+
+      expect(
+        screen.getByTestId('import-modal-existing-contract')
+      ).toHaveTextContent('none');
+    });
+
     it('should not disable delete button for non-inherited contracts', () => {
       const nonInheritedContract: DataContract = {
         ...mockContract,
@@ -808,6 +932,25 @@ describe('ContractDetail', () => {
       expect(downloadContractYamlFile).toHaveBeenCalledWith(mockContract);
     });
 
+    it('opens the ODCS export dialog before downloading', async () => {
+      render(
+        <ContractDetail
+          contract={mockContract}
+          entityId="test-entity-id"
+          entityType="table"
+          onDelete={mockOnDelete}
+          onEdit={mockOnEdit}
+        />,
+        { wrapper: MemoryRouter }
+      );
+
+      fireEvent.click(screen.getByTestId('manage-contract-actions'));
+      fireEvent.click(screen.getByTestId('export-odcs-contract-button'));
+
+      expect(await screen.findByRole('dialog')).toBeVisible();
+      expect(exportContractToODCSYaml).not.toHaveBeenCalled();
+    });
+
     it('should export contract to ODCS successfully', async () => {
       (exportContractToODCSYaml as jest.Mock).mockResolvedValue('yaml-content');
 
@@ -831,8 +974,14 @@ describe('ContractDetail', () => {
         fireEvent.click(exportOdcsButton);
       });
 
+      fireEvent.click(await screen.findByTestId('confirm-odcs-export'));
+
       await waitFor(() => {
-        expect(exportContractToODCSYaml).toHaveBeenCalledWith('contract-1');
+        expect(exportContractToODCSYaml).toHaveBeenCalledWith(
+          'contract-1',
+          undefined,
+          'v3.1.0'
+        );
         expect(downloadContractAsODCSYaml).toHaveBeenCalledWith(
           'yaml-content',
           'Test Contract'
@@ -864,6 +1013,8 @@ describe('ContractDetail', () => {
       await act(async () => {
         fireEvent.click(exportOdcsButton);
       });
+
+      fireEvent.click(await screen.findByTestId('confirm-odcs-export'));
 
       await waitFor(() => {
         expect(showErrorToast).toHaveBeenCalledWith(error);
@@ -982,6 +1133,43 @@ describe('ContractDetail', () => {
     });
   });
 
+  describe('Latest run status', () => {
+    const renderWithStatus = (status: ContractExecutionStatus) =>
+      render(
+        <ContractDetail
+          contract={{
+            ...mockContract,
+            latestResult: { ...mockContract.latestResult, status },
+          }}
+          entityId="test-entity-id"
+          entityType="table"
+          onDelete={mockOnDelete}
+          onEdit={mockOnEdit}
+        />,
+        { wrapper: MemoryRouter }
+      );
+
+    it('shows a Running badge while the latest run is running', async () => {
+      renderWithStatus(ContractExecutionStatus.Running);
+
+      expect(
+        await screen.findByTestId('contract-running-badge')
+      ).toHaveTextContent('label.entity-running');
+    });
+
+    it('shows no Running badge once the latest run has finished', async () => {
+      renderWithStatus(ContractExecutionStatus.Success);
+
+      await waitFor(() => {
+        expect(getContractResultByResultId).toHaveBeenCalled();
+      });
+
+      expect(
+        screen.queryByTestId('contract-running-badge')
+      ).not.toBeInTheDocument();
+    });
+  });
+
   describe('Contract Metadata', () => {
     it('should display contract owners', () => {
       render(
@@ -997,6 +1185,28 @@ describe('ContractDetail', () => {
 
       // Owner component would be rendered
       expect(screen.getByText('Test Contract')).toBeInTheDocument();
+    });
+
+    it('should display contract reviewers in header', () => {
+      render(
+        <ContractDetail
+          contract={{
+            ...mockContract,
+            reviewers: [
+              { id: 'reviewer-1', name: 'Reviewer One', type: 'user' },
+              { id: 'reviewer-2', name: 'Reviewer Two', type: 'user' },
+            ],
+          }}
+          entityId="test-entity-id"
+          entityType="table"
+          onDelete={mockOnDelete}
+          onEdit={mockOnEdit}
+        />,
+        { wrapper: MemoryRouter }
+      );
+
+      expect(screen.getByTestId('contract-reviewer-card')).toBeInTheDocument();
+      expect(screen.getByText('2 owner(s)')).toBeInTheDocument();
     });
 
     it('should display contract schema information', () => {

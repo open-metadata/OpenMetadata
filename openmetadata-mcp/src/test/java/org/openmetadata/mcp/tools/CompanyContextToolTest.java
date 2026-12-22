@@ -5,9 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyDouble;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -40,19 +37,25 @@ import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.entity.context.MemoryShareConfig;
 import org.openmetadata.schema.entity.context.MemorySharedPrincipal;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.ContextMemoryRepository;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.VectorIndexService;
+import org.openmetadata.service.search.vector.VectorSearchParameters;
 import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.PolicyDeniedException;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.policyevaluator.CompiledRule;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.security.policyevaluator.SubjectContext.PolicyContext;
 
 @ExtendWith(MockitoExtension.class)
 class CompanyContextToolTest {
@@ -129,10 +132,7 @@ class CompanyContextToolTest {
       authorizerMock
           .when(() -> DefaultAuthorizer.getSubjectContext(any()))
           .thenReturn(mock(SubjectContext.class));
-      ArgumentCaptor<Integer> fromCaptor = ArgumentCaptor.forClass(Integer.class);
-      when(vectorService.search(
-              anyString(), anyMap(), anyInt(), anyInt(), anyInt(), anyDouble(), any(), any()))
-          .thenReturn(response);
+      when(vectorService.searchFileMemories(any())).thenReturn(response);
 
       Map<String, Object> params = new HashMap<>();
       params.put("query", "refund policy");
@@ -140,17 +140,10 @@ class CompanyContextToolTest {
 
       tool.execute(mock(Authorizer.class), mock(CatalogSecurityContext.class), params);
 
-      verify(vectorService)
-          .search(
-              anyString(),
-              anyMap(),
-              anyInt(),
-              fromCaptor.capture(),
-              anyInt(),
-              anyDouble(),
-              any(),
-              any());
-      assertEquals(40, fromCaptor.getValue());
+      ArgumentCaptor<VectorSearchParameters> search =
+          ArgumentCaptor.forClass(VectorSearchParameters.class);
+      verify(vectorService).searchFileMemories(search.capture());
+      assertEquals(40, search.getValue().from());
     }
   }
 
@@ -169,12 +162,13 @@ class CompanyContextToolTest {
     when(searchRepository.getVectorIndexService()).thenReturn(vectorService);
     CatalogSecurityContext securityContext = mock(CatalogSecurityContext.class);
 
+    SubjectContext admin = mock(SubjectContext.class);
+    when(admin.isAdmin()).thenReturn(true);
     try (MockedStatic<DefaultAuthorizer> authorizerMock = mockStatic(DefaultAuthorizer.class)) {
       authorizerMock
           .when(() -> DefaultAuthorizer.getSubjectContext(securityContext))
-          .thenReturn(mock(SubjectContext.class));
-      when(vectorService.search(
-              anyString(), anyMap(), anyInt(), anyInt(), anyInt(), anyDouble(), any(), any()))
+          .thenReturn(admin);
+      when(vectorService.searchFileMemories(any()))
           .thenReturn(new VectorSearchResponse(1L, List.of(hit)));
 
       Map<String, Object> params = new HashMap<>();
@@ -189,6 +183,7 @@ class CompanyContextToolTest {
           !pills.get(0).containsKey("summary"),
           "a null field must be left out, not returned as null: " + pills.get(0));
       assertEquals("Within 30 days.", pills.get(0).get("answer"));
+      ToolOutputSchemas.assertMatchesOutputSchema("company_context", result);
     }
   }
 
@@ -208,32 +203,26 @@ class CompanyContextToolTest {
       authorizerMock
           .when(() -> DefaultAuthorizer.getSubjectContext(securityContext))
           .thenReturn(subjectContext);
-      when(vectorService.search(
-              anyString(), anyMap(), anyInt(), anyInt(), anyInt(), anyDouble(), any(), any()))
-          .thenReturn(response);
+      when(vectorService.searchFileMemories(any())).thenReturn(response);
 
       Map<String, Object> params = new HashMap<>();
       params.put("query", "refund policy");
 
       tool.execute(mock(Authorizer.class), securityContext, params);
 
-      ArgumentCaptor<Map<String, List<String>>> filters = ArgumentCaptor.forClass(Map.class);
-      ArgumentCaptor<SubjectContext> subject = ArgumentCaptor.forClass(SubjectContext.class);
-      verify(vectorService)
-          .search(
-              anyString(),
-              filters.capture(),
-              anyInt(),
-              anyInt(),
-              anyInt(),
-              anyDouble(),
-              any(),
-              subject.capture());
+      ArgumentCaptor<VectorSearchParameters> search =
+          ArgumentCaptor.forClass(VectorSearchParameters.class);
+      verify(vectorService).searchFileMemories(search.capture());
+      Map<String, List<String>> filters = search.getValue().filters();
 
-      assertEquals(subjectContext, subject.getValue());
-      assertEquals(List.of("FileExtraction"), filters.getValue().get("sourceType"));
-      assertEquals(List.of("Shared"), filters.getValue().get("visibility"));
-      assertEquals(List.of("Approved"), filters.getValue().get("entityStatus"));
+      assertEquals(subjectContext, search.getValue().subjectContext());
+      assertEquals(List.of(Entity.CONTEXT_MEMORY), filters.get("entityType"));
+      assertEquals(
+          List.of(ContextMemorySourceType.FILE_EXTRACTION.value()), filters.get("sourceType"));
+      assertEquals(
+          List.of(MemoryVisibility.ENTITY.value(), MemoryVisibility.SHARED.value()),
+          filters.get("visibility"));
+      assertEquals(List.of(ContextMemoryStatus.APPROVED.value()), filters.get("entityStatus"));
     }
   }
 
@@ -242,11 +231,74 @@ class CompanyContextToolTest {
     Authorizer authorizer = mock(Authorizer.class);
     doThrow(new AuthorizationException("denied")).when(authorizer).authorize(any(), any(), any());
 
-    assertThrows(
-        AuthorizationException.class,
-        () ->
-            tool.execute(
-                authorizer, mock(CatalogSecurityContext.class), Map.of("query", "refund policy")));
+    try (MockedStatic<DefaultAuthorizer> authorizerMock = subjectWith()) {
+      assertThrows(
+          AuthorizationException.class,
+          () ->
+              tool.execute(
+                  authorizer,
+                  mock(CatalogSecurityContext.class),
+                  Map.of("query", "refund policy")));
+    }
+  }
+
+  @Test
+  void aSearchAdmitsACallerWhoseViewIsConditionedOnThePill() throws Exception {
+    SearchRepository searchRepository = mock(SearchRepository.class);
+    when(searchRepository.isVectorEmbeddingEnabled()).thenReturn(true);
+    entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
+    VectorIndexService vectorService = mock(VectorIndexService.class);
+    when(searchRepository.getVectorIndexService()).thenReturn(vectorService);
+    when(vectorService.searchFileMemories(any()))
+        .thenReturn(new VectorSearchResponse(0L, Collections.emptyList()));
+    Authorizer authorizer = mock(Authorizer.class);
+    doThrow(new AuthorizationException("not allowed"))
+        .when(authorizer)
+        .authorize(any(), any(), any());
+
+    try (MockedStatic<DefaultAuthorizer> authorizerMock = subjectWith(ownerView())) {
+      Map<String, Object> result =
+          tool.execute(
+              authorizer, mock(CatalogSecurityContext.class), Map.of("query", "refund policy"));
+
+      assertEquals(0, result.get("returnedCount"), result.toString());
+    }
+  }
+
+  @Test
+  void anUnconditionalDenyRefusesASearchWhateverTheOwnerRule() {
+    Authorizer authorizer = mock(Authorizer.class);
+    doThrow(new PolicyDeniedException("denied")).when(authorizer).authorize(any(), any(), any());
+
+    try (MockedStatic<DefaultAuthorizer> authorizerMock = subjectWith(ownerView())) {
+      assertThrows(
+          PolicyDeniedException.class,
+          () ->
+              tool.execute(
+                  authorizer,
+                  mock(CatalogSecurityContext.class),
+                  Map.of("query", "refund policy")));
+    }
+  }
+
+  private static CompiledRule ownerView() {
+    return new CompiledRule(
+        new Rule()
+            .withName("ownerCanView")
+            .withEffect(Rule.Effect.ALLOW)
+            .withResources(List.of("All"))
+            .withOperations(List.of(MetadataOperation.VIEW_ALL))
+            .withCondition("isOwner()"));
+  }
+
+  private static MockedStatic<DefaultAuthorizer> subjectWith(CompiledRule... rules) {
+    SubjectContext subject = mock(SubjectContext.class);
+    PolicyContext policy = mock(PolicyContext.class);
+    lenient().when(policy.getRules()).thenReturn(List.of(rules));
+    lenient().when(subject.getPolicies(any())).thenAnswer(ignored -> List.of(policy).iterator());
+    MockedStatic<DefaultAuthorizer> subjects = mockStatic(DefaultAuthorizer.class);
+    subjects.when(() -> DefaultAuthorizer.getSubjectContext(any())).thenReturn(subject);
+    return subjects;
   }
 
   @Test
@@ -320,6 +372,33 @@ class CompanyContextToolTest {
     assertEquals(
         "Requested entity is not a shared Company Context knowledge pill", result.get("error"));
     assertFalse(result.containsKey("answer"));
+  }
+
+  @Test
+  void readingAPillDoesNotRevealItsUnreadableSourceFile() throws Exception {
+    EntityReference source =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType(Entity.CONTEXT_FILE)
+            .withFullyQualifiedName("private-handbook");
+    ContextMemory memory =
+        sharedWith(
+                memory(
+                    "pill-fqn", ContextMemorySourceType.FILE_EXTRACTION, MemoryVisibility.SHARED),
+                "bob")
+            .withSourceFile(source);
+    stubMemory("pill-fqn", memory);
+    CatalogSecurityContext securityContext = securityContextFor("bob");
+
+    Map<String, Object> result =
+        withSubject(
+            securityContext,
+            "bob",
+            () -> tool.execute(mock(Authorizer.class), securityContext, Map.of("fqn", "pill-fqn")));
+
+    assertEquals("Q", result.get("question"));
+    assertFalse(result.toString().contains("private-handbook"));
+    assertEquals("private-handbook", memory.getSourceFile().getFullyQualifiedName());
   }
 
   /**

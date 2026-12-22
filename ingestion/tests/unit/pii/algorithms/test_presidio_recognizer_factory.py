@@ -157,6 +157,77 @@ class TestPresidioRecognizerFactory:
             assert pattern.name == f"context_{word}"
             assert abs(pattern.score - 0.6) < 0.0001  # (0.4 + 0.8) / 2
 
+    @pytest.mark.parametrize(
+        ("context_word", "text", "expected_match"),
+        [
+            ("c++", "c++ developer", "c++ developer"),
+            ("id (internal", "id (internal 42", "id (internal 42"),
+            ("a.k.a", "aXkXa smith", None),
+        ],
+    )
+    def test_context_words_are_matched_literally(self, context_word, text, expected_match):
+        recognizer_config = Recognizer(
+            name="context_recognizer",
+            enabled=True,
+            recognizerConfig=RecognizerConfig(
+                root=ContextRecognizer(
+                    type="context",
+                    contextWords=[context_word],
+                    supportedLanguage=ClassificationLanguage.en,
+                )
+            ),
+        )
+
+        result = PresidioRecognizerFactory.create_recognizer(recognizer_config, "PII.Sensitive")
+
+        assert isinstance(result, PatternRecognizer)
+        matches = [text[r.start : r.end] for r in result.analyze(text, entities=["PII.Sensitive"])]
+        assert matches == ([expected_match] if expected_match else [])
+
+    def test_context_recognizer_keeps_zero_min_score(self):
+        recognizer_config = Recognizer(
+            name="context_recognizer",
+            enabled=True,
+            recognizerConfig=RecognizerConfig(
+                root=ContextRecognizer(
+                    type="context",
+                    contextWords=["secret"],
+                    supportedLanguage=ClassificationLanguage.en,
+                    minScore=0.0,
+                    maxScore=0.4,
+                )
+            ),
+        )
+
+        result = PresidioRecognizerFactory.create_recognizer(recognizer_config, "PII.Sensitive")
+
+        assert isinstance(result, PatternRecognizer)
+        assert result.patterns[0].score == pytest.approx(0.2)
+
+    @pytest.mark.parametrize(
+        "patterns",
+        [
+            pytest.param([Pattern(name="badge", regex=r"EMP-(\d{6}", score=0.8)], id="invalid-regex"),
+            pytest.param([], id="no-patterns"),
+        ],
+    )
+    def test_pattern_recognizer_presidio_cannot_build_is_skipped(self, patterns):
+        recognizer_config = Recognizer(
+            name="badge_recognizer",
+            enabled=True,
+            recognizerConfig=RecognizerConfig(
+                root=PatternRecognizerConfig(
+                    type="pattern",
+                    patterns=patterns,
+                    regexFlags=RegexFlags(),
+                    context=[],
+                    supportedLanguage="en",
+                )
+            ),
+        )
+
+        assert PresidioRecognizerFactory.create_recognizer(recognizer_config, "PII.Sensitive") is None
+
     def test_create_custom_recognizer(self):
         """Test that custom recognizers return None with a warning"""
         recognizer_config = Recognizer(
@@ -781,3 +852,57 @@ class TestRecognizerRegistry:
 
         threshold = registry.get_tag_confidence_threshold("category.test_tag")
         assert threshold == 1.0
+
+
+@pytest.mark.parametrize("language", [ClassificationLanguage.en, ClassificationLanguage.any, ClassificationLanguage.de])
+def test_local_personal_date_factory_preserves_configuration(language):
+    from metadata.pii.algorithms.personal_date_recognizer import PersonalDateRecognizer
+
+    config = Recognizer(
+        name="personal-date",
+        enabled=True,
+        confidenceThreshold=0.8,
+        recognizerConfig=RecognizerConfig(
+            root=PredefinedRecognizer(
+                type="predefined",
+                name=PredefinedRecognizerName.PersonalDateRecognizer,
+                context=["geburtsdatum"],
+                supportedLanguage=language,
+                supportedEntities=["DATE_TIME"],
+            )
+        ),
+    )
+    rec = PresidioRecognizerFactory.create_recognizer(config)
+    assert isinstance(rec, PersonalDateRecognizer)
+    assert rec.name == "PersonalDateRecognizer"
+    assert rec.supported_language == language.value
+    assert rec.context == ["geburtsdatum"]
+    assert rec.supported_entities == ["DATE_TIME"]
+
+
+def test_generic_date_factory_remains_independent():
+    from metadata.pii.algorithms.presidio_utils import ValidatedDateRecognizer
+
+    config = Recognizer(
+        name="generic-date",
+        enabled=True,
+        recognizerConfig=RecognizerConfig(
+            root=PredefinedRecognizer(type="predefined", name=PredefinedRecognizerName.DateRecognizer)
+        ),
+    )
+    assert isinstance(PresidioRecognizerFactory.create_recognizer(config), ValidatedDateRecognizer)
+
+
+@pytest.mark.parametrize("entities", [["PERSON"], ["DATE_TIME", "PERSON"]])
+def test_factory_skips_unsupported_local_personal_date_entities(entities, caplog):
+    config = Recognizer(
+        name="invalid-personal-date",
+        enabled=True,
+        recognizerConfig=RecognizerConfig(
+            root=PredefinedRecognizer(
+                type="predefined", name=PredefinedRecognizerName.PersonalDateRecognizer, supportedEntities=entities
+            )
+        ),
+    )
+    assert PresidioRecognizerFactory.create_recognizer(config) is None
+    assert "DATE_TIME" in caplog.text

@@ -39,6 +39,7 @@ import { resolveCommentPermissions } from '../../../../../utils/TaskCommentUtils
 import { showErrorToast } from '../../../../../utils/ToastUtils';
 import { CommentEditForm } from '../../../../common/CommentComposer/CommentComposer';
 import { formatInboxDateTime, INBOX_MESSAGE_CLASS } from '../inbox.utils';
+import { useConfirmDelete } from '../useConfirmDelete';
 
 export interface TaskCommentRowProps {
   comment: TaskComment;
@@ -160,8 +161,6 @@ const TaskCommentRow: React.FC<TaskCommentRowProps> = ({
     Boolean(currentUser?.name) && comment.author?.name === currentUser?.name;
 
   const [isEditing, setIsEditing] = useState(false);
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
 
   const handleEditSave = useCallback(
     async (message: string) => {
@@ -179,18 +178,12 @@ const TaskCommentRow: React.FC<TaskCommentRowProps> = ({
     [taskId, comment.id, onChanged]
   );
 
-  const handleDelete = useCallback(async () => {
-    setIsDeleting(true);
-    try {
+  const { requestDelete, modalProps } = useConfirmDelete(
+    useCallback(async () => {
       await deleteTaskComment(taskId, comment.id);
-      setShowDeleteDialog(false);
       onChanged();
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    } finally {
-      setIsDeleting(false);
-    }
-  }, [taskId, comment.id, onChanged]);
+    }, [taskId, comment.id, onChanged])
+  );
 
   return (
     <Box
@@ -214,7 +207,7 @@ const TaskCommentRow: React.FC<TaskCommentRowProps> = ({
             <TaskCommentActions
               canDelete={canDelete}
               canEdit={canEdit}
-              onDeleteRequest={() => setShowDeleteDialog(true)}
+              onDeleteRequest={requestDelete}
               onEditRequest={() => setIsEditing(true)}
             />
           )}
@@ -234,11 +227,8 @@ const TaskCommentRow: React.FC<TaskCommentRowProps> = ({
 
       <DeleteModal
         entityTitle={t('label.comment')}
-        isDeleting={isDeleting}
         message={t('message.confirm-delete-message')}
-        open={showDeleteDialog}
-        onCancel={() => setShowDeleteDialog(false)}
-        onDelete={handleDelete}
+        {...modalProps}
       />
     </Box>
   );

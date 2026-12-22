@@ -16,6 +16,7 @@ import re
 from collections.abc import Callable
 from typing import Any, cast
 
+import regex
 from presidio_analyzer import EntityRecognizer, predefined_recognizers
 from presidio_analyzer import Pattern as PresidioPattern
 from presidio_analyzer import PatternRecognizer as PresidioPatternRecognizer
@@ -28,6 +29,7 @@ from metadata.generated.schema.type.patternRecognizer import PatternRecognizer
 from metadata.generated.schema.type.predefinedRecognizer import PredefinedRecognizer
 from metadata.generated.schema.type.recognizer import Recognizer
 from metadata.generated.schema.type.recognizers.regexFlags import RegexFlags
+from metadata.pii.algorithms.personal_date_recognizer import PersonalDateRecognizer
 from metadata.pii.algorithms.presidio_utils import (
     decorate_recognizer,
     enhance_using_context,
@@ -105,8 +107,8 @@ class PresidioRecognizerFactory:
         config: PatternRecognizer,
         recognizer_config: Recognizer,
         tag_fqn: str,
-    ) -> PresidioPatternRecognizer:
-        """Create a pattern-based recognizer."""
+    ) -> PresidioPatternRecognizer | None:
+        """Create a pattern-based recognizer, or None if Presidio cannot run its patterns."""
         patterns: list[PresidioPattern] = []
         for pattern_config in config.patterns:
             patterns.append(  # noqa: PERF401
@@ -117,14 +119,25 @@ class PresidioRecognizerFactory:
                 )
             )
 
-        return PresidioPatternRecognizer(
-            supported_entity=tag_fqn,
-            patterns=patterns,
-            name=recognizer_config.name.root,
-            supported_language=config.supportedLanguage.value,
-            context=config.context or [],
-            global_regex_flags=PresidioRecognizerFactory._get_regex_flags(config.regexFlags),
-        )
+        flags = PresidioRecognizerFactory._get_regex_flags(config.regexFlags)
+        try:
+            # Presidio compiles patterns with `regex` on first use, so a pattern that cannot be
+            # compiled (invalid, or nested too deeply for the parser) would otherwise fail every
+            # column this recognizer is built for, along with its other tags.
+            for pattern in patterns:
+                regex.compile(pattern.regex, flags=flags or 0)
+            recognizer = PresidioPatternRecognizer(
+                supported_entity=tag_fqn,
+                patterns=patterns,
+                name=recognizer_config.name.root,
+                supported_language=config.supportedLanguage.value,
+                context=config.context or [],
+                global_regex_flags=flags,
+            )
+        except (ValueError, RecursionError, regex.error) as exc:
+            logger.error("Skipping recognizer %s: %s", recognizer_config.name.root, exc)
+            return None
+        return recognizer
 
     @staticmethod
     def _create_exact_terms_recognizer(
@@ -159,12 +172,15 @@ class PresidioRecognizerFactory:
         context_patterns: list[PresidioPattern] = []
 
         for context_word in config.contextWords:
-            pattern = f"(?i)(?:{context_word})\\s+\\w+|\\w+\\s+(?:{context_word})"
+            word = re.escape(context_word)
+            pattern = f"(?i)(?:{word})\\s+\\w+|\\w+\\s+(?:{word})"
             context_patterns.append(
                 PresidioPattern(
                     name=f"context_{context_word}",
                     regex=pattern,
-                    score=(config.minScore + config.maxScore) / 2 if config.minScore and config.maxScore else 0.6,
+                    score=(config.minScore + config.maxScore) / 2
+                    if config.minScore is not None and config.maxScore is not None
+                    else 0.6,
                 )
             )
 
@@ -196,11 +212,24 @@ class PresidioRecognizerFactory:
     @staticmethod
     def _create_predefined_recognizer(
         config: PredefinedRecognizer,
-        recognizer: Recognizer,  # pyright: ignore[reportUnusedParameter]
+        recognizer: Recognizer,
     ) -> EntityRecognizer | None:
         """Create a custom recognizer with user-defined logic."""
         try:
-            predefined_class = getattr(predefined_recognizers, config.name.value)
+            if (
+                config.name.value == "PersonalDateRecognizer"
+                and config.supportedEntities
+                and [entity.value for entity in config.supportedEntities] != ["DATE_TIME"]
+            ):
+                logger.warning(
+                    "Skipping recognizer %s: PersonalDateRecognizer supports only DATE_TIME", recognizer.name.root
+                )
+                return None
+            predefined_class = (
+                PersonalDateRecognizer
+                if config.name.value == "PersonalDateRecognizer"
+                else getattr(predefined_recognizers, config.name.value)
+            )
         except AttributeError:
             logger.error(f"Recognizer {config.name} not found")
             return None

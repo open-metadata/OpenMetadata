@@ -11,17 +11,14 @@
  *  limitations under the License.
  */
 
-import { ButtonUtility } from '@openmetadata/ui-core-components';
-import { Copy01 } from '@openmetadata/ui-core-components/icons';
 import CodeMirror from '@uiw/react-codemirror';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { JSON_TAB_SIZE } from '../../../constants/constants';
 import { CSMode } from '../../../enums/codemirror.enum';
-import { useClipboard } from '../../../hooks/useClipBoard';
 import { useCodeMirrorEditor } from '../../../hooks/useCodeMirrorEditor';
 import { CodeMirrorOptions } from '../../../interface/codemirror.interface';
-import './schema-editor.less';
+import CopyButton from '../../common/CopyButton/CopyButton';
 import { SchemaEditorProps } from './SchemaEditor.interface';
 
 const DEFAULT_OPTIONS: CodeMirrorOptions = {
@@ -71,22 +68,21 @@ const SchemaEditor = ({
     extensions,
     onChange,
   });
-  const { onCopyToClipBoard, hasCopied } = useClipboard(internalValue);
 
   return (
     <div
-      className={classNames('schema-editor-container relative', className)}
+      className={classNames('tw:relative', className)}
       data-testid="code-mirror-container">
       {showCopyButton && (
-        <div className={classNames('query-editor-button', copyButtonClassName)}>
-          <ButtonUtility
-            data-testid="query-copy-button"
-            icon={Copy01}
-            size="lg"
-            tooltip={
-              hasCopied ? t('label.copied') : t('message.copy-to-clipboard')
-            }
-            onClick={() => onCopyToClipBoard(internalValue)}
+        <div
+          className={classNames(
+            'tw:absolute tw:top-3.5 tw:right-3.5 tw:z-10',
+            copyButtonClassName
+          )}>
+          <CopyButton
+            testId="query-copy-button"
+            tooltip={t('message.copy-to-clipboard')}
+            value={internalValue}
           />
         </div>
       )}

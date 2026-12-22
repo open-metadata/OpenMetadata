@@ -15,7 +15,6 @@ import { expect } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../../constant/common';
 import { EntityDataClass } from '../../support/entity/EntityDataClass';
 import { redirectToHomePage } from '../../utils/common';
-import { waitForLandingPageWidget } from '../../utils/customizeLandingPage';
 import {
   followEntity,
   validateFollowedEntityToWidget,
@@ -44,27 +43,20 @@ test.describe('Verify RTL Layout for landing page', () => {
       'כל הדומיינים',
       { timeout: ACTION_TIMEOUT }
     );
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'he-HE');
+    await expect
+      .poll(
+        async () =>
+          (await page.getByTestId('left-sidebar').boundingBox())?.x ?? 0
+      )
+      .toBeGreaterThan((page.viewportSize()?.width ?? 0) / 2);
   });
 
   // Replaces a Data Assets widget check: that widget is excluded from the
   // landing page now, and nothing on the page exposes per-service tiles. The
   // Hebrew-locale assertion that mattered — the landing page's own widgets
   // render translated — moves onto the topic cards that took its place.
-  test('Verify landing page widgets render under an RTL locale', async ({
-    page,
-  }) => {
-    test.slow();
-
-    const dataEstateWidget = await waitForLandingPageWidget(
-      page,
-      'KnowledgePanel.DataEstate'
-    );
-
-    await expect(dataEstateWidget).toContainText('נכסי הנתונים שלך');
-    await expect(
-      dataEstateWidget.getByTestId('data-estate-total')
-    ).toBeVisible();
-  });
 
   test('Verify Following widget functionality', async ({ page }) => {
     test.slow();

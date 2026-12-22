@@ -13,6 +13,7 @@
     "current-page": "Geçerli sayfa",
     "date-range-picker": "Tarih aralığı seçici",
     "delete": "Sil",
+    "deleted": "Silindi",
     "edit": "Düzenle",
     "edit-assignees": "Atananları düzenle",
     "expand-navigation-menu": "Gezinme menüsünü genişlet",
@@ -20,8 +21,10 @@
     "hidden-breadcrumbs": "Gizli içerik haritası",
     "inherited": "Kalıtsal",
     "loading": "Yükleniyor…",
+    "next": "Sonraki",
     "next-page": "Sonraki sayfaya git",
     "no-data-found": "Veri bulunamadı",
+    "no-entity-found": "{{entity}} bulunamadı",
     "none-selected": "Hiçbiri seçilmedi",
     "ok": "Tamam",
     "open-menu": "Menüyü aç",
@@ -29,6 +32,7 @@
     "page": "Sayfa",
     "pagination": "Sayfalandırma",
     "pagination-navigation": "Sayfalandırma gezintisi",
+    "previous": "Önceki",
     "previous-page": "Önceki sayfaya git",
     "records": "Kayıtlar",
     "remove": "Kaldır",
@@ -43,6 +47,10 @@
     "show-count-more": "{{count}} tane daha göster",
     "show-hidden-breadcrumbs": "Gizli içerik haritasını göster",
     "today": "Bugün",
-    "tree-select": "Ağaç seçimi"
+    "tree-select": "Ağaç seçimi",
+    "view-more": "Daha fazla göster"
+  },
+  "message": {
+    "no-access-to-asset": "Bu varlığa erişiminiz yok"
   }
 }

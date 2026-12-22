@@ -180,6 +180,11 @@ public class SearchIndexApp extends AbstractNativeApplication {
 
   @Override
   protected void validateConfig(Map<String, Object> appConfig) {
+    validateConfigForSave(appConfig);
+  }
+
+  @Override
+  public void validateConfigForSave(Map<String, Object> appConfig) {
     try {
       EventPublisherJob job =
           JsonUtils.convertValue(

@@ -16,13 +16,12 @@ import { waitForAllLoadersToDisappear } from '../../../utils/entity';
 import {
   assertAppMode,
   disableAiAppMode,
-  switchToAiModeViaProfileToggle,
+  switchToAiModeViaSidebarSwitcher,
 } from '../../Utils/appMode';
 import { expect, test } from './fixtures';
 
 const APP_MODE_SESSION_KEY = 'omAppMode';
 const APP_MODE_HINT_STORAGE_KEY = 'omAppModeHint';
-const APP_MODE_HINT_TTL_MS = 60_000;
 
 // The AI sidebar renders two AppModeSwitcher instances (compact rail + expanded
 // card); only one is visible for a given sidebar state. `:visible` narrows to
@@ -78,38 +77,11 @@ const simulateAllTabsClosed = (page: Page): Promise<void> =>
   );
 
 test.describe('AppMode — resolver behaviour', { tag: ['@Platform'] }, () => {
-  test('profile-dropdown toggle switches Classic → AI and populates session + hint', async ({
-    page,
-  }) => {
-    await disableAiAppMode(page);
-    await page.goto('/my-data', { waitUntil: 'domcontentloaded' });
-    await waitForAllLoadersToDisappear(page);
-
-    await test.step('Sanity: starts in Classic', async () => {
-      await expect(page.getByTestId('left-sidebar')).toBeVisible();
-      await assertAppMode(page, 'default');
-    });
-
-    await test.step('Toggle to AI via profile dropdown', async () => {
-      await switchToAiModeViaProfileToggle(page);
-      await expect(page.getByTestId('ask-sidebar')).toBeVisible();
-      await assertAppMode(page, 'ai');
-    });
-
-    await test.step('Cross-tab hint is populated with AI', async () => {
-      const { hint } = await readAppModeStorage(page);
-
-      expect(hint?.mode).toBe('ai');
-      // Fresh — ts within the TTL window.
-      expect(Date.now() - (hint?.ts ?? 0)).toBeLessThan(APP_MODE_HINT_TTL_MS);
-    });
-  });
-
   test('refresh preserves AI mode via the session tuple', async ({ page }) => {
     await disableAiAppMode(page);
     await page.goto('/my-data', { waitUntil: 'domcontentloaded' });
     await waitForAllLoadersToDisappear(page);
-    await switchToAiModeViaProfileToggle(page);
+    await switchToAiModeViaSidebarSwitcher(page);
     await expect(page.getByTestId('ask-sidebar')).toBeVisible();
 
     await test.step('Reload the tab', async () => {
@@ -129,7 +101,7 @@ test.describe('AppMode — resolver behaviour', { tag: ['@Platform'] }, () => {
     await disableAiAppMode(page);
     await page.goto('/my-data', { waitUntil: 'domcontentloaded' });
     await waitForAllLoadersToDisappear(page);
-    await switchToAiModeViaProfileToggle(page);
+    await switchToAiModeViaSidebarSwitcher(page);
     await expect(page.getByTestId('ask-sidebar')).toBeVisible();
 
     // The hint is what carries the mode across tabs — sessionStorage does NOT
@@ -156,7 +128,7 @@ test.describe('AppMode — resolver behaviour', { tag: ['@Platform'] }, () => {
     await disableAiAppMode(page);
     await page.goto('/my-data', { waitUntil: 'domcontentloaded' });
     await waitForAllLoadersToDisappear(page);
-    await switchToAiModeViaProfileToggle(page);
+    await switchToAiModeViaSidebarSwitcher(page);
     await expect(page.getByTestId('ask-sidebar')).toBeVisible();
 
     await test.step('Simulate closing every tab (session + hint gone)', async () => {
@@ -178,7 +150,7 @@ test.describe('AppMode — resolver behaviour', { tag: ['@Platform'] }, () => {
     await disableAiAppMode(page);
     await page.goto('/my-data', { waitUntil: 'domcontentloaded' });
     await waitForAllLoadersToDisappear(page);
-    await switchToAiModeViaProfileToggle(page);
+    await switchToAiModeViaSidebarSwitcher(page);
     await expect(page.getByTestId('ask-sidebar')).toBeVisible();
 
     const rememberToggle = page

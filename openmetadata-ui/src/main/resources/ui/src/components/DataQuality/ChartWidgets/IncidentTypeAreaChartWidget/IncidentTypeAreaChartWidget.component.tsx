@@ -12,19 +12,18 @@
  */
 import { Card, Skeleton, Typography } from '@openmetadata/ui-core-components';
 import { useQuery } from '@tanstack/react-query';
-import classNames from 'classnames';
-import { isUndefined, last } from 'lodash';
+import { last } from 'lodash';
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { fetchCountOfIncidentStatusTypeByDays } from '../../../../rest/dataQualityDashboardAPI';
 import CustomAreaChart from '../../../Visualisations/Chart/CustomAreaChart.component';
 import { IncidentTypeAreaChartWidgetProps } from '../../DataQuality.interface';
-import '../chart-widgets.less';
 import { EMPTY_CHART_DATA } from '../ChartWidgets.constants';
 
 const IncidentTypeAreaChartWidget = ({
-  incidentStatusType,
+  incidentStatusTypes,
   title,
+  description,
   name,
   chartFilter,
   redirectPath,
@@ -35,12 +34,12 @@ const IncidentTypeAreaChartWidget = ({
       queryKey: [
         'dq-dashboard',
         'incident-status-count',
-        incidentStatusType,
+        incidentStatusTypes,
         chartFilter,
       ],
       queryFn: async () => {
         const { data } = await fetchCountOfIncidentStatusTypeByDays(
-          incidentStatusType,
+          incidentStatusTypes,
           chartFilter
         );
 
@@ -52,6 +51,8 @@ const IncidentTypeAreaChartWidget = ({
     });
 
   const bodyElement = useMemo(() => {
+    // The headline is the latest daily bucket, not a total.
+    // ADR:2026-11-16-incident-cards-describe-their-counts-as-daily-activity
     const latestValue = last(chartData)?.count ?? 0;
 
     return (
@@ -63,7 +64,7 @@ const IncidentTypeAreaChartWidget = ({
         </div>
         <Typography
           as="p"
-          className="chart-widget-link-underline"
+          className="tw:group-hover:underline"
           data-testid="total-value"
           size="text-xl"
           weight="semibold">
@@ -75,33 +76,44 @@ const IncidentTypeAreaChartWidget = ({
           height={height}
           name={name}
         />
+        <div className="tw:mt-4">
+          <Typography
+            as="p"
+            color="secondary"
+            data-testid="widget-description"
+            size="text-xs">
+            {description}
+          </Typography>
+        </div>
       </>
     );
-  }, [title, chartData, name, height]);
+  }, [title, description, chartData, name, height]);
 
   if (isChartLoading) {
     return (
       <Card
-        className={classNames('custom-chart-background', {
-          'chart-widget-link-no-underline': !isUndefined(redirectPath),
-        })}
-        data-testid={`incident-${incidentStatusType}-type-area-chart-widget-container`}>
-        <Skeleton height={120} width="100%" />
+        className="custom-chart-background"
+        data-testid={`incident-${incidentStatusTypes[0]}-type-area-chart-widget-container`}>
+        <Card.Content>
+          <Skeleton height={120} width="100%" />
+        </Card.Content>
       </Card>
     );
   }
 
   return (
     <Card
-      className={classNames('custom-chart-background', {
-        'chart-widget-link-no-underline': !isUndefined(redirectPath),
-      })}
-      data-testid={`incident-${incidentStatusType}-type-area-chart-widget-container`}>
-      {redirectPath ? (
-        <Link to={redirectPath}>{bodyElement}</Link>
-      ) : (
-        bodyElement
-      )}
+      className="custom-chart-background"
+      data-testid={`incident-${incidentStatusTypes[0]}-type-area-chart-widget-container`}>
+      <Card.Content>
+        {redirectPath ? (
+          <Link className="no-underline tw:group" to={redirectPath}>
+            {bodyElement}
+          </Link>
+        ) : (
+          bodyElement
+        )}
+      </Card.Content>
     </Card>
   );
 };

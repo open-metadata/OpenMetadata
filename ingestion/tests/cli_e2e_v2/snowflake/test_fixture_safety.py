@@ -181,7 +181,9 @@ def test_account_usage_shim_serves_the_connector_queries_in_real_time(snowflake_
             connection.execute(
                 text(
                     SNOWFLAKE_LIFE_CYCLE_QUERY.format(
-                        account_usage=account_usage, schema_name=schema, database_name=database
+                        account_usage=account_usage,
+                        schema_name=_string_literal(schema),
+                        database_name=_string_literal(database),
                     )
                 )
             ).all()

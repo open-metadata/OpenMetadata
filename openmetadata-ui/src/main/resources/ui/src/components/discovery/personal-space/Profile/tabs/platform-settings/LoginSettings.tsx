@@ -11,8 +11,10 @@
  *  limitations under the License.
  */
 
+import { Box } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { getLoginConfig } from '../../../../../../rest/settingConfigAPI';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import SettingsSection, { ReadOnlyRow } from '../../components/SettingsSection';
 import type { PlatformSettingsPageProps } from './PlatformSettings.types';
 import { SettingsSkeleton } from './SettingsFormLayout';
@@ -22,8 +24,27 @@ import { useSettingsFetch } from './useSettingsFetch';
 
 const LoginSettings = (props: PlatformSettingsPageProps) => {
   const { t } = useTranslation();
-  const { data: config, isLoading } = useSettingsFetch(getLoginConfig);
-  useEditHeaderAction('login-configuration', isLoading, props);
+  const {
+    data: config,
+    isLoading,
+    isFetchFailed,
+    reload,
+  } = useSettingsFetch(getLoginConfig);
+  useEditHeaderAction(
+    'login-configuration',
+    isLoading,
+    props,
+    undefined,
+    !isFetchFailed
+  );
+
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
 
   if (isLoading) {
     return <SettingsSkeleton rows={3} />;
@@ -46,7 +67,11 @@ const LoginSettings = (props: PlatformSettingsPageProps) => {
         title={t('label.access-block-time')}>
         <SettingValue
           testId="access-block-time"
-          value={config?.accessBlockTime?.toString()}
+          value={
+            config?.accessBlockTime === undefined
+              ? undefined
+              : `${config.accessBlockTime} ${t('label.second-plural')}`
+          }
         />
       </ReadOnlyRow>
       <ReadOnlyRow

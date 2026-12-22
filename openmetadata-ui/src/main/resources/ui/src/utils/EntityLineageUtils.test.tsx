@@ -53,14 +53,12 @@ import {
   parseLineageData,
   pruneTempLineage,
 } from './EntityLineagePureUtils';
-import { getLineageTableConfig } from './EntityLineageUtils';
 jest.mock('../rest/miscAPI', () => ({
   addLineage: jest.fn(),
 }));
 
 import { get, isEqual, uniqWith } from 'lodash';
 import {
-  LINEAGE_TABLE_COLUMN_LOCALIZATION_KEYS,
   NODE_HEIGHT,
   ZOOM_TRANSITION_DURATION,
 } from '../constants/Lineage.constants';
@@ -687,6 +685,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: [],
+        childHeading: '',
         childrenHeading: '',
         childrenCount: 0,
       });
@@ -702,6 +701,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: [],
+        childHeading: '',
         childrenHeading: '',
         childrenCount: 0,
       });
@@ -723,6 +723,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: columns,
+        childHeading: 'label.column',
         childrenHeading: 'label.column-plural',
         childrenCount: 2,
       });
@@ -739,6 +740,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: [],
+        childHeading: 'label.column',
         childrenHeading: 'label.column-plural',
         childrenCount: 0,
       });
@@ -758,6 +760,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: flattenChildren,
+        childHeading: 'label.column',
         childrenHeading: 'label.column-plural',
         childrenCount: 1,
       });
@@ -778,6 +781,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: charts,
+        childHeading: 'label.chart',
         childrenHeading: 'label.chart-plural',
         childrenCount: 2,
       });
@@ -794,6 +798,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: [],
+        childHeading: 'label.chart',
         childrenHeading: 'label.chart-plural',
         childrenCount: 0,
       });
@@ -814,6 +819,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: mlFeatures,
+        childHeading: 'label.feature',
         childrenHeading: 'label.feature-plural',
         childrenCount: 2,
       });
@@ -830,6 +836,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: [],
+        childHeading: 'label.feature',
         childrenHeading: 'label.feature-plural',
         childrenCount: 0,
       });
@@ -851,6 +858,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: columns,
+        childHeading: 'label.column',
         childrenHeading: 'label.column-plural',
         childrenCount: 2,
       });
@@ -873,6 +881,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: columns,
+        childHeading: 'label.column',
         childrenHeading: 'label.column-plural',
         childrenCount: 2,
       });
@@ -888,6 +897,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: [],
+        childHeading: 'label.column',
         childrenHeading: 'label.column-plural',
         childrenCount: 0,
       });
@@ -910,6 +920,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: schemaFields,
+        childHeading: 'label.field',
         childrenHeading: 'label.field-plural',
         childrenCount: 2,
       });
@@ -925,6 +936,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: [],
+        childHeading: 'label.field',
         childrenHeading: 'label.field-plural',
         childrenCount: 0,
       });
@@ -947,6 +959,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: schemaFields,
+        childHeading: 'label.field',
         childrenHeading: 'label.field-plural',
         childrenCount: 2,
       });
@@ -969,6 +982,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: schemaFields,
+        childHeading: 'label.field',
         childrenHeading: 'label.field-plural',
         childrenCount: 2,
       });
@@ -992,6 +1006,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: responseFields,
+        childHeading: 'label.field',
         childrenHeading: 'label.field-plural',
         childrenCount: 1,
       });
@@ -1007,6 +1022,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: [],
+        childHeading: 'label.field',
         childrenHeading: 'label.field-plural',
         childrenCount: 0,
       });
@@ -1027,6 +1043,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: fields,
+        childHeading: 'label.field',
         childrenHeading: 'label.field-plural',
         childrenCount: 2,
       });
@@ -1043,6 +1060,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: [],
+        childHeading: 'label.field',
         childrenHeading: 'label.field-plural',
         childrenCount: 0,
       });
@@ -1062,6 +1080,7 @@ describe('Test EntityLineageUtils utility', () => {
 
       expect(result).toEqual({
         children: [node],
+        childHeading: 'label.metric',
         childrenHeading: 'label.metric',
         childrenCount: 0,
       });
@@ -1895,151 +1914,6 @@ describe('parseLineageData', () => {
 
       expect(result.nodes).toHaveLength(1);
       expect(result.nodes[0].fullyQualifiedName).toBeUndefined();
-    });
-  });
-});
-
-describe('getLineageTableConfig', () => {
-  it('should return empty arrays for empty CSV data', () => {
-    const result = getLineageTableConfig([]);
-
-    expect(result.columns).toEqual([]);
-    expect(result.dataSource).toEqual([]);
-  });
-
-  it('should return empty arrays for null CSV data', () => {
-    const result = getLineageTableConfig(null as unknown as string[][]);
-
-    expect(result.columns).toEqual([]);
-    expect(result.dataSource).toEqual([]);
-  });
-
-  it('should return empty arrays for CSV data with only headers', () => {
-    const result = getLineageTableConfig([['Name', 'Type']]);
-
-    expect(result.columns).toEqual([]);
-    expect(result.dataSource).toEqual([]);
-  });
-
-  it('should return empty arrays for CSV data with less than 1 rows', () => {
-    const result = getLineageTableConfig([['Name']]);
-
-    expect(result.columns).toEqual([]);
-    expect(result.dataSource).toEqual([]);
-  });
-
-  it('should process valid CSV data correctly', () => {
-    const csvData = [
-      ['fromEntityFQN', 'toEntityFQN', 'pipelineName'],
-      ['test.fqn.1', 'test.fqn.2', 'Test Pipeline'],
-      ['test.fqn.3', 'test.fqn.4', 'Another Pipeline'],
-    ];
-
-    const result = getLineageTableConfig(csvData);
-
-    expect(result.columns).toHaveLength(3);
-    expect(result.dataSource).toHaveLength(2);
-
-    // Check column structure with localization keys
-    expect(result.columns[0]).toMatchObject({
-      title: 'label.from-entity',
-      dataIndex: 'fromCombined',
-      key: 'fromCombined',
-      width: 300,
-      ellipsis: { showTitle: false },
-    });
-
-    expect(result.columns[1]).toMatchObject({
-      dataIndex: 'toCombined',
-      key: 'toCombined',
-      title: 'label.to-entity',
-      width: 300,
-      ellipsis: { showTitle: false },
-    });
-
-    expect(result.columns[2]).toMatchObject({
-      title: LINEAGE_TABLE_COLUMN_LOCALIZATION_KEYS['pipelineName'],
-      dataIndex: 'pipelineName',
-      key: 'pipelineName',
-      width: 200,
-      ellipsis: { showTitle: false },
-    });
-
-    // Check data source
-    expect(result.dataSource[0]).toEqual({
-      fromEntityFQN: 'test.fqn.1',
-      toEntityFQN: 'test.fqn.2',
-      pipelineName: 'Test Pipeline',
-      key: '0',
-    });
-
-    expect(result.dataSource[1]).toEqual({
-      fromEntityFQN: 'test.fqn.3',
-      toEntityFQN: 'test.fqn.4',
-      pipelineName: 'Another Pipeline',
-      key: '1',
-    });
-  });
-
-  it('should handle CSV data with different column counts', () => {
-    const csvData = [
-      ['fromEntityFQN', 'toEntityFQN'],
-      ['test.fqn.1', 'test.fqn.2', 'extra-column'],
-      ['test.fqn.3'],
-    ];
-
-    const result = getLineageTableConfig(csvData);
-
-    expect(result.columns).toHaveLength(2);
-    expect(result.dataSource).toHaveLength(2);
-
-    expect(result.dataSource[0]).toEqual({
-      fromEntityFQN: 'test.fqn.1',
-      toEntityFQN: 'test.fqn.2',
-      key: '0',
-    });
-
-    expect(result.dataSource[1]).toEqual({
-      fromEntityFQN: 'test.fqn.3',
-      toEntityFQN: '',
-      key: '1',
-    });
-  });
-
-  it('should handle single row of data', () => {
-    const csvData = [
-      ['fromEntityFQN', 'toEntityFQN', 'pipelineName'],
-      ['test.fqn.1', 'test.fqn.2', 'Test Pipeline'],
-    ];
-
-    const result = getLineageTableConfig(csvData);
-
-    expect(result.columns).toHaveLength(3);
-    expect(result.dataSource).toHaveLength(1);
-
-    expect(result.dataSource[0]).toEqual({
-      fromEntityFQN: 'test.fqn.1',
-      toEntityFQN: 'test.fqn.2',
-      pipelineName: 'Test Pipeline',
-      key: '0',
-    });
-  });
-
-  it('should handle empty rows in CSV data', () => {
-    const csvData = [
-      ['fromEntityFQN', 'toEntityFQN'],
-      ['test.fqn.1', 'test.fqn.2'],
-      ['', ''],
-      ['test.fqn.3', 'test.fqn.4'],
-    ];
-
-    const result = getLineageTableConfig(csvData);
-
-    expect(result.dataSource).toHaveLength(3);
-    expect(result.dataSource[1]).toEqual({
-      fromEntityFQN: '',
-      toEntityFQN: '',
-      key: '1',
     });
   });
 });

@@ -16,9 +16,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.when;
 
 import java.net.URI;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -26,6 +29,7 @@ import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.PageType;
 import org.openmetadata.schema.entity.data.QuickLink;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.jdbi3.KnowledgePageRepository;
 
 class PageBodyTextContributorTest {
@@ -146,6 +150,78 @@ class PageBodyTextContributorTest {
         VectorDocBuilder.buildBodyText(page, KnowledgePageRepository.KNOWLEDGE_PAGE_ENTITY);
 
     assertEquals("title: Hello; description: World", body);
+  }
+
+  @Test
+  void readableArticlePassagesUsesDescriptionAfterTitleSpanningMultipleChunks() {
+    Page page =
+        basePage()
+            .withDisplayName("Heading ".repeat(379) + "Revenue | Reporting")
+            .withExtension(Map.of("note", "metadata | ignored"))
+            .withDescription("Read this | This is part of the body.");
+    List<String> chunks = indexedPassages(page);
+
+    assertEquals(
+        List.of(chunks.getLast()), PageBodyTextContributor.readableArticlePassages(page, chunks));
+  }
+
+  @Test
+  void readableArticlePassagesRejectsStaleAndMalformedHits() {
+    Page page = basePage().withDescription("Before the edit");
+    String oldPassage = indexedPassages(page).getFirst();
+    page.withDescription("After the edit");
+    String currentPassage = indexedPassages(page).getFirst();
+    List<String> hits = List.of(oldPassage, "missing footer", currentPassage);
+
+    assertEquals(
+        List.of(currentPassage), PageBodyTextContributor.readableArticlePassages(page, hits));
+  }
+
+  @Test
+  void readableArticlePassagesMatchTheNewJapaneseOrdinalAndRejectTheOldHit() {
+    String description = "市場で買った季節の野菜を使い、家族みんなで夕食を作りました。".repeat(14);
+    Page page = basePage().withPageType(PageType.ARTICLE).withDescription(description);
+    String legacyHit =
+        "name: test-page | title: test-page; description: " + description + " | chunk 1/1";
+
+    assertEquals(
+        List.of(), PageBodyTextContributor.readableArticlePassages(page, List.of(legacyHit)));
+    assertNull(PageBodyTextContributor.firstReadableArticleBody(page, List.of(legacyHit)));
+    List<String> indexed = indexedPassages(page);
+    assertEquals(2, indexed.size());
+    String secondPassage = indexed.getLast();
+    assertTrue(secondPassage.endsWith(" | chunk 2/2"));
+    assertEquals(
+        List.of(secondPassage),
+        PageBodyTextContributor.readableArticlePassages(page, List.of(legacyHit, secondPassage)));
+    assertEquals(
+        description.substring(377),
+        PageBodyTextContributor.firstReadableArticleBody(page, List.of(secondPassage)));
+  }
+
+  @Test
+  void readableArticlePassagesKeepsUnchangedChunkAfterAppendWithLocalizedFooter() {
+    String firstBody = "word ".repeat(377).stripTrailing();
+    Page page = basePage().withDescription(firstBody);
+    String hit = indexedPassages(page).getFirst().replace(" | chunk 1/1", " | chunk ١/١");
+    page.withDescription(firstBody + " appended prose");
+
+    assertEquals(List.of(hit), PageBodyTextContributor.readableArticlePassages(page, List.of(hit)));
+  }
+
+  private static List<String> indexedPassages(Page page) {
+    Page indexed = spy(page);
+    EntityReference reference =
+        new EntityReference()
+            .withId(page.getId())
+            .withType(PageBodyTextContributor.INSTANCE.entityType());
+    when(indexed.getEntityReference()).thenReturn(reference);
+    PageBodyTextContributor.INSTANCE.register();
+    return VectorDocBuilder.fromEntityReusingEmbeddings(
+            indexed, Map.of(0, new float[] {1}, 1, new float[] {1}))
+        .stream()
+        .map(doc -> (String) doc.get("textToLLMContext"))
+        .toList();
   }
 
   private Page basePage() {

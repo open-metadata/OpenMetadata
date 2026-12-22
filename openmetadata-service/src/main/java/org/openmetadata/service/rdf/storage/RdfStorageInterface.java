@@ -3,12 +3,16 @@ package org.openmetadata.service.rdf.storage;
 import java.net.URI;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import lombok.Getter;
 import org.apache.jena.graph.NodeFactory;
+import org.apache.jena.query.Query;
+import org.apache.jena.query.QueryExecution;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.sparql.core.Quad;
 import org.apache.jena.sparql.modify.request.QuadDataAcc;
@@ -16,7 +20,9 @@ import org.apache.jena.sparql.modify.request.UpdateDataInsert;
 import org.apache.jena.sparql.modify.request.UpdateDrop;
 import org.apache.jena.update.UpdateRequest;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.service.rdf.KnowledgeGraphAccess;
 import org.openmetadata.service.rdf.RdfWriteMode;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 /**
  * Interface for remote RDF storage implementations.
@@ -184,6 +190,19 @@ public interface RdfStorageInterface extends AutoCloseable {
   void deleteEntity(String entityType, UUID entityId);
 
   /**
+   * Execute a SPARQL query scoped by an explicit {@link AccessScope}. Backends enforcing Policy AST
+   * pushdown (such as {@link JenaFusekiStorage}) override this method; the default fails closed for
+   * non-admin user scopes so unsupported stores can never silently execute unfiltered user queries.
+   */
+  default String executeSparqlQuery(String sparqlQuery, String format, AccessScope scope) {
+    Objects.requireNonNull(scope, "scope");
+    if (KnowledgeGraphAccess.filtersFor(scope)) {
+      throw new RdfPolicyFilterUnavailableException();
+    }
+    return executeSparqlQuery(sparqlQuery, format);
+  }
+
+  /**
    * Execute a SPARQL query and return results in the specified format
    * @param sparqlQuery The SPARQL query string
    * @param format Output format: json, xml, csv, turtle, jsonld, etc.
@@ -200,8 +219,12 @@ public interface RdfStorageInterface extends AutoCloseable {
    */
   void loadTurtleFile(java.io.InputStream turtleStream, String graphUri);
 
-  /** Replaces a complete named graph atomically, including removal of all previous blank nodes. */
-  default void replaceGraph(final String graphUri, final Model model) {
+  /**
+   * Replaces a complete named graph atomically, including removal of all previous blank nodes.
+   * {@code model} is the projection of the sealed ontology release {@code releaseId}, or empty when
+   * it is null; the rebuild journal keeps only the id and projects the release again on replay.
+   */
+  default void replaceGraph(final String graphUri, final UUID releaseId, final Model model) {
     if (!URI.create(graphUri).isAbsolute()) {
       throw new IllegalArgumentException("A graph requires an absolute IRI");
     }
@@ -212,6 +235,16 @@ public interface RdfStorageInterface extends AutoCloseable {
             new QuadDataAcc(
                 model.getGraph().find().mapWith(triple -> new Quad(graph, triple)).toList())));
     executeSparqlUpdate(update.toString());
+  }
+
+  /**
+   * Runs a read query whose results {@code reader} consumes before the execution closes, so a
+   * caller can stream them through its own bounded serializer. A store that cannot hand the server
+   * a live execution refuses.
+   */
+  default void readQuery(
+      final Query query, final long timeoutMillis, final Consumer<QueryExecution> reader) {
+    throw new UnsupportedOperationException("This RDF store cannot stream query results");
   }
 
   /**
@@ -281,6 +314,10 @@ public interface RdfStorageInterface extends AutoCloseable {
    * partial results.
    */
   default void ensureStorageReady() {}
+
+  default boolean refreshPolicyAstSupport() {
+    return false;
+  }
 
   /**
    * Whether this backend supports named rebuild datasets. Blue/green rebuilds require it;

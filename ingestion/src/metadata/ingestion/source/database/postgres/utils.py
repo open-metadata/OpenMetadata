@@ -79,8 +79,10 @@ def get_foreign_keys(self, connection, table_name, schema=None, postgresql_ignor
     table_oid = self.get_table_oid(connection, table_name, schema, info_cache=kw.get("info_cache"))
 
     # https://www.postgresql.org/docs/9.0/static/sql-createtable.html
+    # A quoted identifier may contain dots (e.g. a table named "public.orders"), so the
+    # schema/table split must only happen on a dot outside of double quotes.
     FK_REGEX = re.compile(  # noqa: N806
-        r"FOREIGN KEY \((.*?)\) REFERENCES (?:(.*?)\.)?(.*?)\((.*?)\)"
+        r'FOREIGN KEY \((.*?)\) REFERENCES (?:("(?:[^"]|"")*"|[^".(]+)\.)?("(?:[^"]|"")*"|[^".(]+)\((.*?)\)'
         r"[\s]?(MATCH (FULL|PARTIAL|SIMPLE)+)?"
         r"[\s]?(ON UPDATE "
         r"(CASCADE|RESTRICT|NO ACTION|SET NULL|SET DEFAULT)+)?"
@@ -549,8 +551,7 @@ def validate_query_statement_source(query_statement_source: str | None) -> str:
         return DEFAULT_QUERY_STATEMENT_SOURCE
     if not QUERY_STATEMENT_SOURCE_PATTERN.fullmatch(query_statement_source):
         raise ValueError(
-            f"Invalid queryStatementSource [{query_statement_source}]: expected an optionally "
-            "schema-qualified identifier, such as 'pg_stat_statements' or "
-            "'my_schema.custom_pg_stat_statements'"
+            "Invalid queryStatementSource. Enter a table or view name such as "
+            "my_schema.query_history, or leave it blank to use pg_stat_statements."
         )
     return query_statement_source

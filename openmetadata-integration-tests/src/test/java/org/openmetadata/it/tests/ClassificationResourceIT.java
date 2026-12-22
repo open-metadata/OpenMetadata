@@ -212,9 +212,34 @@ public class ClassificationResourceIT extends BaseEntityIT<Classification, Creat
     assertEquals("Updated description", updated.getDescription());
   }
 
-  // NOTE: mutuallyExclusive cannot be changed after creation - the API explicitly ignores
-  // any attempt to update this field. See ClassificationRepository.entitySpecificUpdate():
-  //   "updated.setMutuallyExclusive(original.getMutuallyExclusive());"
+  // ADR:2026-12-11-classification-mutual-exclusivity-is-set-at-creation
+  @Test
+  void patchAndPut_keepMutuallyExclusiveAsCreated(TestNamespace ns) throws Exception {
+    CreateClassification request =
+        new CreateClassification()
+            .withName(ns.prefix("classification_mutex_fixed"))
+            .withDescription("Mutual exclusivity is set at creation")
+            .withMutuallyExclusive(true);
+    Classification created = createEntity(request);
+    JsonNode turnOff =
+        new ObjectMapper()
+            .readTree("[{\"op\":\"replace\",\"path\":\"/mutuallyExclusive\",\"value\":false}]");
+
+    Classification patched =
+        send(HttpMethod.PATCH, "/v1/classifications/" + created.getId(), turnOff);
+    Classification put =
+        send(HttpMethod.PUT, "/v1/classifications", request.withMutuallyExclusive(false));
+
+    assertTrue(patched.getMutuallyExclusive(), "A PATCH must not change Mutually Exclusive");
+    assertTrue(put.getMutuallyExclusive(), "A PUT must not change Mutually Exclusive");
+    assertTrue(getEntity(created.getId().toString()).getMutuallyExclusive());
+  }
+
+  private static Classification send(HttpMethod method, String path, Object body) {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .execute(method, path, body, Classification.class);
+  }
 
   @Test
   void test_classificationNameUniqueness(TestNamespace ns) {
@@ -403,6 +428,27 @@ public class ClassificationResourceIT extends BaseEntityIT<Classification, Creat
     // Now check termCount again
     withTermCount = getEntityWithFields(classification.getId().toString(), "termCount");
     assertEquals(3, withTermCount.getTermCount(), "Classification should have 3 tags");
+  }
+
+  /**
+   * The Classifications page lists every classification with its term count: the seeded system
+   * classifications come with their tags counted (Tier's five tiers, PII's three tags).
+   */
+  @Test
+  void list_withTermCount_countsTheSeededSystemTags() {
+    List<Classification> classifications =
+        listEntities(new ListParams().setFields("termCount").setLimit(1000)).getData();
+
+    assertTrue(termCountOf(classifications, "Tier") >= 5, "Tier lists its seeded tiers");
+    assertTrue(termCountOf(classifications, "PII") >= 3, "PII lists its seeded tags");
+  }
+
+  private static int termCountOf(List<Classification> classifications, String name) {
+    return classifications.stream()
+        .filter(c -> name.equals(c.getName()))
+        .findFirst()
+        .map(Classification::getTermCount)
+        .orElseThrow(() -> new AssertionError(name + " is not listed"));
   }
 
   @Test

@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import { Tooltip, Typography } from '@openmetadata/ui-core-components';
-import classNames from 'classnames';
 import {
   cloneDeep,
   groupBy,
@@ -36,9 +35,16 @@ import {
   Worksheet,
 } from '../../../../generated/entity/data/worksheet';
 import { TagLabel } from '../../../../generated/type/tagLabel';
+import { useColumnSearch } from '../../../../hooks/useColumnSearch';
 import { useTreeTagFilter } from '../../../../hooks/useTreeTagFilter';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
+import {
+  highlightSearchArrayElement,
+  highlightSearchText,
+  renderHighlightedText,
+} from '../../../../utils/EntitySearchUtils';
 import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
+import { getEntityDetailsUrl } from '../../../../utils/RouterUtils';
 import { columnFilterIcon } from '../../../../utils/TableColumn.util';
 import {
   pruneEmptyChildren,
@@ -51,8 +57,9 @@ import {
   prepareConstraintIcon,
 } from '../../../../utils/TableUtils';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
-import CopyLinkButton from '../../../common/CopyLinkButton/CopyLinkButton';
+import CopyButton from '../../../common/CopyButton/CopyButton';
 import NoDataPlaceholder from '../../../common/EmptyPlaceholder/NoDataPlaceholder';
+import NoSearchResultsPlaceholder from '../../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import { EntityAttachmentProvider } from '../../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
 import { ColumnsType } from '../../../common/Table/Table.interface';
 import Table from '../../../common/Table/TableV2';
@@ -82,6 +89,7 @@ function WorksheetColumnsTable() {
   const [editWorksheetColumnDescription, setEditWorksheetColumnDescription] =
     useState<Column>();
 
+  const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
   const deleted = worksheetDetails?.deleted;
 
   // Consumer via useGenericContext(). Original local names kept (used throughout this
@@ -100,11 +108,6 @@ function WorksheetColumnsTable() {
     () => pruneEmptyChildren(worksheetDetails?.columns ?? []),
     [worksheetDetails?.columns]
   );
-
-  // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
-  useEffect(() => {
-    setDisplayedColumns(schema);
-  }, [schema, setDisplayedColumns]);
 
   const handleFieldClick = (field: Column) => {
     openColumnDetailPanel(field);
@@ -156,6 +159,15 @@ function WorksheetColumnsTable() {
 
   const { tagFilterState, filteredData, handleTableChange } =
     useTreeTagFilter(schema);
+  const { searchText, searchedData, searchProps } = useColumnSearch(
+    filteredData,
+    setExpandedRowKeys
+  );
+
+  // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
+  useEffect(() => {
+    setDisplayedColumns(searchedData);
+  }, [searchedData, setDisplayedColumns]);
 
   const columns: ColumnsType<Column> = useMemo(
     () => [
@@ -179,7 +191,21 @@ function WorksheetColumnsTable() {
           'data-testid': 'column-name-cell',
         }),
         render: (name: Column['name'], record: Column) => {
-          const { displayName } = record;
+          const hasDisplayName = !isEmpty(record.displayName);
+          // The display name leads when set; the column name stays as a secondary line.
+          const nameLabel = (
+            <Typography
+              className={
+                hasDisplayName
+                  ? 'm-b-0 d-block break-word'
+                  : 'm-b-0 d-block break-word text-link-color'
+              }
+              color={hasDisplayName ? 'secondary' : undefined}
+              data-testid="column-name"
+              size={hasDisplayName ? 'text-xs' : undefined}>
+              {renderHighlightedText(highlightSearchText(name, searchText))}
+            </Typography>
+          );
 
           return (
             <div
@@ -190,27 +216,31 @@ function WorksheetColumnsTable() {
                   columnName: name,
                   columnConstraint: record.constraint,
                 })}
-                <Typography
-                  className={classNames(
-                    'm-b-0 d-block break-word text-link-color'
-                  )}
-                  data-testid="column-name">
-                  {name}
-                </Typography>
+                {hasDisplayName ? (
+                  <Typography
+                    className="m-b-0 d-block break-word text-link-color"
+                    data-testid="column-display-name">
+                    {renderHighlightedText(
+                      highlightSearchText(getEntityName(record), searchText)
+                    )}
+                  </Typography>
+                ) : (
+                  nameLabel
+                )}
                 {record.fullyQualifiedName && (
-                  <CopyLinkButton
-                    entityType={EntityType.WORKSHEET}
-                    fieldFqn={record.fullyQualifiedName}
+                  <CopyButton
+                    className="hover-cell-icon"
+                    isDisabled={!record.fullyQualifiedName}
+                    size="xs"
+                    testId="copy-field-link-button"
+                    value={getEntityDetailsUrl(
+                      EntityType.WORKSHEET,
+                      record.fullyQualifiedName ?? ''
+                    )}
                   />
                 )}
               </div>
-              {isEmpty(displayName) ? null : (
-                <Typography
-                  className="m-b-0 d-block break-word tw:text-primary"
-                  data-testid="column-display-name">
-                  {getEntityName(record)}
-                </Typography>
-              )}
+              {hasDisplayName ? nameLabel : null}
             </div>
           );
         },
@@ -232,7 +262,10 @@ function WorksheetColumnsTable() {
               title={toLower(dataTypeDisplay)}
               triggerClassName="tw:block tw:min-w-0">
               <Typography ellipsis className="cursor-pointer tw:text-primary">
-                {dataTypeDisplay ?? record.dataType}
+                {highlightSearchArrayElement(
+                  dataTypeDisplay ?? record.dataType,
+                  searchText
+                )}
               </Typography>
             </Tooltip>
           );
@@ -247,7 +280,7 @@ function WorksheetColumnsTable() {
           <TableDescription
             columnData={{
               fqn: record.fullyQualifiedName ?? '',
-              field: record.description,
+              field: highlightSearchText(record.description, searchText),
             }}
             entityFqn={worksheetDetails.fullyQualifiedName ?? ''}
             entityType={EntityType.WORKSHEET}
@@ -314,6 +347,7 @@ function WorksheetColumnsTable() {
       editWorksheetColumnDescription,
       getEntityName,
       handleWorksheetColumnTagChange,
+      searchText,
       tagFilterState,
     ]
   );
@@ -332,15 +366,25 @@ function WorksheetColumnsTable() {
         className="align-table-filter-left"
         columns={columns}
         data-testid="worksheet-data-model-table"
-        dataSource={filteredData}
+        dataSource={searchedData}
         defaultVisibleColumns={DEFAULT_WORKSHEET_DATA_MODEL_VISIBLE_COLUMNS}
         expandable={{
           ...getTableExpandableConfig<Column>(false, 'text-link-color'),
           rowExpandable: (record) => !isEmpty(record.children),
+          expandedRowKeys,
+          onExpandedRowsChange: (keys) => setExpandedRowKeys(keys as string[]),
+        }}
+        locale={{
+          emptyText: (
+            <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+              <NoSearchResultsPlaceholder data-testid="search-error-placeholder" />
+            </div>
+          ),
         }}
         pagination={false}
         rowKey="fullyQualifiedName"
         scroll={TABLE_SCROLL_VALUE}
+        searchProps={searchProps}
         size="small"
         staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
         onChange={handleTableChange}

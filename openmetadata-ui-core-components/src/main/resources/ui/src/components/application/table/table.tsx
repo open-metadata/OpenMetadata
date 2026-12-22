@@ -34,6 +34,7 @@ import {
   TableHeader as AriaTableHeader,
   useTableOptions,
 } from 'react-aria-components';
+import { ScrollShadow } from '@/components/application/scroll-shadow/scroll-shadow';
 import { Badge } from '@/components/base/badges/badges';
 import { Checkbox } from '@/components/base/checkbox/checkbox';
 import { RadioButtonBase } from '@/components/base/radio-buttons/radio-buttons';
@@ -144,6 +145,7 @@ const TABLE_SIZES: Record<TableSize, TableSizeStyles> = sortCx({
 const TableContext = createContext<{
   size: TableSize;
   stickyHeader: boolean;
+  highlightRowOnHover?: boolean;
 } | null>(null);
 
 export type TableCardVariant = 'default' | 'muted';
@@ -156,12 +158,14 @@ export type TableCardVariant = 'default' | 'muted';
  * translucent one, painted on the cells only so it never stacks with a row
  * tint. Clamped markdown fades into `--markdown-clamp-fade-color`,
  * which the unlayered tbody LESS default pins to bg-surface (hence the `!`).
+ * Rows marked `data-no-hover` (a `Table` with `highlightRowOnHover={false}`)
+ * are skipped by both hover rules.
  */
 export const MUTED_TABLE_SURFACE_CLASSES = [
   'tw:dark:[&_table:not(table_table)]:bg-primary_alt',
-  'tw:[&_tbody:not(table_table_tbody):not([data-empty])>tr:hover>td]:bg-primary_hover',
+  'tw:[&_tbody:not(table_table_tbody):not([data-empty])>tr:not([data-no-hover]):hover>td]:bg-primary_hover',
   'tw:dark:[&_tbody:not(table_table_tbody)]:[--markdown-clamp-fade-color:var(--tw-color-bg-secondary)]!',
-  'tw:dark:[&_tbody:not(table_table_tbody)>tr:hover]:[--markdown-clamp-fade-color:color-mix(in_srgb,var(--tw-color-bg-secondary),white_6%)]!',
+  'tw:dark:[&_tbody:not(table_table_tbody)>tr:not([data-no-hover]):hover]:[--markdown-clamp-fade-color:color-mix(in_srgb,var(--tw-color-bg-secondary),white_6%)]!',
 ].join(' ');
 
 // An 8%-white muted edge lands on the modal's own colour, so the frame (header
@@ -274,6 +278,16 @@ interface TableRootProps
    * `stickyHeader` sticking).
    */
   variant?: TableCardVariant;
+  /**
+   * Shadows whichever edge hides columns while the table scrolls horizontally —
+   * the only scroll cue where the scrollbar is an overlay (macOS). @default false
+   */
+  scrollShadows?: boolean;
+  /**
+   * Tints a row on hover. Turn it off for a read-only table whose rows have no
+   * action, where the tint suggests a click that does nothing. @default true
+   */
+  highlightRowOnHover?: boolean;
 }
 
 const TableRoot = ({
@@ -283,35 +297,47 @@ const TableRoot = ({
   containerStyle,
   containerClassName,
   variant = 'default',
+  scrollShadows = false,
+  highlightRowOnHover = true,
   ...props
 }: TableRootProps) => {
   const context = useContext(TableContext);
   // An explicit prop wins; otherwise inherit an enclosing TableCard's size.
   const resolvedSize = size ?? context?.size ?? DEFAULT_TABLE_SIZE;
 
+  const scrollerClassName = cx(
+    'tw:overflow-x-auto',
+    variant === 'muted' &&
+      cx(
+        'tw:border tw:border-secondary tw:dark:border-primary tw:bg-primary_alt',
+        MUTED_TABLE_SURFACE_CLASSES
+      ),
+    containerClassName
+  );
+  const table = (
+    <AriaTable
+      className={(state) =>
+        cx(
+          'tw:w-full tw:overflow-x-hidden tw:dark:bg-surface',
+          typeof className === 'function' ? className(state) : className
+        )
+      }
+      {...props}
+    />
+  );
+
   return (
-    <TableContext.Provider value={{ size: resolvedSize, stickyHeader }}>
-      <div
-        className={cx(
-          'tw:overflow-x-auto',
-          variant === 'muted' &&
-            cx(
-              'tw:border tw:border-secondary tw:dark:border-primary tw:bg-primary_alt',
-              MUTED_TABLE_SURFACE_CLASSES
-            ),
-          containerClassName
-        )}
-        style={containerStyle}>
-        <AriaTable
-          className={(state) =>
-            cx(
-              'tw:w-full tw:overflow-x-hidden tw:dark:bg-surface',
-              typeof className === 'function' ? className(state) : className
-            )
-          }
-          {...props}
-        />
-      </div>
+    <TableContext.Provider
+      value={{ size: resolvedSize, stickyHeader, highlightRowOnHover }}>
+      {scrollShadows ? (
+        <ScrollShadow className={scrollerClassName} style={containerStyle}>
+          {table}
+        </ScrollShadow>
+      ) : (
+        <div className={scrollerClassName} style={containerStyle}>
+          {table}
+        </div>
+      )}
     </TableContext.Provider>
   );
 };
@@ -388,6 +414,11 @@ interface TableHeadProps
   tooltip?: string;
   /** Aligns the header content, e.g. `center` over a column of centred icons. @default 'start' */
   align?: 'start' | 'center' | 'end';
+  /**
+   * Wraps a long `label` instead of keeping it on one line, for a column whose
+   * width is capped (it would otherwise spill into the next header). @default false
+   */
+  wrapLabel?: boolean;
 }
 
 const HEAD_ALIGN_CLASS = {
@@ -401,6 +432,7 @@ const TableHead = ({
   tooltip,
   label,
   align = 'start',
+  wrapLabel = false,
   children,
   ...props
 }: TableHeadProps) => {
@@ -430,11 +462,22 @@ const TableHead = ({
         <div
           className={cx(
             'tw:flex tw:items-center tw:gap-1',
+            wrapLabel && 'tw:min-w-0',
             HEAD_ALIGN_CLASS[align]
           )}>
-          <div className="tw:flex tw:items-center tw:gap-1">
+          <div
+            className={cx(
+              'tw:flex tw:items-center tw:gap-1',
+              wrapLabel && 'tw:min-w-0'
+            )}>
             {label && (
-              <span className="tw:text-xs tw:font-semibold tw:whitespace-nowrap tw:text-quaternary">
+              <span
+                className={cx(
+                  'tw:text-xs tw:font-semibold tw:text-quaternary',
+                  wrapLabel
+                    ? 'tw:text-start tw:whitespace-normal tw:wrap-anywhere'
+                    : 'tw:whitespace-nowrap'
+                )}>
                 {label}
               </span>
             )}
@@ -462,7 +505,6 @@ const TableHead = ({
               <ChevronSelectorVertical
                 className="tw:text-fg-quaternary"
                 size={12}
-                strokeWidth={3}
               />
             ))}
         </div>
@@ -498,7 +540,9 @@ const TableRow = <T extends object>({
   hideSelectionCell = false,
   ...props
 }: TableRowProps<T>) => {
-  const { size } = useContext(TableContext) ?? { size: DEFAULT_TABLE_SIZE };
+  const { size, highlightRowOnHover = true } = useContext(TableContext) ?? {
+    size: DEFAULT_TABLE_SIZE,
+  };
   const { selectionBehavior, selectionMode } = useTableOptions();
   const { t } = useCoreTranslation();
 
@@ -512,7 +556,8 @@ const TableRow = <T extends object>({
           // an anonymous table cell — a phantom column that Chrome 151's
           // fixed-layout algorithm counts when splitting leftover width, so
           // every table came up one column-share short of its own right edge.
-          'tw:relative tw:outline-focus-ring tw:transition-colors tw:[&:hover]:bg-secondary tw:focus-visible:outline-2 tw:focus-visible:-outline-offset-2',
+          'tw:relative tw:outline-focus-ring tw:transition-colors tw:focus-visible:outline-2 tw:focus-visible:-outline-offset-2',
+          highlightRowOnHover && 'tw:[&:hover]:bg-secondary',
           TABLE_SIZES[size].rowHeight,
           props.onAction && 'tw:cursor-pointer',
           highlightSelectedRow &&
@@ -522,7 +567,8 @@ const TableRow = <T extends object>({
           // row to bg-secondary or it paints a surface-coloured band. Light keeps
           // the tbody default. Real :hover — rows without an action never get
           // react-aria's data-hovered.
-          'tw:dark:[&:hover]:[--markdown-clamp-fade-color:var(--tw-color-bg-secondary)]',
+          highlightRowOnHover &&
+            'tw:dark:[&:hover]:[--markdown-clamp-fade-color:var(--tw-color-bg-secondary)]',
           highlightSelectedRow &&
             'tw:dark:selected:[--markdown-clamp-fade-color:var(--tw-color-bg-secondary)]',
 
@@ -531,7 +577,8 @@ const TableRow = <T extends object>({
 
           typeof className === 'function' ? className(state) : className
         )
-      }>
+      }
+      data-no-hover={highlightRowOnHover ? undefined : ''}>
       {selectionBehavior === 'toggle' && !hideSelectionCell && (
         <AriaCell
           className={cx(
@@ -620,6 +667,29 @@ const TableCard = {
   Header: TableCardHeader,
 };
 
+/**
+ * **What it is:** a data table: `Table.Header` > `Table.Head`, `Table.Body` > `Table.Row` >
+ * `Table.Cell`; wrap it in `TableCard.Root` for the bordered frame.
+ *
+ * **Use for** lists that need columns, sorting or bulk actions. **Don't use** for a handful of items
+ * with no columns (`Card` list).
+ *
+ * **Surface:** `TableCard.Root` keeps the default variant on a page; `variant="muted"` only inside
+ * the settings modal and incident views
+ * (ADR:2026-10-27-settings-modal-surfaces-use-the-muted-step,
+ * ADR:2026-10-28-incident-tables-and-filters-use-the-muted-step).
+ *
+ * **In AI mode:** `TableCard.Root size="compact"` > `Table size="compact"` (or `sm`), column
+ * titles through `Table.Head label`, then
+ * `PaginationCardWithControls`. The first cell is an icon + name (14/500) + meta (12/400
+ * tertiary); status is `BadgeWithDot sm`; row actions are `ButtonUtility lg`.
+ *
+ * **Hover:** rows tint on hover; pass `highlightRowOnHover={false}` on `Table` for a read-only
+ * table whose rows have no action.
+ *
+ * **Typography:** column header 12/600 (pass `label`, don't hand-write the header text), cell
+ * 14/400.
+ */
 const Table = TableRoot as typeof TableRoot & {
   Body: typeof AriaTableBody;
   Cell: typeof TableCell;

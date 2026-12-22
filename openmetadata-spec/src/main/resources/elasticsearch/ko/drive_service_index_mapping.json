@@ -258,6 +258,9 @@
       "updatedBy": {
         "type": "text"
       },
+      "followers": {
+        "type": "keyword"
+      },
       "href": {
         "type": "text"
       },
@@ -311,6 +314,9 @@
       },
       "deleted": {
         "type": "boolean"
+      },
+      "fqnParts": {
+        "type": "keyword"
       },
       "dataProducts": {
         "properties": {

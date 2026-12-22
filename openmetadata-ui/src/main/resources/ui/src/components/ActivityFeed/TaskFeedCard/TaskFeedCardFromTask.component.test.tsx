@@ -19,6 +19,7 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { ReviewVoteDecision } from '../../../generated/entity/tasks/task';
 import {
   resolveTask,
   Task,
@@ -34,7 +35,8 @@ import {
   isRecognizerFeedbackTask,
   isTagsTaskType,
 } from '../../../utils/TaskActionUtils';
-import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
+import { showSuccessToast } from '../../../utils/ToastUtils';
+import { useActivityFeedActions } from '../ActivityFeedProvider/ActivityFeedProvider';
 import TaskFeedCardFromTask from './TaskFeedCardFromTask.component';
 
 const MOCK_TASK: Task = {
@@ -83,7 +85,7 @@ jest.mock('react-router-dom', () => ({
 }));
 
 jest.mock('../ActivityFeedProvider/ActivityFeedProvider', () => ({
-  useActivityFeedProvider: jest.fn().mockImplementation(() => ({
+  useActivityFeedActions: jest.fn().mockImplementation(() => ({
     setActiveTask: jest.fn(),
     showTaskDrawer: jest.fn(),
   })),
@@ -173,6 +175,11 @@ jest.mock('../../../utils/TaskActionUtils', () => ({
   isTagsTaskType: jest.fn().mockReturnValue(true),
   isDescriptionTaskType: jest.fn().mockReturnValue(false),
   isRecognizerFeedbackTask: jest.fn().mockReturnValue(false),
+}));
+
+jest.mock('../../../utils/ToastUtils', () => ({
+  showErrorToast: jest.fn(),
+  showSuccessToast: jest.fn(),
 }));
 
 jest.mock('../../../utils/TaskNavigationUtils', () => ({
@@ -268,7 +275,7 @@ describe('TaskFeedCardFromTask', () => {
   it('opens the task replies from the keyboard when there are no comments', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     const showTaskDrawer = jest.fn();
-    (useActivityFeedProvider as jest.Mock).mockReturnValue({
+    (useActivityFeedActions as jest.Mock).mockReturnValue({
       setActiveTask: jest.fn(),
       showTaskDrawer,
     });
@@ -292,7 +299,7 @@ describe('TaskFeedCardFromTask', () => {
   it('opens the task replies and lets the click select the card', async () => {
     const showTaskDrawer = jest.fn();
     const onTaskClick = jest.fn();
-    (useActivityFeedProvider as jest.Mock).mockReturnValue({
+    (useActivityFeedActions as jest.Mock).mockReturnValue({
       setActiveTask: jest.fn(),
       showTaskDrawer,
     });
@@ -310,6 +317,122 @@ describe('TaskFeedCardFromTask', () => {
 
     expect(showTaskDrawer).toHaveBeenCalledWith(MOCK_TASK);
     expect(onTaskClick).toHaveBeenCalledWith(MOCK_TASK);
+  });
+
+  it('does not select the card again while it is open', async () => {
+    const onTaskClick = jest.fn();
+
+    await act(async () => {
+      render(
+        <TaskFeedCardFromTask
+          isActive
+          task={MOCK_TASK}
+          onTaskClick={onTaskClick}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    fireEvent.click(screen.getByTestId('task-feed-card'));
+
+    expect(onTaskClick).not.toHaveBeenCalled();
+  });
+
+  it('does not re-render when its list re-renders with the same props', async () => {
+    const onTaskClick = jest.fn();
+    const { rerender } = render(
+      <TaskFeedCardFromTask task={MOCK_TASK} onTaskClick={onTaskClick} />,
+      { wrapper: MemoryRouter }
+    );
+    await waitFor(() => expect(useActivityFeedActions).toHaveBeenCalled());
+    (useActivityFeedActions as jest.Mock).mockClear();
+
+    rerender(
+      <TaskFeedCardFromTask task={MOCK_TASK} onTaskClick={onTaskClick} />
+    );
+
+    expect(useActivityFeedActions).not.toHaveBeenCalled();
+  });
+
+  it('hides quick Approve/Reject from an unassigned admin on a workflow change-request review', async () => {
+    const { useAuth } = require('../../../hooks/authHooks');
+    useAuth.mockReturnValue({ isAdminUser: true });
+    const reviewTask: Task = {
+      ...MOCK_TASK,
+      workflowInstanceId: 'wf-1',
+      payload: { ...MOCK_TASK.payload, changeRequestId: 'cr-1' },
+      assignees: [{ id: 'other-id', type: 'user', name: 'other' }],
+    };
+
+    await act(async () => {
+      render(<TaskFeedCardFromTask task={reviewTask} />, {
+        wrapper: MemoryRouter,
+      });
+    });
+
+    expect(screen.queryByTestId('approve-button')).not.toBeInTheDocument();
+
+    useAuth.mockReturnValue({ isAdminUser: false });
+  });
+
+  it('drops quick Approve/Reject once the assignee voted in the current stage', async () => {
+    const votedTask: Task = {
+      ...MOCK_TASK,
+      workflowStageId: 'review',
+      assignees: [
+        { id: 'current-user-id', type: 'user', name: 'current-user' },
+        { id: 'other-id', type: 'user', name: 'other' },
+      ],
+      reviewVotes: [
+        {
+          voter: { id: 'current-user-id', type: 'user', name: 'current-user' },
+          assignee: {
+            id: 'current-user-id',
+            type: 'user',
+            name: 'current-user',
+          },
+          decision: ReviewVoteDecision.Approved,
+          stage: 'review',
+          timestamp: 1,
+        },
+      ],
+    };
+
+    await act(async () => {
+      render(<TaskFeedCardFromTask task={votedTask} />, {
+        wrapper: MemoryRouter,
+      });
+    });
+
+    expect(screen.queryByTestId('approve-button')).not.toBeInTheDocument();
+  });
+
+  it('tells the voter their vote is recorded while the task waits for other approvers', async () => {
+    const assignedTask: Task = {
+      ...MOCK_TASK,
+      assignees: [
+        {
+          id: 'current-user-id',
+          type: 'user',
+          name: 'current-user',
+        },
+      ],
+    };
+    (resolveTask as jest.Mock).mockResolvedValueOnce(assignedTask);
+
+    await act(async () => {
+      render(<TaskFeedCardFromTask task={assignedTask} />, {
+        wrapper: MemoryRouter,
+      });
+    });
+
+    fireEvent.click(screen.getByTestId('approve-button'));
+
+    await waitFor(() =>
+      expect(showSuccessToast).toHaveBeenCalledWith(
+        'message.vote-recorded-waiting-for-other-approvers'
+      )
+    );
   });
 
   it('approves and rejects an assigned task through the Task V2 API', async () => {

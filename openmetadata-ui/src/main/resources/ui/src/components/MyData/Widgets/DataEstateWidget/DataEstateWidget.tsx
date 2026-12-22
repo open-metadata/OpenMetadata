@@ -15,7 +15,7 @@ import { Typography } from '@openmetadata/ui-core-components';
 import {
   Assets,
   Calendar,
-  Database01,
+  Database,
 } from '@openmetadata/ui-core-components/icons';
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -97,7 +97,7 @@ const DataEstateWidget: React.FC<DataEstateWidgetProps> = ({
 
   // Pluralised on the connector count: the asset figure arrives compacted
   // ("1.3K"), which no plural rule can be chosen from.
-  const summary = t('message.assets-across-count-connectors', {
+  const summary = t('message.assets-across-count-services', {
     assets: compactFormat.format(totalAssets),
     count: connectorCount,
   });
@@ -142,7 +142,7 @@ const DataEstateWidget: React.FC<DataEstateWidgetProps> = ({
               }
             : undefined,
           description: t('message.data-estate-empty-description'),
-          icon: Database01,
+          icon: Database,
           needsSetup: true,
           summary: t('message.data-estate-widget-description'),
           title: t('message.no-assets-yet'),
@@ -179,7 +179,7 @@ const DataEstateWidget: React.FC<DataEstateWidgetProps> = ({
                 className="tw:text-text-tertiary!"
                 size="text-xs"
                 weight="medium">
-                {t('label.total-assets')}
+                {t('label.data-asset-plural-by-service')}
               </Typography>
               <Typography
                 className="tw:text-text-primary!"

@@ -110,6 +110,12 @@ public class FolderRepository extends EntityRepository<Folder> {
             ContextFileRepository.CONTEXT_FILE_ENTITY);
   }
 
+  /** A top-level folder's FQN is its bare name, dots included. */
+  @Override
+  protected boolean nestsUnderUnrelatedFqns() {
+    return true;
+  }
+
   @Override
   public void setFullyQualifiedName(Folder folder) {
     if (folder.getParent() == null) {
@@ -195,7 +201,11 @@ public class FolderRepository extends EntityRepository<Folder> {
         (ContextFileRepository)
             Entity.getEntityRepository(ContextFileRepository.CONTEXT_FILE_ENTITY);
     return fileRepo
-        .get(null, childIds, fileRepo.getFields(ContextFileResource.FIELDS), Include.NON_DELETED)
+        .get(
+            null,
+            childIds,
+            fileRepo.getFields(ContextFileResource.FOLDER_CONTENT_FIELDS),
+            Include.NON_DELETED)
         .stream()
         .sorted(Comparator.comparing(ContextFile::getName))
         .toList();

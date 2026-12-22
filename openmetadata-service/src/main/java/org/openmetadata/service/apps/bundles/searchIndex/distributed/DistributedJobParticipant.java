@@ -14,11 +14,13 @@
 package org.openmetadata.service.apps.bundles.searchIndex.distributed;
 
 import io.dropwizard.lifecycle.Managed;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.jdbi.v3.core.JdbiException;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -31,7 +33,7 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.search.ReindexContext;
 import org.openmetadata.service.search.SearchClusterMetrics;
 import org.openmetadata.service.search.SearchRepository;
-import org.openmetadata.service.search.vector.OpenSearchVectorService;
+import org.openmetadata.service.search.vector.VectorIndexService;
 
 /**
  * Background service that monitors for active distributed indexing jobs and joins them to help
@@ -48,6 +50,7 @@ public class DistributedJobParticipant implements Managed {
 
   private final CollectionDAO collectionDAO;
   private final SearchRepository searchRepository;
+  private final StagedIndexRoutingRefresher stagedIndexRouting;
   private final String serverId;
   private final DistributedSearchIndexCoordinator coordinator;
 
@@ -96,6 +99,7 @@ public class DistributedJobParticipant implements Managed {
     this.serverId = serverId;
     this.coordinator = new DistributedSearchIndexCoordinator(collectionDAO);
     this.notifier = notifier;
+    this.stagedIndexRouting = new StagedIndexRoutingRefresher(collectionDAO, searchRepository);
   }
 
   /** Start the background job monitor. */
@@ -111,6 +115,7 @@ public class DistributedJobParticipant implements Managed {
       // Start orphan job monitor to detect jobs left behind by crashed coordinators
       orphanJobMonitor = new OrphanJobMonitor(collectionDAO);
       orphanJobMonitor.start();
+      stagedIndexRouting.start();
 
       LOG.info(
           "Started distributed job participant on server {} using {} notifier",
@@ -123,23 +128,86 @@ public class DistributedJobParticipant implements Managed {
   @Override
   public void stop() {
     if (running.compareAndSet(true, false)) {
+      // Read before the participant thread stops and closes its own registration.
+      Map<UUID, LocalReindexRegistry.Role> runningHere = LocalReindexRegistry.runningJobs();
       if (orphanJobMonitor != null) {
         orphanJobMonitor.shutdown();
       }
-      Thread thread = participantThread;
-      if (thread != null) {
-        thread.interrupt();
-        try {
-          thread.join(10_000);
-          if (thread.isAlive()) {
-            LOG.warn("Participant thread did not terminate within 10s after interrupt");
-          }
-        } catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
-        }
-      }
+      final boolean participantStopped = awaitParticipantThread();
       notifier.stop();
+      stagedIndexRouting.stop();
+      handOverOnShutdown(runningHere, participantStopped);
       LOG.info("Stopped distributed job participant on server {}", serverId);
+    }
+  }
+
+  /** Interrupts the participant thread and waits for it; returns whether it stopped. */
+  private boolean awaitParticipantThread() {
+    final Thread thread = participantThread;
+    boolean stoppedInTime = true;
+    if (thread != null) {
+      thread.interrupt();
+      try {
+        thread.join(10_000);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      stoppedInTime = !thread.isAlive();
+      if (!stoppedInTime) {
+        LOG.warn("Participant thread did not terminate within 10s after interrupt");
+      }
+    }
+    return stoppedInTime;
+  }
+
+  /**
+   * On a graceful shutdown, says what happened to the reindex jobs this server was running instead
+   * of leaving the orphan sweep to report "abandoned" ten minutes later. A job this server
+   * coordinates is failed with the shutdown as its reason: nothing else would promote its staged
+   * indexes. Partitions this server was processing for another server's job go back to PENDING
+   * so that server claims them now.
+   */
+  void handOverOnShutdown(
+      Map<UUID, LocalReindexRegistry.Role> runningHere, boolean participantStopped) {
+    if (!runningHere.isEmpty()) {
+      final JobRecoveryManager recoveryManager = new JobRecoveryManager(collectionDAO);
+      runningHere.forEach(
+          (jobId, role) -> handOver(recoveryManager, jobId, role, participantStopped));
+    }
+  }
+
+  /**
+   * A participant's partitions go back to PENDING only once its thread has stopped: a worker still
+   * running could complete one after it was handed back. Otherwise they are left for the
+   * stale-partition reclaim.
+   */
+  private void handOver(
+      JobRecoveryManager recoveryManager,
+      UUID jobId,
+      LocalReindexRegistry.Role role,
+      boolean participantStopped) {
+    try {
+      if (role == LocalReindexRegistry.Role.COORDINATOR) {
+        final boolean failed =
+            recoveryManager.failInterruptedJob(
+                jobId,
+                "Reindex interrupted: server " + serverId + " shut down while coordinating it");
+        LOG.info("Shutdown: failed reindex job {} this server coordinated: {}", jobId, failed);
+      } else if (participantStopped) {
+        final int released = recoveryManager.releasePartitionsOf(jobId, serverId);
+        LOG.info(
+            "Shutdown: released {} partitions of reindex job {} for other servers",
+            released,
+            jobId);
+      } else {
+        LOG.warn(
+            "Shutdown: the worker for reindex job {} is still running, so its partitions are left"
+                + " for the stale-partition reclaim",
+            jobId);
+      }
+    } catch (RuntimeException e) {
+      // Best effort by design: shutting down must go on whatever the database answers.
+      LOG.warn("Shutdown: could not hand over reindex job {}", jobId, e);
     }
   }
 
@@ -228,6 +296,20 @@ public class DistributedJobParticipant implements Managed {
                 () -> {
                   try {
                     processJobPartitions(job);
+                  } catch (RuntimeException e) {
+                    // An exception ending a virtual thread is lost unless it is logged here.
+                    LOG.error(
+                        "Participant thread for job {} on server {} failed",
+                        job.getId(),
+                        serverId,
+                        e);
+                  } catch (Error e) {
+                    LOG.error(
+                        "Participant thread for job {} on server {} died",
+                        job.getId(),
+                        serverId,
+                        e);
+                    throw e;
                   } finally {
                     currentJobId = null;
                     if (notifier instanceof PollingJobNotifier pollingNotifier) {
@@ -299,8 +381,32 @@ public class DistributedJobParticipant implements Managed {
 
   private record AppRunRecordContext(UUID appId, long startTime) {}
 
-  /** Process partitions for a job. */
+  /**
+   * Process partitions for a job. The job counts as running on this server meanwhile, so this
+   * server's orphan sweep does not fail it if its database heartbeat stalls.
+   */
+  /**
+   * The cluster refused this server's writes for the job. Every server's writes would be refused,
+   * so fail the job with the block as its cause and stop this server's partition.
+   */
+  private void stopOnWriteBlock(UUID jobId, PartitionWorker worker, String blockReason) {
+    try {
+      coordinator.failJob(jobId, ReindexWriteBlock.jobError(serverId, blockReason));
+    } catch (JdbiException e) {
+      LOG.error("Could not fail job {} after a search cluster write block", jobId, e);
+    } finally {
+      worker.stop();
+    }
+  }
+
   private void processJobPartitions(SearchIndexJob job) {
+    try (LocalReindexRegistry.Registration running =
+        LocalReindexRegistry.register(job.getId(), LocalReindexRegistry.Role.PARTICIPANT)) {
+      runPartitions(job);
+    }
+  }
+
+  private void runPartitions(SearchIndexJob job) {
     LOG.info("Server {} joining distributed job {} to process partitions", serverId, job.getId());
 
     BulkSink bulkSink = null;
@@ -318,9 +424,9 @@ public class DistributedJobParticipant implements Managed {
       // into this run's generation instead of relying on lossy cluster-state discovery (a 15s
       // JVM-local null cache that can silently drop the mirror write). Sink writes already
       // receive this target via ReindexContext; this closes the same gap for the live-edit mirror
-      // path. Cleared in the finally below. No-op when the OpenSearch vector service is not
-      // initialized (Elasticsearch backend, or embeddings disabled).
-      OpenSearchVectorService vectorService = OpenSearchVectorService.getInstance();
+      // path. Cleared in the finally below. No-op when embeddings are disabled, as there is then
+      // no vector service.
+      VectorIndexService vectorService = searchRepository.getVectorIndexService();
       if (vectorService != null) {
         reindexContext.getStagedChunkIndex().ifPresent(vectorService::latchParticipantStagedTarget);
       }
@@ -376,6 +482,7 @@ public class DistributedJobParticipant implements Managed {
 
       PartitionWorker worker =
           new PartitionWorker(coordinator, bulkSink, batchSize, reindexContext, failureRecorder);
+      bulkSink.setWriteBlockListener(reason -> stopOnWriteBlock(job.getId(), worker, reason));
 
       int partitionsProcessed = 0;
       long totalReaderSuccess = 0;
@@ -488,8 +595,8 @@ public class DistributedJobParticipant implements Managed {
       }
       // Drop the participant's run-scoped staged chunk latch so a later run cannot mirror or
       // delete into a generation that belongs to this finished (promoted or abandoned) run.
-      // No-op when the OpenSearch vector service was never initialized or never latched.
-      OpenSearchVectorService vectorService = OpenSearchVectorService.getInstance();
+      // No-op when there is no vector service or nothing was latched.
+      VectorIndexService vectorService = searchRepository.getVectorIndexService();
       if (vectorService != null) {
         vectorService.clearParticipantStagedTarget();
       }

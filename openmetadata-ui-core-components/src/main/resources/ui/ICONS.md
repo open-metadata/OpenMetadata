@@ -30,12 +30,22 @@ no generation step.
 import { Memories, AddAlert, Domain } from '@openmetadata/ui-core-components/icons';
 ```
 
+**Image URLs** — where a URL is needed instead of a component (`<img src>`, PDF export,
+canvas nodes, APIs that take a logo string), import the source SVG file. The bundler turns it
+into a URL. Its colours are the ones in the file, so `color` does not apply. File names are package
+API that Collate imports by path; see ADR:2026-12-08-image-urls-come-from-core-svg-files:
+
+```ts
+import dashboardDefaultLogo from '@openmetadata/ui-core-components/svg/icons-custom/default-dashboard.svg';
+import dashboardLogo from '@openmetadata/ui-core-components/svg/icons/dashboard.svg';
+```
+
 **Props** — same shape as `@untitledui/icons`:
 
 | Prop | Type | Default | Description |
 |---|---|---|---|
 | `size` | `number` | `24` | Width and height in px |
-| `color` | `string` | `'currentColor'` | SVG stroke color |
+| `color` | `string` | `'currentColor'` | Icon color (strokes and fills). A `tw:text-*` class overrides it |
 | `className` | `string` | — | Additional CSS classes |
 | `...props` | `SVGProps<SVGSVGElement>` | — | Any other SVG attribute |
 

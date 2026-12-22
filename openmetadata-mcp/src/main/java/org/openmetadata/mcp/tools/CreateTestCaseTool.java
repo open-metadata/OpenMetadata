@@ -1,28 +1,65 @@
 package org.openmetadata.mcp.tools;
 
-import java.util.ArrayList;
-import java.util.List;
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
+import jakarta.ws.rs.core.Response;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.tests.CreateTestCase;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestCaseParameterValue;
+import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.dqtests.TestCaseMapper;
+import org.openmetadata.service.resources.dqtests.TestCaseWriteAuthRequests;
 import org.openmetadata.service.resources.feeds.MessageParser;
+import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.util.RestUtil;
+import org.openmetadata.service.util.ValidatorUtil;
 
 @Slf4j
 public class CreateTestCaseTool implements McpTool {
+  private static final String NAME = "name";
+  private static final String FQN = "fqn";
+  private static final String ENTITY_TYPE = "entityType";
+  private static final String COLUMN_NAME = "columnName";
+  private static final String TEST_DEFINITION_NAME = "testDefinitionName";
+  private static final String DESCRIPTION = "description";
+  private static final String PARAMETER_VALUES = "parameterValues";
+  private static final String DISPLAY_NAME = "displayName";
+  private static final String TAGS = "tags";
+  private static final String OWNERS = "owners";
+  private static final String REVIEWERS = "reviewers";
+  private static final Set<String> SUPPORTED_PARAMETERS =
+      Set.of(
+          NAME,
+          FQN,
+          ENTITY_TYPE,
+          COLUMN_NAME,
+          TEST_DEFINITION_NAME,
+          DESCRIPTION,
+          PARAMETER_VALUES,
+          DISPLAY_NAME,
+          TAGS,
+          OWNERS,
+          REVIEWERS,
+          "dataQualityDimension",
+          "computePassedFailedRowCount",
+          "useDynamicAssertion",
+          "dimensionColumns",
+          "topDimensions");
+
   private final TestCaseMapper testCaseMapper = new TestCaseMapper();
 
   @Override
@@ -33,24 +70,63 @@ public class CreateTestCaseTool implements McpTool {
     throw new UnsupportedOperationException("CreateTestCaseTool requires limit validation.");
   }
 
-  private TestCase getTestCase(
-      String name,
-      String description,
-      String entityLinkValue,
-      String testDefinitionName,
-      List<TestCaseParameterValue> parameterValue,
-      String updatedBy) {
-    return testCaseMapper.createToEntity(
-        new CreateTestCase()
-            .withName(name)
-            .withDisplayName(name)
-            .withDescription(description)
-            .withEntityLink(entityLinkValue)
-            .withParameterValues(parameterValue)
-            .withComputePassedFailedRowCount(false)
-            .withUseDynamicAssertion(false)
-            .withTestDefinition(testDefinitionName),
-        updatedBy);
+  static CreateTestCase parseRequest(final Map<String, Object> params) {
+    CommonUtils.rejectUnsupportedParameters(params, SUPPORTED_PARAMETERS);
+    final Map<String, Object> requestFields = restFields(params);
+    final CreateTestCase request = JsonUtils.convertValue(requestFields, CreateTestCase.class);
+    final String violations = ValidatorUtil.validate(request);
+    if (violations != null) {
+      throw new IllegalArgumentException("Invalid test case parameters: " + violations);
+    }
+    return request;
+  }
+
+  private static Map<String, Object> restFields(final Map<String, Object> params) {
+    final Map<String, Object> fields = new HashMap<>(params);
+    fields.put("testDefinition", requiredArgument(params, TEST_DEFINITION_NAME));
+    fields.put("entityLink", buildEntityLink(params, requiredArgument(params, FQN)));
+    fields.keySet().removeAll(Set.of(TEST_DEFINITION_NAME, FQN, ENTITY_TYPE, COLUMN_NAME));
+    final String name =
+        params.containsKey(NAME)
+            ? CommonUtils.optString(params, NAME)
+            : "TestCase_" + System.currentTimeMillis();
+    fields.put(NAME, name);
+    fields.put(
+        DISPLAY_NAME,
+        params.containsKey(DISPLAY_NAME) ? CommonUtils.optString(params, DISPLAY_NAME) : name);
+    fields.put(
+        DESCRIPTION,
+        params.containsKey(DESCRIPTION)
+            ? CommonUtils.optString(params, DESCRIPTION)
+            : "Test case created by MCP tool");
+    fields.computeIfPresent(
+        PARAMETER_VALUES,
+        (key, value) -> JsonUtils.readOrConvertValues(value, TestCaseParameterValue.class));
+    fields.computeIfPresent(TAGS, (key, value) -> CommonUtils.readTagLabels(value));
+    fields.computeIfPresent(
+        OWNERS, (key, value) -> CommonUtils.readUserOrTeamReferences(value, key));
+    fields.computeIfPresent(
+        REVIEWERS, (key, value) -> CommonUtils.readUserOrTeamReferences(value, key));
+    return fields;
+  }
+
+  private static String requiredArgument(final Map<String, Object> params, final String key) {
+    final String value = CommonUtils.optString(params, key);
+    if (nullOrEmpty(value) || value.trim().isEmpty()) {
+      throw new IllegalArgumentException("Parameter '" + key + "' is required");
+    }
+    return value;
+  }
+
+  private static String buildEntityLink(final Map<String, Object> params, final String fqn) {
+    final String entityType = (String) params.getOrDefault(ENTITY_TYPE, Entity.TABLE);
+    final String rawColumnName = (String) params.get(COLUMN_NAME);
+    final String columnName = rawColumnName == null ? null : rawColumnName.trim();
+    final MessageParser.EntityLink entityLink =
+        nullOrEmpty(columnName)
+            ? new MessageParser.EntityLink(entityType, fqn)
+            : new MessageParser.EntityLink(entityType, fqn, "columns", columnName, null);
+    return entityLink.getLinkString();
   }
 
   @Override
@@ -59,44 +135,9 @@ public class CreateTestCaseTool implements McpTool {
       Limits limits,
       CatalogSecurityContext catalogSecurityContext,
       Map<String, Object> params) {
-    String testDefinitionName = (String) params.get("testDefinitionName");
-    String fqn = (String) params.get("fqn");
-    if (testDefinitionName == null || testDefinitionName.trim().isEmpty()) {
-      throw new IllegalArgumentException("Parameter 'testDefinitionName' is required");
-    }
-    if (fqn == null || fqn.trim().isEmpty()) {
-      throw new IllegalArgumentException("Parameter 'fqn' is required");
-    }
-
-    String entityType =
-        params.containsKey("entityType") ? (String) params.get("entityType") : "table";
-    String description =
-        params.containsKey("description")
-            ? (String) params.get("description")
-            : "Test case created by MCP tool";
-    String name =
-        params.containsKey("name")
-            ? (String) params.get("name")
-            : "TestCase_" + System.currentTimeMillis();
-    String columnName = params.containsKey("columnName") ? (String) params.get("columnName") : null;
-    MessageParser.EntityLink entityLink;
-    if (columnName != null && !columnName.trim().isEmpty()) {
-      entityLink =
-          new MessageParser.EntityLink(entityType, fqn, "columns", columnName.trim(), null);
-    } else {
-      entityLink = new MessageParser.EntityLink(entityType, fqn);
-    }
-    String entityLinkValue = entityLink.getLinkString();
-    List<TestCaseParameterValue> parameterValue =
-        params.containsKey("parameterValues")
-            ? JsonUtils.readOrConvertValues(
-                params.get("parameterValues"), TestCaseParameterValue.class)
-            : new ArrayList<>();
-
-    String updatedBy = catalogSecurityContext.getUserPrincipal().getName();
-    TestCase testCase =
-        getTestCase(
-            name, description, entityLinkValue, testDefinitionName, parameterValue, updatedBy);
+    final CreateTestCase request = parseRequest(params);
+    final String updatedBy = catalogSecurityContext.getUserPrincipal().getName();
+    final TestCase testCase = testCaseMapper.createToEntity(request, updatedBy);
 
     TestCaseRepository repository =
         (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE);
@@ -112,25 +153,52 @@ public class CreateTestCaseTool implements McpTool {
     limits.enforceLimits(catalogSecurityContext, createResourceContext, operationContext);
     authorizer.authorize(catalogSecurityContext, operationContext, createResourceContext);
 
-    // The overwrite check runs here too, before prepare: setFullyQualifiedName above already
-    // resolved the name, and a caller denied on EDIT_ALL must not have had a test suite written
-    // for them either.
-    CommonUtils.authorizeOverwrite(authorizer, catalogSecurityContext, Entity.TEST_CASE, testCase);
-
-    repository.prepare(testCase, false);
-
     LOG.info(
         "Creating test case '{}' with definition '{}' for entity: {}",
-        name,
-        testDefinitionName,
-        fqn);
-    String impersonatedBy = ImpersonationContext.getImpersonatedBy();
-    // createOrUpdate silently overwrites an existing test case with this name — tools.json
-    // marks this tool destructiveHint:true for that reason.
+        request.getName(),
+        request.getTestDefinition(),
+        testCase.getEntityFQN());
     RestUtil.PutResponse<TestCase> response =
-        repository.createOrUpdate(null, testCase, updatedBy, impersonatedBy);
+        saveTestCase(repository, testCase, authorizer, catalogSecurityContext, params.keySet());
     McpChangeEventUtil.publishChangeEvent(
         response.getEntity(), response.getChangeType(), updatedBy);
-    return McpResponseUtils.compact(response.getEntity(), response.getChangeType());
+    return McpResponseUtils.markHeld(
+        McpResponseUtils.compact(response.getEntity(), response.getChangeType()),
+        response.getPendingChangeRequestId());
+  }
+
+  private static RestUtil.PutResponse<TestCase> saveTestCase(
+      TestCaseRepository repository,
+      TestCase testCase,
+      Authorizer authorizer,
+      CatalogSecurityContext context,
+      Set<String> suppliedParameters) {
+    TestCase stored =
+        TestCaseWriteAuthRequests.loadStoredForUpdate(repository, testCase.getFullyQualifiedName());
+    final String updatedBy = context.getUserPrincipal().getName();
+    RestUtil.PutResponse<TestCase> response;
+    if (stored == null) {
+      TestCase created =
+          repository.create(null, testCase, updatedBy, ImpersonationContext.getImpersonatedBy());
+      response =
+          new RestUtil.PutResponse<>(Response.Status.CREATED, created, EventType.ENTITY_CREATED);
+    } else {
+      preserveOmittedText(testCase, stored, suppliedParameters);
+      AuthRequest edit = TestCaseWriteAuthRequests.caseEditRequest(repository, stored, testCase);
+      authorizer.authorize(context, edit.operationContext(), edit.resourceContext());
+      repository.prepareInternal(testCase, stored);
+      response = repository.updateIfCurrent(null, stored, testCase, updatedBy);
+    }
+    return response;
+  }
+
+  private static void preserveOmittedText(
+      TestCase testCase, TestCase stored, Set<String> suppliedParameters) {
+    if (!suppliedParameters.contains(DISPLAY_NAME)) {
+      testCase.setDisplayName(stored.getDisplayName());
+    }
+    if (!suppliedParameters.contains(DESCRIPTION)) {
+      testCase.setDescription(stored.getDescription());
+    }
   }
 }

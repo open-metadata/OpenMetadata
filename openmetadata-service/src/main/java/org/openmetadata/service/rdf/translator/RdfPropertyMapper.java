@@ -4,6 +4,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import java.net.URI;
@@ -11,8 +12,8 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +25,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.jena.datatypes.xsd.XSDDatatype;
+import org.apache.jena.rdf.model.Literal;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.Property;
 import org.apache.jena.rdf.model.RDFNode;
@@ -33,9 +35,12 @@ import org.apache.jena.vocabulary.RDF;
 import org.apache.jena.vocabulary.RDFS;
 import org.apache.jena.vocabulary.SKOS;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.ServiceEntityInterface;
+import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfOwnedResources;
 import org.openmetadata.service.rdf.RdfUtils;
+import org.openmetadata.service.search.SearchIndexUtils;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -66,19 +71,18 @@ public class RdfPropertyMapper {
 
   // Properties that never belong in the graph, for four reasons:
   //   1. Audit/helper data with no place in the graph: changeDescription, votes.
-  //   2. Embedded time-series data with no structured RDF equivalent, belonging in the time-series
-  //      store rather than the knowledge graph: testCaseResult. A testCase carries its latest
-  //      testCaseResult inline; serializing it would push per-run test-result time-series into the
-  //      graph on every reindex/update.
-  //   3. Authentication material, which must not become SPARQL-queryable metadata:
+  //   2. Authentication material, which must not become SPARQL-queryable metadata:
   //      identityProviderSubject is the IdP's 'sub' claim, stored only to bind an account to one
   //      provider identity. It carries no discovery value and is an identity correlator. Contrast
   //      user email, which reaches the graph only through a deliberate foaf:mbox mapping. The
   //      CREDENTIAL_PROPERTIES below carry stored secrets: a service's connection, a pipeline's
   //      source config and server connection, a user's password hash or bot token.
   //      ADR:2026-10-30-the-rdf-projection-never-carries-stored-secrets
-  //   4. Per-user UI state with no metadata meaning: isFirstTimeUser only decides whether the
+  //   3. Per-user UI state with no metadata meaning: isFirstTimeUser only decides whether the
   //      first-login welcome screen shows.
+  //   4. Glossary term properties are governance metadata with no IRI; glossary RDF stays SKOS
+  //      only.
+  //      ADR:2026-11-12-glossary-terms-declare-their-own-properties-and-values
   //
   // These must not be fetched at all — see isIndexableEntityField.
   static final Set<String> CREDENTIAL_PROPERTIES =
@@ -88,23 +92,53 @@ public class RdfPropertyMapper {
           "sourceConfig",
           "openMetadataServerConnection",
           "authenticationMechanism");
+  // History embeds package content. The relationship writer projects skill links as edges;
+  // an opaque JSON literal containing the entire reference list would bypass target visibility.
+  private static final Set<String> SKILL_NON_GRAPH_PROPERTIES =
+      Set.of(
+          "instructions",
+          "files",
+          "changeDescription",
+          "incrementalChangeDescription",
+          "usedByAgents",
+          "dataSources");
+
   private static final Set<String> NON_GRAPH_PROPERTIES =
       Stream.concat(
-              Stream.of("changeDescription", "votes", "testCaseResult", "isFirstTimeUser"),
+              Stream.of(
+                  "changeDescription",
+                  "votes",
+                  "isFirstTimeUser",
+                  "propertyDefinitions",
+                  "propertyValues",
+                  "effectiveProperties"),
               CREDENTIAL_PROPERTIES.stream())
           .collect(Collectors.toUnmodifiableSet());
 
+  // Fields the graph carries but the entity read must not load: the RDF projection loads the
+  // latest test result and incident status from their tables itself (RdfQualityEvidence), where
+  // a test case read would look the result up in search first, and masks them as the API does.
+  private static final Set<String> EVIDENCE_LOADED_PROPERTIES =
+      Set.of("testCaseResult", "incidentStatus");
+
   // Properties that DO belong in the graph but are emitted by a dedicated structured-emission step
   // (emitStructuredProperties) rather than the generic field loop, so the generic loop must not
-  // also write them as opaque JSON literals: tableConstraints (emitTableConstraints, needs the
-  // parent table FQN to mint constrained-column URIs), profile (RdfQualityMapper DQV measurements),
+  // also write them as opaque JSON literals: tableConstraints (RdfTableKeyMapper needs the
+  // parent table FQN to mint constrained-column URIs), profile (RdfQualityMapper literal facts),
   // pipelineStatus (RdfActivityMapper prov:Activity), usageSummary (RdfUsageMapper usage-count
-  // triples).
+  // triples), testCaseResult and incidentStatus (RdfTestResultMapper, the latest result and the
+  // open incident).
   //
   // Skipping the generic loop is NOT a reason to skip fetching them: the dedicated mappers read the
   // same entity JSON, so a field that is not loaded silently emits nothing.
   private static final Set<String> DEDICATED_MAPPER_PROPERTIES =
-      Set.of("tableConstraints", "profile", "pipelineStatus", "usageSummary");
+      Set.of(
+          "tableConstraints",
+          "profile",
+          "pipelineStatus",
+          "usageSummary",
+          "testCaseResult",
+          "incidentStatus");
 
   // The generic field-mapping loop skips both groups, for the two different reasons above.
   private static final Set<String> IGNORED_PROPERTIES =
@@ -162,6 +196,9 @@ public class RdfPropertyMapper {
           OM_NS + "belongsToDomain",
           OM_NS + "domains",
           OM_NS + "hasDataProduct",
+          // Team membership from a user's teams and a team's users, which a write can empty.
+          OM_NS + "memberOf",
+          OM_NS + "hasMember",
           // Source provenance (translator only, not a hook)
           DCT_NS + "source",
           OM_NS + "sourceUrl",
@@ -171,6 +208,14 @@ public class RdfPropertyMapper {
           OM_NS + "hasCertification",
           OM_NS + "hasExtension",
           OM_NS + "hasCustomProperty",
+          OM_NS + "hasColumn",
+          OM_NS + "hasConstraint",
+          "http://www.w3.org/ns/dqv#hasQualityMeasurement",
+          // A test case's target, latest result and open incident, which a later write can drop.
+          OM_NS + "testsEntity",
+          OM_NS + "testsColumn",
+          OM_NS + "hasTestResult",
+          OM_NS + "hasOpenIncident",
           // Remove stale roles from unreleased glossary realizations on the next entity write.
           OM_NS + "hasPrimaryStore",
           OM_NS + "hasDerivedAsset",
@@ -184,6 +229,7 @@ public class RdfPropertyMapper {
   private final Cache<String, Map<String, Object>> mergedContextCache =
       Caffeine.newBuilder().maximumSize(MAX_MERGED_CONTEXT_ENTRIES).build();
   private final LiveReferenceFilter liveReferences;
+  private final RdfTableKeyMapper keyMapper;
 
   public RdfPropertyMapper(
       String baseUri, ObjectMapper objectMapper, Map<String, Object> contextCache) {
@@ -204,6 +250,7 @@ public class RdfPropertyMapper {
             this.baseUri,
             Objects.requireNonNull(tagLookup, "tagLookup"),
             Objects.requireNonNull(referenceScope, "referenceScope"));
+    this.keyMapper = new RdfTableKeyMapper(this.baseUri);
   }
 
   public static boolean isIgnoredEntityField(String fieldName) {
@@ -220,7 +267,8 @@ public class RdfPropertyMapper {
    * pipeline status and usage from the graph.
    */
   public static boolean isIndexableEntityField(String fieldName) {
-    return !NON_GRAPH_PROPERTIES.contains(fieldName);
+    return !NON_GRAPH_PROPERTIES.contains(fieldName)
+        && !EVIDENCE_LOADED_PROPERTIES.contains(fieldName);
   }
 
   /**
@@ -229,7 +277,7 @@ public class RdfPropertyMapper {
   public void mapEntityToRdf(EntityInterface<?> entity, Resource entityResource, Model model) {
     JsonNode entityJson = document(Objects.requireNonNull(entity, "entity"));
     liveReferences.apply(entityJson);
-    mapDocumentToRdf(entity, entityJson, entityResource, model);
+    mapDocumentToRdf(entity, entityJson, liveReferences.lookup(), entityResource, model);
   }
 
   /**
@@ -243,19 +291,51 @@ public class RdfPropertyMapper {
       Resource entityResource,
       Model model) {
     liveReferences.apply(entityJson, labels);
-    mapDocumentToRdf(entity, entityJson, entityResource, model);
+    mapDocumentToRdf(entity, entityJson, labels, entityResource, model);
   }
 
-  JsonNode document(EntityInterface<?> entity) {
-    return objectMapper.valueToTree(entity);
+  ObjectNode document(EntityInterface<?> entity) {
+    final ObjectNode document = objectMapper.valueToTree(entity);
+    document.remove(CREDENTIAL_PROPERTIES);
+    if (entity instanceof AISkill
+        || Entity.AI_SKILL.equals(entity.getEntityReference().getType())) {
+      document.remove(SKILL_NON_GRAPH_PROPERTIES);
+    }
+    return document;
   }
 
-  LiveTagLookup resolveLabelsTogether(Collection<JsonNode> documents) {
-    return liveReferences.resolveTogether(documents);
+  public static boolean isIndexableEntityField(String entityType, String fieldName) {
+    return isIndexableEntityField(fieldName)
+        && !(Entity.AI_SKILL.equals(entityType) && SKILL_NON_GRAPH_PROPERTIES.contains(fieldName));
+  }
+
+  /**
+   * Resolves together the labels of a page's documents and the tables its test cases test, so the
+   * page links each test case to its table without a lookup per test case.
+   */
+  LiveTagLookup resolveLabelsTogether(Map<EntityInterface<?>, JsonNode> documents) {
+    final Set<String> testedTables = new HashSet<>();
+    documents.forEach(
+        (entity, document) -> {
+          if (isTestCase(entity)) {
+            RdfTestResultMapper.testedTableFqn(document).ifPresent(testedTables::add);
+          }
+        });
+    return liveReferences.resolveTogether(
+        documents.values(),
+        testedTables.isEmpty() ? Map.of() : Map.of(Entity.TABLE, Set.copyOf(testedTables)));
+  }
+
+  private static boolean isTestCase(EntityInterface<?> entity) {
+    return Entity.TEST_CASE.equals(entity.getEntityReference().getType());
   }
 
   private void mapDocumentToRdf(
-      EntityInterface<?> entity, JsonNode entityJson, Resource entityResource, Model model) {
+      EntityInterface<?> entity,
+      JsonNode entityJson,
+      LiveTagLookup liveEntities,
+      Resource entityResource,
+      Model model) {
     EntityInterface<?> requiredEntity = Objects.requireNonNull(entity, "entity");
     Resource requiredResource = Objects.requireNonNull(entityResource, "entityResource");
     Model requiredModel = Objects.requireNonNull(model, "model");
@@ -275,16 +355,31 @@ public class RdfPropertyMapper {
     }
 
     emitStructuredProperties(requiredEntity, entityJson, requiredResource, requiredModel);
+    if (isTestCase(requiredEntity)) {
+      RdfTestResultMapper.emit(
+          entityJson,
+          liveEntities,
+          new RdfTestResultMapper.MappingTarget(requiredResource, requiredModel),
+          baseUri);
+    }
     addStandardProperties(requiredEntity, requiredResource, requiredModel);
   }
 
   private void emitStructuredProperties(
       EntityInterface<?> entity, JsonNode entityJson, Resource entityResource, Model model) {
+    if (Entity.TABLE.equals(entity.getEntityReference().getType())) {
+      keyMapper.emitColumnLevelKey(
+          entityJson, entity.getFullyQualifiedName(), entityResource, model);
+    }
     RdfJsonNode.array(entityJson, "tableConstraints")
         .ifPresent(
             constraints ->
-                emitTableConstraints(
-                    constraints, entity.getFullyQualifiedName(), entityResource, model));
+                keyMapper.emitDeclared(
+                    entityJson,
+                    constraints,
+                    entity.getFullyQualifiedName(),
+                    entityResource,
+                    model));
     RdfJsonNode.object(entityJson, "profile")
         .ifPresent(profile -> RdfQualityMapper.emitTableProfile(profile, entityResource, model));
     RdfJsonNode.object(entityJson, "pipelineStatus")
@@ -641,6 +736,11 @@ public class RdfPropertyMapper {
    * owners, classification, etc. {@link LiveReferenceFilter} has already resolved every live label
    * of the entity; a label mapped on its own falls back to its href, then to a deterministic
    * synthetic URI.
+   *
+   * <p>The synthetic fallback URL-encodes the FQN path so tag names that the entity schema permits
+   * (spaces and {@code { } | ^ \}) cannot produce an IRI that violates RFC 3986. {@code
+   * RdfEntityDiffService} converts each statement IRI with {@link java.net.URI#create(String)},
+   * which throws on those characters and would otherwise abort the diff response.
    */
   private Resource resolveTagResource(
       String tagFqn, String source, JsonNode tagLabel, Model model) {
@@ -654,7 +754,11 @@ public class RdfPropertyMapper {
                 () ->
                     tryResolveUuidFromHref(tagLabel)
                         .map(id -> baseUri + "entity/" + entityType + "/" + id))
-            .orElseGet(() -> baseUri + "tag/" + tagFqn.replace(".", "/"));
+            .orElseGet(
+                () ->
+                    baseUri
+                        + "tag/"
+                        + URLEncoder.encode(tagFqn.replace(".", "/"), StandardCharsets.UTF_8));
     return model.createResource(resourceUri);
   }
 
@@ -788,12 +892,8 @@ public class RdfPropertyMapper {
    * last accessed before date X" or "Find entities created by user Y"
    */
   private void addLifeCycle(JsonNode lifeCycle, Resource entityResource, Model model) {
-    if (lifeCycle == null || lifeCycle.isNull()) {
-      return;
-    }
-
     // Create a resource for lifecycle
-    String lifeCycleUri = baseUri + "lifecycle/" + entityResource.getLocalName();
+    String lifeCycleUri = baseUri + "lifecycle/" + entityId(entityResource);
     Resource lifeCycleNode = model.createResource(lifeCycleUri);
 
     // Link entity to lifecycle
@@ -804,19 +904,16 @@ public class RdfPropertyMapper {
     lifeCycleNode.addProperty(RDF.type, model.createResource(OM_NS + "LifeCycle"));
 
     // Add created access details
-    if (lifeCycle.has("created")) {
-      addAccessDetails(lifeCycle.get("created"), lifeCycleNode, "lifecycleCreated", model);
-    }
+    RdfJsonNode.object(lifeCycle, "created")
+        .ifPresent(details -> addAccessDetails(details, lifeCycleNode, "lifecycleCreated", model));
 
     // Add updated access details
-    if (lifeCycle.has("updated")) {
-      addAccessDetails(lifeCycle.get("updated"), lifeCycleNode, "lifecycleUpdated", model);
-    }
+    RdfJsonNode.object(lifeCycle, "updated")
+        .ifPresent(details -> addAccessDetails(details, lifeCycleNode, "lifecycleUpdated", model));
 
     // Add accessed details
-    if (lifeCycle.has("accessed")) {
-      addAccessDetails(lifeCycle.get("accessed"), lifeCycleNode, "lifecycleAccessed", model);
-    }
+    RdfJsonNode.object(lifeCycle, "accessed")
+        .ifPresent(details -> addAccessDetails(details, lifeCycleNode, "lifecycleAccessed", model));
   }
 
   /**
@@ -824,10 +921,6 @@ public class RdfPropertyMapper {
    */
   private void addAccessDetails(
       JsonNode accessDetails, Resource lifeCycleNode, String propertyName, Model model) {
-    if (accessDetails == null || accessDetails.isNull()) {
-      return;
-    }
-
     // Create access details node
     String accessUri = lifeCycleNode.getURI() + "/" + propertyName;
     Resource accessNode = model.createResource(accessUri);
@@ -843,8 +936,7 @@ public class RdfPropertyMapper {
     if (accessDetails.has("timestamp")) {
       accessNode.addProperty(
           model.createProperty(OM_NS, "accessTimestamp"),
-          model.createTypedLiteral(
-              accessDetails.get("timestamp").asText(), XSDDatatype.XSDdateTime));
+          RdfJsonNode.epochDateTime(accessDetails.get("timestamp")));
     }
 
     // Add accessedBy (user reference)
@@ -1062,10 +1154,6 @@ public class RdfPropertyMapper {
    */
   private void addLineageDetails(
       JsonNode details, Resource fromEntity, Resource toEntity, Model model) {
-    if (details == null || details.isNull()) {
-      return;
-    }
-
     // Create a lineage details resource
     String detailsUri =
         baseUri
@@ -1126,12 +1214,12 @@ public class RdfPropertyMapper {
     if (details.has("createdAt") && !details.get("createdAt").isNull()) {
       detailsResource.addProperty(
           model.createProperty(DCT_NS, "created"),
-          model.createTypedLiteral(details.get("createdAt").asText(), XSDDatatype.XSDdateTime));
+          RdfJsonNode.epochDateTime(details.get("createdAt")));
     }
     if (details.has("updatedAt") && !details.get("updatedAt").isNull()) {
       detailsResource.addProperty(
           model.createProperty(DCT_NS, "modified"),
-          model.createTypedLiteral(details.get("updatedAt").asText(), XSDDatatype.XSDdateTime));
+          RdfJsonNode.epochDateTime(details.get("updatedAt")));
     }
 
     // Add creator/updater
@@ -1331,125 +1419,6 @@ public class RdfPropertyMapper {
     }
   }
 
-  /**
-   * Emit table-level constraints (PRIMARY_KEY, UNIQUE, FOREIGN_KEY, ...) from
-   * {@code Table.tableConstraints[]} as named om:TableConstraint resources, and project
-   * back onto the constrained columns. For FOREIGN_KEY, also emit
-   * {@code <sourceColumn> om:references <referredColumn>} triples so SPARQL queries can
-   * traverse FK edges directly.
-   */
-  private void emitTableConstraints(
-      JsonNode constraints, String tableFqn, Resource tableResource, Model model) {
-    if (tableFqn == null || tableFqn.isEmpty()) {
-      return;
-    }
-    Property hasConstraint = model.createProperty(OM_NS, "hasConstraint");
-    Property constraintType = model.createProperty(OM_NS, "constraintType");
-    Property hasConstrainedColumn = model.createProperty(OM_NS, "hasConstrainedColumn");
-    Property hasReferredColumn = model.createProperty(OM_NS, "hasReferredColumn");
-    Property references = model.createProperty(OM_NS, "references");
-    Property relationshipType = model.createProperty(OM_NS, "relationshipType");
-    Property isUnique = model.createProperty(OM_NS, "isUnique");
-    Property isPrimaryKey = model.createProperty(OM_NS, "isPrimaryKey");
-    Resource tableConstraintClass = model.createResource(OM_NS + "TableConstraint");
-
-    int index = 0;
-    for (JsonNode constraint : constraints) {
-      if (!constraint.isObject() || !constraint.has("constraintType")) {
-        index++;
-        continue;
-      }
-      String type = constraint.get("constraintType").asText();
-      Resource constraintResource = model.createResource(constraintUri(tableResource, type, index));
-      constraintResource.addProperty(RDF.type, tableConstraintClass);
-      constraintResource.addProperty(constraintType, type);
-      tableResource.addProperty(hasConstraint, constraintResource);
-      if (constraint.has("relationshipType") && !constraint.get("relationshipType").isNull()) {
-        constraintResource.addProperty(
-            relationshipType, constraint.get("relationshipType").asText());
-      }
-
-      List<Resource> sourceColumns = resolveColumns(constraint.get("columns"), tableFqn, model);
-      for (Resource sourceColumn : sourceColumns) {
-        constraintResource.addProperty(hasConstrainedColumn, sourceColumn);
-        if ("PRIMARY_KEY".equals(type)) {
-          sourceColumn.addProperty(isPrimaryKey, model.createTypedLiteral(true));
-          sourceColumn.addProperty(
-              model.createProperty(OM_NS, "isNullable"), model.createTypedLiteral(false));
-          sourceColumn.addProperty(isUnique, model.createTypedLiteral(true));
-        } else if ("UNIQUE".equals(type)) {
-          sourceColumn.addProperty(isUnique, model.createTypedLiteral(true));
-        }
-      }
-
-      if ("FOREIGN_KEY".equals(type)) {
-        List<Resource> referredColumns =
-            resolveReferredColumns(constraint.get("referredColumns"), model);
-        for (Resource referred : referredColumns) {
-          constraintResource.addProperty(hasReferredColumn, referred);
-        }
-        // Pair source columns with referred columns positionally so SPARQL can traverse
-        // <sourceCol> om:references <referredCol> directly without going through the
-        // constraint resource. The pairs are in declared array order.
-        int pairs = Math.min(sourceColumns.size(), referredColumns.size());
-        for (int i = 0; i < pairs; i++) {
-          sourceColumns.get(i).addProperty(references, referredColumns.get(i));
-        }
-      }
-      index++;
-    }
-  }
-
-  private String constraintUri(Resource tableResource, String type, int index) {
-    return tableResource.getURI() + "/constraint/" + type + "/" + index;
-  }
-
-  private List<Resource> resolveColumns(JsonNode columnNames, String tableFqn, Model model) {
-    List<Resource> resolved = new ArrayList<>();
-    if (columnNames == null || !columnNames.isArray()) {
-      return resolved;
-    }
-    for (JsonNode name : columnNames) {
-      if (!name.isTextual()) {
-        continue;
-      }
-      String columnFqn = tableFqn + "." + name.asText();
-      Resource columnResource = ensureColumnResource(columnFqn, model);
-      if (columnResource != null) {
-        resolved.add(columnResource);
-      }
-    }
-    return resolved;
-  }
-
-  private List<Resource> resolveReferredColumns(JsonNode referred, Model model) {
-    List<Resource> resolved = new ArrayList<>();
-    if (referred == null || !referred.isArray()) {
-      return resolved;
-    }
-    for (JsonNode fqnNode : referred) {
-      if (!fqnNode.isTextual()) {
-        continue;
-      }
-      Resource columnResource = ensureColumnResource(fqnNode.asText(), model);
-      if (columnResource != null) {
-        resolved.add(columnResource);
-      }
-    }
-    return resolved;
-  }
-
-  private Resource ensureColumnResource(String columnFqn, Model model) {
-    String columnUri = RdfUtils.columnUri(baseUri, columnFqn);
-    if (columnUri == null) {
-      return null;
-    }
-    Resource columnResource = model.createResource(columnUri);
-    columnResource.addProperty(RDF.type, model.createResource(OM_NS + "Column"));
-    columnResource.addProperty(model.createProperty(OM_NS, "fullyQualifiedName"), columnFqn);
-    return columnResource;
-  }
-
   private void emitColumnChildren(JsonNode children, Resource parentColumn, Model model) {
     Property hasChild = model.createProperty(OM_NS, "hasChildColumn");
     for (JsonNode child : children) {
@@ -1517,6 +1486,10 @@ public class RdfPropertyMapper {
         columnResource.addProperty(isUnique, model.createTypedLiteral(true));
       }
       case "UNIQUE" -> columnResource.addProperty(isUnique, model.createTypedLiteral(true));
+      case "NOT_NULL_UNIQUE" -> {
+        columnResource.addProperty(isUnique, model.createTypedLiteral(true));
+        columnResource.addProperty(isNullable, model.createTypedLiteral(false));
+      }
       case "NOT_NULL" -> columnResource.addProperty(isNullable, model.createTypedLiteral(false));
       case "NULL" -> columnResource.addProperty(isNullable, model.createTypedLiteral(true));
       default -> {
@@ -1545,11 +1518,18 @@ public class RdfPropertyMapper {
         if (XSDDatatype.XSDstring.equals(datatype) && literal.isBlank()) {
           return;
         }
-        resource.addProperty(property, model.createTypedLiteral(literal, datatype));
+        resource.addProperty(property, typedLiteral(value, datatype, model));
       }
     } else {
       addSimpleProperty(resource, propertyId, value, model);
     }
+  }
+
+  // Entity times such as updatedAt are epoch millis; written as text they are not valid dates.
+  private static Literal typedLiteral(JsonNode value, XSDDatatype datatype, Model model) {
+    return XSDDatatype.XSDdateTime.equals(datatype) && value.isNumber()
+        ? RdfJsonNode.epochDateTime(value)
+        : model.createTypedLiteral(value.asText(), datatype);
   }
 
   private void addNumericProperty(
@@ -1587,6 +1567,27 @@ public class RdfPropertyMapper {
     if (entity.getVersion() != null) {
       resource.addProperty(
           model.createProperty(DCAT_NS, "version"), model.createTypedLiteral(entity.getVersion()));
+    }
+
+    // Project the complete canonical policy-tag set (root + nested child tags across all
+    // nested-tag entity types) so Fuseki AuthIndex matches ES/OS/Vector Policy AST evaluation.
+    List<String> policyTags = SearchIndexUtils.policyTagFqns(entity);
+    if (!policyTags.isEmpty()) {
+      Property policyTagProperty = model.createProperty(OM_NS, "policyTagFQN");
+      for (String tagFqn : policyTags) {
+        resource.addProperty(policyTagProperty, tagFqn);
+      }
+    }
+
+    // Project serviceAttributes.environment as a direct string literal so Fuseki AuthIndex can
+    // index and propagate matchAnyServiceEnvironment(...) without parsing JSON literals.
+    if (entity instanceof ServiceEntityInterface serviceEntity
+        && serviceEntity.getServiceAttributes() != null
+        && serviceEntity.getServiceAttributes().getEnvironment() != null) {
+      String environment = serviceEntity.getServiceAttributes().getEnvironment().value();
+      if (environment != null && !environment.isBlank()) {
+        resource.addProperty(model.createProperty(OM_NS, "serviceEnvironment"), environment);
+      }
     }
   }
 

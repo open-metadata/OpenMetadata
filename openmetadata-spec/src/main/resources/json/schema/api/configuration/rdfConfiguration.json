@@ -110,6 +110,13 @@
       "default": 16777216,
       "minimum": 65536
     },
+    "graphReplaceChunkBytes": {
+      "description": "Largest RDF-Thrift request, in bytes, used to replace a whole named graph such as an active ontology release. A graph above it is uploaded in chunks into staging graphs and moved into place in one SPARQL update. Keep it at or below the Fuseki upload limit (OPENMETADATA_MAX_UPLOAD_BYTES).",
+      "type": "integer",
+      "default": 16777216,
+      "minimum": 65536,
+      "maximum": 67108864
+    },
     "bulkAppendEntityBatchSize": {
       "description": "Maximum number of entity models written in a single insert-only (append) bulk request. Acts as a guard alongside maxAppendPayloadBytes so a chunk of very small entities cannot grow without bound.",
       "type": "integer",
@@ -146,7 +153,7 @@
       "default": "https://open-metadata.org/"
     },
     "inferenceEnabled": {
-      "description": "[DEPRECATED: ignored] OpenMetadata no longer runs reasoners in its own process. Use materializedInferenceEnabled for rule-based inference inside the RDF store.",
+      "description": "[DEPRECATED: ignored] Use materializedInferenceEnabled to read saved inference graphs in Fuseki.",
       "type": "boolean",
       "default": false,
       "deprecated": true
@@ -171,7 +178,7 @@
       "deprecated": true
     },
     "materializedInferenceEnabled": {
-      "description": "Materialize inference rules into durable per-rule named graphs inside the RDF store, so SPARQL queries can request 'custom' inference. Requires FUSEKI storage.",
+      "description": "Allow SPARQL queries with 'custom' inference to read saved per-rule named graphs in Fuseki.",
       "type": "boolean",
       "default": false
     },

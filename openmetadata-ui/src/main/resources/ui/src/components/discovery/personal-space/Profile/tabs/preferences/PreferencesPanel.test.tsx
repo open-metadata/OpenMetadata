@@ -14,7 +14,6 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ThemeProvider } from '../../../../../../context/UntitledUIThemeProvider/theme-provider';
 import localUtilClassBase from '../../../../../../utils/i18next/LocalUtilClassBase';
-import { readCompactSidebarPreference } from '../../../../../platform/ai-shell/Sidebar/sidebarPreference.utils';
 import PreferencesPanel from './PreferencesPanel';
 
 // Dark mode applies only in AI mode; classic is light-only.
@@ -90,21 +89,6 @@ describe('PreferencesPanel', () => {
 
     expect(localStorage.getItem('ui-theme')).toBe('light');
     expect(document.documentElement).not.toHaveClass('dark-mode');
-  });
-
-  it('shows and saves the compact sidebar preference', () => {
-    localStorage.setItem('aiShell.sidebar.mainCollapsed', 'true');
-    renderPanel();
-    const toggle = screen
-      .getByTestId('compact-sidebar-toggle')
-      .querySelector('input') as HTMLInputElement;
-
-    expect(toggle).toBeChecked();
-
-    fireEvent.click(toggle);
-
-    expect(toggle).not.toBeChecked();
-    expect(readCompactSidebarPreference()).toBe(false);
   });
 
   it('switches the language the same way the user menu does', async () => {

@@ -48,6 +48,8 @@ public final class OntologyPropertyRules {
             () -> distinctIris(property.getRange(), "range"),
             () -> absoluteIris(property.getPropertyChain(), "propertyChain"),
             () -> distinctIris(property.getDisjointWith(), "disjointWith"),
+            () -> distinctIris(property.getSuperProperties(), "superProperties"),
+            () -> ownSuperProperty(property),
             () -> optionalIri(property.getInverse(), "inverse"),
             () -> optionalIri(property.getReplacedBy(), "replacedBy"),
             () -> kind(property),
@@ -113,6 +115,14 @@ public final class OntologyPropertyRules {
         .orElse(null);
   }
 
+  private static Violation ownSuperProperty(final OntologyProperty property) {
+    final String iri = property.getIri() == null ? null : property.getIri().toString();
+    return listOrEmpty(property.getSuperProperties()).stream()
+            .anyMatch(superProperty -> superProperty.toString().equals(iri))
+        ? new Violation("superProperties", "A property cannot be its own superproperty")
+        : null;
+  }
+
   private static Violation distinctIris(final Collection<URI> iris, final String field) {
     final Violation violation = absoluteIris(iris, field);
     if (violation != null) {
@@ -161,7 +171,9 @@ public final class OntologyPropertyRules {
       final String field = dataOnlyField(property);
       if (field != null) {
         return new Violation(
-            field, "Only data properties can define enum values, units or identifier intent");
+            field,
+            "Only data properties can define enum values, units, identifier intent or display-name"
+                + " intent");
       }
     }
     if (unit != null && (unit.isBlank() || unit.length() > MAX_UNIT_LENGTH)) {
@@ -184,7 +196,10 @@ public final class OntologyPropertyRules {
     if (property.getUnit() != null) {
       return "unit";
     }
-    return Boolean.TRUE.equals(property.getIsIdentifier()) ? "isIdentifier" : null;
+    if (Boolean.TRUE.equals(property.getIsIdentifier())) {
+      return "isIdentifier";
+    }
+    return Boolean.TRUE.equals(property.getIsDisplayName()) ? "isDisplayName" : null;
   }
 
   private static Violation literal(final OntologyLiteral literal) {

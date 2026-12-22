@@ -148,6 +148,24 @@ describe('getJsonTreePropertyFromQueryFilter – multi-value negated select', ()
   });
 });
 
+// The API may write a wildcard in its shorthand form, which the query builder never does.
+describe('getJsonTreePropertyFromQueryFilter – shorthand wildcard', () => {
+  it('reloads it as a Contains rule', () => {
+    const rule = Object.values(
+      getJsonTreePropertyFromQueryFilter(
+        [],
+        [{ wildcard: { 'name.keyword': '*orders*' } } as QueryFieldInterface]
+      )
+    )[0] as { properties: { field: string; operator: string; value: unknown } };
+
+    expect(rule.properties).toMatchObject({
+      field: 'name.keyword',
+      operator: 'like',
+      value: ['orders'],
+    });
+  });
+});
+
 // The backend stores `queryFilter` as a free-form JSON object and embeds the
 // DSL `query` node verbatim — it never requires `bool.must`. Rules created via
 // the REST API (which never populates `filterJsonTree`) use `should`, `filter`,
@@ -232,6 +250,51 @@ describe('getJsonTreeFromQueryFilter – DSL shape coverage', () => {
 
     expect(rules).toHaveLength(1);
     expect(rules[0].field).toBe('entityType');
+  });
+
+  it('keeps every clause of a root must whose first clause is a bool group', () => {
+    const tree = getJsonTreeFromQueryFilter({
+      query: {
+        bool: {
+          must: [
+            { bool: { must: [{ term: { entityType: 'table' } }] } },
+            { bool: { must: [{ term: { deleted: false } }] } },
+            { term: { name: 'x' } },
+          ],
+        },
+      },
+    } as unknown as QueryFilterInterface);
+
+    expect(collectRules(tree).map((r) => r.field)).toEqual([
+      'entityType',
+      'deleted',
+      'name',
+    ]);
+  });
+
+  it('reads a root OR over rule groups wrapped in a single must', () => {
+    const tree = getJsonTreeFromQueryFilter({
+      query: {
+        bool: {
+          must: [
+            {
+              bool: {
+                should: [
+                  { bool: { must: [{ term: { entityType: 'table' } }] } },
+                  { bool: { must: [{ term: { deleted: false } }] } },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    } as unknown as QueryFilterInterface);
+
+    expect(collectRules(tree).map((r) => r.field)).toEqual([
+      'entityType',
+      'deleted',
+    ]);
+    expect(innerGroup(tree)?.properties?.conjunction).toBe('OR');
   });
 
   it('reconstructs a top-level bool.should (root OR) shape', () => {
@@ -359,6 +422,10 @@ describe('isQueryFilterFullyRepresentable', () => {
       'UI root-AND shape',
       { query: { bool: { must: [{ bool: { must: [tier1, pii] } }] } } },
     ],
+    [
+      'a root must over a group and a rule',
+      { query: { bool: { must: [{ bool: { must: [tier1] } }, pii] } } },
+    ],
     ['bool.should', { query: { bool: { should: [tier1, tier2] } } }],
     [
       'bool.should with minimum_should_match 1',
@@ -368,6 +435,35 @@ describe('isQueryFilterFullyRepresentable', () => {
     ['bool.must_not', { query: { bool: { must_not: [tier1, pii] } } }],
     ['bare query.term', { query: tier1 }],
     ['match_all', { query: { match_all: {} } }],
+    [
+      'a nested group of text rules the builder writes',
+      {
+        query: {
+          bool: {
+            must: [
+              tier1,
+              {
+                bool: {
+                  must: [
+                    {
+                      regexp: {
+                        name: { value: '.*o.*', case_insensitive: true },
+                      },
+                    },
+                    { match_phrase: { description: 'orders' } },
+                    {
+                      bool: {
+                        must_not: { wildcard: { name: { value: '*o*' } } },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      },
+    ],
   ])('is true for %s', (_, filter) => {
     expect(
       isQueryFilterFullyRepresentable(filter as unknown as QueryFilterInterface)
@@ -404,14 +500,89 @@ describe('isQueryFilterFullyRepresentable', () => {
       },
     ],
     [
-      'siblings of the unwrapped inner must',
-      { query: { bool: { must: [{ bool: { must: [tier1] } }, pii] } } },
-    ],
-    [
       'an unsupported bare clause',
       { query: { terms: { 'tier.tagFQN': ['Tier.Tier1'] } } },
     ],
     ['an empty query', { query: {} }],
+    [
+      'a case-sensitive regexp clause',
+      {
+        query: {
+          bool: { filter: [{ regexp: { name: { value: 'Orders.*' } } }] },
+        },
+      },
+    ],
+    [
+      'a regexp clause with flags',
+      {
+        query: {
+          bool: {
+            filter: [
+              {
+                regexp: {
+                  name: {
+                    value: 'Orders.*',
+                    case_insensitive: true,
+                    flags: 'ALL',
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    ],
+    [
+      'a nested group with a clause the builder does not read',
+      {
+        query: {
+          bool: {
+            must: [
+              tier1,
+              {
+                bool: {
+                  must: [pii, { range: { updatedAt: { gte: 1 } } }],
+                },
+              },
+            ],
+          },
+        },
+      },
+    ],
+    [
+      'a prefix wildcard clause',
+      {
+        query: {
+          bool: { filter: [{ wildcard: { name: { value: 'orders*' } } }] },
+        },
+      },
+    ],
+    [
+      'a case-insensitive wildcard clause',
+      {
+        query: {
+          bool: {
+            filter: [
+              {
+                wildcard: {
+                  name: { value: '*Orders*', case_insensitive: true },
+                },
+              },
+            ],
+          },
+        },
+      },
+    ],
+    [
+      'a match_phrase clause in query form',
+      {
+        query: {
+          bool: {
+            filter: [{ match_phrase: { description: { query: 'orders' } } }],
+          },
+        },
+      },
+    ],
   ])('is false for %s', (_, filter) => {
     expect(
       isQueryFilterFullyRepresentable(filter as unknown as QueryFilterInterface)

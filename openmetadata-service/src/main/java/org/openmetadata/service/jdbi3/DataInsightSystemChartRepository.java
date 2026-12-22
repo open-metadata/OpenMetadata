@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -25,6 +26,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.glassfish.jersey.message.internal.OutboundJaxrsResponse;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.dataInsight.custom.DataAssetType;
@@ -45,7 +47,9 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.resources.datainsight.system.DataInsightSystemChartResource;
 import org.openmetadata.service.search.SearchClient;
-import org.openmetadata.service.search.SearchUtils;
+import org.openmetadata.service.search.SearchGateway;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.socket.WebSocketManager;
 import org.openmetadata.service.socket.messages.ChartDataStreamMessage;
@@ -91,11 +95,26 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
   public static final String DI_SEARCH_INDEX = "di-data-assets-*";
 
   /**
-   * Entity types written to the Data Insights indices that are governance artifacts rather than data
-   * assets, and so are left out of every "data assets" total.
+   * Entity types reachable under the Data Insights indices that are not data assets, and so are left
+   * out of every "data assets" total: governance artifacts, and the test case definitions supplied by
+   * a live index so that coverage questions can be charted against tables.
+   *
+   * <p>{@code entityType.keyword} is lowercase-normalized in some mappings (the test case one). A
+   * {@code term} query normalizes its input, but a terms aggregation {@code exclude} list matches
+   * the stored bucket key, so {@link #NON_DATA_ASSET_BUCKET_KEYS} lists the lowercase form too.
    */
   public static final List<String> NON_DATA_ASSET_ENTITY_TYPES =
-      List.of("tag", "glossaryTerm", "dataProduct");
+      List.of("tag", "glossaryTerm", "dataProduct", "testCase");
+
+  /**
+   * {@link #NON_DATA_ASSET_ENTITY_TYPES} plus their lowercase bucket keys, for a breakdown grouped
+   * on {@code entityType.keyword}.
+   */
+  public static final List<String> NON_DATA_ASSET_BUCKET_KEYS =
+      NON_DATA_ASSET_ENTITY_TYPES.stream()
+          .flatMap(entityType -> Stream.of(entityType, entityType.toLowerCase(Locale.ROOT)))
+          .distinct()
+          .toList();
 
   /**
    * Restricts a Data Insights chart to data-asset documents.
@@ -123,7 +142,7 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
 
   private static final Set IGNORE_OTHER_SERVICE_CHARTS =
       Set.of(
-          "healthy_data_assets",
+          "healthy_data_assets_live",
           "total_data_assets_live",
           "pipeline_status_live",
           "assets_with_pii_live",
@@ -332,14 +351,16 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
           // Search for ingestion pipelines with the service name, paging through all results.
           for (int from = 0; from < maxResults; from += pageSize) {
             var response =
-                searchClient.searchByField(
-                    "service.name.keyword",
-                    serviceName,
-                    INGESTION_PIPELINE,
-                    false,
-                    from,
-                    pageSize,
-                    null);
+                Entity.getSearchRepository()
+                    .getSearchGateway()
+                    .searchByField(
+                        "service.name.keyword",
+                        serviceName,
+                        INGESTION_PIPELINE,
+                        false,
+                        from,
+                        pageSize,
+                        AccessScope.system(SystemReason.DI_PIPELINE_STATUS));
 
             if (response == null || response.getStatus() != 200) {
               break;
@@ -523,8 +544,8 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
   }
 
   /**
-   * A chart preview for {@code caller}. {@code filter} is the caller's own; {@code scope}, the
-   * navbar domain pick, is added to it.
+   * A chart preview for {@code caller}, under the caller's search access policy. {@code filter} is
+   * the caller's own; {@code scope}, the navbar domain pick, is added to it.
    */
   public DataInsightCustomChartResultList getPreviewData(
       DataInsightCustomChart chart,
@@ -534,10 +555,6 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
       String scope,
       SubjectContext caller)
       throws IOException {
-    // A preview reads the Data Insights snapshots, which search access policies do not cover.
-    if (scopesSnapshotsUnderAccessControl(filter, caller)) {
-      return new DataInsightCustomChartResultList();
-    }
     filter = combineFilters(filter, scope);
     if (chart.getChartDetails() != null && filter != null) {
       HashMap chartDetails = (LinkedHashMap<String, Object>) chart.getChartDetails();
@@ -549,20 +566,8 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
         }
       }
     }
-    return getPreviewData(chart, startTimestamp, endTimestamp);
-  }
-
-  private static boolean underSearchAccessControl(SubjectContext caller) {
-    return caller != null && !caller.isAdmin() && SearchUtils.isAccessControlEnabled();
-  }
-
-  /**
-   * Snapshots are not covered by search access policies, so for a caller under them a snapshot
-   * chart scoped by their own filter comes back empty, never unscoped under a scoped label
-   * (ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads).
-   */
-  private static boolean scopesSnapshotsUnderAccessControl(String filter, SubjectContext caller) {
-    return !nullOrEmpty(filter) && underSearchAccessControl(caller);
+    return gateway()
+        .buildDIChart(chart, startTimestamp, endTimestamp, false, AccessScope.forUser(caller));
   }
 
   private static SubjectContext ownerSubject(StreamingSession session) {
@@ -581,13 +586,19 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
    * touches the class before the application is up (start-up hooks, unit tests reading {@link
    * #DATA_ASSET_FILTER}).
    */
-  private static SearchClient searchClient() {
-    return Entity.getSearchRepository().getSearchClient();
+  private static SearchGateway gateway() {
+    return Entity.getSearchRepository().getSearchGateway();
   }
 
   public DataInsightCustomChartResultList getPreviewData(
       DataInsightCustomChart chart, long startTimestamp, long endTimestamp) throws IOException {
-    return searchClient().buildDIChart(chart, startTimestamp, endTimestamp);
+    return gateway()
+        .buildDIChart(
+            chart,
+            startTimestamp,
+            endTimestamp,
+            false,
+            AccessScope.system(SystemReason.DATA_INSIGHT_SYSTEM_CHART));
   }
 
   /** Chart data for a system report, computed on no caller's behalf. */
@@ -600,7 +611,14 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
       String serviceName)
       throws IOException {
     return listChartData(
-        chartNames, startTimestamp, endTimestamp, filter, null, live, serviceName, null);
+        chartNames,
+        startTimestamp,
+        endTimestamp,
+        filter,
+        null,
+        live,
+        serviceName,
+        AccessScope.system(SystemReason.DATA_INSIGHT_SYSTEM_CHART));
   }
 
   /**
@@ -617,10 +635,30 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
       String serviceName,
       SubjectContext caller)
       throws IOException {
+    return listChartData(
+        chartNames,
+        startTimestamp,
+        endTimestamp,
+        filter,
+        scope,
+        live,
+        serviceName,
+        AccessScope.forUser(caller));
+  }
+
+  private Map<String, DataInsightCustomChartResultList> listChartData(
+      String chartNames,
+      long startTimestamp,
+      long endTimestamp,
+      String filter,
+      String scope,
+      boolean live,
+      String serviceName,
+      AccessScope access)
+      throws IOException {
     HashMap<String, DataInsightCustomChartResultList> result = new HashMap<>();
-    // Live charts aggregate search documents under the caller's access policies; the snapshots
-    // behind the other charts are not covered by them.
-    boolean emptyScopedSnapshots = !live && scopesSnapshotsUnderAccessControl(filter, caller);
+    // Live and snapshot charts alike aggregate under the caller's search access policy
+    // (ADR:2026-12-10-data-insights-snapshot-charts-apply-the-callers-search-policy).
     filter = combineFilters(filter, scope);
     if (chartNames == null) {
       return result;
@@ -630,9 +668,7 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
       DataInsightCustomChart chart =
           Entity.getEntityByName(DATA_INSIGHT_CUSTOM_CHART, chartName, "", Include.NON_DELETED);
 
-      if (chart != null && emptyScopedSnapshots) {
-        result.put(chartName, new DataInsightCustomChartResultList());
-      } else if (chart != null) {
+      if (chart != null) {
         if (chart.getChartDetails() != null && filter != null) {
           HashMap chartDetails = (LinkedHashMap<String, Object>) chart.getChartDetails();
           if (chartDetails.get("metrics") != null) {
@@ -648,7 +684,7 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
           chartDetails.put("includeXAxisFiled", serviceName.toLowerCase());
         }
         DataInsightCustomChartResultList data =
-            searchClient().buildDIChart(chart, startTimestamp, endTimestamp, live, caller);
+            gateway().buildDIChart(chart, startTimestamp, endTimestamp, live, access);
         result.put(chartName, data);
       }
     }

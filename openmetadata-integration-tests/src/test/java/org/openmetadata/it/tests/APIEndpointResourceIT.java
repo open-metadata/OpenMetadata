@@ -14,11 +14,14 @@ import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.APIServiceTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateAPICollection;
@@ -50,10 +53,41 @@ import org.openmetadata.sdk.models.ListResponse;
 public class APIEndpointResourceIT extends BaseEntityIT<APIEndpoint, CreateAPIEndpoint> {
 
   {
+    supportsLineage = true;
     supportsLifeCycle = true;
+    supportsAsyncDelete = true;
+    supportsCustomExtension = true;
     supportsListHistoryByTimestamp = true;
     supportsBulkAPI = true;
     supportsDataContract = true;
+  }
+
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("APIEndpointResourceIT");
+  private static volatile APICollection sharedCollection;
+
+  @BeforeAll
+  static void createSharedCollection() {
+    final ApiService service = APIServiceTestFactory.createRest(CLASS_NAMESPACE);
+    final CreateAPICollection collectionRequest =
+        new CreateAPICollection()
+            .withName("apicol_" + CLASS_NAMESPACE.shortPrefix())
+            .withDescription("Test API collection for endpoints")
+            .withService(service.getFullyQualifiedName())
+            .withEndpointURL(URI.create("https://localhost:8585/api/v1"));
+    sharedCollection = SdkClients.adminClient().apiCollections().create(collectionRequest);
+  }
+
+  @AfterAll
+  static void deleteSharedCollection() {
+    sharedCollection = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private APICollection resolveCollection(TestNamespace ns) {
+    APICollection collection = sharedCollection;
+    return collection != null && ns.belongsTo(APIEndpointResourceIT.class)
+        ? collection
+        : getOrCreateAPICollection(ns);
   }
 
   // ===================================================================
@@ -62,26 +96,22 @@ public class APIEndpointResourceIT extends BaseEntityIT<APIEndpoint, CreateAPIEn
 
   @Override
   protected CreateAPIEndpoint createMinimalRequest(TestNamespace ns) {
-    APICollection collection = getOrCreateAPICollection(ns);
-
     return new CreateAPIEndpoint()
         .withName(ns.prefix("apiendpoint"))
         .withDescription("Test API endpoint created by integration test")
-        .withApiCollection(collection.getFullyQualifiedName())
+        .withApiCollection(resolveCollection(ns).getFullyQualifiedName())
         .withEndpointURL(URI.create("https://localhost:8585/api/v1/users"))
         .withRequestMethod(APIRequestMethod.GET);
   }
 
   @Override
   protected CreateAPIEndpoint createRequest(String name, TestNamespace ns) {
-    APICollection collection = getOrCreateAPICollection(ns);
-
     // Use a safe URL - don't embed the name in the URL as it may contain invalid characters
     String safeId = java.util.UUID.randomUUID().toString().substring(0, 8);
     return new CreateAPIEndpoint()
         .withName(name)
         .withDescription("Test API endpoint")
-        .withApiCollection(collection.getFullyQualifiedName())
+        .withApiCollection(resolveCollection(ns).getFullyQualifiedName())
         .withEndpointURL(URI.create("https://localhost:8585/api/v1/endpoint-" + safeId))
         .withRequestMethod(APIRequestMethod.GET);
   }

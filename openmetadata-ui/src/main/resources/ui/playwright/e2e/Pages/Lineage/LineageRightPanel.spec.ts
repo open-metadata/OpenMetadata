@@ -12,6 +12,7 @@
  */
 import { expect } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { ApiEndpointClass } from '../../../support/entity/ApiEndpointClass';
 import { ChartClass } from '../../../support/entity/ChartClass';
 import { ContainerClass } from '../../../support/entity/ContainerClass';
@@ -20,6 +21,7 @@ import { MetricClass } from '../../../support/entity/MetricClass';
 import { MlModelClass } from '../../../support/entity/MlModelClass';
 import { PipelineClass } from '../../../support/entity/PipelineClass';
 import { SearchIndexClass } from '../../../support/entity/SearchIndexClass';
+import { DatabaseServiceClass } from '../../../support/entity/service/DatabaseServiceClass';
 import { TableClass } from '../../../support/entity/TableClass';
 import { TopicClass } from '../../../support/entity/TopicClass';
 import {
@@ -29,6 +31,7 @@ import {
 import { pickEntityMatrix } from '../../../utils/entityMatrix';
 import {
   clickLineageNode,
+  connectEdgeBetweenNodesViaAPI,
   dismissLineageMapOnboarding,
   visitLineageTab,
 } from '../../../utils/lineage';
@@ -79,36 +82,40 @@ test.describe(
     });
 
     for (const { entity, type } of supportedEntities) {
-      test(`Verify custom properties tab IS visible for supported type: ${type}`, async ({
-        page,
-      }) => {
-        const searchTerm =
-          entity.entityResponseData?.['fullyQualifiedName'] ||
-          entity.entity.name;
+      test(
+        `Verify custom properties tab IS visible for supported type: ${type}`,
+        migratedTo.browser(
+          'src/components/Lineage/EntityLineageCanvas/EntityLineageCanvas.browser.test.tsx'
+        ),
+        async ({ page }) => {
+          const searchTerm =
+            entity.entityResponseData?.['fullyQualifiedName'] ||
+            entity.entity.name;
 
-        await entity.visitEntityPage(page, searchTerm);
-        await visitLineageTab(page);
+          await entity.visitEntityPage(page, searchTerm);
+          await visitLineageTab(page);
 
-        const nodeFqn =
-          entity.entityResponseData?.['fullyQualifiedName'] || searchTerm;
+          const nodeFqn =
+            entity.entityResponseData?.['fullyQualifiedName'] || searchTerm;
 
-        await clickLineageNode(page, nodeFqn);
+          await clickLineageNode(page, nodeFqn);
 
-        const lineagePanel = page.getByTestId('lineage-entity-panel');
-        await expect(lineagePanel).toBeVisible();
-        await expect(lineagePanel.getByTestId('overview-tab')).toBeVisible();
+          const lineagePanel = page.getByTestId('lineage-entity-panel');
+          await expect(lineagePanel).toBeVisible();
+          await expect(lineagePanel.getByTestId('overview-tab')).toBeVisible();
 
-        const customPropertiesTab = lineagePanel.getByTestId(
-          'custom-properties-tab'
-        );
-        await expect(customPropertiesTab).toBeVisible();
+          const customPropertiesTab = lineagePanel.getByTestId(
+            'custom-properties-tab'
+          );
+          await expect(customPropertiesTab).toBeVisible();
 
-        const closeButton = lineagePanel.getByTestId('drawer-close-icon');
-        if (await closeButton.isVisible()) {
-          await closeButton.click();
-          await expect(lineagePanel).not.toBeVisible();
+          const closeButton = lineagePanel.getByTestId('drawer-close-icon');
+          if (await closeButton.isVisible()) {
+            await closeButton.click();
+            await expect(lineagePanel).not.toBeVisible();
+          }
         }
-      });
+      );
     }
   }
 );
@@ -118,6 +125,12 @@ test.describe(
   PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
   () => {
     const table = new TableClass();
+    // A focused table with no lineage is an empty scene; an upstream table in
+    // its own service gives the Layer band a real edge (a same-service edge
+    // collapses at that level).
+    const upstreamTable = new TableClass({
+      service: new DatabaseServiceClass(),
+    });
 
     test.beforeAll(async ({ browser }) => {
       const { apiContext, afterAction } = await getDefaultAdminAPIContext(
@@ -125,6 +138,12 @@ test.describe(
       );
 
       await table.create(apiContext);
+      await upstreamTable.create(apiContext);
+      await connectEdgeBetweenNodesViaAPI(
+        apiContext,
+        { id: upstreamTable.entityResponseData.id, type: 'table' },
+        { id: table.entityResponseData.id, type: 'table' }
+      );
       await afterAction();
     });
 
@@ -133,6 +152,7 @@ test.describe(
         browser
       );
 
+      await upstreamTable.delete(apiContext);
       await table.delete(apiContext);
       await afterAction();
     });
@@ -141,45 +161,49 @@ test.describe(
       await redirectToHomePage(page);
     });
 
-    test('drills into asset details from the main Lineage page instead of opening the legacy right panel', async ({
-      page,
-    }) => {
-      const tableFqn = table.entityResponseData.fullyQualifiedName;
-      const serviceFqn = table.serviceResponseData.fullyQualifiedName;
+    test(
+      'drills into asset details from the main Lineage page instead of opening the legacy right panel',
+      migratedTo.browser(
+        'src/components/Lineage/LineageMap/LineageMap.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        const tableFqn = table.entityResponseData.fullyQualifiedName;
+        const serviceFqn = table.serviceResponseData.fullyQualifiedName;
 
-      // Hierarchy drilling lives on the main Lineage page, so open it at the
-      // Layer band focused on this table, as the asset tab used to.
-      const search = new URLSearchParams({
-        lineageLens: 'service',
-        lineageBand: 'LAYER',
-        lineageFocus: tableFqn,
-        lineageEntityType: 'table',
-      });
-      const sceneResponse = page.waitForResponse('**/api/v1/lineage/scene?*');
-      await page.goto(`/lineage?${search.toString()}`);
-      expect((await sceneResponse).ok()).toBeTruthy();
-      await dismissLineageMapOnboarding(page);
+        // Hierarchy drilling lives on the main Lineage page, so open it at the
+        // Layer band focused on this table, as the asset tab used to.
+        const search = new URLSearchParams({
+          lineageLens: 'service',
+          lineageBand: 'LAYER',
+          lineageFocus: tableFqn,
+          lineageEntityType: 'table',
+        });
+        const sceneResponse = page.waitForResponse('**/api/v1/lineage/scene?*');
+        await page.goto(`/lineage?${search.toString()}`);
+        expect((await sceneResponse).ok()).toBeTruthy();
+        await dismissLineageMapOnboarding(page);
 
-      await expect(
-        page
-          .getByTestId('lineage-map-band-LAYER')
-          .locator('.lineage-map-rail-dot.active')
-      ).toBeVisible();
+        await expect(
+          page
+            .getByTestId('lineage-map-band-LAYER')
+            .locator('.lineage-map-rail-dot.active')
+        ).toBeVisible();
 
-      const serviceNode = page.getByTestId(`lineage-node-${serviceFqn}`);
-      await expect(serviceNode).toBeVisible();
-      await serviceNode.getByRole('button', { name: 'Zoom In' }).click();
+        const serviceNode = page.getByTestId(`lineage-node-${serviceFqn}`);
+        await expect(serviceNode).toBeVisible();
+        await serviceNode.getByRole('button', { name: 'Zoom In' }).click();
 
-      await expect
-        .poll(() => new URL(page.url()).searchParams.get('lineageBand'))
-        .toBe('ASSET');
-      await expect(page.getByTestId('lineage-map-band-ASSET')).toBeVisible();
+        await expect
+          .poll(() => new URL(page.url()).searchParams.get('lineageBand'))
+          .toBe('ASSET');
+        await expect(page.getByTestId('lineage-map-band-ASSET')).toBeVisible();
 
-      const lineagePanel = page.getByTestId('lineage-entity-panel');
-      await expect(lineagePanel).not.toBeVisible();
-      await expect(
-        lineagePanel.getByTestId('custom-properties-tab')
-      ).not.toBeVisible();
-    });
+        const lineagePanel = page.getByTestId('lineage-entity-panel');
+        await expect(lineagePanel).not.toBeVisible();
+        await expect(
+          lineagePanel.getByTestId('custom-properties-tab')
+        ).not.toBeVisible();
+      }
+    );
   }
 );

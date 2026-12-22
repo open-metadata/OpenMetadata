@@ -30,6 +30,7 @@ import {
   CreatePolicy,
   Rule,
 } from '../../../../../../generated/api/policies/createPolicy';
+import { useUnsavedChangesPrompt } from '../../../../../../hooks/discovery/personal-space/useUnsavedChangesPrompt';
 import { addPolicy } from '../../../../../../rest/rolesAPIV1';
 import { getIsErrorMatch } from '../../../../../../utils/APIUtils';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
@@ -39,6 +40,7 @@ import {
 } from '../../../../../../utils/ToastUtils';
 import RichTextEditor from '../../../../../common/RichTextEditor/RichTextEditor';
 import { EditorContentRef } from '../../../../../common/RichTextEditor/RichTextEditor.interface';
+import UnsavedChangesPrompt from '../../components/UnsavedChangesPrompt';
 import { INITIAL_RULE } from './AccessControl.constants';
 import type { AccessControlView } from './AccessControl.types';
 import AccessControlRuleForm from './AccessControlRuleForm';
@@ -78,6 +80,12 @@ const AccessControlAddPolicyForm: React.FC<AccessControlAddPolicyFormProps> = ({
   ];
 
   const [isSaveLoading, setIsSaveLoading] = useState(false);
+  // The description editor holds its value outside the form, so it counts
+  // as an edit too.
+  const [hasDescription, setHasDescription] = useState(false);
+  const { runGuarded, promptProps } = useUnsavedChangesPrompt(
+    form.formState.isDirty || ruleForm.formState.isDirty || hasDescription
+  );
 
   const handleCreate = async () => {
     let ruleData: Rule | undefined;
@@ -134,45 +142,46 @@ const AccessControlAddPolicyForm: React.FC<AccessControlAddPolicyFormProps> = ({
     <Box className="tw:h-full tw:min-h-0" direction="col">
       {/* Scrollable form area */}
       <div className="tw:overflow-y-auto">
-        <HookForm form={form}>
-          <Box
-            className="tw:flex-1 tw:p-6 tw:max-w-[50%] tw:w-full tw:pt-0 tw:mx-auto"
-            data-testid="add-policy-container"
-            direction="col"
-            gap={5}>
+        <Box
+          className="tw:flex-1 tw:p-6 tw:max-w-[50%] tw:w-full tw:pt-0 tw:mx-auto"
+          data-testid="add-policy-container"
+          direction="col"
+          gap={5}>
+          <HookForm form={form}>
             <FormFields fields={nameFields} />
+          </HookForm>
 
-            <Box direction="col" gap={1}>
-              <Typography
-                className="tw:text-secondary"
-                size="text-sm"
-                weight="medium">
-                {t('label.description')}
-              </Typography>
-              <RichTextEditor
-                className="new-form-style"
-                data-testid="policy-description-input"
-                placeHolder={t('message.write-your-description')}
-                ref={descEditorRef}
-              />
-            </Box>
-
-            {/* Rule section */}
-            <Box direction="col" gap={3}>
-              <Box
-                className="tw:border-t tw:border-secondary tw:pt-4"
-                direction="col">
-                <Typography
-                  className="tw:text-primary"
-                  size="text-sm"
-                  weight="semibold">
-                  {t('label.add-entity', { entity: t('label.rule') })}
-                </Typography>
-              </Box>
-              <AccessControlRuleForm form={ruleForm} />
-            </Box>
+          <Box direction="col" gap={1}>
+            <Typography
+              className="tw:text-secondary"
+              size="text-sm"
+              weight="medium">
+              {t('label.description')}
+            </Typography>
+            <RichTextEditor
+              className="new-form-style"
+              data-testid="policy-description-input"
+              placeHolder={t('message.write-your-description')}
+              ref={descEditorRef}
+              onTextChange={(value) => setHasDescription(Boolean(value.trim()))}
+            />
           </Box>
-        </HookForm>
+
+          {/* Rule section */}
+          <Box direction="col" gap={3}>
+            <Box
+              className="tw:border-t tw:border-secondary tw:pt-4"
+              direction="col">
+              <Typography
+                className="tw:text-primary"
+                size="text-sm"
+                weight="semibold">
+                {t('label.add-entity', { entity: t('label.rule') })}
+              </Typography>
+            </Box>
+            <AccessControlRuleForm form={ruleForm} />
+          </Box>
+        </Box>
       </div>
 
       {/* Fixed footer */}
@@ -185,9 +194,10 @@ const AccessControlAddPolicyForm: React.FC<AccessControlAddPolicyFormProps> = ({
         <Button
           color="tertiary"
           data-testid="cancel-btn"
-          onPress={() => onNavigate({ type: 'policies' })}>
+          onPress={() => runGuarded(() => onNavigate({ type: 'policies' }))}>
           {t('label.cancel')}
         </Button>
+        <UnsavedChangesPrompt {...promptProps} />
         <Button
           color="primary"
           data-testid="submit-btn"

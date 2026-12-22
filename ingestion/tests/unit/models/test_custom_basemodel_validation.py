@@ -18,6 +18,8 @@ import uuid
 from unittest import TestCase
 from unittest.mock import patch
 
+import pytest
+
 from metadata.generated.schema.api.data.createDashboardDataModel import (
     CreateDashboardDataModelRequest,
 )
@@ -32,7 +34,9 @@ from metadata.generated.schema.entity.data.dashboardDataModel import (
 from metadata.generated.schema.entity.data.table import (
     Column,
     ColumnName,
+    DataModel,
     DataType,
+    ModelType,
     Table,
     TableData,
 )
@@ -56,6 +60,7 @@ from metadata.ingestion.models.custom_basemodel_validation import (
 )
 from metadata.profiler.api.models import ProfilerResponse
 from metadata.utils.entity_link import CustomColumnName
+from metadata.utils.fqn import is_valid_entity_name
 
 
 def test_generated_model_transforms_name():
@@ -67,6 +72,26 @@ def test_generated_model_transforms_name():
     )
 
     assert request.name.root == "my__reserved__colon__table__reserved__arrow__with__reserved__quote__special_chars"
+
+
+@pytest.mark.parametrize("code", range(0x20))
+def test_every_control_character_is_stored_in_a_name_the_server_accepts(code):
+    name = f"order{chr(code)}total"
+
+    encoded = replace_separators(name)
+
+    assert is_valid_entity_name(encoded)
+    assert revert_separators(encoded) == name
+
+
+def test_table_with_a_vertical_tab_in_a_column_name_is_sent_with_its_keyword():
+    request = CreateTableRequest(
+        name=EntityName("orders"),
+        columns=[Column(name=ColumnName("order\x0btotal"), dataType=DataType.STRING)],
+        databaseSchema=FullyQualifiedEntityName("database.schema"),
+    )
+
+    assert request.columns[0].name.root == "order__reserved__x0b__total"
 
 
 class TestCustomBasemodelValidation(TestCase):
@@ -164,6 +189,7 @@ class TestCustomBasemodelValidation(TestCase):
             TableData,
             CreateTableRequest,
             CreateDashboardDataModelRequest,
+            DataModel,
         }
 
         for entity in expected_entities:
@@ -728,6 +754,52 @@ class TestCustomBasemodelValidation(TestCase):
         self.assertEqual(decoded.name.root, original_name)
         self.assertEqual(decoded.columns[0].name.root, original_column)
         self.assertEqual(decoded.columns[0].children[0].name.root, original_child)
+
+    def test_table_data_model_create_transformation(self):
+        """DataModel sent via PUT /tables/{id}/dataModel should encode column names (#35969)."""
+        data_model = DataModel(
+            modelType=ModelType.DBT,
+            columns=[
+                Column(
+                    name=ColumnName("a>b"),
+                    dataType=DataType.STRUCT,
+                    children=[Column(name=ColumnName('x::"y"'), dataType=DataType.STRING)],
+                ),
+                Column(name=ColumnName("plain"), dataType=DataType.INT),
+            ],
+        )
+
+        self.assertEqual(get_entity_config(DataModel)["direction"], TransformDirection.ENCODE)
+        self.assertEqual(data_model.columns[0].name.root, "a__reserved__arrow__b")
+        self.assertEqual(
+            data_model.columns[0].children[0].name.root,
+            "x__reserved__colon____reserved__quote__y__reserved__quote__",
+        )
+        self.assertEqual(data_model.columns[1].name.root, "plain")
+
+    def test_table_data_model_fetch_transformation(self):
+        """A fetched Table should decode the column names of its nested dataModel too."""
+        table = Table(
+            id=self.sample_table_id,
+            name="orders_model",
+            databaseSchema=self.sample_schema_ref,
+            fullyQualifiedName="db.schema.orders_model",
+            columns=[Column(name=ColumnName("a__reserved__arrow__b"), dataType=DataType.INT)],
+            dataModel=DataModel(
+                modelType=ModelType.DBT,
+                columns=[
+                    Column(
+                        name=ColumnName("a__reserved__arrow__b"),
+                        dataType=DataType.STRUCT,
+                        children=[Column(name=ColumnName("x__reserved__arrow__y"), dataType=DataType.STRING)],
+                    )
+                ],
+            ),
+        )
+
+        self.assertEqual(table.columns[0].name.root, "a>b")
+        self.assertEqual(table.dataModel.columns[0].name.root, "a>b")
+        self.assertEqual(table.dataModel.columns[0].children[0].name.root, "x>y")
 
     def test_configuration_consistency(self):
         """Test consistency of configuration across the system."""
