@@ -14,10 +14,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.it.factories.AIRegistryAssetTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 
@@ -228,6 +231,62 @@ class AIRegistryWriteContractIT {
     JsonNode saved = http(HttpMethod.GET, child, null);
     assertEquals(parent, saved.path("parentTemplate").path("id").asText());
     assertEquals(0.85, saved.path("metrics").path("successRate").asDouble());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "aiApplication,aiApplications,/applicationType,Agent",
+    "llmModel,llmModels,/baseModel,other",
+    "mcpServer,mcpServers,/serverType,Database",
+    "promptTemplate,promptTemplates,/templateContent,Other",
+    "aiSkill,aiSkills,/instructions,Other"
+  })
+  void aUserWhoMayEditOnlySomeAttributesCanRequestAReview(
+      String type, String collection, String field, String value, TestNamespace ns) {
+    final Map<String, Object> request =
+        new HashMap<>(
+            AIRegistryAssetTestFactory.createRequest(type, ns.shortPrefix("partial"), ns));
+    request.put(
+        "reviewers",
+        List.of(Map.of("id", UserTestFactory.createUser(ns, "reviewer").getId(), "type", "user")));
+    final String draft = List.of("promptTemplate", "aiSkill").contains(type) ? "" : "?asDraft=true";
+    final String id = create(type, "/v1/" + collection + draft, request, ns).path("id").asText();
+    final User editor = UserTestFactory.createUser(ns, "editor");
+    final var reader =
+        SdkClients.createClient(editor.getName(), editor.getEmail(), new String[] {})
+            .getHttpClient();
+    final var definition =
+        JsonUtils.valueToTree(List.of(Map.of("op", "replace", "path", field, "value", value)));
+
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            reader.execute(
+                HttpMethod.PATCH, "/v1/" + collection + "/" + id, definition, JsonNode.class));
+    final JsonNode submitted =
+        reader.execute(
+            HttpMethod.POST,
+            "/v1/aiGovernance/" + type + "/" + id + "/submitForReview",
+            null,
+            JsonNode.class);
+    assertEquals("In Review", submitted.path("entityStatus").asText());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "aiApplication,aiApplications",
+    "llmModel,llmModels",
+    "mcpServer,mcpServers",
+    "promptTemplate,promptTemplates",
+    "aiSkill,aiSkills"
+  })
+  void aNameCannotBeBlank(String type, String collection, TestNamespace ns) {
+    final Map<String, Object> request =
+        new HashMap<>(AIRegistryAssetTestFactory.createRequest(type, ns.shortPrefix("blank"), ns));
+    for (String name : List.of("   ", "\u00a0", "\u200b")) {
+      request.put("name", name);
+      invalid(HttpMethod.POST, "/v1/" + collection, request, "name");
+    }
   }
 
   private static JsonNode create(

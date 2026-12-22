@@ -43,6 +43,7 @@ import org.openmetadata.schema.entity.ai.PromptTemplate;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.Permission;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
@@ -51,6 +52,8 @@ import org.openmetadata.service.governance.workflows.RegistryReviewNotes;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.EntityResource.ReferenceListField;
 import org.openmetadata.service.secrets.masker.McpServerMasker;
+import org.openmetadata.service.security.AuthRequest;
+import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.security.ViewPermissionFilter;
@@ -102,7 +105,7 @@ final class AIGovernanceWorkflowService {
     ChangeActor actor = ChangeActor.fromRequest(securityContext);
     EntityInterface<?> proposal = JsonUtils.deepCopy(asset, asset.getClass());
     JsonPatch patch = transitionPatch(proposal, STATUS_PENDING_APPROVAL, actor.userName(), null);
-    authorizePatch(
+    authorizeSubmission(
         securityContext,
         entityType,
         asset.getId(),
@@ -323,6 +326,38 @@ final class AIGovernanceWorkflowService {
             return true;
           }
         });
+  }
+
+  /**
+   * Whoever may edit some attribute of an asset may ask for its review: the reviewers still decide.
+   * An explicit deny on the stage refuses the request whatever else the caller may edit.
+   */
+  private void authorizeSubmission(
+      SecurityContext securityContext, String entityType, UUID id, JsonPatch patch) {
+    final var resource =
+        new ResourceContext<>(entityType, id, null, ResourceContextInterface.Operation.PATCH);
+    // The response carries the asset, which an edit right alone does not let the caller read.
+    authorizer.authorize(
+        securityContext, new OperationContext(entityType, MetadataOperation.VIEW_BASIC), resource);
+    final OperationContext edit =
+        authorizer.getPermission(securityContext, null, resource).getPermissions().stream()
+            .filter(permission -> permission.getAccess() == Permission.Access.ALLOW)
+            .map(Permission::getOperation)
+            .filter(AIGovernanceWorkflowService::editsAttributes)
+            .findFirst()
+            .map(operation -> new OperationContext(entityType, operation))
+            .orElseGet(() -> new OperationContext(entityType, patch));
+    authorizer.authorizeRequests(
+        securityContext,
+        List.of(
+            new AuthRequest(
+                new OperationContext(entityType, MetadataOperation.EDIT_STATUS), resource),
+            new AuthRequest(edit, resource)),
+        AuthorizationLogic.ANY);
+  }
+
+  private static boolean editsAttributes(MetadataOperation operation) {
+    return operation != MetadataOperation.EDIT_TASK && OperationContext.isEditOperation(operation);
   }
 
   private void authorizePatch(
