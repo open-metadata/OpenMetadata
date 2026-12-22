@@ -20,11 +20,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.statement.PreparedBatch;
+import org.jdbi.v3.core.statement.SqlLogger;
+import org.jdbi.v3.core.statement.SqlStatements;
+import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.ScratchDatabase;
@@ -113,11 +117,16 @@ class DataProductLifecycleStageMigrationIT {
           String staged = withStage(readExtension(handle, id, versionKey), "PRODUCTION");
           writeExtension(handle, id, versionKey, staged);
           insertMoreVersions(handle, id, staged, 1200);
+          List<String> versionUpdates = recordVersionUpdates(handle);
 
           assertEquals(
               1201,
               DataProductLifecycleStageRemoval.removeAll(handle, ScratchDatabase.dialect()),
-              "all 1201 snapshots are cleaned across three pages of 500 keys");
+              "all 1201 snapshots are cleaned");
+          assertEquals(
+              3,
+              versionUpdates.size(),
+              "the 1201 snapshot keys are updated in three statements of at most 500 keys");
           assertEquals(0, countWithStage(handle, id), "no snapshot of the product keeps the key");
         });
   }
@@ -253,6 +262,23 @@ class DataProductLifecycleStageMigrationIT {
                     .bind("json", json)
                     .add());
     batch.execute();
+  }
+
+  /** Collects the snapshot updates sent through {@code handle} from now on. */
+  private static List<String> recordVersionUpdates(Handle handle) {
+    List<String> updates = new ArrayList<>();
+    handle
+        .getConfig(SqlStatements.class)
+        .setSqlLogger(
+            new SqlLogger() {
+              @Override
+              public void logAfterExecution(StatementContext context) {
+                if (context.getRenderedSql().contains("UPDATE entity_extension")) {
+                  updates.add(context.getRenderedSql());
+                }
+              }
+            });
+    return updates;
   }
 
   private static int countWithStage(Handle handle, String id) {
