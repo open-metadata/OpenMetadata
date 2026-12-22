@@ -70,7 +70,6 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
-import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Lists;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.Tags;
@@ -249,11 +248,11 @@ public class SearchRepository {
           taskId -> searchClient.childUpdateStatus(taskId), SearchRepository::lastChangeOf);
   // Vector chunks keep their own copy of the access fields, which the update-by-query above does
   // not reach; the children's chunks are rewritten from the entities instead.
-  private ChildChunkAccessRefresh childChunkAccess =
+  private final ChildChunkAccessRefresh childChunkAccess =
       ChildChunkAccessRefresh.forServer(this::vectorServiceForChunkRefresh);
   // Rewrites the owners and domains of a parent's descendants from the catalog, off the request
   // thread (ADR:2026-12-16-inherited-owners-and-domains-in-search-follow-the-nearest-source).
-  private InheritedReferenceReconciler inheritedReferences =
+  private final InheritedReferenceReconciler inheritedReferences =
       InheritedReferenceReconciler.forServer(this::reconcileInheritedReferences);
   // The lookup of the repository of an entity type that the inherited reference work reads the
   // catalog through; one provider for the reconcile, the moved assets and the list propagation.
@@ -4164,16 +4163,6 @@ public class SearchRepository {
         .withFieldsDeleted(listOrEmpty(change.getFieldsDeleted()).stream().filter(kept).toList());
   }
 
-  @VisibleForTesting
-  void useInheritedReferences(final InheritedReferenceReconciler reconciler) {
-    inheritedReferences = reconciler;
-  }
-
-  @VisibleForTesting
-  void useChildChunkAccess(final ChildChunkAccessRefresh refresh) {
-    childChunkAccess = refresh;
-  }
-
   void reconcileInheritedReferences(final InheritedReferenceReconciler.Reconcile reconcile)
       throws IOException {
     inheritedReferenceLists.reconcile(reconcile, nestedChunkRefresh(reconcile));
@@ -4182,8 +4171,7 @@ public class SearchRepository {
   // A nested glossary term is matched by no parent field of a term above its parent, so the chunk
   // refresh that lists a parent's children misses it; its chunks are refreshed from the pages the
   // reconcile wrote. The other hierarchies' children carry every ancestor's id.
-  @VisibleForTesting
-  Consumer<List<EntityReference>> nestedChunkRefresh(
+  private Consumer<List<EntityReference>> nestedChunkRefresh(
       final InheritedReferenceReconciler.Reconcile reconcile) {
     return Entity.GLOSSARY_TERM.equals(reconcile.parentType())
         ? page -> {
