@@ -1530,7 +1530,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     storeTermRelations(entity);
   }
 
-  private void storeTermRelations(GlossaryTerm entity) {
+  void storeTermRelations(GlossaryTerm entity) {
     for (TermRelation termRelation : listOrEmpty(entity.getRelatedTerms())) {
       storeTermRelation(entity.getId(), termRelation, entity.getUpdatedBy());
     }

@@ -2159,9 +2159,10 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       } catch (Exception e) {
         LOG.error("Error in batch DB operation for {}, falling back to individual ops", type, e);
         // Fallback to individual operations
+        List<EntityInterface<?>> written = new ArrayList<>();
         for (PendingEntityOperation op : ops) {
           try {
-            pendingSearchIndexUpdates.add(writeAlone(repository, op.entity));
+            written.add(writeAlone(repository, op.entity));
             // Count successful individual operations as passed
             importResult.withNumberOfRowsPassed(importResult.getNumberOfRowsPassed() + 1);
           } catch (Exception ex) {
@@ -2172,6 +2173,8 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
             importResult.withNumberOfRowsFailed(importResult.getNumberOfRowsFailed() + 1);
           }
         }
+        afterWritingAlone(written);
+        pendingSearchIndexUpdates.addAll(written);
       }
     }
 
@@ -2206,6 +2209,9 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       EntityRepository<EntityInterface<?>> repository, EntityInterface<?> entity) {
     return repository.createOrUpdate(null, entity, importedBy).getEntity();
   }
+
+  /** Called once the rows of a batch that failed are written one by one, with the stored ones. */
+  protected void afterWritingAlone(List<EntityInterface<?>> written) {}
 
   protected boolean hasPendingEntity(String entityType, String fqn) {
     return pendingEntityOperations.stream()

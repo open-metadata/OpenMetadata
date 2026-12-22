@@ -750,6 +750,15 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       return written;
     }
 
+    // As in a batch, a row that leaves the cell empty does not take away a relation that the row
+    // of the other term names.
+    @Override
+    protected void afterWritingAlone(List<EntityInterface<?>> written) {
+      GlossaryTermRepository terms =
+          (GlossaryTermRepository) Entity.getEntityRepository(GLOSSARY_TERM);
+      written.forEach(term -> terms.storeTermRelations((GlossaryTerm) term));
+    }
+
     /**
      * A row that changes the values of a term that exists needs EditPropertyValues on it, on top
      * of what every row needs, so a deny of that operation holds in an import as it does in a patch.

@@ -164,15 +164,24 @@ class GlossaryCsvMoveIT {
   // Rows of one batch are one edit: the other term's row, which leaves the cell empty, does not
   // take the relation away.
   @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  void relatedTermNamedByAMovedRowIsKept(final boolean isMovedRowLast) throws IOException {
+  @CsvSource({"true, false", "false, false", "true, true", "false, true"})
+  void relatedTermNamedByAMovedRowIsKept(
+      final boolean isMovedRowLast, final boolean isARowRefusedByTheWrite) throws IOException {
     final String moved = createTermUnder("oldParent", "term");
     createTerm(glossary, "", "other");
     final String movedRow = fqn("newParent") + ",term,,d,," + fqn("other") + ",,,,,Approved,,,,\n";
     final String otherRow = row("", "other");
 
-    importFile(isMovedRowLast ? otherRow + movedRow : movedRow + otherRow);
+    createSystemTerm();
+    final String refusedRow = isARowRefusedByTheWrite ? row("newParent", "system") : "";
 
+    final JsonNode result =
+        importRows((isMovedRowLast ? otherRow + movedRow : movedRow + otherRow) + refusedRow);
+
+    assertEquals(
+        isARowRefusedByTheWrite ? 1 : 0,
+        result.path("numberOfRowsFailed").asInt(),
+        result.toString());
     final JsonNode stored = get("/v1/glossaryTerms/" + moved + "?fields=relatedTerms");
     assertEquals(
         fqn("other"),
@@ -321,12 +330,7 @@ class GlossaryCsvMoveIT {
   void moveThatTheWriteRefusesFailsOnlyItsOwnRow() throws IOException {
     final String before = createTermUnder("oldParent", "before");
     final String child = createTermUnder("oldParent.before", "child");
-    final String system =
-        id(
-            post(
-                "/v1/glossaryTerms",
-                "{'name':'system','description':'d','glossary':'%s','provider':'system'}",
-                glossary));
+    final String system = createSystemTerm();
     final String after = createTermUnder("oldParent", "after");
     final String table = id(createTable(suffix, label(fqn("oldParent.after"), "Glossary")));
     final String stays = createTermUnder("oldParent", "stays");
@@ -586,6 +590,14 @@ class GlossaryCsvMoveIT {
 
   private String createTermUnder(final String parent, final String name) throws IOException {
     return id(createTerm(glossary, "'parent':'" + fqn(parent) + "',", name));
+  }
+
+  private String createSystemTerm() throws IOException {
+    return id(
+        post(
+            "/v1/glossaryTerms",
+            "{'name':'system','description':'d','glossary':'%s','provider':'system'}",
+            glossary));
   }
 
   private void createDomainWithProduct(final String name) throws IOException {
