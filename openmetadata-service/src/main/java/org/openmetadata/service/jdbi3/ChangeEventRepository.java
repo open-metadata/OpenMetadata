@@ -33,7 +33,11 @@ import org.openmetadata.service.jdbi3.AccessControlDAOs.ChangeEventDAO.ChangeEve
 
 @Repository
 public class ChangeEventRepository {
-  static final int MAX_FILTER_BATCHES = 10;
+  // A filtered page refills from the following events as a listing does, up to 5 reads or 1000
+  // scanned events, then returns short
+  // (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read).
+  static final int MAX_FILTER_BATCHES = 5;
+  static final int MAX_FILTER_SCANNED_EVENTS = 1000;
   private static final int MIN_FILTER_BATCH_SIZE = 100;
   private static final int MAX_FILTER_BATCH_SIZE = 1000;
   private final CollectionDAO.ChangeEventDAO dao;
@@ -105,8 +109,16 @@ public class ChangeEventRepository {
     List<FilteredEvent> collected = new ArrayList<>();
     long cursorOffset = query.afterOffset();
     String rawAfterCursor = null;
-    for (int batch = 0; batch < MAX_FILTER_BATCHES && collected.size() < query.limit(); batch++) {
-      Page page = fetchMergedPage(query, cursorOffset, batchLimit);
+    int scanned = 0;
+    for (int batch = 0;
+        batch < MAX_FILTER_BATCHES
+            && scanned < MAX_FILTER_SCANNED_EVENTS
+            && collected.size() < query.limit();
+        batch++) {
+      Page page =
+          fetchMergedPage(
+              query, cursorOffset, Math.min(batchLimit, MAX_FILTER_SCANNED_EVENTS - scanned));
+      scanned += page.records().size();
       collected.addAll(filterBatch(page.records(), filter));
       rawAfterCursor = page.afterCursor();
       if (rawAfterCursor == null) {

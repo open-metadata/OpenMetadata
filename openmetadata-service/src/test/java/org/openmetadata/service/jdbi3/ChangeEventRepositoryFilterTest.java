@@ -138,10 +138,39 @@ class ChangeEventRepositoryFilterTest {
     assertTrue(page.getData().isEmpty());
     assertEquals(0, page.getPaging().getTotal());
     assertEquals(ChangeEventRepository.MAX_FILTER_BATCHES, filterCalls.get());
-    assertEquals("20", RestUtil.decodeCursor(page.getPaging().getAfter()));
+    assertEquals(
+        String.valueOf(ChangeEventRepository.MAX_FILTER_BATCHES * 2),
+        RestUtil.decodeCursor(page.getPaging().getAfter()));
     verify(dao, times(ChangeEventRepository.MAX_FILTER_BATCHES))
         .listAfter(
             eq(EventType.ENTITY_CREATED), anyList(), anyLong(), anyLong(), anyLong(), anyInt());
+  }
+
+  @Test
+  void filteredListStopsOnceItHasScannedTheEventBudget() {
+    final List<ChangeEventRecord> store = new ArrayList<>();
+    for (int i = 1; i <= ChangeEventRepository.MAX_FILTER_SCANNED_EVENTS * 2; i++) {
+      store.add(record(i, UUID.randomUUID()));
+    }
+    stubDao(store);
+    final AtomicInteger scanned = new AtomicInteger();
+    final Query query =
+        new Query(0L, Long.MAX_VALUE, List.of("table"), List.of(), List.of(), List.of(), 0L, 100);
+
+    final ResultList<ChangeEvent> page =
+        repository.list(
+            query,
+            events -> {
+              scanned.addAndGet(events.size());
+              return List.of();
+            },
+            400);
+
+    assertTrue(page.getData().isEmpty());
+    assertEquals(ChangeEventRepository.MAX_FILTER_SCANNED_EVENTS, scanned.get());
+    assertEquals(
+        String.valueOf(ChangeEventRepository.MAX_FILTER_SCANNED_EVENTS),
+        RestUtil.decodeCursor(page.getPaging().getAfter()));
   }
 
   private void stubDao(List<ChangeEventRecord> store) {
