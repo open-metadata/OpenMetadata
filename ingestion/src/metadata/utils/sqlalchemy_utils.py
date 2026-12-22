@@ -153,6 +153,7 @@ def _reflect_schema(inspector, connection, schema_name: str, reflection_options:
     The schema is reflected at once where it can be. One table SQLAlchemy can't
     reflect, such as one with a column type it can't build, fails that call, so
     the tables are then reflected one by one and only that table loses its DDL.
+    ADR:2026-12-22-a-table-that-cant-be-reflected-costs-only-its-own-ddl
     """
     if inspector.dialect.name not in UNNORMALIZED_TABLE_NAME_DIALECTS:
         meta = MetaData()
@@ -225,6 +226,8 @@ def _resolve_foreign_keys(table: Table, meta: MetaData, connection, reflection_o
     for constraint in list(table.foreign_key_constraints):
         if _is_resolved(constraint):
             continue
+        # No schema means the connection's default one (dialects name the schema of a
+        # same-schema target), which is where Table(schema=None) reflects it from.
         schema, table_name, _ = constraint.elements[0]._column_tokens  # pylint: disable=protected-access
         target = (schema, table_name)
         if target not in failed:
