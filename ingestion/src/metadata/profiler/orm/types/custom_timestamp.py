@@ -17,10 +17,6 @@ Expand sqlalchemy types to map them to OpenMetadata DataType
 
 from sqlalchemy.sql.sqltypes import TIMESTAMP, TypeDecorator
 
-from metadata.utils.logger import profiler_logger
-
-logger = profiler_logger()
-
 
 class CustomTimestamp(TypeDecorator):
     """
