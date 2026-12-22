@@ -8,12 +8,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,6 +38,7 @@ import org.openmetadata.schema.api.search.RankingStage;
 import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.api.search.TermBoost;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.search.IndexMapping;
 import org.openmetadata.search.IndexMappingLoader;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.SystemSettingsException;
@@ -44,6 +49,7 @@ import org.openmetadata.service.search.SearchSourceBuilderFactory;
 import org.openmetadata.service.util.EntityUtil;
 
 class SearchSettingsHandlerTest {
+  private static final List<String> MAPPING_LANGUAGES = List.of("en", "jp", "ko", "ru", "zh");
 
   private SearchSettingsHandler searchSettingsHandler;
   private SearchSettings defaultSearchSettings;
@@ -725,6 +731,75 @@ class SearchSettingsHandlerTest {
         "pendingMappingFix lists aggregation fields that are now mapped; remove them so the guard "
             + "catches regressions on them too: "
             + staleAllowlist);
+  }
+
+  /**
+   * Search fields some language's mapping does not declare, as {@code asset|field}. Pre-existing and
+   * not yet triaged: a field the engine maps dynamically on first write (such as {@code fqnParts})
+   * still works, a missing subfield never does. Remove an entry once every language maps it.
+   */
+  private static final Set<String> PENDING_SEARCH_FIELD_FIX =
+      Set.of(
+          "dashboard|messageSchema.schemaFields.description",
+          "glossaryTerm|glossary.displayName",
+          "page|fqnParts",
+          "page|name.ngram",
+          "storedProcedure|fqnParts",
+          "table|columns.displayName.keyword",
+          "tag|classification.displayName",
+          "tag|fqnParts",
+          "worksheet|columnNamesFuzzy",
+          "worksheet|columns.displayName.keyword");
+
+  @Test
+  void everyConfiguredSearchFieldExistsInItsIndexMappingInEveryLanguage() {
+    // The engine skips a query clause on a field the index does not have, with no error, so a
+    // search field missing from a mapping silently stops matching. The query asset searched
+    // displayName.keyword, three ngram fields and queryText, none of which its mapping had.
+    assertEquals(
+        PENDING_SEARCH_FIELD_FIX,
+        unmappedSearchFields(),
+        "Configured search fields must exist in every language's mapping of their asset; remove "
+            + "a PENDING_SEARCH_FIELD_FIX entry once it does");
+  }
+
+  private Set<String> unmappedSearchFields() {
+    final Map<String, IndexMapping> indexMappings =
+        IndexMappingLoader.getInstance().getIndexMapping();
+    final Set<String> unmapped = new TreeSet<>();
+    for (AssetTypeConfiguration asset : defaultSearchSettings.getAssetTypeConfigurations()) {
+      for (Set<String> mapped : mappedPathsPerLanguage(indexMappings.get(asset.getAssetType()))) {
+        CommonUtil.listOrEmpty(asset.getSearchFields()).stream()
+            .map(FieldBoost::getField)
+            .filter(field -> !mapped.contains(field))
+            .forEach(field -> unmapped.add(asset.getAssetType() + "|" + field));
+      }
+    }
+    return unmapped;
+  }
+
+  private static List<Set<String>> mappedPathsPerLanguage(IndexMapping indexMapping) {
+    final List<Set<String>> perLanguage = new ArrayList<>();
+    for (String language : MAPPING_LANGUAGES) {
+      final String file = indexMapping == null ? null : indexMapping.getIndexMappingFile(language);
+      try (InputStream in =
+          file == null
+              ? null
+              : SearchSettingsHandlerTest.class.getClassLoader().getResourceAsStream(file)) {
+        if (in != null) {
+          final Set<String> paths = new HashSet<>();
+          collectMappingPaths(
+              IndexMappingProperties.topLevel(
+                  JsonUtils.readTree(new String(in.readAllBytes(), StandardCharsets.UTF_8))),
+              "",
+              paths);
+          perLanguage.add(paths);
+        }
+      } catch (IOException e) {
+        throw new UncheckedIOException("Cannot read " + file, e);
+      }
+    }
+    return perLanguage;
   }
 
   @Test
