@@ -18,10 +18,9 @@ import { ClientErrors, ErrorTypes } from '../enums/Axios.enum';
 import i18n from './i18next/LocalUtil';
 import { getErrorText } from './StringUtils';
 
-// A JSON patch built from a stale copy targets a member the server no longer has, and the
-// server's message embeds the whole entity JSON.
+// A JSON patch built from a stale copy targets a member the server no longer has.
 const STALE_PATCH_ERROR =
-  /^The JSON Object '[\s\S]*' contains no mapping for the name '/;
+  /^JSON Patch operation \d+ \(.+\) does not apply to the current version of the entity(: .+)?$/;
 
 interface AxiosErrorResolution {
   errorMessage: string | JSX.Element;
