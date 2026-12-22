@@ -115,7 +115,12 @@ describe('AddAdmin', () => {
     }
   );
 
-  it.each([{ isAdmin: true }, { deleted: true }, { isBot: true }])(
+  it.each([
+    { isAdmin: true },
+    { deleted: true },
+    { isBot: true },
+    { email: 'changed@example.com' },
+  ])(
     'skips the write if eligibility changes after selection (%j)',
     async (change) => {
       jest.mocked(getUserById).mockResolvedValue({ ...member, ...change });

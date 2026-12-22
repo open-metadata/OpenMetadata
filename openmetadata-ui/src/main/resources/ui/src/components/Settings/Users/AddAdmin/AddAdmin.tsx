@@ -123,10 +123,13 @@ const AddAdmin = ({ onCreate, onPromoted, size }: AddAdminProps) => {
     setSaving(true);
     setError('');
     try {
-      // The search index can lag a deletion or a grant by another admin.
+      // The search index can lag an email change, deletion or grant by another admin.
       const user = await getUserById(selected.id);
+      const sameAccount =
+        user.id === selected.id &&
+        getUserIdentifier(user) === getUserIdentifier(selected);
       if (
-        user.id !== selected.id ||
+        !sameAccount ||
         user.deleted ||
         user.isBot ||
         user.id === currentUserId
@@ -135,7 +138,7 @@ const AddAdmin = ({ onCreate, onPromoted, size }: AddAdminProps) => {
         setError(
           t('message.no-entity-found-for-name', {
             entity: t('label.user'),
-            name: selected.name,
+            name: getUserIdentifier(selected),
           })
         );
         void refetch();
