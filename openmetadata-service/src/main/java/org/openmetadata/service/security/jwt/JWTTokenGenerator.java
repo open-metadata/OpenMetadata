@@ -28,6 +28,7 @@ import com.auth0.jwt.exceptions.JWTCreationException;
 import com.auth0.jwt.exceptions.JWTDecodeException;
 import com.auth0.jwt.interfaces.Claim;
 import com.auth0.jwt.interfaces.DecodedJWT;
+import com.google.common.annotations.VisibleForTesting;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.interfaces.ECPrivateKey;
@@ -95,6 +96,7 @@ public class JWTTokenGenerator {
   private Map<String, String> principalClaimsMapping = Map.of();
   private String emailClaim;
 
+  @VisibleForTesting
   JWTTokenGenerator() {
     /* Package-private for same-package isolated test instances; production code uses getInstance(). */
   }

@@ -32,6 +32,7 @@ import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PublicKey;
+import java.security.interfaces.RSAPublicKey;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -227,15 +228,19 @@ class MlDsaJwtSigningTest {
 
   @Test
   void jwksEntryMatchesReturnsFalseForMalformedBase64UrlFields() throws Exception {
-    final PublicKey rsaPublicKey = generateRsaKeyPair(2048).getPublic();
+    final RSAPublicKey rsaPublicKey = (RSAPublicKey) generateRsaKeyPair(2048).getPublic();
     final PublicKey mlDsaPublicKey = generateMlDsaKeyPair(Variant.ML_DSA_65).getPublic();
     final String kid = "malformed-kid";
+    final String validModulus =
+        Base64.getUrlEncoder().encodeToString(rsaPublicKey.getModulus().toByteArray());
     final JsonNode badModulus =
         JsonUtils.readTree(
             "{\"kty\":\"RSA\",\"kid\":\"malformed-kid\",\"n\":\"***not-base64***\",\"e\":\"AQAB\"}");
     final JsonNode badExponent =
         JsonUtils.readTree(
-            "{\"kty\":\"RSA\",\"kid\":\"malformed-kid\",\"n\":\"AQAB\",\"e\":\"***not-base64***\"}");
+            "{\"kty\":\"RSA\",\"kid\":\"malformed-kid\",\"n\":\""
+                + validModulus
+                + "\",\"e\":\"***not-base64***\"}");
     final JsonNode badAkpPub =
         JsonUtils.readTree(
             "{\"kty\":\"AKP\",\"kid\":\"malformed-kid\",\"alg\":\"ML-DSA-65\",\"pub\":\"***not-base64***\"}");
