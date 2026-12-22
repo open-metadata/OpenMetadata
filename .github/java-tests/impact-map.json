@@ -1151,7 +1151,6 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Column*",
         "openmetadata-spec/src/main/resources/json/schema/entity/column/**",
         "openmetadata-spec/src/main/resources/json/schema/api/data/*Column*",
-        "openmetadata-spec/src/main/resources/json/schema/api/data/*column*",
         "openmetadata-spec/src/main/resources/json/schema/api/data/updateColumn.json"
       ],
       "tests": [

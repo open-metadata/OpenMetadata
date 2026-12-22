@@ -153,7 +153,6 @@
         "openmetadata-ui/src/main/resources/ui/src/pages/DatabaseSchemaVersionPage/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/DatabaseVersionPage/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/ServiceVersionPage/**",
-        "openmetadata-ui/src/main/resources/ui/src/pages/ColumnBulkOperations/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/CustomizeDetailsPage/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/entity/**"
       ],
@@ -1660,15 +1659,6 @@
         "playwright/e2e/Features/BulkEditEntity.spec.ts",
         "playwright/e2e/Features/BulkImport.spec.ts"
       ]
-    },
-    {
-      "_comment": "The ColumnBulkOperations page and columnAPI. Mapped to no specs: their Playwright checks moved to browser tests under src/test/browser/, which run outside this suite.",
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/src/pages/ColumnBulkOperations/**",
-        "openmetadata-ui/src/main/resources/ui/src/rest/columnAPI.ts"
-      ],
-      "projects": ["chromium"],
-      "specs": []
     },
     {
       "_comment": "Customize pages (Details and AppMode sidebar) plus the customizable-widgets component tree feed the CustomizeDetailPage and CustomizeNavigation specs. Data Insight is included because the customize flow ships a data-insight preview.",
