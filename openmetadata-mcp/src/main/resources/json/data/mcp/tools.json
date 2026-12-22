@@ -1376,6 +1376,60 @@
       }
     },
     {
+      "name": "create_term_relation",
+      "title": "Create Term Relation",
+      "description": "Add one typed relationship from a glossary term to another, recorded as AI-suggested. The other term shows the inverse, such as hasPart for partOf. Pick relationType from the relationship types that search_metadata lists with entityType='relationshipType'. Requires ViewAll on both terms and EditAll on the source. Writes take effect immediately - confirm the terms and the type with the user before calling. When an approval workflow holds the write instead, the response has _operation \"pendingApproval\" and a changeRequestId, and nothing changes until a reviewer approves: tell the user it was submitted for approval, not applied.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sourceTermFqn": {
+            "type": "string",
+            "description": "fullyQualifiedName of the term the relationship starts from. This term is edited."
+          },
+          "targetTermFqn": {
+            "type": "string",
+            "description": "fullyQualifiedName of the term it points to."
+          },
+          "relationType": {
+            "type": "string",
+            "description": "Name of a relationship type, such as partOf. Read as: source partOf target. broader means the target is the broader term."
+          }
+        },
+        "required": [
+          "sourceTermFqn",
+          "targetTermFqn",
+          "relationType"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "_operation": {
+            "description": "updated, unchanged when the source already has this relationship to the target, or pendingApproval when it has not been applied."
+          },
+          "id": {
+            "description": "Source term identifier."
+          },
+          "fullyQualifiedName": {
+            "description": "Source term name."
+          },
+          "version": {
+            "description": "Published source version."
+          },
+          "changeRequestId": {
+            "description": "Review request when approval is pending."
+          }
+        }
+      }
+    },
+    {
       "name": "patch_entity",
       "title": "Patch Entity",
       "annotations": {
