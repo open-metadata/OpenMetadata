@@ -1761,6 +1761,7 @@
     "grid": "Rutnät",
     "group": "Grupp",
     "group-by": "Gruppera efter",
+    "group-by-layer": "Gruppera efter lager",
     "group-count_few": "<0>{{count}}</0> grupper",
     "group-count_many": "<0>{{count}}</0> grupper",
     "group-count_one": "<0>{{count}}</0> grupp",

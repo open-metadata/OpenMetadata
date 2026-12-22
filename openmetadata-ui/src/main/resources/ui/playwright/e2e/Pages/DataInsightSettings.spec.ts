@@ -13,7 +13,22 @@
 
 import test, { expect } from '@playwright/test';
 import { GlobalSettingOptions } from '../../constant/settings';
-import { getApiContext, redirectToHomePage } from '../../utils/common';
+import {
+  getApiContext,
+  redirectToHomePage,
+  toastNotification,
+} from '../../utils/common';
+import {
+  customFormatDateTime,
+  getCurrentMillis,
+  getEpochMillisForFutureDays,
+  pickDateInCorePicker,
+} from '../../utils/dateTime';
+import {
+  expectScheduleFrequencySelected,
+  selectScheduleFrequency,
+  setScheduleTime,
+} from '../../utils/scheduleInterval';
 import { settingClick } from '../../utils/sidebar';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
@@ -31,6 +46,110 @@ test.describe.serial(
 
       await settingClick(page, GlobalSettingOptions.APPLICATIONS);
       await appsResponse;
+    });
+
+    test('Edit data insight application', async ({ page }) => {
+      const appResponse = page.waitForResponse(
+        `/api/v1/apps/name/DataInsightsApplication?fields=owners%2Cpipelines&include=all`
+      );
+
+      await page.click(
+        '[data-testid="data-insights-application-card"] [data-testid="config-btn"]'
+      );
+
+      await appResponse;
+
+      await page.getByTestId('edit-button').click();
+
+      await selectScheduleFrequency(page, 'day');
+      await setScheduleTime(page, {
+        hour: '06',
+        minute: '00',
+        period: 'AM',
+      });
+
+      await page
+        .getByTestId('update-schedule-modal')
+        .getByTestId('deploy-button')
+        .click();
+
+      await toastNotification(page, 'Schedule saved successfully');
+
+      await expect(page.locator('[data-testid="cron-string"]')).toContainText(
+        'At 06:00 AM'
+      );
+    });
+
+    test('Uninstall application', async ({ page }) => {
+      const appResponse = page.waitForResponse(
+        `/api/v1/apps/name/DataInsightsApplication?fields=*`
+      );
+
+      await page.click(
+        '[data-testid="data-insights-application-card"] [data-testid="config-btn"]'
+      );
+
+      await appResponse;
+
+      await page.click('[data-testid="manage-button"]');
+
+      await page.click('[data-testid="uninstall-button-title"]');
+
+      await page.click('[data-testid="save-button"]');
+
+      await toastNotification(page, 'Application uninstalled successfully');
+
+      await expect(
+        page.locator('[data-testid="data-insights-application-card"]')
+      ).toBeHidden();
+    });
+
+    test('Install application', async ({ page }) => {
+      await page.click('[data-testid="add-application"]');
+
+      await page.click(
+        '[data-testid="data-insights-application-card"] [data-testid="config-btn"]'
+      );
+
+      await page.click('[data-testid="install-application"]');
+
+      await page.click('[data-testid="save-button"]');
+
+      // Enable backfill configuration
+      // The switch input carries the field id but is visually hidden; click its label.
+      await page
+        .locator('label', {
+          has: page.locator('#root\\/backfillConfiguration\\/enabled'),
+        })
+        .click();
+
+      // Set start and end dates in the design-system date pickers; the field id sits on the
+      // picker group, whose calendar button is the trigger.
+      const datePickerTrigger = (fieldId: string) =>
+        page.locator(`[id="${fieldId}"]`).getByRole('button');
+      await pickDateInCorePicker(
+        page,
+        datePickerTrigger('root/backfillConfiguration/startDate'),
+        customFormatDateTime(getCurrentMillis(), 'yyyy-MM-dd')
+      );
+      await pickDateInCorePicker(
+        page,
+        datePickerTrigger('root/backfillConfiguration/endDate'),
+        customFormatDateTime(getEpochMillisForFutureDays(5), 'yyyy-MM-dd')
+      );
+
+      await page.click('[data-testid="submit-btn"]');
+
+      await selectScheduleFrequency(page, 'day');
+      await expectScheduleFrequencySelected(page, 'day');
+
+      await page.click('[data-testid="deploy-button"]');
+
+      // Verify the application card is visible
+
+      await expect(
+        page.locator('[data-testid="data-insights-application-card"]')
+      ).toBeVisible();
     });
 
     if (process.env.PLAYWRIGHT_IS_OSS) {
