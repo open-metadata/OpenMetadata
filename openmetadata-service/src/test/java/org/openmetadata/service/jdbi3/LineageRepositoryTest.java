@@ -16,6 +16,8 @@ package org.openmetadata.service.jdbi3;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
@@ -56,6 +58,7 @@ import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.*;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
@@ -1883,6 +1886,86 @@ class LineageRepositoryTest {
                 .withId(toId)
                 .withType(Entity.TOPIC)
                 .withFullyQualifiedName(toFqn));
+  }
+
+  /**
+   * A filtered page keeps a listed asset's edge from a parent it does not list; an export that
+   * includes deleted assets reads that parent whether or not it is deleted.
+   */
+  @Test
+  void testExportByEntityCountCsvAsync_ReadsAnUnlistedDeletedParentWhenItIncludesDeleted()
+      throws Exception {
+    UUID rootId = UUID.randomUUID();
+    UUID childId = UUID.randomUUID();
+    UUID parentId = UUID.randomUUID();
+    String rootFqn = "db.schema.export_root";
+    String childFqn = "db.schema.listed_child";
+    String parentFqn = "db.schema.retired_parent";
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    nodes.put(rootFqn, tableNode(rootId, rootFqn));
+    nodes.put(childFqn, tableNode(childId, childFqn));
+    Map<String, EsLineageData> edges = new HashMap<>();
+    edges.put(
+        "e1",
+        new EsLineageData()
+            .withDocId("e1")
+            .withFromEntity(
+                new RelationshipRef()
+                    .withId(parentId)
+                    .withType(Entity.TABLE)
+                    .withFullyQualifiedName(parentFqn))
+            .withToEntity(
+                new RelationshipRef()
+                    .withId(childId)
+                    .withType(Entity.TABLE)
+                    .withFullyQualifiedName(childFqn)));
+    when(searchRepository.searchLineageByEntityCount(any(), any()))
+        .thenReturn(
+            new SearchLineageResult()
+                .withNodes(nodes)
+                .withUpstreamEdges(new HashMap<>())
+                .withDownstreamEdges(edges));
+    when(storedTables.getAllowedFields()).thenReturn(Set.of(Entity.FIELD_OWNERS));
+    mockedEntity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(storedTables);
+    Table retiredParent =
+        new Table()
+            .withId(parentId)
+            .withName("retired_parent")
+            .withFullyQualifiedName(parentFqn)
+            .withDeleted(true);
+    mockedEntity
+        .when(() -> Entity.getEntities(anyList(), anyString(), eq(Include.ALL)))
+        .thenReturn(List.of(retiredParent));
+    mockedEntity
+        .when(() -> Entity.getEntities(anyList(), anyString(), eq(Include.NON_DELETED)))
+        .thenReturn(List.of());
+
+    String withDeleted =
+        new LineageRepository()
+            .exportByEntityCountCsvAsync(
+                rootFqn, LineageDirection.DOWNSTREAM, 0, 10, 1, 1, null, true, "table", "*");
+    String withoutDeleted =
+        new LineageRepository()
+            .exportByEntityCountCsvAsync(
+                rootFqn, LineageDirection.DOWNSTREAM, 0, 10, 1, 1, null, false, "table", "*");
+
+    assertTrue(withDeleted.contains(parentFqn), withDeleted);
+    assertFalse(withoutDeleted.contains(parentFqn), withoutDeleted);
+  }
+
+  private static NodeInformation tableNode(UUID id, String fqn) {
+    return new NodeInformation()
+        .withEntity(
+            new HashMap<>(
+                Map.of(
+                    "id",
+                    id.toString(),
+                    "entityType",
+                    Entity.TABLE,
+                    "fullyQualifiedName",
+                    fqn,
+                    "name",
+                    fqn)));
   }
 
   /** Guards ADR:2026-12-09-lineage-csv-export-columns-are-append-only. */

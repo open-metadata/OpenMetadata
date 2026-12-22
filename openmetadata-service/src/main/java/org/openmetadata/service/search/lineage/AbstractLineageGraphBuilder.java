@@ -14,6 +14,7 @@ import static org.openmetadata.service.util.LineageUtil.getNodeInformation;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -30,6 +31,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
@@ -329,14 +331,14 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   public void invalidateLineageCacheForFqn(String fqn) {
     if (!nullOrEmpty(fqn)) {
       cache.invalidateIfGraphContains(fqn);
-      walks.invalidateAll();
+      forgetWalks();
     }
   }
 
   /** Drops the entire lineage graph cache. */
   public void invalidateAllLineageCache() {
     cache.invalidateAll();
-    walks.invalidateAll();
+    forgetWalks();
   }
 
   protected SearchLineageResult applyEntityCountPagination(
@@ -579,28 +581,50 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
    * Walks reused across the pages, node filters and counts a user reads from one lineage. Lineage
    * writes on this server clear it; the expiry bounds how stale another server's writes leave it.
    */
-  private final Cache<LineageWalkKey, LineageDepths> walks =
+  private final Cache<CachedWalkKey, LineageDepths> walks =
       Caffeine.newBuilder()
           .maximumWeight(WALK_CACHE_MAX_NODES)
-          .weigher((LineageWalkKey key, LineageDepths depths) -> Math.max(1, depths.size()))
+          .weigher((CachedWalkKey key, LineageDepths depths) -> Math.max(1, depths.size()))
           .expireAfterWrite(WALK_CACHE_TTL)
           .build();
+
+  /** A walk as cached: keyed by the lineage generation it was walked in. */
+  private record CachedWalkKey(long generation, LineageWalkKey walk) {}
+
+  /**
+   * Advanced by every lineage write on this server. A walk still running when a write lands is
+   * cached under the generation it started in, which no later read asks for.
+   */
+  private final AtomicLong lineageGeneration = new AtomicLong();
+
+  private void forgetWalks() {
+    lineageGeneration.incrementAndGet();
+    walks.invalidateAll();
+  }
 
   /**
    * The nodes a walk from the root reaches within {@code key.depth()} hops, each at the shallowest
    * depth it is reached. A walk goes on only through nodes {@code counted} holds (every node when
    * it is null); only a walk over every node is cached, since {@code counted} differs per caller.
+   * Concurrent reads of one uncached walk share a single walk.
    */
   protected LineageDepths walkDepths(LineageWalkKey key, Set<String> counted) throws IOException {
     if (counted != null) {
       return walk(key, counted);
     }
-    LineageDepths depths = walks.getIfPresent(key);
-    if (depths == null) {
-      depths = walk(key, null);
-      walks.put(key, depths);
+    try {
+      return walks.get(
+          new CachedWalkKey(lineageGeneration.get(), key),
+          cached -> {
+            try {
+              return walk(cached.walk(), null);
+            } catch (IOException e) {
+              throw new UncheckedIOException(e);
+            }
+          });
+    } catch (UncheckedIOException e) {
+      throw e.getCause();
     }
-    return depths;
   }
 
   private LineageDepths walk(LineageWalkKey key, Set<String> counted) throws IOException {
@@ -709,7 +733,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
                 depth,
                 getStructuralFilterOnly(request.getQueryFilter()),
                 Boolean.TRUE.equals(request.getIncludeDeleted()),
-                false,
+                Boolean.TRUE.equals(request.getIsConnectedVia()),
                 request.getStartTime(),
                 request.getEndTime()),
             counted);

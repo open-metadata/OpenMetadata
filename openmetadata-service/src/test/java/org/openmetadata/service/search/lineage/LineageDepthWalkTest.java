@@ -197,6 +197,34 @@ class LineageDepthWalkTest {
   }
 
   @Test
+  void aWalkRunningWhenLineageChangesIsNotServedAfterTheChange() throws Exception {
+    builder.edge(ROOT, "a").edge("a", "b");
+    builder.duringNextHop = () -> builder.invalidateLineageCacheForFqn(fqn("a"));
+
+    builder.entityCountPage(emptyResult(), downstream(3, 0, 50, null), null);
+    int hopsOfTheInterruptedWalk = builder.hops;
+    builder.entityCountPage(emptyResult(), downstream(3, 0, 50, null), null);
+
+    assertTrue(
+        builder.hops > hopsOfTheInterruptedWalk, "a walk the write overtook must not be reused");
+  }
+
+  @Test
+  void aPipelineConnectedPageAndItsCountsShareOneWalk() throws Exception {
+    builder.edge(ROOT, "a").edge("a", "b");
+    EntityCountLineageRequest request = downstream(3, 0, 50, null).withIsConnectedVia(true);
+
+    builder.entityCountPage(emptyResult(), request, null);
+    int hopsOfThePage = builder.hops;
+    Map<Integer, Integer> counts =
+        builder.walkedDepthCounts(
+            builder.countWalkKey(request, LineageDirection.DOWNSTREAM, 3), null, null);
+
+    assertEquals(Map.of(1, 1, 2, 1), counts);
+    assertEquals(hopsOfThePage, builder.hops);
+  }
+
+  @Test
   void aWalkGoesOnlyThroughNodesTheCallerMaySeeAndIsNotShared() throws Exception {
     builder.edge(ROOT, "visible").edge(ROOT, "hidden").edge("hidden", "behind");
     Set<String> counted = Set.of(fqn("visible"));
@@ -253,6 +281,7 @@ class LineageDepthWalkTest {
     private final Set<String> lookerFqns = new HashSet<>();
     private final Set<String> hydrated = new HashSet<>();
     private int hops;
+    private Runnable duringNextHop;
 
     GraphBuilder() {
       super(LineageGraphConfiguration.getDefault(), inMemoryCache());
@@ -319,6 +348,11 @@ class LineageDepthWalkTest {
         boolean includeDeleted,
         List<String> fields) {
       hops++;
+      if (duringNextHop != null) {
+        Runnable action = duringNextHop;
+        duringNextHop = null;
+        action.run();
+      }
       return documents.values().stream()
           .filter(document -> matchesAny(document, terms))
           .map(document -> (Map<String, Object>) new HashMap<>(document))

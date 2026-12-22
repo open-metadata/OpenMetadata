@@ -2363,7 +2363,7 @@ public class LineageRepository {
 
       JsonNode upstreamEdges = rootNode.path("upstreamEdges");
       JsonNode downstreamEdges = rootNode.path("downstreamEdges");
-      addEdgeEnds(entityMap, upstreamEdges, downstreamEdges);
+      addEdgeEnds(entityMap, upstreamEdges, downstreamEdges, deleted);
 
       StringWriter csvContent = new StringWriter();
       CSVWriter csvWriter = new CSVWriter(csvContent);
@@ -2380,11 +2380,16 @@ public class LineageRepository {
 
   /**
    * Loads the edge ends a page does not list. A node a filter shows keeps its edge toward the root,
-   * and the filter may leave out the asset at the other end; that asset is read once per type.
+   * and the filter may leave out the asset at the other end; that asset is read once per type, deleted
+   * or not as the export reads its lineage.
    */
-  private static void addEdgeEnds(Map<String, JsonNode> entityMap, JsonNode... edgeSets) {
+  private static void addEdgeEnds(
+      Map<String, JsonNode> entityMap,
+      JsonNode upstreamEdges,
+      JsonNode downstreamEdges,
+      boolean includeDeleted) {
     Map<String, Map<UUID, EntityReference>> missingByType = new HashMap<>();
-    for (JsonNode edges : edgeSets) {
+    for (JsonNode edges : List.of(upstreamEdges, downstreamEdges)) {
       for (JsonNode edge : edges) {
         for (JsonNode end : List.of(edge.path("fromEntity"), edge.path("toEntity"))) {
           String id = end.path("id").asText();
@@ -2407,7 +2412,9 @@ public class LineageRepository {
                   ",", Stream.of(FIELD_OWNERS, FIELD_DOMAINS).filter(allowed::contains).toList());
           for (Object entity :
               Entity.getEntities(
-                  new ArrayList<>(references.values()), fields, Include.NON_DELETED)) {
+                  new ArrayList<>(references.values()),
+                  fields,
+                  includeDeleted ? Include.ALL : Include.NON_DELETED)) {
             JsonNode node = JsonUtils.valueToTree(entity);
             entityMap.put(node.path("id").asText(), node);
           }
