@@ -252,14 +252,20 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
       .toBeVisible();
   });
 
-  test('App analytics: Most Active User shows -- once the picked range has no activity', async () => {
+  test('App analytics: summary cards show 0 and Most Active User shows -- once the picked range has no activity', async () => {
     serveDataInsight();
     await openDataInsight('app-analytics');
     const mostActiveUser = page
       .getByTestId('summary-item-MostActiveUsers')
       .getByTestId('summary-card-description');
+    const summaryValues = page
+      .getByTestId('summary-card-content')
+      .getByTestId('app-analytics-summary')
+      .getByTestId('summary-card-description');
 
     await expect.element(mostActiveUser).toHaveTextContent(MOST_ACTIVE_USER);
+    await expect.element(summaryValues.first()).toHaveTextContent(/^\s*12\s*$/);
+    await expect.element(summaryValues.nth(1)).toHaveTextContent(/^\s*3\s*$/);
 
     const emptyRange: URL[] = [];
     worker.use(
@@ -289,6 +295,9 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
       )
       .toBe(true);
     await expect.element(mostActiveUser).toHaveTextContent(/^\s*--\s*$/);
+    // Page views sum to 0 on their own; the daily-active-users average must not be NaN.
+    await expect.element(summaryValues.first()).toHaveTextContent(/^\s*0\s*$/);
+    await expect.element(summaryValues.nth(1)).toHaveTextContent(/^\s*0\s*$/);
   });
 
   test('KPIs tab lists one row per KPI', async () => {

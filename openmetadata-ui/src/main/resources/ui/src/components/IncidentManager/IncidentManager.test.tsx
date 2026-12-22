@@ -438,6 +438,7 @@ describe('IncidentManagerPage', () => {
       offset: 0,
       latest: true,
       include: 'non-deleted',
+      includePermissions: true,
       originEntityFQN: undefined,
       domain: undefined,
     });
@@ -748,6 +749,7 @@ describe('IncidentManagerPage', () => {
       offset: 0,
       startTs: 1709556624254,
       include: 'non-deleted',
+      includePermissions: true,
       domain: undefined,
       originEntityFQN: undefined,
     });
@@ -775,6 +777,7 @@ describe('IncidentManagerPage', () => {
       offset: 0,
       startTs: 1709556624254,
       include: 'deleted',
+      includePermissions: true,
       domain: undefined,
       originEntityFQN: undefined,
     });
@@ -1013,6 +1016,7 @@ describe('IncidentManagerPage', () => {
       startTs: 1709556624254,
       dateField: 'updatedAt',
       include: 'non-deleted',
+      includePermissions: true,
       domain: undefined,
       originEntityFQN: undefined,
     });
