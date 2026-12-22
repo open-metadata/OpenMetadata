@@ -1,6 +1,6 @@
 # The DuckDB connector ingests one file as one database and reads query history only from its query log table
 
-- **Status:** Accepted
+- **Status:** Accepted; point 2 superseded by ADR:2026-12-22-duckdb-ingests-each-attached-catalog-as-a-database-named-after-its-alias
 - **Revisions:** v1 2026-11-23 (initial)
 - **Deciders:** Aydin Geeringh
 - **Guard:** `ingestion/tests/unit/source/database/duckdb/` (`test_connection.py`, `test_query_log.py`, `test_types.py`), `ingestion/tests/unit/topology/database/test_duckdb.py`

@@ -55,14 +55,22 @@ ORDERS = [
 ]
 
 
-@pytest.fixture
-def profiler_interface(tmp_path):
-    path = tmp_path / "shop.duckdb"
+def create_orders(path, orders) -> str:
     with duckdb.connect(str(path), config=DUCKDB_TEST_CONFIG) as conn:
         conn.execute("CREATE TABLE orders (id BIGINT PRIMARY KEY, customer VARCHAR, total DECIMAL(12, 2), placed DATE)")
-        conn.executemany("INSERT INTO orders VALUES (?, ?, ?, ?)", ORDERS)
+        conn.executemany("INSERT INTO orders VALUES (?, ?, ?, ?)", orders)
+    return str(path)
 
-    connection = DuckDBConnection(databaseFilePath=str(path), connectionOptions=DUCKDB_TEST_CONFIG)
+
+@pytest.fixture
+def profiler_interface(tmp_path):
+    connection = DuckDBConnection(
+        databaseFilePath=create_orders(tmp_path / "shop.duckdb", ORDERS), connectionOptions=DUCKDB_TEST_CONFIG
+    )
+    return profiler_interface_for(connection)
+
+
+def profiler_interface_for(connection: DuckDBConnection) -> SQAProfilerInterface:
     table = Table(
         id=uuid4(),
         name="orders",
@@ -105,3 +113,18 @@ def test_sample_data(profiler_interface):
 
     assert [column.root for column in sample.columns] == ["id", "customer", "total", "placed"]
     assert len(sample.rows) == len(ORDERS)
+
+
+def test_database_decides_which_same_named_table_is_profiled(tmp_path):
+    """The profiler names a table by schema and table only, so the connection has to be on the table's database."""
+    connection = DuckDBConnection(
+        databaseFilePath=create_orders(tmp_path / "shop.duckdb", ORDERS),
+        connectionOptions=DUCKDB_TEST_CONFIG,
+        attachedCatalogs=[{"alias": "archive", "path": create_orders(tmp_path / "archive.duckdb", ORDERS[:1])}],
+        database="archive",
+    )
+
+    profiler = DefaultProfiler(profiler_interface=profiler_interface_for(connection), metrics_registry=Metrics)
+    profiler.compute_metrics()
+
+    assert profiler.get_profile().tableProfile.rowCount == 1

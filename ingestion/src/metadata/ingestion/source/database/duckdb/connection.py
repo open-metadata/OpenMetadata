@@ -17,22 +17,30 @@ DuckDB does not expose; schema and table listings mix every attached catalog
 (``system``, ``temp`` and any ATTACHed file); primary keys and unique constraints come
 back empty on DuckDB 1.x, and all constraint reflection fails on 2.x (``REGCLASS`` is not
 a DuckDB type), aborting the transaction it ran in. The dialect methods OpenMetadata relies on are therefore replaced with
-queries on DuckDB's own catalog, scoped to the database the connection opened.
+queries on DuckDB's own catalog, scoped to the database the connection works on.
+
+Catalogs listed in ``attachedCatalogs`` are attached to every connection the engine opens, and
+``database`` picks the one the connection works on. See
+ADR:2026-12-22-duckdb-ingests-each-attached-catalog-as-a-database-named-after-its-alias.
 """
 
+from functools import partial
 from typing import Any
 
 from duckdb_engine import Dialect as DuckDBDialect
+from sqlalchemy import event
 from sqlalchemy.engine import URL, Connection, Engine, Row
 
 from metadata.generated.schema.entity.automations.workflow import (
     Workflow as AutomationWorkflow,
 )
 from metadata.generated.schema.entity.services.connections.database.duckDBConnection import (
-    DuckDBConnection as DuckDBConnectionConfig,
+    AttachedCatalog,
+    AttachedCatalogType,
+    DuckDBScheme,
 )
 from metadata.generated.schema.entity.services.connections.database.duckDBConnection import (
-    DuckDBScheme,
+    DuckDBConnection as DuckDBConnectionConfig,
 )
 from metadata.generated.schema.entity.services.connections.testConnectionResult import (
     TestConnectionResult,
@@ -50,7 +58,8 @@ from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.database.duckdb.queries import (
     DUCKDB_COLUMNS,
     DUCKDB_CONSTRAINTS,
-    DUCKDB_CURRENT_DATABASE,
+    DUCKDB_DATABASE_NAMES,
+    DUCKDB_DESCRIBED_COLUMNS,
     DUCKDB_QUERY_LOG_TEST,
     DUCKDB_SCHEMA_NAMES,
     DUCKDB_TABLE_COMMENT,
@@ -61,6 +70,8 @@ from metadata.ingestion.source.database.duckdb.types import sqla_type_for
 from metadata.utils.constants import THREE_MIN
 
 IN_MEMORY_DATABASE = ":memory:"
+# What ``duckdb_columns()`` reports for the one placeholder column of a table whose schema is not loaded yet.
+UNLOADED_COLUMN_TYPE = "UNKNOWN"
 
 
 def _unqualified(schema: str | None) -> str:
@@ -87,10 +98,28 @@ def _get_view_names(
     return _get_relation_names(connection, schema, "VIEW")
 
 
+def get_column_rows(connection: Connection, schema: str | None, table_name: str) -> list[Row]:
+    """The columns of one table or view, as ``duckdb_columns()`` reports them.
+
+    An extension catalog such as Iceberg lists a table before it has loaded the table's schema: until
+    then ``duckdb_columns()`` holds one placeholder column of type ``UNKNOWN``, and it never lists the
+    columns of an Iceberg view. DESCRIBE loads the table, after which ``duckdb_columns()`` has its
+    columns and their comments; for a view, DESCRIBE itself is what there is.
+    """
+    parameters = {"schema_name": _unqualified(schema), "table_name": table_name}
+    rows = list(connection.execute(DUCKDB_COLUMNS, parameters))
+    if rows and [row.data_type for row in rows] != [UNLOADED_COLUMN_TYPE]:
+        return rows
+    quote = connection.dialect.identifier_preparer.quote
+    relation = f"{quote(parameters['schema_name'])}.{quote(table_name)}"
+    described = list(connection.exec_driver_sql(DUCKDB_DESCRIBED_COLUMNS.format(relation=relation)))
+    return list(connection.execute(DUCKDB_COLUMNS, parameters)) or described
+
+
 def _get_columns(
     self: DuckDBDialect, connection: Connection, table_name: str, schema: str | None = None, **_
 ) -> list[dict[str, Any]]:
-    result = connection.execute(DUCKDB_COLUMNS, {"schema_name": _unqualified(schema), "table_name": table_name})
+    result = get_column_rows(connection, schema, table_name)
     return [
         {
             "name": row.column_name,
@@ -204,21 +233,102 @@ def get_connection_url(connection: DuckDBConnectionConfig) -> str:
     return url.render_as_string(hide_password=False)
 
 
+def _aliases(connection: DuckDBConnectionConfig) -> list[str]:
+    return [catalog.alias for catalog in connection.attachedCatalogs or []]
+
+
 def get_database_name(engine: Engine, connection: DuckDBConnectionConfig) -> str:
-    """The OpenMetadata database name: the configured one, else the DuckDB catalog name."""
+    """The OpenMetadata name of the database the connection opened: the configured one, else its DuckDB catalog name.
+
+    ``current_database()`` would name an attached catalog once ``database`` selects one, so the
+    opened database is found as the one that is not attached.
+    """
     if connection.databaseName:
         return connection.databaseName
+    aliases = _aliases(connection)
     with engine.connect() as conn:
-        return conn.execute(DUCKDB_CURRENT_DATABASE).scalar_one()
+        return next(name for name in conn.execute(DUCKDB_DATABASE_NAMES).scalars() if name not in aliases)
+
+
+def get_database_names(engine: Engine, connection: DuckDBConnectionConfig) -> list[str]:
+    """The databases to ingest: the opened database, then the attached catalogs by alias.
+
+    An in-memory database beside attached catalogs is left out: it is empty whenever the ingestion opens it.
+    ``database`` narrows the list to one.
+    """
+    opened = get_database_name(engine, connection)
+    aliases = _aliases(connection)
+    if opened in aliases:
+        raise ValueError(f"Attached catalog alias [{opened}] is also the name of the database the connection opens")
+    names = aliases if aliases and connection.databaseFilePath == IN_MEMORY_DATABASE else [opened, *aliases]
+    if connection.database is None:
+        return names
+    if connection.database not in names:
+        raise ValueError(f"Database [{connection.database}] is not one of {names}")
+    return [connection.database]
+
+
+def _text_literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _attach_statement(catalog: AttachedCatalog, dbapi_connection: Any) -> str:
+    """The ATTACH for one catalog; for Iceberg with credentials it first creates the secret ATTACH refers to.
+
+    ``alias`` is an identifier by its schema pattern. ATTACH takes no bind parameters on DuckDB 1.x, so
+    the other values are escaped literals; the credentials go to CREATE SECRET as bind parameters and
+    are never part of a statement's text. Connections to one database share its attached catalogs,
+    so every connection after the first finds them there: hence IF NOT EXISTS.
+    """
+    if catalog.catalogType != AttachedCatalogType.Iceberg:
+        return f'ATTACH IF NOT EXISTS {_text_literal(catalog.path)} AS "{catalog.alias}" (READ_ONLY)'
+    if not catalog.endpoint:
+        raise ValueError(f"Attached Iceberg catalog [{catalog.alias}] needs an endpoint")
+    authorization = "AUTHORIZATION_TYPE 'none'"
+    if catalog.oauth2ClientId:
+        secret = f"openmetadata_{catalog.alias}"
+        credentials = {
+            "CLIENT_ID": catalog.oauth2ClientId,
+            "CLIENT_SECRET": catalog.oauth2ClientSecret.get_secret_value() if catalog.oauth2ClientSecret else None,
+            "OAUTH2_SERVER_URI": catalog.oauth2ServerUri,
+            "OAUTH2_SCOPE": catalog.oauth2Scope,
+        }
+        given = {name: value for name, value in credentials.items() if value}
+        dbapi_connection.execute(
+            f"CREATE OR REPLACE TEMPORARY SECRET {secret} (TYPE iceberg, {', '.join(f'{name} ?' for name in given)})",
+            list(given.values()),
+        )
+        authorization = f"SECRET {secret}"
+    return (
+        f'ATTACH IF NOT EXISTS {_text_literal(catalog.path)} AS "{catalog.alias}" '
+        f"(TYPE iceberg, ENDPOINT {_text_literal(catalog.endpoint)}, {authorization}, READ_ONLY)"
+    )
+
+
+def _attach_catalogs(connection: DuckDBConnectionConfig, dbapi_connection: Any, _: Any) -> None:
+    """Attach the configured catalogs to a new connection and make ``database`` its current one.
+
+    ``USE`` needs a schema that exists: a bare ``USE <name>`` can be read as a schema of the current
+    catalog. A DuckDB file always has ``main``; an Iceberg catalog has no ``main`` but does have
+    ``information_schema``, which an attached DuckDB file lacks.
+    """
+    for catalog in connection.attachedCatalogs or []:
+        dbapi_connection.execute(_attach_statement(catalog, dbapi_connection))
+        if catalog.alias == connection.database:
+            schema = "information_schema" if catalog.catalogType == AttachedCatalogType.Iceberg else "main"
+            dbapi_connection.execute(f'USE "{catalog.alias}".{schema}')
 
 
 class DuckDBConnection(BaseConnection[DuckDBConnectionConfig, Engine]):
     def _get_client(self) -> Engine:
-        return create_generic_db_connection(
+        engine = create_generic_db_connection(
             connection=self.service_connection,
             get_connection_url_fn=get_connection_url,
             get_connection_args_fn=get_connection_args_common,
         )
+        if self.service_connection.attachedCatalogs:
+            event.listen(engine, "connect", partial(_attach_catalogs, self.service_connection))
+        return engine
 
     def test_connection(
         self,

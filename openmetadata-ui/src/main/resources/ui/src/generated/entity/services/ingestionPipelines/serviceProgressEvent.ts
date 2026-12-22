@@ -5458,6 +5458,11 @@ export interface AirflowConnectionObject {
      *
      * Database of the data source.
      *
+     * Database to work on: the name of the database file's database or the alias of an attached
+     * catalog. This is optional parameter, if you would like to restrict the metadata reading
+     * to a single database. When left blank, OpenMetadata Ingestion attempts to scan the
+     * database file and every attached catalog.
+     *
      * Database of the data source. This is optional parameter, if you would like to restrict
      * the metadata reading to a single database. When left blank, OpenMetadata Ingestion
      * attempts to scan all the databases.
@@ -5629,6 +5634,12 @@ export interface AirflowConnectionObject {
      */
     sslMode?:                       SSLMode;
     supportsViewLineageExtraction?: boolean;
+    /**
+     * Catalogs to ATTACH to the connection: other DuckDB files or Iceberg REST catalogs. Each
+     * one is ingested as its own database, named after its alias. With attached catalogs, a
+     * Database File Path of `:memory:` is not ingested.
+     */
+    attachedCatalogs?: AttachedCatalog[];
     /**
      * Path to the DuckDB database file, as seen from the machine running the ingestion.
      * OpenMetadata opens the file in read-only mode.
@@ -6854,6 +6865,57 @@ export enum TargetEntity {
     StoredProcedure = "StoredProcedure",
     Table = "Table",
     Topic = "Topic",
+}
+
+/**
+ * A catalog to ATTACH to the DuckDB connection. OpenMetadata attaches it read-only and
+ * ingests it as a database named after its alias.
+ */
+export interface AttachedCatalog {
+    /**
+     * Name the catalog is attached under. It becomes the name of the database in OpenMetadata.
+     */
+    alias: string;
+    /**
+     * DuckDB for another DuckDB database file, Iceberg for an Iceberg REST catalog.
+     */
+    catalogType?: AttachedCatalogType;
+    /**
+     * URL of the Iceberg REST catalog. Required for the Iceberg type.
+     */
+    endpoint?: string;
+    /**
+     * OAuth2 client ID for the Iceberg REST catalog. Leave blank for a catalog that needs no
+     * authorization.
+     */
+    oauth2ClientId?: string;
+    /**
+     * OAuth2 client secret for the Iceberg REST catalog.
+     */
+    oauth2ClientSecret?: string;
+    /**
+     * Scope requested with the token.
+     */
+    oauth2Scope?: string;
+    /**
+     * Token endpoint the client credentials are exchanged at.
+     */
+    oauth2ServerUri?: string;
+    /**
+     * What to attach: the path of the DuckDB file as seen from the machine running the
+     * ingestion, or the warehouse name of the Iceberg REST catalog.
+     */
+    path: string;
+}
+
+/**
+ * DuckDB for another DuckDB database file, Iceberg for an Iceberg REST catalog.
+ *
+ * What kind of catalog is attached.
+ */
+export enum AttachedCatalogType {
+    DuckDB = "DuckDB",
+    Iceberg = "Iceberg",
 }
 
 /**

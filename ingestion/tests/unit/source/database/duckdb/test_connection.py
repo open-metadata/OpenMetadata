@@ -20,12 +20,18 @@ from sqlalchemy.exc import DBAPIError
 
 from ingestion.tests.unit.source.database.duckdb._fixtures import connection_config, engine_for
 from metadata.generated.schema.entity.services.connections.database.duckDBConnection import (
+    AttachedCatalog,
+)
+from metadata.generated.schema.entity.services.connections.database.duckDBConnection import (
     DuckDBConnection as DuckDBConnectionConfig,
 )
 from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper, Dialect
 from metadata.ingestion.source.database.duckdb.connection import (
+    DuckDBConnection,
+    _attach_statement,
     get_connection_url,
     get_database_name,
+    get_database_names,
 )
 
 
@@ -155,3 +161,145 @@ def test_constraint_reflection_leaves_the_connection_usable(shop_db):
 
 def test_lineage_parses_queries_with_the_duckdb_dialect():
     assert ConnectionTypeDialectMapper.dialect_of("DuckDB") == Dialect.DUCKDB
+
+
+def attached(shop_db, other_db, **overrides) -> DuckDBConnectionConfig:
+    return connection_config(shop_db, attachedCatalogs=[{"alias": "other", "path": str(other_db)}], **overrides)
+
+
+def test_attached_catalogs_are_attached_read_only(shop_db, other_db):
+    with DuckDBConnection(attached(shop_db, other_db)).client.connect() as conn:
+        assert conn.execute(text("SELECT readonly FROM duckdb_databases() WHERE database_name = 'other'")).scalar()
+        assert conn.execute(text("SELECT current_database()")).scalar() == "shop"
+        with pytest.raises(DBAPIError, match="read-only"):
+            conn.execute(text("CREATE TABLE other.main.should_fail (x INTEGER)"))
+
+
+def test_database_makes_an_attached_catalog_the_one_reflected(shop_db, other_db):
+    inspector = inspect(DuckDBConnection(attached(shop_db, other_db, database="other")).client)
+
+    assert inspector.get_schema_names() == ["main"]
+    assert inspector.get_table_names("main") == ["customers", "only_in_other"]
+    assert [column["name"] for column in inspector.get_columns("customers", "main")] == ["shadow"]
+    assert inspector.get_table_comment("customers", "main") == {"text": "Belongs to another catalog"}
+
+
+def test_database_naming_the_opened_file_leaves_it_current(shop_db, other_db):
+    inspector = inspect(DuckDBConnection(attached(shop_db, other_db, database="shop")).client)
+
+    assert inspector.get_table_names("main") == ["customers", "orders"]
+
+
+def test_every_pooled_connection_gets_the_attached_catalog(shop_db, other_db):
+    engine = DuckDBConnection(attached(shop_db, other_db, database="other")).client
+
+    with engine.connect() as first, engine.connect() as second:
+        for conn in (first, second):
+            assert conn.execute(text("SELECT count(*) FROM main.only_in_other")).scalar() == 0
+
+
+def test_databases_are_the_opened_file_then_the_aliases(shop_db, other_db):
+    config = attached(shop_db, other_db)
+    engine = DuckDBConnection(config).client
+
+    assert get_database_names(engine, config) == ["shop", "other"]
+    assert get_database_names(engine, attached(shop_db, other_db, databaseName="sales")) == ["sales", "other"]
+    assert get_database_names(engine, attached(shop_db, other_db, database="other")) == ["other"]
+
+
+def test_the_opened_database_keeps_its_name_while_another_is_current(shop_db, other_db):
+    config = attached(shop_db, other_db, database="other")
+
+    assert get_database_name(DuckDBConnection(config).client, config) == "shop"
+
+
+def test_an_in_memory_database_beside_attached_catalogs_is_not_ingested(other_db):
+    config = DuckDBConnectionConfig(
+        databaseFilePath=":memory:", attachedCatalogs=[{"alias": "other", "path": str(other_db)}]
+    )
+
+    assert get_database_names(DuckDBConnection(config).client, config) == ["other"]
+
+
+def test_an_alias_cannot_take_the_name_of_the_opened_database(shop_db, other_db):
+    config = attached(shop_db, other_db, databaseName="other")
+
+    with pytest.raises(ValueError, match="alias"):
+        get_database_names(DuckDBConnection(config).client, config)
+
+
+def test_database_must_be_one_of_the_databases(shop_db, other_db):
+    config = attached(shop_db, other_db, database="elsewhere")
+
+    with pytest.raises(ValueError, match="elsewhere"):
+        get_database_names(DuckDBConnection(config).client, config)
+
+
+def test_an_alias_must_be_an_identifier(shop_db, other_db):
+    with pytest.raises(ValueError, match="alias"):
+        connection_config(shop_db, attachedCatalogs=[{"alias": 'o" (READ_WRITE); --', "path": str(other_db)}])
+
+
+def test_a_quote_in_an_attached_path_stays_inside_its_literal(shop_db, tmp_path):
+    path = tmp_path / "it's.duckdb"
+    config = connection_config(shop_db, attachedCatalogs=[{"alias": "quoted", "path": str(path)}])
+
+    with pytest.raises(DBAPIError, match=r"it's\.duckdb"):
+        DuckDBConnection(config).client.connect()
+
+
+class RecordingConnection:
+    def __init__(self):
+        self.calls = []
+
+    def execute(self, statement, parameters=None):
+        self.calls.append((statement, parameters))
+
+
+def test_iceberg_credentials_are_bound_not_written_into_a_statement():
+    catalog = AttachedCatalog.model_validate(
+        {
+            "alias": "lake",
+            "catalogType": "Iceberg",
+            "path": "warehouse",
+            "endpoint": "http://catalog:8181/catalog",
+            "oauth2ClientId": "openmetadata",
+            "oauth2ClientSecret": "s3cr3t",
+            "oauth2ServerUri": "http://idp/token",
+        }
+    )
+    connection = RecordingConnection()
+
+    attach = _attach_statement(catalog, connection)
+
+    assert connection.calls == [
+        (
+            "CREATE OR REPLACE TEMPORARY SECRET openmetadata_lake "
+            "(TYPE iceberg, CLIENT_ID ?, CLIENT_SECRET ?, OAUTH2_SERVER_URI ?)",
+            ["openmetadata", "s3cr3t", "http://idp/token"],
+        )
+    ]
+    assert attach == (
+        "ATTACH IF NOT EXISTS 'warehouse' AS \"lake\" "
+        "(TYPE iceberg, ENDPOINT 'http://catalog:8181/catalog', SECRET openmetadata_lake, READ_ONLY)"
+    )
+
+
+def test_an_iceberg_catalog_without_credentials_attaches_without_authorization():
+    catalog = AttachedCatalog.model_validate(
+        {"alias": "lake", "catalogType": "Iceberg", "path": "", "endpoint": "http://catalog:8181"}
+    )
+    connection = RecordingConnection()
+
+    assert _attach_statement(catalog, connection) == (
+        "ATTACH IF NOT EXISTS '' AS \"lake\" "
+        "(TYPE iceberg, ENDPOINT 'http://catalog:8181', AUTHORIZATION_TYPE 'none', READ_ONLY)"
+    )
+    assert connection.calls == []
+
+
+def test_an_iceberg_catalog_needs_an_endpoint():
+    catalog = AttachedCatalog.model_validate({"alias": "lake", "catalogType": "Iceberg", "path": "warehouse"})
+
+    with pytest.raises(ValueError, match="endpoint"):
+        _attach_statement(catalog, RecordingConnection())

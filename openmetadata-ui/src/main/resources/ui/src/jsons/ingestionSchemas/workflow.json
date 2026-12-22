@@ -9806,6 +9806,71 @@
                             "duckdb"
                           ],
                           "default": "duckdb"
+                        },
+                        "attachedCatalogType": {
+                          "description": "What kind of catalog is attached.",
+                          "type": "string",
+                          "enum": [
+                            "DuckDB",
+                            "Iceberg"
+                          ],
+                          "default": "DuckDB"
+                        },
+                        "attachedCatalog": {
+                          "title": "Attached Catalog",
+                          "description": "A catalog to ATTACH to the DuckDB connection. OpenMetadata attaches it read-only and ingests it as a database named after its alias.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.database.DuckDBAttachedCatalog",
+                          "properties": {
+                            "alias": {
+                              "title": "Alias",
+                              "description": "Name the catalog is attached under. It becomes the name of the database in OpenMetadata.",
+                              "type": "string",
+                              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                            },
+                            "catalogType": {
+                              "title": "Type",
+                              "description": "DuckDB for another DuckDB database file, Iceberg for an Iceberg REST catalog.",
+                              "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/11/definitions/attachedCatalogType",
+                              "default": "DuckDB"
+                            },
+                            "path": {
+                              "title": "Path",
+                              "description": "What to attach: the path of the DuckDB file as seen from the machine running the ingestion, or the warehouse name of the Iceberg REST catalog.",
+                              "type": "string"
+                            },
+                            "endpoint": {
+                              "title": "Endpoint",
+                              "description": "URL of the Iceberg REST catalog. Required for the Iceberg type.",
+                              "type": "string"
+                            },
+                            "oauth2ClientId": {
+                              "title": "Client ID",
+                              "description": "OAuth2 client ID for the Iceberg REST catalog. Leave blank for a catalog that needs no authorization.",
+                              "type": "string"
+                            },
+                            "oauth2ClientSecret": {
+                              "title": "Client Secret",
+                              "description": "OAuth2 client secret for the Iceberg REST catalog.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "oauth2ServerUri": {
+                              "title": "OAuth2 Server URI",
+                              "description": "Token endpoint the client credentials are exchanged at.",
+                              "type": "string"
+                            },
+                            "oauth2Scope": {
+                              "title": "OAuth2 Scope",
+                              "description": "Scope requested with the token.",
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "alias",
+                            "path"
+                          ]
                         }
                       },
                       "properties": {
@@ -9829,6 +9894,19 @@
                         "databaseName": {
                           "title": "Database Name",
                           "description": "Optional name to give to the database in OpenMetadata. If left blank, the DuckDB catalog name (the file name without its extension) is used.",
+                          "type": "string"
+                        },
+                        "attachedCatalogs": {
+                          "title": "Attached Catalogs",
+                          "description": "Catalogs to ATTACH to the connection: other DuckDB files or Iceberg REST catalogs. Each one is ingested as its own database, named after its alias. With attached catalogs, a Database File Path of `:memory:` is not ingested.",
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/11/definitions/attachedCatalog"
+                          }
+                        },
+                        "database": {
+                          "title": "Database",
+                          "description": "Database to work on: the name of the database file's database or the alias of an attached catalog. This is optional parameter, if you would like to restrict the metadata reading to a single database. When left blank, OpenMetadata Ingestion attempts to scan the database file and every attached catalog.",
                           "type": "string"
                         },
                         "databaseSchema": {
@@ -9884,6 +9962,10 @@
                         },
                         "supportsUsageExtraction": {
                           "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsUsageExtraction"
+                        },
+                        "supportsDatabase": {
+                          "title": "Supports Database",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsDatabase"
                         }
                       },
                       "additionalProperties": false,
