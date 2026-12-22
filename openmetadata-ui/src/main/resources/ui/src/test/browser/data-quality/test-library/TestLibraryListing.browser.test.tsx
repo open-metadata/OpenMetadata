@@ -16,7 +16,7 @@
  * enable switch and what each persona may do with a row; and the AI-mode page
  * at /observability/test-library.
  */
-import { http, HttpResponse } from 'msw';
+import { http } from 'msw';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { PAGE_SIZE_BASE } from '../../../../constants/constants';
@@ -27,6 +27,8 @@ import {
   TestPlatform,
 } from '../../../../generated/tests/testDefinition';
 import { queryClient } from '../../../../queryClient';
+import { serveObservability } from '../../app-mode/appMode';
+import { openPicker } from '../../entity-matrix/entityMatrix';
 import { makeTestCase, serveTestCases } from '../../fixtures/dataQuality';
 import { many } from '../../fixtures/entities';
 import { encodeCursor } from '../../fixtures/paging';
@@ -37,7 +39,7 @@ import {
   TEST_DEFINITION_EDITOR,
   TEST_DEFINITION_VIEWER,
 } from '../../fixtures/testDefinitions';
-import { EMPTY_LIST, worker } from '../../msw';
+import { worker } from '../../msw';
 import { networkIdle } from '../../network';
 import { describePaginatedList } from '../../paginationContract';
 import { currentUrl, renderAiApp, renderApp } from '../../renderWithApp';
@@ -94,7 +96,7 @@ const mount = async (
   { persona = ADMIN, definitions = DEFINITIONS } = {}
 ) => {
   servePersona(persona);
-  const server = serveTestDefinitions(definitions);
+  const server = serveTestDefinitions(definitions, persona);
   const screen = await renderApp(url, persona.user);
 
   await expect
@@ -611,10 +613,8 @@ describe('Test Library in AI mode', suiteTimeout(120_000), () => {
     });
     const testCaseCalls = serveTestCases([testCase]);
     servePersona(ADMIN);
+    serveObservability();
     const server = serveTestDefinitions(DEFINITIONS);
-    worker.use(
-      http.get('/api/v1/tasks/visible', () => HttpResponse.json(EMPTY_LIST))
-    );
     await renderAiApp('/observability/test-library', ADMIN.user);
 
     await expect.element(table(), { timeout: scaled(60_000) }).toBeVisible();
@@ -649,5 +649,36 @@ describe('Test Library in AI mode', suiteTimeout(120_000), () => {
     await userEvent.click(panel.getByRole('button', { name: 'Close' }));
 
     await expect.element(panel).not.toBeInTheDocument();
+  });
+
+  test('the Test Platforms filter keeps an All option once it has a value, and All clears it', async () => {
+    servePersona(ADMIN);
+    serveObservability();
+    const server = serveTestDefinitions(DEFINITIONS);
+    await renderAiApp('/observability/test-library', ADMIN.user);
+
+    await expect.element(table(), { timeout: scaled(60_000) }).toBeVisible();
+
+    const platforms = page.getByRole('button', { name: 'Test Platforms' });
+    const option = (name: string) =>
+      page.getByRole('option', { name, exact: true });
+
+    await openPicker(platforms, option('All'));
+    await userEvent.click(option(TestPlatform.Deequ));
+
+    await expect.poll(() => urlParam('testPlatforms')).toBe('Deequ');
+    await expect.poll(sent(server.calls, 'testPlatform')).toBe('Deequ');
+    await expect.element(platforms).toHaveTextContent('Deequ');
+    // The closing list stays mounted while it animates out; openPicker would
+    // take its options for the reopened list.
+    await expect.element(option('All')).not.toBeInTheDocument();
+
+    await openPicker(platforms, option('All'));
+    // All is a real option, not the placeholder that vanishes once picked.
+    await userEvent.click(option('All'));
+
+    await expect.poll(() => urlParam('testPlatforms')).toBeNull();
+    await expect.poll(sent(server.calls, 'testPlatform')).toBeNull();
+    await expect.element(platforms).toHaveTextContent('All');
   });
 });
