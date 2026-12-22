@@ -61,6 +61,10 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 @ExtendWith(MockitoExtension.class)
 class SearchMetadataToolTest {
 
+  private static final String RELATIONSHIP_INDEX = "relationship_type_search_index";
+  private static final String CUSTOMER_OF = "customerOf";
+  private static final String NEW_CUSTOMER_OF = "newCustomerOf";
+
   private SearchMetadataTool searchMetadataTool;
   private Authorizer authorizer;
   private CatalogSecurityContext securityContext;
@@ -243,6 +247,90 @@ class SearchMetadataToolTest {
   }
 
   @Test
+  void relationshipCatalogSearchPreservesConstraintsAndContinuesTheCallersPage() throws Exception {
+    final Map<String, Object> constraints = relationshipConstraints();
+    stubCatalogSearch(constraints);
+    try (final MockedStatic<SubjectCache> subjects = mockStatic(SubjectCache.class)) {
+      subjects.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
+      final Map<String, Object> params = new HashMap<>();
+      params.put("entityType", Entity.RELATIONSHIP_TYPE);
+      params.put("query", "*");
+      params.put("size", 1);
+      params.put("fields", String.join(",", constraints.keySet()));
+      final JsonNode first =
+          JsonUtils.valueToTree(searchMetadataTool.execute(authorizer, securityContext, params));
+      assertFirstCatalogPage(first, constraints);
+      assertCatalogContinuation(params, first.path("nextCursor").asText());
+    }
+  }
+
+  private static Map<String, Object> relationshipConstraints() {
+    return Map.of(
+        "rdfPredicate", "https://example.org/customerOf",
+        "inverse", Map.of("type", Entity.RELATIONSHIP_TYPE, "fullyQualifiedName", "hasCustomer"),
+        "domain", List.of(Map.of("iri", "https://example.org/Customer")),
+        "range", List.of(Map.of("iri", "https://example.org/Company")),
+        "cardinality", Map.of("sourceMax", 1),
+        "entityStatus", "Approved",
+        "crossGlossaryAllowed", false,
+        "replacedBy",
+            Map.of("type", Entity.RELATIONSHIP_TYPE, "fullyQualifiedName", NEW_CUSTOMER_OF));
+  }
+
+  private void stubCatalogSearch(final Map<String, Object> constraints) throws Exception {
+    when(searchRepository.getIndexMapping(Entity.RELATIONSHIP_TYPE))
+        .thenReturn(mock(IndexMapping.class));
+    when(searchRepository.getIndexOrAliasName(Entity.RELATIONSHIP_TYPE))
+        .thenReturn(RELATIONSHIP_INDEX);
+    when(searchRepository.search(any(), any(SubjectContext.class), any()))
+        .thenAnswer(
+            invocation -> {
+              final SearchRequest request = invocation.getArgument(0);
+              assertCatalogRequest(request, invocation.getArgument(1));
+              return catalogPage(request.getFrom(), constraints);
+            });
+  }
+
+  private void assertCatalogRequest(final SearchRequest request, final SubjectContext subject) {
+    assertEquals(RELATIONSHIP_INDEX, request.getIndex());
+    assertEquals("*", request.getQuery());
+    assertEquals(1, request.getSize());
+    assertFalse(request.getDeleted());
+    assertEquals(mockUser.getId(), subject.user().getId());
+    assertFalse(subject.isAdmin());
+  }
+
+  private static Response catalogPage(final int from, final Map<String, Object> constraints) {
+    final Map<String, Object> definition = new HashMap<>(constraints);
+    definition.put("fullyQualifiedName", from == 0 ? CUSTOMER_OF : NEW_CUSTOMER_OF);
+    definition.put("entityType", Entity.RELATIONSHIP_TYPE);
+    final Map<String, Object> hits =
+        Map.of("total", Map.of("value", 2), "hits", List.of(Map.of("_source", definition)));
+    return Response.ok(JsonUtils.pojoToJson(Map.of("hits", hits))).build();
+  }
+
+  private static void assertFirstCatalogPage(
+      final JsonNode first, final Map<String, Object> constraints) {
+    assertEquals(2, first.path("totalFound").asInt());
+    assertEquals(CUSTOMER_OF, first.at("/results/0/fullyQualifiedName").asText());
+    constraints.forEach(
+        (field, value) ->
+            assertEquals(JsonUtils.valueToTree(value), first.at("/results/0").path(field)));
+    assertTrue(first.path("hasMore").asBoolean());
+    assertEquals(1, PageCursor.decode(first.path("nextCursor").asText()).orElseThrow().offset());
+  }
+
+  private void assertCatalogContinuation(final Map<String, Object> params, final String cursor)
+      throws Exception {
+    params.put("cursor", cursor);
+    final JsonNode second =
+        JsonUtils.valueToTree(searchMetadataTool.execute(authorizer, securityContext, params));
+    assertEquals(NEW_CUSTOMER_OF, second.at("/results/0/fullyQualifiedName").asText());
+    assertFalse(second.path("hasMore").asBoolean());
+    assertFalse(second.has("nextCursor"));
+  }
+
+  @Test
   void testUnregisteredEntityTypeFallsBackToDefaultScope() {
     when(searchRepository.getIndexMapping("bogusType")).thenReturn(null);
 
@@ -408,6 +496,34 @@ class SearchMetadataToolTest {
           1,
           JsonUtils.readTree(captor.getValue().getQueryFilter()).at("/query/bool/filter").size(),
           "only the default scope applies, no persona clause");
+      assertFalse(result.containsKey("personaScopeApplied"));
+    }
+  }
+
+  @Test
+  void relationshipTypesAreListedWhateverThePersonaScope() throws Exception {
+    final PersonaSearchScope scope =
+        new PersonaSearchScope(
+            "{\"query\":{\"term\":{\"service.name.keyword\":\"finance\"}}}", List.of("table"));
+    searchMetadataTool = new SearchMetadataTool(ignored -> Optional.of(scope));
+
+    try (final MockedStatic<SubjectCache> subjects = mockStatic(SubjectCache.class)) {
+      subjects.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
+      when(searchRepository.getIndexMapping(Entity.RELATIONSHIP_TYPE))
+          .thenReturn(mock(IndexMapping.class));
+      when(searchRepository.getIndexOrAliasName(Entity.RELATIONSHIP_TYPE))
+          .thenReturn(RELATIONSHIP_INDEX);
+      stubEmptySearch();
+
+      final Map<String, Object> result =
+          searchMetadataTool.execute(
+              authorizer,
+              securityContext,
+              Map.of("query", "*", "entityType", Entity.RELATIONSHIP_TYPE));
+
+      final ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
+      assertNull(captor.getValue().getQueryFilter());
       assertFalse(result.containsKey("personaScopeApplied"));
     }
   }
