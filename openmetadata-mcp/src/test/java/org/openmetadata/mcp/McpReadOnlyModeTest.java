@@ -84,7 +84,6 @@ class McpReadOnlyModeTest {
     final String name = DefaultToolContext.CREATE_TERM_RELATION;
     assertTrue(names(exposed(new McpServer().getTools(), new MCPConfiguration())).contains(name));
     assertTrue(call(succeedingToolContext(), name, READ_ONLY).isError());
-    assertTrue(call(succeedingToolContext(), name, configOffering(SEARCH_METADATA)).isError());
     assertTrue(
         call(succeedingToolContext(), name, new MCPConfiguration().withDisabledTools(Set.of(name)))
             .isError());

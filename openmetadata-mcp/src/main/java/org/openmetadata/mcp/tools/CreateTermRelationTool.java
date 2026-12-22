@@ -15,7 +15,6 @@ import org.openmetadata.schema.type.RelationProvenance;
 import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.GlossaryTermRepository;
-import org.openmetadata.service.resources.lineage.LineageEdgeAccess;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -59,10 +58,8 @@ final class CreateTermRelationTool {
       final CatalogSecurityContext securityContext,
       final EntityReference source,
       final EntityReference target) {
-    LineageEdgeAccess.authorizeReference(
-        authorizer, securityContext, source, MetadataOperation.VIEW_ALL);
-    LineageEdgeAccess.authorizeReference(
-        authorizer, securityContext, target, MetadataOperation.VIEW_ALL);
+    LineageTool.authorizeReference(authorizer, securityContext, source, MetadataOperation.VIEW_ALL);
+    LineageTool.authorizeReference(authorizer, securityContext, target, MetadataOperation.VIEW_ALL);
     authorizer.authorize(
         securityContext,
         new OperationContext(Entity.GLOSSARY_TERM, MetadataOperation.EDIT_ALL),
