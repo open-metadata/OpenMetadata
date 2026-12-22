@@ -2834,7 +2834,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
         "Filtered tasks should include the task about the table");
   }
 
-  /** A column's task is about its table, so the table's list and search both include it. */
+  /** A column's task is about its table, so the table's list, count and search all include it. */
   @Test
   void testColumnTaskIsListedUnderItsTablesAboutEntity(TestNamespace ns) throws Exception {
     DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
@@ -2855,6 +2855,13 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
     assertTrue(listed.contains(columnTask.getId()), "The table lists its column's task");
     assertFalse(
         listed.contains(otherColumnTask.getId()), "Another table's column task is not listed");
+    assertEquals(
+        1,
+        SdkClients.adminClient()
+            .tasks()
+            .getCountByAboutEntity(table.getFullyQualifiedName())
+            .getTotal(),
+        "The table's count includes its column's task and not another table's");
 
     List<UUID> searched = searchTaskIdsAbout(table.getFullyQualifiedName(), columnTask.getName());
     assertTrue(searched.contains(columnTask.getId()), "Search about the table finds it");

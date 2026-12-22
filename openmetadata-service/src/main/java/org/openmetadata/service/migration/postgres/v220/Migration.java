@@ -22,7 +22,6 @@ import org.openmetadata.service.migration.utils.v220.AIApplicationUsesBackfill;
 import org.openmetadata.service.migration.utils.v220.DisplayNameSortKeys;
 import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMigration;
 import org.openmetadata.service.migration.utils.v220.LLMModelTypeBackfill;
-import org.openmetadata.service.migration.utils.v220.McpServerConnectionMaskMigration;
 import org.openmetadata.service.migration.utils.v220.MigratedIncidentStateIdMerge;
 import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
@@ -73,11 +72,6 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         AIApplicationUsesBackfill.DIRECT_CONSUMERS_STEP,
         () -> AIApplicationUsesBackfill.migrateDirectConsumers(handle, POSTGRES));
-    runOnce(
-        migrationDAO,
-        getVersion(),
-        McpServerConnectionMaskMigration.STEP_NAME,
-        () -> McpServerConnectionMaskMigration.migrate(handle, POSTGRES));
     runOnce(
         migrationDAO,
         getVersion(),
