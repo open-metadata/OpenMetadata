@@ -112,7 +112,9 @@ describe('Auto Classification recovery reporting', suiteTimeout(90_000), () => {
         name: 'recovered',
         exact: true,
       });
+
       await expect.element(trigger).toHaveAccessibleName('recovered');
+
       await networkIdle();
       if (interaction === 'hover') {
         await page.getByTestId('agent-assets-metric').hover();

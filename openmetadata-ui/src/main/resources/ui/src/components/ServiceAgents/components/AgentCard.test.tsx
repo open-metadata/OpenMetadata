@@ -180,7 +180,9 @@ describe('AgentCard', () => {
 
         expect(screen.getByTestId('logs-button')).toBeEnabled();
         expect(screen.getByTestId(startButton)).toBeEnabled();
+
         fireEvent.click(screen.getByTestId('diagnose-button'));
+
         expect(mockOnRunDetails).toHaveBeenCalledWith(agent);
       }
     );
