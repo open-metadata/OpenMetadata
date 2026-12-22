@@ -609,9 +609,15 @@ public class WorkflowHandler {
     WorkflowBpmn bpmn = toBpmn(workflow);
     String reason = RUN_ENDED_BY_REDEPLOY.formatted(workflowDefinition.getName());
     EndedRuns endedRuns = deleteDeployments(workflowDefinition, reason);
-    deploy(workflow, bpmn, !isMigrationContext);
-    // After the deploy, so closing the tasks does not widen the window with no live trigger.
-    return closeTasksOfEndedRuns(endedRuns, reason);
+    List<UUID> endedTaskIds = List.of();
+    try {
+      deploy(workflow, bpmn, !isMigrationContext);
+    } finally {
+      // After the deploy, so closing the tasks does not widen the window with no live trigger; and
+      // even when the deploy fails, since the runs behind those tasks are already gone.
+      endedTaskIds = closeTasksOfEndedRuns(endedRuns, reason);
+    }
+    return endedTaskIds;
   }
 
   private void deploy(Workflow workflow, WorkflowBpmn bpmn, boolean drainOldVersions) {

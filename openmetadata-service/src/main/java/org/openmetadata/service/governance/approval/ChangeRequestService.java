@@ -393,21 +393,29 @@ public final class ChangeRequestService {
     if (!nullOrEmpty(endedTaskIds)) {
       TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
       long now = System.currentTimeMillis();
-      dao()
-          .changeRequestDAO()
-          .listByTaskIds(endedTaskIds.stream().map(UUID::toString).toList())
-          .stream()
-          .filter(request -> request.getStatus() == ChangeRequestStatus.PENDING)
-          .filter(request -> isEndedReview(tasks.findCommittedTask(request.getTaskId())))
-          .forEach(request -> redeliver(request.getId(), now));
+      List<UUID> due =
+          dao()
+              .changeRequestDAO()
+              .listByTaskIds(endedTaskIds.stream().map(UUID::toString).toList())
+              .stream()
+              .filter(request -> request.getStatus() == ChangeRequestStatus.PENDING)
+              .filter(request -> isEndedReview(tasks.findCommittedTask(request.getTaskId())))
+              .map(ChangeRequest::getId)
+              .toList();
+      // Every request is marked due first, so the recovery scan delivers any this call does not.
+      due.forEach(id -> dao().changeRequestDAO().markDeliveryDue(id, now));
+      due.forEach(ChangeRequestService::deliverNow);
     }
   }
 
   // Delivered now rather than on the next recovery scan; the claim is compare-and-set, so a scan
-  // running at the same time cannot deliver it twice.
-  private static void redeliver(UUID changeRequestId, long now) {
-    dao().changeRequestDAO().markDeliveryDue(changeRequestId, now);
-    ChangeRequestDelivery.deliver(changeRequestId);
+  // running at the same time cannot deliver it twice. A failure leaves it to the scan.
+  private static void deliverNow(UUID changeRequestId) {
+    try {
+      ChangeRequestDelivery.deliver(changeRequestId);
+    } catch (RuntimeException e) {
+      LOG.warn("[ChangeRequest] Redelivery of {} after a redeploy failed", changeRequestId, e);
+    }
   }
 
   private static boolean isEndedReview(Task task) {
