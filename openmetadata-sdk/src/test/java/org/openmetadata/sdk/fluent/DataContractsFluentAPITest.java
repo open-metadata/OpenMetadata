@@ -12,11 +12,11 @@ package org.openmetadata.sdk.fluent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
@@ -24,12 +24,11 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.mockito.ArgumentCaptor;
-import org.mockito.Mock;
-import org.mockito.MockitoAnnotations;
 import org.openmetadata.schema.api.data.CreateDataContract;
 import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.datacontract.DataContractResult;
@@ -38,30 +37,42 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.SemanticsRule;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.config.OpenMetadataConfig;
 import org.openmetadata.sdk.fluent.DataContracts.FluentDataContract;
 import org.openmetadata.sdk.fluent.DataContracts.ResultBuilder;
+import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.services.datacontracts.DataContractService;
 
 /**
- * The requests the {@link DataContracts} fluent API builds. Each call must reach
- * {@link DataContractService} with the values the caller set.
+ * The requests the {@link DataContracts} fluent API sends. A real {@link DataContractService} runs
+ * on a {@link RecordingHttpClient}, so each test sees what goes over the wire.
  *
- * <p>{@code DataContracts.defaultClient} is a production static; each test sets it to its mock and
- * clears it afterwards.
+ * <p>{@code DataContracts.defaultClient} is a static by production design; each test sets it and
+ * {@code @AfterEach} clears it, so the class runs on one thread.
  */
+@Execution(ExecutionMode.SAME_THREAD)
 public class DataContractsFluentAPITest {
 
   private static final UUID CONTRACT_ID = UUID.fromString("6f1c2d3e-4a5b-4c6d-8e7f-901234567890");
   private static final UUID TABLE_ID = UUID.fromString("0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d");
   private static final String CONTRACT_FQN = "svc.db.schema.orders.dataContract_orders";
+  private static final String CONTRACT_PATH =
+      "/v1/dataContracts/6f1c2d3e-4a5b-4c6d-8e7f-901234567890";
 
-  @Mock private OpenMetadataClient client;
-  @Mock private DataContractService service;
+  private RecordingHttpClient http;
+  private OpenMetadataClient client;
 
   @BeforeEach
   void setUp() {
-    MockitoAnnotations.openMocks(this);
-    when(client.dataContracts()).thenReturn(service);
+    http = new RecordingHttpClient();
+    DataContractService service = new DataContractService(http);
+    client =
+        new OpenMetadataClient(OpenMetadataConfig.builder().baseUrl("http://localhost").build()) {
+          @Override
+          public DataContractService dataContracts() {
+            return service;
+          }
+        };
     DataContracts.setDefaultClient(client);
   }
 
@@ -73,8 +84,7 @@ public class DataContractsFluentAPITest {
   @Test
   void createSendsTheNameEntityDescriptionAndStatus() {
     EntityReference table = new EntityReference().withId(TABLE_ID).withType("table");
-    ArgumentCaptor<CreateDataContract> request = ArgumentCaptor.forClass(CreateDataContract.class);
-    when(service.create(request.capture())).thenReturn(contract());
+    http.respond(HttpMethod.POST, "/v1/dataContracts", contract());
 
     DataContracts.create()
         .name("orders")
@@ -83,16 +93,17 @@ public class DataContractsFluentAPITest {
         .withStatus(EntityStatus.APPROVED)
         .execute();
 
-    assertEquals("orders", request.getValue().getName());
-    assertSame(table, request.getValue().getEntity());
-    assertEquals("Created using fluent API", request.getValue().getDescription());
-    assertEquals(EntityStatus.APPROVED, request.getValue().getEntityStatus());
+    CreateDataContract sent = http.lastBody(CreateDataContract.class);
+    assertEquals(List.of("POST /v1/dataContracts"), http.requestLines(), "requests sent");
+    assertEquals("orders", sent.getName(), "name");
+    assertSame(table, sent.getEntity(), "entity");
+    assertEquals("Created using fluent API", sent.getDescription(), "description");
+    assertEquals(EntityStatus.APPROVED, sent.getEntityStatus(), "entity status");
   }
 
   @Test
   void eachSemanticRuleIsAddedInOrder() {
-    ArgumentCaptor<CreateDataContract> request = ArgumentCaptor.forClass(CreateDataContract.class);
-    when(service.create(request.capture())).thenReturn(contract());
+    http.respond(HttpMethod.POST, "/v1/dataContracts", contract());
 
     DataContracts.create()
         .name("orders")
@@ -102,46 +113,64 @@ public class DataContractsFluentAPITest {
 
     assertEquals(
         List.of("Rule 1", "Rule 2"),
-        request.getValue().getSemantics().stream().map(SemanticsRule::getName).toList());
+        http.lastBody(CreateDataContract.class).getSemantics().stream()
+            .map(SemanticsRule::getName)
+            .toList(),
+        "semantic rule names in the request");
   }
 
   @Test
   void findWithIncludeAllFetchesTheContractWithReviewersOwnersAndLatestResult() {
-    ArgumentCaptor<String> fields = ArgumentCaptor.forClass(String.class);
-    when(service.get(eq(CONTRACT_ID.toString()), fields.capture())).thenReturn(contract());
+    http.respond(HttpMethod.GET, CONTRACT_PATH, contract());
 
     FluentDataContract loaded = DataContracts.find(CONTRACT_ID).includeAll().fetch();
 
     assertEquals(
+        List.of("GET /v1/dataContracts/6f1c2d3e-4a5b-4c6d-8e7f-901234567890"),
+        http.requestLines(),
+        "requests sent");
+    assertEquals(
         Set.of("reviewers", "owners", "latestResult"),
-        Set.copyOf(Arrays.asList(fields.getValue().split(","))));
-    assertEquals(CONTRACT_ID, loaded.getId());
-    assertEquals(CONTRACT_FQN, loaded.getFqn());
+        Set.copyOf(Arrays.asList(http.lastQueryParams().get("fields").split(","))),
+        "fields query parameter");
+    assertEquals(CONTRACT_ID, loaded.getId(), "loaded id");
+    assertEquals(CONTRACT_FQN, loaded.getFqn(), "loaded fqn");
   }
 
   @Test
   void findByNameFetchesTheContractByItsFqn() {
-    when(service.getByName(CONTRACT_FQN)).thenReturn(contract());
+    http.respond(
+        HttpMethod.GET,
+        "/v1/dataContracts/name/svc.db.schema.orders.dataContract_orders",
+        contract());
 
     FluentDataContract loaded = DataContracts.findByName(CONTRACT_FQN).fetch();
 
-    assertEquals(CONTRACT_ID, loaded.getId());
+    assertEquals(
+        List.of("GET /v1/dataContracts/name/svc.db.schema.orders.dataContract_orders"),
+        http.requestLines(),
+        "requests sent");
+    assertEquals(CONTRACT_ID, loaded.getId(), "loaded id");
   }
 
   @Test
   void findByEntityFetchesTheContractOfThatEntity() {
-    when(service.getByEntityId(TABLE_ID, "table")).thenReturn(contract());
+    http.respond(HttpMethod.GET, "/v1/dataContracts/entity", contract());
 
     FluentDataContract loaded = DataContracts.findByEntity(TABLE_ID, "table").fetch();
 
-    assertEquals(CONTRACT_ID, loaded.getId());
+    assertEquals(List.of("GET /v1/dataContracts/entity"), http.requestLines(), "requests sent");
+    assertEquals(
+        Map.of("entityId", "0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d", "entityType", "table"),
+        http.lastQueryParams(),
+        "query parameters");
+    assertEquals(CONTRACT_ID, loaded.getId(), "loaded id");
   }
 
   @Test
   void addResultSendsTheMessageAndExecutionTimeUnderTheContractsFqn() {
-    when(service.get(CONTRACT_ID.toString())).thenReturn(contract());
-    ArgumentCaptor<DataContractResult> result = ArgumentCaptor.forClass(DataContractResult.class);
-    when(service.addResult(eq(CONTRACT_ID), result.capture())).thenReturn(new DataContractResult());
+    http.respond(HttpMethod.GET, CONTRACT_PATH, contract())
+        .respond(HttpMethod.PUT, CONTRACT_PATH + "/results", new DataContractResult());
 
     DataContracts.forContract(CONTRACT_ID)
         .addResult()
@@ -150,9 +179,16 @@ public class DataContractsFluentAPITest {
         .withExecutionTime(1500L)
         .execute();
 
-    assertEquals(CONTRACT_FQN, result.getValue().getDataContractFQN());
-    assertEquals("All validations passed", result.getValue().getResult());
-    assertEquals(1500L, result.getValue().getExecutionTime());
+    DataContractResult sent = http.lastBody(DataContractResult.class);
+    assertEquals(
+        List.of(
+            "GET /v1/dataContracts/6f1c2d3e-4a5b-4c6d-8e7f-901234567890",
+            "PUT /v1/dataContracts/6f1c2d3e-4a5b-4c6d-8e7f-901234567890/results"),
+        http.requestLines(),
+        "requests sent");
+    assertEquals(CONTRACT_FQN, sent.getDataContractFQN(), "contract fqn");
+    assertEquals("All validations passed", sent.getResult(), "message");
+    assertEquals(1500L, sent.getExecutionTime(), "execution time");
   }
 
   static Stream<Arguments> resultStatuses() {
@@ -171,20 +207,21 @@ public class DataContractsFluentAPITest {
   @MethodSource("resultStatuses")
   void eachResultStatusShortcutSendsItsStatus(
       ContractExecutionStatus expected, UnaryOperator<ResultBuilder> shortcut) {
-    when(service.get(CONTRACT_ID.toString())).thenReturn(contract());
-    ArgumentCaptor<DataContractResult> result = ArgumentCaptor.forClass(DataContractResult.class);
-    when(service.addResult(eq(CONTRACT_ID), result.capture())).thenReturn(new DataContractResult());
+    http.respond(HttpMethod.GET, CONTRACT_PATH, contract())
+        .respond(HttpMethod.PUT, CONTRACT_PATH + "/results", new DataContractResult());
 
     shortcut.apply(DataContracts.forContract(CONTRACT_ID).addResult()).execute();
 
-    assertEquals(expected, result.getValue().getContractExecutionStatus());
+    assertEquals(
+        expected,
+        http.lastBody(DataContractResult.class).getContractExecutionStatus(),
+        "status sent");
   }
 
   @Test
   void saveSendsTheChangedDescriptionAndStatus() {
-    when(service.get(CONTRACT_ID.toString())).thenReturn(contract());
-    ArgumentCaptor<DataContract> sent = ArgumentCaptor.forClass(DataContract.class);
-    when(service.update(eq(CONTRACT_ID.toString()), sent.capture())).thenReturn(contract());
+    http.respond(HttpMethod.GET, CONTRACT_PATH, contract())
+        .respond(HttpMethod.PATCH, CONTRACT_PATH, contract());
 
     DataContracts.find(CONTRACT_ID)
         .fetch()
@@ -192,14 +229,22 @@ public class DataContractsFluentAPITest {
         .withStatus(EntityStatus.APPROVED)
         .save();
 
-    assertEquals("Updated description", sent.getValue().getDescription());
-    assertEquals(EntityStatus.APPROVED, sent.getValue().getEntityStatus());
+    assertEquals(
+        List.of(
+            "GET /v1/dataContracts/6f1c2d3e-4a5b-4c6d-8e7f-901234567890",
+            "PATCH /v1/dataContracts/6f1c2d3e-4a5b-4c6d-8e7f-901234567890"),
+        http.requestLines(),
+        "requests sent");
+    assertEquals(
+        "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"Updated description\"},"
+            + "{\"op\":\"replace\",\"path\":\"/entityStatus\",\"value\":\"Approved\"}]",
+        http.lastBody(JsonNode.class).toString(),
+        "JSON patch sent");
   }
 
   @Test
   void aLoadedContractAddsResultsUnderItsOwnIdAndFqn() {
-    ArgumentCaptor<DataContractResult> result = ArgumentCaptor.forClass(DataContractResult.class);
-    when(service.addResult(eq(CONTRACT_ID), result.capture())).thenReturn(new DataContractResult());
+    http.respond(HttpMethod.PUT, CONTRACT_PATH + "/results", new DataContractResult());
 
     new FluentDataContract(contract(), client)
         .addResult()
@@ -207,24 +252,37 @@ public class DataContractsFluentAPITest {
         .withMessage("Added from fluent entity")
         .execute();
 
-    assertEquals(CONTRACT_FQN, result.getValue().getDataContractFQN());
-    assertEquals("Added from fluent entity", result.getValue().getResult());
+    DataContractResult sent = http.lastBody(DataContractResult.class);
+    assertEquals(
+        List.of("PUT /v1/dataContracts/6f1c2d3e-4a5b-4c6d-8e7f-901234567890/results"),
+        http.requestLines(),
+        "requests sent");
+    assertEquals(CONTRACT_FQN, sent.getDataContractFQN(), "contract fqn");
+    assertEquals("Added from fluent entity", sent.getResult(), "message");
   }
 
   @Test
-  void aLoadedContractValidatesItself() {
-    DataContractResult validated = new DataContractResult().withResult("validated");
-    when(service.validate(CONTRACT_ID)).thenReturn(validated);
+  void aLoadedContractPostsValidateToItsOwnPath() {
+    http.respond(HttpMethod.POST, CONTRACT_PATH + "/validate", new DataContractResult());
 
-    assertSame(validated, new FluentDataContract(contract(), client).validate());
+    new FluentDataContract(contract(), client).validate();
+
+    assertEquals(
+        List.of("POST /v1/dataContracts/6f1c2d3e-4a5b-4c6d-8e7f-901234567890/validate"),
+        http.requestLines(),
+        "requests sent");
   }
 
   @Test
-  void aLoadedContractReadsItsOwnLatestResult() {
-    DataContractResult latest = new DataContractResult().withResult("latest");
-    when(service.getLatestResult(CONTRACT_ID)).thenReturn(latest);
+  void aLoadedContractReadsItsLatestResultFromItsOwnPath() {
+    http.respond(HttpMethod.GET, CONTRACT_PATH + "/results/latest", new DataContractResult());
 
-    assertSame(latest, new FluentDataContract(contract(), client).getLatestResult());
+    new FluentDataContract(contract(), client).getLatestResult();
+
+    assertEquals(
+        List.of("GET /v1/dataContracts/6f1c2d3e-4a5b-4c6d-8e7f-901234567890/results/latest"),
+        http.requestLines(),
+        "requests sent");
   }
 
   private static DataContract contract() {
