@@ -66,11 +66,16 @@ export interface PaginatedListSpec<T> {
    */
   rowSelector?: string;
   /**
-   * The header of a column that sorts the loaded page in the browser
-   * (a `getColumnSorter` column). Items must be served in that column's
-   * ascending order.
+   * The header of a sortable column. Unless sortsOnServer, it sorts the
+   * loaded page in the browser (a `getColumnSorter` column). Items must be
+   * listed in that column's ascending order.
    */
   sortColumn?: string;
+  /**
+   * The sortColumn pages on the server (`useNameSort`): each click refetches
+   * page 1 with `sortBy=displayName&sortOrder=…`, and clearing drops both.
+   */
+  sortsOnServer?: boolean;
 }
 
 const urlOf = (route: string, params: Record<string, string>) =>
@@ -221,7 +226,7 @@ export const describePaginatedList = <T>(spec: PaginatedListSpec<T>) => {
       });
     }
 
-    if (spec.sortColumn) {
+    if (spec.sortColumn && !spec.sortsOnServer) {
       const sortColumn = spec.sortColumn;
 
       test(`sorting by ${sortColumn} orders the page ascending, descending, then as served`, async () => {
@@ -268,6 +273,56 @@ export const describePaginatedList = <T>(spec: PaginatedListSpec<T>) => {
         // for the network to settle so a late refetch would be counted.
         await networkIdle();
         expect(list.length).toBe(served);
+      });
+    }
+
+    if (spec.sortColumn && spec.sortsOnServer) {
+      const sortColumn = spec.sortColumn;
+
+      test(`sorting by ${sortColumn} refetches page 1 ascending, descending, then as served`, async () => {
+        // Served rotated, so the served order differs from either sort.
+        const rotated = [...spec.items.slice(5), ...spec.items.slice(0, 5)];
+        const { list } = await mount(base, rotated);
+        const header = within().getByRole('columnheader', {
+          name: new RegExp(`^${sortColumn}`),
+        });
+        const labels = (rowItems: T[]) => rowItems.map(spec.itemLabel);
+        const all = labels(spec.items);
+        const shown = () =>
+          rows().map(
+            (row) => all.find((l) => row.textContent?.includes(l)) ?? ''
+          );
+        const requested = () => {
+          const { searchParams } = last(list);
+
+          return [
+            searchParams.get('sortBy'),
+            searchParams.get('sortOrder'),
+            searchParams.get('after'),
+          ];
+        };
+
+        await expect.poll(shown).toEqual(labels(rotated.slice(0, pageSize)));
+
+        await userEvent.click(header);
+
+        await expect.element(header).toHaveAttribute('aria-sort', 'ascending');
+        await expect.poll(requested).toEqual(['displayName', 'asc', null]);
+        await expect.poll(shown).toEqual(all.slice(0, pageSize));
+
+        await userEvent.click(header);
+
+        await expect.element(header).toHaveAttribute('aria-sort', 'descending');
+        await expect.poll(requested).toEqual(['displayName', 'desc', null]);
+        await expect.poll(shown).toEqual([...all].reverse().slice(0, pageSize));
+
+        await userEvent.click(header);
+
+        await expect
+          .element(header)
+          .not.toHaveAttribute('aria-sort', /cending/);
+        await expect.poll(requested).toEqual([null, null, null]);
+        await expect.poll(shown).toEqual(labels(rotated.slice(0, pageSize)));
       });
     }
 

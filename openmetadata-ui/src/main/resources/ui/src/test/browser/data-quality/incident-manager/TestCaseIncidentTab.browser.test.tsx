@@ -95,7 +95,10 @@ const openIncidentTab = async (
   persona?: Persona
 ) => {
   queryClient.clear();
-  serveTestCasePage(TEST_CASE, { incident: INCIDENT });
+  // The server reports an incident by its newest record, filed under the task id.
+  serveTestCasePage(TEST_CASE, {
+    incident: { ...INCIDENT, stateId: incidentTask.id },
+  });
   const tasks = serveTasks([incidentTask]);
   serveMore?.(tasks);
   if (persona) {
@@ -279,44 +282,71 @@ describe('Test case Incident tab', suiteTimeout(120_000), () => {
     expect(history?.has('after')).toBe(false);
   });
 
-  test('a migrated incident shows its history from before and after the upgrade', async () => {
+  // Before the upgrade the chain lives under the old state id. The upgrade
+  // files a second New and a copy of the last step under the task id, and the
+  // workflow files every later record there.
+  test('a migrated incident shows each step once and acts under its task id', async () => {
     const migratedTask = {
       ...INCIDENT_TASK,
       id: uid('7a5c0000', 9),
       payload: { testCaseResolutionStatusId: STATE_ID },
     };
-    // Before the upgrade the chain lives under the old state id; the workflow
-    // files later records under the task id.
-    const byStateId: Record<string, TestCaseResolutionStatus[]> = {
-      [STATE_ID]: [
-        statusRecord(1, TestCaseResolutionStatusTypes.Assigned),
-        statusRecord(0, TestCaseResolutionStatusTypes.New),
-      ],
-      [migratedTask.id]: [statusRecord(2, TestCaseResolutionStatusTypes.ACK)],
-    };
-    await openIncidentTab(() => {
+    const underTaskId = (
+      index: number,
+      type: TestCaseResolutionStatusTypes
+    ) => ({
+      ...statusRecord(index, type),
+      stateId: migratedTask.id,
+    });
+    let bodies: ResolveTask[] = [];
+    await openIncidentTab((server) => {
+      bodies = serveIncidentTransitions(server);
       worker.use(
         http.get(
           '/api/v1/dataQuality/testCases/testCaseIncidentStatus/stateId/:stateId',
           ({ params }) => {
-            const data = byStateId[String(params.stateId)] ?? [];
+            const before = [
+              statusRecord(1, TestCaseResolutionStatusTypes.Assigned),
+              statusRecord(0, TestCaseResolutionStatusTypes.New),
+            ];
+            const after = [
+              ...(bodies.length
+                ? [underTaskId(4, TestCaseResolutionStatusTypes.ACK)]
+                : []),
+              underTaskId(3, TestCaseResolutionStatusTypes.Assigned),
+              underTaskId(2, TestCaseResolutionStatusTypes.New),
+            ];
+            const data = params.stateId === migratedTask.id ? after : before;
 
             return HttpResponse.json({ data, paging: { total: data.length } });
           }
         )
       );
     }, migratedTask);
+    const events = () =>
+      timeline()
+        .getByTestId('task-timeline-event')
+        .elements()
+        .map((node) => node.textContent ?? '');
+    const beforeUpgrade = [
+      expect.stringContaining('History event 0 opened this incident'),
+      expect.stringContaining(
+        'History event 1 assigned the incident to Acme Cart and Checkout'
+      ),
+    ];
 
-    const events = timeline().getByTestId('task-timeline-event');
+    await expect.poll(events).toEqual(beforeUpgrade);
+
+    await userEvent.click(panel().getByTestId('task-transition-ack'));
 
     await expect
-      .poll(() => events.elements().map((node) => node.textContent ?? ''))
+      .element(page.getByTestId(`${TEST_CASE.name}-status`))
+      .toHaveTextContent('Ack');
+    await expect
+      .poll(events)
       .toEqual([
-        expect.stringContaining('History event 0 opened this incident'),
-        expect.stringContaining(
-          'History event 1 assigned the incident to Acme Cart and Checkout'
-        ),
-        expect.stringContaining('History event 2 acknowledged the incident'),
+        ...beforeUpgrade,
+        expect.stringContaining('History event 4 acknowledged the incident'),
       ]);
   });
 
@@ -390,6 +420,23 @@ describe('Test case Incident tab', suiteTimeout(120_000), () => {
     await expect
       .element(page.getByTestId(`inbox-task-${STATE_ID}`))
       .toBeVisible();
+  });
+
+  // A severity edit changes the status record only, never the task.
+  test('a severity change in the page header reaches the open task panel', async () => {
+    await openIncidentTab();
+    const severityTile = panel().getByTestId(/-severity$/);
+
+    await expect.element(severityTile).toHaveTextContent('Severity 1');
+
+    await userEvent.click(page.getByTestId('edit-severity-icon'));
+    await userEvent.click(
+      page.getByTestId('severity-select').getByRole('button')
+    );
+    await userEvent.click(page.getByRole('option', { name: 'Severity 3' }));
+    await userEvent.click(page.getByRole('button', { name: 'Save' }));
+
+    await expect.element(severityTile).toHaveTextContent('Severity 3');
   });
 
   test('an Ack from the page header reaches the open task panel', async () => {

@@ -20,6 +20,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import es.co.elastic.clients.transport.rest5_client.low_level.Request;
 import es.co.elastic.clients.transport.rest5_client.low_level.Response;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
+import jakarta.ws.rs.core.SecurityContext;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -31,19 +32,26 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
+import java.util.stream.StreamSupport;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -63,6 +71,7 @@ import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
@@ -77,6 +86,7 @@ import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.DatabaseService;
@@ -91,7 +101,9 @@ import org.openmetadata.schema.tests.TestCaseParameterValue;
 import org.openmetadata.schema.tests.TestDefinition;
 import org.openmetadata.schema.tests.TestPlatform;
 import org.openmetadata.schema.tests.TestSuite;
+import org.openmetadata.schema.tests.type.Assigned;
 import org.openmetadata.schema.tests.type.DimensionValue;
+import org.openmetadata.schema.tests.type.Resolved;
 import org.openmetadata.schema.tests.type.TestCaseAppliedThreshold;
 import org.openmetadata.schema.tests.type.TestCaseDimensionResult;
 import org.openmetadata.schema.tests.type.TestCaseErrorDetails;
@@ -137,6 +149,7 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.sdk.services.EntityServiceBase;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.PreconditionFailedException;
@@ -348,7 +361,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
   @Override
   protected void hardDeleteEntity(String id) {
-    java.util.Map<String, String> params = new java.util.HashMap<>();
+    Map<String, String> params = new HashMap<>();
     params.put("hardDelete", "true");
     SdkClients.adminClient().testCases().delete(id, params);
   }
@@ -399,8 +412,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .getHttpClient()
             .executeForString(
                 HttpMethod.GET, "/v1/dataQuality/testCases/" + id + "/versions", null);
-    return new com.fasterxml.jackson.databind.ObjectMapper()
-        .readValue(response, EntityHistory.class);
+    return new ObjectMapper().readValue(response, EntityHistory.class);
   }
 
   @Override
@@ -409,17 +421,17 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
   @Override
-  protected EntityHistory getVersionHistory(java.util.UUID id) {
+  protected EntityHistory getVersionHistory(UUID id) {
     return SdkClients.adminClient().testCases().getVersionList(id);
   }
 
   @Override
-  protected TestCase getVersion(java.util.UUID id, Double version) {
+  protected TestCase getVersion(UUID id, Double version) {
     return SdkClients.adminClient().testCases().getVersion(id, version);
   }
 
   @Override
-  protected org.openmetadata.sdk.services.EntityServiceBase<TestCase> getEntityService() {
+  protected EntityServiceBase<TestCase> getEntityService() {
     return SdkClients.adminClient().testCases();
   }
 
@@ -447,12 +459,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   @Override
   @Test
   void test_importCsvDryRun(TestNamespace ns) {
-    org.junit.jupiter.api.Assumptions.assumeTrue(
-        supportsImportExport, "Entity does not support import/export");
+    Assumptions.assumeTrue(supportsImportExport, "Entity does not support import/export");
 
     String containerName = getImportExportContainerName(ns);
-    org.junit.jupiter.api.Assumptions.assumeTrue(
-        containerName != null, "Container name not provided");
+    Assumptions.assumeTrue(containerName != null, "Container name not provided");
 
     // Create an entity first
     CreateTestCase createRequest = createMinimalRequest(ns);
@@ -470,20 +480,18 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
               .testCases()
               .importCsv(containerName, exportedCsv, true, "testSuite");
       assertNotNull(result, "Import dry run should return a result");
-    } catch (org.openmetadata.sdk.exceptions.OpenMetadataException e) {
-      org.junit.jupiter.api.Assertions.fail("Import/export failed: " + e.getMessage());
+    } catch (OpenMetadataException e) {
+      Assertions.fail("Import/export failed: " + e.getMessage());
     }
   }
 
   @Override
   @Test
   void test_importExportRoundTrip(TestNamespace ns) {
-    org.junit.jupiter.api.Assumptions.assumeTrue(
-        supportsImportExport, "Entity does not support import/export");
+    Assumptions.assumeTrue(supportsImportExport, "Entity does not support import/export");
 
     String containerName = getImportExportContainerName(ns);
-    org.junit.jupiter.api.Assumptions.assumeTrue(
-        containerName != null, "Container name not provided");
+    Assumptions.assumeTrue(containerName != null, "Container name not provided");
 
     // Create an entity first
     CreateTestCase createRequest = createMinimalRequest(ns);
@@ -511,8 +519,8 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
       String[] reExportedLines = reExportedCsv.split("\n");
       assertEquals(
           originalLines[0], reExportedLines[0], "CSV headers should match after round-trip");
-    } catch (org.openmetadata.sdk.exceptions.OpenMetadataException e) {
-      org.junit.jupiter.api.Assertions.fail("Import/export round-trip failed: " + e.getMessage());
+    } catch (OpenMetadataException e) {
+      Assertions.fail("Import/export round-trip failed: " + e.getMessage());
     }
   }
 
@@ -1931,8 +1939,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     TestSuite updatedSuite = client.testSuites().get(logicalSuite.getId().toString(), "tests");
     assertNotNull(updatedSuite.getTests());
     assertEquals(2, updatedSuite.getTests().size());
-    List<java.util.UUID> testIdsInSuite =
-        updatedSuite.getTests().stream().map(ref -> ref.getId()).toList();
+    List<UUID> testIdsInSuite = updatedSuite.getTests().stream().map(ref -> ref.getId()).toList();
     assertTrue(testIdsInSuite.contains(testCase1.getId()));
     assertTrue(testIdsInSuite.contains(testCase2.getId()));
 
@@ -2181,7 +2188,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .parameter("value", "100")
             .create();
     List<TestSuite> logicalSuites =
-        java.util.stream.IntStream.range(0, 6)
+        IntStream.range(0, 6)
             .mapToObj(
                 index ->
                     client
@@ -2241,7 +2248,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     OpenMetadataClient client = SdkClients.adminClient();
     Table table = createTable(ns);
     List<TestCase> testCases =
-        java.util.stream.IntStream.range(0, 6)
+        IntStream.range(0, 6)
             .mapToObj(
                 index ->
                     TestCaseBuilder.create(client)
@@ -2311,7 +2318,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Map<String, Object> request = new HashMap<>();
     request.put("testSuiteId", logicalSuite.getId().toString());
     request.put("mode", "ids");
-    request.put("selection", Map.of("ids", List.of(java.util.UUID.randomUUID().toString())));
+    request.put("selection", Map.of("ids", List.of(UUID.randomUUID().toString())));
 
     assertThrows(
         Exception.class,
@@ -2338,7 +2345,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Map<String, Object> request = new HashMap<>();
     request.put("testSuiteId", basicSuite.getId().toString());
     request.put("mode", "ids");
-    request.put("selection", Map.of("ids", List.of(java.util.UUID.randomUUID().toString())));
+    request.put("selection", Map.of("ids", List.of(UUID.randomUUID().toString())));
 
     assertThrows(
         Exception.class,
@@ -2524,7 +2531,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
     Map<String, Object> request = new HashMap<>();
     request.put("testSuiteId", logicalSuite.getId().toString());
-    request.put("selection", Map.of("ids", List.of(java.util.UUID.randomUUID().toString())));
+    request.put("selection", Map.of("ids", List.of(UUID.randomUUID().toString())));
 
     assertThrows(
         Exception.class,
@@ -2704,8 +2711,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     CreateTestCaseResolutionStatus newStatus = new CreateTestCaseResolutionStatus();
     newStatus.setTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.New);
     newStatus.setTestCaseReference(testCase.getFullyQualifiedName());
-    org.openmetadata.schema.tests.type.TestCaseResolutionStatus status =
-        client.testCaseResolutionStatuses().create(newStatus);
+    TestCaseResolutionStatus status = client.testCaseResolutionStatuses().create(newStatus);
     UUID statusId = status.getId();
 
     assertEquals(
@@ -3469,10 +3475,9 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
     for (int i = 0; i < 5; i++) {
       long timestamp = baseTimestamp + (i * 86400000L); // Each day after base
-      org.openmetadata.schema.api.tests.CreateTestCaseResult resultRequest =
-          new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+      CreateTestCaseResult resultRequest = new CreateTestCaseResult();
       resultRequest.setTimestamp(timestamp);
-      resultRequest.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed);
+      resultRequest.setTestCaseStatus(TestCaseStatus.Failed);
       resultRequest.setResult("Failure result for day " + i);
 
       client.testCaseResults().create(testCase.getFullyQualifiedName(), resultRequest);
@@ -4064,17 +4069,15 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .create();
 
     // First, add a failed test case result - required before adding failed rows sample
-    org.openmetadata.schema.api.tests.CreateTestCaseResult failedResult =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+    CreateTestCaseResult failedResult = new CreateTestCaseResult();
     failedResult.setTimestamp(System.currentTimeMillis());
-    failedResult.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed);
+    failedResult.setTestCaseStatus(TestCaseStatus.Failed);
     failedResult.setResult("Test failed with row count mismatch");
 
     client.testCaseResults().create(testCase.getFullyQualifiedName(), failedResult);
 
     // Create sample data using columns that exist in the table (id column from createTable)
-    org.openmetadata.schema.type.TableData sampleData =
-        new org.openmetadata.schema.type.TableData();
+    TableData sampleData = new TableData();
     sampleData.setColumns(List.of("id"));
     sampleData.setRows(List.of(List.of("1"), List.of("2"), List.of("3")));
 
@@ -4086,8 +4089,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertNotNull(updatedTestCase);
 
     // Fetch the sample data
-    org.openmetadata.schema.type.TableData fetchedSample =
-        client.testCases().getFailedRowsSample(testCase.getId().toString());
+    TableData fetchedSample = client.testCases().getFailedRowsSample(testCase.getId().toString());
 
     assertNotNull(fetchedSample);
     assertEquals(1, fetchedSample.getColumns().size());
@@ -4098,7 +4100,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
     // Verify it's gone
     assertThrows(
-        org.openmetadata.sdk.exceptions.OpenMetadataException.class,
+        OpenMetadataException.class,
         () -> client.testCases().getFailedRowsSample(testCase.getId().toString()));
   }
 
@@ -4510,7 +4512,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         new DefaultAuthorizer() {
           @Override
           public void authorizeRequests(
-              jakarta.ws.rs.core.SecurityContext securityContext,
+              SecurityContext securityContext,
               List<AuthRequest> requests,
               AuthorizationLogic logic) {
             super.authorizeRequests(securityContext, requests, logic);
@@ -4523,10 +4525,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     TestCaseResource resource = new TestCaseResource(racingAuthorizer, new DefaultLimits());
     CatalogSecurityContext callerContext =
         new CatalogSecurityContext(
-            ownersDeniedUser::getName,
-            "http",
-            CatalogSecurityContext.OPENID_AUTH,
-            java.util.Set.of());
+            ownersDeniedUser::getName, "http", CatalogSecurityContext.OPENID_AUTH, Set.of());
     CreateTestCase stalePut =
         request
             .withOwners(List.of(shared.USER1_REF))
@@ -4552,9 +4551,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         new DefaultAuthorizer() {
           @Override
           public void authorizeRequests(
-              jakarta.ws.rs.core.SecurityContext caller,
-              List<AuthRequest> requests,
-              AuthorizationLogic logic) {
+              SecurityContext caller, List<AuthRequest> requests, AuthorizationLogic logic) {
             super.authorizeRequests(caller, requests, logic);
             TestCase latest = admin.testCases().get(id);
             admin.testCases().update(id, latest.withDescription("concurrent edit"));
@@ -4570,10 +4567,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                 .patch(
                     null,
                     new CatalogSecurityContext(
-                        () -> "admin",
-                        "http",
-                        CatalogSecurityContext.OPENID_AUTH,
-                        java.util.Set.of()),
+                        () -> "admin", "http", CatalogSecurityContext.OPENID_AUTH, Set.of()),
                     created.getId(),
                     patch));
     assertEquals("concurrent edit", admin.testCases().get(id).getDescription());
@@ -4923,7 +4917,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     return JsonUtils.readValue(raw, CsvImportResult.class);
   }
 
-  private static void assertForbidden(org.junit.jupiter.api.function.Executable update) {
+  private static void assertForbidden(Executable update) {
     OpenMetadataException error = assertThrows(OpenMetadataException.class, update);
     assertTrue(
         error instanceof ForbiddenException || error.getCause() instanceof ForbiddenException,
@@ -5071,24 +5065,23 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         .testCaseResults()
         .create(
             testCase.getFullyQualifiedName(),
-            new org.openmetadata.schema.api.tests.CreateTestCaseResult()
+            new CreateTestCaseResult()
                 .withTimestamp(System.currentTimeMillis())
-                .withTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed)
+                .withTestCaseStatus(TestCaseStatus.Failed)
                 .withResult("Row count mismatch"));
     // Failed-row samples validate column names ignoring case, so "NAME" is accepted for "name".
     client
         .testCases()
         .addFailedRowsSample(
             testCase.getId().toString(),
-            new org.openmetadata.schema.type.TableData()
+            new TableData()
                 .withColumns(List.of("ID", "NAME"))
                 .withRows(List.of(List.of("1", "Alice"))));
     User reader = UserTestFactory.createUser(ns, "pii_failed_rows_reader");
     OpenMetadataClient readerClient =
         SdkClients.createClient(reader.getEmail(), reader.getEmail(), new String[] {});
 
-    org.openmetadata.schema.type.TableData masked =
-        readerClient.testCases().getFailedRowsSample(testCase.getId().toString());
+    TableData masked = readerClient.testCases().getFailedRowsSample(testCase.getId().toString());
 
     assertEquals(List.of("ID", "NAME [MASKED]"), masked.getColumns());
     assertEquals(List.of("1", PIIMasker.MASKED_VALUE), masked.getRows().getFirst());
@@ -5176,10 +5169,9 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .create();
 
     // Add a failed test result to trigger incident creation
-    org.openmetadata.schema.api.tests.CreateTestCaseResult failedResult =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+    CreateTestCaseResult failedResult = new CreateTestCaseResult();
     failedResult.setTimestamp(System.currentTimeMillis());
-    failedResult.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed);
+    failedResult.setTestCaseStatus(TestCaseStatus.Failed);
     failedResult.setResult("Test failed - triggering incident");
 
     client.testCaseResults().create(testCase.getFullyQualifiedName(), failedResult);
@@ -5189,36 +5181,28 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         client.testCases().get(testCase.getId().toString(), "incidentId");
 
     // Create resolution status - Acknowledge the incident
-    org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus ackStatus =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus();
-    ackStatus.setTestCaseResolutionStatusType(
-        org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes.Ack);
+    CreateTestCaseResolutionStatus ackStatus = new CreateTestCaseResolutionStatus();
+    ackStatus.setTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.Ack);
     ackStatus.setTestCaseReference(testCase.getFullyQualifiedName());
 
-    org.openmetadata.schema.tests.type.TestCaseResolutionStatus createdAck =
-        client.testCaseResolutionStatuses().create(ackStatus);
+    TestCaseResolutionStatus createdAck = client.testCaseResolutionStatuses().create(ackStatus);
 
     assertNotNull(createdAck);
-    assertEquals(
-        org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes.Ack,
-        createdAck.getTestCaseResolutionStatusType());
+    assertEquals(TestCaseResolutionStatusTypes.Ack, createdAck.getTestCaseResolutionStatusType());
 
     // Create resolution status - Assign to a user
-    org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus assignedStatus =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus();
-    assignedStatus.setTestCaseResolutionStatusType(
-        org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes.Assigned);
+    CreateTestCaseResolutionStatus assignedStatus = new CreateTestCaseResolutionStatus();
+    assignedStatus.setTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.Assigned);
     assignedStatus.setTestCaseReference(testCase.getFullyQualifiedName());
     assignedStatus.setTestCaseResolutionStatusDetails(
-        new org.openmetadata.schema.tests.type.Assigned().withAssignee(shared.USER1_REF));
+        new Assigned().withAssignee(shared.USER1_REF));
 
-    org.openmetadata.schema.tests.type.TestCaseResolutionStatus createdAssigned =
+    TestCaseResolutionStatus createdAssigned =
         client.testCaseResolutionStatuses().create(assignedStatus);
 
     assertNotNull(createdAssigned);
     assertEquals(
-        org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes.Assigned,
-        createdAssigned.getTestCaseResolutionStatusType());
+        TestCaseResolutionStatusTypes.Assigned, createdAssigned.getTestCaseResolutionStatusType());
   }
 
   @Test
@@ -5240,7 +5224,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             testCase.getFullyQualifiedName(),
             new CreateTestCaseResult()
                 .withTimestamp(System.currentTimeMillis())
-                .withTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed)
+                .withTestCaseStatus(TestCaseStatus.Failed)
                 .withResult("Test failed - trigger incident"));
 
     RequestOptions options =
@@ -5274,8 +5258,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                 .withTestCaseReference(testCase.getFullyQualifiedName())
                 .withTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.Resolved)
                 .withTestCaseResolutionStatusDetails(
-                    new org.openmetadata.schema.tests.type.Resolved()
-                        .withTestCaseFailureComment("Resolved by integration test")));
+                    new Resolved().withTestCaseFailureComment("Resolved by integration test")));
 
     // A resolve carries no test result, so only the targeted search update can clear the pointer.
     Awaitility.await("search/list incidentId cleared after resolve")
@@ -5317,10 +5300,9 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .parameter("value", "100")
             .create();
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResult failedResult =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+    CreateTestCaseResult failedResult = new CreateTestCaseResult();
     failedResult.setTimestamp(System.currentTimeMillis());
-    failedResult.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed);
+    failedResult.setTestCaseStatus(TestCaseStatus.Failed);
     failedResult.setResult("Test failed - trigger incident");
     client.testCaseResults().create(testCase.getFullyQualifiedName(), failedResult);
 
@@ -5387,10 +5369,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .parameter("value", "100")
             .create();
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResult failedResult =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult()
+    CreateTestCaseResult failedResult =
+        new CreateTestCaseResult()
             .withTimestamp(System.currentTimeMillis())
-            .withTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed)
+            .withTestCaseStatus(TestCaseStatus.Failed)
             .withResult("Test failed - trigger incident");
     client.testCaseResults().create(testCase.getFullyQualifiedName(), failedResult);
 
@@ -5506,14 +5488,14 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .parameter("value", "100")
             .create();
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResult failedResult =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult()
+    CreateTestCaseResult failedResult =
+        new CreateTestCaseResult()
             .withTimestamp(System.currentTimeMillis())
-            .withTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed)
+            .withTestCaseStatus(TestCaseStatus.Failed)
             .withResult("Initial failure");
     client.testCaseResults().create(testCase.getFullyQualifiedName(), failedResult);
 
-    final java.util.UUID firstIncidentId =
+    final UUID firstIncidentId =
         Awaitility.await("first incident opened on " + testCase.getName())
             .atMost(90, TimeUnit.SECONDS)
             .pollInterval(Duration.ofSeconds(2))
@@ -5524,14 +5506,13 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                       client.testCases().get(testCase.getId().toString(), "incidentId");
                   return fetched.getIncidentId();
                 },
-                java.util.Objects::nonNull);
+                Objects::nonNull);
 
     // Mirror Incident Manager flow: New -> Ack -> Resolved, then verify a new failure reopens.
-    org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus ackStatus =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus()
+    CreateTestCaseResolutionStatus ackStatus =
+        new CreateTestCaseResolutionStatus()
             .withTestCaseReference(testCase.getFullyQualifiedName())
-            .withTestCaseResolutionStatusType(
-                org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes.Ack);
+            .withTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.Ack);
     client.testCaseResolutionStatuses().create(ackStatus);
 
     Awaitility.await("incident of " + testCase.getName() + " acknowledged")
@@ -5540,22 +5521,20 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
-              org.openmetadata.schema.tests.type.TestCaseResolutionStatus latestStatus =
+              TestCaseResolutionStatus latestStatus =
                   latestIncidentStatus(client, testCase.getFullyQualifiedName());
               assertEquals(
-                  org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes.Ack,
+                  TestCaseResolutionStatusTypes.Ack,
                   latestStatus.getTestCaseResolutionStatusType());
               assertEquals(firstIncidentId, latestStatus.getStateId());
             });
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus resolvedStatus =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus()
+    CreateTestCaseResolutionStatus resolvedStatus =
+        new CreateTestCaseResolutionStatus()
             .withTestCaseReference(testCase.getFullyQualifiedName())
-            .withTestCaseResolutionStatusType(
-                org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes.Resolved)
+            .withTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.Resolved)
             .withTestCaseResolutionStatusDetails(
-                new org.openmetadata.schema.tests.type.Resolved()
-                    .withTestCaseFailureComment("Resolved by integration test"));
+                new Resolved().withTestCaseFailureComment("Resolved by integration test"));
     client.testCaseResolutionStatuses().create(resolvedStatus);
 
     Awaitility.await("incident of " + testCase.getName() + " resolved")
@@ -5564,18 +5543,18 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         .pollDelay(Duration.ZERO)
         .untilAsserted(
             () -> {
-              org.openmetadata.schema.tests.type.TestCaseResolutionStatus latestStatus =
+              TestCaseResolutionStatus latestStatus =
                   latestIncidentStatus(client, testCase.getFullyQualifiedName());
               assertEquals(
-                  org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes.Resolved,
+                  TestCaseResolutionStatusTypes.Resolved,
                   latestStatus.getTestCaseResolutionStatusType());
               assertEquals(firstIncidentId, latestStatus.getStateId());
             });
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResult failedAgain =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult()
+    CreateTestCaseResult failedAgain =
+        new CreateTestCaseResult()
             .withTimestamp(System.currentTimeMillis() + 1)
-            .withTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed)
+            .withTestCaseStatus(TestCaseStatus.Failed)
             .withResult("Failure after resolve");
     client.testCaseResults().create(testCase.getFullyQualifiedName(), failedAgain);
 
@@ -5593,14 +5572,12 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
               assertNotEquals(firstIncidentId, fetched.getIncidentId());
               assertNotNull(fetched.getTestCaseResult());
               assertEquals(fetched.getIncidentId(), fetched.getTestCaseResult().getIncidentId());
-              assertEquals(
-                  org.openmetadata.schema.tests.type.TestCaseStatus.Failed,
-                  fetched.getTestCaseStatus());
+              assertEquals(TestCaseStatus.Failed, fetched.getTestCaseStatus());
 
-              org.openmetadata.schema.tests.type.TestCaseResolutionStatus latestStatus =
+              TestCaseResolutionStatus latestStatus =
                   latestIncidentStatus(client, testCase.getFullyQualifiedName());
               assertEquals(
-                  org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes.New,
+                  TestCaseResolutionStatusTypes.New,
                   latestStatus.getTestCaseResolutionStatusType());
               assertEquals(fetched.getIncidentId(), latestStatus.getStateId());
             });
@@ -5640,9 +5617,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
               assertNotEquals(firstIncidentId, matching.getIncidentId());
               assertNotNull(matching.getTestCaseResult());
               assertEquals(matching.getIncidentId(), matching.getTestCaseResult().getIncidentId());
-              assertEquals(
-                  org.openmetadata.schema.tests.type.TestCaseStatus.Failed,
-                  matching.getTestCaseStatus());
+              assertEquals(TestCaseStatus.Failed, matching.getTestCaseStatus());
             });
   }
 
@@ -5668,7 +5643,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             testCase.getFullyQualifiedName(),
             new CreateTestCaseResult()
                 .withTimestamp(System.currentTimeMillis())
-                .withTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed)
+                .withTestCaseStatus(TestCaseStatus.Failed)
                 .withResult("Initial failure"));
 
     final UUID stateId =
@@ -5682,7 +5657,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                         .testCases()
                         .get(testCase.getId().toString(), "incidentId")
                         .getIncidentId(),
-                java.util.Objects::nonNull);
+                Objects::nonNull);
 
     client
         .testCaseResolutionStatuses()
@@ -5696,7 +5671,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         .pollInterval(Duration.ofSeconds(2))
         .untilAsserted(
             () -> {
-              org.openmetadata.schema.tests.type.TestCaseResolutionStatus latestStatus =
+              TestCaseResolutionStatus latestStatus =
                   latestIncidentStatus(client, testCase.getFullyQualifiedName());
               assertEquals(
                   TestCaseResolutionStatusTypes.Ack,
@@ -5712,8 +5687,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                 .withTestCaseReference(testCase.getFullyQualifiedName())
                 .withTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.Resolved)
                 .withTestCaseResolutionStatusDetails(
-                    new org.openmetadata.schema.tests.type.Resolved()
-                        .withTestCaseFailureComment("Resolved by integration test")));
+                    new Resolved().withTestCaseFailureComment("Resolved by integration test")));
 
     Awaitility.await("Resolved clears the ongoing incident pointer")
         .atMost(90, TimeUnit.SECONDS)
@@ -5746,7 +5720,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             testCase.getFullyQualifiedName(),
             new CreateTestCaseResult()
                 .withTimestamp(System.currentTimeMillis() + 1)
-                .withTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed)
+                .withTestCaseStatus(TestCaseStatus.Failed)
                 .withResult("Failing again after resolution"));
 
     final UUID reopenedIncidentId =
@@ -5760,7 +5734,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                         .testCases()
                         .get(testCase.getId().toString(), "incidentId")
                         .getIncidentId(),
-                java.util.Objects::nonNull);
+                Objects::nonNull);
     assertNotEquals(
         stateId, reopenedIncidentId, "the new failure must not reuse the resolved incident");
 
@@ -5770,7 +5744,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             testCase.getFullyQualifiedName(),
             new CreateTestCaseResult()
                 .withTimestamp(System.currentTimeMillis() + 2)
-                .withTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Success)
+                .withTestCaseStatus(TestCaseStatus.Success)
                 .withResult("Passing while incident open"));
 
     Awaitility.await("open incident stays visible while the test passes")
@@ -5781,9 +5755,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
               TestCase fetched =
                   client.testCases().get(testCase.getId().toString(), "incidentId,testCaseResult");
               assertNotNull(fetched.getTestCaseResult());
-              assertEquals(
-                  org.openmetadata.schema.tests.type.TestCaseStatus.Success,
-                  fetched.getTestCaseResult().getTestCaseStatus());
+              assertEquals(TestCaseStatus.Success, fetched.getTestCaseResult().getTestCaseStatus());
               assertEquals(reopenedIncidentId, fetched.getIncidentId());
             });
   }
@@ -5927,20 +5899,18 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
     // Day 1-3: Success
     for (int i = 0; i < 3; i++) {
-      org.openmetadata.schema.api.tests.CreateTestCaseResult result =
-          new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+      CreateTestCaseResult result = new CreateTestCaseResult();
       result.setTimestamp(baseTime + (i * 86400000L));
-      result.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Success);
+      result.setTestCaseStatus(TestCaseStatus.Success);
       result.setResult("Day " + (i + 1) + " passed");
       client.testCaseResults().create(testCase.getFullyQualifiedName(), result);
     }
 
     // Day 4-5: Failed
     for (int i = 3; i < 5; i++) {
-      org.openmetadata.schema.api.tests.CreateTestCaseResult result =
-          new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+      CreateTestCaseResult result = new CreateTestCaseResult();
       result.setTimestamp(baseTime + (i * 86400000L));
-      result.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed);
+      result.setTestCaseStatus(TestCaseStatus.Failed);
       result.setResult("Day " + (i + 1) + " failed");
       client.testCaseResults().create(testCase.getFullyQualifiedName(), result);
     }
@@ -5949,9 +5919,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     TestCase fetchedCase = client.testCases().get(testCase.getId().toString(), "testCaseResult");
 
     assertNotNull(fetchedCase.getTestCaseResult());
-    assertEquals(
-        org.openmetadata.schema.tests.type.TestCaseStatus.Failed,
-        fetchedCase.getTestCaseResult().getTestCaseStatus());
+    assertEquals(TestCaseStatus.Failed, fetchedCase.getTestCaseResult().getTestCaseStatus());
   }
 
   @Test
@@ -5972,17 +5940,15 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     long timestamp1 = System.currentTimeMillis() - 86400000L;
     long timestamp2 = System.currentTimeMillis();
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResult result1 =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+    CreateTestCaseResult result1 = new CreateTestCaseResult();
     result1.setTimestamp(timestamp1);
-    result1.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Success);
+    result1.setTestCaseStatus(TestCaseStatus.Success);
     result1.setResult("First result");
     client.testCaseResults().create(testCase.getFullyQualifiedName(), result1);
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResult result2 =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+    CreateTestCaseResult result2 = new CreateTestCaseResult();
     result2.setTimestamp(timestamp2);
-    result2.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed);
+    result2.setTestCaseStatus(TestCaseStatus.Failed);
     result2.setResult("Second result");
     client.testCaseResults().create(testCase.getFullyQualifiedName(), result2);
 
@@ -6000,8 +5966,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
               assertNotNull(fetchedCase.getTestCaseResult());
               assertEquals(timestamp1, fetchedCase.getTestCaseResult().getTimestamp());
               assertEquals(
-                  org.openmetadata.schema.tests.type.TestCaseStatus.Success,
-                  fetchedCase.getTestCaseResult().getTestCaseStatus());
+                  TestCaseStatus.Success, fetchedCase.getTestCaseResult().getTestCaseStatus());
             });
   }
 
@@ -6361,12 +6326,11 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     long timestamp2 = System.currentTimeMillis() - 86400000L;
     long timestamp3 = System.currentTimeMillis();
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResult createResult1 =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+    CreateTestCaseResult createResult1 = new CreateTestCaseResult();
     createResult1.setTimestamp(timestamp1);
-    createResult1.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Success);
+    createResult1.setTestCaseStatus(TestCaseStatus.Success);
     createResult1.setResult("Past result");
-    org.openmetadata.schema.tests.type.TestCaseResult result1 =
+    TestCaseResult result1 =
         client.testCaseResults().create(testCase.getFullyQualifiedName(), createResult1);
 
     Awaitility.await("Wait for first result to be reflected")
@@ -6379,10 +6343,9 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
               assertEquals(result1.getTimestamp(), fc1.getTestCaseResult().getTimestamp());
             });
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResult createResult2 =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+    CreateTestCaseResult createResult2 = new CreateTestCaseResult();
     createResult2.setTimestamp(timestamp2);
-    createResult2.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed);
+    createResult2.setTestCaseStatus(TestCaseStatus.Failed);
     createResult2.setResult("Recent result");
     client.testCaseResults().create(testCase.getFullyQualifiedName(), createResult2);
 
@@ -6396,12 +6359,11 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
               assertEquals(timestamp2, fc2.getTestCaseResult().getTimestamp());
             });
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResult createResult3 =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+    CreateTestCaseResult createResult3 = new CreateTestCaseResult();
     createResult3.setTimestamp(timestamp3);
-    createResult3.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Success);
+    createResult3.setTestCaseStatus(TestCaseStatus.Success);
     createResult3.setResult("Latest result");
-    org.openmetadata.schema.tests.type.TestCaseResult result3 =
+    TestCaseResult result3 =
         client.testCaseResults().create(testCase.getFullyQualifiedName(), createResult3);
 
     Awaitility.await("Wait for third result to be reflected")
@@ -6449,8 +6411,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
   @Test
-  @org.junit.jupiter.api.Disabled(
-      "API returns empty data instead of throwing exception after resolution")
+  @Disabled("API returns empty data instead of throwing exception after resolution")
   void resolved_test_case_deletes_sample_data(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Table table = createTable(ns);
@@ -6464,31 +6425,26 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .parameter("value", "100")
             .create();
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResult failedResult =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+    CreateTestCaseResult failedResult = new CreateTestCaseResult();
     failedResult.setTimestamp(System.currentTimeMillis());
-    failedResult.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed);
+    failedResult.setTestCaseStatus(TestCaseStatus.Failed);
     failedResult.setResult("Test failed");
     client.testCaseResults().create(testCase.getFullyQualifiedName(), failedResult);
 
-    org.openmetadata.schema.type.TableData sampleData =
-        new org.openmetadata.schema.type.TableData();
+    TableData sampleData = new TableData();
     sampleData.setColumns(List.of("id"));
     sampleData.setRows(List.of(List.of("1"), List.of("2")));
 
     client.testCases().addFailedRowsSample(testCase.getId().toString(), sampleData);
 
-    org.openmetadata.schema.type.TableData fetchedSample =
-        client.testCases().getFailedRowsSample(testCase.getId().toString());
+    TableData fetchedSample = client.testCases().getFailedRowsSample(testCase.getId().toString());
     assertNotNull(fetchedSample);
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus resolvedStatus =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus();
-    resolvedStatus.setTestCaseResolutionStatusType(
-        org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes.Resolved);
+    CreateTestCaseResolutionStatus resolvedStatus = new CreateTestCaseResolutionStatus();
+    resolvedStatus.setTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.Resolved);
     resolvedStatus.setTestCaseReference(testCase.getFullyQualifiedName());
     resolvedStatus.setTestCaseResolutionStatusDetails(
-        new org.openmetadata.schema.tests.type.Resolved().withResolvedBy(shared.USER1_REF));
+        new Resolved().withResolvedBy(shared.USER1_REF));
 
     client.testCaseResolutionStatuses().create(resolvedStatus);
 
@@ -6509,15 +6465,13 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .parameter("value", "100")
             .create();
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResult failedResult =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+    CreateTestCaseResult failedResult = new CreateTestCaseResult();
     failedResult.setTimestamp(System.currentTimeMillis());
-    failedResult.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed);
+    failedResult.setTestCaseStatus(TestCaseStatus.Failed);
     failedResult.setResult("Test failed");
     client.testCaseResults().create(testCase.getFullyQualifiedName(), failedResult);
 
-    org.openmetadata.schema.type.TableData sampleData =
-        new org.openmetadata.schema.type.TableData();
+    TableData sampleData = new TableData();
     sampleData.setColumns(List.of("arbitrary_column"));
     sampleData.setRows(List.of(List.of("data1"), List.of("data2")));
 
@@ -6578,12 +6532,11 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .parameter("value", "100")
             .create();
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResult result =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+    CreateTestCaseResult result = new CreateTestCaseResult();
     // Use timestamp in seconds (not milliseconds) - this should be rejected
     // 1725521153L is September 2024 in seconds, which is too small for milliseconds
     result.setTimestamp(1725521153L);
-    result.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Success);
+    result.setTestCaseStatus(TestCaseStatus.Success);
     result.setResult("Wrong timestamp result");
 
     assertThrows(
@@ -6600,10 +6553,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   void testFluentCreateTestCase(TestNamespace ns) {
     Table table = createTable(ns);
 
-    org.openmetadata.sdk.fluent.TestCases.setDefaultClient(SdkClients.adminClient());
+    TestCases.setDefaultClient(SdkClients.adminClient());
 
     TestCase testCase =
-        org.openmetadata.sdk.fluent.TestCases.create()
+        TestCases.create()
             .name(ns.prefix("fluent_create"))
             .forTable(table)
             .testDefinition("tableRowCountToEqual")
@@ -6620,10 +6573,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   void testFluentCreateColumnLevelTest(TestNamespace ns) {
     Table table = createTable(ns);
 
-    org.openmetadata.sdk.fluent.TestCases.setDefaultClient(SdkClients.adminClient());
+    TestCases.setDefaultClient(SdkClients.adminClient());
 
     TestCase testCase =
-        org.openmetadata.sdk.fluent.TestCases.create()
+        TestCases.create()
             .name(ns.prefix("fluent_column"))
             .forColumn(table, "id")
             .testDefinition("columnValuesToBeNotNull")
@@ -6639,10 +6592,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   void testFluentFindAndLoad(TestNamespace ns) {
     Table table = createTable(ns);
 
-    org.openmetadata.sdk.fluent.TestCases.setDefaultClient(SdkClients.adminClient());
+    TestCases.setDefaultClient(SdkClients.adminClient());
 
     TestCase created =
-        org.openmetadata.sdk.fluent.TestCases.create()
+        TestCases.create()
             .name(ns.prefix("fluent_find"))
             .forTable(table)
             .testDefinition("tableRowCountToEqual")
@@ -6650,8 +6603,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .execute();
 
     // Find by ID
-    org.openmetadata.sdk.fluent.TestCases.FluentTestCase loaded =
-        org.openmetadata.sdk.fluent.TestCases.find(created.getId()).fetch();
+    TestCases.FluentTestCase loaded = TestCases.find(created.getId()).fetch();
 
     assertNotNull(loaded);
     assertEquals(created.getId(), loaded.get().getId());
@@ -6661,10 +6613,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   void testFluentFindByName(TestNamespace ns) {
     Table table = createTable(ns);
 
-    org.openmetadata.sdk.fluent.TestCases.setDefaultClient(SdkClients.adminClient());
+    TestCases.setDefaultClient(SdkClients.adminClient());
 
     TestCase created =
-        org.openmetadata.sdk.fluent.TestCases.create()
+        TestCases.create()
             .name(ns.prefix("fluent_find_name"))
             .forTable(table)
             .testDefinition("tableRowCountToEqual")
@@ -6672,8 +6624,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .execute();
 
     // Find by name
-    org.openmetadata.sdk.fluent.TestCases.FluentTestCase loaded =
-        org.openmetadata.sdk.fluent.TestCases.findByName(created.getFullyQualifiedName()).fetch();
+    TestCases.FluentTestCase loaded = TestCases.findByName(created.getFullyQualifiedName()).fetch();
 
     assertNotNull(loaded);
     assertEquals(created.getId(), loaded.get().getId());
@@ -6683,10 +6634,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   void testFluentUpdateAndSave(TestNamespace ns) {
     Table table = createTable(ns);
 
-    org.openmetadata.sdk.fluent.TestCases.setDefaultClient(SdkClients.adminClient());
+    TestCases.setDefaultClient(SdkClients.adminClient());
 
     TestCase created =
-        org.openmetadata.sdk.fluent.TestCases.create()
+        TestCases.create()
             .name(ns.prefix("fluent_update"))
             .forTable(table)
             .testDefinition("tableRowCountToEqual")
@@ -6695,8 +6646,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .execute();
 
     // Update via fluent API
-    org.openmetadata.sdk.fluent.TestCases.FluentTestCase loaded =
-        org.openmetadata.sdk.fluent.TestCases.find(created.getId()).fetch();
+    TestCases.FluentTestCase loaded = TestCases.find(created.getId()).fetch();
 
     TestCase updated = loaded.withDescription("Updated description").save();
 
@@ -6707,10 +6657,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   void testFluentDelete(TestNamespace ns) {
     Table table = createTable(ns);
 
-    org.openmetadata.sdk.fluent.TestCases.setDefaultClient(SdkClients.adminClient());
+    TestCases.setDefaultClient(SdkClients.adminClient());
 
     TestCase created =
-        org.openmetadata.sdk.fluent.TestCases.create()
+        TestCases.create()
             .name(ns.prefix("fluent_delete"))
             .forTable(table)
             .testDefinition("tableRowCountToEqual")
@@ -6718,7 +6668,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .execute();
 
     // Delete via fluent API
-    org.openmetadata.sdk.fluent.TestCases.find(created.getId()).delete().confirm();
+    TestCases.find(created.getId()).delete().confirm();
 
     // Verify deleted
     TestCase deleted = getEntityIncludeDeleted(created.getId().toString());
@@ -6730,16 +6680,16 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Table table1 = createTable(ns);
     Table table2 = createTable(ns);
 
-    org.openmetadata.sdk.fluent.TestCases.setDefaultClient(SdkClients.adminClient());
+    TestCases.setDefaultClient(SdkClients.adminClient());
 
-    org.openmetadata.sdk.fluent.TestCases.create()
+    TestCases.create()
         .name(ns.prefix("fluent_list_1"))
         .forTable(table1)
         .testDefinition("tableRowCountToEqual")
         .parameter("value", "100")
         .execute();
 
-    org.openmetadata.sdk.fluent.TestCases.create()
+    TestCases.create()
         .name(ns.prefix("fluent_list_2"))
         .forTable(table2)
         .testDefinition("tableRowCountToEqual")
@@ -6747,8 +6697,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         .execute();
 
     // List via fluent API
-    ListResponse<TestCase> response =
-        org.openmetadata.sdk.fluent.TestCases.list().limit(10).execute();
+    ListResponse<TestCase> response = TestCases.list().limit(10).execute();
 
     assertNotNull(response);
     assertNotNull(response.getData());
@@ -6759,13 +6708,13 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   void testFluentCreateOrUpdate(TestNamespace ns) {
     Table table = createTable(ns);
 
-    org.openmetadata.sdk.fluent.TestCases.setDefaultClient(SdkClients.adminClient());
+    TestCases.setDefaultClient(SdkClients.adminClient());
 
     String testName = ns.prefix("fluent_upsert");
 
     // Create
     TestCase created =
-        org.openmetadata.sdk.fluent.TestCases.create()
+        TestCases.create()
             .name(testName)
             .forTable(table)
             .testDefinition("tableRowCountToEqual")
@@ -6778,7 +6727,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
     // Update via createOrUpdate
     TestCase updated =
-        org.openmetadata.sdk.fluent.TestCases.create()
+        TestCases.create()
             .name(testName)
             .forTable(table)
             .testDefinition("tableRowCountToEqual")
@@ -6794,10 +6743,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   void testFluentWithDynamicAssertion(TestNamespace ns) {
     Table table = createTable(ns);
 
-    org.openmetadata.sdk.fluent.TestCases.setDefaultClient(SdkClients.adminClient());
+    TestCases.setDefaultClient(SdkClients.adminClient());
 
     TestCase testCase =
-        org.openmetadata.sdk.fluent.TestCases.create()
+        TestCases.create()
             .name(ns.prefix("fluent_dynamic"))
             .forTable(table)
             .testDefinition("tableRowCountToEqual")
@@ -6813,10 +6762,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   void testFluentWithComputePassedFailedRows(TestNamespace ns) {
     Table table = createTable(ns);
 
-    org.openmetadata.sdk.fluent.TestCases.setDefaultClient(SdkClients.adminClient());
+    TestCases.setDefaultClient(SdkClients.adminClient());
 
     TestCase testCase =
-        org.openmetadata.sdk.fluent.TestCases.create()
+        TestCases.create()
             .name(ns.prefix("fluent_compute"))
             .forTable(table)
             .testDefinition("tableRowCountToEqual")
@@ -6833,10 +6782,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     Table table = createTable(ns);
     SharedEntities shared = SharedEntities.get();
 
-    org.openmetadata.sdk.fluent.TestCases.setDefaultClient(SdkClients.adminClient());
+    TestCases.setDefaultClient(SdkClients.adminClient());
 
     TestCase testCase =
-        org.openmetadata.sdk.fluent.TestCases.create()
+        TestCases.create()
             .name(ns.prefix("fluent_owners"))
             .forTable(table)
             .testDefinition("tableRowCountToEqual")
@@ -6853,10 +6802,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   void testFluentHardDelete(TestNamespace ns) {
     Table table = createTable(ns);
 
-    org.openmetadata.sdk.fluent.TestCases.setDefaultClient(SdkClients.adminClient());
+    TestCases.setDefaultClient(SdkClients.adminClient());
 
     TestCase created =
-        org.openmetadata.sdk.fluent.TestCases.create()
+        TestCases.create()
             .name(ns.prefix("fluent_hard_delete"))
             .forTable(table)
             .testDefinition("tableRowCountToEqual")
@@ -6864,7 +6813,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .execute();
 
     // Hard delete via fluent API
-    org.openmetadata.sdk.fluent.TestCases.find(created.getId()).delete().permanently().confirm();
+    TestCases.find(created.getId()).delete().permanently().confirm();
 
     // Verify hard deleted
     assertThrows(
@@ -7342,8 +7291,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   void test_testCaseSearchIndexUpdatedWhenTableOwnerChanges(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     SharedEntities shared = SharedEntities.get();
-    com.fasterxml.jackson.databind.ObjectMapper mapper =
-        new com.fasterxml.jackson.databind.ObjectMapper();
+    ObjectMapper mapper = new ObjectMapper();
 
     Table table = createTable(ns);
     TestCase testCase =
@@ -7374,17 +7322,17 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                       .index("test_case_search_index")
                       .size(1)
                       .execute();
-              com.fasterxml.jackson.databind.JsonNode root = mapper.readTree(searchResponse);
-              com.fasterxml.jackson.databind.JsonNode hits = root.path("hits").path("hits");
+              JsonNode root = mapper.readTree(searchResponse);
+              JsonNode hits = root.path("hits").path("hits");
               assertTrue(hits.isArray() && !hits.isEmpty(), "Test case should be in search index");
 
-              com.fasterxml.jackson.databind.JsonNode source = hits.get(0).path("_source");
-              com.fasterxml.jackson.databind.JsonNode owners = source.path("owners");
+              JsonNode source = hits.get(0).path("_source");
+              JsonNode owners = source.path("owners");
               assertTrue(
                   owners.isArray() && !owners.isEmpty(),
                   "Owners should be propagated to test case search index");
               assertTrue(
-                  java.util.stream.StreamSupport.stream(owners.spliterator(), false)
+                  StreamSupport.stream(owners.spliterator(), false)
                       .anyMatch(o -> shared.USER1.getId().toString().equals(o.path("id").asText())),
                   "Owner in test case search index should match the user set on the table");
             });
@@ -7394,8 +7342,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   void test_testCaseSearchIndexUpdatedWhenTableDomainChanges(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     SharedEntities shared = SharedEntities.get();
-    com.fasterxml.jackson.databind.ObjectMapper mapper =
-        new com.fasterxml.jackson.databind.ObjectMapper();
+    ObjectMapper mapper = new ObjectMapper();
 
     Table table = createTable(ns);
     TestCase testCase =
@@ -7437,18 +7384,17 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
   @Test
-  @org.junit.jupiter.api.Disabled("Requires correct change event to be sent")
+  @Disabled("Requires correct change event to be sent")
   void test_testCaseSearchIndexUpdatedWhenTableDataProductChanges(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     SharedEntities shared = SharedEntities.get();
-    com.fasterxml.jackson.databind.ObjectMapper mapper =
-        new com.fasterxml.jackson.databind.ObjectMapper();
+    ObjectMapper mapper = new ObjectMapper();
 
-    org.openmetadata.schema.entity.domains.DataProduct dataProduct =
+    DataProduct dataProduct =
         client
             .dataProducts()
             .create(
-                new org.openmetadata.schema.api.domains.CreateDataProduct()
+                new CreateDataProduct()
                     .withName(ns.prefix("dp_prop"))
                     .withDescription("DataProduct for propagation test")
                     .withDomains(List.of(shared.DOMAIN.getFullyQualifiedName())));
@@ -7488,30 +7434,27 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                       .index("test_case_search_index")
                       .size(1)
                       .execute();
-              com.fasterxml.jackson.databind.JsonNode root = mapper.readTree(searchResponse);
-              com.fasterxml.jackson.databind.JsonNode hits = root.path("hits").path("hits");
+              JsonNode root = mapper.readTree(searchResponse);
+              JsonNode hits = root.path("hits").path("hits");
               assertTrue(hits.isArray() && !hits.isEmpty(), "Test case should be in search index");
 
-              com.fasterxml.jackson.databind.JsonNode source = hits.get(0).path("_source");
-              com.fasterxml.jackson.databind.JsonNode dataProducts = source.path("dataProducts");
+              JsonNode source = hits.get(0).path("_source");
+              JsonNode dataProducts = source.path("dataProducts");
               assertTrue(
                   dataProducts.isArray() && !dataProducts.isEmpty(),
                   "dataProducts should be propagated to test case search index");
               assertTrue(
-                  java.util.stream.StreamSupport.stream(dataProducts.spliterator(), false)
+                  StreamSupport.stream(dataProducts.spliterator(), false)
                       .anyMatch(dp -> dpFqn.equals(dp.path("fullyQualifiedName").asText())),
                   "dataProduct FQN should match '" + dpFqn + "' in test case search index");
             });
   }
 
-  private String formatTagsForCsv(List<org.openmetadata.schema.type.TagLabel> tags) {
+  private String formatTagsForCsv(List<TagLabel> tags) {
     if (tags == null || tags.isEmpty()) {
       return "";
     }
-    return tags.stream()
-        .map(org.openmetadata.schema.type.TagLabel::getTagFQN)
-        .reduce((a, b) -> a + ";" + b)
-        .orElse("");
+    return tags.stream().map(TagLabel::getTagFQN).reduce((a, b) -> a + ";" + b).orElse("");
   }
 
   private String escapeCSVValue(String value) {
@@ -7695,11 +7638,8 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                               .build());
 
               assertNotNull(response);
-              org.openmetadata.schema.utils.ResultList<TestCase> results =
-                  JsonUtils.readValue(
-                      response,
-                      new com.fasterxml.jackson.core.type.TypeReference<
-                          org.openmetadata.schema.utils.ResultList<TestCase>>() {});
+              ResultList<TestCase> results =
+                  JsonUtils.readValue(response, new TypeReference<ResultList<TestCase>>() {});
 
               assertFalse(results.getData().isEmpty());
               for (TestCase tc : results.getData()) {
@@ -7787,11 +7727,8 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                               .build());
 
               assertNotNull(response);
-              org.openmetadata.schema.utils.ResultList<TestCase> results =
-                  JsonUtils.readValue(
-                      response,
-                      new com.fasterxml.jackson.core.type.TypeReference<
-                          org.openmetadata.schema.utils.ResultList<TestCase>>() {});
+              ResultList<TestCase> results =
+                  JsonUtils.readValue(response, new TypeReference<ResultList<TestCase>>() {});
 
               assertFalse(results.getData().isEmpty());
               for (TestCase tc : results.getData()) {

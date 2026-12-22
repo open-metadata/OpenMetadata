@@ -23,11 +23,13 @@ import java.time.Duration;
 import java.util.HashSet;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
@@ -45,6 +47,7 @@ import org.openmetadata.sdk.network.RequestOptions;
  * <p>Embedded-only: it writes raw docs to the cluster to give the staged index real
  * {@code pri.store.size}, which external mode does not expose.
  */
+@Tag(TestLane.SEARCH_CLUSTER)
 @Execution(ExecutionMode.SAME_THREAD)
 class SearchClusterFitnessReindexE2EIT {
 

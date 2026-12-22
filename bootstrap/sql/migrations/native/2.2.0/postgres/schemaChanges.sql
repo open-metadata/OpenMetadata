@@ -130,3 +130,8 @@ CREATE INDEX IF NOT EXISTS ai_registry_skill_name_index ON ai_registry_skill_ent
 CREATE INDEX IF NOT EXISTS ai_registry_skill_deleted_index ON ai_registry_skill_entity(deleted);
 
 COMMENT ON TABLE ai_registry_skill_entity IS 'AI Registry Skill entities';
+
+-- The display-name sort key of the entity lists (displayNameSort column and index on MySQL, an
+-- expression index on PostgreSQL) is added by the v220 Java data migration
+-- (migration/utils/v220/DisplayNameSortKeys), per
+-- ADR:2026-10-22-guarded-index-ddl-runs-from-a-java-data-migration.

@@ -54,7 +54,8 @@ const typeItem = (type: EntityType, labelKey: string, icon: IconComponent) =>
  */
 export const aiRegistryModule: AppModule = {
   id: 'ai-registry',
-  navOrder: 64,
+  // After Context Center (80): ADR:2026-12-21-context-center-stays-in-collates-visible-ai-mode-sidebar
+  navOrder: 82,
   labelKey: 'label.ai-registry',
   icon: CpuChip01,
   prefix: ROUTES.AI_REGISTRY,

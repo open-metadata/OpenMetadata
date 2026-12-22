@@ -16,7 +16,6 @@ import org.openmetadata.schema.type.ColumnProfile;
  */
 public final class ColumnSortOrder {
   public static final String NAME = "name";
-  static final String ORDINAL_POSITION = "ordinalPosition";
   static final String DATA_TYPE = "dataType";
   private static final String DESCENDING = "desc";
 
@@ -60,11 +59,7 @@ public final class ColumnSortOrder {
   }
 
   private static Comparator<Column> wholeComparator(String sortBy, boolean descending) {
-    Comparator<Column> comparator =
-        ORDINAL_POSITION.equals(sortBy)
-            ? Comparator.comparing(
-                Column::getOrdinalPosition, Comparator.nullsLast(Comparator.naturalOrder()))
-            : BY_NAME;
+    Comparator<Column> comparator = ChildFieldPageReader.childComparator(sortBy)::compare;
     return descending ? comparator.reversed() : comparator;
   }
 

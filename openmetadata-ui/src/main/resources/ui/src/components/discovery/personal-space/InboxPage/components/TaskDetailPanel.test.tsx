@@ -263,6 +263,7 @@ jest.mock('./TaskDetailSummary', () => ({
 let mockAbout: Record<string, unknown> | undefined;
 
 jest.mock('../useTaskAboutEntity', () => ({
+  TASK_ABOUT_ENTITY_QUERY_KEY: 'about-entity',
   useTaskAboutEntity: () => ({ about: mockAbout, isLoading: false }),
 }));
 
@@ -783,6 +784,51 @@ describe('TaskDetailPanel', () => {
     );
 
     expect(mockGetTaskById).toHaveBeenCalledTimes(2);
+    // Its timeline is read separately, so it has to be refreshed as well.
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ['about-entity'],
+    });
+  });
+
+  // Two header changes can land during one reload. The first answer is already
+  // behind the second change, so the panel has to read again.
+  it('reloads again when a reload answers with an outdated copy', async () => {
+    const copyAt = (updatedAt: number, displayName: string) =>
+      ({ ...TASK, displayName, updatedAt } as unknown as Task);
+    const answers: Array<(task: Task) => void> = [];
+    mockGetTaskById.mockResolvedValueOnce({ data: copyAt(1, 'Loaded') });
+    const { rerender } = await act(async () =>
+      render(
+        <TaskDetailPanel fallbackTask={copyAt(1, 'Loaded')} taskId="task-1" />
+      )
+    );
+    mockGetTaskById.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answers.push((data) => resolve({ data }));
+        })
+    );
+
+    await act(async () =>
+      rerender(
+        <TaskDetailPanel fallbackTask={copyAt(2, 'First')} taskId="task-1" />
+      )
+    );
+    await act(async () =>
+      rerender(
+        <TaskDetailPanel fallbackTask={copyAt(3, 'Second')} taskId="task-1" />
+      )
+    );
+    // Every read in flight answers with the first change only.
+    await act(async () => {
+      answers.splice(0).forEach((answer) => answer(copyAt(2, 'First')));
+    });
+    await act(async () => {
+      answers.splice(0).forEach((answer) => answer(copyAt(3, 'Second')));
+    });
+
+    expect(screen.getByText('Second')).toBeInTheDocument();
+    expect(screen.queryByText('First')).not.toBeInTheDocument();
   });
 
   it('does not reload for a copy of the task it already has', async () => {
@@ -1178,6 +1224,32 @@ describe('TaskDetailPanel', () => {
     expect(onTaskUpdated).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'InProgress' })
     );
+  });
+
+  // A reassign keeps the incident in its Assigned stage, which goes on offering
+  // it. Hiding it as already used would allow one reassign per visit.
+  it('still offers reassign after a reassign', async () => {
+    const assigned = {
+      ...TASK,
+      workflowStageId: 'assigned',
+      availableTransitions: [
+        { id: 'reassign', label: 'Reassign', targetStageId: 'assigned' },
+      ],
+    };
+    mockGetTaskById.mockResolvedValue({ data: assigned });
+    mockResolveTask.mockResolvedValue(assigned);
+    await act(async () => render(<TaskDetailPanel taskId="task-1" />));
+
+    for (const reassigns of [1, 2]) {
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('task-transition-reassign'));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('picker-save'));
+      });
+
+      expect(mockResolveTask).toHaveBeenCalledTimes(reassigns);
+    }
   });
 
   it('does not fire an assign transition when the picker selection is empty', async () => {

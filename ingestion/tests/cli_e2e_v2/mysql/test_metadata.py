@@ -67,12 +67,17 @@ def test_lineage_view_references_tables(cli, mysql):
     def check(graph):
         lineage_has_edge(mysql.table_fqn("customers"), view)(graph)
         lineage_has_edge(mysql.table_fqn("transactions"), view)(graph)
+        # Every projected column, each from the base column it reads.
+        edges = (
+            ("customers", "id", "customer_id"),
+            ("customers", "full_name", "full_name"),
+            ("customers", "status", "customer_status"),
+            ("transactions", "id", "txn_count"),
+            ("transactions", "amount", "total_amount"),
+        )
         lineage_has_columns(
-            (mysql.column_fqn("customers", "id"), mysql.column_fqn("transactions", "amount")),
-            (
-                mysql.column_fqn("customer_txn_summary", "customer_id"),
-                mysql.column_fqn("customer_txn_summary", "total_amount"),
-            ),
+            tuple(mysql.column_fqn(table, column) for table, column, _ in edges),
+            tuple(mysql.column_fqn("customer_txn_summary", target) for _, _, target in edges),
         )(graph)
 
     expect.poll(lineage_query(mysql.om, view)).satisfies(check)
