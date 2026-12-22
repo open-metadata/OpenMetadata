@@ -802,7 +802,7 @@ class OSLineageGraphBuilderTest {
       when(hitC.source()).thenReturn(jsonC);
 
       stubOsClientSearch();
-      when(hitsMetadata.hits()).thenReturn(List.of(hitC, hitA, hitB), List.of());
+      when(hitsMetadata.hits()).thenReturn(List.of(hitC, hitA, hitB));
 
       osUtilsMock
           .when(() -> OsUtils.jsonDataToMap(any(JsonData.class)))
@@ -842,9 +842,9 @@ class OSLineageGraphBuilderTest {
       SearchLineageResult result = builder.searchLineageByEntityCount(request);
 
       assertTrue(result.getNodes().containsKey(ROOT_FQN));
-      assertTrue(result.getNodes().containsKey("service.database.schema.a_table"));
+      assertFalse(result.getNodes().containsKey("service.database.schema.a_table"));
       assertTrue(result.getNodes().containsKey("service.database.schema.b_table"));
-      assertFalse(result.getNodes().containsKey("service.database.schema.c_table"));
+      assertTrue(result.getNodes().containsKey("service.database.schema.c_table"));
     }
   }
 

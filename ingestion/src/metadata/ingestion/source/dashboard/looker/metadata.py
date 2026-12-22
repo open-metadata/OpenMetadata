@@ -114,6 +114,7 @@ from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper, Diale
 from metadata.ingestion.lineage.parser import LineageParser
 from metadata.ingestion.lineage.sql_lineage import get_column_fqn
 from metadata.ingestion.models.barrier import Barrier
+from metadata.ingestion.models.custom_basemodel_validation import replace_separators
 from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -1787,7 +1788,8 @@ class LookerSource(DashboardServiceSource):
                         self.metadata,
                         entity_type=Chart,
                         service_name=self.context.get().dashboard_service,
-                        chart_name=chart_id,
+                        # Match the encoded chart name used during chart creation.
+                        chart_name=replace_separators(chart_id),
                     )
                     chart_entity = self.metadata.get_by_name(entity=Chart, fqn=chart_fqn)
                     if not chart_entity:

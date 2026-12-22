@@ -215,10 +215,25 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     );
   }, [setSelectedQuickFilters]);
 
-  // Any narrowing/widening of the result set (search term or quick filter)
-  // must re-fetch starting from page 1 of the new set, otherwise a stale
-  // `currentPage` can request a `from` offset past the narrowed result count
-  // and render an empty table (with no pager at the default page size).
+  // Any narrowing/widening of the result set (search term, quick filter, or
+  // node-depth change) must re-fetch starting from page 1 of the new set,
+  // otherwise a stale `currentPage` can request a `from` offset past the
+  // narrowed result count and render an empty table (with no pager at the
+  // default page size). The node-depth dropdown rewrites only the `depth`
+  // URL param (see CustomControls), so the reset on that path is wired here
+  // via an effect keyed on `nodeDepth`. Comparing against the previous depth
+  // keeps a URL deep-link to a specific page (e.g. `?depth=3&currentPage=2`)
+  // on its page, and ignores the new `handlePageChange` identity usePaging
+  // hands out on every page change — only a *change* of depth resets.
+  const previousNodeDepthRef = useRef(nodeDepth);
+  useEffect(() => {
+    if (previousNodeDepthRef.current === nodeDepth) {
+      return;
+    }
+    previousNodeDepthRef.current = nodeDepth;
+    handlePageChange(1);
+  }, [nodeDepth, handlePageChange]);
+
   const handlePageReset = useCallback(() => {
     handlePageChange(1);
   }, [handlePageChange]);
@@ -329,7 +344,13 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
           const value = [...(keys as Set<LineageDirection>)][0];
           if (value) {
             handlePageChange(1);
-            updateURLParams({ dir: value });
+            updateURLParams({
+              dir: value,
+              depth:
+                value === LineageDirection.Upstream
+                  ? lineageConfig.upstreamDepth
+                  : lineageConfig.downstreamDepth,
+            });
           }
         }}>
         {radioGroupOptions.map((option) => (
@@ -342,7 +363,14 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         ))}
       </ButtonGroup>
     );
-  }, [handlePageChange, lineageDirection, radioGroupOptions, updateURLParams]);
+  }, [
+    handlePageChange,
+    lineageConfig.downstreamDepth,
+    lineageConfig.upstreamDepth,
+    lineageDirection,
+    radioGroupOptions,
+    updateURLParams,
+  ]);
 
   // Column-level filter keys used for column_filter post-processing
   // On Table-level: only COLUMN goes to column_filter (for Column dropdown in post-processing)
@@ -611,21 +639,6 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
   useEffect(() => {
     updateEntityData(entityType, entity, false);
   }, [entityType, entity]);
-
-  // Sync node depth with lineageConfig
-  useEffect(() => {
-    updateURLParams({
-      depth:
-        lineageDirection === LineageDirection.Upstream
-          ? lineageConfig.upstreamDepth
-          : lineageConfig.downstreamDepth,
-    });
-  }, [
-    lineageConfig.downstreamDepth,
-    lineageConfig.upstreamDepth,
-    lineageDirection,
-    updateURLParams,
-  ]);
 
   const nodeDepthOptions = useMemo(() => {
     return (

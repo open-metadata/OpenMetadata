@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { fireEvent, render, screen } from '@testing-library/react';
+import { SearchIndex } from '../../../enums/search.enum';
 import AssetSelectionContentBody, {
   AssetSelectionContentBodyProps,
 } from './AssetSelectionContentBody';
@@ -152,6 +153,7 @@ const buildItem = (id: string) => ({
 });
 
 const defaultProps: AssetSelectionContentBodyProps = {
+  activeFilter: SearchIndex.ALL,
   assetsFilter: undefined,
   search: '',
   setSearch: mockSetSearch,
@@ -244,11 +246,19 @@ describe('AssetSelectionContentBody', () => {
     };
 
     render(
-      <AssetSelectionContentBody {...defaultProps} assetsFilter={portsOnly} />
+      <AssetSelectionContentBody
+        {...defaultProps}
+        activeFilter={SearchIndex.DATA_ASSET}
+        assetsFilter={portsOnly}
+      />
     );
 
     expect(ExploreQuickFilters.mock.calls.at(-1)[0]).toEqual(
-      expect.objectContaining({ defaultQueryFilter: portsOnly })
+      expect.objectContaining({
+        defaultQueryFilter: portsOnly,
+        independent: true,
+        index: SearchIndex.DATA_ASSET,
+      })
     );
   });
 

@@ -37,7 +37,10 @@ import {
   searchDataModelColumnsByFQN,
   updateDataModelColumn,
 } from '../../../../../rest/dataModelsAPI';
-import { getEntityName } from '../../../../../utils/EntityNameUtils';
+import {
+  getColumnDisplayName,
+  getReadableColumnName,
+} from '../../../../../utils/EntityNameUtils';
 import { getColumnSorter } from '../../../../../utils/EntitySortUtils';
 import { columnFilterIcon } from '../../../../../utils/TableColumn.util';
 import {
@@ -355,7 +358,7 @@ const ModelTab = () => {
               entityType={EntityType.DASHBOARD_DATA_MODEL}
               hasEditPermission={editDisplayNamePermission}
               id={record.fullyQualifiedName ?? ''}
-              name={record.name}
+              name={getReadableColumnName(record.name)}
               parentEntityFqn={entityFqn}
               onEditDisplayName={handleEditColumnData}
             />
@@ -490,7 +493,7 @@ const ModelTab = () => {
           <ModalWithMarkdownEditor
             header={`${t('label.edit-entity', {
               entity: t('label.column'),
-            })}: "${getEntityName(editColumnDescription)}"`}
+            })}: "${getColumnDisplayName(editColumnDescription)}"`}
             placeholder={t('label.enter-field-description', {
               field: t('label.column'),
             })}

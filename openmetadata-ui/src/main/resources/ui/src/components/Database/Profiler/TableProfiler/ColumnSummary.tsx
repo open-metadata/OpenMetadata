@@ -14,7 +14,7 @@ import { Badge } from '@openmetadata/ui-core-components';
 import { FC, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Column } from '../../../../generated/entity/data/container';
-import { getEntityName } from '../../../../utils/EntityNameUtils';
+import { getColumnDisplayName } from '../../../../utils/EntityNameUtils';
 import { getFilterTags } from '../../../../utils/TableTags/TableTags.utils';
 import RichTextEditorPreviewerV1 from '../../../common/RichTextEditor/RichTextEditorPreviewerV1';
 import TagsViewer from '../../../Tag/TagsViewer/TagsViewer';
@@ -34,7 +34,7 @@ const ColumnSummary: FC<ColumnSummaryProps> = ({ column }) => {
     <div className="tw:h-full tw:rounded-[10px] tw:border tw:border-border-secondary tw:shadow-none">
       <div className="tw:flex tw:items-center tw:gap-3 tw:p-4">
         <p className="tw:m-0 tw:text-md tw:font-medium tw:text-primary">
-          {getEntityName(column)}
+          {getColumnDisplayName(column)}
         </p>
         <Badge className="tw:text-xs" color="gray" size="lg" type="color">
           {column.dataType}

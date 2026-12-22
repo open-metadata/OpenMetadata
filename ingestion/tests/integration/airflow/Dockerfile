@@ -17,9 +17,8 @@ FROM apache/airflow:3.3.0-python3.10
 USER airflow
 COPY --chown=airflow:0 . /tmp/ingestion
 
-# airflow-constraints-3.3.2.txt is deliberately NOT applied: it pins chardet==7.6.0
-# against openmetadata-ingestion's chardet==4.0.0. Dockerfile.ci installs the package
-# unconstrained for the same reason. apache-airflow is pinned so the resolver cannot move it.
+# The image constraints pin chardet==7.7.0, which conflicts with the SDK's chardet==4.0.0.
+# Resolve the SDK independently while exercising the pinned Airflow and Python versions.
 RUN pip install --no-cache-dir uv \
  && uv pip install --no-cache "apache-airflow==3.3.0" /tmp/ingestion \
  && rm -rf /tmp/ingestion
