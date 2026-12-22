@@ -80,11 +80,9 @@ class DataContractSearchIndexIT {
 
   @Test
   void addResult_keepsOwnersInSearchDoc(TestNamespace ns) throws Exception {
-    DataContract contract = createContract(ns);
     User owner = UserTestFactory.createUser(ns, "dc_result_owner");
     String ownerId = owner.getId().toString();
-    contract.setOwners(List.of(owner.getEntityReference()));
-    SdkClients.adminClient().dataContracts().update(contract.getId().toString(), contract);
+    DataContract contract = createContract(ns, List.of(owner.getEntityReference()));
 
     String marker = "keep-owners-" + ns.uniqueShortId();
     SdkClients.adminClient()
@@ -122,11 +120,16 @@ class DataContractSearchIndexIT {
   }
 
   private DataContract createContract(TestNamespace ns) {
+    return createContract(ns, null);
+  }
+
+  private DataContract createContract(TestNamespace ns, List<EntityReference> owners) {
     return SdkClients.adminClient()
         .dataContracts()
         .create(
             new CreateDataContract()
                 .withName(ns.prefix("datacontract"))
+                .withOwners(owners)
                 .withEntity(
                     SdkClients.adminClient()
                         .tables()

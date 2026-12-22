@@ -285,6 +285,15 @@ public class DataContractOdcsExportIT {
         original.at("/schema/0/properties/0/customProperties"),
         byId.at("/schema/0/properties/0/customProperties"));
     assertEquals(byId, byName);
+    JsonNode withFields =
+        mapper.readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET,
+                    "/v1/dataContracts/" + imported.getId() + "/odcs/yaml?fields=schema",
+                    null));
+    assertEquals(byId, withFields, "a fields parameter adds to the export, it never narrows it");
     ODCSDataContract jsonById =
         SdkClients.adminClient().dataContracts().exportToODCS(imported.getId());
     ODCSDataContract jsonByName =
