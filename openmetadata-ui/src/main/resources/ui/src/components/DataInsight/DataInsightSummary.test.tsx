@@ -14,7 +14,10 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { act } from 'react-test-renderer';
+import { DataInsightChartType } from '../../generated/dataInsight/dataInsightChartResult';
 import { DataInsightTabs } from '../../interface/data-insight.interface';
+import { getAggregateChartData } from '../../rest/DataInsightAPI';
+import { showErrorToast } from '../../utils/ToastUtils';
 import DataInsightSummary from './DataInsightSummary';
 
 let activeTab = DataInsightTabs.DATA_ASSETS;
@@ -39,6 +42,31 @@ jest.mock('../../rest/DataInsightAPI', () => ({
   ...jest.requireActual('../../rest/DataInsightAPI'),
   getAggregateChartData: jest.fn().mockImplementation(() => Promise.resolve()),
 }));
+
+jest.mock('../../utils/ToastUtils', () => ({
+  showErrorToast: jest.fn(),
+}));
+
+const rejectMostActiveUsers = (error: unknown) =>
+  (getAggregateChartData as jest.Mock).mockImplementation(
+    ({ dataInsightChartName }) =>
+      dataInsightChartName === DataInsightChartType.MostActiveUsers
+        ? Promise.reject(error)
+        : Promise.resolve()
+  );
+
+const renderAppAnalytics = async () => {
+  activeTab = DataInsightTabs.APP_ANALYTICS;
+  await act(async () => {
+    render(
+      <DataInsightSummary
+        chartFilter={mockFilter}
+        onScrollToChart={mockScrollFunction}
+      />,
+      { wrapper: MemoryRouter }
+    );
+  });
+};
 
 describe('Test DataInsightSummary Component', () => {
   it('Should render the overview data', async () => {
@@ -99,5 +127,23 @@ describe('Test DataInsightSummary Component', () => {
 
     // should not render the data assets summary
     expect(screen.queryByTestId('data-assets-summary')).toBeNull();
+  });
+
+  it('does not toast when the most active users chart is refused', async () => {
+    const refusal = { response: { status: 403, data: { message: 'refused' } } };
+    rejectMostActiveUsers(refusal);
+
+    await renderAppAnalytics();
+
+    expect(showErrorToast).not.toHaveBeenCalledWith(refusal);
+  });
+
+  it('still toasts other most active users failures', async () => {
+    const failure = { response: { status: 500, data: { message: 'boom' } } };
+    rejectMostActiveUsers(failure);
+
+    await renderAppAnalytics();
+
+    expect(showErrorToast).toHaveBeenCalledWith(failure);
   });
 });
