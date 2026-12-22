@@ -7,15 +7,19 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.flowable.bpmn.model.FieldExtension;
 import org.flowable.bpmn.model.ServiceTask;
 import org.flowable.engine.RepositoryService;
 import org.flowable.engine.repository.ProcessDefinition;
+import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -37,6 +41,7 @@ import org.openmetadata.sdk.fluent.Databases;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.Workflow;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.WorkflowDefinitionRepository;
 import org.openmetadata.service.migration.utils.v208.MigrationUtil;
@@ -46,9 +51,14 @@ import org.openmetadata.service.migration.utils.v208.MigrationUtil;
  * a rule saved as "has a tag other than X" runs as the "Is Not X" its row shows, against the real
  * database, rule engine and Flowable. The migration's full scans are not run here: they would
  * rewrite and redeploy other suites' workflows mid-test.
+ *
+ * <p>The contract step runs on a scratch database holding only this test's contract row, and the
+ * rewritten row goes back to the server, which validates it. The workflow step runs on the server:
+ * it redeploys this test's workflow in Flowable through the workflow repository.
  */
 @ExtendWith(TestNamespaceExtension.class)
 class NegatedListRuleMigrationIT {
+  private static final String CONTRACTS = "data_contract_entity";
   private static final String LEGACY_IS_NOT =
       "{\"and\":[{\"some\":[{\"var\":\"tags\"},{\"!=\":[{\"var\":\"tagFQN\"},\"PII.Sensitive\"]}]}]}";
   private static final String IS_NOT =
@@ -75,10 +85,7 @@ class NegatedListRuleMigrationIT {
                                 .withRule(LEGACY_IS_NOT))));
     assertEquals(1, failedSemantics(contract), "the old shape fails an untagged table");
 
-    MigrationUtil.rewriteAndStore(
-        Entity.getCollectionDAO().dataContractDAO(), storedJson(contract.getId()));
-    EntityRepository.invalidateCacheForEntity(
-        Entity.DATA_CONTRACT, contract.getId(), contract.getFullyQualifiedName());
+    writeBack(contract, rewrittenOnScratch(contract.getId()));
 
     assertEquals(0, failedSemantics(contract), "an untagged table is not tagged PII.Sensitive");
     assertEquals(
@@ -120,15 +127,39 @@ class NegatedListRuleMigrationIT {
     return result.getSemanticsValidation().getFailed();
   }
 
-  private static String storedJson(UUID id) {
-    return TestSuiteBootstrap.getJdbi()
-        .withHandle(
+  /** The 2.0.8 contract step, run on a scratch copy of the contract's row. */
+  private static String rewrittenOnScratch(UUID id) {
+    AtomicReference<String> rewritten = new AtomicReference<>();
+    ScratchDatabase.withDatabase(
+        handle -> {
+          ScratchTables.create(handle, CONTRACTS);
+          ScratchTables.copyRows(handle, CONTRACTS, "id", List.of(id.toString()));
+          MigrationUtil.rewriteAndStore(
+              handle.attach(CollectionDAO.class).dataContractDAO(), storedJson(handle, id));
+          rewritten.set(storedJson(handle, id));
+        });
+    return rewritten.get();
+  }
+
+  // R2a interim: the server validates the rewritten rule only once its row is written back.
+  private static void writeBack(DataContract contract, String json) {
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
             handle ->
                 handle
-                    .createQuery("SELECT json FROM data_contract_entity WHERE id = :id")
-                    .bind("id", id.toString())
-                    .mapTo(String.class)
-                    .one());
+                    .attach(CollectionDAO.class)
+                    .dataContractDAO()
+                    .update(contract.getId(), contract.getFullyQualifiedName(), json));
+    EntityRepository.invalidateCacheForEntity(
+        Entity.DATA_CONTRACT, contract.getId(), contract.getFullyQualifiedName());
+  }
+
+  private static String storedJson(Handle handle, UUID id) {
+    return handle
+        .createQuery("SELECT json FROM " + CONTRACTS + " WHERE id = :id")
+        .bind("id", id.toString())
+        .mapTo(String.class)
+        .one();
   }
 
   private static String checkNodeRules(WorkflowDefinition workflow) {

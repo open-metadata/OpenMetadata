@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy.dialects.postgresql import BYTEA
 from sqlalchemy.sql import sqltypes as types
-from sqlalchemy.types import UserDefinedType
+from sqlalchemy.types import TypeEngine, UserDefinedType
 
 from metadata.generated.schema.entity.data.table import DataType
 from metadata.ingestion.source import sqa_types
@@ -45,8 +45,14 @@ def create_sqlalchemy_type(name: str) -> type[UserDefinedType]:
         (UserDefinedType,),
         {
             "cache_ok": True,
+            # The arguments render in DDL, so statements that differ only in them
+            # must not share a compiled form.
+            "_static_cache_key": property(lambda self: (type(self), self.type_args)),
             "__init__": init,
             "get_col_spec": get_col_spec,
+            # UserDefinedType binds a compared literal as this type, which can't
+            # render it; compare as the literal's own type, as TypeEngine does.
+            "coerce_compared_value": TypeEngine.coerce_compared_value,
             "__repr__": lambda self: f"{name}()",
         },
     )
@@ -59,6 +65,9 @@ NUMERIC_TYPES_SUPPORTING_PRECISION = {
     "FLOAT",
     "DECIMAL",
 }
+
+# Fixed-point types whose scale defaults to 0 when only a precision is declared, e.g. NUMERIC(19)
+EXACT_NUMERIC_TYPES = {"NUMBER", "NUMERIC", "DECIMAL"}
 
 
 class ColumnTypeParser:
@@ -508,7 +517,7 @@ class ColumnTypeParser:
         return parts
 
     @staticmethod
-    def check_col_precision(datatype: str, col_raw_type: object) -> tuple[str, str] | None:
+    def check_col_precision(datatype: str, col_raw_type: object) -> tuple[str, ...] | None:
         """
         Method retuerns the precision details of column if available
         """

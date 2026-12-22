@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-13 (initial); v2 2026-12-02 (team subtree limit); v3 2026-12-10
-  (`get_test_definitions` reads through the caller's scope)
+  (`get_test_definitions` reads through the caller's scope); v4 2026-12-18 (bounded incident listings)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `RowFilterDifferentialIT`, `ListRowPolicyConditionsIT`, `ListRowAuthorizationIT`,
   `RowFilterCompilerTest`, `SqlRowFilterRendererTest`, `ListFilterAccessScopeTest`,
@@ -87,3 +87,14 @@ not decide every row, each row is checked and the page, its `hasMore` and its cu
 the rows the caller may read
 (ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item). The
 other MCP tools keep their current checks.
+
+v4 2026-12-18: When the flat incident listing must check individual rows, it reads at most
+1,000 candidates per request. Its continuation resumes where the scan stopped, including after
+a short or empty page. The total counts the readable rows seen so far and is a lower bound while
+more candidates remain. The Incident Manager uses the continuation for forward navigation through
+individual incidents. This keeps permission checks bounded and lets the caller reach readable
+incidents beyond the first batch.
+
+A numbered page that exceeds the scan window keeps its requested readable offset in the
+continuation. Permission decisions are cached for at most 1,000 test cases within a request.
+Permission-scoped test result searches apply the same check within the 10,000-hit search window.

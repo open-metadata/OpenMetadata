@@ -196,6 +196,15 @@ const SparqlPlaygroundPage = withPageSuspenseFallback(
   )
 );
 
+const AIRegistryPage = withPageSuspenseFallback(
+  React.lazy(() => import('../../pages/governance/ai-registry/AIRegistryPage'))
+);
+const AIRegistryDetailPage = withPageSuspenseFallback(
+  React.lazy(
+    () => import('../../pages/governance/ai-registry/AIRegistryDetailPage')
+  )
+);
+
 const OntologyExplorerPage = withPageSuspenseFallback(
   React.lazy(
     () =>
@@ -395,6 +404,15 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
       <Route
         element={<SparqlPlaygroundPage />}
         path={ROUTES.SPARQL_PLAYGROUND}
+      />
+      <Route element={<AIRegistryPage />} path={ROUTES.AI_REGISTRY} />
+      <Route
+        element={<AIRegistryDetailPage />}
+        path={ROUTES.AI_REGISTRY_DETAIL}
+      />
+      <Route
+        element={<AIRegistryDetailPage />}
+        path={`${ROUTES.AI_REGISTRY_DETAIL}/:tab/:subTab?`}
       />
       <Route
         element={<OntologyExplorerPage />}

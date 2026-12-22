@@ -12,7 +12,6 @@
  */
 
 import { APIRequestContext, Page, Response } from '@playwright/test';
-import { migratedTo } from '../../constant/migration';
 import { PolicyRulesType } from '../../support/access-control/PoliciesClass';
 import { expect, test } from '../../support/fixtures/userPages';
 import { Glossary } from '../../support/glossary/Glossary';
@@ -847,47 +846,43 @@ test.describe('Glossary term properties', () => {
       await expect(getValueCell(adminPage, markdownName)).toContainText('Bold');
     });
 
-    test(
-      'stores an entity reference picked from search',
-      migratedTo.browser(
-        'src/test/browser/glossary/GlossaryTermPropertyPickers.browser.test.tsx'
-      ),
-      async ({ adminPage }) => {
-        await visitTerm(adminPage, parentTerm);
-        await adminPage.getByTestId('add-property-button').click();
+    test('stores an entity reference picked from search', async ({
+      adminPage,
+    }) => {
+      await visitTerm(adminPage, parentTerm);
+      await adminPage.getByTestId('add-property-button').click();
 
-        await adminPage.getByTestId('property-name-input').fill(referenceName);
-        await chooseDatatype(adminPage, 'entityReference');
-        await revealPicker(adminPage, 'property-entity-types-input');
-        await adminPage
-          .getByTestId('property-entity-types-input')
-          .getByRole('combobox')
-          .click();
-        await adminPage
-          .getByRole('option', { name: 'User', exact: true })
-          .click();
-        await adminPage.keyboard.press('Escape');
+      await adminPage.getByTestId('property-name-input').fill(referenceName);
+      await chooseDatatype(adminPage, 'entityReference');
+      await revealPicker(adminPage, 'property-entity-types-input');
+      await adminPage
+        .getByTestId('property-entity-types-input')
+        .getByRole('combobox')
+        .click();
+      await adminPage
+        .getByRole('option', { name: 'User', exact: true })
+        .click();
+      await adminPage.keyboard.press('Escape');
 
-        await revealPicker(adminPage, 'property-value-input');
-        await adminPage
-          .getByTestId('property-value-input')
-          .getByRole('combobox')
-          .click();
-        await adminPage.keyboard.type('admin');
-        const option = adminPage.getByRole('option', {
-          name: 'admin',
-          exact: true,
-        });
-        await expect(option).toBeVisible();
-        await option.click();
-        await adminPage.keyboard.press('Escape');
-        await savePropertyModal(adminPage);
+      await revealPicker(adminPage, 'property-value-input');
+      await adminPage
+        .getByTestId('property-value-input')
+        .getByRole('combobox')
+        .click();
+      await adminPage.keyboard.type('admin');
+      const option = adminPage.getByRole('option', {
+        name: 'admin',
+        exact: true,
+      });
+      await expect(option).toBeVisible();
+      await option.click();
+      await adminPage.keyboard.press('Escape');
+      await savePropertyModal(adminPage);
 
-        await expect(getValueCell(adminPage, referenceName)).toContainText(
-          'admin'
-        );
-      }
-    );
+      await expect(getValueCell(adminPage, referenceName)).toContainText(
+        'admin'
+      );
+    });
   });
 
   test.describe('permissions', () => {

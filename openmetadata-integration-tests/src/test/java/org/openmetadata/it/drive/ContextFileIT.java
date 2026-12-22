@@ -37,6 +37,7 @@ import org.openmetadata.it.util.ChangeEventLog;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.SharedResourceLocks;
+import org.openmetadata.schema.api.ai.CreateAISkill;
 import org.openmetadata.schema.api.context.CreateContextMemory;
 import org.openmetadata.schema.api.data.ContextFilePassages;
 import org.openmetadata.schema.api.data.CreateContextFile;
@@ -49,6 +50,7 @@ import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemorySourceType;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
@@ -886,18 +888,29 @@ class ContextFileIT {
     Table table = createTable(ns);
     ContextFile linked = createFile(rest, uploadedFile(ns.prefix("linked")));
     ContextFile unlinked = createFile(rest, uploadedFile(ns.prefix("unlinked")));
+    final AISkill skill =
+        rest.create(
+            "v1/aiSkills",
+            new CreateAISkill()
+                .withName(ns.shortPrefix("linkedSkill"))
+                .withInstructions("Use the linked document."),
+            AISkill.class);
 
     String original = JsonUtils.pojoToJson(linked);
-    linked.setRelatedEntities(List.of(table.getEntityReference()));
+    linked.setRelatedEntities(List.of(table.getEntityReference(), skill.getEntityReference()));
     rest.patch(FILE_PATH, linked.getId(), original, linked, ContextFile.class);
 
     ContextFile fetched = getFile(rest, linked.getId(), "relatedEntities");
     assertEquals(
-        List.of(table.getId()),
-        fetched.getRelatedEntities().stream().map(EntityReference::getId).toList());
+        Set.of(table.getId(), skill.getId()),
+        fetched.getRelatedEntities().stream()
+            .map(EntityReference::getId)
+            .collect(Collectors.toSet()));
     assertTrue(fetched.getVersion() > linked.getVersion(), "a link is a versioned change");
     String byAsset = FILE_PATH + "?limit=100&relatedEntityId=" + table.getId();
     List<String> expected = List.of(linked.getId().toString());
+    assertEquals(
+        expected, listFileIds(rest, FILE_PATH + "?limit=100&relatedEntityId=" + skill.getId()));
     assertEquals(expected, listFileIds(rest, byAsset), "default listing");
     assertEquals(expected, listFileIds(rest, byAsset + "&orderBy=DESC"), "updatedAt listing");
     assertFalse(listFileIds(rest, byAsset).contains(unlinked.getId().toString()));

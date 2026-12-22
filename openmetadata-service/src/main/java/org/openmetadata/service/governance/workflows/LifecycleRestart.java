@@ -103,8 +103,8 @@ public final class LifecycleRestart {
   }
 
   private static void restart(EntityReference about, EntityInterface<?> entity, String approver) {
-    EntityStatusWorkflows.ACTIVE
-        .owningStageOf(about.getType(), entity)
+    EntityStatusWorkflows.ACTIVE.owningStageOf(about.getType(), entity).stream()
+        .findFirst()
         .flatMap(EntityStatusWorkflows::playbookWithTransitions)
         .ifPresentOrElse(
             playbook -> {

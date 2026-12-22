@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -50,6 +51,7 @@ import java.lang.reflect.Method;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +61,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
@@ -77,8 +80,11 @@ import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipRequest;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
+import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineageAggregationRequest;
+import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
+import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.api.search.GlobalSettings;
@@ -127,8 +133,11 @@ import org.openmetadata.service.apps.bundles.searchIndex.IndexingFailureRecorder
 import org.openmetadata.service.apps.bundles.searchIndex.OpenSearchBulkSink;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.QueryRepository;
+import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO;
+import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.elasticsearch.EsUtils;
@@ -138,6 +147,7 @@ import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
 import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageCacheKey;
+import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
@@ -1126,25 +1136,31 @@ class SearchRepositoryBehaviorTest {
         awaitChildListings(vector, 1));
   }
 
+  /**
+   * A domain's owner change lists its data products from their index, and its sub-domains at every
+   * level from the database, once the refresh runs.
+   */
   @Test
-  void aDomainOwnerChangeListsItsSubDomainsAndDataProducts() throws Exception {
-    VectorIndexService vector = vectorSearchOn(repository);
-    EntityInterface<?> domain = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
+  void aDomainOwnerChangeListsItsDataProductsAndItsSubDomainsFromTheDatabase() throws Exception {
+    final VectorIndexService vector = vectorSearchOn(repository);
+    final SearchRepository spied = withoutSubDomains(repository);
+    final EntityInterface<?> domain = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
 
-    repository.propagateInheritedFieldsToChildren(
+    spied.propagateInheritedFieldsToChildren(
         Entity.DOMAIN, "domain-id", ownersAdded(), DOMAIN_MAPPING, domain);
 
     assertEquals(
         List.of(
-            "/cluster_domain_search_index/_search?scroll=15m&ignore_unavailable=true parent.id",
             "/cluster_data_product_search_index/_search?scroll=15m&ignore_unavailable=true"
                 + " domains.id"),
-        awaitChildListings(vector, 2));
+        awaitChildListings(vector, 1));
+    verify(spied, timeout(10_000)).descendantDomainIds("domain-id", "", 500);
   }
 
   @Test
   void aChangeChunksDoNotFilterOnListsNoChildren() throws Exception {
     VectorIndexService vector = vectorSearchOn(repository);
+    SearchRepository spied = withoutSubDomains(repository);
     EntityInterface<?> domain = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
     ChangeDescription described =
         changeDescription(
@@ -1152,12 +1168,12 @@ class SearchRepositoryBehaviorTest {
             List.of(new FieldChange().withName(Entity.FIELD_DESCRIPTION).withNewValue("new")),
             List.of());
 
-    repository.propagateInheritedFieldsToChildren(
+    spied.propagateInheritedFieldsToChildren(
         Entity.DOMAIN, "domain-id", described, DOMAIN_MAPPING, domain);
-    repository.propagateInheritedFieldsToChildren(
+    spied.propagateInheritedFieldsToChildren(
         Entity.DOMAIN, "domain-id", ownersAdded(), DOMAIN_MAPPING, domain);
 
-    assertEquals(2, awaitChildListings(vector, 2).size(), "only the owner change lists them");
+    assertEquals(1, awaitChildListings(vector, 1).size(), "only the owner change lists them");
   }
 
   /**
@@ -1191,6 +1207,902 @@ class SearchRepositoryBehaviorTest {
                 "service.id",
                 service.getId().toString())),
         scheduled.getValue().children());
+  }
+
+  /**
+   * A sub-domain inherits its parent's owners at every level, and a data product its domain's: each
+   * listed sub-domain is followed by its own data products.
+   */
+  @Test
+  void aDomainOwnerChangeListsTheDataProductsOfEachSubDomainItLists() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final EntityInterface<?> domain = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
+    final UUID subDomain = UUID.randomUUID();
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DOMAIN, "domain-id", ownersAdded(), DOMAIN_MAPPING, domain);
+
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    assertEquals(List.of(dataProductsOf("domain-id")), scheduled.getValue().children());
+    final ChildChunkAccessRefresh.Listing subDomains = scheduled.getValue().listings().getFirst();
+    assertEquals(
+        List.of(dataProductsOf(subDomain.toString())),
+        subDomains.below().apply(new EntityReference().withId(subDomain).withType(Entity.DOMAIN)));
+  }
+
+  private static ChildChunkAccessRefresh.Children dataProductsOf(String domainId) {
+    return new ChildChunkAccessRefresh.Children(
+        List.of("cluster_data_product_search_index"),
+        List.of(Entity.DATA_PRODUCT),
+        "domains.id",
+        domainId);
+  }
+
+  private static SearchRepository withoutSubDomains(SearchRepository target) {
+    final SearchRepository spied = spy(target);
+    doReturn(List.of()).when(spied).descendantDomainIds(anyString(), anyString(), anyInt());
+    return spied;
+  }
+
+  /** A test case on a column inherits the column's tags, which no update-by-query carries. */
+  @Test
+  void aColumnTagChangeRefreshesTheChunksOfTheTablesTestCases() throws Exception {
+    ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    UUID tableId = UUID.randomUUID();
+    EntityInterface<?> table = mockEntity(Entity.TABLE, tableId, "orders");
+    SearchRepository spied = spy(repository);
+    doReturn(true).when(spied).tableHasTestCases(tableId);
+
+    spied.refreshDependentChunkAccess(
+        Entity.TABLE,
+        table,
+        changeDescription(
+            List.of(new FieldChange().withName("columns.id.tags")),
+            List.of(new FieldChange().withName(Entity.FIELD_DESCRIPTION)),
+            List.of()));
+    spied.refreshDependentChunkAccess(
+        Entity.TABLE, table, changeDescription(List.of(), List.of(), List.of()));
+
+    ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    assertEquals(
+        List.of(
+            new ChildChunkAccessRefresh.Children(
+                List.of("cluster_testCase"),
+                List.of(Entity.TEST_CASE),
+                "table.id",
+                tableId.toString())),
+        scheduled.getValue().children());
+  }
+
+  /**
+   * A column whose type changes is recorded as deleted and added again, and a dropped column as
+   * deleted, with no tags change of their own; the tags the column's test cases inherit change all
+   * the same.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"columns", "columns.address"})
+  void aReplacedOrDroppedColumnRefreshesTheChunksOfTheTablesTestCases(String field)
+      throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final UUID tableId = UUID.randomUUID();
+    final EntityInterface<?> table = mockEntity(Entity.TABLE, tableId, "orders");
+    final SearchRepository spied = spy(repository);
+    doReturn(true).when(spied).tableHasTestCases(tableId);
+
+    spied.refreshDependentChunkAccess(
+        Entity.TABLE,
+        table,
+        changeDescription(
+            List.of(new FieldChange().withName(field)),
+            List.of(),
+            List.of(new FieldChange().withName(field))));
+    spied.refreshDependentChunkAccess(
+        Entity.TABLE,
+        table,
+        changeDescription(List.of(), List.of(), List.of(new FieldChange().withName(field))));
+
+    verify(chunkAccess, times(2)).schedule(any());
+  }
+
+  /**
+   * The change a refresh that cannot run is queued with keeps each field in its list: an added or
+   * deleted column survives next to an updated column tag, and nothing else does.
+   */
+  @Test
+  void theQueuedColumnChangeKeepsEachColumnFieldInItsOwnList() {
+    final ChangeDescription kept =
+        SearchRepository.onlyFields(
+            changeDescription(
+                List.of(
+                    new FieldChange().withName("columns"),
+                    new FieldChange().withName(Entity.FIELD_DESCRIPTION)),
+                List.of(
+                    new FieldChange().withName("columns.id.tags"),
+                    new FieldChange().withName("columns.id.description")),
+                List.of(new FieldChange().withName("columns.address"))),
+            ChildChunkAccessRefresh::changesColumnTags);
+
+    assertEquals(List.of("columns"), names(kept.getFieldsAdded()));
+    assertEquals(List.of("columns.id.tags"), names(kept.getFieldsUpdated()));
+    assertEquals(List.of("columns.address"), names(kept.getFieldsDeleted()));
+  }
+
+  private static List<String> names(List<FieldChange> fields) {
+    return fields.stream().map(FieldChange::getName).toList();
+  }
+
+  /**
+   * A database error while checking one table of a bulk flush for test cases must not drop the
+   * tables after it: they are still refreshed, and the failed one is queued for a retry.
+   */
+  @Test
+  void aFailedTestCaseCheckInABulkFlushLeavesTheRestOfTheBatchRefreshed() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final UUID failingId = UUID.randomUUID();
+    final UUID otherId = UUID.randomUUID();
+    final EntityInterface<?> failing = mockEntity(Entity.TABLE, failingId, "orders");
+    final EntityInterface<?> other = mockEntity(Entity.TABLE, otherId, "payments");
+    final ChangeDescription columnTags =
+        changeDescription(
+            List.of(), List.of(new FieldChange().withName("columns.id.tags")), List.of());
+    when(failing.getChangeDescription()).thenReturn(columnTags);
+    when(other.getChangeDescription()).thenReturn(columnTags);
+    final SearchRepository spied = spy(repository);
+    doThrow(new IllegalStateException("connection lost")).when(spied).tableHasTestCases(failingId);
+    doReturn(true).when(spied).tableHasTestCases(otherId);
+    doNothing().when(spied).queueDependentChunkAccessRetry(any(), any());
+
+    spied.propagateEntitiesAfterBulkFlush(List.of(failing, other));
+
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    assertEquals(otherId.toString(), scheduled.getValue().children().getFirst().parentId());
+    verify(spied).queueDependentChunkAccessRetry(eq(failing), any(IllegalStateException.class));
+    verify(spied, never()).queueDependentChunkAccessRetry(eq(other), any());
+  }
+
+  /** A table without test cases has no test-case chunks to refresh, so none are listed. */
+  @Test
+  void aColumnTagChangeOfATableWithoutTestCasesSchedulesNothing() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final UUID tableId = UUID.randomUUID();
+    final SearchRepository spied = spy(repository);
+    doReturn(false).when(spied).tableHasTestCases(tableId);
+
+    spied.refreshDependentChunkAccess(
+        Entity.TABLE,
+        mockEntity(Entity.TABLE, tableId, "orders"),
+        changeDescription(
+            List.of(new FieldChange().withName("columns.id.tags")), List.of(), List.of()));
+
+    verify(chunkAccess, never()).schedule(any());
+  }
+
+  /**
+   * A test case inherits its test suites' reviewers. The suite's test cases are read from its
+   * relationship rows a page at a time when the refresh runs, not while the change is in flight.
+   */
+  @Test
+  void aTestSuiteReviewerChangeListsItsTestCasesAPageAtATimeWhenTheRefreshRuns() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final UUID suiteId = UUID.randomUUID();
+    final UUID testCaseId = UUID.randomUUID();
+    final EntityInterface<?> suite = mockEntity(Entity.TEST_SUITE, suiteId, "orders.testSuite");
+    final SearchRepository spied = spy(repository);
+    doReturn(List.of(testCaseId.toString())).when(spied).suiteTestCaseIds(suiteId, "", 500);
+
+    spied.refreshDependentChunkAccess(
+        Entity.TEST_SUITE,
+        suite,
+        changeDescription(
+            List.of(), List.of(), List.of(new FieldChange().withName(Entity.FIELD_REVIEWERS))));
+
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    verify(spied, never()).suiteTestCaseIds(any(), anyString(), anyInt());
+    assertTrue(scheduled.getValue().entities().isEmpty());
+    final List<EntityReference> listed = new ArrayList<>();
+    scheduled.getValue().listings().getFirst().pages().forEachPage(500, listed::addAll);
+    assertEquals(
+        List.of(new EntityReference().withId(testCaseId).withType(Entity.TEST_CASE)), listed);
+  }
+
+  @Test
+  void nothingIsScheduledForDependentsWhileVectorSearchIsOff() throws Exception {
+    ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+
+    repository.refreshDependentChunkAccess(
+        Entity.TABLE,
+        table,
+        changeDescription(
+            List.of(new FieldChange().withName("columns.id.tags")), List.of(), List.of()));
+    repository.refreshChunkAccessAfterRename(Entity.TAG, UUID.randomUUID(), "Cls.old", "Cls.new");
+    repository.refreshChunkAccessAfterDelete(mockEntity(Entity.DOMAIN, UUID.randomUUID(), "d"));
+
+    verify(chunkAccess, never()).schedule(any());
+  }
+
+  /**
+   * After a rename only the chunks still hold the old name. The refresh of their entities reads the
+   * database, so it is scheduled once the rename commits, not while it is in flight.
+   */
+  @Test
+  void aRenameRefreshesTheChunksThatHoldTheOldNameOnceItCommits() throws Exception {
+    ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+
+    SearchRepository.beginSearchWriteDeferral();
+    try {
+      repository.refreshChunkAccessAfterRename(Entity.DOMAIN, SALES_ID, "Sales", "Revenue");
+      repository.refreshChunkAccessAfterRename(
+          Entity.GLOSSARY_TERM, UUID.randomUUID(), "G.term", "G.word");
+      repository.refreshChunkAccessAfterRename(
+          Entity.TAG, UUID.randomUUID(), "Cls.same", "Cls.same");
+      repository.refreshChunkAccessAfterRename(
+          Entity.TABLE, UUID.randomUUID(), "s.d.sc.a", "s.d.sc.b");
+      verify(chunkAccess, never()).schedule(any());
+      SearchRepository.drainSearchWriteDeferred()
+          .forEach(SearchRepository.DeferredSearchWrite::run);
+    } finally {
+      SearchRepository.clearSearchWriteDeferred();
+    }
+
+    ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess, times(2)).schedule(scheduled.capture());
+    assertEquals(
+        List.of(
+            List.of(
+                new ChildChunkAccessRefresh.HeldName(
+                    List.of("domains.fullyQualifiedName"), "Sales")),
+            List.of(new ChildChunkAccessRefresh.HeldName(LABEL_NAME_FIELDS, "G.term"))),
+        scheduled.getAllValues().stream().map(ChildChunkAccessRefresh.Refresh::heldNames).toList());
+  }
+
+  /**
+   * A rename whose refresh cannot run is queued under the entity's id and the name it left, in a
+   * row of its own: a later rename of the same entity, or another change of it, queues its own row
+   * instead of replacing this one.
+   */
+  @Test
+  void aRenameThatCannotRunIsQueuedUnderTheIdAndTheOldName() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    repository.refreshChunkAccessAfterRename(Entity.DOMAIN, SALES_ID, "Sales", "Revenue");
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+
+    try (MockedStatic<SearchIndexRetryQueue> queue =
+        mockStatic(SearchIndexRetryQueue.class, Mockito.CALLS_REAL_METHODS)) {
+      queue
+          .when(() -> SearchIndexRetryQueue.enqueue(anyString(), anyString(), anyString(), any()))
+          .thenAnswer(invocation -> null);
+      scheduled.getValue().requeue().run();
+
+      final ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+      queue.verify(
+          () ->
+              SearchIndexRetryQueue.enqueue(
+                  eq(SALES_ID.toString()),
+                  eq("Sales" + SearchRepository.QUEUED_RENAME_SUFFIX),
+                  eq(Entity.DOMAIN),
+                  reason.capture()));
+      assertEquals(
+          "Revenue",
+          SearchIndexRetryQueue.getPropagationContext(reason.getValue())
+              .getFieldsUpdated()
+              .getFirst()
+              .getNewValue());
+    }
+  }
+
+  /**
+   * A deleted domain, tag or glossary term leaves the database but not the chunks: the chunks that
+   * hold its name exactly are listed once the delete commits. A name below it belongs to a child
+   * whose own delete lists it; the holders of a domain created again under the name are listed too,
+   * and the database read gives them the value they hold now.
+   */
+  @Test
+  void aDeleteRefreshesTheChunksThatHoldTheDeletedNameOnceItCommits() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final EntityInterface<?> domain = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
+    final EntityInterface<?> term = mockEntity(Entity.GLOSSARY_TERM, UUID.randomUUID(), "term");
+    final EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+
+    SearchRepository.beginSearchWriteDeferral();
+    try {
+      repository.refreshChunkAccessAfterDelete(domain);
+      repository.refreshChunkAccessAfterDelete(term);
+      repository.refreshChunkAccessAfterDelete(table);
+      verify(chunkAccess, never()).schedule(any());
+      SearchRepository.drainSearchWriteDeferred()
+          .forEach(SearchRepository.DeferredSearchWrite::run);
+    } finally {
+      SearchRepository.clearSearchWriteDeferred();
+    }
+
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess, times(2)).schedule(scheduled.capture());
+    assertEquals(
+        List.of(
+            List.of(
+                ChildChunkAccessRefresh.HeldName.exactly(
+                    List.of("domains.fullyQualifiedName"),
+                    domain.getFullyQualifiedName(),
+                    List.of())),
+            List.of(
+                ChildChunkAccessRefresh.HeldName.exactly(
+                    LABEL_NAME_FIELDS, term.getFullyQualifiedName(), List.of()))),
+        scheduled.getAllValues().stream().map(ChildChunkAccessRefresh.Refresh::heldNames).toList());
+  }
+
+  /**
+   * A soft-deleted tag or glossary term has its labels removed from the assets, as a hard-deleted
+   * one does; a soft-deleted classification keeps them, and a restore adds nothing back to remove.
+   */
+  @Test
+  void aSoftDeleteRefreshesTheChunksOnlyForALabelItRemoves() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final EntityInterface<?> tag = mockEntity(Entity.TAG, UUID.randomUUID(), "Cls.pii");
+
+    repository.refreshChunkAccessAfterSoftDelete(tag, true);
+    repository.refreshChunkAccessAfterSoftDelete(tag, false);
+    repository.refreshChunkAccessAfterSoftDelete(
+        mockEntity(Entity.CLASSIFICATION, UUID.randomUUID(), "Cls"), true);
+
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    assertEquals(tag.getFullyQualifiedName(), scheduled.getValue().heldNames().getFirst().value());
+  }
+
+  /**
+   * A deleted logical test suite no longer gives its reviewers to its test cases: the test-case
+   * chunks that hold one of them are refreshed. A basic suite's test cases are deleted with it.
+   */
+  @Test
+  void aLogicalSuiteDeleteRefreshesTheTestCaseChunksThatHoldItsReviewers() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final UUID reviewer = UUID.randomUUID();
+    final List<EntityReference> reviewers =
+        List.of(new EntityReference().withId(reviewer).withType(Entity.USER));
+
+    repository.refreshChunkAccessAfterDelete(testSuite("logical", false, reviewers));
+    repository.refreshChunkAccessAfterDelete(testSuite("s.d.sc.orders.testSuite", true, reviewers));
+
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    assertEquals(
+        List.of(
+            ChildChunkAccessRefresh.HeldName.exactly(
+                List.of("reviewers.id"), reviewer.toString(), List.of(Entity.TEST_CASE))),
+        scheduled.getValue().heldNames());
+  }
+
+  private static TestSuite testSuite(String fqn, boolean basic, List<EntityReference> reviewers) {
+    final TestSuite suite =
+        spy(
+            new TestSuite()
+                .withId(UUID.randomUUID())
+                .withName(fqn)
+                .withFullyQualifiedName(fqn)
+                .withBasic(basic)
+                .withReviewers(reviewers));
+    doReturn(
+            new EntityReference()
+                .withId(suite.getId())
+                .withType(Entity.TEST_SUITE)
+                .withFullyQualifiedName(fqn))
+        .when(suite)
+        .getEntityReference();
+    return suite;
+  }
+
+  /** A queued delete is replayed from the values it names, whether the entity resolves or not. */
+  @Test
+  void aQueuedDeleteIsReplayedAsTheSameRefresh() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final UUID termId = UUID.randomUUID();
+    final EntityInterface<?> term = mockEntity(Entity.GLOSSARY_TERM, termId, "term");
+    final String termFqn = term.getFullyQualifiedName();
+    repository.refreshChunkAccessAfterDelete(term);
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    final ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+    try (MockedStatic<SearchIndexRetryQueue> queue =
+        mockStatic(SearchIndexRetryQueue.class, Mockito.CALLS_REAL_METHODS)) {
+      queue
+          .when(() -> SearchIndexRetryQueue.enqueue(anyString(), anyString(), anyString(), any()))
+          .thenAnswer(invocation -> null);
+      scheduled.getValue().requeue().run();
+      queue.verify(
+          () ->
+              SearchIndexRetryQueue.enqueue(
+                  eq(termId.toString()),
+                  eq(termFqn + SearchRepository.QUEUED_DELETE_SUFFIX),
+                  eq(Entity.GLOSSARY_TERM),
+                  reason.capture()));
+    }
+
+    repository.replayChunkAccessAfterDelete(
+        new SearchRepository.QueuedUnder(Entity.GLOSSARY_TERM, termId, termFqn),
+        SearchIndexRetryQueue.getPropagationContext(reason.getValue()));
+
+    verify(chunkAccess, times(2)).schedule(scheduled.capture());
+    assertEquals(
+        scheduled.getAllValues().getFirst().heldNames(),
+        scheduled.getAllValues().getLast().heldNames());
+  }
+
+  private static final List<String> DOMAIN_NAME_FIELDS = List.of("domains.fullyQualifiedName");
+
+  /**
+   * A queued domain delete is replayed for the domain's fields even when another entity, here a
+   * team, now carries the deleted domain's name.
+   */
+  @Test
+  void aQueuedDomainDeleteIsReplayedForTheDomainWhenATeamHasItsName() throws Exception {
+    final SearchRepository withTeams = repositoryWithTeams();
+    final QueueFullChunkRefresh chunkAccess = new QueueFullChunkRefresh(withTeams);
+    final UpsertedRetryRows rows = new UpsertedRetryRows();
+    final EntityReference team =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType(Entity.TEAM)
+            .withFullyQualifiedName("Finance");
+
+    rows.recordWhile(
+        () -> withTeams.refreshChunkAccessAfterDelete(namedEntity(Entity.DOMAIN, "Finance")));
+    final List<ChildChunkAccessRefresh.Refresh> replayed =
+        chunkAccess.scheduledWhile(() -> rows.processWith(withTeams, team));
+
+    assertEquals(
+        List.of(
+            List.of(
+                ChildChunkAccessRefresh.HeldName.exactly(
+                    DOMAIN_NAME_FIELDS, "Finance", List.of()))),
+        replayed.stream().map(ChildChunkAccessRefresh.Refresh::heldNames).toList());
+  }
+
+  /**
+   * A delete whose search write fails as well is queued again without an entity type; the queued
+   * chunk refresh still lists the deleted domain's fields.
+   */
+  @Test
+  void aQueuedDomainDeleteKeepsItsFieldsWhenItsSearchDeleteIsQueuedWithoutAType() throws Exception {
+    final QueueFullChunkRefresh chunkAccess = new QueueFullChunkRefresh(repository);
+    final UpsertedRetryRows rows = new UpsertedRetryRows();
+    doThrow(new IOException("search unavailable"))
+        .when(searchClient)
+        .deleteEntity(anyString(), anyString());
+
+    rows.recordWhile(() -> repository.deleteEntityIndex(namedEntity(Entity.DOMAIN, "Finance")));
+    final List<ChildChunkAccessRefresh.Refresh> replayed =
+        chunkAccess.scheduledWhile(() -> rows.processWith(repository, null));
+
+    assertEquals(
+        List.of(
+            List.of(
+                ChildChunkAccessRefresh.HeldName.exactly(
+                    DOMAIN_NAME_FIELDS, "Finance", List.of()))),
+        replayed.stream().map(ChildChunkAccessRefresh.Refresh::heldNames).toList());
+  }
+
+  /**
+   * A refresh of the same domain queued after its delete, such as that of an earlier change of it,
+   * does not replace the queued delete refresh.
+   */
+  @Test
+  void aQueuedDomainDeleteIsNotReplacedByALaterChangeOfTheDomainQueuedAfterIt() throws Exception {
+    final QueueFullChunkRefresh chunkAccess = new QueueFullChunkRefresh(repository);
+    final UpsertedRetryRows rows = new UpsertedRetryRows();
+    final EntityInterface<?> domain = namedEntity(Entity.DOMAIN, "Finance");
+    final ChangeDescription ownersChanged =
+        changeDescription(
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_OWNERS)
+                    .withNewValue(
+                        List.of(
+                            new EntityReference()
+                                .withId(UUID.randomUUID())
+                                .withType(Entity.USER)))),
+            List.of(),
+            List.of());
+
+    rows.recordWhile(
+        () -> {
+          repository.refreshChunkAccessAfterDelete(domain);
+          SearchIndexRetryQueue.enqueueWithPropagation(
+              domain, ownersChanged, ChildChunkAccessRefresh.REQUEUE_REASON);
+        });
+    final List<ChildChunkAccessRefresh.Refresh> replayed =
+        chunkAccess.scheduledWhile(() -> rows.processWith(repository, null));
+
+    assertTrue(
+        replayed.stream()
+            .map(ChildChunkAccessRefresh.Refresh::heldNames)
+            .toList()
+            .contains(
+                List.of(
+                    ChildChunkAccessRefresh.HeldName.exactly(
+                        DOMAIN_NAME_FIELDS, "Finance", List.of()))),
+        "the queued delete refresh was replayed");
+  }
+
+  /** A queued rename is replayed after the renamed domain is deleted: it needs only the names. */
+  @Test
+  void aQueuedRenameIsReplayedAfterTheRenamedDomainIsDeleted() throws Exception {
+    final QueueFullChunkRefresh chunkAccess = new QueueFullChunkRefresh(repository);
+    final UpsertedRetryRows rows = new UpsertedRetryRows();
+
+    rows.recordWhile(
+        () ->
+            repository.refreshChunkAccessAfterRename(
+                Entity.DOMAIN, UUID.randomUUID(), "Sales", "Revenue"));
+    final List<ChildChunkAccessRefresh.Refresh> replayed =
+        chunkAccess.scheduledWhile(() -> rows.processWith(repository, null));
+
+    assertEquals(
+        List.of(List.of(new ChildChunkAccessRefresh.HeldName(DOMAIN_NAME_FIELDS, "Sales"))),
+        replayed.stream().map(ChildChunkAccessRefresh.Refresh::heldNames).toList());
+  }
+
+  private SearchRepository repositoryWithTeams() {
+    return newRepository(
+        Map.of(
+            Entity.TABLE,
+            TABLE_MAPPING,
+            Entity.DOMAIN,
+            DOMAIN_MAPPING,
+            Entity.TEAM,
+            IndexMapping.builder()
+                .indexName("team_search_index")
+                .alias("team")
+                .childAliases(List.of())
+                .indexMappingFile("/elasticsearch/%s/team_index_mapping.json")
+                .build()),
+        "cluster");
+  }
+
+  private static EntityInterface<?> namedEntity(String entityType, String fqn) {
+    final EntityInterface<?> entity = mock(EntityInterface.class);
+    final UUID id = UUID.randomUUID();
+    when(entity.getEntityReference())
+        .thenReturn(
+            new EntityReference()
+                .withId(id)
+                .withType(entityType)
+                .withName(fqn)
+                .withFullyQualifiedName(fqn));
+    when(entity.getId()).thenReturn(id);
+    when(entity.getName()).thenReturn(fqn);
+    when(entity.getFullyQualifiedName()).thenReturn(fqn);
+    return entity;
+  }
+
+  /**
+   * A chunk refresh executor that is full: a refresh is queued for retry as it is scheduled, until
+   * the retry runs, whose refreshes are recorded instead.
+   */
+  private final class QueueFullChunkRefresh {
+    private final List<ChildChunkAccessRefresh.Refresh> scheduled = new ArrayList<>();
+    private boolean full = true;
+
+    QueueFullChunkRefresh(SearchRepository target) throws Exception {
+      final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+      doAnswer(
+              call -> {
+                final ChildChunkAccessRefresh.Refresh refresh = call.getArgument(0);
+                if (full) {
+                  refresh.requeue().run();
+                } else {
+                  scheduled.add(refresh);
+                }
+                return null;
+              })
+          .when(chunkAccess)
+          .schedule(any());
+      setPrivateField(target, "childChunkAccess", chunkAccess);
+      vectorSearchOn(target);
+    }
+
+    List<ChildChunkAccessRefresh.Refresh> scheduledWhile(ThrowingRunnable retry) throws Exception {
+      full = false;
+      retry.run();
+      return List.copyOf(scheduled);
+    }
+  }
+
+  @FunctionalInterface
+  private interface ThrowingRunnable {
+    void run() throws Exception;
+  }
+
+  /**
+   * The retry queue as its upsert keeps it: one row per entity id and name, where a later row
+   * replaces the reason and the type, and keeps the queued change unless it carries its own.
+   */
+  private static final class UpsertedRetryRows {
+    private final Map<List<String>, SearchIndexRetryRecord> rows = new LinkedHashMap<>();
+
+    void recordWhile(Runnable writes) {
+      try (MockedStatic<SearchIndexRetryQueue> queue =
+          mockStatic(SearchIndexRetryQueue.class, Mockito.CALLS_REAL_METHODS)) {
+        queue
+            .when(() -> SearchIndexRetryQueue.enqueue(any(), any(), any(), any()))
+            .thenAnswer(
+                call -> {
+                  upsert(
+                      call.getArgument(0),
+                      call.getArgument(1),
+                      call.getArgument(2),
+                      call.getArgument(3));
+                  return null;
+                });
+        writes.run();
+      }
+    }
+
+    private void upsert(String id, String fqn, String type, String reason) {
+      final List<String> key =
+          List.of(SearchIndexRetryQueue.normalize(id), SearchIndexRetryQueue.normalize(fqn));
+      final SearchIndexRetryRecord existing = rows.get(key);
+      final boolean carriesChange =
+          !reason.equals(SearchIndexRetryQueue.visibleFailureReason(reason));
+      final String kept =
+          existing == null || carriesChange
+              ? reason
+              : SearchIndexRetryQueue.preservePropagationContext(
+                  existing.getFailureReason(), reason);
+      rows.put(
+          key,
+          new SearchIndexRetryRecord(
+              key.getFirst(),
+              key.getLast(),
+              kept,
+              SearchIndexRetryQueue.STATUS_IN_PROGRESS,
+              SearchIndexRetryQueue.normalize(type),
+              0,
+              null,
+              "claim"));
+    }
+
+    /**
+     * Processes every row with the retry worker while no deleted entity resolves; only {@code
+     * resolvedByName}, when given, resolves, by its name.
+     */
+    void processWith(SearchRepository target, EntityReference resolvedByName) throws Exception {
+      final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+      final SearchIndexRetryQueueDAO queueDAO = mock(SearchIndexRetryQueueDAO.class);
+      when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queueDAO);
+      when(queueDAO.deleteClaimed(anyString(), anyString(), anyString())).thenReturn(1);
+      final SearchIndexRetryWorker worker = spy(new SearchIndexRetryWorker(collectionDAO, target));
+      final Method processRecord =
+          SearchIndexRetryWorker.class.getDeclaredMethod(
+              "processRecord", SearchIndexRetryRecord.class);
+      processRecord.setAccessible(true);
+      try (MockedStatic<Entity> entities = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+        entities
+            .when(() -> Entity.getEntityReferenceById(anyString(), any(UUID.class), any()))
+            .thenThrow(EntityNotFoundException.byMessage("gone"));
+        entities
+            .when(() -> Entity.getEntityReferenceByName(anyString(), anyString(), any()))
+            .thenThrow(EntityNotFoundException.byMessage("gone"));
+        if (resolvedByName != null) {
+          entities.when(Entity::getEntityList).thenReturn(Set.of(resolvedByName.getType()));
+          entities
+              .when(() -> Entity.getEntityRepository(resolvedByName.getType()))
+              .thenReturn(mock(EntityRepository.class));
+          entities
+              .when(
+                  () ->
+                      Entity.getEntityReferenceByName(
+                          resolvedByName.getType(),
+                          resolvedByName.getFullyQualifiedName(),
+                          Include.ALL))
+              .thenReturn(resolvedByName);
+          final EntityInterface<?> resolved =
+              namedEntity(resolvedByName.getType(), resolvedByName.getFullyQualifiedName());
+          doReturn(resolved).when(worker).reindexEntityCascade(resolvedByName);
+        }
+        for (SearchIndexRetryRecord row : List.copyOf(rows.values())) {
+          processRecord.invoke(worker, row);
+        }
+      }
+    }
+  }
+
+  /**
+   * The domains and data products below a renamed domain have new names of their own; their chunks
+   * are written again on their lanes once the rename commits, from the entities as the database
+   * reads them.
+   */
+  @Test
+  void theDomainsBelowARenamedDomainHaveTheirChunksWrittenAgainOnceItCommits() throws Exception {
+    final VectorEmbeddingHandler handler = mock(VectorEmbeddingHandler.class);
+    setPrivateField(repository, "vectorEmbeddingHandler", handler);
+    vectorSearchOn(repository);
+    final EntityLifecycleEventDispatcher dispatcher = mock(EntityLifecycleEventDispatcher.class);
+    final UUID subDomain = UUID.randomUUID();
+    final EntityReference subDomainReference =
+        new EntityReference().withId(subDomain).withType(Entity.DOMAIN);
+    final EntityInterface<?> loaded = mockEntity(Entity.DOMAIN, subDomain, "finance.payroll");
+    final SearchRepository spied = spy(repository);
+    doReturn(List.of(loaded)).when(spied).loadForChunkRewrite(Entity.DOMAIN, List.of(subDomain));
+
+    try (MockedStatic<EntityLifecycleEventDispatcher> dispatchers =
+        mockStatic(EntityLifecycleEventDispatcher.class)) {
+      dispatchers.when(EntityLifecycleEventDispatcher::getInstance).thenReturn(dispatcher);
+      SearchRepository.beginSearchWriteDeferral();
+      try {
+        spied.rewriteChunksOfRenamed(Entity.DOMAIN, List.of(subDomain));
+        verifyNoInteractions(dispatcher);
+        SearchRepository.drainSearchWriteDeferred()
+            .forEach(SearchRepository.DeferredSearchWrite::run);
+      } finally {
+        SearchRepository.clearSearchWriteDeferred();
+      }
+    }
+
+    final ArgumentCaptor<Consumer<List<EntityReference>>> work =
+        ArgumentCaptor.forClass(Consumer.class);
+    verify(dispatcher)
+        .submitInEntityOrder(
+            eq(List.of(subDomainReference)), eq("rewriteChunksOfRenamed"), work.capture());
+    verifyNoInteractions(handler);
+    work.getValue().accept(List.of(subDomainReference));
+    verify(handler).updateEmbedding(loaded);
+  }
+
+  /** A rename whose refresh could not run is queued for the renamed entity, and replayed. */
+  @Test
+  void aQueuedRenameIsReplayedAsTheSameRefresh() throws Exception {
+    ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    EntityInterface<?> tag = mockEntity(Entity.TAG, UUID.randomUUID(), "Cls.new");
+
+    repository.replayQueuedChunkRefresh(
+        new SearchRepository.QueuedUnder(Entity.TAG, tag.getId(), "Cls.old"),
+        changeDescription(
+            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_FULLY_QUALIFIED_NAME)
+                    .withOldValue("Cls.old")
+                    .withNewValue("Cls.new")),
+            List.of()));
+
+    ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    assertEquals("Cls.old", scheduled.getValue().heldNames().getFirst().value());
+  }
+
+  /**
+   * A replay for a retry row the worker holds ends the row through the callbacks it is given: the
+   * scheduled refresh completes it and records a failed attempt on it, and a replay with nothing to
+   * schedule completes it at once.
+   */
+  @Test
+  void aReplayForAHeldRowEndsTheRowThroughTheRefreshItSchedules() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    final ChangeDescription renaming =
+        changeDescription(
+            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_FULLY_QUALIFIED_NAME)
+                    .withOldValue("Cls.old")
+                    .withNewValue("Cls.new")),
+            List.of());
+    final SearchRepository.QueuedUnder queued =
+        new SearchRepository.QueuedUnder(Entity.TAG, UUID.randomUUID(), "Cls.old");
+    final List<String> ended = new ArrayList<>();
+    final SearchRepository.ReplayClaim claim =
+        new SearchRepository.ReplayClaim(() -> ended.add("completed"), () -> ended.add("failed"));
+
+    repository.replayQueuedChunkRefresh(queued, renaming, claim);
+    assertEquals(
+        List.of("completed"), ended, "vector search is off: nothing to schedule completes the row");
+    vectorSearchOn(repository);
+    ended.clear();
+    repository.replayQueuedChunkRefresh(queued, renaming, claim);
+
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    assertEquals(List.of(), ended, "scheduled, not ended");
+    scheduled.getValue().requeue().run();
+    scheduled.getValue().completed().run();
+    assertEquals(List.of("failed", "completed"), ended);
+  }
+
+  /**
+   * A replayed refresh that a full queue rejects did not run, so it hands its retry row back
+   * through {@code released} alone: neither as ended, nor as a failed attempt.
+   */
+  @Test
+  void aReplayedRenameThatAFullQueueRejectsIsReleasedAndNothingElse() throws Exception {
+    setPrivateField(repository, "childChunkAccess", InlineChildChunkAccessRefresh.withFullQueue());
+    vectorSearchOn(repository);
+    final List<String> ended = new ArrayList<>();
+
+    repository.replayQueuedChunkRefresh(
+        new SearchRepository.QueuedUnder(Entity.TAG, UUID.randomUUID(), "Cls.old"),
+        changeDescription(
+            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_FULLY_QUALIFIED_NAME)
+                    .withOldValue("Cls.old")
+                    .withNewValue("Cls.new")),
+            List.of()),
+        recordingClaim(ended));
+
+    assertEquals(List.of("released"), ended);
+  }
+
+  @Test
+  void aReplayedDeleteThatAFullQueueRejectsIsReleasedAndNothingElse() throws Exception {
+    setPrivateField(repository, "childChunkAccess", InlineChildChunkAccessRefresh.withFullQueue());
+    vectorSearchOn(repository);
+    final List<String> ended = new ArrayList<>();
+
+    repository.replayQueuedChunkRefresh(
+        new SearchRepository.QueuedUnder(Entity.TAG, UUID.randomUUID(), "Cls.gone"),
+        changeDescription(
+            List.of(),
+            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(SearchRepository.DELETED_CHUNK_VALUE)
+                    .withOldValue("Cls.gone")
+                    .withNewValue(Entity.TAG))),
+        recordingClaim(ended));
+
+    assertEquals(List.of("released"), ended);
+  }
+
+  private static SearchRepository.ReplayClaim recordingClaim(List<String> ended) {
+    return new SearchRepository.ReplayClaim(
+        () -> ended.add("completed"), () -> ended.add("failed"), () -> ended.add("released"));
   }
 
   /**
@@ -1228,6 +2140,10 @@ class SearchRepositoryBehaviorTest {
 
     assertEquals(List.of(List.of(to)), rewritten);
   }
+
+  private static final UUID SALES_ID = UUID.randomUUID();
+  private static final List<String> LABEL_NAME_FIELDS =
+      List.of("tags.tagFQN", "policyTags", "tier.tagFQN", "certification.tagLabel.tagFQN");
 
   private VectorIndexService vectorSearchOn(SearchRepository target) throws Exception {
     VectorIndexService vector = mock(VectorIndexService.class);
@@ -4716,6 +5632,155 @@ class SearchRepositoryBehaviorTest {
 
     // Once for the request, and once more for an equal but separate request.
     verify(searchClient, times(2)).searchLineage(any(SearchLineageRequest.class));
+  }
+
+  /**
+   * root → mid → leaf, all in the caller's domains. A downstream page of the second item up to depth
+   * 2 holds leaf but not mid, which links it to the root; the page is cut from nodes already
+   * decided on the walk from the root, so leaf stays.
+   */
+  @Test
+  void aDomainOnlyPageKeepsADecidedNodeWhoseLinkToTheRootIsOnAnotherPage() throws IOException {
+    String root = "svc.db.schema.root";
+    String mid = "svc.db.schema.mid";
+    String leaf = "svc.db.schema.leaf";
+    EntityCountLineageRequest request =
+        new EntityCountLineageRequest()
+            .withFqn(root)
+            .withDirection(LineageDirection.DOWNSTREAM)
+            .withNodeDepth(2)
+            .withFrom(1)
+            .withSize(1);
+    LineageVisibility visibility =
+        LineageVisibility.EVERYTHING.with(
+            LineageDirection.DOWNSTREAM, Set.of(root, mid, leaf), true);
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    nodes.put(root, lineageNode(root));
+    nodes.put(leaf, lineageNode(leaf));
+    Map<String, EsLineageData> edges = new HashMap<>();
+    edges.put("mid-leaf", lineageEdge(mid, leaf));
+    when(searchClient.searchLineageByEntityCount(request, visibility))
+        .thenReturn(new SearchLineageResult().withNodes(nodes).withDownstreamEdges(edges));
+
+    SearchLineageResult page =
+        repository.searchLineageByEntityCount(request, domainOnlySubject(), visibility);
+
+    assertEquals(Set.of(root, leaf), page.getNodes().keySet());
+    assertEquals(Set.of("mid-leaf"), page.getDownstreamEdges().keySet());
+  }
+
+  private static final String WALK_ROOT = "svc.db.schema.walk_root";
+  private static final String WALK_OWN_CHILD = "svc.db.schema.walk_own_child";
+  private static final String WALK_OWN_GRANDCHILD = "svc.db.schema.walk_own_grandchild";
+  private static final String OWN_DOMAIN = "own_domain";
+  private static final String OTHER_DOMAIN = "other_domain";
+  private static final int WALK_NODE_LIMIT = 3;
+  private static final int WALK_FOREIGN_CHILDREN = 4;
+
+  /**
+   * The nodes a caller limited by domain is left with are fewer than the walk reads, so the walk
+   * must not stop on its raw size: one hop holds more nodes than the limit, most of them outside
+   * the caller's domains, and the caller's own node has a child that fits under the limit once the
+   * others are pruned.
+   */
+  @Test
+  void aWalkForACallerLimitedByDomainDoesNotStopOnNodesTheirDomainsLeaveOut() throws IOException {
+    when(searchClient.walkLineage(any(SearchLineageRequest.class), anyInt()))
+        .thenAnswer(call -> downstreamWalkStoppedPast(call.getArgument(1, Integer.class)));
+
+    SearchLineageResult walk =
+        repository.walkLineage(downstreamWalk(), subjectLimitedTo(OWN_DOMAIN), WALK_NODE_LIMIT);
+
+    assertEquals(Set.of(WALK_ROOT, WALK_OWN_CHILD, WALK_OWN_GRANDCHILD), walk.getNodes().keySet());
+  }
+
+  @Test
+  void aWalkForACallerNotLimitedByDomainStopsAtTheNodeLimit() throws IOException {
+    when(searchClient.walkLineage(any(SearchLineageRequest.class), anyInt()))
+        .thenAnswer(call -> downstreamWalkStoppedPast(call.getArgument(1, Integer.class)));
+    SubjectContext everywhere = mock(SubjectContext.class);
+    when(everywhere.isAdmin()).thenReturn(false);
+    when(everywhere.hasDomainOnlyAccessRole()).thenReturn(false);
+
+    SearchLineageResult walk =
+        repository.walkLineage(downstreamWalk(), everywhere, WALK_NODE_LIMIT);
+
+    assertFalse(walk.getNodes().containsKey(WALK_OWN_GRANDCHILD));
+    assertEquals(WALK_FOREIGN_CHILDREN + 2, walk.getNodes().size());
+  }
+
+  private static SearchLineageRequest downstreamWalk() {
+    return new SearchLineageRequest()
+        .withFqn(WALK_ROOT)
+        .withDirection(LineageDirection.DOWNSTREAM)
+        .withUpstreamDepth(0)
+        .withDownstreamDepth(2);
+  }
+
+  /**
+   * The root, its first hop (an own child and foreign children), and the own child's child, which
+   * a walk reads only while it holds no more than {@code nodeLimit} nodes after the first hop, as
+   * the search stops after the hop that takes it past its limit.
+   */
+  private static SearchLineageResult downstreamWalkStoppedPast(int nodeLimit) {
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    Map<String, EsLineageData> edges = new HashMap<>();
+    nodes.put(WALK_ROOT, lineageNodeIn(WALK_ROOT, OWN_DOMAIN));
+    nodes.put(WALK_OWN_CHILD, lineageNodeIn(WALK_OWN_CHILD, OWN_DOMAIN));
+    edges.put(WALK_OWN_CHILD, lineageEdge(WALK_ROOT, WALK_OWN_CHILD));
+    for (int i = 0; i < WALK_FOREIGN_CHILDREN; i++) {
+      String foreign = "svc.db.schema.walk_foreign_" + i;
+      nodes.put(foreign, lineageNodeIn(foreign, OTHER_DOMAIN));
+      edges.put(foreign, lineageEdge(WALK_ROOT, foreign));
+    }
+    if (nodes.size() <= nodeLimit) {
+      nodes.put(WALK_OWN_GRANDCHILD, lineageNodeIn(WALK_OWN_GRANDCHILD, OWN_DOMAIN));
+      edges.put(WALK_OWN_GRANDCHILD, lineageEdge(WALK_OWN_CHILD, WALK_OWN_GRANDCHILD));
+    }
+    return new SearchLineageResult().withNodes(nodes).withDownstreamEdges(edges);
+  }
+
+  private static NodeInformation lineageNodeIn(String fqn, String domain) {
+    NodeInformation node = lineageNode(fqn);
+    node.getEntity().put("domains", List.of(Map.of("fullyQualifiedName", domain)));
+    return node;
+  }
+
+  /** A caller limited by domain who may see {@code domain} and what has no domain. */
+  private static SubjectContext subjectLimitedTo(String domain) {
+    SubjectContext subject = mock(SubjectContext.class);
+    when(subject.isAdmin()).thenReturn(false);
+    when(subject.hasDomainOnlyAccessRole()).thenReturn(true);
+    when(subject.hasDomains(anyList()))
+        .thenAnswer(
+            call -> {
+              List<EntityReference> domains = call.getArgument(0);
+              return domains.isEmpty()
+                  || domains.stream().anyMatch(ref -> domain.equals(ref.getFullyQualifiedName()));
+            });
+    return subject;
+  }
+
+  private static SubjectContext domainOnlySubject() {
+    SubjectContext subject = mock(SubjectContext.class);
+    when(subject.isAdmin()).thenReturn(false);
+    when(subject.hasDomainOnlyAccessRole()).thenReturn(true);
+    when(subject.hasDomains(anyList())).thenReturn(true);
+    return subject;
+  }
+
+  private static NodeInformation lineageNode(String fqn) {
+    Map<String, Object> entity = new HashMap<>();
+    entity.put("fullyQualifiedName", fqn);
+    entity.put("id", UUID.randomUUID().toString());
+    entity.put("entityType", Entity.TABLE);
+    return new NodeInformation().withEntity(entity);
+  }
+
+  private static EsLineageData lineageEdge(String from, String to) {
+    return new EsLineageData()
+        .withFromEntity(new RelationshipRef().withFullyQualifiedName(from))
+        .withToEntity(new RelationshipRef().withFullyQualifiedName(to));
   }
 
   @Test

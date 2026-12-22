@@ -24,6 +24,7 @@ public class FileMapper implements EntityMapper<File, CreateFile> {
         .withDownloadLink(create.getDownloadLink())
         .withIsShared(create.getIsShared())
         .withFileVersion(create.getFileVersion())
-        .withSourceUrl(create.getSourceUrl());
+        .withSourceUrl(create.getSourceUrl())
+        .withSourceHash(create.getSourceHash());
   }
 }

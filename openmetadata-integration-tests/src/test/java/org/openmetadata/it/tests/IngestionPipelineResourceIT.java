@@ -30,7 +30,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.joda.time.DateTime;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -44,6 +46,9 @@ import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.services.DatabaseConnection;
@@ -104,7 +109,9 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.clients.pipeline.config.YAMLUtils;
 import org.openmetadata.service.fernet.Fernet;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.v210.IngestionPipelineMigrationUtil;
 import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineResource;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
@@ -132,9 +139,12 @@ public class IngestionPipelineResourceIT
     extends BaseEntityIT<IngestionPipeline, CreateIngestionPipeline> {
 
   private static final Logger LOG = LoggerFactory.getLogger(IngestionPipelineResourceIT.class);
+  private static final TestNamespace CLASS_NAMESPACE =
+      new TestNamespace("IngestionPipelineResourceIT");
   private static final Date START_DATE = new DateTime("2022-06-10T15:06:47+00:00").toDate();
   private static final String INGESTION_PIPELINES_PATH = "/v1/services/ingestionPipelines";
   private static final String PUT_BACK_DESCRIPTION = "Edited through a PUT of the masked body";
+  private static volatile DatabaseService sharedService;
 
   // IngestionPipeline only supports owners,followers fields - no tags, no domain
   {
@@ -154,6 +164,20 @@ public class IngestionPipelineResourceIT
   void setupK8s() {
     // IngestionPipelineResourceIT requires K8s for delete/deploy operations
     TestSuiteBootstrap.setupK8s();
+    sharedService = DatabaseServiceTestFactory.createPostgres(CLASS_NAMESPACE);
+  }
+
+  @AfterAll
+  void deleteSharedService() {
+    sharedService = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DatabaseService resolveService(final TestNamespace ns) {
+    final DatabaseService service = sharedService;
+    return service != null && ns.belongsTo(IngestionPipelineResourceIT.class)
+        ? service
+        : DatabaseServiceTestFactory.createPostgres(ns);
   }
 
   // ===================================================================
@@ -161,37 +185,33 @@ public class IngestionPipelineResourceIT
   // ===================================================================
 
   @Override
-  protected CreateIngestionPipeline createMinimalRequest(TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-
-    DatabaseServiceMetadataPipeline metadataPipeline =
+  protected CreateIngestionPipeline createMinimalRequest(final TestNamespace ns) {
+    final DatabaseServiceMetadataPipeline metadataPipeline =
         new DatabaseServiceMetadataPipeline().withMarkDeletedTables(true).withIncludeViews(true);
 
-    SourceConfig sourceConfig = new SourceConfig().withConfig(metadataPipeline);
+    final SourceConfig sourceConfig = new SourceConfig().withConfig(metadataPipeline);
 
     return new CreateIngestionPipeline()
         .withName(ns.prefix("ingestion"))
         .withDescription("Test ingestion pipeline created by integration test")
         .withPipelineType(PipelineType.METADATA)
-        .withService(service.getEntityReference())
+        .withService(resolveService(ns).getEntityReference())
         .withSourceConfig(sourceConfig)
         .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE));
   }
 
   @Override
-  protected CreateIngestionPipeline createRequest(String name, TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-
-    DatabaseServiceMetadataPipeline metadataPipeline =
+  protected CreateIngestionPipeline createRequest(final String name, final TestNamespace ns) {
+    final DatabaseServiceMetadataPipeline metadataPipeline =
         new DatabaseServiceMetadataPipeline().withMarkDeletedTables(true).withIncludeViews(true);
 
-    SourceConfig sourceConfig = new SourceConfig().withConfig(metadataPipeline);
+    final SourceConfig sourceConfig = new SourceConfig().withConfig(metadataPipeline);
 
     return new CreateIngestionPipeline()
         .withName(name)
         .withDescription("Test ingestion pipeline")
         .withPipelineType(PipelineType.METADATA)
-        .withService(service.getEntityReference())
+        .withService(resolveService(ns).getEntityReference())
         .withSourceConfig(sourceConfig)
         .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE));
   }
@@ -682,28 +702,25 @@ public class IngestionPipelineResourceIT
   private record ServiceBindingScenario(
       OpenMetadataClient client, IngestionPipeline pipeline, EntityReference foreignService) {}
 
+  /**
+   * The 2.1.0 backfill runs on a scratch database holding only this pipeline's row and its
+   * relationships; the repaired row then goes back to the server, which deploys from it.
+   */
   @Test
   void migrationRepairsLegacySourceConfigTypeBeforeDeployment(TestNamespace ns) {
     IngestionPipeline pipeline =
         createEntity(createMinimalRequest(ns).withName(ns.prefix("legacyMissingType")));
-    Map<String, Object> legacyConfig =
-        new LinkedHashMap<>(JsonUtils.getMap(pipeline.getSourceConfig().getConfig()));
-    legacyConfig.remove("type");
-    pipeline.getSourceConfig().setConfig(legacyConfig);
-    Entity.getCollectionDAO().ingestionPipelineDAO().update(pipeline);
-    EntityRepository.invalidateCacheForEntity(
-        Entity.INGESTION_PIPELINE, pipeline.getId(), pipeline.getFullyQualifiedName());
+    ObjectNode legacy = (ObjectNode) JsonUtils.readTree(storedPipelineJson(pipeline.getId()));
+    ((ObjectNode) legacy.at("/sourceConfig/config")).remove("type");
+    // R2a: the API rejects a source config without its type, so the legacy row is written as SQL.
+    writeStoredPipelineJson(pipeline, legacy.toString());
 
     assertNull(
         JsonUtils.getMap(getEntity(pipeline.getId().toString()).getSourceConfig().getConfig())
             .get("type"));
 
-    IngestionPipelineMigrationUtil.MigrationResult migrationResult =
-        IngestionPipelineMigrationUtil.backfillSourceConfigTypes(Entity.getCollectionDAO());
-    EntityRepository.invalidateCacheForEntity(
-        Entity.INGESTION_PIPELINE, pipeline.getId(), pipeline.getFullyQualifiedName());
-
-    assertTrue(migrationResult.repaired() >= 1);
+    // R2a interim: the repaired row of this pipeline alone is written back, then evicted.
+    writeStoredPipelineJson(pipeline, backfilledOnScratch(pipeline.getId()));
     assertStoredSourceConfigType(pipeline.getId(), "DatabaseMetadata");
 
     PipelineServiceClientResponse response =
@@ -717,6 +734,51 @@ public class IngestionPipelineResourceIT
 
     assertEquals(200, response.getCode());
     assertStoredSourceConfigType(pipeline.getId(), "DatabaseMetadata");
+  }
+
+  /** Runs the backfill on a scratch copy of the pipeline's rows and returns its repaired json. */
+  private static String backfilledOnScratch(UUID pipelineId) {
+    List<String> ids = List.of(pipelineId.toString());
+    AtomicReference<String> repaired = new AtomicReference<>();
+    ScratchDatabase.withDatabase(
+        handle -> {
+          ScratchTables.create(handle, "ingestion_pipeline_entity", "entity_relationship");
+          ScratchTables.copyRows(handle, "ingestion_pipeline_entity", "id", ids);
+          ScratchTables.copyRows(handle, "entity_relationship", "toId", ids);
+
+          IngestionPipelineMigrationUtil.MigrationResult migrationResult =
+              IngestionPipelineMigrationUtil.backfillSourceConfigTypes(
+                  handle.attach(CollectionDAO.class));
+
+          assertEquals(1, migrationResult.repaired());
+          repaired.set(
+              handle
+                  .createQuery("SELECT json FROM ingestion_pipeline_entity WHERE id = :id")
+                  .bind("id", pipelineId.toString())
+                  .mapTo(String.class)
+                  .one());
+        });
+    return repaired.get();
+  }
+
+  private static void writeStoredPipelineJson(IngestionPipeline pipeline, String json) {
+    String jsonBind =
+        TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES
+            ? "CAST(:json AS JSONB)"
+            : ":json";
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                handle
+                    .createUpdate(
+                        "UPDATE ingestion_pipeline_entity SET json = "
+                            + jsonBind
+                            + " WHERE id = :id")
+                    .bind("json", json)
+                    .bind("id", pipeline.getId().toString())
+                    .execute());
+    EntityRepository.invalidateCacheForEntity(
+        Entity.INGESTION_PIPELINE, pipeline.getId(), pipeline.getFullyQualifiedName());
   }
 
   @Override
@@ -3414,8 +3476,12 @@ public class IngestionPipelineResourceIT
    * the Agents page reads the field, and shows the newest entry as the pipeline's current state.
    */
   @Test
-  void test_staleQueuedStatusIsHiddenFromThePipelineStatusesField(TestNamespace ns) {
-    IngestionPipeline pipeline = createEntity(createRequest(ns.prefix("staleQueued"), ns));
+  void test_staleQueuedStatusIsHiddenFromThePipelineStatusesField(final TestNamespace ns) {
+    // Dedicated service keeps the service-scoped limit=100 list query isolated from sibling tests.
+    final DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    final IngestionPipeline pipeline =
+        createEntity(
+            createRequest(ns.prefix("staleQueued"), ns).withService(service.getEntityReference()));
     String fqn = pipeline.getFullyQualifiedName();
     String serviceFqn = pipeline.getService().getFullyQualifiedName();
     long twoHoursAgo = System.currentTimeMillis() - Duration.ofHours(2).toMillis();

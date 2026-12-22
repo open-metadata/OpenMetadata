@@ -105,3 +105,23 @@ def test_a_clean_schema_reflects_at_once_without_warnings(connection, warnings_l
 
     assert sorted(table_ddls(connection)) == ["my_table_a", "my_table_c"]
     assert not warnings_logged.records
+
+
+def test_reflecting_table_by_table_does_not_list_the_schema_per_table(connection, monkeypatch):
+    """Listing the schema for each table would cost a large schema a quadratic number of queries."""
+    list_tables = connection.dialect.get_table_names
+    calls = []
+
+    def counting_list_tables(*args, **kwargs):
+        calls.append(args)
+        return list_tables(*args, **kwargs)
+
+    monkeypatch.setattr(connection.dialect, "get_table_names", counting_list_tables)
+    table_ddls(connection)
+    calls_for_three_tables = len(calls)
+    for number in range(5):
+        connection.execute(text(f"CREATE TABLE my_table_extra_{number} (my_column INTEGER)"))
+    calls.clear()
+
+    assert len(table_ddls(connection)) == 7
+    assert len(calls) == calls_for_three_tables

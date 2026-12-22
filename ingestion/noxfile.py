@@ -220,6 +220,7 @@ def lint(session):
             "prepare_classification_models.py",
             "python_ci.py",
             "python_tools.py",
+            "airflow_runtime.py",
         )
     )
     sources.extend(str(ROOT / ".github/scripts" / name) for name in ("tests/test_python_ci.py",))

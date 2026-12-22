@@ -114,7 +114,15 @@ def get_multi_columns(
     Falls back to the default implementation that delegates to
     the already-overridden get_columns() method.
     """
-    return self._default_multi_reflect(self.get_columns, connection, **kw)
+    return self._default_multi_reflect(
+        self.get_columns,
+        connection,
+        kind=kind,
+        schema=schema,
+        filter_names=filter_names,
+        scope=scope,
+        **kw,
+    )
 
 
 # pylint: disable=protected-access

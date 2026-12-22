@@ -27,6 +27,8 @@ import { ExploreQuickFilterField } from '../interface/quickFilter.interface';
  * refuses anything else (ADR:2026-12-07-documents-link-data-assets-through-related-entities).
  */
 export const DOCUMENT_LINKABLE_ASSET_TYPES: ReadonlySet<string> = new Set([
+  EntityType.AI_APPLICATION,
+  EntityType.AI_SKILL,
   EntityType.API_COLLECTION,
   EntityType.API_ENDPOINT,
   EntityType.CHART,
@@ -37,9 +39,12 @@ export const DOCUMENT_LINKABLE_ASSET_TYPES: ReadonlySet<string> = new Set([
   EntityType.DATABASE_SCHEMA,
   EntityType.DIRECTORY,
   EntityType.FILE,
+  EntityType.LLM_MODEL,
+  EntityType.MCP_SERVER,
   EntityType.METRIC,
   EntityType.MLMODEL,
   EntityType.PIPELINE,
+  EntityType.PROMPT_TEMPLATE,
   EntityType.SEARCH_INDEX,
   EntityType.SPREADSHEET,
   EntityType.STORED_PROCEDURE,

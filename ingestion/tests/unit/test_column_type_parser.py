@@ -18,7 +18,7 @@ import os
 from unittest import TestCase
 
 import pytest
-from sqlalchemy import Column, Integer, MetaData, Table
+from sqlalchemy import Column, Integer, MetaData, Table, cast, literal, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateTable
 
@@ -346,3 +346,20 @@ class TestCreateSqlalchemyType:
         table = Table("places", MetaData(), Column("location", geometry("Point", "4326")))
 
         assert "location GEOMETRY(Point,4326)" in str(CreateTable(table).compile(dialect=postgresql.dialect()))
+
+    def test_a_compared_literal_renders_as_its_own_type(self):
+        geometry = create_sqlalchemy_type("GEOMETRY")
+        table = Table("places", MetaData(), Column("location", geometry("Point", "4326")))
+
+        query = select(table.c.location).where(table.c.location == "POINT(1 1)")
+
+        assert "WHERE places.location = 'POINT(1 1)'" in str(
+            query.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+        )
+
+    def test_statements_differing_only_in_arguments_are_cached_apart(self):
+        geometry = create_sqlalchemy_type("GEOMETRY")
+
+        point, polygon = (select(cast(literal("x"), geometry(shape, "4326"))) for shape in ("Point", "Polygon"))
+
+        assert point._generate_cache_key() != polygon._generate_cache_key()

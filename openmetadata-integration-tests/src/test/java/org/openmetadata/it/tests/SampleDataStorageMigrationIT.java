@@ -12,10 +12,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
+import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
-import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -50,11 +53,10 @@ import org.openmetadata.service.migration.utils.MigrationFile;
  * rather than restated here. This class only pins the statement count, so a table cannot be dropped
  * from the migration without one of the two tests noticing.
  *
- * <p>Isolated rather than concurrent: reproducing the pre-upgrade state means parking a row in
- * {@code dbservice_entity} that no longer deserializes, and until the migration runs any other test
- * listing database services would read it and fail.
+ * <p>The shipped statements run unchanged on a scratch database holding only this test's rows, so
+ * the rows that no longer deserialize never reach a table another test reads, and the whole-table
+ * rewrites never touch rows other tests own.
  */
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 public class SampleDataStorageMigrationIT {
 
@@ -88,46 +90,53 @@ public class SampleDataStorageMigrationIT {
   private static final String CONFIG = "config";
   private static final String STORAGE_CONFIG = "sampleDataStorageConfig";
   private static final String SERVICE_ENTITY_TYPE = "databaseService";
+  private static final String SERVICE_TABLE = "dbservice_entity";
   private static final String VERSION_EXTENSION = "databaseService.version.0.1";
   private static final String PROFILER_EXTENSION = "database.databaseProfilerConfig";
   private static final String PROFILER_SCHEMA = "databaseProfilerConfig";
   private static final String SAMPLE_DATA_COUNT = "sampleDataCount";
   private static final String USERNAME = "username";
   private static final String CONNECTION_USERNAME = "migration-user";
+  private static final String EXTENSION_TABLE = "entity_extension";
 
   @Test
   void migrationRemovesEveryStoredShapeAndTakesNothingElseWithIt(TestNamespace ns) {
     DatabaseService legacy = createSnowflakeService(ns, "legacy");
     DatabaseService hosted = createSnowflakeService(ns, "hosted");
+    withBackfilledTables(
+        handle -> {
+          copyServiceRows(handle, legacy.getId(), hosted.getId());
 
-    // Direct SQL, because the API would reject the shape it no longer has a schema for — which is
-    // exactly how these rows came to exist: they were written before the property was removed.
-    injectStorageConfig(legacy.getId(), LEGACY_CONFIG);
-    injectStorageConfig(hosted.getId(), "{}");
+          // Direct SQL, because the API would reject the shape it no longer has a schema for, which
+          // is exactly how these rows came to exist: they were written before the property was
+          // removed.
+          injectStorageConfig(handle, legacy.getId(), LEGACY_CONFIG);
+          injectStorageConfig(handle, hosted.getId(), "{}");
 
-    assertThrows(
-        JsonParsingException.class,
-        () -> readConnectionConfig(serviceJson(legacy.getId())),
-        "precondition: the legacy row is what breaks on upgrade");
-    assertThrows(
-        JsonParsingException.class,
-        () -> readConnectionConfig(serviceJson(hosted.getId())),
-        "precondition: so is the empty hosted row, now that the property is gone");
+          assertThrows(
+              JsonParsingException.class,
+              () -> readConnectionConfig(serviceJson(handle, legacy.getId())),
+              "precondition: the legacy row is what breaks on upgrade");
+          assertThrows(
+              JsonParsingException.class,
+              () -> readConnectionConfig(serviceJson(handle, hosted.getId())),
+              "precondition: so is the empty hosted row, now that the property is gone");
 
-    runSampleDataStorageStatements();
+          runSampleDataStorageStatements(handle);
 
-    assertRepaired(legacy.getId(), "the legacy node is removed outright");
-    assertRepaired(hosted.getId(), "so is the empty hosted node");
+          assertRepaired(handle, legacy.getId(), "the legacy node is removed outright");
+          assertRepaired(handle, hosted.getId(), "so is the empty hosted node");
 
-    runSampleDataStorageStatements();
+          runSampleDataStorageStatements(handle);
 
-    assertRepaired(legacy.getId(), "re-running the migration changes nothing");
-    assertRepaired(hosted.getId(), "re-running the migration changes nothing");
+          assertRepaired(handle, legacy.getId(), "re-running the migration changes nothing");
+          assertRepaired(handle, hosted.getId(), "re-running the migration changes nothing");
+        });
   }
 
   /** The holder is gone, the rest of the connection is not, and the row parses again. */
-  private void assertRepaired(UUID serviceId, String because) {
-    String json = serviceJson(serviceId);
+  private static void assertRepaired(Handle handle, UUID serviceId, String because) {
+    String json = serviceJson(handle, serviceId);
     assertNull(storageConfigNode(json), because);
     assertEquals(
         CONNECTION_USERNAME,
@@ -141,21 +150,25 @@ public class SampleDataStorageMigrationIT {
   @Test
   void migrationRepairsVersionSnapshotsAndNotOnlyLiveRows(TestNamespace ns) {
     DatabaseService service = createSnowflakeService(ns, "versioned");
-    insertLegacyVersionSnapshot(service.getId());
+    withBackfilledTables(
+        handle -> {
+          copyServiceRows(handle, service.getId());
+          insertLegacyVersionSnapshot(handle, service.getId());
 
-    assertThrows(
-        JsonParsingException.class,
-        () -> readConnectionConfig(snapshotJson(service.getId())),
-        "precondition: the snapshot is what breaks GET .../versions/{version}");
+          assertThrows(
+              JsonParsingException.class,
+              () -> readConnectionConfig(snapshotJson(handle, service.getId())),
+              "precondition: the snapshot is what breaks GET .../versions/{version}");
 
-    runSampleDataStorageStatements();
+          runSampleDataStorageStatements(handle);
 
-    assertNull(
-        storageConfigNode(snapshotJson(service.getId())),
-        "version history is repaired, not just the live row");
-    assertDoesNotThrow(
-        () -> readConnectionConfig(snapshotJson(service.getId())),
-        "and the repaired snapshot deserializes against the tightened schema");
+          assertNull(
+              storageConfigNode(snapshotJson(handle, service.getId())),
+              "version history is repaired, not just the live row");
+          assertDoesNotThrow(
+              () -> readConnectionConfig(snapshotJson(handle, service.getId())),
+              "and the repaired snapshot deserializes against the tightened schema");
+        });
   }
 
   /**
@@ -166,68 +179,56 @@ public class SampleDataStorageMigrationIT {
   @Test
   void migrationStripsTheLiveProfilerSettingsRow() {
     UUID databaseId = UUID.randomUUID();
-    insertLegacyProfilerConfig(databaseId);
+    withBackfilledTables(
+        handle -> {
+          insertLegacyProfilerConfig(handle, databaseId);
 
-    assertNotNull(
-        profilerConfigJson(databaseId).get(STORAGE_CONFIG),
-        "precondition: the live profiler row carries the removed property at its root");
+          assertNotNull(
+              profilerConfigJson(handle, databaseId).get(STORAGE_CONFIG),
+              "precondition: the live profiler row carries the removed property at its root");
 
-    runSampleDataStorageStatements();
+          runSampleDataStorageStatements(handle);
 
-    assertNull(
-        profilerConfigJson(databaseId).get(STORAGE_CONFIG),
-        "the live profiler row is repaired, not only the service rows the other statements reach");
-    assertEquals(
-        12,
-        profilerConfigJson(databaseId).get(SAMPLE_DATA_COUNT).asInt(),
-        "only the holder is removed, not the profiler settings around it");
+          assertNull(
+              profilerConfigJson(handle, databaseId).get(STORAGE_CONFIG),
+              "the live profiler row is repaired, not only the service rows the other statements"
+                  + " reach");
+          assertEquals(
+              12,
+              profilerConfigJson(handle, databaseId).get(SAMPLE_DATA_COUNT).asInt(),
+              "only the holder is removed, not the profiler settings around it");
 
-    runSampleDataStorageStatements();
+          runSampleDataStorageStatements(handle);
 
-    assertNull(
-        profilerConfigJson(databaseId).get(STORAGE_CONFIG),
-        "re-running the migration changes nothing");
+          assertNull(
+              profilerConfigJson(handle, databaseId).get(STORAGE_CONFIG),
+              "re-running the migration changes nothing");
+        });
+  }
+
+  /** A scratch database with every table the statements rewrite, as the server defines them. */
+  private static void withBackfilledTables(Consumer<Handle> body) {
+    ScratchDatabase.withDatabase(
+        handle -> {
+          ScratchTables.create(handle, BACKFILLED_TABLES.toArray(String[]::new));
+          body.accept(handle);
+        });
   }
 
   /**
    * Written as a row rather than through the API for the same reason as the snapshot above: the
    * shape predates the schema that would now reject it.
    */
-  private void insertLegacyProfilerConfig(UUID databaseId) {
+  private static void insertLegacyProfilerConfig(Handle handle, UUID databaseId) {
     String json =
         "{\"sampleDataCount\":12,\"randomizedSample\":true,\"sampleDataStorageConfig\":{\"config\":"
             + LEGACY_CONFIG
             + "}}";
-    TestSuiteBootstrap.getJdbi()
-        .useHandle(
-            handle ->
-                handle
-                    .createUpdate(
-                        "INSERT INTO entity_extension (id, extension, jsonSchema, json) "
-                            + "VALUES (:id, :extension, :jsonSchema, "
-                            + jsonBindExpression()
-                            + ")")
-                    .bind("id", databaseId.toString())
-                    .bind("extension", PROFILER_EXTENSION)
-                    .bind("jsonSchema", PROFILER_SCHEMA)
-                    .bind("json", json)
-                    .execute());
+    insertExtension(handle, databaseId, PROFILER_EXTENSION, PROFILER_SCHEMA, json);
   }
 
-  private JsonNode profilerConfigJson(UUID databaseId) {
-    String json =
-        TestSuiteBootstrap.getJdbi()
-            .withHandle(
-                handle ->
-                    handle
-                        .createQuery(
-                            "SELECT json FROM entity_extension "
-                                + "WHERE id = :id AND extension = :extension")
-                        .bind("id", databaseId.toString())
-                        .bind("extension", PROFILER_EXTENSION)
-                        .mapTo(String.class)
-                        .one());
-    return JsonUtils.readTree(json);
+  private static JsonNode profilerConfigJson(Handle handle, UUID databaseId) {
+    return JsonUtils.readTree(extensionJson(handle, databaseId, PROFILER_EXTENSION));
   }
 
   private DatabaseService createSnowflakeService(TestNamespace ns, String suffix) {
@@ -245,41 +246,40 @@ public class SampleDataStorageMigrationIT {
     return SdkClients.adminClient().databaseServices().create(request);
   }
 
-  private void injectStorageConfig(UUID serviceId, String config) {
-    String json = JsonUtils.pojoToJson(withStorageConfig(serviceJson(serviceId), config));
-    TestSuiteBootstrap.getJdbi()
-        .useHandle(
-            handle ->
-                handle
-                    .createUpdate(
-                        "UPDATE dbservice_entity SET json = "
-                            + jsonBindExpression()
-                            + " WHERE id = :id")
-                    .bind("json", json)
-                    .bind("id", serviceId.toString())
-                    .execute());
+  private static void injectStorageConfig(Handle handle, UUID serviceId, String config) {
+    String json = JsonUtils.pojoToJson(withStorageConfig(serviceJson(handle, serviceId), config));
+    handle
+        .createUpdate(
+            "UPDATE " + SERVICE_TABLE + " SET json = " + jsonBindExpression() + " WHERE id = :id")
+        .bind("json", json)
+        .bind("id", serviceId.toString())
+        .execute();
   }
 
   /**
    * A snapshot can only hold the legacy shape because it was written before the schema was
    * tightened, so it goes in the same way the upgrade finds it: as a row, not through the API.
    */
-  private void insertLegacyVersionSnapshot(UUID serviceId) {
-    String json = JsonUtils.pojoToJson(withStorageConfig(serviceJson(serviceId), LEGACY_CONFIG));
-    TestSuiteBootstrap.getJdbi()
-        .useHandle(
-            handle ->
-                handle
-                    .createUpdate(
-                        "INSERT INTO entity_extension (id, extension, jsonSchema, json) "
-                            + "VALUES (:id, :extension, :jsonSchema, "
-                            + jsonBindExpression()
-                            + ")")
-                    .bind("id", serviceId.toString())
-                    .bind("extension", VERSION_EXTENSION)
-                    .bind("jsonSchema", SERVICE_ENTITY_TYPE)
-                    .bind("json", json)
-                    .execute());
+  private static void insertLegacyVersionSnapshot(Handle handle, UUID serviceId) {
+    String json =
+        JsonUtils.pojoToJson(withStorageConfig(serviceJson(handle, serviceId), LEGACY_CONFIG));
+    insertExtension(handle, serviceId, VERSION_EXTENSION, SERVICE_ENTITY_TYPE, json);
+  }
+
+  private static void insertExtension(
+      Handle handle, UUID id, String extension, String jsonSchema, String json) {
+    handle
+        .createUpdate(
+            "INSERT INTO "
+                + EXTENSION_TABLE
+                + " (id, extension, jsonSchema, json) VALUES (:id, :extension, :jsonSchema, "
+                + jsonBindExpression()
+                + ")")
+        .bind("id", id.toString())
+        .bind("extension", extension)
+        .bind("jsonSchema", jsonSchema)
+        .bind("json", json)
+        .execute();
   }
 
   private static ObjectNode withStorageConfig(String entityJson, String config) {
@@ -290,29 +290,32 @@ public class SampleDataStorageMigrationIT {
     return root;
   }
 
-  private String serviceJson(UUID serviceId) {
-    return TestSuiteBootstrap.getJdbi()
-        .withHandle(
-            handle ->
-                handle
-                    .createQuery("SELECT json FROM dbservice_entity WHERE id = :id")
-                    .bind("id", serviceId.toString())
-                    .mapTo(String.class)
-                    .one());
+  /** Copies the service rows the API wrote, so the test rewrites the copies, not the live rows. */
+  private static void copyServiceRows(Handle handle, UUID... serviceIds) {
+    ScratchTables.copyRows(
+        handle, SERVICE_TABLE, "id", Stream.of(serviceIds).map(UUID::toString).toList());
   }
 
-  private String snapshotJson(UUID serviceId) {
-    return TestSuiteBootstrap.getJdbi()
-        .withHandle(
-            handle ->
-                handle
-                    .createQuery(
-                        "SELECT json FROM entity_extension "
-                            + "WHERE id = :id AND extension = :extension")
-                    .bind("id", serviceId.toString())
-                    .bind("extension", VERSION_EXTENSION)
-                    .mapTo(String.class)
-                    .one());
+  private static String serviceJson(Handle handle, UUID serviceId) {
+    return handle
+        .createQuery("SELECT json FROM " + SERVICE_TABLE + " WHERE id = :id")
+        .bind("id", serviceId.toString())
+        .mapTo(String.class)
+        .one();
+  }
+
+  private static String snapshotJson(Handle handle, UUID serviceId) {
+    return extensionJson(handle, serviceId, VERSION_EXTENSION);
+  }
+
+  private static String extensionJson(Handle handle, UUID id, String extension) {
+    return handle
+        .createQuery(
+            "SELECT json FROM " + EXTENSION_TABLE + " WHERE id = :id AND extension = :extension")
+        .bind("id", id.toString())
+        .bind("extension", extension)
+        .mapTo(String.class)
+        .one();
   }
 
   private static SnowflakeConnection readConnectionConfig(String entityJson) {
@@ -329,21 +332,16 @@ public class SampleDataStorageMigrationIT {
   }
 
   /** Postgres stores the entity as JSONB, so the bound string needs an explicit cast. */
-  private String jsonBindExpression() {
-    return TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES
-        ? "CAST(:json AS JSONB)"
-        : ":json";
+  private static String jsonBindExpression() {
+    return ScratchDatabase.dialect() == ConnectionType.POSTGRES ? "CAST(:json AS JSONB)" : ":json";
   }
 
-  private void runSampleDataStorageStatements() {
+  private static void runSampleDataStorageStatements(Handle handle) {
+    ConnectionType dialect = ScratchDatabase.dialect();
     List<String> statements =
         MigrationFile.parseSQLFile(
-                migrationFile(
-                        TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES
-                            ? "postgres"
-                            : "mysql")
-                    .toFile(),
-                TestSuiteBootstrap.getConnectionType())
+                migrationFile(dialect == ConnectionType.POSTGRES ? "postgres" : "mysql").toFile(),
+                dialect)
             .stream()
             .filter(sql -> sql.contains(STORAGE_CONFIG))
             .toList();
@@ -351,10 +349,10 @@ public class SampleDataStorageMigrationIT {
         BACKFILL_STATEMENTS,
         statements.size(),
         "one statement per table the removed property can reach, plus the live profiler row");
-    TestSuiteBootstrap.getJdbi().useHandle(handle -> statements.forEach(handle::execute));
+    statements.forEach(handle::execute);
   }
 
-  private Path migrationFile(String dialect) {
+  private static Path migrationFile(String dialect) {
     Path file =
         Path.of(
             "bootstrap",
