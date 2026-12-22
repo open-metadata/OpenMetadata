@@ -346,25 +346,13 @@ describe(
 
       await expect.element(follow).toHaveAttribute('aria-pressed', 'false');
 
-      // Scrolling back down to the tail resumes following on its own, and it stays followed.
-      // Real wheel input, as a user would. The virtualised list grows its height estimate as
-      // rows are measured, so one wheel can stop short of the new tail; wheel again only while
-      // following has not resumed (the Playwright helper keeps wheeling for the same reason).
-      await expect
-        .poll(async () => {
-          if (follow.element().getAttribute('aria-pressed') !== 'true') {
-            await userEvent.wheel(scroller(), { delta: { y: 2000 } });
-            await nextFrames();
-          }
+      // Resuming by scrolling back to the tail stays in AgentLogStreamHandover.spec.ts: it needs
+      // real wheel travel against the virtualised list's growing height, which CI's headless
+      // browser here does not reproduce. The toggle is the other way back.
+      await userEvent.click(follow);
 
-          return follow.element().getAttribute('aria-pressed');
-        })
-        .toBe('true');
-
-      await append();
-
-      await expect.poll(atTail).toBe(true);
       await expect.element(follow).toHaveAttribute('aria-pressed', 'true');
+      await expect.poll(atTail).toBe(true);
 
       // The keyboard reaches the log through the scroller's tab stop, and can pause it too.
       scroller().focus();
