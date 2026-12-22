@@ -1405,11 +1405,6 @@
       "count": 1
     }
   },
-  "src/components/observability/TestCaseDetail/RunTestCaseButton/RunTestCaseButton.tsx": {
-    "jsx-a11y/prefer-tag-over-role": {
-      "count": 1
-    }
-  },
   "src/components/platform/ai-shell/GlobalSearch/GlobalSearchInput.tsx": {
     "jsx-a11y/prefer-tag-over-role": {
       "count": 1
