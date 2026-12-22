@@ -111,6 +111,18 @@ export const REGISTRY_BOARD_ICONS: Record<string, typeof Check> = {
 
 export const REGISTRY_PAGE_SIZE = 25;
 
+export const REGISTRY_ADD_OPTIONS: {
+  type: RegistryAssetType | 'agent';
+  labelKey: string;
+}[] = [
+  { type: 'agent', labelKey: 'label.ai-agent' },
+  { type: 'aiApplication', labelKey: 'label.ai-application' },
+  { type: 'llmModel', labelKey: 'label.llm-model' },
+  { type: 'mcpServer', labelKey: 'label.mcp-server' },
+  { type: 'promptTemplate', labelKey: 'label.prompt-template' },
+  { type: 'aiSkill', labelKey: 'label.ai-skill' },
+];
+
 export const REGISTRY_RESULT_STYLES = {
   table: {
     tile: 'tw:size-7',

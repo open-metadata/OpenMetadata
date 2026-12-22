@@ -51,11 +51,10 @@ test(
         });
         await page.goto('/ai-registry');
         await page.getByRole('button', { name: 'Add', exact: true }).click();
-        const form = page.getByTestId('registry-asset-form');
-        await form.getByRole('button', { name: /Asset type/i }).click();
         await page
-          .getByRole('option', { name: 'AI Skill', exact: true })
+          .getByRole('menuitem', { name: 'AI Skill', exact: true })
           .click();
+        const form = page.getByTestId('registry-asset-form');
         await form
           .getByRole('textbox', { name: 'Name', exact: true })
           .fill(name);

@@ -24,6 +24,9 @@ import {
   buildRegistryPatch,
   getRegistryFormDefaults,
   getRegistryLifecycle,
+  initialRegistryType,
+  registryDefaultKind,
+  registryKindDefaults,
 } from './RegistryAssetForm.utils';
 
 describe('registry authoring', () => {
@@ -294,5 +297,18 @@ describe('registry authoring', () => {
       missingReviewer: true,
     });
     expect(getRegistryLifecycle(draft, deny).canSubmit).toBe(false);
+  });
+
+  it('opens the form as an AI Application of type Agent when asked for an agent', () => {
+    expect(initialRegistryType('agent', ['llmModel'])).toBe('aiApplication');
+    expect(initialRegistryType(undefined, ['llmModel'])).toBe('llmModel');
+    expect(registryDefaultKind('aiApplication', undefined, 'agent')).toBe(
+      'agent'
+    );
+    expect(registryDefaultKind('aiApplication')).toBe('aiApplication');
+    expect(registryKindDefaults('agent')).toEqual({
+      applicationType: { id: 'Agent', label: 'Agent' },
+    });
+    expect(registryKindDefaults('llmModel')).toEqual({});
   });
 });

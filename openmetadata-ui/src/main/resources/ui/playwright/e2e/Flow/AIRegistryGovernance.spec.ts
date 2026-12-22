@@ -78,11 +78,10 @@ test(
       await test.step('Register a draft with a named owner and reviewer', async () => {
         await page.goto('/ai-registry');
         await page.getByRole('button', { name: 'Add', exact: true }).click();
-        const form = page.getByTestId('registry-asset-form');
-        await form.getByRole('button', { name: /Asset type/i }).click();
         await page
-          .getByRole('option', { name: 'AI Skill', exact: true })
+          .getByRole('menuitem', { name: 'AI Skill', exact: true })
           .click();
+        const form = page.getByTestId('registry-asset-form');
         await form
           .getByRole('textbox', { name: 'Name', exact: true })
           .fill(skill);
@@ -280,14 +279,14 @@ test(
       );
       await page.goto('/ai-registry');
       await page.getByRole('button', { name: 'Add', exact: true }).click();
-      const form = page.getByTestId('registry-asset-form');
-      await form.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
-      const assetType = form.getByRole('button', { name: /Asset type/i });
-      await assetType.click();
       await page
-        .getByRole('option', { name: 'Prompt Template', exact: true })
+        .getByRole('menuitem', { name: 'Prompt Template', exact: true })
         .click();
-      await expect(assetType).toHaveText(/Prompt Template/);
+      const form = page.getByTestId('registry-asset-form');
+      await expect(
+        form.getByRole('button', { name: /Asset type/i })
+      ).toHaveText(/Prompt Template/);
+      await form.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
       const next = form.getByRole('button', { name: 'Continue', exact: true });
       await next.click();
       await form

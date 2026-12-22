@@ -15,6 +15,7 @@ import { t } from 'i18next';
 import { cloneDeep, get, isEqual, kebabCase, maxBy, set, unset } from 'lodash';
 import {
   AIComplianceRecord,
+  ApplicationType,
   ComplianceFramework,
   ComplianceRecordStatus,
 } from '../../../generated/api/ai/createAIApplication';
@@ -388,17 +389,34 @@ export const registrySummaryValue = (value: unknown): string => {
 };
 
 export const initialRegistryType = (
-  type: RegistryAssetType | undefined,
+  type: RegistryAssetType | 'agent' | undefined,
   allowedTypes: RegistryAssetType[]
-) => type ?? allowedTypes[0] ?? 'aiApplication';
+) =>
+  type === 'agent'
+    ? 'aiApplication'
+    : type ?? allowedTypes[0] ?? 'aiApplication';
+
+const isAgentAsset = (asset?: RegistryAsset) =>
+  asset !== undefined &&
+  'applicationType' in asset &&
+  asset.applicationType === 'Agent';
 
 export const registryDefaultKind = (
   type: RegistryAssetType,
-  asset?: RegistryAsset
-) =>
-  asset && 'applicationType' in asset && asset.applicationType === 'Agent'
-    ? 'agent'
-    : type;
+  asset?: RegistryAsset,
+  initialType?: RegistryAssetType | 'agent'
+) => (initialType === 'agent' || isAgentAsset(asset) ? 'agent' : type);
+
+// An agent is an AI Application whose application type is Agent.
+export const registryKindDefaults = (kind?: RegistryAssetType | 'agent') =>
+  kind === 'agent'
+    ? {
+        applicationType: {
+          id: ApplicationType.Agent,
+          label: ApplicationType.Agent,
+        },
+      }
+    : {};
 export const registryIsAgent = (
   type: RegistryAssetType,
   kind: string,

@@ -219,9 +219,34 @@ it('titles the AI-mode registry once in its page header with search, Add and sor
     .element(page.getByRole('link', { name: skill.displayName }))
     .toBeVisible();
   await expect.element(page.getByText('1', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+
   await expect
-    .element(page.getByRole('button', { name: 'Add', exact: true }))
-    .toBeVisible();
+    .poll(() =>
+      page
+        .getByRole('menuitem')
+        .elements()
+        .map((item) => item.textContent)
+    )
+    .toEqual([
+      'AI agent',
+      'AI Application',
+      'LLM Model',
+      'MCP Server',
+      'Prompt Template',
+      'AI Skill',
+    ]);
+
+  await page.getByRole('menuitem', { name: 'AI agent' }).click();
+
+  const form = page.getByTestId('registry-asset-form');
+
+  await expect
+    .element(form.getByRole('button', { name: /Asset type/i }))
+    .toHaveTextContent(/Agent/);
+
+  await form.getByRole('button', { name: 'Cancel', exact: true }).click();
 
   await page.getByPlaceholder('Search Assets').fill('forecast');
 

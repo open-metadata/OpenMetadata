@@ -65,6 +65,7 @@ import {
   registryDefaultKind,
   registryFieldName,
   registryIsAgent,
+  registryKindDefaults,
 } from './RegistryAssetForm.utils';
 import RegistryIntakeDialog from './RegistryIntakeDialog';
 import RegistryIntakeSummary from './RegistryIntakeSummary';
@@ -88,7 +89,7 @@ export default function RegistryAssetForm({
   const [reviewNote, setReviewNote] = useState('');
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
-  const defaultKind = registryDefaultKind(type, asset);
+  const defaultKind = registryDefaultKind(type, asset, initialType);
   const form = useForm<RegistryValues>({
     defaultValues: {
       ...getRegistryFormDefaults(type, asset),
@@ -96,6 +97,7 @@ export default function RegistryAssetForm({
         id: defaultKind,
         label: t(`label.${REGISTRY_TYPE_LABELS[defaultKind]}`),
       },
+      ...registryKindDefaults(initialType),
     },
   });
   const { permissions: resourcePermissions, getEntityPermission } =

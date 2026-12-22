@@ -66,7 +66,8 @@ export interface RegistryValues {
 
 export interface RegistryAssetFormProps {
   metadataOnly?: boolean;
-  type?: RegistryAssetType;
+  // 'agent' opens the form as an AI Application of type Agent.
+  type?: RegistryAssetType | 'agent';
   asset?: RegistryAsset;
   onClose: () => void;
   onSaved: (type: RegistryAssetType, asset: RegistryAsset) => void;

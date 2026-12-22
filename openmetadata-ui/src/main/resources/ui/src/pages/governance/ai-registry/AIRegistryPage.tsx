@@ -16,10 +16,11 @@ import {
   Box,
   Button,
   Card,
+  Dropdown,
   PageLayout,
   PaginationCardWithControls,
 } from '@openmetadata/ui-core-components';
-import { CpuChip01, Plus } from '@openmetadata/ui-core-components/icons';
+import { ChevronDown, CpuChip01 } from '@openmetadata/ui-core-components/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -36,9 +37,14 @@ import { ROUTES } from '../../../constants/constants';
 import { useRegistryCreateTypes } from '../../../hooks/governance/useRegistryCreateTypes';
 import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useDomainStore } from '../../../hooks/useDomainStore';
+import type { RegistryAssetType } from '../../../rest/aiRegistryAPI';
 import { getAIRegistryDetailPath } from '../../../utils/RouterUtils';
 import RegistryFilterBar from './RegistryFilterBar';
-import { REGISTRY_PAGE_SIZE } from './RegistryPresentation.constants';
+import {
+  REGISTRY_ADD_OPTIONS,
+  REGISTRY_PAGE_SIZE,
+  REGISTRY_TYPE_STYLES,
+} from './RegistryPresentation.constants';
 import RegistryResults from './RegistryResults';
 
 import {
@@ -57,7 +63,7 @@ export default function AIRegistryPage() {
   const queryClient = useQueryClient();
   const activeDomain = useDomainStore((state) => state.activeDomain);
   const createTypes = useRegistryCreateTypes();
-  const [registering, setRegistering] = useState(false);
+  const [registering, setRegistering] = useState<RegistryAssetType | 'agent'>();
   const filters = readRegistryFilters(params);
   const page = registryPageNumber(params.get('page'));
   const view = registryView(params.get('view'));
@@ -121,9 +127,10 @@ export default function AIRegistryPage() {
 
   const registrationForm = registering && (
     <RegistryAssetForm
-      onClose={() => setRegistering(false)}
+      type={registering}
+      onClose={() => setRegistering(undefined)}
       onSaved={(type, asset) => {
-        setRegistering(false);
+        setRegistering(undefined);
         void queryClient.invalidateQueries({
           queryKey: ['ai-registry-list'],
         });
@@ -145,14 +152,32 @@ export default function AIRegistryPage() {
       onSearch={(value) => setParam('q', value)}
     />
   );
-  const addButton = createTypes.length > 0 && (
-    <Button
-      color="primary"
-      iconLeading={Plus}
-      size="md"
-      onPress={() => setRegistering(true)}>
-      {t('label.add')}
-    </Button>
+  const addOptions = REGISTRY_ADD_OPTIONS.filter(({ type }) =>
+    createTypes.includes(type === 'agent' ? 'aiApplication' : type)
+  );
+  const addButton = addOptions.length > 0 && (
+    <Dropdown.Root>
+      <Button color="primary" iconTrailing={ChevronDown} size="md">
+        {t('label.add')}
+      </Button>
+      <Dropdown.Popover className="tw:w-auto">
+        <Dropdown.Menu
+          aria-label={t('label.register-ai-asset')}
+          selectionMode="none"
+          onAction={(key) =>
+            setRegistering(key as RegistryAssetType | 'agent')
+          }>
+          {addOptions.map(({ type, labelKey }) => (
+            <Dropdown.Item
+              icon={REGISTRY_TYPE_STYLES[type].icon}
+              id={type}
+              key={type}
+              label={t(labelKey)}
+            />
+          ))}
+        </Dropdown.Menu>
+      </Dropdown.Popover>
+    </Dropdown.Root>
   );
   const filterBar = (
     <RegistryFilterBar
