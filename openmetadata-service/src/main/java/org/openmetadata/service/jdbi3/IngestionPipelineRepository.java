@@ -145,6 +145,9 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   private static final String PIPELINE_STATUS_JSON_SCHEMA = "ingestionPipelineStatus";
   public static final String PIPELINE_STATUS_EXTENSION = "ingestionPipeline.pipelineStatus";
   private static final String RUN_ID_EXTENSION_KEY = "runId";
+  // Each extra pass needs another delete or restore to commit while the last call was at the
+  // runner; the cap keeps a pipeline flipped over and over from looping.
+  static final int MAX_SCHEDULE_PASSES = 3;
   public static final Set<PipelineStatusType> FINISHED_RUN_STATES =
       Set.of(
           PipelineStatusType.SUCCESS,
@@ -1203,20 +1206,26 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   /**
    * Loads the pipeline as written, so a restore that also disables it sees the new flag, and with
    * its service, which runners like Argo name the schedule after. A pause that starts after a later
-   * restore, or a resume after a later delete, finds the other state and does nothing. A call made
-   * is followed by another load: a delete or restore that committed while it was at the runner may
-   * have had its own call land first, so the other state is set again. A load that fails is logged
-   * and never fails the delete or the restore.
+   * restore, or a resume after a later delete, finds the other state and does nothing. A call sent
+   * to the runner, even one reported as failed, is followed by another load: a delete or restore
+   * that committed while it was at the runner may have had its own call land first, so the other
+   * state is set again, up to {@link #MAX_SCHEDULE_PASSES} runner calls in all. A load that fails is
+   * logged and never fails the delete or the restore.
    * ADR:2026-12-18-a-soft-deleted-pipeline-pauses-its-schedule
    */
   void syncSchedule(UUID id, boolean running) {
+    syncSchedule(id, running, MAX_SCHEDULE_PASSES);
+  }
+
+  private void syncSchedule(final UUID id, final boolean running, final int passesLeft) {
     if (hasRunner()) {
       try {
         final IngestionPipeline pipeline =
             get(null, id, new Fields(Set.of(Entity.FIELD_SERVICE)), Include.ALL, false);
         if (running != Boolean.TRUE.equals(pipeline.getDeleted())
-            && setScheduleRunning(pipeline, running)) {
-          syncSchedule(id, !running);
+            && setScheduleRunning(pipeline, running)
+            && passesLeft > 1) {
+          syncSchedule(id, !running, passesLeft - 1);
         }
       } catch (RuntimeException e) {
         // Broad on purpose: any failure here, even a bug in a runner client, must not fail the
@@ -1235,19 +1244,18 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
    * enabled} flag is left as it is, so a restore knows to resume; a runner that is down or does not
    * know the pipeline leaves the schedule as it was. A cascade calls this again for pipelines
    * already paused or restored; every runner sets the schedule from the flag it is given, so a
-   * repeat changes nothing. Returns whether the runner was called.
+   * repeat changes nothing. Returns whether the runner was called: a call reported as failed, such
+   * as a timeout, may still have been applied.
    */
   boolean setScheduleRunning(IngestionPipeline pipeline, boolean running) {
     final boolean pausable = isPausable(pipeline);
-    if (pausable) {
-      final String failure = toggleSchedule(pipeline, running);
-      if (failure != null) {
-        LOG.warn(
-            "Could not {} the schedule of ingestion pipeline [{}]: {}",
-            verb(running),
-            pipeline.getFullyQualifiedName(),
-            failure);
-      }
+    final String failure = pausable ? toggleSchedule(pipeline, running) : null;
+    if (failure != null) {
+      LOG.warn(
+          "Could not {} the schedule of ingestion pipeline [{}]: {}",
+          verb(running),
+          pipeline.getFullyQualifiedName(),
+          failure);
     }
     return pausable;
   }

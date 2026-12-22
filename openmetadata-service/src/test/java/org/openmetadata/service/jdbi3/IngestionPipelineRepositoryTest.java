@@ -440,6 +440,27 @@ class IngestionPipelineRepositoryTest {
     assertTrue(scheduleRunning.get(), "the restored pipeline's schedule ends up running");
   }
 
+  @Test
+  void aPipelineFlippedDuringEveryCallStopsAfterTheLastPass() {
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final AtomicReference<IngestionPipeline> stored = storedPipeline(scheduleRepository, true);
+    doAnswer(
+            invocation -> {
+              final IngestionPipeline current = stored.get();
+              stored.set(
+                  JsonUtils.deepCopy(current, IngestionPipeline.class)
+                      .withDeleted(!Boolean.TRUE.equals(current.getDeleted())));
+              return new PipelineServiceClientResponse().withCode(500);
+            })
+        .when(runner)
+        .toggleIngestion(any());
+
+    scheduleRepository.syncSchedule(stored.get().getId(), false);
+
+    verify(runner, times(IngestionPipelineRepository.MAX_SCHEDULE_PASSES)).toggleIngestion(any());
+  }
+
   /** A deployed pipeline the user has enabled, so the schedule is paused and resumed. */
   private static IngestionPipeline pausablePipeline(final boolean deleted) {
     return createBasicPipeline()
