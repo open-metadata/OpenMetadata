@@ -197,10 +197,7 @@ public interface RdfStorageInterface extends AutoCloseable {
   default String executeSparqlQuery(String sparqlQuery, String format, AccessScope scope) {
     Objects.requireNonNull(scope, "scope");
     if (KnowledgeGraphAccess.filtersFor(scope)) {
-      throw new RdfStorageUnsupportedException(
-          "RDF storage backend "
-              + getClass().getSimpleName()
-              + " does not support Policy AST pushdown for non-admin SPARQL queries");
+      throw new RdfPolicyFilterUnavailableException();
     }
     return executeSparqlQuery(sparqlQuery, format);
   }
@@ -317,6 +314,10 @@ public interface RdfStorageInterface extends AutoCloseable {
    * partial results.
    */
   default void ensureStorageReady() {}
+
+  default boolean refreshPolicyAstSupport() {
+    return false;
+  }
 
   /**
    * Whether this backend supports named rebuild datasets. Blue/green rebuilds require it;

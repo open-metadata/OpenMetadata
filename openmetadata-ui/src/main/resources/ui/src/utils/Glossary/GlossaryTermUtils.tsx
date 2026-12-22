@@ -115,6 +115,7 @@ export const getGlossaryTermDetailPageTabs = (
     handleAssetClick,
     handleAssetSave,
     getEntityFeedCount,
+    handleFeedCount,
     refreshActiveGlossaryTerm,
     setAssetModalVisible,
     setPreviewAsset,
@@ -255,6 +256,7 @@ export const getGlossaryTermDetailPageTabs = (
         owners={glossaryTerm.owners}
         onFeedUpdate={getEntityFeedCount}
         onUpdateEntityDetails={refreshActiveGlossaryTerm}
+        onUpdateFeedCount={handleFeedCount}
       />
     ),
   });

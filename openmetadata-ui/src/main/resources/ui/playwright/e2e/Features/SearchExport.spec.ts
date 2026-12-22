@@ -27,6 +27,7 @@ import {
   countCsvResponseRows,
   getExportCountFromModal,
   getExportModalContent,
+  openExploreQuickFilter,
   openExportScopeModal,
 } from '../../utils/explore';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';
@@ -323,7 +324,7 @@ test.describe(
         await waitForAllLoadersToDisappear(page);
 
         await test.step('Apply Service filter from the Explore page', async () => {
-          await page.getByTestId('search-dropdown-Service').click();
+          await openExploreQuickFilter(page, 'Service');
 
           const serviceAggregatePromise = waitForResponseWithStatus(
             page,

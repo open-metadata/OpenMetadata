@@ -23,7 +23,11 @@ import java.net.URI;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.schema.api.data.TermReference;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
@@ -324,6 +328,20 @@ class CsvEntityDiffTest {
   }
 
   @Test
+  void test_isUnchangedDetectsAnInheritedDomainSetDirectly() {
+    final EntityReference inherited =
+        new EntityReference().withId(UUID.randomUUID()).withType("domain").withInherited(true);
+    final EntityReference direct =
+        new EntityReference().withId(inherited.getId()).withType("domain");
+    final Table stored = new Table().withName("orders").withDomains(List.of(inherited));
+
+    assertFalse(
+        CsvEntityDiff.isUnchanged(
+            stored, new Table().withName("orders").withDomains(List.of(direct))));
+    assertTrue(CsvEntityDiff.isUnchanged(stored, new Table().withName("orders")));
+  }
+
+  @Test
   void test_isUnchangedDetectsAnInheritedReferenceAddedToAnotherField() {
     final EntityReference inheritedOwner =
         new EntityReference().withId(UUID.randomUUID()).withType("user").withInherited(true);
@@ -415,6 +433,26 @@ class CsvEntityDiffTest {
                 .withExtension(Map.of("rank", 4, "costCenter", "CC-100"))));
   }
 
+  @Test
+  void test_isUnchangedIgnoresHowACsvSpellsTheSameCustomPropertyValue() {
+    final Map<String, Object> stored =
+        Map.of(
+            "rank", 3,
+            "window", Map.of("start", 10, "end", 20),
+            "grid", Map.of("columns", List.of("a", "b"), "rows", List.of(Map.of("a", "x"))));
+    final Map<String, Object> imported =
+        Map.of(
+            "rank", 3L,
+            "window", Map.of("start", 10L, "end", 20L),
+            "grid",
+                Map.of("columns", List.of("a", "b"), "rows", List.of(Map.of("a", "x", "b", ""))));
+
+    assertTrue(
+        CsvEntityDiff.isUnchanged(
+            new Table().withName("orders").withExtension(JsonUtils.valueToTree(stored)),
+            new Table().withName("orders").withExtension(imported)));
+  }
+
   private static GlossaryTerm copyTerm(final GlossaryTerm source) {
     return new GlossaryTerm()
         .withName(source.getName())
@@ -425,5 +463,76 @@ class CsvEntityDiffTest {
         .withRelatedTerms(source.getRelatedTerms())
         .withOwners(source.getOwners())
         .withExtension(source.getExtension());
+  }
+
+  @ParameterizedTest
+  @MethodSource("tableCustomPropertyEdits")
+  void test_isUnchangedDetectsEveryEditToATableCustomProperty(
+      final List<Map<String, String>> storedRows, final List<Map<String, String>> editedRows) {
+    final Table stored = tableWithProperty(tableValue(storedRows));
+    final Table columnStored = tableWithColumnProperty(tableValue(storedRows));
+
+    assertTrue(CsvEntityDiff.isUnchanged(stored, tableWithProperty(tableValue(storedRows))));
+    assertFalse(CsvEntityDiff.isUnchanged(stored, tableWithProperty(tableValue(editedRows))));
+    assertFalse(
+        CsvEntityDiff.isUnchanged(columnStored, tableWithColumnProperty(tableValue(editedRows))));
+  }
+
+  private static Stream<Arguments> tableCustomPropertyEdits() {
+    final Map<String, String> first = Map.of("name", "first", "value", "1");
+    final Map<String, String> second = Map.of("name", "second", "value", "2");
+    return Stream.of(
+        Arguments.of(
+            List.of(Map.of("id", "1", "type", "x", "value", "old")),
+            List.of(Map.of("id", "1", "type", "x", "value", "new"))),
+        Arguments.of(
+            List.of(Map.of("tagFQN", "a.b", "value", "old")),
+            List.of(Map.of("tagFQN", "a.b", "value", "new"))),
+        Arguments.of(List.of(first, second), List.of(second, first)));
+  }
+
+  @Test
+  void test_isUnchangedComparesReferenceCustomPropertiesById() {
+    final UUID first = UUID.randomUUID();
+    final UUID second = UUID.randomUUID();
+    final Table stored =
+        tableWithProperty(
+            List.of(userReference(first).withDisplayName("First"), userReference(second)));
+
+    assertTrue(
+        CsvEntityDiff.isUnchanged(
+            stored, tableWithProperty(List.of(userReference(second), userReference(first)))));
+    assertFalse(
+        CsvEntityDiff.isUnchanged(stored, tableWithProperty(List.of(userReference(first)))));
+    assertTrue(
+        CsvEntityDiff.isUnchanged(
+            tableWithProperty(userReference(first).withDisplayName("First")),
+            tableWithProperty(userReference(first))));
+    assertFalse(
+        CsvEntityDiff.isUnchanged(
+            tableWithProperty(userReference(first)), tableWithProperty(userReference(second))));
+  }
+
+  private static Map<String, Object> tableValue(final List<Map<String, String>> rows) {
+    return Map.of("columns", rows.get(0).keySet().stream().sorted().toList(), "rows", rows);
+  }
+
+  private static Table tableWithProperty(final Object value) {
+    return new Table().withName("orders").withExtension(Map.of("property", value));
+  }
+
+  private static Table tableWithColumnProperty(final Object value) {
+    return new Table()
+        .withName("orders")
+        .withColumns(
+            List.of(
+                new Column()
+                    .withName("id")
+                    .withDataType(ColumnDataType.INT)
+                    .withExtension(Map.of("property", value))));
+  }
+
+  private static EntityReference userReference(final UUID id) {
+    return new EntityReference().withId(id).withType("user");
   }
 }

@@ -39,7 +39,7 @@ most likely to run out of disk. When a node passes the flood-stage watermark the
 flood-stage watermark, index has read-only-allow-delete block];
 ```
 
-The 429 made it look like indexing pressure, so ADR:2026-11-24 re-sent it, and every bulk of the
+The 429 made it look like indexing pressure, so ADR:2026-11-24-bulk-items-rejected-for-capacity-are-re-sent re-sent it, and every bulk of the
 run spent its two-minute lifetime on writes that could not succeed. The run then ended
 "completed with errors", and because its staged index had received some documents, promotion
 applied "partial data > no data": the incomplete staged index replaced the complete live one and

@@ -37,6 +37,7 @@ import org.openmetadata.service.search.ReadOperation;
 import org.openmetadata.service.search.ReadPolicy;
 import org.openmetadata.service.search.ReadPolicyFactory;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilderFactory;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.search.security.RBACConditionEvaluator.CompiledPredicate;
@@ -219,6 +220,46 @@ class OpenSearchAggregationRbacTest {
     assertTrue(
         query.findValues("query_string").stream().allMatch(clause -> clause.hasNonNull("fields")),
         () -> "Page aggregation must avoid unscoped query_string clauses: " + query);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {".*", ""})
+  void termsAggregationOmitsMatchAllAndEmptyIncludeRegex(String fieldValue) throws Exception {
+    OpenSearchAggregationManager manager = new OpenSearchAggregationManager(client, evaluator);
+    AggregationRequest request = baseRequest().withFieldValue(fieldValue);
+    ReadPolicy policy =
+        ReadPolicyFactory.withDefaultVisibility(evaluator)
+            .forRead(AccessScope.forUser(domainScopedSubject(true)), TABLE_INDEX);
+    try (Response response =
+        manager.executeAggregate(new ReadOperation.Aggregate(request), policy)) {
+      assertEquals(200, response.getStatus());
+    }
+
+    JsonNode terms = json(sent.getFirst()).path("aggregations").path("entityType").path("terms");
+    assertEquals("entityType", terms.path("field").asText());
+    assertFalse(
+        terms.has("include"),
+        () -> "Match-all/empty fieldValue should not emit a terms.include regex: " + terms);
+  }
+
+  @Test
+  void termsAggregationKeepsSelectiveIncludeRegex() throws Exception {
+    OpenSearchAggregationManager manager = new OpenSearchAggregationManager(client, evaluator);
+    AggregationRequest request = baseRequest().withFieldValue("tab");
+    ReadPolicy policy =
+        ReadPolicyFactory.withDefaultVisibility(evaluator)
+            .forRead(AccessScope.forUser(domainScopedSubject(true)), TABLE_INDEX);
+    try (Response response =
+        manager.executeAggregate(new ReadOperation.Aggregate(request), policy)) {
+      assertEquals(200, response.getStatus());
+    }
+
+    JsonNode terms =
+        json(sent.getFirst())
+            .path("aggregations")
+            .path(SearchUtils.exactAggKey("entityType"))
+            .path("terms");
+    assertEquals("tab", terms.path("include").asText());
   }
 
   private AggregationRequest baseRequest() {

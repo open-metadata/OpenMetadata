@@ -18,6 +18,12 @@ import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { EntityStatusBadge } from './EntityStatusBadge.component';
 import { getStatusChange } from './EntityStatusDecision.utils';
 
+const mockNavigate = jest.fn();
+
+jest.mock('react-router-dom', () => ({
+  useNavigate: () => mockNavigate,
+}));
+
 // Only the lookup is mocked; the wording runs for real.
 jest.mock('./EntityStatusDecision.utils', () => ({
   ...jest.requireActual('./EntityStatusDecision.utils'),
@@ -204,6 +210,111 @@ describe('EntityStatusBadge', () => {
 
     expect(
       screen.queryByTestId('entity-status-badge-trigger')
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows a pending lifecycle request next to the stage', () => {
+    render(
+      <EntityStatusBadge
+        requestedStage={EntityStatus.Deprecated}
+        showDivider={false}
+        status={EntityStatus.Approved}
+      />
+    );
+
+    expect(screen.getByText(EntityStatus.Approved)).toBeInTheDocument();
+    expect(screen.getByTestId('lifecycle-request-badge')).toHaveTextContent(
+      'label.deprecation-requested'
+    );
+  });
+
+  it('names a pending request for any other stage by the stage', () => {
+    render(
+      <EntityStatusBadge
+        requestedStage={EntityStatus.Rejected}
+        showDivider={false}
+        status={EntityStatus.Approved}
+      />
+    );
+
+    expect(screen.getByTestId('lifecycle-request-badge')).toHaveTextContent(
+      'label.stage-requested'
+    );
+  });
+
+  it('shows nothing for an Unprocessed asset with no pending request', () => {
+    const { container } = render(
+      <EntityStatusBadge status={EntityStatus.Unprocessed} />
+    );
+
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('shows only the pending request for an Unprocessed asset', () => {
+    render(
+      <EntityStatusBadge
+        requestedStage={EntityStatus.Archived}
+        showDivider={false}
+        status={EntityStatus.Unprocessed}
+      />
+    );
+
+    expect(screen.getByTestId('lifecycle-request-badge')).toBeInTheDocument();
+    expect(
+      screen.queryByText(EntityStatus.Unprocessed)
+    ).not.toBeInTheDocument();
+  });
+
+  it('opens the pending request from its badge', async () => {
+    render(
+      <EntityStatusBadge
+        requestTaskId="task-id"
+        requestedStage={EntityStatus.Deprecated}
+        showDivider={false}
+        status={EntityStatus.Approved}
+      />
+    );
+
+    expect(screen.getByTestId('lifecycle-request-trigger')).toHaveTextContent(
+      'label.deprecation-requested'
+    );
+
+    await user.click(screen.getByTestId('lifecycle-request-trigger'));
+
+    expect(mockNavigate).toHaveBeenCalledWith('/tasks/task-id');
+  });
+
+  it("opens the pending request selected in the asset's tasks tab", async () => {
+    render(
+      <EntityStatusBadge
+        entityType="dataProduct"
+        fqn="Finance.Invoices"
+        requestTaskId="task-id"
+        requestedStage={EntityStatus.Deprecated}
+        showDivider={false}
+        status={EntityStatus.Approved}
+      />
+    );
+
+    await user.click(screen.getByTestId('lifecycle-request-trigger'));
+
+    expect(mockNavigate).toHaveBeenCalledWith(
+      '/dataProduct/Finance.Invoices/activity_feed/tasks?taskId=task-id'
+    );
+  });
+
+  it('shows the pending request as a plain badge until its task is known', () => {
+    render(
+      <EntityStatusBadge
+        requestedStage={EntityStatus.Deprecated}
+        showDivider={false}
+        status={EntityStatus.Approved}
+      />
+    );
+
+    expect(screen.getByTestId('lifecycle-request-badge')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('lifecycle-request-trigger')
     ).not.toBeInTheDocument();
   });
 });

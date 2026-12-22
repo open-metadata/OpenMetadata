@@ -287,6 +287,8 @@ export interface RequestConnection {
  *
  * Sap Hana Database Connection Config
  *
+ * Logical business entities exposed by SAP S/4HANA OData services over HTTPS.
+ *
  * MongoDB Connection Config
  *
  * Cassandra Connection Config
@@ -526,7 +528,9 @@ export interface AirflowConnectionObject {
      */
     docURL?: string;
     /**
-     * OpenAPI Schema source config. Either a URL or a file path must be provided.
+     * OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a
+     * local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with
+     * awsCredentials).
      */
     openAPISchemaConnection?: OpenAPISchemaConnection;
     /**
@@ -701,6 +705,8 @@ export interface AirflowConnectionObject {
      *
      * Host and port of the PinotDB Broker service.
      *
+     * Base URL of the SAP S/4HANA instance (e.g. https://s4hana.example.com).
+     *
      * Host and port of the MongoDB service when using the `mongodb` connection scheme. Only
      * host when using the `mongodb+srv` scheme.
      *
@@ -771,8 +777,6 @@ export interface AirflowConnectionObject {
      * Host and Port of the Ssrs instance.
      *
      * URL of a Rill Developer runtime or Rill Cloud project endpoint.
-     *
-     * Base URL of the SAP S/4HANA instance (e.g. https://s4hana.example.com).
      *
      * URL of the Omni instance, e.g. `https://your-org.omniapp.co`. The `/api` path is added
      * automatically.
@@ -877,17 +881,6 @@ export interface AirflowConnectionObject {
      * Supports Usage Extraction.
      */
     supportsUsageExtraction?: boolean;
-    /**
-     * Additional projects to query for BigQuery DML job history when collecting profiler system
-     * metrics. The billing project, or the profiled table's project when no billing project is
-     * configured, is always included.
-     */
-    systemMetricsJobProjectIds?: string[];
-    /**
-     * Number of UTC calendar dates of BigQuery DML job history to collect for profiler system
-     * metrics, including the date the profiler run starts.
-     */
-    systemMetricsLookbackDays?: number;
     /**
      * Regex to only include/exclude tables that matches the pattern.
      *
@@ -1310,15 +1303,15 @@ export interface AirflowConnectionObject {
      *
      * Choose how to authenticate with SAP SuccessFactors OData API.
      *
+     * Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for
+     * SAP S/4HANA Cloud.
+     *
      * Choose between Dremio Cloud (SaaS) or Dremio Software (self-hosted) authentication.
      *
      * Credential the service principal uses to obtain Microsoft Entra ID access tokens for the
      * Fabric SQL endpoint.
      *
      * Types of methods used to authenticate to the tableau instance
-     *
-     * Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for
-     * SAP S/4HANA Cloud.
      *
      * NATS authentication method. Leave empty for anonymous authentication.
      *
@@ -1800,6 +1793,15 @@ export interface AirflowConnectionObject {
      */
     sourcePythonClass?: string;
     /**
+     * SAP client number (Mandant), typically a 3-digit string (e.g. '100').
+     */
+    clientNumber?: string;
+    /**
+     * Approved service names or absolute paths on the SAP host. Omit to discover services
+     * through the SAP Gateway catalog.
+     */
+    services?: string[];
+    /**
      * Couchbase connection Bucket options.
      */
     bucket?: string;
@@ -2180,10 +2182,6 @@ export interface AirflowConnectionObject {
      * Type of token to use for authentication
      */
     tokenType?: TokenType;
-    /**
-     * SAP client number (Mandant), typically a 3-digit string (e.g. '100').
-     */
-    clientNumber?: string;
     /**
      * basic.auth.user.info schema registry config property, Client HTTP credentials in the form
      * of username:password.
@@ -2807,7 +2805,8 @@ export interface AirflowConnectionObject {
     /**
      * Specific shared drive ID to connect to
      *
-     * SharePoint drive ID. If not provided, default document library will be used
+     * SharePoint drive (document library) ID. If not provided, every document library of the
+     * site is ingested.
      */
     driveId?: string;
     /**
@@ -3137,6 +3136,13 @@ export enum AuthProvider {
  *
  * Choose Auth Configuration Type.
  *
+ * Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for
+ * SAP S/4HANA Cloud.
+ *
+ * Username and password credentials for SAP S/4HANA.
+ *
+ * OAuth 2.0 client credentials for SAP S/4HANA Cloud.
+ *
  * Configuration for connecting to DataStax Astra DB in the cloud.
  *
  * Choose between Dremio Cloud (SaaS) or Dremio Software (self-hosted) authentication.
@@ -3164,13 +3170,6 @@ export enum AuthProvider {
  *
  * Tableau connected app (direct trust) credentials. OpenMetadata signs a short-lived JWT
  * with the secret and signs in as the given Tableau user.
- *
- * Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for
- * SAP S/4HANA Cloud.
- *
- * Username and password credentials for SAP S/4HANA.
- *
- * OAuth 2.0 client credentials for SAP S/4HANA Cloud.
  *
  * NATS authentication method. Leave empty for anonymous authentication.
  *
@@ -3221,11 +3220,11 @@ export interface AuthenticationType {
      *
      * Database user password. Leave empty if using IAM database authentication.
      *
+     * Password to authenticate with SAP S/4HANA.
+     *
      * Password for the Dremio Software user account.
      *
      * Password to access the service.
-     *
-     * Password to authenticate with SAP S/4HANA.
      *
      * Password for NATS authentication.
      *
@@ -3247,19 +3246,19 @@ export interface AuthenticationType {
      * Service Principal Application ID created in your Databricks Account Console for OAuth
      * Machine-to-Machine authentication.
      *
-     * Client ID of the Tableau connected app.
-     *
      * OAuth 2.0 client ID registered in SAP.
+     *
+     * Client ID of the Tableau connected app.
      */
     clientId?: string;
     /**
      * OAuth Secret generated for the Service Principal in Databricks Account Console. Used for
      * secure OAuth2 authentication.
      *
+     * OAuth 2.0 client secret.
+     *
      * Client secret value (not the secret ID) from the application's Certificates & secrets
      * page in Microsoft Entra ID.
-     *
-     * OAuth 2.0 client secret.
      */
     clientSecret?: string;
     /**
@@ -3289,6 +3288,34 @@ export interface AuthenticationType {
      */
     jwt?: string;
     /**
+     * Authentication type identifier.
+     */
+    authType?: AuthType;
+    /**
+     * Username to authenticate with SAP S/4HANA.
+     *
+     * Username for authenticating with Dremio Software. This user should have appropriate
+     * permissions to access metadata.
+     *
+     * Username to access the service.
+     *
+     * Tableau user to sign in as; ingestion runs with this user's permissions. On Tableau Cloud
+     * this is the user's email address.
+     *
+     * Username for NATS authentication.
+     *
+     * Elastic Search Username for Login
+     *
+     * Ranger user to authenticate to the API.
+     *
+     * SFTP username
+     */
+    username?: string;
+    /**
+     * OAuth 2.0 token endpoint URL (e.g. /sap/bc/security/oauth2/token).
+     */
+    tokenEndpoint?: string;
+    /**
      * Configuration for connecting to DataStax Astra DB in the cloud.
      */
     cloudConfig?: DataStaxAstraDBConfiguration;
@@ -3317,26 +3344,6 @@ export interface AuthenticationType {
      * is 'validate'.
      */
     sslConfig?: ConsumerConfigSSLClass;
-    /**
-     * Username for authenticating with Dremio Software. This user should have appropriate
-     * permissions to access metadata.
-     *
-     * Username to access the service.
-     *
-     * Tableau user to sign in as; ingestion runs with this user's permissions. On Tableau Cloud
-     * this is the user's email address.
-     *
-     * Username to authenticate with SAP S/4HANA.
-     *
-     * Username for NATS authentication.
-     *
-     * Elastic Search Username for Login
-     *
-     * Ranger user to authenticate to the API.
-     *
-     * SFTP username
-     */
-    username?: string;
     /**
      * How the certificate of the Dremio server is checked when Host and Port is an https URL.
      * 'no-ssl' checks it against the trusted authorities of the system, 'ignore' does not check
@@ -3380,14 +3387,6 @@ export interface AuthenticationType {
      * Value of the connected app secret.
      */
     secretValue?: string;
-    /**
-     * Authentication type identifier.
-     */
-    authType?: AuthType;
-    /**
-     * OAuth 2.0 token endpoint URL (e.g. /sap/bc/security/oauth2/token).
-     */
-    tokenEndpoint?: string;
     /**
      * NKey seed for NATS authentication.
      */
@@ -5268,7 +5267,9 @@ export interface NifiCredentialsConfiguration {
 }
 
 /**
- * OpenAPI Schema source config. Either a URL or a file path must be provided.
+ * OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a
+ * local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with
+ * awsCredentials).
  *
  * Open API Schema URL Connection Config
  *
@@ -5703,6 +5704,8 @@ export enum TokenType {
  *
  * Custom database service type
  *
+ * SAP S/4HANA service type
+ *
  * Looker service type
  *
  * Metabase service type
@@ -5736,8 +5739,6 @@ export enum TokenType {
  * ThoughtSpot service type
  *
  * Grafana service type
- *
- * SAP S/4HANA service type
  *
  * Kafka service type
  *
@@ -5910,6 +5911,7 @@ export enum AirflowConnectionType {
     SapERP = "SapErp",
     SapHana = "SapHana",
     SapS4Hana = "SapS4Hana",
+    SapS4HanaApplication = "SapS4HanaApplication",
     SapSuccessFactors = "SapSuccessFactors",
     ServiceNow = "ServiceNow",
     SharePoint = "SharePoint",

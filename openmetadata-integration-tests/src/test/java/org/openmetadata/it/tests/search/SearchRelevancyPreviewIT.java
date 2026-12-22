@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -19,6 +20,7 @@ import org.openmetadata.it.search.SearchSettingsTestHelper;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -42,6 +44,7 @@ import org.openmetadata.schema.type.ColumnDataType;
  * <p>Assertions are <b>order-relative</b>, not absolute-score: the only difference between the two
  * preview calls is the knob under test, so a deterministic flip in the top hit isolates that knob.
  */
+@Tag(TestLane.SEARCH_CLUSTER)
 @ExtendWith(TestNamespaceExtension.class)
 class SearchRelevancyPreviewIT {
 

@@ -25,3 +25,10 @@ was recorded, starts as before.
 Creating a term right after its glossary changed starts one run and one task. Each page costs one
 more lookup of its children's versions, and one more of the stored first versions of those updated
 since the change.
+
+The skip does not look at who created the child. A child a bot not listed in the workflow's
+`triggeringBots` creates after the change starts no run: its creation starts none
+(`WorkflowEventConsumer` skips that bot's events), and the fan-out now skips it too. Before, it got
+the inherited-change run only when its creation landed between the change and the job listing the
+children, so a run for such a child depended on timing; a bot-created entity is governed by
+`triggeringBots`, as every other change that bot makes is.

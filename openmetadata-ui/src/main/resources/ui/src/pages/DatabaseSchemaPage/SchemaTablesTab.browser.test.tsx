@@ -56,6 +56,7 @@ describePaginatedList({
   search: { index: 'table', urlParam: 'schema', term: 'pw' },
   deletedToggleTestId: 'show-deleted',
   sortColumn: 'Name',
+  sortsOnServer: true,
   setup: serveSchema,
 });
 

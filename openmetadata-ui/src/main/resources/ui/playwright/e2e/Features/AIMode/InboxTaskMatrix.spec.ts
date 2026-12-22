@@ -397,43 +397,46 @@ test.describe(
   'Inbox task matrix',
   { tag: ['@Features', DOMAIN_TAGS.GOVERNANCE] },
   () => {
-    test('shows a Tag request task in every state', async ({
-      isolatedUserPage: page,
-      matrix,
-    }) => {
-      await openTriage(page);
+    test(
+      'shows a Tag request task in every state',
+      migratedTo.browser(
+        'src/test/browser/tasks/AiInboxTaskPanel.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, matrix }) => {
+        await openTriage(page);
 
-      await test.step('Open: waiting on the viewer, with its own actions', async () => {
-        const panel = await openInboxTask(
-          page,
-          matrix.cells.get(cellKey('tag', 'Open')) as InboxTask
-        );
-        await expect(panel.getByTestId('task-type-badge')).toHaveText(
-          'Tag request'
-        );
-        await expect(panel.getByTestId('task-status-badge')).toContainText(
-          'Pending approval'
-        );
-        await expect(panel.getByTestId('task-approve')).toHaveText(
-          'Approve Tag'
-        );
-        await expect(panel.getByTestId('task-reject')).toHaveText('Reject');
-      });
-
-      for (const state of ['Approved', 'Rejected', 'Cancelled'] as const) {
-        await test.step(`${state}: reads as ${state}, with nothing left to do`, async () => {
+        await test.step('Open: waiting on the viewer, with its own actions', async () => {
           const panel = await openInboxTask(
             page,
-            matrix.cells.get(cellKey('tag', state)) as InboxTask
+            matrix.cells.get(cellKey('tag', 'Open')) as InboxTask
+          );
+          await expect(panel.getByTestId('task-type-badge')).toHaveText(
+            'Tag request'
           );
           await expect(panel.getByTestId('task-status-badge')).toContainText(
-            state
+            'Pending approval'
           );
-          await expect(panel.getByTestId('task-approve')).toHaveCount(0);
-          await expect(panel.getByTestId('task-reject')).toHaveCount(0);
+          await expect(panel.getByTestId('task-approve')).toHaveText(
+            'Approve Tag'
+          );
+          await expect(panel.getByTestId('task-reject')).toHaveText('Reject');
         });
+
+        for (const state of ['Approved', 'Rejected', 'Cancelled'] as const) {
+          await test.step(`${state}: reads as ${state}, with nothing left to do`, async () => {
+            const panel = await openInboxTask(
+              page,
+              matrix.cells.get(cellKey('tag', state)) as InboxTask
+            );
+            await expect(panel.getByTestId('task-status-badge')).toContainText(
+              state
+            );
+            await expect(panel.getByTestId('task-approve')).toHaveCount(0);
+            await expect(panel.getByTestId('task-reject')).toHaveCount(0);
+          });
+        }
       }
-    });
+    );
 
     test('approving a tag request tags the asset', async ({
       isolatedUserPage: page,

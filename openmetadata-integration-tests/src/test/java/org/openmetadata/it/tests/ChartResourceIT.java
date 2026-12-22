@@ -11,11 +11,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.util.BulkApi;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateChart;
@@ -52,17 +55,36 @@ public class ChartResourceIT extends BaseEntityIT<Chart, CreateChart> {
     supportsDataContract = true;
   }
 
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("ChartResourceIT");
+  private static volatile DashboardService sharedService;
+
+  @BeforeAll
+  static void createSharedService() {
+    sharedService = DashboardServiceTestFactory.createMetabase(CLASS_NAMESPACE);
+  }
+
+  @AfterAll
+  static void deleteSharedService() {
+    sharedService = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DashboardService resolveService(TestNamespace ns) {
+    DashboardService service = sharedService;
+    return service != null && ns.belongsTo(ChartResourceIT.class)
+        ? service
+        : DashboardServiceTestFactory.createMetabase(ns);
+  }
+
   // ===================================================================
   // ABSTRACT METHOD IMPLEMENTATIONS (Required by BaseEntityIT)
   // ===================================================================
 
   @Override
   protected CreateChart createMinimalRequest(TestNamespace ns) {
-    DashboardService service = DashboardServiceTestFactory.createMetabase(ns);
-
     CreateChart request = new CreateChart();
     request.setName(ns.prefix("chart"));
-    request.setService(service.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setChartType(ChartType.Bar);
     request.setDescription("Test chart created by integration test");
 
@@ -71,11 +93,9 @@ public class ChartResourceIT extends BaseEntityIT<Chart, CreateChart> {
 
   @Override
   protected CreateChart createRequest(String name, TestNamespace ns) {
-    DashboardService service = DashboardServiceTestFactory.createMetabase(ns);
-
     CreateChart request = new CreateChart();
     request.setName(name);
-    request.setService(service.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setChartType(ChartType.Bar);
 
     return request;

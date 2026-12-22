@@ -525,6 +525,23 @@ describe('applyHoverCardFacts', () => {
     ]);
   });
 
+  it('keeps the card’s own pill when a fact has a pill with the same id', () => {
+    const ownFact: HoverCardLiveFact = {
+      id: 'own',
+      pills: () => [{ id: 'own', label: 'Own' }],
+      load: () => null,
+    };
+
+    const view = applyHoverCardFacts(
+      base,
+      [ownFact],
+      [{ state: 'loading' }],
+      t
+    );
+
+    expect(view.pills).toEqual([{ id: 'own', label: 'Own', value: 1 }]);
+  });
+
   it('shows a failed fact as unavailable with its reason', () => {
     const view = applyHoverCardFacts(
       base,
