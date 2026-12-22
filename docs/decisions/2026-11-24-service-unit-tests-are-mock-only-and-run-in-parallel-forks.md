@@ -1,7 +1,7 @@
 # openmetadata-service unit tests are mock-only and run in parallel forks
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial) · v2 2026-12-09 (per-fork heap, ArchUnit import scope) · v3 2026-12-16 (openmetadata-mcp unit tests join the job) · v4 2026-12-17 (container-free and fake-first, not mock-only)
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-12-09 (per-fork heap, ArchUnit import scope) · v3 2026-12-16 (openmetadata-mcp unit tests join the job) · v4 2026-12-17 (container-free and fake-first, not mock-only) · v5 2026-12-22 (mocks replace our own adapters, not third-party types)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `openmetadata-service/pom.xml` and `openmetadata-mcp/pom.xml` have no Testcontainers
   dependency, so a container test there does not compile
@@ -66,3 +66,8 @@ Mock Types You Don't Own"). The no-container rule and the forked runs are unchan
 is U1 in `.claude/rules/java-tests.md`. New SQL in an adapter runs on both databases through a
 store test (R2b in `.claude/rules/java-it.md`), not through a mocked DAO.
 
+## Amendment v5: our own adapters, not third-party types
+
+v4 kept mocks for third-party interfaces only, which reversed the sources it quotes. A fake, or else
+a mock, replaces an I/O adapter we own; a third-party type is wrapped first. The rule text is U1 in
+`.claude/rules/java-tests.md` (ADR:2026-12-18-its-follow-the-golden-rules, v2).
