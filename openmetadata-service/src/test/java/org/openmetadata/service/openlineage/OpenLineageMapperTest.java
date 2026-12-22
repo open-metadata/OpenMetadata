@@ -207,6 +207,73 @@ class OpenLineageMapperTest {
   }
 
   @Test
+  void mapRunEvent_laterOutputIsResolvedAwayFromAnEarlierOutputsTable() {
+    OpenLineageRunEvent event = createBaseEvent(EventType.COMPLETE);
+    OpenLineageInputDataset input = createInputDataset("trino://trino:8080", "src.s.input_table");
+    OpenLineageOutputDataset first =
+        createOutputDataset("trino://trino:8080", "catalog_a.first_schema.table");
+    OpenLineageOutputDataset second =
+        createOutputDataset("trino://trino:8080", "catalog_b.first_schema.table");
+    event.setInputs(List.of(input));
+    event.setOutputs(List.of(first, second));
+
+    EntityReference inputRef = createEntityReference("input-id", "trino.src.s.input_table");
+    EntityReference firstRef =
+        createEntityReference("first-id", "trino.catalog_a.first_schema.table");
+    EntityReference secondRef =
+        createEntityReference("second-id", "trino.catalog_b.first_schema.table");
+    when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
+    when(entityResolver.resolveDataset(eq(first), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(firstRef));
+    when(entityResolver.resolveDataset(eq(second), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(secondRef));
+    when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
+
+    mapper.mapRunEvent(event, UPDATED_BY);
+
+    verify(entityResolver).resolveDataset(first, UPDATED_BY, Set.of("trino.src.s.input_table"));
+    verify(entityResolver)
+        .resolveDataset(
+            second,
+            UPDATED_BY,
+            Set.of("trino.src.s.input_table", "trino.catalog_a.first_schema.table"));
+  }
+
+  @Test
+  void mapRunEvent_inputsSharingANameAndRefsWithoutFqn_areHandled() {
+    OpenLineageRunEvent event = createBaseEvent(EventType.COMPLETE);
+    OpenLineageInputDataset one = createInputDataset("trino://trino:8080", "a.s.t");
+    // Same name, but a datasource facet that points it at another service's table.
+    OpenLineageInputDataset two =
+        createInputDataset("trino://trino:8080", "a.s.t")
+            .withFacets(
+                new org.openmetadata.schema.api.lineage.openlineage.DatasetFacets()
+                    .withDatasource(
+                        new org.openmetadata.schema.api.lineage.openlineage.DatasourceFacet()
+                            .withName("hive_svc")));
+    OpenLineageInputDataset noFqn = createInputDataset("trino://trino:8080", "c.s.t");
+    OpenLineageOutputDataset output =
+        createOutputDataset("trino://trino:8080", "catalog_b.first_schema.table");
+    event.setInputs(List.of(one, two, noFqn));
+    event.setOutputs(List.of(output));
+
+    when(entityResolver.resolveDataset(same(one), eq(UPDATED_BY)))
+        .thenReturn(dataset(createEntityReference("one-id", "trino.a.s.t")));
+    when(entityResolver.resolveDataset(same(two), eq(UPDATED_BY)))
+        .thenReturn(dataset(createEntityReference("two-id", "hive_svc.a.s.t")));
+    when(entityResolver.resolveDataset(same(noFqn), eq(UPDATED_BY)))
+        .thenReturn(dataset(createEntityReference("no-fqn-id", null)));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(createEntityReference("out-id", "trino.catalog_b.first_schema.table")));
+    when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
+
+    assertDoesNotThrow(() -> mapper.mapRunEvent(event, UPDATED_BY));
+
+    verify(entityResolver)
+        .resolveDataset(output, UPDATED_BY, Set.of("trino.a.s.t", "hive_svc.a.s.t"));
+  }
+
+  @Test
   void mapRunEvent_nullEventType_processedAsComplete() {
     OpenLineageRunEvent event = createBaseEvent(null);
     OpenLineageInputDataset input = createInputDataset("input-ns", "input_table");

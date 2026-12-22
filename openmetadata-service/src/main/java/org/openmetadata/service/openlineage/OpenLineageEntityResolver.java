@@ -554,7 +554,8 @@ public class OpenLineageEntityResolver {
    * matches it may keep. For a name without a database segment it always runs and keeps every
    * match. For a catalog.schema.table name it does not run in strict mode; otherwise it may not
    * land on a table that a differently named dataset of the same event resolved to, which would
-   * draw an edge from the event's input to itself instead of creating the missing output.
+   * draw an edge from the event's input to itself instead of creating the missing output. See
+   * ADR:2026-12-11-openlineage-three-part-names-never-fall-back-onto-another-dataset-of-their-event.
    */
   private record CatalogBlindMatch(
       boolean databaseNamed, boolean restrictToNamedDatabase, Set<String> takenFqns) {

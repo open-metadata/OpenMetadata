@@ -128,16 +128,11 @@ public class OpenLineageMapper {
             input -> entityResolver.resolveDataset(input, updatedBy),
             input -> new OpenLineageName(input.getNamespace(), input.getName()),
             unresolvedDatasets);
-    Map<OpenLineageName, String> inputFqns = fqnsByName(inputs);
+    Map<OpenLineageName, Set<String>> resolvedFqns = fqnsByName(inputs);
     Map<OpenLineageOutputDataset, EntityReference> outputs =
         resolveDatasets(
             event.getOutputs(),
-            output ->
-                entityResolver.resolveDataset(
-                    output,
-                    updatedBy,
-                    fqnsOfOtherNames(
-                        inputFqns, new OpenLineageName(output.getNamespace(), output.getName()))),
+            output -> resolveOutput(output, updatedBy, resolvedFqns),
             output -> new OpenLineageName(output.getNamespace(), output.getName()),
             unresolvedDatasets);
     List<UnresolvedEntity> unresolvedJobs = new ArrayList<>();
@@ -149,28 +144,54 @@ public class OpenLineageMapper {
         unresolvedJobs);
   }
 
-  private static Map<OpenLineageName, String> fqnsByName(
+  /**
+   * Resolves one output away from the tables that the event's differently named datasets already
+   * resolved to: its inputs, and the outputs resolved before it. Its own table is then added, so
+   * the outputs after it are kept off it too.
+   */
+  private OpenLineageResolution resolveOutput(
+      final OpenLineageOutputDataset output,
+      final String updatedBy,
+      final Map<OpenLineageName, Set<String>> resolvedFqns) {
+    final OpenLineageName name = new OpenLineageName(output.getNamespace(), output.getName());
+    final OpenLineageResolution resolution =
+        entityResolver.resolveDataset(output, updatedBy, fqnsOfOtherNames(resolvedFqns, name));
+    if (resolution instanceof OpenLineageResolution.Resolved resolved) {
+      addFqn(resolvedFqns, name, resolved.entity());
+    }
+    return resolution;
+  }
+
+  /** Keeps every table a name resolved to, since one name can appear on more than one input. */
+  private static Map<OpenLineageName, Set<String>> fqnsByName(
       final Map<OpenLineageInputDataset, EntityReference> inputs) {
-    final Map<OpenLineageName, String> fqns = new LinkedHashMap<>();
+    final Map<OpenLineageName, Set<String>> fqns = new LinkedHashMap<>();
     inputs.forEach(
         (input, ref) ->
-            fqns.put(
-                new OpenLineageName(input.getNamespace(), input.getName()),
-                ref.getFullyQualifiedName()));
+            addFqn(fqns, new OpenLineageName(input.getNamespace(), input.getName()), ref));
     return fqns;
   }
 
+  private static void addFqn(
+      final Map<OpenLineageName, Set<String>> fqns,
+      final OpenLineageName name,
+      final EntityReference ref) {
+    if (ref != null && ref.getFullyQualifiedName() != null) {
+      fqns.computeIfAbsent(name, key -> new HashSet<>()).add(ref.getFullyQualifiedName());
+    }
+  }
+
   /**
-   * The tables that inputs named differently from this output resolved to. An input with the
+   * The tables that datasets named differently from this output resolved to. A dataset with the
    * output's own name is the same dataset read and written, so its table stays a valid match.
    */
   private static Set<String> fqnsOfOtherNames(
-      final Map<OpenLineageName, String> inputFqns, final OpenLineageName outputName) {
+      final Map<OpenLineageName, Set<String>> resolvedFqns, final OpenLineageName outputName) {
     final Set<String> fqns = new HashSet<>();
-    inputFqns.forEach(
-        (name, fqn) -> {
-          if (fqn != null && !name.equals(outputName)) {
-            fqns.add(fqn);
+    resolvedFqns.forEach(
+        (name, tables) -> {
+          if (!name.equals(outputName)) {
+            fqns.addAll(tables);
           }
         });
     return fqns;

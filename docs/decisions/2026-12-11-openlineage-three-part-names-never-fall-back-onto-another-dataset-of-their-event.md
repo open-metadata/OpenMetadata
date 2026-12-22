@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-11 (initial) · v2 2026-12-22 (the database-blind lookups stay on by default and skip the event's other datasets; strict matching is opt-in)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `OpenLineageEntityResolverTest#resolveDataset_threePartOutputInAnotherCatalog_createsItInsteadOfReusingTheInput`, `OpenLineageEntityResolverTest#resolveDataset_catalogNamedUnlikeTheIngestedDatabase_stillMatchesByDefault`, `OpenLineageEntityResolverTest#resolveTable_threePartNameInAnotherCatalog_strictMode_doesNotMatchByDatasourceOrSuffix`, `OpenLineageMapperTest#mapRunEvent_outputIsResolvedAwayFromTablesOfDifferentlyNamedInputs`
+- **Guard:** `OpenLineageEntityResolverTest#resolveDataset_threePartOutputInAnotherCatalog_createsItInsteadOfReusingTheInput`, `OpenLineageEntityResolverTest#resolveDataset_catalogNamedUnlikeTheIngestedDatabase_stillMatchesByDefault`, `OpenLineageEntityResolverTest#resolveTable_threePartNameInAnotherCatalog_strictMode_doesNotMatchByDatasourceOrSuffix`, `OpenLineageMapperTest#mapRunEvent_outputIsResolvedAwayFromTablesOfDifferentlyNamedInputs`, `OpenLineageMapperTest#mapRunEvent_laterOutputIsResolvedAwayFromAnEarlierOutputsTable`
 - **Related:** #40448, ADR:2026-11-12-cross-database-lineage-wildcards-the-database-only-for-an-unnamed-database-in-cross-database-services (the same rule for query lineage in ingestion)
 
 ## Context
@@ -22,9 +22,10 @@ resolver cannot tell the two cases apart from the names alone.
 
 ## Decision
 For a dataset name with three or more parts, a match from a lookup that ignores the database is
-dropped when a differently named input of the same event resolved to that table. The output then
-falls through, and is created in its named catalog when auto-create is on. An input with the
-output's own name, and an exact match in the named database, are always kept.
+dropped when a differently named dataset of the same event resolved to that table: any of its
+inputs, or an output resolved before it. The output then falls through, and is created in its
+named catalog when auto-create is on. A dataset with the output's own name, and an exact match in
+the named database, are always kept.
 
 `openLineageSettings.restrictMatchToNamedDatabase` (default `false`) turns those lookups off for
 three-part names altogether, so such a name resolves only in the database it names. A database
@@ -32,7 +33,8 @@ taken from the namespace instead of the name, such as a Glue catalog ID, does no
 in either mode.
 
 ## Consequences
-By default an output no longer resolves to the event's own input across catalogs, and producers
+By default an output no longer resolves across catalogs to a table that another dataset of its
+event already stands for, and producers
 whose catalog names differ from the ingested database keep resolving as before. A cross-event
 case is not covered by default: writing `dev.sales.orders` before `dev` is ingested still
 matches `prod.sales.orders` when it exists, as it did before. Deployments with several catalogs
