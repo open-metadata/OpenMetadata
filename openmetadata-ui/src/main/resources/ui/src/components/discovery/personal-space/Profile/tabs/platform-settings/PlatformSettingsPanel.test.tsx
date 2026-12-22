@@ -175,6 +175,11 @@ describe('PlatformSettingsPanel', () => {
     mockContributions = [];
   });
 
+  afterEach(() => {
+    jest.restoreAllMocks();
+    useLimitStore.setState({ config: null });
+  });
+
   it('lists every legacy preferences page on the landing', () => {
     renderPanel();
 
@@ -223,7 +228,7 @@ describe('PlatformSettingsPanel', () => {
 
   // Collate SaaS manages SMTP centrally and decides from the limits config, which loads after mount.
   it('hides email, deep links included, once the limits config marks it centrally managed', () => {
-    const spy = jest
+    jest
       .spyOn(globalSettingsClassBase, 'isEmailSettingsHidden')
       .mockImplementation((config) => Boolean(config));
     mockSubPath = 'email/edit';
@@ -242,9 +247,6 @@ describe('PlatformSettingsPanel', () => {
     expect(
       screen.getByTestId('platform-settings-card-theme')
     ).toBeInTheDocument();
-
-    spy.mockRestore();
-    useLimitStore.setState({ config: null });
   });
 
   it('navigates to a page from its landing card', () => {

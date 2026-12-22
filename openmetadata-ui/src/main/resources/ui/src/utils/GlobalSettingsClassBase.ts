@@ -127,7 +127,10 @@ class GlobalSettingsClassBase {
     this.settingCategories = categories;
   }
 
-  /** Overridden where SMTP is managed centrally (Collate SaaS), so admins cannot reach the email pages. */
+  /**
+   * Overridden where SMTP is managed centrally (Collate SaaS).
+   * ADR:2026-12-22-downstream-builds-hide-email-settings-through-a-class-base-hook
+   */
   public isEmailSettingsHidden(_limitConfig?: LimitConfig | null): boolean {
     return false;
   }
