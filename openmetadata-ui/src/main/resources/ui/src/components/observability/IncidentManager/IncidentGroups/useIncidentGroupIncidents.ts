@@ -11,14 +11,25 @@
  *  limitations under the License.
  */
 
-import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  QueryClient,
+  skipToken,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 import { DEFAULT_DOMAIN_VALUE } from '../../../../constants/constants';
+import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
+import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { TestCaseIncidentGroup } from '../../../../generated/tests/testCaseIncidentGroup';
 import { TestCaseResolutionStatus } from '../../../../generated/tests/testCaseResolutionStatus';
 import { usePageSizeState } from '../../../../hooks/paging/usePageSizeState';
 import { useDomainStore } from '../../../../hooks/useDomainStore';
-import { getListTestCaseIncidentStatus } from '../../../../rest/incidentManagerAPI';
+import { cacheInlinePermissions } from '../../../../hooks/useEntityPermissions/cacheInlinePermissions.utils';
+import {
+  getListTestCaseIncidentStatus,
+  TestCaseIncidentStatusParams,
+} from '../../../../rest/incidentManagerAPI';
 import { incidentGroupIncidentsQueryKey } from '../../../../rest/queries/incidentGroupsQuery';
 import {
   getAdjacentIncidentPage,
@@ -37,6 +48,34 @@ interface UseIncidentGroupIncidentsProps {
 }
 
 const NO_INCIDENTS: TestCaseResolutionStatus[] = [];
+const NO_PERMISSIONS: Record<string, OperationPermission> = {};
+
+/**
+ * One page of incidents, with each row's test case permissions by FQN. A page
+ * whose query was dropped meanwhile (a sign-out clears the cache) is not
+ * published: its permissions belong to whoever asked.
+ */
+const readIncidentPage = async (
+  params: TestCaseIncidentStatusParams,
+  { signal, client }: { signal: AbortSignal; client: QueryClient }
+) => {
+  const response = await getListTestCaseIncidentStatus({
+    ...params,
+    includePermissions: true,
+  });
+
+  return {
+    ...response,
+    permissionsByFqn: signal.aborted
+      ? NO_PERMISSIONS
+      : cacheInlinePermissions(
+          ResourceEntity.TEST_CASE,
+          response.data.map((incident) => incident.testCaseReference),
+          response.entityPermissions,
+          client
+        ),
+  };
+};
 
 interface IncidentNavigation {
   scope: string;
@@ -81,19 +120,21 @@ export const useIncidentGroupIncidents = ({
     // Nothing to read without a group; `skipToken` also keeps a refetch from
     // running one.
     queryFn: group
-      ? async () => {
-          // A cursor continues the same time range, even if the group has been refreshed.
+      ? async ({ signal }) => {
           const upperBound = endTs ?? Date.now();
-          const result = await getListTestCaseIncidentStatus({
-            ...getIncidentGroupIncidentsQuery(
-              group,
-              filters,
-              upperBound,
-              domain
-            ),
-            limit: pageSize,
-            offset: page.offset,
-          });
+          const result = await readIncidentPage(
+            {
+              ...getIncidentGroupIncidentsQuery(
+                group,
+                filters,
+                upperBound,
+                domain
+              ),
+              limit: pageSize,
+              offset: page.offset,
+            },
+            { signal, client: queryClient }
+          );
 
           return { ...result, upperBound };
         }
@@ -125,7 +166,11 @@ export const useIncidentGroupIncidents = ({
   } = incidentsQuery;
   const hasError = isError && !isFetching;
   const response = hasError ? undefined : shown;
-  const paging = response?.paging;
+  const {
+    data: incidents = NO_INCIDENTS,
+    permissionsByFqn = NO_PERMISSIONS,
+    paging,
+  } = response ?? {};
   const next = getNextIncidentPage(
     page,
     isPlaceholderData ? undefined : paging
@@ -145,7 +190,8 @@ export const useIncidentGroupIncidents = ({
   };
 
   return {
-    incidents: response?.data ?? NO_INCIDENTS,
+    incidents,
+    permissionsByFqn,
     paging,
     currentPage: page.number,
     totalPages: getIncidentPageCount(page, pageSize, next, paging),

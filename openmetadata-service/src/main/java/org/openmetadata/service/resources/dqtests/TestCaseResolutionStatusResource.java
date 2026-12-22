@@ -41,6 +41,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -83,6 +84,7 @@ import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.PagePermissionsResolver;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -105,6 +107,10 @@ public class TestCaseResolutionStatusResource
   public static final String COLLECTION_PATH = "/v1/dataQuality/testCases/testCaseIncidentStatus";
   private static final int MAX_BULK_CREATE_SIZE = 100;
   private static final String MAX_BULK_CREATE_SIZE_TEXT = "100";
+  private static final String INCLUDE_PERMISSIONS_DESCRIPTION =
+      "Also return the caller's permissions on each listed incident's test case, in "
+          + "`entityPermissions` keyed by test case id, so a list can gate its row actions "
+          + "without one permission request per row.";
   private static final int MAX_SCANNED_INCIDENTS = 1_000;
   private final TestCaseResolutionStatusMapper mapper = new TestCaseResolutionStatusMapper();
   private final TestCaseRowAuthorization incidentRows;
@@ -271,7 +277,9 @@ public class TestCaseResolutionStatusResource
                       + "`none` matches the incidents with no severity.",
               schema = @Schema(type = "string"))
           @QueryParam("severity")
-          List<String> severities) {
+          List<String> severities,
+      @Parameter(description = INCLUDE_PERMISSIONS_DESCRIPTION) @QueryParam("includePermissions")
+          boolean includePermissions) {
     String listedTestCaseFQN = resolveListedTestCaseFQN(testCaseId, testCaseFQN);
     ResourceContextInterface testCaseResourceContext =
         getTestCaseResourceContext(listedTestCaseFQN);
@@ -300,10 +308,12 @@ public class TestCaseResolutionStatusResource
     final IncidentListRange range = new IncidentListRange(dateField, startTs, endTs);
     final String pageCursor = cursorForPage(page, limitParam, offset);
     final String decoded = IncidentListCursor.decode(pageCursor);
-    return IncidentListCursor.isScoped(decoded) || incidentRows.rowsMayDiffer(securityContext)
-        ? listReadableIncidents(
-            securityContext, decoded, limitParam, new IncidentListing(filter, latest, range))
-        : repository.listIncidentRecords(pageCursor, limitParam, filter, latest, range);
+    final ResultList<TestCaseResolutionStatus> incidents =
+        IncidentListCursor.isScoped(decoded) || incidentRows.rowsMayDiffer(securityContext)
+            ? listReadableIncidents(
+                securityContext, decoded, limitParam, new IncidentListing(filter, latest, range))
+            : repository.listIncidentRecords(pageCursor, limitParam, filter, latest, range);
+    return withTestCasePermissions(securityContext, includePermissions, incidents);
   }
 
   private ResultList<TestCaseResolutionStatus> listReadableIncidents(
@@ -911,7 +921,9 @@ public class TestCaseResolutionStatusResource
                       allowableValues = {"timestamp", "updatedAt"}))
           @QueryParam("dateField")
           @DefaultValue("timestamp")
-          String dateField)
+          String dateField,
+      @Parameter(description = INCLUDE_PERMISSIONS_DESCRIPTION) @QueryParam("includePermissions")
+          boolean includePermissions)
       throws IOException {
 
     // Use updatedAt as default sort field for TestCaseResolutionStatus since it doesn't have a name
@@ -950,30 +962,65 @@ public class TestCaseResolutionStatusResource
     // The incident listing carries no single resource, so hasDomain() cannot be evaluated during
     // authorization above; the caller's policies are enforced on the search query instead.
     SubjectContext subjectContext = getSubjectContext(securityContext);
+    ResultList<TestCaseResolutionStatus> result;
     if (latest) {
       // For latest results, use aggregation grouped by test case to get the latest status per test
       // case
-      return repository.listLatestFromSearch(
-          Fields.EMPTY_FIELDS,
-          searchListFilter,
-          TestCaseResolutionStatusRepository.LATEST_PER_TEST_CASE,
-          null,
-          limit,
-          offset,
-          defaultSortField,
-          sortType,
-          subjectContext);
+      result =
+          repository.listLatestFromSearch(
+              Fields.EMPTY_FIELDS,
+              searchListFilter,
+              TestCaseResolutionStatusRepository.LATEST_PER_TEST_CASE,
+              null,
+              limit,
+              offset,
+              defaultSortField,
+              sortType,
+              subjectContext);
     } else {
-      return repository.listFromSearchWithOffset(
-          new Fields(null),
-          searchListFilter,
-          limit,
-          offset,
-          searchSortFilter,
-          null,
-          null,
-          subjectContext);
+      result =
+          repository.listFromSearchWithOffset(
+              new Fields(null),
+              searchListFilter,
+              limit,
+              offset,
+              searchSortFilter,
+              null,
+              null,
+              subjectContext);
     }
+    return withTestCasePermissions(securityContext, includePermissions, result);
+  }
+
+  /**
+   * Incident rows are gated by the permissions of the test case each one belongs to, so the map is
+   * keyed by test case id rather than by incident id
+   * (ADR:2026-12-21-incident-lists-return-each-rows-test-case-permissions-when-asked).
+   */
+  private ResultList<TestCaseResolutionStatus> withTestCasePermissions(
+      SecurityContext securityContext,
+      boolean includePermissions,
+      ResultList<TestCaseResolutionStatus> incidents) {
+    if (includePermissions && !nullOrEmpty(incidents.getData())) {
+      incidents.setEntityPermissions(
+          PagePermissionsResolver.resolveByIds(
+              authorizer,
+              securityContext,
+              Entity.TEST_CASE,
+              (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE),
+              testCaseIdsOf(incidents.getData())));
+    }
+    return incidents;
+  }
+
+  private static List<UUID> testCaseIdsOf(List<TestCaseResolutionStatus> incidents) {
+    return incidents.stream()
+        .map(TestCaseResolutionStatus::getTestCaseReference)
+        .filter(Objects::nonNull)
+        .map(EntityReference::getId)
+        .filter(Objects::nonNull)
+        .distinct()
+        .toList();
   }
 
   protected static ResourceContextInterface getEntityResourceContext(

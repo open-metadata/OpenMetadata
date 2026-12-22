@@ -5,6 +5,7 @@ import fnmatch
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -213,6 +214,29 @@ def test_a_map_edit_that_breaks_a_rule_is_the_branch_problem() -> None:
     assert PLANNER.branch_map_problems(REPO, impact_map, impact_map, changed, []) == []
 
 
+def test_an_it_package_outside_its_area_context_breaks_a_map_rule() -> None:
+    impact_map = copy.deepcopy(IMPACT_MAP)
+    areas = {area["name"]: area for area in impact_map["areas"]}
+    areas["databases"]["itPackage"] = ["catalog.databases", "governance.tags"]
+    areas["lineage"]["itPackage"] = "lineagex"
+    areas["search"]["itPackage"] = "search.Index"
+    areas["it-harness"]["itPackage"] = "harness"
+
+    problems = PLANNER.map_rule_problems(REPO, impact_map)
+
+    assert [problem for problem in problems if "itPackage" in problem] == [
+        "area 'databases': itPackage 'governance.tags' is not a Java package"
+        " inside its context 'catalog'",
+        "area 'search': itPackage 'search.Index' is not a Java package"
+        " inside its context 'search'",
+        "area 'lineage': itPackage 'lineagex' is not a Java package"
+        " inside its context 'lineage'",
+        "area 'it-harness': itPackage 'harness' needs a context",
+    ]
+    committed = PLANNER.map_rule_problems(REPO, IMPACT_MAP)
+    assert [problem for problem in committed if "itPackage" in problem] == []
+
+
 def test_a_written_file_no_area_owns_is_reported_with_where_it_belongs() -> None:
     stems = {PLANNER.convention_stem(path) for path in REPO.files} - {None}
     relative, name = next(
@@ -272,27 +296,50 @@ def test_lane_membership_is_read_from_the_it_pom() -> None:
     planner = PLANNER.Planner(REPO, IMPACT_MAP)
     by_name = {name: relative for relative, name in REPO.it_classes.items()}
 
-    assert planner.lane_for(by_name["SystemResourceIT"]) == "isolated"
-    assert planner.lane_for(by_name["SessionMultiNodeIT"]) == "isolated"
-    assert planner.lane_for(by_name["SearchIndexRetryQueueIT"]) == "isolated"
+    assert planner.lane_for(by_name["SystemResourceIT"]) == "global-state"
+    assert planner.lane_for(by_name["SessionMultiNodeIT"]) == "multi-node"
+    assert planner.lane_for(by_name["SearchIndexRetryQueueIT"]) == "retry-queue"
+    assert planner.lane_for(by_name["TestCaseBulkAddAllIT"]) == "global-state"
     assert planner.lane_for(by_name["RdfResourceIT"]) == "rdf"
+    assert planner.lane_for(by_name["LodResourceIT"]) == "rdf"
     assert planner.lane_for(by_name["ReindexStatsIT"]) == "search-it"
     assert planner.lane_for(by_name["TableResourceIT"]) == "parallel"
+    # A scale class under tests/search carries no search-cluster tag, so search-it leaves it out.
+    assert by_name["ReindexBenchmarkIT"] not in REPO.suites["search-it"]
 
 
-def test_global_state_tests_run_only_in_the_isolated_fork_of_every_engine() -> None:
+def test_a_suite_selects_its_classes_by_path_or_by_tag() -> None:
+    # openmetadata-collate runs this script with path-based suites; here search-it selects by its
+    # search-cluster tag, and every class it tags is one the old folder glob matched. A class in
+    # the folder that does not need the whole cluster carries no tag and runs in a merge-queue lane.
+    by_path = copy.deepcopy(IMPACT_MAP)
+    suite = by_path["maven"]["suites"]["search-it"]
+    del suite["sourceTags"]
+    suite["tests"] = ["org/openmetadata/it/tests/search/*IT.java"]
+    folder = PLANNER.Repo(REPO_ROOT, by_path).suites["search-it"]
+
+    assert REPO.suites["search-it"]
+    tagged = REPO.suites["search-it"]
+    assert tagged <= {path for path in folder if "/scale/" not in path}
+
+
+def test_serial_tests_run_only_in_the_isolated_fork_of_every_engine() -> None:
+    # Lanes select classes by tag: every isolated fork runs only `serial` classes that are not
+    # `rdf` ones (the rdf lane's fork runs those first, with RDF on; the multi-node and retry-queue
+    # lanes clear that filter and name their classes), and every concurrent fork leaves them out.
     root = ET.fromstring(REPO.pom)
     ns = {"m": "http://maven.apache.org/POM/4.0.0"}
-    patterns = root.findtext(
-        "m:properties/m:integrationTests.globalStateTests", namespaces=ns
-    )
-    assert patterns
-    paths = [
-        path
-        for path, name in REPO.it_classes.items()
-        if any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns.split(","))
-    ]
-    assert paths
+    properties = root.find("m:properties", ns)
+
+    def resolved(text: str) -> set[str]:
+        name = re.fullmatch(r"\$\{(.+)\}", text.strip())
+        value = properties.findtext(f"m:{name.group(1)}", namespaces=ns) if name else text
+        return {tag.strip() for tag in re.split(r"[,|]", value or "") if tag.strip()}
+
+    assert REPO.lanes["global-state"]
+    assert "TestCaseBulkAddAllIT" in REPO.lanes["global-state"]
+    assert "TagRecognizerFeedbackIT" in REPO.lanes["global-state"]  # fully qualified @Tag
+    assert "KpiResourceIT" not in REPO.lanes["global-state"]
     checked = []
     for profile in root.findall("m:profiles/m:profile", ns):
         executions = {
@@ -302,18 +349,42 @@ def test_global_state_tests_run_only_in_the_isolated_fork_of_every_engine() -> N
         if not {"isolated-tests", "parallel-tests"} <= executions.keys():
             continue
         checked.append(profile.findtext("m:id", namespaces=ns))
-        for execution, selector in (
-            ("isolated-tests", "include"),
-            ("parallel-tests", "exclude"),
-        ):
-            selected = [
-                PLANNER.ant_to_fnmatch(element.text)
-                for element in executions[execution].findall(f".//m:{selector}", ns)
-                if element.text
-            ]
-            missing = [path for path in paths if not PLANNER.matches(path, selected)]
-            assert not missing, (checked[-1], execution, selector, missing)
-    assert checked
+        isolated = executions["isolated-tests"].find("m:configuration", ns)
+        parallel = executions["parallel-tests"].find("m:configuration", ns)
+        assert isolated.find("m:includes", ns) is None, checked[-1]
+        assert resolved(isolated.findtext("m:groups", namespaces=ns)) == {"serial & !rdf"}, checked[-1]
+        assert {"serial", "search-cluster"} <= resolved(
+            parallel.findtext("m:excludedGroups", namespaces=ns)
+        )
+    assert len(checked) == 8
+
+
+def _lanes_running_serial_concurrently(pom: str) -> list[str]:
+    # A lane profile may override the concurrent run's exclusions (the rdf lane does); the
+    # default holds wherever it does not.
+    root = ET.fromstring(pom)
+    ns = {"m": "http://maven.apache.org/POM/4.0.0"}
+    key = "m:integrationTests.parallelExcludedGroups"
+    default = root.find("m:properties", ns).findtext(key, namespaces=ns)
+    offenders = []
+    for profile in root.findall("m:profiles/m:profile", ns):
+        lane = profile.findtext("m:id", namespaces=ns)
+        if not lane.startswith("integration-lane-"):
+            continue
+        override = profile.find("m:properties", ns).findtext(key, namespaces=ns)
+        value = override if override is not None else default
+        excluded = {tag.strip() for tag in value.split(",")}
+        if "serial" not in excluded:
+            offenders.append(lane)
+    return offenders
+
+
+def test_every_lane_keeps_serial_tests_out_of_its_concurrent_run() -> None:
+    assert _lanes_running_serial_concurrently(REPO.pom) == []
+    rdf_override = "<integrationTests.parallelExcludedGroups>serial,multi-node,search-cluster"
+    assert REPO.pom.count(rdf_override) == 1
+    dropped = REPO.pom.replace(rdf_override, rdf_override.replace("serial,", ""))
+    assert _lanes_running_serial_concurrently(dropped) == ["integration-lane-rdf"]
 
 
 def test_classes_no_lane_runs_are_read_from_the_code_and_the_pom() -> None:
@@ -536,18 +607,25 @@ def test_every_it_command_pins_an_engine_profile_and_skips_unit_tests() -> None:
     )
 
     commands = it_commands(plan)
-    assert len(commands) == 4
+    # parallel, global-state, multi-node (a multi-node RDF class), rdf and search-it
+    assert len(commands) == 5
     for argv in commands:
         assert any(arg.startswith("-P") for arg in argv)
         assert "-am" in argv and "-Dfailsafe.failIfNoSpecifiedTests=false" in argv
         assert all(arg in argv for arg in PLANNER.SKIP_UNIT_TESTS)
-    lanes = {
-        next(arg for arg in argv if arg.startswith("-Dit.test=")): argv
-        for argv in commands
-    }
-    assert "-DintegrationTests.lane=global-state" in lanes["-Dit.test=SystemResourceIT"]
-    assert "-DintegrationTests.lane=rdf" in lanes["-Dit.test=RdfResourceIT"]
-    assert "-Psearch-it" in lanes["-Dit.test=ReindexStatsIT"]
+    def command_running(name: str) -> list[str]:
+        return next(
+            argv
+            for argv in commands
+            for arg in argv
+            if arg.startswith("-Dit.test=") and name in arg.removeprefix("-Dit.test=").split(",")
+        )
+
+    assert "-DintegrationTests.lane=global-state" in command_running("SystemResourceIT")
+    assert "-DintegrationTests.lane=rdf" in command_running("RdfResourceIT")
+    assert "-DintegrationTests.lane=multi-node" in command_running("RdfDisabledMarkLifecycleIT")
+    assert "-DintegrationTests.lane=parallel" in command_running("TableResourceIT")
+    assert "-Psearch-it" in command_running("ReindexStatsIT")
 
 
 def test_engine_specific_search_change_runs_its_tests_on_that_engine() -> None:
@@ -732,14 +810,14 @@ def test_ci_run_stands_in_only_for_a_passed_it_workflow_run_on_head(
     assert PLANNER.ci_evidence(REPO_ROOT, ["1"], "abc", workflows) == {
         "mysql-elasticsearch": {
             "url": "https://ci/1",
-            "lanes": {"parallel", "isolated", "rdf"},
+            "lanes": {"parallel", "global-state", "rdf"},
         }
     }
     # The Redis workflow runs no rdf lane, so its runs never cover an rdf step.
     assert PLANNER.ci_evidence(REPO_ROOT, ["6"], "abc", workflows)["cache-tests"][
         "lanes"
-    ] == {"parallel", "isolated"}
-    # The isolated lane is three CI jobs; one missing leaves it to the local run.
+    ] == {"parallel", "global-state"}
+    # The global-state lane key is three CI jobs; one missing leaves it to the local run.
     assert PLANNER.ci_evidence(REPO_ROOT, ["7"], "abc", workflows)[
         "mysql-elasticsearch"
     ]["lanes"] == {"parallel", "rdf"}
@@ -764,7 +842,7 @@ def test_steps_a_ci_run_covers_are_not_run_locally(
     ci = {
         "mysql-elasticsearch": {
             "url": "https://ci/6",
-            "lanes": {"parallel", "isolated"},
+            "lanes": {"parallel", "global-state"},
         }
     }
     results = PLANNER.run_commands(tmp_path, plan, True, ci)
@@ -1517,4 +1595,81 @@ def test_impact_map_globs_use_fnmatch_semantics() -> None:
             "openmetadata-spec/src/main/resources/elasticsearch/en/ai_application_index_mapping.json"
         )
         == "AiApplication"
+    )
+
+
+COVERED_SOURCE = "openmetadata-service/src/main/java/org/x/Foo.java"
+JACOCO_XML = """<?xml version="1.0"?><report name="r"><package name="org/x">
+<sourcefile name="Foo.java">
+<line nr="10" mi="0" ci="3" mb="0" cb="0"/>
+<line nr="11" mi="2" ci="0" mb="0" cb="0"/>
+<line nr="12" mi="0" ci="4" mb="1" cb="1"/>
+<line nr="20" mi="5" ci="0" mb="2" cb="0"/>
+</sourcefile></package></report>"""
+
+
+def test_added_lines_reads_the_new_side_of_each_hunk() -> None:
+    diff = (
+        f"diff --git a/{COVERED_SOURCE} b/{COVERED_SOURCE}\n"
+        f"--- a/{COVERED_SOURCE}\n+++ b/{COVERED_SOURCE}\n"
+        "@@ -9,0 +10,3 @@ class Foo {\n+a\n+b\n+c\n"
+        "@@ -30 +33 @@\n-x\n+y\n"
+        "@@ -40,2 +42,0 @@\n-gone\n-gone\n"
+        "--- a/Old.java\n+++ /dev/null\n@@ -1,3 +0,0 @@\n"
+        "--- a/Trimmed.java\n+++ b/Trimmed.java\n@@ -5,2 +4,0 @@\n-gone\n-gone\n"
+    )
+    assert PLANNER.added_lines(diff) == {COVERED_SOURCE: {10, 11, 12, 33}}
+
+
+def test_coverage_gaps_keep_changed_lines_no_test_ran_and_missed_branches() -> None:
+    reports = PLANNER.report_lines(JACOCO_XML)
+    changed = {
+        COVERED_SOURCE: {10, 11, 12, 13, 20},
+        "common/src/main/java/org/y/Bar.java": {1},
+    }
+    coverage = PLANNER.coverage_gaps(changed, reports)
+    assert coverage.lines == {COVERED_SOURCE: [11, 20]}
+    assert coverage.branches == {COVERED_SOURCE: [(12, 1, 2), (20, 2, 2)]}
+    assert coverage.unreported == ["common/src/main/java/org/y/Bar.java"]
+    assert (coverage.line_count, coverage.branch_count) == (2, 3)
+
+
+def test_with_coverage_attaches_the_agent_before_the_phase() -> None:
+    argv = ["mvn", "-B", "verify", "-pl", ":openmetadata-integration-tests"]
+    assert PLANNER.with_coverage(argv, Path("/r/jacoco.exec")) == [
+        "mvn", "-B", "org.jacoco:jacoco-maven-plugin:prepare-agent",
+        "-Djacoco.destFile=/r/jacoco.exec", "verify", "-pl", ":openmetadata-integration-tests",
+    ]
+
+
+def test_the_summary_counts_coverage_gaps_and_the_details_list_them() -> None:
+    plan = PLANNER.Plan(changed_files=[COVERED_SOURCE], scope="focused")
+    coverage = PLANNER.Coverage(
+        lines={COVERED_SOURCE: [3, 4, 5, 9]}, branches={COVERED_SOURCE: [(12, 1, 2)]}
+    )
+    summary = PLANNER.render_block(plan, [], "abc", "origin/main", False, coverage=coverage)
+    details = PLANNER.render_details(plan, [], "abc", "origin/main", False, coverage)
+    assert (
+        "- Coverage (JaCoCo, unit tests and ITs): 4 changed lines and 1 branch no test ran, "
+        "listed in the details; answer each in the test plan (E9) (focused run: tests outside "
+        "its scope may cover more)." in summary
+    )
+    assert f"- `{COVERED_SOURCE}`: lines 3-5, 9; branches 12 (1 of 2 missed)" in details
+
+
+def test_full_coverage_says_so() -> None:
+    plan = PLANNER.Plan(changed_files=[COVERED_SOURCE])
+    summary = PLANNER.render_block(
+        plan, [], "abc", "origin/main", False, coverage=PLANNER.Coverage()
+    )
+    assert "every changed line and branch ran in a test." in summary
+
+
+def test_no_gaps_with_a_missing_report_claims_only_the_reported_files() -> None:
+    plan = PLANNER.Plan(changed_files=[COVERED_SOURCE])
+    coverage = PLANNER.Coverage(unreported=["common/src/main/java/org/y/Bar.java"])
+    summary = PLANNER.render_block(plan, [], "abc", "origin/main", False, coverage=coverage)
+    assert (
+        "every changed line and branch in the files with a report ran in a test "
+        "(1 file with no report)." in summary
     )
