@@ -623,8 +623,7 @@ const FilterSelect = ({
     if (isOpen && isChips) {
       openAnchorRectRef.current = placementRef.current?.getBoundingClientRect();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chips]);
+  }, [chips, isOpen, isChips]);
 
   const selectedKeySet = useMemo<Selection>(() => new Set(current), [current]);
 
