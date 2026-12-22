@@ -189,9 +189,9 @@ const TagsPage = () => {
   };
 
   const fetchCurrentClassification = async (fqn: string) => {
-    // The user can switch classification while a request is in flight: only the
-    // latest request may write the classification, its error and the loading state.
-    classificationRequestIdRef.current += 1;
+    // The route can change while this request is in flight (the effect below
+    // bumps the id): only the current route's request may write the
+    // classification, its error and the loading state.
     const requestId = classificationRequestIdRef.current;
     const isLatestRequest = () =>
       requestId === classificationRequestIdRef.current;
@@ -540,7 +540,11 @@ const TagsPage = () => {
   }, []);
 
   useEffect(() => {
+    // A route change supersedes any classification load still in flight, also
+    // when the new route (/tags) starts none.
+    classificationRequestIdRef.current += 1;
     setClassificationError('');
+    setIsClassificationLoading(false);
     /**
      * If ClassificationName is present then fetch that category
      */

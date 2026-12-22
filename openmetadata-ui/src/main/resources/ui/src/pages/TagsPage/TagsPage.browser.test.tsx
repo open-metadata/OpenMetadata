@@ -477,6 +477,38 @@ describe('Classification › Load error', () => {
     await expect.element(loadError).not.toBeInTheDocument();
   });
 
+  test('a slower failed load that lands after leaving for /tags shows no error there', async () => {
+    let answerMissing = () => undefined as void;
+    const requested = serveClassifications(
+      [loaded, missing],
+      new Promise<void>((resolve) => {
+        answerMissing = resolve;
+      })
+    );
+
+    await renderApp(`/tags/${loaded.name}`);
+
+    await expect.element(header).toHaveTextContent(loaded.name);
+
+    await userEvent.click(navItem(missing.name));
+
+    await expect.poll(() => requested.names).toContain(missing.name);
+
+    // /tags starts no load of its own, so only the route change can supersede
+    // the one in flight. The sidebar link to /tags is not mounted here.
+    globalThis.history.pushState(null, '', '/tags');
+    globalThis.dispatchEvent(new PopStateEvent('popstate'));
+
+    await expect
+      .element(page.getByTestId('__location'))
+      .toHaveTextContent(/^\/tags$/);
+
+    answerMissing();
+    await networkIdle();
+
+    await expect.element(loadError).not.toBeInTheDocument();
+  });
+
   test('with no classifications listed, a failed load still shows its error, and leaving for /tags clears it', async () => {
     const requested = serveClassifications([]);
 
