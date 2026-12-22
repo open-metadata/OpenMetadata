@@ -24,6 +24,7 @@ from metadata.config.common import WorkflowExecutionError
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.entity.services.connections.metadata.openMetadataConnection import OpenMetadataConnection
 from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipeline import PipelineState, PipelineStatus
+from metadata.generated.schema.entity.services.ingestionPipelines.status import Progress
 from metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificationPipeline import (
     DatabaseServiceAutoClassificationPipeline,
 )
@@ -46,6 +47,7 @@ from metadata.ingestion.api.steps import Sink, Source
 from metadata.pii.base_processor import AutoClassificationProcessor, UnavailableClassificationProcessor
 from metadata.pii.model_loading import ClassificationModelLoadError
 from metadata.sampler.models import SamplerResponse
+from metadata.utils.progress_tracker import ProgressTrackerState
 from metadata.workflow.classification import AutoClassificationWorkflow
 from metadata.workflow.profiler import ProfilerWorkflow
 from metadata.workflow.workflow_status_mixin import WorkflowResultStatus
@@ -471,7 +473,10 @@ def test_checkpoint_outage_does_not_hide_locally_completed_assets():
     assert set(catalog.rows) == {table.id.root for table in tables}
 
 
-def test_restored_status_snapshot_separates_distinct_assets_from_emissions():
+@pytest.mark.parametrize("has_existing_progress", [False, True])
+def test_restored_status_snapshot_separates_distinct_assets_from_emissions(
+    monkeypatch: pytest.MonkeyPatch, has_existing_progress: bool
+) -> None:
     tables = [sample_record().entity for _ in range(2)]
     catalog = CheckpointCatalog()
     run_id = uuid4()
@@ -480,10 +485,16 @@ def test_restored_status_snapshot_separates_distinct_assets_from_emissions():
     first.execute_internal()
     replacement = checkpoint_workflow(catalog, tables, run_id)
     replacement.source.table_batch_filter(tables)
+    tracker = ProgressTrackerState()
+    monkeypatch.setattr(tracker, "_progress", {})
+    if has_existing_progress:
+        tracker.set_total("Database", 2)
+        tracker.set_total("Table", 5)
     snapshot = replacement.build_ingestion_status().root
     assert snapshot[0].records == 1
     assert snapshot[0].progress["Table"].processed == 1
     assert snapshot[0].progress["Table"].total is None
+    assert snapshot[0].progress.get("Database") == (Progress(total=2) if has_existing_progress else None)
     assert snapshot[1].errors == 0
 
 

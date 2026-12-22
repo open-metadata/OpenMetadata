@@ -177,7 +177,11 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
                 "OpenMetadataSource", self.source
             ).progress_tracking.registry.global_counters():
                 if name == "Table":
-                    status.root[0].progress = {"Table": Progress(processed=done, total=total)}
+                    first_step = status.root[0]
+                    first_step.progress = {
+                        **(first_step.progress or {}),
+                        "Table": Progress(processed=done, total=total),
+                    }
         return status
 
     @auto_classification_logging()

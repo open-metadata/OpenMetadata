@@ -33,7 +33,7 @@ from metadata.generated.schema.entity.services.ingestionPipelines.pipelineServic
 )
 from metadata.ingestion.api.parser import parse_ingestion_pipeline_config_gracefully
 from metadata.ingestion.ometa.client import REST
-from metadata.ingestion.ometa.utils import quote
+from metadata.ingestion.ometa.utils import model_str, quote
 from metadata.utils.logger import ometa_logger
 
 logger = ometa_logger()
@@ -192,14 +192,14 @@ class OMetaIngestionPipelineMixin:
         )
         response = self._checkpoint_request("POST", fqn, run_id, "lookup", request.model_dump(mode="json"))
         result = {UUID(key): IngestionPipelineCheckpoint.model_validate(value) for key, value in response.items()}
-        if not result.keys() <= requested or any(str(value.runId.root) != str(run_id) for value in result.values()):
+        if not result.keys() <= requested or any(model_str(value.runId) != str(run_id) for value in result.values()):
             raise ValueError("Checkpoint response does not match the requested entities and run")
         return result
 
     def put_checkpoint(
         self, fqn: str, run_id: str, entity_type: str, entity_id: str, checkpoint: IngestionPipelineCheckpoint
     ) -> IngestionPipelineCheckpoint:
-        if str(checkpoint.runId.root) != str(run_id):
+        if model_str(checkpoint.runId) != str(run_id):
             raise ValueError("Checkpoint run does not match request")
         result = IngestionPipelineCheckpoint.model_validate(
             self._checkpoint_request(
