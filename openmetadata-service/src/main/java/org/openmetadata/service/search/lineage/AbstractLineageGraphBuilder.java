@@ -461,7 +461,8 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   private record CachedWalkKey(long generation, LineageWalkKey walk) {}
 
   /**
-   * Advanced by every lineage write on this server. A walk still running when a write lands is
+   * Advanced by every lineage write on this server once its search update has been refreshed, so a
+   * walk that starts after the advance reads the write. A walk still running when a write lands is
    * cached under the generation it started in, which no later read asks for.
    */
   private final AtomicLong lineageGeneration = new AtomicLong();

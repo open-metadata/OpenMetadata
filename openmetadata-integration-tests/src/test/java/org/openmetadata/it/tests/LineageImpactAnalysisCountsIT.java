@@ -59,8 +59,15 @@ public class LineageImpactAnalysisCountsIT {
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final String TIER1_FILTER =
       "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"tier.tagFQN\":\"Tier.Tier1\"}}]}}}";
+  private static final TagLabel TIER1 =
+      new TagLabel()
+          .withTagFQN("Tier.Tier1")
+          .withSource(TagLabel.TagSource.CLASSIFICATION)
+          .withLabelType(TagLabel.LabelType.MANUAL);
 
   private OpenMetadataClient client;
+  private TestNamespace namespace;
+  private DatabaseSchema schema;
   private Table grandparent;
   private Table parent;
   private Table root;
@@ -72,22 +79,17 @@ public class LineageImpactAnalysisCountsIT {
   @BeforeAll
   void setUp() {
     client = SdkClients.adminClient();
-    TestNamespace namespace = new TestNamespace("LineageImpactCountsIT");
+    namespace = new TestNamespace("LineageImpactCountsIT");
     DatabaseService service = DatabaseServiceTestFactory.createPostgres(namespace);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(namespace, service);
-    TagLabel tier1 =
-        new TagLabel()
-            .withTagFQN("Tier.Tier1")
-            .withSource(TagLabel.TagSource.CLASSIFICATION)
-            .withLabelType(TagLabel.LabelType.MANUAL);
+    schema = DatabaseSchemaTestFactory.createSimple(namespace, service);
 
-    grandparent = table(namespace, schema, "grandparent", null);
-    parent = table(namespace, schema, "parent", null);
-    root = table(namespace, schema, "root", null);
-    a = table(namespace, schema, "a", null);
-    b = table(namespace, schema, "b", tier1);
-    c = table(namespace, schema, "c", tier1);
-    d = table(namespace, schema, "d", tier1);
+    grandparent = table("grandparent", null);
+    parent = table("parent", null);
+    root = table("root", null);
+    a = table("a", null);
+    b = table("b", TIER1);
+    c = table("c", TIER1);
+    d = table("d", TIER1);
 
     edge(grandparent, parent);
     edge(parent, root);
@@ -154,31 +156,40 @@ public class LineageImpactAnalysisCountsIT {
 
   @Test
   void aFilteredExportListsEveryAssetTheFilteredTableShows() throws Exception {
-    CsvJobClient jobs = CsvJobClient.onDefaultServer();
-    String jobId =
-        jobs.startExport(
-            "/v1/lineage/exportByEntityCountAsync?entityType=table&direction=Downstream"
-                + "&nodeDepth=3&maxDepth=3&fqn="
-                + URLEncoder.encode(fqn(root), StandardCharsets.UTF_8)
-                + "&query_filter="
-                + URLEncoder.encode(TIER1_FILTER, StandardCharsets.UTF_8));
-    jobs.awaitJobStatus(jobId, "COMPLETED");
-    List<CSVRecord> rows =
-        CSVFormat.DEFAULT
-            .builder()
-            .setHeader()
-            .build()
-            .parse(new StringReader(jobs.downloadResult(jobId).body()))
-            .getRecords();
+    Map<String, Set<String>> sourcesByImpacted = exportSources(root, TIER1_FILTER, false);
 
-    Map<String, Set<String>> sourcesByImpacted = new HashMap<>();
-    rows.forEach(
-        row ->
-            sourcesByImpacted
-                .computeIfAbsent(row.get("toEntityFQN"), impacted -> new HashSet<>())
-                .add(row.get("fromEntityFQN")));
     assertEquals(Set.of(fqn(b), fqn(c), fqn(d)), sourcesByImpacted.keySet());
     assertEquals(Set.of(fqn(a)), sourcesByImpacted.get(fqn(d)));
+  }
+
+  /**
+   * live → retired → retired_child, both retired tables soft-deleted. An export that includes
+   * deleted assets walks them, lists the Tier1 child, and keeps its row from the parent the filter
+   * leaves out, though that parent is deleted.
+   */
+  @Test
+  void anExportOfDeletedAssetsKeepsARowFromADeletedParentItDoesNotList() throws Exception {
+    Table live = table("deleted_lineage_live_root", null);
+    Table retired = table("deleted_lineage_retired", null);
+    Table retiredChild = table("deleted_lineage_retired_child", TIER1);
+    try {
+      edge(live, retired);
+      edge(retired, retiredChild);
+      client.tables().delete(retired.getId().toString());
+      client.tables().delete(retiredChild.getId().toString());
+
+      Awaitility.await("the export of deleted assets lists the retired child")
+          .atMost(Duration.ofSeconds(60))
+          .pollInterval(Duration.ofSeconds(1))
+          .ignoreExceptions()
+          .untilAsserted(
+              () ->
+                  assertEquals(
+                      Map.of(fqn(retiredChild), Set.of(fqn(retired))),
+                      exportSources(live, TIER1_FILTER, true)));
+    } finally {
+      client.tables().delete(live.getId().toString());
+    }
   }
 
   @Test
@@ -192,7 +203,37 @@ public class LineageImpactAnalysisCountsIT {
     assertEquals(5, all.path("totalDownstreamEntities").asInt());
   }
 
-  private Table table(TestNamespace namespace, DatabaseSchema schema, String name, TagLabel tier) {
+  /** Each impacted asset of a downstream export of {@code from}, with the sources it is fed by. */
+  private Map<String, Set<String>> exportSources(
+      Table from, String queryFilter, boolean includeDeleted) throws Exception {
+    CsvJobClient jobs = CsvJobClient.onDefaultServer();
+    String jobId =
+        jobs.startExport(
+            "/v1/lineage/exportByEntityCountAsync?entityType=table&direction=Downstream"
+                + "&nodeDepth=3&maxDepth=3&includeDeleted="
+                + includeDeleted
+                + "&fqn="
+                + URLEncoder.encode(fqn(from), StandardCharsets.UTF_8)
+                + "&query_filter="
+                + URLEncoder.encode(queryFilter, StandardCharsets.UTF_8));
+    jobs.awaitJobStatus(jobId, "COMPLETED");
+    List<CSVRecord> rows =
+        CSVFormat.DEFAULT
+            .builder()
+            .setHeader()
+            .build()
+            .parse(new StringReader(jobs.downloadResult(jobId).body()))
+            .getRecords();
+    Map<String, Set<String>> sourcesByImpacted = new HashMap<>();
+    rows.forEach(
+        row ->
+            sourcesByImpacted
+                .computeIfAbsent(row.get("toEntityFQN"), impacted -> new HashSet<>())
+                .add(row.get("fromEntityFQN")));
+    return sourcesByImpacted;
+  }
+
+  private Table table(String name, TagLabel tier) {
     CreateTable create =
         new CreateTable()
             .withName(namespace.prefix(name))
