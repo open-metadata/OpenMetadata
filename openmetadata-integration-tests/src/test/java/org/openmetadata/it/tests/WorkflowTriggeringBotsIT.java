@@ -27,7 +27,6 @@ import static org.openmetadata.it.tests.ChangeRequestITSupport.onlyPendingReques
 import static org.openmetadata.it.tests.ChangeRequestITSupport.openTaskFilters;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.patchAs;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.requestsFor;
-import static org.openmetadata.it.tests.ChangeRequestITSupport.resolve;
 
 import java.time.Duration;
 import java.util.List;
@@ -35,38 +34,30 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
-import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
-import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.it.util.OwnedUser;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.CreateBot;
-import org.openmetadata.schema.api.data.CreateGlossaryTerm;
-import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.auth.JWTTokenExpiry;
 import org.openmetadata.schema.entity.app.App;
-import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
-import org.openmetadata.schema.entity.data.GlossaryTerm;
-import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
-import org.openmetadata.schema.type.Column;
-import org.openmetadata.schema.type.ColumnDataType;
-import org.openmetadata.schema.type.EntityStatus;
-import org.openmetadata.schema.type.TagLabel;
-import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.config.OpenMetadataConfig;
@@ -78,12 +69,21 @@ import org.openmetadata.service.Entity;
  * A bot's change starts only the workflows that list the bot in {@code triggeringBots}, and only a
  * bot an admin created can be listed.
  */
-// Each test deploys its own workflows on glossaries, which receive the signals of every glossary
-// event, so the class runs alone instead of beside the shared-lane tests.
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+@ResourceLock(
+    value = SharedResourceLocks.GOVERNANCE_HOOK_WORKFLOWS,
+    mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 class WorkflowTriggeringBotsIT {
+
+  // The test's own reviewer, who can do everything through a role of its own.
+  private OwnedUser reviewer;
+
+  @BeforeEach
+  void createReviewer(TestNamespace ns) {
+    reviewer = OwnedUser.createAllowAll(ns, "reviewer");
+  }
+
   private static final AtomicInteger SEQUENCE = new AtomicInteger();
   private static final String DEFAULT_MODE = "Default";
   private static final String ENFORCE_MODE = "Enforce";
@@ -94,7 +94,7 @@ class WorkflowTriggeringBotsIT {
 
   @Test
   void listedBotsEditIsHeldForApproval(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     TestBot bot = TestBot.create(ns, "held");
     deployWorkflow(ns, ENFORCE_MODE, glossary, List.of(bot.name()));
 
@@ -106,7 +106,7 @@ class WorkflowTriggeringBotsIT {
 
   @Test
   void everyBotAWorkflowListsHasItsEditHeld(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     TestBot first = TestBot.create(ns, "mfa");
     TestBot second = TestBot.create(ns, "mfb");
     deployWorkflow(ns, ENFORCE_MODE, glossary, List.of(first.name(), second.name()));
@@ -122,112 +122,9 @@ class WorkflowTriggeringBotsIT {
             .collect(Collectors.toSet()));
   }
 
-  /**
-   * The flow the feature exists for: an automation writes as a bot an admin created, listed on the
-   * seeded glossary term approval workflow. Its new term goes to review instead of skipping the
-   * workflow, the asset link it adds is held while the term is not approved, and approving the term
-   * releases that link.
-   */
-  @Test
-  void listedBotsNewGlossaryTermIsReviewedAndApprovalReleasesItsHeldTag(TestNamespace ns) {
-    TestBot bot = TestBot.create(ns, "term");
-    WorkflowDefinition approval =
-        SdkClients.adminClient().workflowDefinitions().getByName(GLOSSARY_TERM_APPROVAL);
-    listBots(approval, List.of(bot.name()));
-    try {
-      Glossary glossary = gatedGlossary(ns);
-      GlossaryTerm term =
-          bot.client()
-              .glossaryTerms()
-              .create(
-                  new CreateGlossaryTerm()
-                      .withName(ns.shortPrefix("botterm"))
-                      .withGlossary(glossary.getFullyQualifiedName())
-                      .withDescription("Proposed by an automation"));
-      awaitStatus(term, EntityStatus.IN_REVIEW);
-
-      Table table = SdkClients.adminClient().tables().create(tableRequest(ns));
-      bot.client()
-          .tables()
-          .patch(
-              table.getId().toString(),
-              JsonUtils.readTree(
-                  "[{\"op\":\"add\",\"path\":\"/tags/-\",\"value\":%s}]"
-                      .formatted(JsonUtils.pojoToJson(glossaryLabel(term)))));
-      assertTrue(tagsOf(table).stream().noneMatch(t -> isTerm(t, term)), "held until approved");
-
-      Task task = awaitOpenApprovalTask(term.getFullyQualifiedName());
-      resolve(task.getId(), "approve", TaskResolutionType.Approved);
-
-      awaitStatus(term, EntityStatus.APPROVED);
-      Awaitility.await("the held tag shows once the term is approved")
-          .atMost(Duration.ofSeconds(60))
-          .pollInterval(Duration.ofSeconds(2))
-          .until(() -> tagsOf(table).stream().anyMatch(t -> isTerm(t, term)));
-    } finally {
-      listBots(approval, List.of());
-    }
-  }
-
-  private static final String GLOSSARY_TERM_APPROVAL = "GlossaryTermApprovalWorkflow";
-
-  // A seeded workflow is shared by the whole suite, so the bot list is set for one test and cleared
-  // after it.
-  private static void listBots(WorkflowDefinition workflow, List<String> bots) {
-    String op = bots.isEmpty() ? "remove" : "add";
-    String value = bots.isEmpty() ? "" : ",\"value\":%s".formatted(JsonUtils.pojoToJson(bots));
-    SdkClients.adminClient()
-        .workflowDefinitions()
-        .patch(
-            workflow.getId(),
-            JsonUtils.readTree(
-                "[{\"op\":\"%s\",\"path\":\"/trigger/config/triggeringBots\"%s}]"
-                    .formatted(op, value)));
-  }
-
-  private static void awaitStatus(GlossaryTerm term, EntityStatus status) {
-    Awaitility.await("term %s reaches %s".formatted(term.getName(), status))
-        .atMost(Duration.ofSeconds(120))
-        .pollInterval(Duration.ofSeconds(2))
-        .until(
-            () ->
-                status
-                    == SdkClients.adminClient()
-                        .glossaryTerms()
-                        .get(term.getId().toString())
-                        .getEntityStatus());
-  }
-
-  private static CreateTable tableRequest(TestNamespace ns) {
-    DatabaseSchema schema =
-        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
-    return new CreateTable()
-        .withName(ns.shortPrefix("bottable"))
-        .withDatabaseSchema(schema.getFullyQualifiedName())
-        .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)));
-  }
-
-  private static TagLabel glossaryLabel(GlossaryTerm term) {
-    return new TagLabel()
-        .withTagFQN(term.getFullyQualifiedName())
-        .withSource(TagLabel.TagSource.GLOSSARY)
-        .withLabelType(TagLabel.LabelType.MANUAL)
-        .withState(TagLabel.State.CONFIRMED);
-  }
-
-  private static List<TagLabel> tagsOf(Table table) {
-    List<TagLabel> tags =
-        SdkClients.adminClient().tables().get(table.getId().toString(), "tags").getTags();
-    return tags == null ? List.of() : tags;
-  }
-
-  private static boolean isTerm(TagLabel tag, GlossaryTerm term) {
-    return term.getFullyQualifiedName().equals(tag.getTagFQN());
-  }
-
   @Test
   void unlistedBotsEditPublishesAsBefore(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     TestBot listed = TestBot.create(ns, "lst");
     TestBot other = TestBot.create(ns, "oth");
     deployWorkflow(ns, ENFORCE_MODE, glossary, List.of(listed.name()));
@@ -240,7 +137,7 @@ class WorkflowTriggeringBotsIT {
 
   @Test
   void listedBotsChangeStartsOnlyTheWorkflowThatListsIt(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     TestBot bot = TestBot.create(ns, "dfl");
     WorkflowDefinition listing = deployWorkflow(ns, DEFAULT_MODE, glossary, List.of(bot.name()));
     deployWorkflow(ns, DEFAULT_MODE, glossary, List.of());
@@ -258,7 +155,7 @@ class WorkflowTriggeringBotsIT {
 
   @Test
   void systemBotCannotBeListed(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     InvalidRequestException error =
         assertThrows(
             InvalidRequestException.class,
@@ -268,7 +165,7 @@ class WorkflowTriggeringBotsIT {
 
   @Test
   void applicationsBotCannotBeListed(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     String applicationBot = applicationBotName("SearchIndexingApplication");
     InvalidRequestException error =
         assertThrows(
@@ -279,7 +176,7 @@ class WorkflowTriggeringBotsIT {
 
   @Test
   void updateThatListsASystemBotIsRefused(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     WorkflowDefinition workflow = deployWorkflow(ns, DEFAULT_MODE, glossary, List.of());
     CreateWorkflowDefinition update =
         workflowRequest(workflow.getName(), DEFAULT_MODE, glossary, List.of("governance-bot"));
@@ -373,7 +270,7 @@ class WorkflowTriggeringBotsIT {
   }
 
   /** A bot an admin created, with a client that writes as it. */
-  private record TestBot(String name, String userName, OpenMetadataClient client) {
+  record TestBot(String name, String userName, OpenMetadataClient client) {
     static TestBot create(TestNamespace ns, String suffix) {
       // JwtFilter resolves a bot's user name from its email local-part, so the two match.
       String userName = "trigbot%s%s".formatted(suffix, ns.shortPrefix());

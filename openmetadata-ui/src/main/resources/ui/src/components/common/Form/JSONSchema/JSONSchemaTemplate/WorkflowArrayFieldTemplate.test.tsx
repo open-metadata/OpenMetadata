@@ -33,6 +33,32 @@ const mockWorkflowArrayFieldTemplateProps: FieldProps = {
 };
 
 describe('Test WorkflowArrayFieldTemplate Component', () => {
+  it.each([
+    ['systemMetricsJobProjectIds', undefined, false],
+    ['metrics', ['system', 'rowCount'], true],
+  ] as const)(
+    'shows a search icon only for searchable lists (%s)',
+    (name, choices, searchable) => {
+      render(
+        <WorkflowArrayFieldTemplate
+          {...mockWorkflowArrayFieldTemplateProps}
+          formData={[]}
+          name={name}
+          schema={{
+            type: 'array',
+            items: { type: 'string', enum: choices && [...choices] },
+          }}
+        />
+      );
+
+      const field = screen.getByTestId(
+        'workflow-array-field-root/workflow-array-field-template'
+      );
+
+      expect(Boolean(field.querySelector('svg'))).toBe(searchable);
+    }
+  );
+
   it('Should render workflow array field component', async () => {
     render(
       <WorkflowArrayFieldTemplate {...mockWorkflowArrayFieldTemplateProps} />

@@ -563,15 +563,43 @@ These go red on the PR. Update them in the same change:
 
 ## Tests
 
+### Tests in this PR
+
+Read the PR's Test plan first. Then fill this table in the review summary, one row per test the PR
+adds, changes or deletes:
+
+| Test | Kind | Package | Behaviour it proves | Verdict |
+
+Verdict is one of: keep; wrong kind (E2, `.claude/rules/java-tests.md`); wrong package (R8, I9,
+`.claude/rules/java-it.md`); duplicate of <test> (E5); cannot fail (E4); drop (name the rule); a
+changed behaviour with no test (E11).
+
+Severity:
+- 🔴 A changed behaviour with no test; a test that cannot fail; a test whose only assertion is a
+  mock call (E4).
+- 🔴 Production code changed only so a test can reach it (U5): a member widened to protected or
+  public, `@VisibleForTesting` on anything but a package-private member, or a member, parameter,
+  flag or branch that only tests use.
+- 🔴 An IT that changes or asserts on state it did not create (R3, R4; I1, I2), or a new serial
+  class whose subject is not server-wide or whose Javadoc does not say why (I5).
+- 🔴 A test of the wrong kind in the merge-queue lanes (a benchmark, a test that needs no server);
+  a lane or kind tag on a method; an IT taken out of the merge queue because it is slow (R1, I10).
+- 🔴 A new test that matches a playbook pattern P1 to P17 (`openmetadata-integration-tests/IT_PLAYBOOK.md`,
+  section 3), unless an interim rule allows its shape (E3, I5, I10, R2a, R2b, R2c).
+- 🟡 Over-testing (E1, E3, E5): name the test to drop or merge.
+- 🟡 Logic in a test or an unclear failure message (E8), including an unnamed wait (I7); large data
+  without a reason (E10); a parameterized case with no name for its case, or a one-case
+  `@ParameterizedTest` (E12).
+
 ### Which change needs which test
 
 | Change | The test that must exist |
 |---|---|
-| A new or changed endpoint, query param or payload | An IT in `openmetadata-integration-tests/` asserting the exact status and body, including the 403 path and paging |
+| A new or changed endpoint, query param or payload | An IT for each behaviour the change adds or alters, asserting the exact status and body. Create, get, patch, delete, list, paging, fields and 403 come from the conformance check (E3); until it exists, from `BaseEntityIT` |
 | A governance, authorization or write-path fix | A regression IT that fails before the fix (null PATCH, omitted PUT field, bulk, inherited fields) |
 | A security bypass, or a new read path that must mask | A REST and MCP regression for a reader who can view the entity but not the PII |
 | A workflow node or trigger change | An IT that runs the real Flowable process; unit tests cannot prove the call-activity output mapping |
-| A SQL migration, collation or index change | Testcontainers on MySQL **and** Postgres, with legacy rows, version snapshots and a no-op second run |
+| A SQL migration, collation or index change | An IT whose `@World` declares a starting schema, run on the MySQL and Postgres profiles, with legacy rows and a no-op second run. Until `@World` exists: an IT placed and laned as `.claude/rules/java-it.md` I9 and I10 say, on both profiles, with legacy rows and a no-op second run |
 | A search field, mapping or refresh change | An IT on a real engine, including documents written in the old shape |
 | A switch or mapping that gains a value | A case in the existing table-driven test |
 | A page's behaviour, or a fix to the classic page and its AI-mode twin | A browser test (`*.browser.test.tsx`) for each surface, asserting what the user sees and the request the page sent |
@@ -611,12 +639,18 @@ Ask which assertion goes red if the fix is reverted. The shapes seen in this win
 
 - **Shared state.**
   - Mutating a shared `@BeforeAll` fixture that another method asserts on, in a concurrently run IT
-    class.
+    class (I11), or data one parameterized case shares with another (E12).
   - PATCHing the shared `admin` user's roles while other specs run.
   - Deleting fixtures you did not create (KPIs, tags).
   - Comparing counts against totals that other workers change.
-  - An IT that touches process-global state needs `@Isolated` or a shared `@ResourceLock`;
-    `@Execution(SAME_THREAD)` serializes only within the class.
+  - Changing, or asserting on, state the test did not create. An IT creates its own data under its
+    `TestNamespace` and filters every list, search, count and event check to that data. A new
+    `@Isolated`, GLOBAL `@ResourceLock` or `@Tag(TestLane.SERIAL)` makes the whole suite wait. It is
+    a 🔴 finding unless the class's subject is server-wide (`.claude/rules/java-it.md`, I5) and its
+    Javadoc names the shared state and why it cannot be scoped. A resource that a few
+    known classes share takes a named `@ResourceLock` from `SharedResourceLocks`, on every class
+    that writes it (READ_WRITE) or reads it (READ). `@Execution(SAME_THREAD)` serializes only
+    within the class.
 - **Construction and cleanup.** Create entities in `beforeAll`, not at module scope (a 409 on
   retry). Register cleanup before the fallible create, in a `finally`. A `beforeAll` runs once per
   worker group, not once per file.
@@ -628,6 +662,8 @@ Ask which assertion goes red if the fix is reverted. The shapes seen in this win
   - Never re-click a toggle inside a retry; check `aria-expanded` on the real trigger.
   - Sleeps in disguise (`awaitQuietly` on a latch nobody counts down) are still sleeps.
   - An exception inside `Awaitility.untilAsserted` aborts the poll on the first attempt.
+  - A Java wait without an alias, a literal timeout, or a `during(...)` window that does not prove
+    an absence (I7).
 - **Eventual consistency.** Wait for every fixture you assert on to be indexed, not just the last
   one. Filter polls by your own FQN instead of relying on default page limits. A refetch that
   races a 202 background delete reads stale data.
@@ -772,8 +808,6 @@ Anything below is enforced by CI, or authors rejected it repeatedly in this wind
   (ADR:2026-11-20-a-method-returns-once): a new or changed production method with more than one
   `return`, or a `return` that is not its last statement, is a 🟡 finding. Throws are fine. Size
   rules target production code, not tests or verbatim backports.
-- **`@Isolated` or `@Execution(SAME_THREAD)`** on an IT that touches process-global state. That is a
-  supported group (74 IT files use it), not a breach of the concurrent-IT rule.
 - **Icon imports**, except a net-new import of a glyph that `@openmetadata/ui-core-components/icons`
   already exports. Never flag service logos routed through `ServiceIconUtils.ts`.
 - **Backports byte-identical to `main`.** Review only whether the backport builds and behaves on the

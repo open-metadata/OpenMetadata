@@ -114,6 +114,22 @@ public interface GovernanceDAOs {
     List<String> listSubtreesIds(
         @Define("condition") String condition, @BindMap Map<String, String> bindings);
 
+    /**
+     * A page of the ids of the domains below the one whose name hash is {@code fqnHash}, at every
+     * level, after {@code afterId} in id order.
+     */
+    default List<String> listDescendantIdsAfter(String fqnHash, String afterId, int limit) {
+      return listIdsByFqnHashAfter(fqnHash + ".%", afterId, limit);
+    }
+
+    @SqlQuery(
+        "SELECT id FROM domain_entity WHERE fqnHash LIKE :fqnHashPattern AND id > :afterId "
+            + "ORDER BY id LIMIT :limit")
+    List<String> listIdsByFqnHashAfter(
+        @Bind("fqnHashPattern") String fqnHashPattern,
+        @Bind("afterId") String afterId,
+        @Bind("limit") int limit);
+
     @Override
     default int listCount(ListFilter filter) {
       String condition = filter.getConditionForEntity(getTableName());

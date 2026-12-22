@@ -35,6 +35,7 @@ from metadata.profiler.orm.functions.table_metric_computer import (
     ImpalaTableMetricComputer,
     MSSQLTableMetricComputer,
     MySQLTableMetricComputer,
+    PostgresTableMetricComputer,
     SAPHanaTableMetricComputer,
     TeradataTableMetricComputer,
     TrinoTableMetricComputer,
@@ -1075,3 +1076,40 @@ class TestMySQLTableMetricComputer:
     def test_missing_catalog_row_returns_none(self):
         result = self._run_doris_metric_computer(table_rows=None, include_catalog_row=False)
         assert result is None
+
+
+class TestPostgresTableMetricComputer:
+    @pytest.mark.parametrize("table_type", [TableType.Regular, TableType.View])
+    def test_unanalyzed_reltuples_falls_back_to_counting(self, table_type):
+        """pg_class.reltuples is -1 until a table is analyzed, and always for a view on PostgreSQL 14+."""
+        session = _build_mock_session()
+        session.execute.return_value.first.return_value = MagicMock(rowCount=-1)
+        computer = _build_computer(session, PostgresTableMetricComputer, table_type=table_type)
+        with patch.object(BaseTableMetricComputer, "compute", return_value="fallback"):
+            assert computer.compute() == "fallback"
+
+    def test_analyzed_reltuples_is_returned(self):
+        session = _build_mock_session()
+        result = MagicMock(rowCount=5)
+        session.execute.return_value.first.return_value = result
+        computer = _build_computer(session, PostgresTableMetricComputer)
+        with patch.object(BaseTableMetricComputer, "compute", return_value="fallback"):
+            assert computer.compute() is result
+
+
+class TestMSSQLTableMetricComputer:
+    def test_view_is_counted_directly(self):
+        """sys.tables holds no views, so the DMV query would find no row for one."""
+        session = _build_mock_session()
+        computer = _build_computer(session, MSSQLTableMetricComputer, table_type=TableType.View)
+        with patch.object(BaseTableMetricComputer, "compute", return_value="fallback"):
+            assert computer.compute() == "fallback"
+        session.execute.assert_not_called()
+
+    def test_table_reads_the_dmvs(self):
+        session = _build_mock_session()
+        result = MagicMock(rowCount=5)
+        session.execute.return_value.first.return_value = result
+        computer = _build_computer(session, MSSQLTableMetricComputer)
+        assert computer.compute() is result
+        assert "dm_db_partition_stats" in _emitted(session)

@@ -104,6 +104,8 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
    */
   static final Set<String> LINKABLE_ASSET_TYPES =
       Set.of(
+          Entity.AI_APPLICATION,
+          Entity.AI_SKILL,
           Entity.API_COLLECTION,
           Entity.API_ENDPOINT,
           Entity.CHART,
@@ -114,9 +116,12 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
           Entity.DATABASE_SCHEMA,
           Entity.DIRECTORY,
           Entity.FILE,
+          Entity.LLM_MODEL,
+          Entity.MCP_SERVER,
           Entity.METRIC,
           Entity.MLMODEL,
           Entity.PIPELINE,
+          Entity.PROMPT_TEMPLATE,
           Entity.SEARCH_INDEX,
           Entity.SPREADSHEET,
           Entity.STORED_PROCEDURE,

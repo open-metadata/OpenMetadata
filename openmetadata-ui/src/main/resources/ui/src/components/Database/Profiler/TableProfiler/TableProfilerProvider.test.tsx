@@ -89,12 +89,6 @@ jest.mock('../../../../constants/profiler.constant', () => ({
   },
 }));
 
-jest.mock('../../../../constants/DataInsight.constants', () => ({
-  INITIAL_CHART_FILTER: {
-    startTs: 1710825218156,
-    endTs: 1711084418157,
-  },
-}));
 jest.mock('./ProfilerSettingsModal/ProfilerSettingsModal', () =>
   jest.fn().mockReturnValue(<div>ProfilerSettingsModal.component</div>)
 );

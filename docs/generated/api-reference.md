@@ -13,7 +13,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 - Source is the annotations, **not** `openapi.yml` (a config stub with no endpoints; the
   full spec is assembled at runtime by Dropwizard).
 
-**2049 endpoints** across 76 resource packages · 2039 carry a summary.
+**2067 endpoints** across 76 resource packages · 2057 carry a summary.
 
 ## (root)
 
@@ -84,7 +84,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `POST` | `/v1/aiGovernance/{entityType}/{id}/approve` | Approve a PendingApproval AI asset |
 | `GET` | `/v1/aiGovernance/{entityType}/{id}/policyStatus` | Evaluate AI governance policies attached to an asset |
 | `POST` | `/v1/aiGovernance/{entityType}/{id}/reject` | Reject a PendingApproval AI asset |
-| `POST` | `/v1/aiGovernance/{entityType}/{id}/submitForReview` | Flip an AI asset's registrationStatus to PendingApproval |
+| `POST` | `/v1/aiGovernance/{entityType}/{id}/submitForReview` | Submit a registry asset for review |
 | `GET` | `/v1/aiGovernanceFrameworks` | List frameworks |
 | `POST` | `/v1/aiGovernanceFrameworks` | Create a framework |
 | `PUT` | `/v1/aiGovernanceFrameworks` | Create or update a framework |
@@ -109,6 +109,22 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `DELETE` | `/v1/aiGovernancePolicies/{id}/followers/{userId}` | Remove a follower |
 | `GET` | `/v1/aiGovernancePolicies/{id}/versions` | List AI governance policy versions |
 | `GET` | `/v1/aiGovernancePolicies/{id}/versions/{version}` | Get a version of the AI governance policy |
+| `GET` | `/v1/aiSkills` | List AI skills |
+| `POST` | `/v1/aiSkills` | Create an AI skill |
+| `PUT` | `/v1/aiSkills` | Create or update an AI skill |
+| `DELETE` | `/v1/aiSkills/name/{fqn}` | Delete an AI skill by fully qualified name |
+| `GET` | `/v1/aiSkills/name/{fqn}` | Get an AI skill by fully qualified name |
+| `PATCH` | `/v1/aiSkills/name/{fqn}` | Update an AI skill by fully qualified name |
+| `PUT` | `/v1/aiSkills/restore` | Restore a soft-deleted AI skill |
+| `DELETE` | `/v1/aiSkills/{id}` | Delete an AI skill by ID |
+| `GET` | `/v1/aiSkills/{id}` | Get an AI skill by ID |
+| `PATCH` | `/v1/aiSkills/{id}` | Update an AI skill by ID |
+| `PUT` | `/v1/aiSkills/{id}/followers` | Follow an AI skill |
+| `DELETE` | `/v1/aiSkills/{id}/followers/{userId}` | Unfollow an AI skill |
+| `GET` | `/v1/aiSkills/{id}/published` | Get the last approved skill package |
+| `GET` | `/v1/aiSkills/{id}/versions` | List AI skill versions |
+| `GET` | `/v1/aiSkills/{id}/versions/{version}` | Get an AI skill version |
+| `PUT` | `/v1/aiSkills/{id}/vote` | Update the caller's vote on an AI skill |
 | `GET` | `/v1/auditReports` | List audit reports |
 | `POST` | `/v1/auditReports` | Submit a new audit pack job |
 | `PUT` | `/v1/auditReports` | Create or update an audit report |
@@ -1107,6 +1123,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/glossaryTerms/ontology/data` | Get a bounded page of ontology data clusters |
 | `GET` | `/v1/glossaryTerms/ontology/summary` | Get the bounded ontology health summary |
 | `GET` | `/v1/glossaryTerms/relationTypes/usage` | Get usage counts for all relation types |
+| `GET` | `/v1/glossaryTerms/relationsGraph` | Page readable glossary terms and their immediate neighbors |
 | `PUT` | `/v1/glossaryTerms/restore` | Restore a soft deleted glossary term |
 | `GET` | `/v1/glossaryTerms/search` | Search glossary terms with pagination |
 | `DELETE` | `/v1/glossaryTerms/{id}` | Delete a glossary term by Id |
@@ -2414,6 +2431,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/metadata/types/fields/workflowTriggerFields` | Get workflow trigger fields |
 | `GET` | `/v1/metadata/types/fields/{entityType}` |  |
 | `GET` | `/v1/metadata/types/lifecycleStages` | Get entity lifecycle stages |
+| `GET` | `/v1/metadata/types/lifecycleStages/{entityType}/{id}/requestableStages` | Get the stages a user can request for an entity |
 | `GET` | `/v1/metadata/types/name/{entityType}/customProperties` | Get custom properties for an entity type |
 | `PATCH` | `/v1/metadata/types/name/{fqn}` | Update a type using name. |
 | `DELETE` | `/v1/metadata/types/name/{name}` | Delete a type by name |
