@@ -132,6 +132,23 @@ public class LineageEdgeAuthorizationIT {
   }
 
   @Test
+  void deleteByName_deniedUpstream_isForbiddenWithoutTellingThatDownstreamIsMissing(
+      TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table from = createTable(ns, schema, "from", List.of());
+    End missing =
+        new End(
+            Entity.TABLE,
+            FullyQualifiedName.add(schema.getFullyQualifiedName(), ns.prefix("missing")));
+    OpenMetadataClient cannotEdit =
+        DenyPolicyPrincipals.clientDenied(
+            ns.shortPrefix("delorder"), Entity.TABLE, MetadataOperation.EDIT_LINEAGE);
+    String edge = byNamePath(new End(Entity.TABLE, from.getFullyQualifiedName()), missing);
+
+    assertStatus(cannotEdit, 403, HttpMethod.DELETE, LINEAGE_PATH + edge, null, null);
+  }
+
+  @Test
   void edgeWrite_ownerConditionedDeny_seesDirectAndInheritedOwners(TestNamespace ns) {
     User user =
         DenyPolicyPrincipals.userDeniedWhen(

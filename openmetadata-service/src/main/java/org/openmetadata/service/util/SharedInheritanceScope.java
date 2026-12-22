@@ -33,6 +33,7 @@ import org.openmetadata.service.util.EntityUtil.Fields;
  */
 public final class SharedInheritanceScope implements AutoCloseable {
 
+  /** Dropping the oldest ancestor past this only costs another load. */
   private static final int MAX_ANCESTORS = 100;
 
   private static final ThreadLocal<SharedInheritanceScope> CURRENT = new ThreadLocal<>();
@@ -43,29 +44,30 @@ public final class SharedInheritanceScope implements AutoCloseable {
   private final Map<AncestorKey, EntityInterface<?>> ancestors =
       new LinkedHashMap<>() {
         @Override
-        protected boolean removeEldestEntry(Map.Entry<AncestorKey, EntityInterface<?>> eldest) {
+        protected boolean removeEldestEntry(
+            final Map.Entry<AncestorKey, EntityInterface<?>> eldest) {
           return size() > MAX_ANCESTORS;
         }
       };
 
-  private SharedInheritanceScope(SharedInheritanceScope enclosing) {
+  private SharedInheritanceScope(final SharedInheritanceScope enclosing) {
     this.enclosing = enclosing;
   }
 
   public static SharedInheritanceScope open() {
-    SharedInheritanceScope scope = new SharedInheritanceScope(CURRENT.get());
+    final SharedInheritanceScope scope = new SharedInheritanceScope(CURRENT.get());
     CURRENT.set(scope);
     return scope;
   }
 
   /** The ancestor loaded earlier in the open scope, else what {@code loader} returns. */
   public static EntityInterface<?> load(
-      String entityType,
-      UUID id,
-      Fields fields,
-      Include include,
-      Supplier<? extends EntityInterface<?>> loader) {
-    SharedInheritanceScope scope = CURRENT.get();
+      final String entityType,
+      final UUID id,
+      final Fields fields,
+      final Include include,
+      final Supplier<? extends EntityInterface<?>> loader) {
+    final SharedInheritanceScope scope = CURRENT.get();
     return scope == null
         ? loader.get()
         : scope.loadOnce(
@@ -73,7 +75,7 @@ public final class SharedInheritanceScope implements AutoCloseable {
   }
 
   private EntityInterface<?> loadOnce(
-      AncestorKey key, Supplier<? extends EntityInterface<?>> loader) {
+      final AncestorKey key, final Supplier<? extends EntityInterface<?>> loader) {
     EntityInterface<?> ancestor = ancestors.get(key);
     if (ancestor == null) {
       // Not computeIfAbsent: loading an ancestor loads its own parent through this same map.

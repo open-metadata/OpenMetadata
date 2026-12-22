@@ -1247,8 +1247,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * {@link #inheritTags} would drop the parent's tags, and asking for them makes every further
    * ancestor load its own.
    */
-  protected final String inheritableFieldsFor(Fields fields, String parentEntityType) {
-    String inheritableFields = getInheritableFields(parentEntityType);
+  protected final String inheritableFieldsFor(final Fields fields, final String parentEntityType) {
+    final String inheritableFields = getInheritableFields(parentEntityType);
     return inheritableFields == null || requiresParentForPropagatedTags(fields)
         ? inheritableFields
         : Arrays.stream(inheritableFields.split(","))
@@ -1435,15 +1435,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * asks the next ancestor for tags alone, and a read without tags never asks for them.
    */
   private String projectInheritanceFields(Fields fields, String parentEntityType) {
-    boolean needsTags = requiresParentForPropagatedTags(fields);
-    List<String> inheritableFields =
+    final boolean needsTags = requiresParentForPropagatedTags(fields);
+    final List<String> inheritableFields =
         Arrays.stream(Objects.requireNonNullElse(getInheritableFields(), "").split(","))
             .map(String::trim)
             .filter(field -> !field.isEmpty())
             .toList();
-    List<String> requested =
+    final List<String> requested =
         fields == null ? List.of() : inheritableFields.stream().filter(fields::contains).toList();
-    String projected =
+    final String projected =
         String.join(",", requested.isEmpty() && !needsTags ? inheritableFields : requested);
     return needsTags ? withPropagatedTags(projected, parentEntityType) : projected;
   }

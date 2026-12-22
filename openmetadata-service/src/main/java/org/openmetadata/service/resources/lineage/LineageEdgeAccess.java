@@ -96,23 +96,23 @@ public final class LineageEdgeAccess {
    * first end is not told whether the second exists.
    */
   ResolvedEdge resolveAndAuthorizeInTurn(
-      SecurityContext securityContext,
-      LineageEnd from,
-      LineageEnd to,
-      MetadataOperation operation) {
+      final SecurityContext securityContext,
+      final LineageEnd from,
+      final LineageEnd to,
+      final MetadataOperation operation) {
     try (SharedInheritanceScope ignored = SharedInheritanceScope.open()) {
-      EntityReference resolvedFrom = resolveAndAuthorize(securityContext, from, operation);
-      EntityReference resolvedTo = resolveAndAuthorize(securityContext, to, operation);
+      final EntityReference resolvedFrom = resolveAndAuthorize(securityContext, from, operation);
+      final EntityReference resolvedTo = resolveAndAuthorize(securityContext, to, operation);
       return new ResolvedEdge(resolvedFrom, resolvedTo);
     }
   }
 
   /** Authorizes both ends of an edge named by id, loading the ancestors they share once. */
   public static void authorizeEdge(
-      Authorizer authorizer,
-      SecurityContext context,
-      EntitiesEdge edge,
-      MetadataOperation operation) {
+      final Authorizer authorizer,
+      final SecurityContext context,
+      final EntitiesEdge edge,
+      final MetadataOperation operation) {
     try (SharedInheritanceScope ignored = SharedInheritanceScope.open()) {
       authorizeReference(authorizer, context, edge.getFromEntity(), operation);
       authorizeReference(authorizer, context, edge.getToEntity(), operation);

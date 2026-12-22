@@ -652,7 +652,7 @@ public final class Entity {
   public static <T> T getEntityForInheritance(
       String entityType, UUID id, String fields, Include include) {
     EntityRepository<?> repo = Entity.getEntityRepository(entityType);
-    Fields parentFields = repo.getFields(fields);
+    final Fields parentFields = repo.getFields(fields);
     return (T)
         SharedInheritanceScope.load(
             entityType,

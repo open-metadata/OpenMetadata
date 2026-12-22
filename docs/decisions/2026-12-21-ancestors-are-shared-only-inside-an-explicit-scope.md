@@ -25,6 +25,10 @@ and approval workflows left terms in Draft.
 - A scope is opened with try-with-resources around reads that belong to one decision. It never
   spans a write or a transaction. Today only `LineageEdgeAccess` opens one, to authorize both ends
   of an edge: on every edge route and for the MCP lineage tool. The re-read of the ends under the lineage write lock stays unshared.
+- A scope keeps at most 100 ancestors and drops the oldest first. An edge check normally needs fewer than
+  ten: each end has two or three ancestors, held once per set of fields. The cap only bounds a
+  future caller that authorizes many entities in one scope. A dropped ancestor is loaded again, so
+  the cap can cost a query but never change a result.
 - An ancestor is loaded with `tags` only when the read asks for `tags`.
 
 ## Consequences

@@ -165,7 +165,7 @@ public class LineageResource {
   }
 
   private static EntitiesEdge edgeBetween(
-      String fromEntity, UUID fromId, String toEntity, UUID toId) {
+      final String fromEntity, final UUID fromId, final String toEntity, final UUID toId) {
     return new EntitiesEdge()
         .withFromEntity(new EntityReference().withType(fromEntity).withId(fromId))
         .withToEntity(new EntityReference().withType(toEntity).withId(toId));

@@ -350,12 +350,12 @@ public class TableRepository extends EntityRepository<Table> {
     }
   }
 
-  private void inheritFromSchema(Table table, Fields fields) {
-    boolean needsOwnersOrDomains = requiresParentForOwnersOrDomains(table, fields);
-    boolean needsRetention =
+  private void inheritFromSchema(final Table table, final Fields fields) {
+    final boolean needsOwnersOrDomains = requiresParentForOwnersOrDomains(table, fields);
+    final boolean needsRetention =
         shouldResolveRetentionInheritance(fields) && table.getRetentionPeriod() == null;
-    boolean needsTags = requiresParentForPropagatedTags(fields) && hasTaggedAncestor(table);
-    DatabaseSchema schema =
+    final boolean needsTags = requiresParentForPropagatedTags(fields) && hasTaggedAncestor(table);
+    final DatabaseSchema schema =
         needsOwnersOrDomains || needsRetention || needsTags
             ? loadInheritanceParentLeniently(
                 table.getDatabaseSchema(),
@@ -381,8 +381,8 @@ public class TableRepository extends EntityRepository<Table> {
    * which costs several queries for each. It uses the names of the resolved parent references: the
    * prefix of the table's own name can be stale on a legacy row. An unresolved parent is loaded.
    */
-  private boolean hasTaggedAncestor(Table table) {
-    List<String> ancestors =
+  private boolean hasTaggedAncestor(final Table table) {
+    final List<String> ancestors =
         Stream.of(table.getDatabaseSchema(), table.getDatabase(), table.getService())
             .filter(Objects::nonNull)
             .map(EntityReference::getFullyQualifiedName)
