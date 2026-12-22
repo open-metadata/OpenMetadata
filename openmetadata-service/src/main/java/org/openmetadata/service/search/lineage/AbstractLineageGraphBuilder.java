@@ -76,7 +76,10 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
    */
   private static final long WALK_CACHE_MAX_NODES = 300_000;
 
-  /** Long enough to page and filter one impact analysis without walking it again. */
+  /**
+   * Long enough to page and filter one impact analysis without walking it again
+   * (ADR:2026-12-22-impact-analysis-counts-each-asset-once-from-one-cached-walk).
+   */
   private static final Duration WALK_CACHE_TTL = Duration.ofMinutes(2);
 
   protected final LineageGraphConfiguration config;
