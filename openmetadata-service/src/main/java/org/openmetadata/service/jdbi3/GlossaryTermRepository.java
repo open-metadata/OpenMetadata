@@ -331,23 +331,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
               .collect(Collectors.toList());
     }
 
-    Map<String, Integer> glossaryTermAssetCounts = new HashMap<>();
-
-    for (String fqn : fqns) {
-      InheritedFieldQuery query = InheritedFieldQuery.forGlossaryTerm(fqn, 0, 0).forCaller(caller);
-
-      Integer count =
-          inheritedFieldEntitySearch.getCountForField(
-              query,
-              () -> {
-                LOG.warn("Search fallback for glossary term {} asset count. Returning 0.", fqn);
-                return 0;
-              });
-
-      glossaryTermAssetCounts.put(fqn, count);
-    }
-
-    return glossaryTermAssetCounts;
+    return inheritedFieldEntitySearch.getTagAssetCounts(fqns, caller);
   }
 
   public OntologyDataGraph getOntologyDataGraph(
@@ -2276,7 +2260,8 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     // displayName change
     if (!Objects.equals(original.getFullyQualifiedName(), updated.getFullyQualifiedName())
         || !Objects.equals(original.getDisplayName(), updated.getDisplayName())) {
-      updateAssetIndexes(original.getFullyQualifiedName(), updated.getFullyQualifiedName());
+      updateAssetIndexes(
+          updated.getId(), original.getFullyQualifiedName(), updated.getFullyQualifiedName());
     }
   }
 
@@ -2902,7 +2887,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     }
   }
 
-  private void updateAssetIndexes(String oldFqn, String newFqn) {
+  private void updateAssetIndexes(UUID id, String oldFqn, String newFqn) {
     searchRepository.deferIfFlushScopeActive(
         () ->
             searchRepository
@@ -2912,6 +2897,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
         null,
         newFqn,
         Entity.GLOSSARY_TERM);
+    searchRepository.refreshChunkAccessAfterRename(Entity.GLOSSARY_TERM, id, oldFqn, newFqn);
   }
 
   private void updateEntityLinks(String oldFqn, String newFqn, GlossaryTerm updated) {
@@ -3693,7 +3679,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
       if (parentChanged || glossaryChanged || nameChanged) {
         invalidateTerm(updated.getId());
-        updateAssetIndexes(oldFqn, newFqn);
+        updateAssetIndexes(updated.getId(), oldFqn, newFqn);
       }
 
       EntityRepository.finishInvalidateCacheForRenameCascade(Entity.GLOSSARY_TERM, renamedTerms);
@@ -3761,7 +3747,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
             "parent", original.getParent(), updated.getParent(), true, entityReferenceMatch);
         invalidateTerm(updated.getId());
       }
-      updateAssetIndexes(oldFqn, newFqn);
+      updateAssetIndexes(updated.getId(), oldFqn, newFqn);
 
       EntityRepository.finishInvalidateCacheForRenameCascade(Entity.GLOSSARY_TERM, renamedTerms);
       reindexRenamedDescendants(Entity.GLOSSARY_TERM, renamedTerms, newFqn);

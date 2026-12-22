@@ -69,6 +69,7 @@ import org.openmetadata.service.jdbi3.TaskRepository;
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 public class IndependentOntologyReviewRuleIT extends BaseOntologyApprovalIT {
+  private static final Duration TRANSITIONS_TIMEOUT = Duration.ofSeconds(30);
   private static final String LOOKS_RIGHT = "Looks right";
   private static final String RENAME_FUNDS_TRANSFER = "Rename Funds Transfer";
   private static final String RELEASE = "ontologyRelease";
@@ -762,8 +763,8 @@ public class IndependentOntologyReviewRuleIT extends BaseOntologyApprovalIT {
   }
 
   private static void awaitTransitions(final Task task) {
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(30))
+    Awaitility.await("two available transitions on task " + task.getId())
+        .atMost(TRANSITIONS_TIMEOUT)
         .pollInterval(Duration.ofMillis(100))
         .until(
             () -> {

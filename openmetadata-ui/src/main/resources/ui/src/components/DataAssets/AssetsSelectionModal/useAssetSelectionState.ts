@@ -208,17 +208,20 @@ export const useAssetSelectionState = ({
   // alone decides which names match.
   const searchText = exactName ? '' : search;
 
+  // The quick filters count options against this too, so they offer only types the list can show.
+  const assetsFilter = useMemo(
+    () => getCombinedQueryFilterObject(queryFilter, assetsFilterFor(type)),
+    [queryFilter, type]
+  );
+
   const combinedQueryFilter = useMemo(
     () =>
       getCombinedQueryFilterObject(
-        getCombinedQueryFilterObject(
-          queryFilter,
-          quickFilterQuery,
-          assetsFilterFor(type)
-        ),
+        assetsFilter,
+        quickFilterQuery,
         exactName ? exactNameFilterFor(exactName) : undefined
       ),
-    [queryFilter, quickFilterQuery, type, exactName]
+    [assetsFilter, quickFilterQuery, exactName]
   );
 
   const fetchEntities = useCallback(
@@ -734,7 +737,8 @@ export const useAssetSelectionState = ({
   }, [socket, handleTerminalActivity]);
 
   return {
-    assetsFilter: assetsFilterFor(type),
+    assetsFilter,
+    activeFilter,
     activeEntity,
     search,
     setSearch,
