@@ -953,25 +953,33 @@ export const getSSOUISchema = (
     : getEnableSelfSignupField();
 
   const examples = SSO_PROVIDER_PLACEHOLDERS[provider];
+  const providerOidc = providerSchema.oidcConfiguration as
+    | UISchemaObject
+    | undefined;
+  // Placeholders go on top of the provider's own field settings, so a field it hides stays hidden
   const examplePlaceholders = examples && {
     authority: {
       ...COMMON_FIELD_TITLES.authority,
+      ...(providerSchema.authority as UISchemaField | undefined),
       'ui:placeholder': getExamplePlaceholder(examples.authority),
     },
     clientId: {
       ...COMMON_UI_FIELDS.clientId,
+      ...(providerSchema.clientId as UISchemaField | undefined),
       'ui:placeholder': getExamplePlaceholder(examples.clientId),
     },
     // Custom OIDC has no provider schema, so the section title comes from here
     oidcConfiguration: {
       ...COMMON_UI_FIELDS.oidcConfiguration,
-      ...(providerSchema.oidcConfiguration as UISchemaObject | undefined),
+      ...providerOidc,
       id: {
         ...COMMON_UI_FIELDS.oidcClientId,
+        ...(providerOidc?.id as UISchemaField | undefined),
         'ui:placeholder': getExamplePlaceholder(examples.clientId),
       },
       discoveryUri: {
         ...COMMON_UI_FIELDS.oidcDiscoveryUri,
+        ...(providerOidc?.discoveryUri as UISchemaField | undefined),
         'ui:placeholder': getExamplePlaceholder(examples.discoveryUri),
       },
     },

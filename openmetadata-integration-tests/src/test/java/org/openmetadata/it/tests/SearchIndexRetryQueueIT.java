@@ -27,11 +27,9 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
@@ -41,6 +39,7 @@ import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.data.Table;
@@ -59,9 +58,12 @@ import org.openmetadata.service.search.SearchIndexRetryWorker;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.util.LineageUtil;
 
+/**
+ * Runs alone ({@link TestLane#SERIAL}): it owns the server's global search retry queue and the
+ * application worker lifecycle, which no test can scope to its own data.
+ */
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
-@Isolated("Owns the global retry queue and application worker lifecycle")
-@Execution(ExecutionMode.SAME_THREAD)
 class SearchIndexRetryQueueIT {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -585,7 +587,7 @@ class SearchIndexRetryQueueIT {
    * a queued reconcile, and only the claims named are renewed.
    */
   @Test
-  void testRenewClaimsKeepsOnlyTheNamedClaimsFromGoingStale(TestNamespace ns) {
+  void testRenewClaimKeepsOnlyTheNamedClaimFromGoingStale(TestNamespace ns) {
     final String entityFqn = ns.prefix("rq") + ".entity";
     final String held = UUID.randomUUID().toString();
     final String other = UUID.randomUUID().toString();
@@ -606,7 +608,7 @@ class SearchIndexRetryQueueIT {
         .pollInterval(Duration.ofMillis(200))
         .untilAsserted(
             () -> {
-              assertEquals(1, retryQueueDAO.renewClaims(List.of(heldToken)));
+              assertEquals(1, retryQueueDAO.renewClaim(held, entityFqn, heldToken));
               assertTrue(claimedAt(held).after(claimedAt(other)));
             });
     retryQueueDAO.recoverStaleInProgress(claimedAt(held));
@@ -645,7 +647,7 @@ class SearchIndexRetryQueueIT {
     assertEquals(Set.of(Entity.FIELD_TAGS), queuedFields(claimed));
     assertEquals(claimed.getClaimToken(), retryQueueDAO.findByEntity(id, fqn).getClaimToken());
     assertTrue(retryQueueDAO.claimPending(1).isEmpty());
-    assertEquals(1, retryQueueDAO.renewClaims(List.of(claimed.getClaimToken())));
+    assertEquals(1, retryQueueDAO.renewClaim(id, fqn, claimed.getClaimToken()));
     assertEquals(0, retryQueueDAO.deleteClaimed(id, fqn, claimed.getClaimToken()));
     assertEquals(
         0,
@@ -678,7 +680,7 @@ class SearchIndexRetryQueueIT {
   }
 
   @Test
-  void testDeferClaimPreservesCountAndJoinedContext(TestNamespace ns) {
+  void testReleaseClaimPreservesCountAndJoinedContext(TestNamespace ns) {
     final EntityReference parent = retryParent(ns);
     final String id = parent.getId().toString();
     final String fqn = parent.getFullyQualifiedName();
@@ -694,18 +696,23 @@ class SearchIndexRetryQueueIT {
             first.getClaimToken()));
     final SearchIndexRetryRecord retry =
         retryQueueDAO.claimCandidate(retryQueueDAO.findByEntity(id, fqn));
-    assertEquals(0, retryQueueDAO.deferClaim(id, fqn, first.getClaimToken()));
-    assertEquals(1, retryQueueDAO.deferClaim(id, fqn, retry.getClaimToken()));
+    assertEquals(0, releaseClaim(id, fqn, first.getClaimToken()));
+    assertEquals(1, releaseClaim(id, fqn, retry.getClaimToken()));
     assertEquals(1, retryQueueDAO.findByEntity(id, fqn).getRetryCount());
     final SearchIndexRetryRecord next =
         retryQueueDAO.claimCandidate(retryQueueDAO.findByEntity(id, fqn));
     SearchIndexRetryQueue.enqueueWithPropagation(
         parent, addedFields(Entity.FIELD_DOMAINS), "second");
-    assertEquals(1, retryQueueDAO.deferClaim(id, fqn, next.getClaimToken()));
+    assertEquals(1, releaseClaim(id, fqn, next.getClaimToken()));
     final SearchIndexRetryRecord pending = retryQueueDAO.findByEntity(id, fqn);
-    assertEquals(SearchIndexRetryQueue.STATUS_PENDING_RETRY_1, pending.getStatus());
+    assertEquals(SearchIndexRetryQueue.STATUS_PENDING_RETRY_2, pending.getStatus());
     assertNull(pending.getClaimToken());
     assertEquals(Set.of(Entity.FIELD_TAGS, Entity.FIELD_DOMAINS), queuedFields(pending));
+  }
+
+  private int releaseClaim(final String id, final String fqn, final String claimToken) {
+    return retryQueueDAO.releaseClaim(
+        id, fqn, SearchIndexRetryQueue.STATUS_PENDING_RETRY_2, claimToken);
   }
 
   @Test
@@ -723,7 +730,7 @@ class SearchIndexRetryQueueIT {
       final SearchIndexRetryRecord claimed =
           retryQueueDAO.claimCandidate(retryQueueDAO.findByEntity(id, fqn));
       if (SearchIndexRetryQueue.STATUS_PENDING_RETRY_2.equals(status)) {
-        assertEquals(1, retryQueueDAO.deferClaim(id, fqn, claimed.getClaimToken()));
+        assertEquals(1, releaseClaim(id, fqn, claimed.getClaimToken()));
       } else {
         assertEquals(1, retryQueueDAO.deleteClaimed(id, fqn, claimed.getClaimToken()));
       }
@@ -926,6 +933,72 @@ class SearchIndexRetryQueueIT {
             1000)
         .stream()
         .filter(record -> record.getEntityId().equals(entityId))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  @Test
+  void aClaimIsRenewedOnlyByItsHolder(TestNamespace ns) {
+    String entityId = UUID.randomUUID().toString();
+    String entityFqn = ns.prefix("rq") + ".entity";
+    String claimToken = UUID.randomUUID().toString();
+    retryQueueDAO.upsert(
+        entityId, entityFqn, "failure", SearchIndexRetryQueue.STATUS_PENDING, "table");
+    retryQueueDAO.claimRecord(
+        entityId, entityFqn, SearchIndexRetryQueue.STATUS_PENDING, claimToken);
+
+    assertEquals(0, retryQueueDAO.renewClaim(entityId, entityFqn, UUID.randomUUID().toString()));
+    assertEquals(1, retryQueueDAO.renewClaim(entityId, entityFqn, claimToken));
+
+    SearchIndexRetryRecord renewed = inProgress(entityId);
+    assertEquals(claimToken, renewed.getClaimToken());
+    assertNotNull(renewed.getClaimedAt());
+    retryQueueDAO.deleteByEntity(entityId, entityFqn);
+    assertEquals(0, retryQueueDAO.renewClaim(entityId, entityFqn, claimToken));
+  }
+
+  @Test
+  void aReleasedClaimIsBackedOffAndKeepsItsAttempts(TestNamespace ns) {
+    String entityId = UUID.randomUUID().toString();
+    String entityFqn = ns.prefix("rq") + ".entity";
+    String claimToken = UUID.randomUUID().toString();
+    retryQueueDAO.upsert(
+        entityId, entityFqn, "failure", SearchIndexRetryQueue.STATUS_PENDING, "table");
+    retryQueueDAO.claimRecord(
+        entityId, entityFqn, SearchIndexRetryQueue.STATUS_PENDING, claimToken);
+    retryQueueDAO.updateFailureAndRetryCount(
+        entityId, entityFqn, "failure", SearchIndexRetryQueue.STATUS_PENDING_RETRY_1, claimToken);
+    String secondClaimToken = UUID.randomUUID().toString();
+    retryQueueDAO.claimRecord(
+        entityId, entityFqn, SearchIndexRetryQueue.STATUS_PENDING_RETRY_1, secondClaimToken);
+
+    assertEquals(
+        0,
+        retryQueueDAO.releaseClaim(
+            entityId, entityFqn, SearchIndexRetryQueue.STATUS_PENDING_RETRY_2, claimToken));
+    assertEquals(
+        1,
+        retryQueueDAO.releaseClaim(
+            entityId, entityFqn, SearchIndexRetryQueue.STATUS_PENDING_RETRY_2, secondClaimToken));
+
+    SearchIndexRetryRecord released =
+        retryQueueDAO.findByStatus(SearchIndexRetryQueue.STATUS_PENDING_RETRY_2, 1000).stream()
+            .filter(r -> r.getEntityId().equals(entityId))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(1, released.getRetryCount(), "a release spends no attempt");
+    assertNull(released.getClaimToken());
+    assertNotNull(released.getClaimedAt(), "the backoff counts from the release");
+    assertTrue(
+        retryQueueDAO.findRetryCandidates(0, 3_600, 1000).stream()
+            .noneMatch(r -> r.getEntityId().equals(entityId)),
+        "not replayed before the backoff has passed");
+    retryQueueDAO.deleteByEntity(entityId, entityFqn);
+  }
+
+  private SearchIndexRetryRecord inProgress(String entityId) {
+    return retryQueueDAO.findByStatus(SearchIndexRetryQueue.STATUS_IN_PROGRESS, 1000).stream()
+        .filter(r -> r.getEntityId().equals(entityId))
         .findFirst()
         .orElseThrow();
   }

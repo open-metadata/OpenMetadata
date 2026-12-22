@@ -186,6 +186,11 @@ class InheritedReferenceReconcilerShutdownAndReplayTest
           public void requeue() {
             throw new AssertionError("Unexpected chunk retry");
           }
+
+          @Override
+          public void released() {
+            throw new AssertionError("Unexpected chunk release");
+          }
         });
   }
 

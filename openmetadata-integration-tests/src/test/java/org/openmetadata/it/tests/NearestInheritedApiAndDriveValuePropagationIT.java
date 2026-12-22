@@ -14,7 +14,6 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.createDomain;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.createOwner;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.ids;
@@ -30,6 +29,7 @@ import java.util.Map;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.APIServiceTestFactory;
 import org.openmetadata.it.factories.DriveServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
@@ -353,10 +353,9 @@ public class NearestInheritedApiAndDriveValuePropagationIT {
                 .withDomains(List.of(serviceDomain.getEntityReference())));
 
     awaitEntry(Entity.SPREADSHEET, live.getId(), DOMAINS, ids(serviceDomain));
-    assertNull(
-        Entity.getCollectionDAO()
-            .searchIndexRetryQueueDAO()
-            .findByEntity(serviceId, service.getFullyQualifiedName()),
+    assertEquals(
+        0,
+        queuedRetries(serviceId, service.getFullyQualifiedName()),
         "the reconcile of the service finished without being sent to the retry queue");
   }
 
@@ -406,6 +405,21 @@ public class NearestInheritedApiAndDriveValuePropagationIT {
     awaitEntry(Entity.SPREADSHEET, atServiceRoot.getId(), DOMAINS, ids(serviceDomain));
     awaitEntry(Entity.DIRECTORY, directory.getId(), DOMAINS, ids(directoryDomain));
     assertEntryStays(Entity.SPREADSHEET, spreadsheet.getId(), DOMAINS, ids(directoryDomain));
+  }
+
+  /** The search retry rows of one entity; the queue API cannot filter by entity. */
+  private static int queuedRetries(final String entityId, final String entityFqn) {
+    return TestSuiteBootstrap.getJdbi()
+        .withHandle(
+            handle ->
+                handle
+                    .createQuery(
+                        "SELECT COUNT(*) FROM search_index_retry_queue "
+                            + "WHERE entityId = :entityId AND entityFqn = :entityFqn")
+                    .bind("entityId", entityId)
+                    .bind("entityFqn", entityFqn)
+                    .mapTo(Integer.class)
+                    .one());
   }
 
   private static Worksheet createWorksheet(

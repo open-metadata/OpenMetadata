@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.tests.TestSuite;
@@ -79,6 +80,15 @@ public class SearchIndexRetryWorker implements Managed {
   private static final long STALE_RECOVERY_INTERVAL_MS = 60_000;
   private static final long STALE_THRESHOLD_MS = 10 * 60 * 1000;
 
+  /**
+   * How long a claim handed to the chunk refresh thread is renewed, counted from the hand-off, so
+   * time spent waiting in the refresh thread's queue counts. A holder listing takes up to
+   * {@code PAGE_WAIT} (10 minutes) a page and the refresh thread works one change at a time; a
+   * refresh not finished by this limit is taken to have stopped making progress, and its claim is
+   * failed as one attempt.
+   */
+  static final long MAX_HELD_CLAIM_MS = 2 * 60 * 60 * 1000;
+
   private final CollectionDAO collectionDAO;
   private final SearchRepository searchRepository;
   private final AtomicBoolean running = new AtomicBoolean(false);
@@ -87,24 +97,40 @@ public class SearchIndexRetryWorker implements Managed {
   private final Object staleRecoveryLock = new Object();
 
   private final long renewalIntervalMillis;
+  private final LongSupplier clock;
   private volatile ScheduledExecutorService claimRenewal;
   private volatile long lastStaleRecoveryAt;
   private volatile long candidateTypesLastRefreshAt;
   private volatile List<String> cachedCandidateEntityTypes = Collections.emptyList();
   private final AtomicInteger consecutiveUnavailableCount = new AtomicInteger();
-  // Renew queued reconciles independently of the consumers. Each claim leaves the set when its
-  // reconcile reports, so the set holds at most the queued changes and the one in progress.
-  private final Set<SearchIndexRetryRecord> heldClaims = ConcurrentHashMap.newKeySet();
+  // Claims kept while the reconcile or chunk refresh a replay queued runs, renewed independently
+  // of the consumers. Each leaves the set when its work reports, its claim is gone, or it expires,
+  // so the set holds at most the queued changes and the ones in progress.
+  private final Set<HeldClaim> heldClaims = ConcurrentHashMap.newKeySet();
 
   public SearchIndexRetryWorker(CollectionDAO collectionDAO, SearchRepository searchRepository) {
-    this(collectionDAO, searchRepository, STALE_RECOVERY_INTERVAL_MS);
+    this(collectionDAO, searchRepository, STALE_RECOVERY_INTERVAL_MS, System::currentTimeMillis);
   }
 
   SearchIndexRetryWorker(
       CollectionDAO collectionDAO, SearchRepository searchRepository, long renewalIntervalMillis) {
+    this(collectionDAO, searchRepository, renewalIntervalMillis, System::currentTimeMillis);
+  }
+
+  SearchIndexRetryWorker(
+      CollectionDAO collectionDAO, SearchRepository searchRepository, LongSupplier clock) {
+    this(collectionDAO, searchRepository, STALE_RECOVERY_INTERVAL_MS, clock);
+  }
+
+  private SearchIndexRetryWorker(
+      CollectionDAO collectionDAO,
+      SearchRepository searchRepository,
+      long renewalIntervalMillis,
+      LongSupplier clock) {
     this.collectionDAO = collectionDAO;
     this.searchRepository = searchRepository;
     this.renewalIntervalMillis = renewalIntervalMillis;
+    this.clock = clock;
   }
 
   // ---------------------------------------------------------------------------
@@ -218,32 +244,34 @@ public class SearchIndexRetryWorker implements Managed {
         searchRepository.reindexOntologyTerm(
             new EntityReference().withType(type).withId(UUID.fromString(id)));
         completeClaim(record);
-        return;
+      } else if (isQueuedChunkRefresh(record)) {
+        replayQueuedChunkRefresh(record);
+      } else {
+        processEntityRecord(record);
       }
-      EntityReference root = resolveEntityReference(record);
-      if (root != null) {
-        EntityInterface<?> rootEntity = reindexEntityCascade(root);
-        removeChunksUnlessEmbedded(normalize(record.getEntityId()), root.getType(), rootEntity);
-        refreshChunkAccess(rootEntity);
-        if (!propagateAfterRetry(rootEntity, record)) {
-          completeClaim(record);
-        }
-        return;
-      }
+    } catch (Exception e) {
+      handleProcessingError(record, e);
+    }
+  }
 
-      String entityId = normalize(record.getEntityId());
-      if (!entityId.isEmpty()) {
-        removeStaleEntityById(entityId, record.getEntityType());
+  private void processEntityRecord(SearchIndexRetryRecord record) throws Exception {
+    final EntityReference root = resolveEntityReference(record);
+    final String entityId = normalize(record.getEntityId());
+    if (root != null) {
+      EntityInterface<?> rootEntity = reindexEntityCascade(root);
+      removeChunksUnlessEmbedded(entityId, root.getType(), rootEntity);
+      refreshChunkAccess(rootEntity);
+      if (!propagateAfterRetry(rootEntity, record)) {
         completeClaim(record);
-        return;
       }
-
+    } else if (!entityId.isEmpty()) {
+      removeStaleEntityById(entityId, record.getEntityType());
+      completeClaim(record);
+    } else {
       recordRetryFailure(
           record,
           "Unable to resolve entity for retry from entityId/entityFqn",
           nextRetryStatus(record.getRetryCount()));
-    } catch (Exception e) {
-      handleProcessingError(record, e);
     }
   }
 
@@ -292,13 +320,7 @@ public class SearchIndexRetryWorker implements Managed {
     if (InheritedReferenceReconciler.FAILED.equals(reason)) {
       recordCountedFailure(record, InheritedReferenceReconciler.REQUEUE_REASON);
     } else {
-      int released =
-          collectionDAO
-              .searchIndexRetryQueueDAO()
-              .deferClaim(record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
-      if (released == 0) {
-        recordSuperseded(record);
-      }
+      releaseClaim(record);
     }
   }
 
@@ -585,10 +607,11 @@ public class SearchIndexRetryWorker implements Managed {
   /**
    * Replays the record's propagation context. A replay that queues a reconcile of inherited owners
    * and domains leaves the record claimed: the reconcile completes it when it finishes, or counts a
-   * failed attempt on it when a page or nested chunk refresh fails. Queue rejection and shutdown
-   * defer the row unless a chunk refresh has already failed. Until the
-   * reconcile reports, the claim is renewed periodically. A server that dies leaves the claim to
-   * go stale, and another worker replays it.
+   * failed attempt on it when a page or a chunk refresh of the replay fails. A reconcile or chunk
+   * refresh that was not run, because its queue was full or the server stopped, gives the row back
+   * without counting an attempt, unless a chunk refresh has already failed. Until the reconcile
+   * reports, the claim is renewed periodically. A server that dies leaves the claim to go stale,
+   * and another worker replays it.
    *
    * @return whether the propagation replay owns completion of the record; otherwise the caller
    *     completes it
@@ -599,8 +622,9 @@ public class SearchIndexRetryWorker implements Managed {
         SearchIndexRetryQueue.getPropagationContext(record.getFailureReason());
     boolean replayed = false;
     if (rootEntity != null && propagationChangeDescription != null) {
-      final HeldClaim claim = new HeldClaim(record);
-      heldClaims.add(record);
+      final HeldClaim held = HeldClaim.untilReported(record, clock.getAsLong());
+      final ReconcileClaim claim = new ReconcileClaim(held);
+      heldClaims.add(held);
       try {
         if (!searchRepository.propagateEntityAfterRetry(
             rootEntity, propagationChangeDescription, claim)) {
@@ -609,7 +633,7 @@ public class SearchIndexRetryWorker implements Managed {
         replayed = true;
       } finally {
         if (!replayed) {
-          heldClaims.remove(record);
+          heldClaims.remove(held);
         }
       }
     }
@@ -617,28 +641,30 @@ public class SearchIndexRetryWorker implements Managed {
   }
 
   /** A record that waits for the reconcile its replay queued. */
-  private final class HeldClaim implements InheritedReferenceReconciler.ReplayClaim {
+  private final class ReconcileClaim implements InheritedReferenceReconciler.ReplayClaim {
+    private final HeldClaim held;
     private final SearchIndexRetryRecord record;
     private boolean ended;
     private boolean chunkFailed;
-    private boolean chunkDroppedAtStop;
+    private boolean chunkNotRun;
     private boolean failureCounted;
     private boolean deferred;
 
-    HeldClaim(final SearchIndexRetryRecord record) {
-      this.record = record;
+    ReconcileClaim(final HeldClaim held) {
+      this.held = held;
+      this.record = held.record();
     }
 
     @Override
     public synchronized void finished() {
       if (!ended) {
         ended = true;
-        heldClaims.remove(record);
+        heldClaims.remove(held);
         if (chunkFailed) {
           recordCountedFailure(record, ChildChunkAccessRefresh.REQUEUE_REASON);
-        } else if (chunkDroppedAtStop) {
+        } else if (chunkNotRun) {
           deferred = true;
-          recordReconcileMissed(record, InheritedReferenceReconciler.STOPPED);
+          releaseClaim(record);
         } else {
           completeClaim(record);
         }
@@ -652,10 +678,10 @@ public class SearchIndexRetryWorker implements Managed {
         // Released before the row is updated: if recording the outcome throws, the claim must stop
         // being renewed so it goes stale and another worker replays the row. Removing it after
         // would keep renewing a claim whose outcome was never recorded.
-        heldClaims.remove(record);
+        heldClaims.remove(held);
         // A chunk failure can arrive before a missed reconcile: the replay's own chunk refresh is
-        // scheduled before the reconcile is offered, and a full chunk queue reports its failure at
-        // once. The chunk refresh did not finish, so the attempt is counted whatever the reason.
+        // scheduled before the reconcile is offered. The chunk refresh failed, so the attempt is
+        // counted whatever the reason.
         if (chunkFailed) {
           recordCountedFailure(record, ChildChunkAccessRefresh.REQUEUE_REASON);
         } else {
@@ -669,26 +695,30 @@ public class SearchIndexRetryWorker implements Managed {
     @Override
     public synchronized void requeue() {
       if (!chunkFailed && !failureCounted) {
-        if (ChildChunkAccessRefresh.requeuingDroppedAtStop()) {
-          chunkDroppedAtStop = true;
-          if (ended && !deferred) {
-            deferred = true;
-            final String status =
-                record.getRetryCount() >= MAX_PROCESSING_ATTEMPTS - 1
-                    ? STATUS_PENDING_RETRY_2
-                    : STATUS_PENDING_RETRY_1;
-            SearchIndexRetryQueue.enqueueDeferred(collectionDAO, record, status);
+        chunkFailed = true;
+        if (ended) {
+          final String status = retryableNextStatus(record.getRetryCount());
+          if (SearchIndexRetryQueue.enqueueRetry(
+                  collectionDAO, record, status, ChildChunkAccessRefresh.REQUEUE_REASON)
+              && STATUS_FAILED.equals(status)) {
+            reportExhausted(record, ChildChunkAccessRefresh.REQUEUE_REASON);
           }
-        } else {
-          chunkFailed = true;
-          if (ended) {
-            final String status = retryableNextStatus(record.getRetryCount());
-            if (SearchIndexRetryQueue.enqueueRetry(
-                    collectionDAO, record, status, ChildChunkAccessRefresh.REQUEUE_REASON)
-                && STATUS_FAILED.equals(status)) {
-              reportExhausted(record, ChildChunkAccessRefresh.REQUEUE_REASON);
-            }
-          }
+        }
+      }
+    }
+
+    // A refresh not run after the claim ended goes back on the row with the attempts it had.
+    @Override
+    public synchronized void released() {
+      if (!chunkFailed && !failureCounted) {
+        chunkNotRun = true;
+        if (ended && !deferred) {
+          deferred = true;
+          final String status =
+              record.getRetryCount() >= MAX_PROCESSING_ATTEMPTS - 1
+                  ? STATUS_PENDING_RETRY_2
+                  : STATUS_PENDING_RETRY_1;
+          SearchIndexRetryQueue.enqueueDeferred(collectionDAO, record, status);
         }
       }
     }
@@ -909,6 +939,145 @@ public class SearchIndexRetryWorker implements Managed {
   }
 
   /**
+   * A rename or delete whose chunk refresh could not run is queued under a row of its own, which
+   * names no entity. The refresh is replayed from the queued change alone, without resolving the
+   * row: the entity may have been deleted since, or its name taken by another entity.
+   */
+  boolean isQueuedChunkRefresh(SearchIndexRetryRecord record) {
+    return SearchRepository.hasQueuedChunkRefreshName(record.getEntityFqn())
+        && SearchRepository.carriesChunkRefresh(
+            SearchIndexRetryQueue.getPropagationContext(record.getFailureReason()));
+  }
+
+  /**
+   * Hands the refresh to the chunk refresh thread and keeps the row's claim until it ends: the
+   * claim is completed when it has carried every child, and a failed attempt is recorded on it
+   * when it could not, so the row dead-letters after {@value #MAX_PROCESSING_ATTEMPTS} attempts and
+   * a crash leaves it claimed for the stale recovery to replay.
+   */
+  void replayQueuedChunkRefresh(SearchIndexRetryRecord record) {
+    final String entityId = normalize(record.getEntityId());
+    final ChangeDescription queued =
+        SearchIndexRetryQueue.getPropagationContext(record.getFailureReason());
+    if (queued != null && SearchIndexRetryQueue.isUuid(entityId)) {
+      final HeldClaim held = HeldClaim.untilExpiry(record, clock.getAsLong());
+      heldClaims.add(held);
+      try {
+        searchRepository.replayQueuedChunkRefresh(
+            SearchRepository.QueuedUnder.ofQueuedRow(
+                normalize(record.getEntityType()),
+                UUID.fromString(entityId),
+                normalize(record.getEntityFqn())),
+            queued,
+            new SearchRepository.ReplayClaim(
+                () -> endHold(held, () -> completeClaim(record)),
+                () ->
+                    endHold(
+                        held,
+                        () -> recordCountedFailure(record, ChildChunkAccessRefresh.REQUEUE_REASON)),
+                () -> endHold(held, () -> releaseClaim(record))));
+      } catch (RuntimeException e) {
+        heldClaims.remove(held);
+        throw e;
+      }
+    } else {
+      completeClaim(record);
+    }
+  }
+
+  private void endHold(HeldClaim held, Runnable end) {
+    heldClaims.remove(held);
+    end.run();
+  }
+
+  /**
+   * Gives the row back for another replay, delayed by the longer retry backoff, without counting an
+   * attempt: the reconcile or chunk refresh did not run (its queue was full or the server stopped),
+   * which is not a failure of the work.
+   */
+  boolean releaseClaim(SearchIndexRetryRecord record) {
+    int released =
+        collectionDAO
+            .searchIndexRetryQueueDAO()
+            .releaseClaim(
+                record.getEntityId(),
+                record.getEntityFqn(),
+                STATUS_PENDING_RETRY_2,
+                record.getClaimToken());
+    if (released == 0) {
+      recordSuperseded(record);
+    }
+    return released > 0;
+  }
+
+  /**
+   * Keeps the held claims from going stale while the reconcile or chunk refresh they wait for runs,
+   * on a thread of its own so that consumers busy with long replays do not delay it. A claim that is
+   * gone (completed, failed or taken over) stops being renewed, and the claim of a queued rename or
+   * delete refresh held past {@value #MAX_HELD_CLAIM_MS} ms is failed as one attempt.
+   */
+  void renewHeldClaims() {
+    final long now = clock.getAsLong();
+    heldClaims.forEach(held -> renewOrExpire(held, now));
+  }
+
+  private void renewOrExpire(HeldClaim held, long now) {
+    try {
+      if (held.expiredAt(now)) {
+        if (heldClaims.remove(held)) {
+          LOG.warn(
+              "The chunk refresh of entityId={} entityFqn={} has run longer than {} ms; failing "
+                  + "its claim as one attempt",
+              held.record().getEntityId(),
+              held.record().getEntityFqn(),
+              MAX_HELD_CLAIM_MS);
+          recordCountedFailure(held.record(), ChildChunkAccessRefresh.REQUEUE_REASON);
+        }
+      } else if (renewClaim(held.record()) == 0) {
+        heldClaims.remove(held);
+      }
+    } catch (RuntimeException e) {
+      LOG.warn("Failed to renew a held retry claim: {}", e.getMessage());
+    }
+  }
+
+  private int renewClaim(SearchIndexRetryRecord record) {
+    return collectionDAO
+        .searchIndexRetryQueueDAO()
+        .renewClaim(record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
+  }
+
+  /**
+   * A claim kept for work a replay handed off. A queued rename or delete refresh expires after
+   * {@value #MAX_HELD_CLAIM_MS} ms; a reconcile's claim is kept until the reconcile reports, since
+   * it waits behind the other queued reconciles for as long as they take.
+   */
+  private record HeldClaim(SearchIndexRetryRecord record, long heldSince, boolean expires) {
+    static HeldClaim untilExpiry(SearchIndexRetryRecord record, long heldSince) {
+      return new HeldClaim(record, heldSince, true);
+    }
+
+    static HeldClaim untilReported(SearchIndexRetryRecord record, long heldSince) {
+      return new HeldClaim(record, heldSince, false);
+    }
+
+    boolean expiredAt(long now) {
+      return expires && now - heldSince > MAX_HELD_CLAIM_MS;
+    }
+
+    // Compared by identity: two holds of equal rows are two refreshes.
+    @Override
+    public boolean equals(Object other) {
+      return this == other;
+    }
+
+    @Override
+    public int hashCode() {
+      return System.identityHashCode(this);
+    }
+  }
+
+  /**
    * Chunk documents belong only to a live entity that is still embedded. A retry removes those of
    * an entity that is soft-deleted, no longer embeddable, or replaced under its name by another
    * one, so a live chunk delete the cluster refused is replayed here.
@@ -1030,13 +1199,13 @@ public class SearchIndexRetryWorker implements Managed {
   // ---------------------------------------------------------------------------
 
   void recoverStaleInProgressIfNeeded() {
-    long now = System.currentTimeMillis();
+    long now = clock.getAsLong();
     if (now - lastStaleRecoveryAt < STALE_RECOVERY_INTERVAL_MS) {
       return;
     }
 
     synchronized (staleRecoveryLock) {
-      long currentTime = System.currentTimeMillis();
+      long currentTime = clock.getAsLong();
       if (currentTime - lastStaleRecoveryAt < STALE_RECOVERY_INTERVAL_MS) {
         return;
       }
@@ -1052,18 +1221,6 @@ public class SearchIndexRetryWorker implements Managed {
       } catch (Exception e) {
         LOG.warn("Failed to recover stale IN_PROGRESS records: {}", e.getMessage());
       }
-    }
-  }
-
-  void renewHeldClaims() {
-    try {
-      final List<String> claimTokens =
-          heldClaims.stream().map(SearchIndexRetryRecord::getClaimToken).toList();
-      if (!claimTokens.isEmpty()) {
-        collectionDAO.searchIndexRetryQueueDAO().renewClaims(claimTokens);
-      }
-    } catch (RuntimeException e) {
-      LOG.warn("Failed to renew held search retry claims: {}", e.getMessage());
     }
   }
 

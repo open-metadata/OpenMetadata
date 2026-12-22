@@ -187,6 +187,7 @@ import org.openmetadata.service.resources.system.IndexResource;
 import org.openmetadata.service.search.SearchIndexRetryWorker;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchRepositoryFactory;
+import org.openmetadata.service.search.TestCaseResultScopeRefreshJob;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.security.AuthCallbackServlet;
@@ -641,6 +642,7 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     registry.register(new MemoryGlossaryDerivationJobHandler());
     registry.register(new InheritedChangeFanOut());
     registry.register(new DerivedAssigneeRefreshJob());
+    registry.register(new TestCaseResultScopeRefreshJob());
     return registry;
   }
 

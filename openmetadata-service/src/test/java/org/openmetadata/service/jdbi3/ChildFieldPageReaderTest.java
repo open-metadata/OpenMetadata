@@ -151,4 +151,37 @@ class ChildFieldPageReaderTest {
     assertEquals("a", first.get(0).getName());
     assertEquals("c", second.get(0).getName());
   }
+
+  @Test
+  void sortChildFields_displayNameSort_fallsBackToNameWhenDisplayNameIsBlank() {
+    List<FieldInterface> children =
+        List.of(
+            new Column().withName("0121e59d").withDisplayName("Revenue"),
+            new Column().withName("alpha"),
+            new Column().withName("9f2c").withDisplayName(" "),
+            new Column().withName("77ab").withDisplayName("beta report"));
+    List<FieldInterface> sorted =
+        ChildFieldPageReader.sortChildFields(
+            children, ChildFieldPageReader.SORT_BY_DISPLAY_NAME, "asc");
+    assertEquals(
+        List.of("9f2c", "alpha", "77ab", "0121e59d"),
+        sorted.stream().map(FieldInterface::getName).toList());
+  }
+
+  @Test
+  void sortChildFields_displayNameSort_breaksTiesOnNameAndReversesForDesc() {
+    List<FieldInterface> children =
+        List.of(
+            new Column().withName("b").withDisplayName("Same"),
+            new Column().withName("a").withDisplayName("same"),
+            new Column().withName("c").withDisplayName("Other"));
+    List<FieldInterface> ascending =
+        ChildFieldPageReader.sortChildFields(
+            children, ChildFieldPageReader.SORT_BY_DISPLAY_NAME, "asc");
+    List<FieldInterface> descending =
+        ChildFieldPageReader.sortChildFields(
+            children, ChildFieldPageReader.SORT_BY_DISPLAY_NAME, "desc");
+    assertEquals(List.of("c", "a", "b"), ascending.stream().map(FieldInterface::getName).toList());
+    assertEquals(List.of("b", "a", "c"), descending.stream().map(FieldInterface::getName).toList());
+  }
 }

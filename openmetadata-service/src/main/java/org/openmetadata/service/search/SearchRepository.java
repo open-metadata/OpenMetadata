@@ -158,6 +158,7 @@ import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.UsageDetails;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -176,6 +177,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CustomPropertyReferences;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.QueryRepository;
+import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.InheritedFieldPropagationCheck.Origin;
@@ -200,6 +202,7 @@ import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.opensearch.OpenSearchEmbeddingMappings;
 import org.openmetadata.service.search.scripts.SoftDeleteScript;
+import org.openmetadata.service.search.security.ContextMemorySearchEvidence;
 import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.vector.ChildChunkAccessRefresh;
@@ -231,6 +234,8 @@ public class SearchRepository {
   private static final Duration MAPPED_FIELD_CACHE_TTL = Duration.ofMinutes(1);
   private static final int NON_NESTED_OWNER_CACHE_MAX_SIZE = 100;
   private static final Duration NON_NESTED_OWNER_CACHE_TTL = Duration.ofSeconds(30);
+  private static final ContextMemorySearchEvidence MEMORY_EVIDENCE =
+      new ContextMemorySearchEvidence(Entity::getAuthorizer);
 
   private volatile SearchClient searchClient;
   private volatile GatewayBinding gatewayBinding;
@@ -2424,9 +2429,13 @@ public class SearchRepository {
       try {
         IndexMapping indexMapping = entityIndexMap.get(entityType);
         SearchIndex index = searchIndexFactory.buildIndex(entityType, entity);
-        String doc = JsonUtils.pojoToJson(index.buildSearchIndexDoc());
+        Map<String, Object> document = index.buildSearchIndexDoc();
+        String doc = JsonUtils.pojoToJson(document);
         for (String writeIndex : getWriteIndexNames(indexMapping)) {
           searchClient.createTimeSeriesEntity(writeIndex, entityId, doc);
+        }
+        if (Entity.TEST_CASE_RESULT.equals(entityType)) {
+          TestCaseResultDomains.afterResultWrite(this, entityId, document);
         }
       } catch (Exception ie) {
         SearchIndexRetryQueue.enqueue(
@@ -2459,6 +2468,9 @@ public class SearchRepository {
         Map<String, Object> doc = elasticSearchIndex.buildSearchIndexDoc();
         for (String writeIndex : getWriteIndexNames(indexMapping)) {
           searchClient.updateEntity(writeIndex, entityId, doc, DEFAULT_UPDATE_SCRIPT);
+        }
+        if (Entity.TEST_CASE_RESULT.equals(entityType)) {
+          TestCaseResultDomains.afterResultWrite(this, entityId, doc);
         }
       } catch (RuntimeException e) {
         SearchIndexRetryQueue.enqueue(
@@ -2624,6 +2636,7 @@ public class SearchRepository {
       if (Entity.PIPELINE.equals(entityType) && changesRunAccessFields(changeDescription)) {
         restampPipelineRuns((Pipeline) entity);
       }
+      refreshDependentChunkAccess(entityType, entity, changeDescription);
       if (Entity.QUERY.equals(entityType) && changesQueryAccessFields(changeDescription)) {
         restampQueryCostRecords(entity);
       }
@@ -2922,6 +2935,7 @@ public class SearchRepository {
         listOrEmpty(entity.getDomains()));
     reindexQueriesForDomainSource(
         entityReference.getType(), entityReference.getId(), entity.getFullyQualifiedName());
+    TestCaseResultDomains.afterChange(this, entity.getEntityReference());
   }
 
   /**
@@ -3248,7 +3262,7 @@ public class SearchRepository {
     }
   }
 
-  private void propagateEntitiesAfterBulkFlush(Iterable<EntityInterface<?>> entities) {
+  void propagateEntitiesAfterBulkFlush(Iterable<EntityInterface<?>> entities) {
     int candidates = 0;
     int propagated = 0;
     long startTime = System.currentTimeMillis();
@@ -3267,6 +3281,7 @@ public class SearchRepository {
           !isNullOrEmptyChangeDescription(incrementalChangeDescription)
               ? incrementalChangeDescription
               : entity.getChangeDescription();
+      refreshDependentChunkAccessOrRetry(entityType, entity, changeDescription);
 
       if (!requiresPropagation(changeDescription, entityType, entity)) {
         continue;
@@ -3301,6 +3316,26 @@ public class SearchRepository {
     }
   }
 
+  // One entity's failed check, such as a database error reading its test cases, must not end the
+  // batch: the entities after it still propagate, and this one is replayed from the retry queue.
+  private void refreshDependentChunkAccessOrRetry(
+      String entityType, EntityInterface<?> entity, ChangeDescription changeDescription) {
+    try {
+      refreshDependentChunkAccess(entityType, entity, changeDescription);
+    } catch (Exception e) {
+      LOG.error(
+          "Could not refresh the dependent chunks of entity {} of type {}; queued for retry",
+          entity.getId(),
+          entityType,
+          e);
+      queueDependentChunkAccessRetry(entity, e);
+    }
+  }
+
+  void queueDependentChunkAccessRetry(EntityInterface<?> entity, Exception failure) {
+    enqueueEntityRetry(entity, "refreshDependentChunkAccess", failure);
+  }
+
   /**
    * Replays a queued change. The parent the caller passes was loaded before the children were
    * reindexed, which can take minutes, so the replay is built from the parent read again from the
@@ -3318,6 +3353,10 @@ public class SearchRepository {
       final InheritedReferenceReconciler.ReplayClaim claim)
       throws IOException {
     boolean reconcileQueued = false;
+    if (entity != null && entity.getEntityReference() != null) {
+      refreshDependentChunkAccess(
+          entity.getEntityReference().getType(), entity, propagationChangeDescription, claim);
+    }
     if (isReplayable(entity, propagationChangeDescription)) {
       String entityType = entity.getEntityReference().getType();
       IndexMapping indexMapping = entityIndexMap.get(entityType);
@@ -3616,6 +3655,13 @@ public class SearchRepository {
     propagateCertificationTags(entityType, entity, changeDescription);
     propagateServiceStyle(entityType, entity, changeDescription);
     propagateToRelatedEntities(entityType, changeDescription, indexMapping, entity);
+    if (changesTestResultDomains(entityType, changeDescription)) {
+      if (propagated.origin() == Origin.REPLAY) {
+        TestCaseResultDomains.replay(this, entity.getEntityReference());
+      } else {
+        TestCaseResultDomains.afterChange(this, entity.getEntityReference());
+      }
+    }
   }
 
   private void enqueueEntityRetry(EntityInterface<?> entity, String failureReason) {
@@ -3938,11 +3984,12 @@ public class SearchRepository {
             .collect(Collectors.toSet());
 
     return Stream.of(
-            changeDescription.getFieldsAdded(),
-            changeDescription.getFieldsUpdated(),
-            changeDescription.getFieldsDeleted())
-        .flatMap(List::stream)
-        .anyMatch(field -> propagatedFields.contains(field.getName()));
+                changeDescription.getFieldsAdded(),
+                changeDescription.getFieldsUpdated(),
+                changeDescription.getFieldsDeleted())
+            .flatMap(List::stream)
+            .anyMatch(field -> propagatedFields.contains(field.getName()))
+        || changesTestResultDomains(entityType, changeDescription);
   }
 
   public void propagateInheritedFieldsToChildren(
@@ -3995,7 +4042,12 @@ public class SearchRepository {
         if (hasScript(updates)) {
           propagateToDomainChildren(propagated.entityId(), indexMapping, updates);
         }
-        refreshChildChunkAccess(propagated, domainChildren(propagated.entityId(), indexMapping));
+        // A sub-domain inherits its parent's owners, and a data product its domain's, at every
+        // level below the domain that changed: every sub-domain is listed, then its data products.
+        refreshChildChunkAccess(
+            propagated,
+            List.of(domainDataProducts(propagated.entityId())),
+            List.of(subDomainsOf(propagated.entityId())));
       } else {
         propagateToEntityChildren(propagated, indexMapping);
       }
@@ -4124,25 +4176,535 @@ public class SearchRepository {
     return Entity.GLOSSARY_TERM.equals(reconcile.parentType())
         ? page ->
             childChunkAccess.schedule(
-                new ChildChunkAccessRefresh.Refresh(page, List.of(), reconcile::requeue))
+                ChildChunkAccessRefresh.Refresh.ofEntities(
+                    page, reconcile::requeue, reconcile::released))
         : page -> {};
   }
 
   private void refreshChildChunkAccess(
       final PropagatedChange propagated, final List<ChildChunkAccessRefresh.Children> children) {
+    refreshChildChunkAccess(propagated, children, List.of());
+  }
+
+  private void refreshChildChunkAccess(
+      final PropagatedChange propagated,
+      final List<ChildChunkAccessRefresh.Children> children,
+      final List<ChildChunkAccessRefresh.Listing> listings) {
+    if (ChildChunkAccessRefresh.changesChunkAccess(propagated.change())) {
+      scheduleChildChunkAccess(
+          propagated.entity(), propagated.change(), children, listings, propagated.claim());
+    }
+  }
+
+  // A replay's refresh reports to the retry row it came from, which counts an attempt for a
+  // refresh that failed and none for one that was not run; a change of its own is queued again.
+  private void scheduleChildChunkAccess(
+      final EntityInterface<?> parent,
+      final ChangeDescription changeDescription,
+      final List<ChildChunkAccessRefresh.Children> children,
+      final List<ChildChunkAccessRefresh.Listing> listings,
+      final InheritedReferenceReconciler.ReplayClaim claim) {
     final List<ChildChunkAccessRefresh.Children> withIndices =
         children.stream().filter(child -> !child.indices().isEmpty()).toList();
-    if (ChildChunkAccessRefresh.changesChunkAccess(propagated.change())) {
-      final Runnable requeue =
-          propagated.claim() != null
-              ? propagated.claim()::requeue
-              : () ->
-                  SearchIndexRetryQueue.enqueueWithPropagation(
-                      propagated.entity(),
-                      propagated.change(),
-                      ChildChunkAccessRefresh.REQUEUE_REASON);
-      childChunkAccess.schedule(ChildChunkAccessRefresh.Refresh.ofChildren(withIndices, requeue));
+    final Runnable requeue =
+        () ->
+            SearchIndexRetryQueue.enqueueWithPropagation(
+                parent, changeDescription, ChildChunkAccessRefresh.REQUEUE_REASON);
+    childChunkAccess.schedule(
+        claim == null
+            ? ChildChunkAccessRefresh.Refresh.ofListed(withIndices, listings, requeue)
+            : ChildChunkAccessRefresh.Refresh.ofListed(
+                withIndices, listings, claim::requeue, claim::released));
+  }
+
+  /**
+   * Chunks of entities that inherit from {@code entity} outside the inherited-field propagation: a
+   * test case inherits the tags of the column it tests and the reviewers of its test suites, which
+   * no update-by-query carries. Runs for each change of the entity, and again when a queued change
+   * of it is replayed. A table without test cases schedules nothing.
+   */
+  void refreshDependentChunkAccess(
+      String entityType, EntityInterface<?> entity, ChangeDescription changeDescription) {
+    refreshDependentChunkAccess(entityType, entity, changeDescription, null);
+  }
+
+  /** As above, for a replay whose refreshes report to {@code claim}, the row it came from. */
+  void refreshDependentChunkAccess(
+      final String entityType,
+      final EntityInterface<?> entity,
+      final ChangeDescription changeDescription,
+      final InheritedReferenceReconciler.ReplayClaim claim) {
+    if (entity != null && entity.getId() != null && vectorServiceForChunkRefresh() != null) {
+      if (Entity.TABLE.equals(entityType)
+          && ChildChunkAccessRefresh.changesColumnTags(changeDescription)
+          && tableHasTestCases(entity.getId())) {
+        refreshTestCasesOfTable(entity, changeDescription, claim);
+      } else if (Entity.TEST_SUITE.equals(entityType)
+          && ChildChunkAccessRefresh.changesReviewers(changeDescription)) {
+        refreshTestCasesOfSuite(entity, changeDescription, claim);
+      }
     }
+  }
+
+  private void refreshTestCasesOfTable(
+      final EntityInterface<?> table,
+      final ChangeDescription change,
+      final InheritedReferenceReconciler.ReplayClaim claim) {
+    scheduleChildChunkAccess(
+        table,
+        onlyFields(change, ChildChunkAccessRefresh::changesColumnTags),
+        List.of(
+            new ChildChunkAccessRefresh.Children(
+                withClusterAlias(List.of(Entity.TEST_CASE)),
+                List.of(Entity.TEST_CASE),
+                resolveParentFieldName(Entity.TABLE),
+                table.getId().toString())),
+        List.of(),
+        claim);
+  }
+
+  // Listed from the relationship rows rather than the index, a page at a time when the refresh
+  // runs: a test case's document does not reliably list its suites (a basic suite's test cases are
+  // indexed with an empty testSuites).
+  private void refreshTestCasesOfSuite(
+      final EntityInterface<?> suite,
+      final ChangeDescription change,
+      final InheritedReferenceReconciler.ReplayClaim claim) {
+    final UUID suiteId = suite.getId();
+    scheduleChildChunkAccess(
+        suite,
+        onlyFields(change, ChildChunkAccessRefresh::changesReviewers),
+        List.of(),
+        List.of(
+            ChildChunkAccessRefresh.Listing.ofIds(
+                "the test cases of " + suiteId,
+                Entity.TEST_CASE,
+                (afterId, limit) -> suiteTestCaseIds(suiteId, afterId, limit),
+                testCase -> List.of())),
+        claim);
+  }
+
+  /**
+   * A page of the ids of the test cases of the test suite {@code suiteId}, as its relationship rows
+   * list them, after {@code afterId} in id order.
+   */
+  List<String> suiteTestCaseIds(UUID suiteId, String afterId, int limit) {
+    return Entity.getCollectionDAO()
+        .relationshipDAO()
+        .findToIdsAfter(
+            suiteId,
+            Entity.TEST_SUITE,
+            Relationship.CONTAINS.ordinal(),
+            Entity.TEST_CASE,
+            afterId,
+            limit);
+  }
+
+  /** Whether the table has a test case; its test cases are those of its basic test suite. */
+  boolean tableHasTestCases(UUID tableId) {
+    final var relationships = Entity.getCollectionDAO().relationshipDAO();
+    final int contains = Relationship.CONTAINS.ordinal();
+    return relationships
+        .findToIdsWithLimit(tableId, Entity.TABLE, contains, Entity.TEST_SUITE, 1)
+        .stream()
+        .anyMatch(
+            suiteId ->
+                !relationships
+                    .findToIdsWithLimit(
+                        UUID.fromString(suiteId), Entity.TEST_SUITE, contains, Entity.TEST_CASE, 1)
+                    .isEmpty());
+  }
+
+  /**
+   * The chunk refresh a queued rename or delete asks for, from what its queued change names: the
+   * old and the new name, or each deleted value with the type of the entity it named. Neither needs
+   * the entity, which may have been deleted since, or its name taken by another entity.
+   */
+  void replayQueuedChunkRefresh(QueuedUnder queued, ChangeDescription change) {
+    replayQueuedChunkRefresh(queued, change, ReplayClaim.NONE);
+  }
+
+  /**
+   * As above, for a row the retry worker holds: {@code claim} completes it when the refresh ends,
+   * gives it back without an attempt when the refresh did not run (a full queue, a server stop),
+   * or records a failed attempt on it when the refresh cannot be carried, so the row is neither
+   * deleted while the refresh is only queued nor requeued with its attempts reset.
+   */
+  void replayQueuedChunkRefresh(QueuedUnder queued, ChangeDescription change, ReplayClaim claim) {
+    final Optional<Pair<String, String>> rename = renamedFrom(change);
+    final List<FieldChange> removed = deletedValuesOf(change);
+    final boolean vectorOn = vectorServiceForChunkRefresh() != null;
+    if (vectorOn && rename.isPresent() && isRenameOfChunkNames(queued, rename.get())) {
+      scheduleAfterRename(
+          new QueuedUnder(queued.entityType(), queued.id(), rename.get().getKey()),
+          rename.get().getValue(),
+          chunkNameFields(queued.entityType()),
+          claim);
+    } else if (vectorOn && !removed.isEmpty()) {
+      scheduleAfterDelete(queued, removed, claim);
+    } else {
+      claim.completed().run();
+    }
+  }
+
+  private static boolean isRenameOfChunkNames(QueuedUnder queued, Pair<String, String> rename) {
+    return isRename(rename.getKey(), rename.getValue())
+        && !chunkNameFields(queued.entityType()).isEmpty();
+  }
+
+  /**
+   * What a replay does with the retry row it came from. {@code completed} runs when the refresh
+   * ended or had nothing to do; {@code failed} when it could not be carried; {@code released}
+   * when it did not run (a full queue, a server stop), so the row goes back without an attempt.
+   */
+  record ReplayClaim(Runnable completed, Runnable failed, Runnable released) {
+    static final ReplayClaim NONE = new ReplayClaim(() -> {}, null, null);
+
+    ReplayClaim(Runnable completed, Runnable failed) {
+      this(completed, failed, null);
+    }
+
+    Runnable failedOr(Runnable otherwise) {
+      return failed == null ? otherwise : failed;
+    }
+
+    Runnable releasedOr(Runnable otherwise) {
+      return released == null ? otherwise : released;
+    }
+  }
+
+  // The field changes of {@code change} that {@code test} selects, one change at a time and each in
+  // its own list, so a replay of the queued change carries only what the chunk refresh needs.
+  static ChangeDescription onlyFields(ChangeDescription change, Predicate<ChangeDescription> test) {
+    return new ChangeDescription()
+        .withFieldsAdded(
+            listOrEmpty(change.getFieldsAdded()).stream()
+                .filter(field -> test.test(new ChangeDescription().withFieldsAdded(List.of(field))))
+                .toList())
+        .withFieldsUpdated(
+            listOrEmpty(change.getFieldsUpdated()).stream()
+                .filter(
+                    field -> test.test(new ChangeDescription().withFieldsUpdated(List.of(field))))
+                .toList())
+        .withFieldsDeleted(
+            listOrEmpty(change.getFieldsDeleted()).stream()
+                .filter(
+                    field -> test.test(new ChangeDescription().withFieldsDeleted(List.of(field))))
+                .toList());
+  }
+
+  private static final Set<String> LABEL_TYPES =
+      Set.of(Entity.TAG, Entity.CLASSIFICATION, Entity.GLOSSARY, Entity.GLOSSARY_TERM);
+
+  // A soft-deleted classification or glossary keeps its labels on the assets; a soft-deleted tag
+  // or glossary term has them removed, as a hard-deleted one does.
+  private static final Set<String> LABELS_REMOVED_BY_SOFT_DELETE =
+      Set.of(Entity.TAG, Entity.GLOSSARY_TERM);
+
+  /**
+   * A queued delete names each value its entity's deletion took off the chunks, by this name, with
+   * the type of that entity as the new value.
+   */
+  static final String DELETED_CHUNK_VALUE = "chunkAccessValueDeleted";
+
+  // A rename or delete refresh that cannot run is queued under the entity's id and its name with
+  // one of these suffixes. Entity names do not contain "::" (a test suite's name is the one type
+  // that does not say so), so no other row of the entity replaces the queued change. The retry
+  // takes a row for such a refresh only when its queued change also names a rename or a deleted
+  // value, so a row of any other kind is never replayed as one.
+  static final String QUEUED_RENAME_SUFFIX = "::chunkAccessRenamed";
+  static final String QUEUED_DELETE_SUFFIX = "::chunkAccessDeleted";
+
+  private static final int RENAMED_CHUNK_PAGE = 500;
+
+  /**
+   * After a domain, classification, tag, glossary or glossary-term rename (or a move, which renames
+   * it as much), the chunks of every entity that carries the old name, or a name below it, get
+   * their access fields again from the entity, which the database now reads with the new name. The
+   * chunks are listed from the chunk index, since only they still hold the old name. Scheduled after
+   * the rename commits; one that cannot run is queued for the renamed entity, and its replay
+   * schedules it again.
+   */
+  public void refreshChunkAccessAfterRename(
+      String entityType, UUID id, String oldFqn, String newFqn) {
+    final List<String> fields = chunkNameFields(entityType);
+    if (isRename(oldFqn, newFqn) && !fields.isEmpty() && vectorServiceForChunkRefresh() != null) {
+      scheduleAfterRename(
+          new QueuedUnder(entityType, id, oldFqn), newFqn, fields, ReplayClaim.NONE);
+    }
+  }
+
+  private static boolean isRename(String oldFqn, String newFqn) {
+    return !nullOrEmpty(oldFqn) && !nullOrEmpty(newFqn) && !oldFqn.equals(newFqn);
+  }
+
+  // Queued under the entity's id and its old name: a later rename's row carries the name it leaves,
+  // so it does not replace the old name this row still has to clear from the chunks.
+  private void scheduleAfterRename(
+      QueuedUnder renamed, String newFqn, List<String> fields, ReplayClaim claim) {
+    final ChangeDescription renaming =
+        new ChangeDescription()
+            .withFieldsUpdated(
+                List.of(
+                    new FieldChange()
+                        .withName(FIELD_FULLY_QUALIFIED_NAME)
+                        .withOldValue(renamed.fqn())
+                        .withNewValue(newFqn)));
+    final ChildChunkAccessRefresh.Refresh refresh =
+        ChildChunkAccessRefresh.Refresh.ofHeldNames(
+            List.of(new ChildChunkAccessRefresh.HeldName(fields, renamed.fqn())),
+            claim.failedOr(() -> renamed.requeue(QUEUED_RENAME_SUFFIX, renaming)),
+            claim.completed(),
+            claim.releasedOr(() -> renamed.requeue(QUEUED_RENAME_SUFFIX, renaming)));
+    deferIfFlushScopeActive(
+        () -> childChunkAccess.schedule(refresh),
+        "refreshChunkAccessAfterRename",
+        renamed.idOrNull(),
+        newFqn,
+        renamed.entityType());
+  }
+
+  /**
+   * The entity a rename or delete refresh is queued under when it cannot run, by its id and the
+   * name the chunks still hold. After a hard delete the id no longer resolves.
+   */
+  record QueuedUnder(String entityType, UUID id, String fqn) {
+    /** The entity a retry row of a rename or delete refresh was queued under. */
+    static QueuedUnder ofQueuedRow(String entityType, UUID id, String queuedFqn) {
+      return new QueuedUnder(
+          entityType,
+          id,
+          queuedFqn.substring(0, queuedFqn.length() - queuedSuffixOf(queuedFqn).length()));
+    }
+
+    String idOrNull() {
+      return id == null ? null : id.toString();
+    }
+
+    void requeue(String suffix, ChangeDescription change) {
+      SearchIndexRetryQueue.enqueue(
+          idOrNull(),
+          fqn + suffix,
+          entityType,
+          SearchIndexRetryQueue.withPropagationContext(
+              ChildChunkAccessRefresh.REQUEUE_REASON, change));
+    }
+  }
+
+  /** Whether a retry row is under a name that a rename or delete refresh queues its change under. */
+  static boolean hasQueuedChunkRefreshName(String queuedFqn) {
+    return !queuedSuffixOf(queuedFqn).isEmpty();
+  }
+
+  /** Whether a queued change names a rename or a deleted value, which a chunk refresh replays. */
+  static boolean carriesChunkRefresh(ChangeDescription change) {
+    return renamedFrom(change).isPresent() || !deletedValuesOf(change).isEmpty();
+  }
+
+  private static String queuedSuffixOf(String queuedFqn) {
+    return Stream.of(QUEUED_RENAME_SUFFIX, QUEUED_DELETE_SUFFIX)
+        .filter(suffix -> queuedFqn != null && queuedFqn.endsWith(suffix))
+        .findFirst()
+        .orElse("");
+  }
+
+  /**
+   * After a domain, tag or glossary term is deleted, or a logical test suite with reviewers, the
+   * database no longer gives its name (or the suite's reviewers) to the entities that carried it,
+   * but their chunks still hold it. The chunk headers that hold the deleted name exactly, or the
+   * test-case chunk headers that hold one of the suite's reviewers, are listed from the chunk index
+   * and their access fields are written again from the database, through the same queue as a
+   * rename. Each sub-domain, child tag or child term a recursive delete removes is deleted on its
+   * own and lists its own name. A tag or glossary term loses its labels on a soft delete as well.
+   * One that cannot run is queued under the deleted entity, and replayed even once it is gone.
+   */
+  public void refreshChunkAccessAfterDelete(EntityInterface<?> entity) {
+    final String entityType = entity.getEntityReference().getType();
+    final List<FieldChange> removed =
+        valuesRemovedByDelete(entity).stream()
+            .map(
+                value ->
+                    new FieldChange()
+                        .withName(DELETED_CHUNK_VALUE)
+                        .withOldValue(value)
+                        .withNewValue(entityType))
+            .toList();
+    if (!removed.isEmpty() && vectorServiceForChunkRefresh() != null) {
+      scheduleAfterDelete(
+          new QueuedUnder(entityType, entity.getId(), entity.getFullyQualifiedName()),
+          removed,
+          ReplayClaim.NONE);
+    }
+  }
+
+  /** As {@link #refreshChunkAccessAfterDelete}, for a soft delete or a restore. */
+  void refreshChunkAccessAfterSoftDelete(EntityInterface<?> entity, boolean delete) {
+    if (delete && isLabelRemovedBySoftDelete(entity.getEntityReference().getType())) {
+      refreshChunkAccessAfterDelete(entity);
+    }
+  }
+
+  private static boolean isLabelRemovedBySoftDelete(String entityType) {
+    return entityType != null && LABELS_REMOVED_BY_SOFT_DELETE.contains(entityType);
+  }
+
+  private static List<String> valuesRemovedByDelete(EntityInterface<?> entity) {
+    final String entityType = entity.getEntityReference().getType();
+    final List<String> values;
+    if (Entity.DOMAIN.equals(entityType) || isLabelRemovedBySoftDelete(entityType)) {
+      values =
+          nullOrEmpty(entity.getFullyQualifiedName())
+              ? List.of()
+              : List.of(entity.getFullyQualifiedName());
+    } else if (entity instanceof TestSuite suite && !Boolean.TRUE.equals(suite.getBasic())) {
+      values = listOrEmpty(suite.getReviewers()).stream().map(r -> r.getId().toString()).toList();
+    } else {
+      values = List.of();
+    }
+    return values;
+  }
+
+  /**
+   * The refresh a queued delete asks for, from the values it names and the type of the entity each
+   * named: replayed whether the deleted entity can still be read (a soft delete) or not.
+   */
+  void replayChunkAccessAfterDelete(QueuedUnder deleted, ChangeDescription change) {
+    final List<FieldChange> removed = deletedValuesOf(change);
+    if (!removed.isEmpty() && vectorServiceForChunkRefresh() != null) {
+      scheduleAfterDelete(deleted, removed, ReplayClaim.NONE);
+    }
+  }
+
+  private static List<FieldChange> deletedValuesOf(ChangeDescription change) {
+    return listOrEmpty(change == null ? null : change.getFieldsDeleted()).stream()
+        .filter(field -> DELETED_CHUNK_VALUE.equals(field.getName()))
+        .filter(field -> field.getOldValue() instanceof String)
+        .toList();
+  }
+
+  private static void requeueDeleted(QueuedUnder deleted, List<FieldChange> removed) {
+    deleted.requeue(QUEUED_DELETE_SUFFIX, new ChangeDescription().withFieldsDeleted(removed));
+  }
+
+  private void scheduleAfterDelete(
+      QueuedUnder deleted, List<FieldChange> removed, ReplayClaim claim) {
+    final ChildChunkAccessRefresh.Refresh refresh =
+        ChildChunkAccessRefresh.Refresh.ofHeldNames(
+            removed.stream().map(SearchRepository::heldAfterDelete).toList(),
+            claim.failedOr(() -> requeueDeleted(deleted, removed)),
+            claim.completed(),
+            claim.releasedOr(() -> requeueDeleted(deleted, removed)));
+    deferIfFlushScopeActive(
+        () -> childChunkAccess.schedule(refresh),
+        "refreshChunkAccessAfterDelete",
+        deleted.idOrNull(),
+        deleted.fqn(),
+        deleted.entityType());
+  }
+
+  // The fields a deleted value is held in come from the type of the entity that named it.
+  private static ChildChunkAccessRefresh.HeldName heldAfterDelete(FieldChange removed) {
+    final String value = (String) removed.getOldValue();
+    final String entityType = removed.getNewValue() instanceof String type ? type : null;
+    return Entity.TEST_SUITE.equals(entityType)
+        ? ChildChunkAccessRefresh.HeldName.exactly(
+            List.of(VectorDocBuilder.REVIEWER_ID_FIELD), value, List.of(Entity.TEST_CASE))
+        : ChildChunkAccessRefresh.HeldName.exactly(chunkNameFields(entityType), value, List.of());
+  }
+
+  private static List<String> chunkNameFields(String entityType) {
+    final List<String> fields;
+    if (Entity.DOMAIN.equals(entityType)) {
+      fields = VectorDocBuilder.DOMAIN_NAME_FIELDS;
+    } else if (entityType != null && LABEL_TYPES.contains(entityType)) {
+      fields = VectorDocBuilder.LABEL_NAME_FIELDS;
+    } else {
+      fields = List.of();
+    }
+    return fields;
+  }
+
+  // A queued rename carries the old and new name as a fullyQualifiedName change.
+  private static Optional<Pair<String, String>> renamedFrom(ChangeDescription change) {
+    return listOrEmpty(change == null ? null : change.getFieldsUpdated()).stream()
+        .filter(field -> FIELD_FULLY_QUALIFIED_NAME.equals(field.getName()))
+        .filter(
+            field -> field.getOldValue() instanceof String && field.getNewValue() instanceof String)
+        .map(
+            field ->
+                (Pair<String, String>)
+                    new ImmutablePair<>((String) field.getOldValue(), (String) field.getNewValue()))
+        .findFirst();
+  }
+
+  /**
+   * After a domain rename, the sub-domains and data products below it have new names of their
+   * own, which their own chunks carry and the access filter reads on their documents. Their chunks
+   * are written again as an update of theirs writes them, on their lanes after the rename commits;
+   * a name is part of the embedded text, so this embeds them again.
+   */
+  public void rewriteChunksOfRenamed(String entityType, List<UUID> ids) {
+    if (!ids.isEmpty() && vectorEmbeddingHandler != null && isVectorEmbeddingEnabled()) {
+      final VectorEmbeddingHandler handler = vectorEmbeddingHandler;
+      deferIfFlushScopeActive(
+          () -> submitChunkRewrites(handler, entityType, ids),
+          "rewriteChunksOfRenamed",
+          null,
+          null,
+          entityType);
+    }
+  }
+
+  private void submitChunkRewrites(
+      VectorEmbeddingHandler handler, String entityType, List<UUID> ids) {
+    for (int start = 0; start < ids.size(); start += RENAMED_CHUNK_PAGE) {
+      final List<EntityReference> page =
+          ids.subList(start, Math.min(start + RENAMED_CHUNK_PAGE, ids.size())).stream()
+              .map(id -> new EntityReference().withId(id).withType(entityType))
+              .toList();
+      EntityLifecycleEventDispatcher.getInstance()
+          .submitInEntityOrder(
+              page,
+              "rewriteChunksOfRenamed",
+              lane ->
+                  loadForChunkRewrite(
+                          entityType, lane.stream().map(EntityReference::getId).toList())
+                      .forEach(handler::updateEmbedding));
+    }
+  }
+
+  List<? extends EntityInterface<?>> loadForChunkRewrite(String entityType, List<UUID> ids) {
+    return ChildChunkAccessRefresh.loadWithInheritedFields(entityType, ids);
+  }
+
+  private ChildChunkAccessRefresh.Children domainDataProducts(String domainId) {
+    return new ChildChunkAccessRefresh.Children(
+        List.of(entityIndexMap.get(Entity.DATA_PRODUCT).getIndexName(clusterAlias)),
+        List.of(Entity.DATA_PRODUCT),
+        DOMAINS_ID,
+        domainId);
+  }
+
+  /**
+   * Every domain below {@code domainId}, at any level, read from the database a page at a time,
+   * each followed by its data products: the refresh holds one page, however wide or deep the tree.
+   */
+  private ChildChunkAccessRefresh.Listing subDomainsOf(String domainId) {
+    return ChildChunkAccessRefresh.Listing.ofIds(
+        "the sub-domains of " + domainId,
+        Entity.DOMAIN,
+        (afterId, limit) -> descendantDomainIds(domainId, afterId, limit),
+        subDomain -> List.of(domainDataProducts(subDomain.getId().toString())));
+  }
+
+  // The domain's name is read when the listing runs, so a rename that commits first is followed.
+  List<String> descendantDomainIds(String domainId, String afterId, int limit) {
+    final String fqn =
+        Entity.getEntityReferenceById(Entity.DOMAIN, UUID.fromString(domainId), Include.ALL)
+            .getFullyQualifiedName();
+    return Entity.getCollectionDAO()
+        .domainDAO()
+        .listDescendantIdsAfter(FullyQualifiedName.buildHash(fqn), afterId, limit);
   }
 
   // The children whose documents carry chunks: the data-asset types that are embedded.
@@ -4152,21 +4714,6 @@ public class SearchRepository {
         .stream()
         .filter(EmbeddedEntityTypes::isDataAsset)
         .toList();
-  }
-
-  private List<ChildChunkAccessRefresh.Children> domainChildren(
-      String domainId, IndexMapping indexMapping) {
-    return List.of(
-        new ChildChunkAccessRefresh.Children(
-            List.of(indexMapping.getIndexName(clusterAlias)),
-            List.of(Entity.DOMAIN),
-            PARENT_ID,
-            domainId),
-        new ChildChunkAccessRefresh.Children(
-            List.of(entityIndexMap.get(Entity.DATA_PRODUCT).getIndexName(clusterAlias)),
-            List.of(Entity.DATA_PRODUCT),
-            DOMAINS_ID,
-            domainId));
   }
 
   private VectorIndexService vectorServiceForChunkRefresh() {
@@ -4403,8 +4950,13 @@ public class SearchRepository {
       assetIdsByType.forEach(
           (entityType, assetIds) ->
               propagateInheritedDomainsForType(entityType, assetIds, newDomains));
+      assets.forEach(asset -> TestCaseResultDomains.afterChange(this, asset));
       refreshMovedAssetsChunkAccess(assets);
     }
+  }
+
+  public void refreshTestResultScopesAfterDomainChange(final List<EntityReference> assets) {
+    TestCaseResultDomains.afterDomainChange(this, assets);
   }
 
   /**
@@ -4899,7 +5451,9 @@ public class SearchRepository {
       IndexMapping indexMapping,
       EntityInterface<?> entity) {
 
-    reindexQueriesForDomainChange(entityType, changeDescription, entity);
+    if (hasFieldChange(changeDescription, FIELD_DOMAINS)) {
+      reindexQueriesForDomainSource(entityType, entity.getId(), entity.getFullyQualifiedName());
+    }
     relabelReferenceCopies(entityType, changeDescription, entity);
 
     if (changeDescription != null && entityType.equalsIgnoreCase(Entity.PAGE)) {
@@ -4998,11 +5552,12 @@ public class SearchRepository {
     }
   }
 
-  private void reindexQueriesForDomainChange(
-      String entityType, ChangeDescription changeDescription, EntityInterface<?> entity) {
-    if (hasFieldChange(changeDescription, FIELD_DOMAINS)) {
-      reindexQueriesForDomainSource(entityType, entity.getId(), entity.getFullyQualifiedName());
-    }
+  private boolean changesTestResultDomains(String entityType, ChangeDescription change) {
+    return TestCaseResultDomains.isSource(entityType)
+        && (hasFieldChange(change, FIELD_DOMAINS)
+            || (Entity.TEST_CASE.equals(entityType)
+                && (hasFieldChange(change, "entity")
+                    || hasFieldChange(change, TestCaseRepository.FIELD_ENTITY_LINK))));
   }
 
   private void reindexQueriesForDomainSource(String entityType, UUID entityId, String entityFqn) {
@@ -5420,6 +5975,7 @@ public class SearchRepository {
 
     String entityId = entity.getId().toString();
     String entityType = entity.getEntityReference().getType();
+    refreshChunkAccessAfterDelete(entity);
     if (shouldSkipStreamingIndexing(
         entityType, entityId, entity.getFullyQualifiedName(), "deleteEntityIndex")) {
       return;
@@ -5535,6 +6091,7 @@ public class SearchRepository {
 
     String entityId = entity.getId().toString();
     String entityType = entity.getEntityReference().getType();
+    refreshChunkAccessAfterSoftDelete(entity, delete);
     if (shouldSkipStreamingIndexing(
         entityType, entityId, entity.getFullyQualifiedName(), "softDeleteOrRestoreEntityIndex")) {
       return;
@@ -6021,14 +6578,19 @@ public class SearchRepository {
       binding =
           new GatewayBinding(
               client,
-              new SearchGateway(client.searchEngine(), policies, this::targetsDisabledColumnIndex));
+              new SearchGateway(
+                  client.searchEngine(),
+                  policies,
+                  this::targetsDisabledColumnIndex,
+                  MEMORY_EVIDENCE));
       gatewayBinding = binding;
     }
     return binding.gateway();
   }
 
   public Response search(SearchRequest request, SubjectContext subjectContext) throws IOException {
-    return getSearchGateway().search(request, AccessScope.forUser(subjectContext));
+    return MEMORY_EVIDENCE.redact(
+        getSearchGateway().search(request, AccessScope.forUser(subjectContext)), subjectContext);
   }
 
   /** Runs a keyword search using the enforcement decision already captured by the server caller. */
@@ -6037,8 +6599,10 @@ public class SearchRepository {
       SubjectContext subjectContext,
       SearchAccessDecision searchAccessDecision)
       throws IOException {
-    return getSearchGateway()
-        .search(request, AccessScope.forUser(subjectContext), searchAccessDecision);
+    return MEMORY_EVIDENCE.redact(
+        getSearchGateway()
+            .search(request, AccessScope.forUser(subjectContext), searchAccessDecision),
+        subjectContext);
   }
 
   /**
@@ -6224,12 +6788,15 @@ public class SearchRepository {
     if (targetsDisabledColumnIndex(request.getIndex())) {
       return emptySearchResponse();
     }
-    return searchClient.searchWithNLQ(request, AccessScope.forUser(subjectContext));
+    return MEMORY_EVIDENCE.redact(
+        searchClient.searchWithNLQ(request, AccessScope.forUser(subjectContext)), subjectContext);
   }
 
   public Response searchWithDirectQuery(SearchRequest request, SubjectContext subjectContext)
       throws IOException {
-    return searchClient.searchWithDirectQuery(request, AccessScope.forUser(subjectContext));
+    return MEMORY_EVIDENCE.redact(
+        searchClient.searchWithDirectQuery(request, AccessScope.forUser(subjectContext)),
+        subjectContext);
   }
 
   public Response getDocument(String indexName, UUID entityId) throws IOException {

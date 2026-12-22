@@ -52,7 +52,9 @@ const serveSortedColumns = () => {
     const url = new URL(request.url);
     const params = url.searchParams;
     requests.push({ path: url.pathname, params });
-    const key = params.get('sortBy') === 'name' ? 'name' : 'ordinalPosition';
+    // These columns carry no displayName, so the displayName sort is the name sort.
+    const key =
+      params.get('sortBy') === 'displayName' ? 'name' : 'ordinalPosition';
     const q = params.get('q') ?? '';
     const sorted = COLUMNS.filter((c) => c.name.includes(q)).sort((a, b) =>
       String(a[key]).localeCompare(String(b[key]), undefined, {
@@ -119,7 +121,7 @@ describe('Table Schema tab column sorting', suiteTimeout(120_000), () => {
 
   test('the Sort menu is on the schema tab and opens alphabetical first', async () => {
     await expect.element(page.getByTestId('sort-dropdown')).toBeVisible();
-    expect(requests[0].params.get('sortBy')).toBe('name');
+    expect(requests[0].params.get('sortBy')).toBe('displayName');
     expect(requests[0].params.get('sortOrder')).toBe('asc');
   });
 
@@ -132,7 +134,7 @@ describe('Table Schema tab column sorting', suiteTimeout(120_000), () => {
     await userEvent.keyboard('{Escape}');
   });
 
-  test('Alphabetical asks for sortBy=name and lists the columns by name', async () => {
+  test('Alphabetical asks for sortBy=displayName and lists the columns by name', async () => {
     await pickSort('sort-original-order');
 
     await expect.poll(shownNames).toEqual(ORIGINAL);
@@ -140,7 +142,7 @@ describe('Table Schema tab column sorting', suiteTimeout(120_000), () => {
     await pickSort('sort-alphabetical');
 
     await expect.poll(shownNames).toEqual(ALPHABETICAL);
-    expect(last()?.get('sortBy')).toBe('name');
+    expect(last()?.get('sortBy')).toBe('displayName');
     expect(last()?.get('sortOrder')).toBe('asc');
   });
 

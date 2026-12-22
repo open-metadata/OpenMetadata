@@ -20,6 +20,7 @@
  * focus-scope stack.
  */
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { FilterSelect } from './filter-select';
 
@@ -70,5 +71,35 @@ describe('FilterSelect focus', () => {
 
     // Suppressing the menu's autofocus must not drop it out of the tab order.
     expect(screen.getByRole('menu')).toHaveAttribute('tabindex', '0');
+  });
+
+  it('keeps a staged filter open when a chip is removed after ticking a row', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <FilterSelect
+        commitMode="staged"
+        data-testid="chips-trigger"
+        label="Service"
+        options={OPTIONS}
+        selectedValues={['snowflake']}
+        triggerDisplay="chips"
+        triggerVariant="input"
+        onChange={onChange}
+      />
+    );
+    await user.click(screen.getByTestId('chips-trigger'));
+    await user.click(screen.getByTestId('bigquery'));
+
+    const [removeSnowflake] = screen.getAllByRole('button', {
+      name: 'label.remove-filter',
+    });
+    await user.click(removeSnowflake);
+
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByTestId('filter-chip').map((chip) => chip.textContent)
+    ).toEqual(['BigQuery']);
   });
 });
