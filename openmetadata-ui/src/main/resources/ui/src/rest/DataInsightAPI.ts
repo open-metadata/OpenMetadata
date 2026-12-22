@@ -13,15 +13,22 @@
 
 import { SystemChartType } from '../enums/DataInsight.enum';
 import { DataInsightChartResult } from '../generated/dataInsight/dataInsightChartResult';
-import {
-  ChartAggregateParam,
-  DataInsightCustomChartResult,
-} from '../interface/data-insight.interface';
+import { ChartAggregateParam } from '../interface/data-insight.interface';
 import APIClient from './axiosClient';
 import {
   StartChartDataStreamConnectionResponse,
   StopChartDataStreamConnectionResponse,
 } from './DataInsightAPI.interface';
+
+export interface DataInsightCustomChartResult {
+  results: Array<{
+    count: number;
+    day: number;
+    group: string;
+    term: string;
+    metric?: string;
+  }>;
+}
 
 export const getAggregateChartData = async (params: ChartAggregateParam) => {
   const response = await APIClient.get<DataInsightChartResult>(

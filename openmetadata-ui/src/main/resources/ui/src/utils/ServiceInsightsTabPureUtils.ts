@@ -13,6 +13,7 @@
 
 import { first, isEmpty, isNil, last, round, sortBy, toLower } from 'lodash';
 import type { ServiceTypes } from 'Models';
+import type { ChartsResults } from '../components/ServiceInsights/ServiceInsightsTab.interface';
 import { SERVICE_AUTOPILOT_AGENT_TYPES } from '../constants/Services.constant';
 import { SystemChartType } from '../enums/DataInsight.enum';
 import { EntityType } from '../enums/entity.enum';
@@ -20,10 +21,7 @@ import {
   ProviderType,
   type IngestionPipeline,
 } from '../generated/entity/services/ingestionPipelines/ingestionPipeline';
-import type {
-  ChartsResults,
-  DataInsightCustomChartResult,
-} from '../interface/data-insight.interface';
+import type { DataInsightCustomChartResult } from '../rest/DataInsightAPI';
 import Fqn from './Fqn';
 import { t } from './i18next/LocalUtil';
 

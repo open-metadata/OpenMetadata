@@ -13,7 +13,7 @@
 
 import { SystemChartType } from '../enums/DataInsight.enum';
 import { EntityType } from '../enums/entity.enum';
-import type { DataInsightCustomChartResult } from '../interface/data-insight.interface';
+import { DataInsightCustomChartResult } from '../rest/DataInsightAPI';
 import {
   filterDistributionChartItem,
   getAssetsByServiceType,

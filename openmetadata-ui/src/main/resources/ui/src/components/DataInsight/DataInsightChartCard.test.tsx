@@ -22,8 +22,10 @@ import {
   HOVER_CHART_OPACITY,
 } from '../../constants/constants';
 import { SystemChartType } from '../../enums/DataInsight.enum';
-import { getChartPreviewByName } from '../../rest/DataInsightAPI';
-import type { DataInsightCustomChartResult } from '../../interface/data-insight.interface';
+import {
+  DataInsightCustomChartResult,
+  getChartPreviewByName,
+} from '../../rest/DataInsightAPI';
 import { DataInsightChartCard } from './DataInsightChartCard';
 
 jest.mock('./DataInsightProvider/DataInsightProvider', () => ({

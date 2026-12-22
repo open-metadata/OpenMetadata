@@ -17,8 +17,10 @@ import { AxiosError } from 'axios';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SystemChartType } from '../../../enums/DataInsight.enum';
-import { getChartPreviewByName } from '../../../rest/DataInsightAPI';
-import type { DataInsightCustomChartResult } from '../../../interface/data-insight.interface';
+import {
+  DataInsightCustomChartResult,
+  getChartPreviewByName,
+} from '../../../rest/DataInsightAPI';
 import { getQueryFilterForDataInsightChart } from '../../../utils/DataInsightPureUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import Loader from '../../common/Loader/Loader';

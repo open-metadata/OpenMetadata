@@ -43,7 +43,7 @@ import {
   ChartFilter,
   UIKpiResult,
 } from '../../interface/data-insight.interface';
-import type { DataInsightCustomChartResult } from '../../interface/data-insight.interface';
+import { DataInsightCustomChartResult } from '../../rest/DataInsightAPI';
 import { getLatestKpiResult, getListKpiResult } from '../../rest/KpiAPI';
 import { getLayoutGutter } from '../../utils/common/layout.utils';
 import { getDataInsightTooltip } from '../../utils/DataInsightChartUtils';

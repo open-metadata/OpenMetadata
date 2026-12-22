@@ -17,7 +17,7 @@ import { SystemChartType } from '../../../enums/DataInsight.enum';
 import { Kpi } from '../../../generated/dataInsight/kpi/kpi';
 import { Tag } from '../../../generated/entity/classification/tag';
 import { ChartFilter } from '../../../interface/data-insight.interface';
-import type { DataInsightCustomChartResult } from '../../../interface/data-insight.interface';
+import { DataInsightCustomChartResult } from '../../../rest/DataInsightAPI';
 import {
   SearchDropdownOption,
   SearchDropdownProps,

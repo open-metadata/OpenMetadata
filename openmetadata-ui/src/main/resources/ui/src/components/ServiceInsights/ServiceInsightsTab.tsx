@@ -73,10 +73,10 @@ import { useRequiredParams } from '../../utils/useRequiredParams';
 import { AgentsInfo } from './AgentsStatusWidget/AgentsStatusWidget.interface';
 import './service-insights-tab.less';
 import {
+  ChartsResults,
   ServiceInsightsTabProps,
   TotalAssetsCount,
 } from './ServiceInsightsTab.interface';
-import type { ChartsResults } from '../../interface/data-insight.interface';
 const ServiceInsightsTab = ({
   serviceDetails,
   workflowStatesData,

@@ -20,7 +20,7 @@ import { Kpi, KpiResult } from '../generated/dataInsight/kpi/kpi';
 import { ListParams } from '../interface/API.interface';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
-import type { DataInsightCustomChartResult } from '../interface/data-insight.interface';
+import { DataInsightCustomChartResult } from './DataInsightAPI';
 
 export type KpiResultParam = {
   startTs: number;
