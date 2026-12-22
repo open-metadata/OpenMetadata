@@ -68,8 +68,10 @@ public class EntityNeighborhoodTool extends RdfMcpTool<EntityNeighborhoodTool.Ne
   /**
    * Typed neighborhood payload serialized by the MCP transport. {@code truncated} / {@code
    * byteCount} describe {@code triples}: a depth-3 hub entity can serialize past the dispatch cap,
-   * which would otherwise replace the whole response with a data-less stub.
+   * which would otherwise replace the whole response with a data-less stub. {@code warning} is
+   * omitted when both reads were exact.
    */
+  @JsonInclude(JsonInclude.Include.NON_NULL)
   public record Neighborhood(
       String entityUri,
       int depth,

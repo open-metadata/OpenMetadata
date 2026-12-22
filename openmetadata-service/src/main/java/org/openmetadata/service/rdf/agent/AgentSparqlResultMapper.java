@@ -33,8 +33,7 @@ import org.openmetadata.service.rdf.storage.SparqlReadResult;
  * the submitted query: an explicit LIMIT is honored as-is, while a server-limited query executed
  * one row past the limit so an extra row proves truncation. A read whose access filter was not
  * exact may lack rows the caller can see: it is flagged, and is unknown unless the server limit cut
- * it
- * (ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows).
+ * it (ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows).
  */
 final class AgentSparqlResultMapper {
   private static final int SERVER_ROW_LIMIT = SparqlQueryLimits.DEFAULT_RESULT_LIMIT;

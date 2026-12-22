@@ -262,7 +262,7 @@ class RdfGraphToolAccessTest {
 
     JsonNode answer = answerForAnOrdinaryUser(graphTool, repository);
 
-    assertTrue(answer.path("warning").isMissingNode() || answer.path("warning").isNull());
+    assertFalse(answer.has("warning"), answer::toString);
   }
 
   /** The edge summary is part of the answer, so its read alone being inexact is enough. */
