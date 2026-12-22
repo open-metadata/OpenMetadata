@@ -31,7 +31,6 @@ import static org.mockito.Mockito.when;
 
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.interfaces.DecodedJWT;
-import java.lang.reflect.Constructor;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
@@ -48,7 +47,6 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -74,22 +72,36 @@ class PersonalAccessTokenRegeneratorTest {
   private static final Instant NOW =
       Instant.now().plus(1, ChronoUnit.MINUTES).truncatedTo(ChronoUnit.SECONDS);
   private static final Clock FIXED_CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
+  private static final KeyPair RSA_PAIR = createRsaKeyPair();
+  private static final KeyPair ML_DSA_PAIR = createMlDsaKeyPair();
 
-  @TempDir static Path dir;
-  private static KeyPair rsaPair;
-  private static KeyPair mlDsaPair;
+  @TempDir Path dir;
 
   private TokenRepository tokenRepository;
   private UserRepository userRepository;
   private JWTTokenGenerator generator;
   private PersonalAccessTokenRegenerator regenerator;
 
-  @BeforeAll
-  static void generateKeys() throws Exception {
-    KeyPairGenerator rsaGen = KeyPairGenerator.getInstance("RSA");
-    rsaGen.initialize(2048);
-    rsaPair = rsaGen.generateKeyPair();
-    mlDsaPair = MlDsaJwtSigningTest.generateMlDsaKeyPair(Variant.ML_DSA_65);
+  private static KeyPair createRsaKeyPair() {
+    final KeyPair pair;
+    try {
+      final KeyPairGenerator rsaGen = KeyPairGenerator.getInstance("RSA");
+      rsaGen.initialize(2048);
+      pair = rsaGen.generateKeyPair();
+    } catch (Exception e) {
+      throw new IllegalStateException("Failed to generate RSA test keypair", e);
+    }
+    return pair;
+  }
+
+  private static KeyPair createMlDsaKeyPair() {
+    final KeyPair pair;
+    try {
+      pair = MlDsaJwtSigningTest.generateMlDsaKeyPair(Variant.ML_DSA_65);
+    } catch (Exception e) {
+      throw new IllegalStateException("Failed to generate ML-DSA test keypair", e);
+    }
+    return pair;
   }
 
   @BeforeEach
@@ -104,14 +116,14 @@ class PersonalAccessTokenRegeneratorTest {
 
   @Test
   void rotatesRsaUserPatToMlDsaWhilePreservingOriginalExpiryAndTokenIdentity() throws Exception {
-    configure(rsaPair, "rsa-old");
+    configure(RSA_PAIR, "rsa-old");
     User alice = user("alice", "alice@example.com", false);
     long futureExpiryMs = NOW.plusSeconds(86400 * 7).toEpochMilli();
     String oldJwt = mintPat(alice, new Date(futureExpiryMs));
     UUID patId = UUID.randomUUID();
     PersonalAccessToken storedPat = pat(patId, "ci-token", alice.getId(), oldJwt, futureExpiryMs);
 
-    configure(mlDsaPair, "mldsa-new");
+    configure(ML_DSA_PAIR, "mldsa-new");
     when(tokenRepository.findPageByType(
             eq(TokenType.PERSONAL_ACCESS_TOKEN.value()), eq(""), anyInt()))
         .thenReturn(List.of(storedPat));
@@ -149,7 +161,7 @@ class PersonalAccessTokenRegeneratorTest {
     rsaGen.initialize(3072);
     KeyPair rsa3072Pair = rsaGen.generateKeyPair();
 
-    configure(rsaPair, "rsa-2048");
+    configure(RSA_PAIR, "rsa-2048");
     User alice = user("alice", "alice@example.com", false);
     long futureExpiryMs = NOW.plusSeconds(86400 * 30).toEpochMilli();
     UUID patId = UUID.randomUUID();
@@ -181,7 +193,7 @@ class PersonalAccessTokenRegeneratorTest {
     assertEquals("rsa-3072", upgraded.getKeyId());
     assertTrue(regenerator.isCurrent(captor.getValue().getJwtToken()));
 
-    configure(mlDsaPair, "mldsa-65");
+    configure(ML_DSA_PAIR, "mldsa-65");
     PersonalAccessToken mlDsaPat =
         pat(
             patId,
@@ -211,7 +223,7 @@ class PersonalAccessTokenRegeneratorTest {
 
   @Test
   void skipsPatExpiringWithinCurrentSecond() throws Exception {
-    configure(mlDsaPair, "mldsa-key");
+    configure(ML_DSA_PAIR, "mldsa-key");
     User alice = user("alice", "alice@example.com", false);
     long subSecondExpiryMs = NOW.toEpochMilli() + 500;
     PersonalAccessToken almostExpired =
@@ -230,76 +242,75 @@ class PersonalAccessTokenRegeneratorTest {
     verify(tokenRepository, never()).replacePersonalAccessToken(any(), any(), any());
   }
 
+  private record MultiPageFixture(
+      int expectedCount,
+      NavigableMap<String, PersonalAccessToken> table,
+      Set<UUID> originalIds,
+      Set<String> expectedNames,
+      AtomicInteger pageCalls,
+      AtomicInteger replaceCalls) {
+    static MultiPageFixture create(final int expectedCount) {
+      return new MultiPageFixture(
+          expectedCount,
+          new TreeMap<>(),
+          new HashSet<>(),
+          new HashSet<>(),
+          new AtomicInteger(0),
+          new AtomicInteger(0));
+    }
+  }
+
   @Test
   void multiPageRotationRotatesEachOriginalPatOnceWithoutReRotatingReplacementRows()
       throws Exception {
-    final int totalOriginalPats = PersonalAccessTokenRegenerator.PAGE_SIZE + 5;
-    configure(rsaPair, "rsa-old");
+    final MultiPageFixture fixture =
+        MultiPageFixture.create(PersonalAccessTokenRegenerator.PAGE_SIZE + 5);
+    configure(RSA_PAIR, "rsa-old");
     final User alice = user("alice", "alice@example.com", false);
-    final NavigableMap<String, PersonalAccessToken> table = new TreeMap<>();
-    final Set<UUID> originalIds = new HashSet<>();
-    final Set<String> expectedNames = new HashSet<>();
-    seedOriginalPats(alice, totalOriginalPats, table, originalIds, expectedNames);
+    seedOriginalPats(alice, fixture);
 
-    configure(mlDsaPair, "mldsa-new");
-    final AtomicInteger replaceCalls = new AtomicInteger(0);
-    final AtomicInteger pageCalls = new AtomicInteger(0);
-    wirePaginatedRepository(alice, table, pageCalls, replaceCalls);
+    configure(ML_DSA_PAIR, "mldsa-new");
+    wirePaginatedRepository(alice, fixture);
     final PersonalAccessTokenRegenerator paginatedRegenerator = newRegeneratorWithSplitCursorIds();
 
     final List<TokenResult> results = paginatedRegenerator.regenerateAll(Scope.ALL);
 
-    assertAllOriginalPatsRotatedOnce(
-        totalOriginalPats,
-        pageCalls.get(),
-        replaceCalls.get(),
-        results,
-        table,
-        originalIds,
-        expectedNames,
-        paginatedRegenerator);
+    assertAllOriginalPatsRotatedOnce(fixture, results, paginatedRegenerator);
   }
 
-  private void seedOriginalPats(
-      final User owner,
-      final int count,
-      final NavigableMap<String, PersonalAccessToken> table,
-      final Set<UUID> originalIds,
-      final Set<String> expectedNames) {
+  private void seedOriginalPats(final User owner, final MultiPageFixture fixture) {
     final long futureExpiryMs = NOW.plusSeconds(86400 * 7).toEpochMilli();
-    for (int i = 1; i <= count; i++) {
+    for (int i = 1; i <= fixture.expectedCount(); i++) {
       // Originals live in the middle prefix "5000..." so replacements can land strictly before
       // ("1000...") or strictly after ("f000...") the page-1 cursor.
       final UUID originalId = UUID.fromString(String.format("50000000-0000-0000-0000-%012d", i));
       final String name = "pat-" + i;
-      originalIds.add(originalId);
-      expectedNames.add(name);
-      table.put(
-          originalId.toString(),
-          pat(
-              originalId,
-              name,
-              owner.getId(),
-              mintPat(owner, new Date(futureExpiryMs)),
-              futureExpiryMs));
+      fixture.originalIds().add(originalId);
+      fixture.expectedNames().add(name);
+      fixture
+          .table()
+          .put(
+              originalId.toString(),
+              pat(
+                  originalId,
+                  name,
+                  owner.getId(),
+                  mintPat(owner, new Date(futureExpiryMs)),
+                  futureExpiryMs));
     }
   }
 
-  private void wirePaginatedRepository(
-      final User owner,
-      final NavigableMap<String, PersonalAccessToken> table,
-      final AtomicInteger pageCalls,
-      final AtomicInteger replaceCalls) {
+  private void wirePaginatedRepository(final User owner, final MultiPageFixture fixture) {
     when(userRepository.get(any(), eq(owner.getId()), any(), eq(Include.NON_DELETED), anyBoolean()))
         .thenReturn(owner);
     when(tokenRepository.findPageByType(
             eq(TokenType.PERSONAL_ACCESS_TOKEN.value()), anyString(), anyInt()))
         .thenAnswer(
             invocation -> {
-              pageCalls.incrementAndGet();
+              fixture.pageCalls().incrementAndGet();
               final String after = invocation.getArgument(1);
               final int limit = invocation.getArgument(2);
-              return table.tailMap(after, false).values().stream()
+              return fixture.table().tailMap(after, false).values().stream()
                   .limit(limit)
                   .map(TokenInterface.class::cast)
                   .toList();
@@ -307,13 +318,13 @@ class PersonalAccessTokenRegeneratorTest {
     when(tokenRepository.replacePersonalAccessToken(eq(owner.getName()), anyString(), any()))
         .thenAnswer(
             invocation -> {
-              replaceCalls.incrementAndGet();
+              fixture.replaceCalls().incrementAndGet();
               final String oldId = invocation.getArgument(1);
               final PersonalAccessToken replacement = invocation.getArgument(2);
-              final PersonalAccessToken removed = table.remove(oldId);
+              final PersonalAccessToken removed = fixture.table().remove(oldId);
               final boolean updated = removed != null;
               if (updated) {
-                table.put(replacement.getToken().toString(), replacement);
+                fixture.table().put(replacement.getToken().toString(), replacement);
               }
               return updated;
             });
@@ -336,35 +347,33 @@ class PersonalAccessTokenRegeneratorTest {
   }
 
   private static void assertAllOriginalPatsRotatedOnce(
-      final int expectedCount,
-      final int pageCalls,
-      final int replaceCalls,
+      final MultiPageFixture fixture,
       final List<TokenResult> results,
-      final NavigableMap<String, PersonalAccessToken> table,
-      final Set<UUID> originalIds,
-      final Set<String> expectedNames,
       final PersonalAccessTokenRegenerator regenerator) {
-    assertTrue(pageCalls >= 2, "must traverse multiple keyset pages");
-    assertEquals(expectedCount, results.size(), "each original PAT appears once in results");
+    assertTrue(fixture.pageCalls().get() >= 2, "must traverse multiple keyset pages");
+    assertEquals(fixture.expectedCount(), results.size(), "each original PAT appears once");
     assertEquals(
-        expectedCount, replaceCalls, "replacement rows must never be rotated a second time");
+        fixture.expectedCount(),
+        fixture.replaceCalls().get(),
+        "replacement rows must never be rotated a second time");
     assertTrue(results.stream().allMatch(r -> r.outcome() == Outcome.REGENERATED));
-    assertEquals(expectedCount, table.size());
+    assertEquals(fixture.expectedCount(), fixture.table().size());
     final Set<String> finalNames = new HashSet<>();
-    for (final PersonalAccessToken finalPat : table.values()) {
-      assertTrue(!originalIds.contains(finalPat.getToken()), "all original row UUIDs replaced");
+    for (final PersonalAccessToken finalPat : fixture.table().values()) {
+      assertTrue(
+          !fixture.originalIds().contains(finalPat.getToken()), "all original row UUIDs replaced");
       assertTrue(regenerator.isCurrent(finalPat.getJwtToken()));
       assertEquals(
           MlDsaJwtAlgorithm.Variant.ML_DSA_65.jwsName(),
           JWT.decode(finalPat.getJwtToken()).getAlgorithm());
       finalNames.add(finalPat.getTokenName());
     }
-    assertEquals(expectedNames, finalNames);
+    assertEquals(fixture.expectedNames(), finalNames);
   }
 
   @Test
   void preservesUnlimitedPatExpiryAndHonorsSkipCurrent() throws Exception {
-    configure(mlDsaPair, "mldsa-current");
+    configure(ML_DSA_PAIR, "mldsa-current");
     User bob = user("bob", "bob@example.com", false);
     String currentJwt = mintPat(bob, null);
     UUID patId = UUID.randomUUID();
@@ -394,7 +403,7 @@ class PersonalAccessTokenRegeneratorTest {
 
   @Test
   void skipsExpiredTokensDeletedUsersAndBots() throws Exception {
-    configure(mlDsaPair, "mldsa-key");
+    configure(ML_DSA_PAIR, "mldsa-key");
     User active = user("alice", "alice@example.com", false);
     User bot = user("ingestion-bot", "bot@example.com", true);
     UUID missingUserId = UUID.randomUUID();
@@ -443,7 +452,7 @@ class PersonalAccessTokenRegeneratorTest {
   void rejectsMismatchedKeyPairWithoutWriting() throws Exception {
     KeyPair otherMlDsa = MlDsaJwtSigningTest.generateMlDsaKeyPair(Variant.ML_DSA_65);
     Path priv =
-        Files.write(dir.resolve("mismatched.priv.der"), mlDsaPair.getPrivate().getEncoded());
+        Files.write(dir.resolve("mismatched.priv.der"), ML_DSA_PAIR.getPrivate().getEncoded());
     Path pub = Files.write(dir.resolve("mismatched.pub.der"), otherMlDsa.getPublic().getEncoded());
     generator.init(
         new AuthenticationConfiguration(),
@@ -517,9 +526,7 @@ class PersonalAccessTokenRegeneratorTest {
     return pat;
   }
 
-  private static JWTTokenGenerator newTokenGenerator() throws Exception {
-    Constructor<JWTTokenGenerator> constructor = JWTTokenGenerator.class.getDeclaredConstructor();
-    constructor.setAccessible(true);
-    return constructor.newInstance();
+  private static JWTTokenGenerator newTokenGenerator() {
+    return new JWTTokenGenerator();
   }
 }

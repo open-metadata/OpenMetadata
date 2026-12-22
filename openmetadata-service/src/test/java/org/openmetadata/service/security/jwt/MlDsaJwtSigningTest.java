@@ -26,7 +26,6 @@ import com.auth0.jwt.exceptions.SignatureVerificationException;
 import com.auth0.jwt.interfaces.Claim;
 import com.auth0.jwt.interfaces.DecodedJWT;
 import com.fasterxml.jackson.databind.JsonNode;
-import java.lang.reflect.Constructor;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -46,6 +45,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.api.security.jwt.JWTTokenConfiguration;
@@ -154,62 +154,95 @@ class MlDsaJwtSigningTest {
     assertEquals("alice", verified.get("sub").asString());
   }
 
+  @ParameterizedTest
+  @ValueSource(ints = {2048, 3072})
+  void rsaKeysContinueToSignPublishRsaJwksAndVerifyThroughJwtFilter(final int bits)
+      throws Exception {
+    final String expectedKid = "rsa-" + bits;
+    final AuthenticationConfiguration authConfig = initRsaGenerator(bits, expectedKid);
+    final JWTTokenGenerator generator = JWTTokenGenerator.getInstance();
+
+    assertEquals(JWTTokenGenerator.SIGNING_ALGORITHM.value(), generator.getSigningAlgorithm());
+    assertNotNull(generator.getPublicKey());
+    assertEquals(bits, generator.getPublicKey().getModulus().bitLength());
+    assertRsaJwks(generator.getJWKSResponse(), expectedKid);
+    assertRsaTokenVerifies(generator, authConfig, expectedKid);
+  }
+
+  private AuthenticationConfiguration initRsaGenerator(final int bits, final String kid)
+      throws Exception {
+    final KeyPair pair = generateRsaKeyPair(bits);
+    final Path privatePath =
+        Files.write(tempDir.resolve(kid + ".priv.der"), pair.getPrivate().getEncoded());
+    final Path publicPath =
+        Files.write(tempDir.resolve(kid + ".pub.der"), pair.getPublic().getEncoded());
+    final JWTTokenConfiguration config =
+        new JWTTokenConfiguration()
+            .withRsaprivateKeyFilePath(privatePath.toString())
+            .withRsapublicKeyFilePath(publicPath.toString())
+            .withJwtissuer("open-metadata.org")
+            .withKeyId(kid);
+    final AuthenticationConfiguration authConfig =
+        new AuthenticationConfiguration()
+            .withPublicKeyUrls(List.of())
+            .withTokenValidationAlgorithm(
+                AuthenticationConfiguration.TokenValidationAlgorithm.RS_256)
+            .withJwtPrincipalClaims(List.of("email", "preferred_username", "sub"));
+    JWTTokenGenerator.getInstance().init(authConfig, config);
+    return authConfig;
+  }
+
+  private static void assertRsaJwks(final JWKSResponse jwks, final String expectedKid) {
+    final JsonNode jwkJson = JsonUtils.readTree(JsonUtils.pojoToJson(jwks)).path("keys").get(0);
+    assertEquals("RSA", jwkJson.path("kty").asText());
+    assertEquals(JWTTokenGenerator.SIGNING_ALGORITHM.value(), jwkJson.path("alg").asText());
+    assertEquals(expectedKid, jwkJson.path("kid").asText());
+    assertFalse(jwkJson.path("n").asText().isEmpty());
+    assertFalse(jwkJson.path("e").asText().isEmpty());
+    assertTrue(jwkJson.path(JwtSigningKey.AKP_PUBLIC_KEY_PARAM).isMissingNode());
+  }
+
+  private static void assertRsaTokenVerifies(
+      final JWTTokenGenerator generator,
+      final AuthenticationConfiguration authConfig,
+      final String expectedKid) {
+    final String token =
+        generator
+            .generateJWTToken(
+                "alice",
+                Set.of("DataSteward"),
+                false,
+                "alice@example.com",
+                3600,
+                false,
+                ServiceTokenType.OM_USER)
+            .getJWTToken();
+    final DecodedJWT decoded = JWT.decode(token);
+    assertEquals(JWTTokenGenerator.SIGNING_ALGORITHM.value(), decoded.getAlgorithm());
+    assertEquals(expectedKid, decoded.getKeyId());
+
+    final JwtFilter filter = new JwtFilter(authConfig, new AuthorizerConfiguration());
+    assertEquals("alice", filter.verifySignatureOnly(token).get("sub").asString());
+  }
+
   @Test
-  void rsa2048AndRsa3072ContinueToSignPublishRsaJwksAndVerifyThroughJwtFilter() throws Exception {
-    for (int bits : new int[] {2048, 3072}) {
-      KeyPair pair = generateRsaKeyPair(bits);
-      Path privatePath =
-          Files.write(tempDir.resolve("rsa-" + bits + ".priv.der"), pair.getPrivate().getEncoded());
-      Path publicPath =
-          Files.write(tempDir.resolve("rsa-" + bits + ".pub.der"), pair.getPublic().getEncoded());
+  void jwksEntryMatchesReturnsFalseForMalformedBase64UrlFields() throws Exception {
+    final PublicKey rsaPublicKey = generateRsaKeyPair(2048).getPublic();
+    final PublicKey mlDsaPublicKey = generateMlDsaKeyPair(Variant.ML_DSA_65).getPublic();
+    final String kid = "malformed-kid";
+    final JsonNode badModulus =
+        JsonUtils.readTree(
+            "{\"kty\":\"RSA\",\"kid\":\"malformed-kid\",\"n\":\"***not-base64***\",\"e\":\"AQAB\"}");
+    final JsonNode badExponent =
+        JsonUtils.readTree(
+            "{\"kty\":\"RSA\",\"kid\":\"malformed-kid\",\"n\":\"AQAB\",\"e\":\"***not-base64***\"}");
+    final JsonNode badAkpPub =
+        JsonUtils.readTree(
+            "{\"kty\":\"AKP\",\"kid\":\"malformed-kid\",\"alg\":\"ML-DSA-65\",\"pub\":\"***not-base64***\"}");
 
-      JWTTokenConfiguration config =
-          new JWTTokenConfiguration()
-              .withRsaprivateKeyFilePath(privatePath.toString())
-              .withRsapublicKeyFilePath(publicPath.toString())
-              .withJwtissuer("open-metadata.org")
-              .withKeyId("rsa-" + bits);
-      AuthenticationConfiguration authConfig =
-          new AuthenticationConfiguration()
-              .withPublicKeyUrls(List.of())
-              .withTokenValidationAlgorithm(
-                  AuthenticationConfiguration.TokenValidationAlgorithm.RS_256)
-              .withJwtPrincipalClaims(List.of("email", "preferred_username", "sub"));
-      JWTTokenGenerator generator = JWTTokenGenerator.getInstance();
-      generator.init(authConfig, config);
-
-      assertEquals("RS256", generator.getSigningAlgorithm());
-      assertNotNull(generator.getPublicKey());
-      assertEquals(bits, generator.getPublicKey().getModulus().bitLength());
-
-      JsonNode jwkJson =
-          JsonUtils.readTree(JsonUtils.pojoToJson(generator.getJWKSResponse())).path("keys").get(0);
-      assertEquals("RSA", jwkJson.path("kty").asText());
-      assertEquals("RS256", jwkJson.path("alg").asText());
-      assertEquals("rsa-" + bits, jwkJson.path("kid").asText());
-      assertFalse(jwkJson.path("n").asText().isEmpty());
-      assertFalse(jwkJson.path("e").asText().isEmpty());
-      assertTrue(jwkJson.path("pub").isMissingNode());
-
-      String token =
-          generator
-              .generateJWTToken(
-                  "alice",
-                  Set.of("DataSteward"),
-                  false,
-                  "alice@example.com",
-                  3600,
-                  false,
-                  ServiceTokenType.OM_USER)
-              .getJWTToken();
-
-      DecodedJWT decoded = JWT.decode(token);
-      assertEquals("RS256", decoded.getAlgorithm());
-      assertEquals("rsa-" + bits, decoded.getKeyId());
-
-      JwtFilter filter = new JwtFilter(authConfig, new AuthorizerConfiguration());
-      assertEquals("alice", filter.verifySignatureOnly(token).get("sub").asString());
-    }
+    assertFalse(JwtSigningKey.jwksEntryMatches(badModulus, kid, rsaPublicKey));
+    assertFalse(JwtSigningKey.jwksEntryMatches(badExponent, kid, rsaPublicKey));
+    assertFalse(JwtSigningKey.jwksEntryMatches(badAkpPub, kid, mlDsaPublicKey));
   }
 
   @Test
@@ -372,9 +405,7 @@ class MlDsaJwtSigningTest {
     return generator.generateKeyPair();
   }
 
-  private static JWTTokenGenerator newIsolatedGenerator() throws Exception {
-    Constructor<JWTTokenGenerator> constructor = JWTTokenGenerator.class.getDeclaredConstructor();
-    constructor.setAccessible(true);
-    return constructor.newInstance();
+  private static JWTTokenGenerator newIsolatedGenerator() {
+    return new JWTTokenGenerator();
   }
 }

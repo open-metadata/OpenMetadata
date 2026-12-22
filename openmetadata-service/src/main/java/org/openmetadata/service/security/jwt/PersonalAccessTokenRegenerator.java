@@ -46,10 +46,12 @@ import org.openmetadata.service.security.jwt.BotTokenRegenerator.Scope;
 
 /**
  * Re-signs stored user Personal Access Tokens under the configured signing key while preserving
- * each token's name, user, and original expiry timestamp. Each replacement receives a fresh row
- * UUID so {@code CredentialVerifier}'s key-id fingerprint detects the rotation within {@code
- * maxStaleness}. Already-expired tokens are never resurrected, and results never expose token
- * values or exception messages.
+ * each token's name, user, and original expiry timestamp. Pages {@code user_tokens} by token UUID
+ * in batches of {@link #PAGE_SIZE}; each replacement receives a fresh row UUID so {@code
+ * CredentialVerifier}'s key-id fingerprint detects the rotation within {@code maxStaleness}, and
+ * replacement ids issued in the same run are skipped via {@code newlyIssuedTokenIds}
+ * (ADR:2026-12-05-openmetadata-supports-ml-dsa-jwt-signing-keys). Already-expired tokens are never
+ * resurrected, and results never expose token values or exception messages.
  */
 @Slf4j
 public class PersonalAccessTokenRegenerator {

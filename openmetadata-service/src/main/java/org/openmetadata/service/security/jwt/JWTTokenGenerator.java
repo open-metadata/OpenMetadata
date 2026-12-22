@@ -95,8 +95,8 @@ public class JWTTokenGenerator {
   private Map<String, String> principalClaimsMapping = Map.of();
   private String emailClaim;
 
-  private JWTTokenGenerator() {
-    /* Private constructor for singleton */
+  JWTTokenGenerator() {
+    /* Package-private for same-package isolated test instances; production code uses getInstance(). */
   }
 
   public static JWTTokenGenerator getInstance() {

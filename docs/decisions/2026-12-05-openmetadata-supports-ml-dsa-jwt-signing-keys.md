@@ -42,9 +42,12 @@ shorter than 3072 bits.
   startup warning and report an informational pass on `/api/v1/system/status`.
 - `openmetadata-ops.sh regenerate-bot-tokens` adds `--include-user-tokens` (default `false`) to
   re-sign all active, unexpired user Personal Access Tokens in `user_tokens` under the configured
-  signing key, preserving each token's name, owner, and original expiry while rotating its internal
-  row UUID so `CredentialVerifier`'s key-id fingerprint detects the rotation within `maxStaleness`,
-  skipping expired tokens and honoring `--skip-current`.
+  signing key, preserving each token's name, owner, and original expiry while skipping expired
+  tokens and honoring `--skip-current`.
+- PAT rotation pages `user_tokens` by token UUID in keyset batches of 200 (`PAGE_SIZE = 200`); each
+  replacement gets a fresh row UUID so `CredentialVerifier`'s key-id fingerprint detects the
+  rotation within `maxStaleness`, and replacement ids issued in the same run are tracked in
+  `newlyIssuedTokenIds` and skipped if they sort ahead of the current keyset cursor.
 
 ## Consequences
 

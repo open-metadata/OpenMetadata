@@ -288,10 +288,17 @@ public final class JwtSigningKey {
   private static boolean rsaJwkMatches(final JsonNode jwk, final RSAPublicKey rsaKey) {
     final String modulus = jwk.path(JWK_MODULUS_PARAM).asText("");
     final String exponent = jwk.path(JWK_EXPONENT_PARAM).asText("");
-    return !modulus.isEmpty()
-        && !exponent.isEmpty()
-        && rsaKey.getModulus().equals(decodeJwkNumber(modulus))
-        && rsaKey.getPublicExponent().equals(decodeJwkNumber(exponent));
+    boolean matches = false;
+    if (!modulus.isEmpty() && !exponent.isEmpty()) {
+      try {
+        matches =
+            rsaKey.getModulus().equals(decodeJwkNumber(modulus))
+                && rsaKey.getPublicExponent().equals(decodeJwkNumber(exponent));
+      } catch (IllegalArgumentException ignored) {
+        matches = false;
+      }
+    }
+    return matches;
   }
 
   private static boolean akpJwkMatches(final JsonNode jwk, final PublicKey expectedKey) {
