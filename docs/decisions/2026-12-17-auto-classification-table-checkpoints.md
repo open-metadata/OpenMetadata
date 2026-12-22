@@ -1,9 +1,9 @@
 # Auto Classification resumes from completed table checkpoints
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-17 (initial)
+- **Revisions:** v1 2026-12-17 (initial) · v2 2026-12-22 (UI run history and replacement status)
 - **Deciders:** #39688 implementation owner
-- **Guard:** `IngestionPipelineCheckpointIT`, `test_classification_workflow.py`, and `MetadataAgentsView.browser.test.tsx`
+- **Guard:** `IngestionPipelineCheckpointIT`, `test_classification_workflow.py`, `MetadataAgentsView.browser.test.tsx`, and `useMetadataAgents.test.ts`
 - **Related:** [#39688](https://github.com/open-metadata/OpenMetadata/issues/39688), [#39690](https://github.com/open-metadata/OpenMetadata/pull/39690)
 
 ## Context
@@ -53,3 +53,24 @@ acknowledgment or unavailable checkpoint service can also cause replay. Overlapp
 overwrite newer markers, so concurrent-run coordination requires a separate design. Additional
 traffic is one lookup per discovery batch and one write per successful table under healthy
 conditions. Failure delays accumulate per attempted request within the configured timeout bounds.
+
+## Amendment (v2, 2026-12-22)
+
+The classification UI caps each of its two in-memory lists at 100 run IDs per pipeline. One
+tracks superseded runs to reject late progress. The other tracks non-queued runs seen during
+terminal status reconciliation so a refresh that lists a known older run first can preserve the
+confirmed result. The caps bound memory in a long-lived view. Checkpoint lookup separately
+accepts up to 100 table IDs per request.
+
+During initialization, the replacement runner attempts to write `Running` for the same run UUID.
+For checkpoint-enabled classification, a successful write clears `endDate`. When execution
+begins, the runner attempts to send `DISCOVERY` with its wall-clock timestamp. The UI uses an
+accepted `DISCOVERY` for the current run UUID after a terminal state, or while tracking a
+replacement, as the lower bound for the replacement's `endDate`.
+
+The reconciled row must match the pipeline FQN and run UUID and have a terminal state. When the UI
+records a replacement boundary, the row must also have an `endDate` at or after that `DISCOVERY`.
+The row can retain its original `timestamp` and `startDate`.
+The UI ignores same-run `DISCOVERY` events at or before the last accepted event for that run.
+Both checks compare wall-clock timestamps. Clock skew can cause the UI to ignore a
+replacement discovery or accept an earlier terminal row whose `endDate` meets the time boundary.
