@@ -452,6 +452,16 @@ class AbstractLineageGraphBuilderTest {
     }
 
     @Override
+    protected List<Map<String, Object>> walkHop(
+        LineageDirection direction,
+        Map<String, Set<String>> terms,
+        String queryFilter,
+        boolean includeDeleted,
+        List<String> fields) {
+      return List.of();
+    }
+
+    @Override
     protected Set<String> searchFqnsByHash(Set<String> hashes, String queryFilter) {
       searchFqnsCalls++;
       lastSearchedHashes = Set.copyOf(hashes);

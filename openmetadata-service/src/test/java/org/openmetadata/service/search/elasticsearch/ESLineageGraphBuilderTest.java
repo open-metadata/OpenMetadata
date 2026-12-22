@@ -806,7 +806,7 @@ class ESLineageGraphBuilderTest {
       when(hitC.source()).thenReturn(jsonC);
 
       stubEsClientSearch();
-      when(hitsMetadata.hits()).thenReturn(List.of(hitC, hitA, hitB), List.of());
+      when(hitsMetadata.hits()).thenReturn(List.of(hitC, hitA, hitB));
 
       esUtilsMock
           .when(() -> EsUtils.jsonDataToMap(any(JsonData.class)))
@@ -846,9 +846,9 @@ class ESLineageGraphBuilderTest {
       SearchLineageResult result = builder.searchLineageByEntityCount(request);
 
       assertTrue(result.getNodes().containsKey(ROOT_FQN));
-      assertTrue(result.getNodes().containsKey("service.database.schema.a_table"));
+      assertFalse(result.getNodes().containsKey("service.database.schema.a_table"));
       assertTrue(result.getNodes().containsKey("service.database.schema.b_table"));
-      assertFalse(result.getNodes().containsKey("service.database.schema.c_table"));
+      assertTrue(result.getNodes().containsKey("service.database.schema.c_table"));
     }
   }
 
