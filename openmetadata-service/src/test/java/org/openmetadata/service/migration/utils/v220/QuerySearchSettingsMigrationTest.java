@@ -40,7 +40,16 @@ class QuerySearchSettingsMigrationTest {
 
     assertEquals(List.of("name", "query"), values(searchFields(stored), "field"));
     assertEquals(7.0, searchFields(stored).get(1).path("boost").asDouble());
+  }
+
+  @Test
+  void changesNothingOnASecondRun() {
+    final ObjectNode stored = settings("{\"field\":\"queryText\",\"boost\":7.0}", "");
+    QuerySearchSettingsMigration.pointAtSqlText(stored);
+    final ObjectNode afterFirstRun = stored.deepCopy();
+
     assertFalse(QuerySearchSettingsMigration.pointAtSqlText(stored));
+    assertEquals(afterFirstRun, stored);
   }
 
   @Test

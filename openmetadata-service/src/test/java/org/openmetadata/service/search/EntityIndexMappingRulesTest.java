@@ -18,7 +18,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -28,9 +27,9 @@ import org.openmetadata.schema.type.IndexMappingLanguage;
 /**
  * Rules of the entity search mappings that can be read from the mapping files, checked for every
  * entity type and language. A shape that only matters because of its size (thousands of custom
- * properties, tags, columns or nested struct levels) is caught here by the mapping rule that makes the size safe,
- * instead of by writing that many elements to a search engine. {@code EntityShapeIT} checks, on a
- * real engine, that one document per entity type fits its mapping.
+ * properties, tags, columns or nested struct levels) is caught here by the mapping rule that makes
+ * the size safe, instead of by writing that many elements to a search engine. That each entity type
+ * is indexed at all is checked once per type by {@code BaseEntityIT.checkIndexCreated}.
  */
 class EntityIndexMappingRulesTest {
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -93,12 +92,9 @@ class EntityIndexMappingRulesTest {
   @MethodSource("mappingsOfEntitiesWithCustomProperties")
   void customPropertiesNeverBecomeMappedFields(final String entityType, final String mappingPath) {
     final JsonNode extension = properties(mappingPath).path("extension");
-    final boolean safe =
-        "flattened".equals(extension.path("type").asText())
-            || extension.path("enabled").isBoolean() && !extension.path("enabled").asBoolean();
     assertEquals(
         !KNOWN_MISSING_EXTENSION.contains(mappingPath),
-        safe,
+        isUnmapped(extension),
         mappingPath
             + " must map extension as flattened or with enabled: false (and leave"
             + " KNOWN_MISSING_EXTENSION once it does), found: "
@@ -136,21 +132,15 @@ class EntityIndexMappingRulesTest {
         Set.of(), unmapped, mappingPath + " lacks fields that searchSettings.json searches");
   }
 
-  @Test
-  void knownUnmappedSearchFieldsAreStillMissing() {
-    final Map<String, List<String>> files = mappingFiles();
-    KNOWN_UNMAPPED_SEARCH_FIELDS.forEach(
-        (entityType, fields) ->
-            fields.forEach(
-                field ->
-                    assertTrue(
-                        files.get(entityType).stream()
-                            .anyMatch(
-                                path -> unmappedSearchFields(entityType, path).contains(field)),
-                        entityType
-                            + " "
-                            + field
-                            + " is mapped now: remove it from the known list")));
+  @ParameterizedTest(name = "{0} {1}")
+  @MethodSource("knownUnmappedSearchFields")
+  void knownUnmappedSearchFieldIsStillMissing(final String entityType, final String field) {
+    assertTrue(
+        isUnmappedInSomeLanguage(entityType, field),
+        entityType
+            + " "
+            + field
+            + " is mapped in every language now: remove it from the known list");
   }
 
   /**
@@ -163,12 +153,10 @@ class EntityIndexMappingRulesTest {
   @ParameterizedTest(name = "{0} {1}")
   @MethodSource("entityMappings")
   void nestedChildrenAreNotMapped(final String entityType, final String mappingPath) {
-    final List<String> mapped = new ArrayList<>();
-    properties(mappingPath)
-        .properties()
-        .forEach(root -> collectMappedChildren(root.getKey(), root.getValue(), mapped));
     assertEquals(
-        List.of(), mapped, mappingPath + " maps nested children, which deepens the mapping");
+        List.of(),
+        mappedNestedChildren(properties(mappingPath)),
+        mappingPath + " maps nested children, which deepens the mapping");
   }
 
   /**
@@ -196,6 +184,30 @@ class EntityIndexMappingRulesTest {
         .filter(a -> withCustomProperties.contains(((String) a.get()[0]).toLowerCase(Locale.ROOT)));
   }
 
+  static Stream<Arguments> knownUnmappedSearchFields() {
+    return KNOWN_UNMAPPED_SEARCH_FIELDS.entrySet().stream()
+        .flatMap(e -> e.getValue().stream().map(field -> Arguments.of(e.getKey(), field)));
+  }
+
+  private static boolean isUnmappedInSomeLanguage(final String entityType, final String field) {
+    return mappingFiles().get(entityType).stream()
+        .anyMatch(path -> unmappedSearchFields(entityType, path).contains(field));
+  }
+
+  /** Flattened or disabled: the engine maps nothing below it, whatever the document holds. */
+  private static boolean isUnmapped(final JsonNode field) {
+    return "flattened".equals(field.path("type").asText())
+        || field.path("enabled").isBoolean() && !field.path("enabled").asBoolean();
+  }
+
+  private static List<String> mappedNestedChildren(final JsonNode properties) {
+    final List<String> mapped = new ArrayList<>();
+    properties
+        .properties()
+        .forEach(root -> collectMappedChildren(root.getKey(), root.getValue(), mapped));
+    return mapped;
+  }
+
   private static void collectMappedChildren(
       final String path, final JsonNode field, final List<String> mapped) {
     field
@@ -205,10 +217,7 @@ class EntityIndexMappingRulesTest {
             child -> {
               final String childPath = path + "." + child.getKey();
               final JsonNode value = child.getValue();
-              final boolean unmapped =
-                  "flattened".equals(value.path("type").asText())
-                      || value.path("enabled").isBoolean() && !value.path("enabled").asBoolean();
-              if ("children".equals(child.getKey()) && !unmapped) {
+              if ("children".equals(child.getKey()) && !isUnmapped(value)) {
                 mapped.add(childPath);
               }
               collectMappedChildren(childPath, value, mapped);
