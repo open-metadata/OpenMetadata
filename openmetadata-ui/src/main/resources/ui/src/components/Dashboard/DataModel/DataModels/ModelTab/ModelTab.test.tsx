@@ -184,3 +184,35 @@ describe('ModelTab permission wiring', () => {
     expect(nameEl.props.hasEditPermission).toBe(true);
   });
 });
+
+describe('ModelTab name column', () => {
+  beforeEach(() => {
+    capturedColumns = [];
+    (useGenericContext as jest.Mock).mockReturnValue({
+      data: { fullyQualifiedName: 'test-data-model', columns: [] },
+      permissions: {},
+      openColumnDetailPanel: jest.fn(),
+      selectedColumn: null,
+      setDisplayedColumns: jest.fn(),
+    });
+  });
+
+  it.each([
+    ['differs from', 'Test Column', true],
+    ['equals', 'test-column', false],
+    ['is blank for', '  ', false],
+  ])(
+    'sets showName when the display name %s the name',
+    async (_, displayName, showName) => {
+      await renderModelTab();
+
+      const nameEl = getColumnByKey('name')?.render?.(
+        undefined,
+        { ...mockRecord, displayName },
+        0
+      ) as React.ReactElement;
+
+      expect(nameEl.props.showName).toBe(showName);
+    }
+  );
+});

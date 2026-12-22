@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-12-21 (initial)
 - **Deciders:** UI and ingestion maintainers (#38690)
 - **Guard:** `DisplayName.test.tsx`, `EntityNameUtils.test.tsx` (`hasDistinctDisplayName`),
-  `SchemaTable.test.tsx`
+  `SchemaTable.test.tsx`, `ModelTab.test.tsx`
 - **Related:** #38690, #40321, ADR:2026-12-10-name-sorted-entity-lists-page-on-a-database-sort-key
 
 ## Context
@@ -16,9 +16,9 @@ matches.
 
 ## Decision
 - **Entity lists** rendered through the shared `DisplayName` component (service assets, database
-  schemas, schema tables, stored procedures, data models) show the display name alone when it is
+  schemas, schema tables, stored procedures) show the display name alone when it is
   set, and the name otherwise.
-- **Column tables** (table, file and worksheet columns) lead with the display name and keep the
+- **Column tables** (table, data model, file and worksheet columns) lead with the display name and keep the
   column name as a secondary line only when `hasDistinctDisplayName` is true: the display name,
   trimmed, is non-blank and differs from the trimmed name. Otherwise the name is shown once.
 - A display name that is blank after trimming counts as absent everywhere, so a row never renders
