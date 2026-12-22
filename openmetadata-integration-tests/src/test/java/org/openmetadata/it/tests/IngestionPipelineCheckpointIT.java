@@ -96,6 +96,13 @@ public class IngestionPipelineCheckpointIT {
     assertEquals(2, saved.size());
     assertEquals(checkpoint(first, 2), savedCheckpoint(first));
     assertEquals(checkpoint(second, 3), savedCheckpoint(second));
+
+    SdkClients.adminClient().tables().delete(secondTable.getId());
+    String survivingTableId = first.table().getId().toString();
+    assertEquals(
+        Map.of(survivingTableId, saved.get(survivingTableId)),
+        lookup(SdkClients.adminClient(), first, first.table(), secondTable));
+    assertTrue(lookup(SdkClients.adminClient(), first, secondTable).isEmpty());
   }
 
   @Test

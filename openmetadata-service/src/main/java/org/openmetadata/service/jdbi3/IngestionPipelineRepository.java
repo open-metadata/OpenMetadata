@@ -1469,19 +1469,17 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     }
   }
 
-  private void validateCheckpointTables(IngestionPipeline pipeline, List<UUID> entityIds) {
+  private List<Table> getCheckpointTables(IngestionPipeline pipeline, List<UUID> entityIds) {
     List<EntityReference> refs =
         entityIds.stream()
             .distinct()
             .map(id -> new EntityReference().withId(id).withType(Entity.TABLE))
             .toList();
     List<Table> tables = Entity.getEntities(refs, "service", Include.NON_DELETED);
-    if (tables.size() != refs.size()) {
-      throw new BadRequestException("Checkpoint batch contains missing tables");
-    }
     for (Table table : tables) {
       validateCheckpointTableService(pipeline, table);
     }
+    return tables;
   }
 
   private String checkpointKey(UUID entityId) {
@@ -1527,10 +1525,13 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
 
   public Map<UUID, IngestionPipelineCheckpoint> lookupCheckpoints(
       IngestionPipeline pipeline, UUID runId, List<UUID> entityIds) {
-    validateCheckpointTables(pipeline, entityIds);
+    List<String> keys =
+        getCheckpointTables(pipeline, entityIds).stream()
+            .map(Table::getId)
+            .map(this::checkpointKey)
+            .toList();
     Map<UUID, IngestionPipelineCheckpoint> result = new HashMap<>();
-    if (!entityIds.isEmpty()) {
-      List<String> keys = entityIds.stream().map(this::checkpointKey).toList();
+    if (!keys.isEmpty()) {
       for (ExtensionRecord row :
           daoCollection.entityExtensionDAO().getExtensionsByKeys(pipeline.getId(), keys)) {
         IngestionPipelineCheckpoint checkpoint =
