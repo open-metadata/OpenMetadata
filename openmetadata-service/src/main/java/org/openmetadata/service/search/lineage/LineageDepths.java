@@ -23,7 +23,8 @@ import java.util.Map;
 /**
  * The nodes one lineage walk reached from its root, each at the shallowest depth the walk reached
  * it. A node reached again deeper, through a second path, keeps its first depth, so every count
- * and page read from these depths holds each node once.
+ * and page read from these depths holds each node once
+ * (ADR:2026-12-22-impact-analysis-counts-each-asset-once-from-one-cached-walk).
  */
 public final class LineageDepths {
 
