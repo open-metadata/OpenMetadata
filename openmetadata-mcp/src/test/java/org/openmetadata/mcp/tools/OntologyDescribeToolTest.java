@@ -45,7 +45,6 @@ import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.service.rdf.OntologyDocument;
 import org.openmetadata.service.rdf.RdfRepository;
-import org.openmetadata.service.rdf.storage.SparqlReadResult;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
@@ -111,7 +110,8 @@ class OntologyDescribeToolTest {
             projectionTool(repository, RdfProjectionState.REBUILDING)
                 .execute(AUTHORIZER, SECURITY_CONTEXT, DESCRIBE_PARAMS));
 
-    verify(repository, never()).readSparqlQuery(anyString(), anyString(), any(AccessScope.class));
+    verify(repository, never())
+        .executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class));
   }
 
   @Test
@@ -126,7 +126,8 @@ class OntologyDescribeToolTest {
             projectionTool(repository, RdfProjectionState.DEGRADED)
                 .execute(AUTHORIZER, SECURITY_CONTEXT, DESCRIBE_PARAMS));
 
-    verify(repository, never()).readSparqlQuery(anyString(), anyString(), any(AccessScope.class));
+    verify(repository, never())
+        .executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class));
   }
 
   @Test
@@ -163,8 +164,8 @@ class OntologyDescribeToolTest {
   private static RdfRepository describingRepository() {
     final RdfRepository repository = mock(RdfRepository.class);
     when(repository.isEnabled()).thenReturn(true);
-    when(repository.readSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
-        .thenReturn(SparqlReadResult.of(""));
+    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
+        .thenReturn("");
     return repository;
   }
 
@@ -219,8 +220,9 @@ class OntologyDescribeToolTest {
   void returnsTypedDescription() throws IOException {
     RdfRepository repository = mock(RdfRepository.class);
     when(repository.isEnabled()).thenReturn(true);
-    when(repository.readSparqlQuery(anyString(), eq("text/turtle"), any(AccessScope.class)))
-        .thenReturn(SparqlReadResult.of("@prefix om: <https://open-metadata.org/ontology/> ."));
+    when(repository.executeSparqlQueryDirect(
+            anyString(), eq("text/turtle"), any(AccessScope.class)))
+        .thenReturn("@prefix om: <https://open-metadata.org/ontology/> .");
 
     OntologyDescribeTool.Result result =
         new OntologyDescribeTool(() -> repository)

@@ -30,6 +30,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -48,8 +49,8 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.TimeSeriesDAOs.AppExtensionTimeSeries;
 import org.openmetadata.service.rdf.RdfRepository;
+import org.openmetadata.service.rdf.storage.AccessFilterExactness;
 import org.openmetadata.service.rdf.storage.RdfStorageInterface;
-import org.openmetadata.service.rdf.storage.SparqlReadResult;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
@@ -246,8 +247,7 @@ class RdfGraphToolAccessTest {
   void anAnswerReadUnderAnInexactAccessFilterSaysItMayBeIncomplete(GraphTool graphTool)
       throws Exception {
     RdfRepository repository = enabledRepository();
-    when(repository.readSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
-        .thenReturn(new SparqlReadResult(EMPTY_RESULT, false));
+    answerReporting(repository, false);
 
     JsonNode answer = answerForAnOrdinaryUser(graphTool, repository);
 
@@ -258,8 +258,7 @@ class RdfGraphToolAccessTest {
   @EnumSource(GraphTool.class)
   void anAnswerReadUnderAnExactAccessFilterCarriesNoWarning(GraphTool graphTool) throws Exception {
     RdfRepository repository = enabledRepository();
-    when(repository.readSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
-        .thenReturn(SparqlReadResult.of(EMPTY_RESULT));
+    answerReporting(repository, true);
 
     JsonNode answer = answerForAnOrdinaryUser(graphTool, repository);
 
@@ -270,8 +269,7 @@ class RdfGraphToolAccessTest {
   @Test
   void aNeighbourhoodWhoseEdgeSummaryReadIsInexactSaysItMayBeIncomplete() throws Exception {
     RdfRepository repository = enabledRepository();
-    when(repository.readSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
-        .thenReturn(SparqlReadResult.of(""), new SparqlReadResult(EMPTY_RESULT, false));
+    answerReporting(repository, true, false);
 
     JsonNode answer = answerForAnOrdinaryUser(GraphTool.NEIGHBORHOOD, repository);
 
@@ -292,14 +290,27 @@ class RdfGraphToolAccessTest {
     }
   }
 
+  /** Answers each read in turn, reporting to the caller how exact its access filter was. */
+  private static void answerReporting(RdfRepository repository, Boolean first, Boolean... next) {
+    var exactness = new ArrayDeque<Boolean>(List.of(next));
+    exactness.addFirst(first);
+    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
+        .thenAnswer(
+            read -> {
+              AccessFilterExactness.report(
+                  exactness.size() > 1 ? exactness.poll() : exactness.peek());
+              return EMPTY_RESULT;
+            });
+  }
+
   private void assertScopedRead(GraphTool graphTool, String name, boolean bot) throws Exception {
     RdfRepository repository = enabledRepository();
     CatalogSecurityContext context =
         new CatalogSecurityContext(() -> name, "https", "jwt", Set.of(), bot, null);
     var user = new User().withName(name).withIsBot(bot).withIsAdmin(false);
     var subject = new SubjectContext(user, null);
-    when(repository.readSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
-        .thenReturn(SparqlReadResult.of(EMPTY_RESULT));
+    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
+        .thenReturn(EMPTY_RESULT);
     try (var settings = PolicyEnforcementStubs.storing(PolicyEnforcement.Surface.KNOWLEDGE_GRAPH);
         var subjects = mockStatic(SubjectCache.class)) {
       subjects.when(() -> SubjectCache.getUserContext(name)).thenReturn(user);
@@ -307,7 +318,7 @@ class RdfGraphToolAccessTest {
 
       var scopes = ArgumentCaptor.forClass(AccessScope.class);
       verify(repository, times(graphTool.readCount))
-          .readSparqlQuery(anyString(), anyString(), scopes.capture());
+          .executeSparqlQueryDirect(anyString(), anyString(), scopes.capture());
       for (AccessScope scope : scopes.getAllValues()) {
         assertEquals(new AccessScope.User(subject), scope);
       }
@@ -332,10 +343,10 @@ class RdfGraphToolAccessTest {
   private static RdfStorageInterface unfilteredOnlyStore(RdfRepository repository) {
     var store = mock(RdfStorageInterface.class, CALLS_REAL_METHODS);
     when(store.executeSparqlQuery(anyString(), anyString())).thenReturn(EMPTY_RESULT);
-    when(repository.readSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
+    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
         .thenAnswer(
             read ->
-                store.readSparqlQuery(
+                store.executeSparqlQuery(
                     read.getArgument(0), read.getArgument(1), read.getArgument(2)));
     return store;
   }

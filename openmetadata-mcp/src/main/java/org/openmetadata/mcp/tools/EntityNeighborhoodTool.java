@@ -27,6 +27,7 @@ import org.openmetadata.mcp.util.ResponseBudget;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.service.rdf.RdfRepository;
+import org.openmetadata.service.rdf.storage.AccessFilterExactness;
 import org.openmetadata.service.rdf.storage.SparqlReadResult;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.listaccess.AccessScope;
@@ -132,10 +133,13 @@ public class EntityNeighborhoodTool extends RdfMcpTool<EntityNeighborhoodTool.Ne
   private static SparqlReadResult runConstruct(
       RdfRepository repository, String entityUri, int depth, int limit, AccessScope scope) {
     try {
-      return repository.readSparqlQuery(
-          buildConstructQuery(entityUri, repository.getBaseUri(), depth, limit),
-          "text/turtle",
-          scope);
+      return AccessFilterExactness.observe(
+          scope,
+          () ->
+              repository.executeSparqlQueryDirect(
+                  buildConstructQuery(entityUri, repository.getBaseUri(), depth, limit),
+                  "text/turtle",
+                  scope));
     } catch (RuntimeException exception) {
       throw new IllegalStateException("Neighborhood query failed for " + entityUri, exception);
     }
@@ -154,10 +158,13 @@ public class EntityNeighborhoodTool extends RdfMcpTool<EntityNeighborhoodTool.Ne
 
   private static SparqlReadResult readEdges(
       RdfRepository repository, String entityUri, int limit, AccessScope scope) {
-    return repository.readSparqlQuery(
-        buildSelectQuery(entityUri, repository.getBaseUri(), limit),
-        "application/sparql-results+json",
-        scope);
+    return AccessFilterExactness.observe(
+        scope,
+        () ->
+            repository.executeSparqlQueryDirect(
+                buildSelectQuery(entityUri, repository.getBaseUri(), limit),
+                "application/sparql-results+json",
+                scope));
   }
 
   /**

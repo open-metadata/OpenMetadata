@@ -109,8 +109,8 @@ as before.
 
 ## Amendment
 
-v2 2026-12-22: the plan's flag now reaches graph callers. A SPARQL read returns whether the plan it
+v2 2026-12-22: the plan's flag now reaches graph callers. The store reports whether the plan it
 sent was exact, and the agent SELECT response and the MCP graph tools say when an answer may be
 incomplete (ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows). Fuseki's
-`X-OpenMetadata-Policy-Inexact` is still not read, and the plain SPARQL, graph and insight
-endpoints do not report the flag yet.
+`X-OpenMetadata-Policy-Inexact` is still not read. The plain SPARQL, graph and insight
+endpoints are for administrators only, whose reads are not filtered.

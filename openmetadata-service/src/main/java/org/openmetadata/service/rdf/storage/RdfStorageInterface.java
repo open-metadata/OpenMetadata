@@ -203,15 +203,6 @@ public interface RdfStorageInterface extends AutoCloseable {
   }
 
   /**
-   * Runs {@link #executeSparqlQuery(String, String, AccessScope)} and says whether its access filter
-   * was exact. A backend without a filter runs only unfiltered reads, so its answers are exact.
-   */
-  default SparqlReadResult readSparqlQuery(
-      final String sparqlQuery, final String format, final AccessScope scope) {
-    return SparqlReadResult.of(executeSparqlQuery(sparqlQuery, format, scope));
-  }
-
-  /**
    * Execute a SPARQL query and return results in the specified format
    * @param sparqlQuery The SPARQL query string
    * @param format Output format: json, xml, csv, turtle, jsonld, etc.

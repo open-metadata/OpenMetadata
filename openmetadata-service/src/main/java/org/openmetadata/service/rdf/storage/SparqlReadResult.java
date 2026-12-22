@@ -20,10 +20,4 @@ package org.openmetadata.service.rdf.storage;
  * no reviewer override, so an exact read can still lack an entity the caller reaches only as its
  * reviewer (ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows).
  */
-public record SparqlReadResult(String body, boolean exact) {
-
-  /** A read without an access filter, or under one that lists the caller's access exactly. */
-  public static SparqlReadResult of(final String body) {
-    return new SparqlReadResult(body, true);
-  }
-}
+public record SparqlReadResult(String body, boolean exact) {}

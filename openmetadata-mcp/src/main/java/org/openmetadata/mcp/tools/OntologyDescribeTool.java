@@ -23,6 +23,7 @@ import org.openmetadata.service.rdf.OntologyDocument;
 import org.openmetadata.service.rdf.RdfIriValidator;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfSerializationFormat;
+import org.openmetadata.service.rdf.storage.AccessFilterExactness;
 import org.openmetadata.service.rdf.storage.SparqlReadResult;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
@@ -185,7 +186,11 @@ public class OntologyDescribeTool extends RdfMcpTool<OntologyDescribeTool.Result
   private static SparqlReadResult runDescribe(
       RdfRepository repository, String resource, RdfSerializationFormat format, AccessScope scope) {
     try {
-      return repository.readSparqlQuery("DESCRIBE <" + resource + ">", format.mediaType(), scope);
+      return AccessFilterExactness.observe(
+          scope,
+          () ->
+              repository.executeSparqlQueryDirect(
+                  "DESCRIBE <" + resource + ">", format.mediaType(), scope));
     } catch (RuntimeException exception) {
       throw new IllegalStateException("Ontology DESCRIBE failed for " + resource, exception);
     }

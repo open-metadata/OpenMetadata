@@ -80,7 +80,6 @@ import org.openmetadata.service.rdf.storage.RdfStorageInterface;
 import org.openmetadata.service.rdf.storage.RdfStorageMaintenanceException;
 import org.openmetadata.service.rdf.storage.RdfStorageUnsupportedException;
 import org.openmetadata.service.rdf.storage.RdfWriteOutcomeUnknownException;
-import org.openmetadata.service.rdf.storage.SparqlReadResult;
 import org.openmetadata.service.rdf.storage.StorageFacts;
 import org.openmetadata.service.rdf.translator.ConceptBindingLookup;
 import org.openmetadata.service.rdf.translator.JsonLdTranslator;
@@ -1910,25 +1909,10 @@ public class RdfRepository {
   }
 
   public String executeSparqlQueryDirect(String query, String format, AccessScope scope) {
-    requireEnabled();
-    return storageService.executeSparqlQuery(query, format, scope);
-  }
-
-  /**
-   * {@link #executeSparqlQueryDirect(String, String, AccessScope)} that also says whether the
-   * caller's access filter was exact, for a caller that tells the reader when an answer may be
-   * incomplete.
-   */
-  public SparqlReadResult readSparqlQuery(
-      final String query, final String format, final AccessScope scope) {
-    requireEnabled();
-    return storageService.readSparqlQuery(query, format, scope);
-  }
-
-  private void requireEnabled() {
     if (!isEnabled()) {
       throw new IllegalStateException("RDF not enabled");
     }
+    return storageService.executeSparqlQuery(query, format, scope);
   }
 
   /** Streams a read query that already names its dataset, so no graph restriction is added. */
@@ -1954,12 +1938,6 @@ public class RdfRepository {
   public String executeAssertedSparqlQuery(
       final String query, final String format, final AccessScope scope) {
     return executeSparqlQueryDirect(assertedOnly(query), format, scope);
-  }
-
-  /** {@link #executeAssertedSparqlQuery} that also says whether its access filter was exact. */
-  public SparqlReadResult readAssertedSparqlQuery(
-      final String query, final String format, final AccessScope scope) {
-    return readSparqlQuery(assertedOnly(query), format, scope);
   }
 
   private String assertedOnly(final String query) {

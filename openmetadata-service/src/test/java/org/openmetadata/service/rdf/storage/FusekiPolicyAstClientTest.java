@@ -293,8 +293,7 @@ class FusekiPolicyAstClientTest {
     VersionedFuseki fuseki = VersionedFuseki.start("2");
     try (JenaFusekiStorage storage = new JenaFusekiStorage(fuseki.config());
         MockedStatic<ListAccess> listAccess = mockVersionedPlans()) {
-      SparqlReadResult read =
-          storage.readSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+      SparqlReadResult read = observedRead(storage, AccessScope.forUser(nonAdmin()));
 
       assertEquals(OWNER_IN_TEAM_AST, fuseki.lastHeader());
       assertFalse(read.exact());
@@ -309,8 +308,7 @@ class FusekiPolicyAstClientTest {
     VersionedFuseki fuseki = VersionedFuseki.start("1");
     try (JenaFusekiStorage storage = new JenaFusekiStorage(fuseki.config());
         MockedStatic<ListAccess> listAccess = mockVersionedPlans()) {
-      SparqlReadResult read =
-          storage.readSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+      SparqlReadResult read = observedRead(storage, AccessScope.forUser(nonAdmin()));
 
       assertEquals(LISTED_AST, fuseki.lastHeader());
       assertTrue(read.exact());
@@ -325,11 +323,10 @@ class FusekiPolicyAstClientTest {
     VersionedFuseki fuseki = VersionedFuseki.start("2");
     try (JenaFusekiStorage storage = new JenaFusekiStorage(fuseki.config());
         MockedStatic<ListAccess> listAccess = mockVersionedPlans()) {
-      storage.readSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+      observedRead(storage, AccessScope.forUser(nonAdmin()));
       fuseki.advertise("1");
 
-      SparqlReadResult resent =
-          storage.readSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+      SparqlReadResult resent = observedRead(storage, AccessScope.forUser(nonAdmin()));
 
       assertEquals(1, fuseki.refusals());
       assertEquals(LISTED_AST, fuseki.lastHeader());
@@ -345,8 +342,7 @@ class FusekiPolicyAstClientTest {
     try (JenaFusekiStorage storage = new JenaFusekiStorage(fuseki.config());
         MockedStatic<ListAccess> listAccess = mockVersionedPlans()) {
       SparqlReadResult read =
-          storage.readSparqlQuery(
-              ANY_QUERY, "json", AccessScope.system(AccessScope.SystemReason.UNIT_TEST));
+          observedRead(storage, AccessScope.system(AccessScope.SystemReason.UNIT_TEST));
 
       assertNull(fuseki.lastHeader());
       assertTrue(read.exact());
@@ -365,13 +361,17 @@ class FusekiPolicyAstClientTest {
       RdfStorageInterface forwarding =
           new InferenceInvalidatingRdfStorage(storage, mock(InferenceDirtyMarker.class));
 
-      SparqlReadResult read =
-          forwarding.readSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+      SparqlReadResult read = observedRead(forwarding, AccessScope.forUser(nonAdmin()));
 
       assertFalse(read.exact());
     } finally {
       fuseki.stop();
     }
+  }
+
+  private static SparqlReadResult observedRead(RdfStorageInterface storage, AccessScope scope) {
+    return AccessFilterExactness.observe(
+        scope, () -> storage.executeSparqlQuery(ANY_QUERY, "json", scope));
   }
 
   /** Fuseki is upgraded under a running OpenMetadata: the next probe after the interval sees it. */

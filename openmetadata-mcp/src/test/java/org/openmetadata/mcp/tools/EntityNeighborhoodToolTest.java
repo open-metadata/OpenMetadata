@@ -48,7 +48,6 @@ import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
 import org.openmetadata.service.rdf.storage.RdfStorageUnsupportedException;
-import org.openmetadata.service.rdf.storage.SparqlReadResult;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
@@ -119,22 +118,21 @@ class EntityNeighborhoodToolTest {
   @Test
   void returnsTypedNeighborhoodAndClampsDepth() throws IOException {
     RdfRepository repository = enabledRepository();
-    when(repository.readSparqlQuery(
+    when(repository.executeSparqlQueryDirect(
             anyString(), org.mockito.ArgumentMatchers.eq("text/turtle"), any(AccessScope.class)))
-        .thenReturn(SparqlReadResult.of("<urn:table> <urn:hasColumn> <urn:column> ."));
-    when(repository.readSparqlQuery(
+        .thenReturn("<urn:table> <urn:hasColumn> <urn:column> .");
+    when(repository.executeSparqlQueryDirect(
             anyString(),
             org.mockito.ArgumentMatchers.eq("application/sparql-results+json"),
             any(AccessScope.class)))
         .thenReturn(
-            SparqlReadResult.of(
-                """
+            """
             {"results":{"bindings":[{
               "direction":{"type":"literal","value":"outgoing"},
               "predicate":{"type":"uri","value":"https://open-metadata.org/ontology/hasColumn"},
               "neighbor":{"type":"uri","value":"urn:column"}
             }]}}
-            """));
+            """);
 
     EntityNeighborhoodTool.Neighborhood result =
         tool(repository)
@@ -223,7 +221,7 @@ class EntityNeighborhoodToolTest {
   @Test
   void wrapsRepositoryFailureWithNeighborhoodContext() {
     RdfRepository repository = enabledRepository();
-    when(repository.readSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
+    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
         .thenThrow(new RuntimeException("connection refused"));
 
     IllegalStateException exception =
@@ -296,7 +294,8 @@ class EntityNeighborhoodToolTest {
             projectionTool(repository, RdfProjectionState.REBUILDING)
                 .execute(AUTHORIZER, SECURITY_CONTEXT, NEIGHBORHOOD_PARAMS));
 
-    verify(repository, never()).readSparqlQuery(anyString(), anyString(), any(AccessScope.class));
+    verify(repository, never())
+        .executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class));
   }
 
   @Test
@@ -310,7 +309,8 @@ class EntityNeighborhoodToolTest {
             projectionTool(repository, RdfProjectionState.DEGRADED)
                 .execute(AUTHORIZER, SECURITY_CONTEXT, NEIGHBORHOOD_PARAMS));
 
-    verify(repository, never()).readSparqlQuery(anyString(), anyString(), any(AccessScope.class));
+    verify(repository, never())
+        .executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class));
   }
 
   @Test
@@ -337,14 +337,14 @@ class EntityNeighborhoodToolTest {
   void preservesTriplesWhenTheEdgeSelectReturnsMalformedJson() throws IOException {
     final RdfRepository repository = enabledRepository();
     final String triples = "<urn:table> <urn:hasColumn> <urn:column> .";
-    when(repository.readSparqlQuery(
+    when(repository.executeSparqlQueryDirect(
             anyString(), org.mockito.ArgumentMatchers.eq("text/turtle"), any(AccessScope.class)))
-        .thenReturn(SparqlReadResult.of(triples));
-    when(repository.readSparqlQuery(
+        .thenReturn(triples);
+    when(repository.executeSparqlQueryDirect(
             anyString(),
             org.mockito.ArgumentMatchers.eq("application/sparql-results+json"),
             any(AccessScope.class)))
-        .thenReturn(SparqlReadResult.of("invalid JSON"));
+        .thenReturn("invalid JSON");
 
     final EntityNeighborhoodTool.Neighborhood result =
         tool(repository).execute(AUTHORIZER, SECURITY_CONTEXT, NEIGHBORHOOD_PARAMS);
@@ -357,7 +357,7 @@ class EntityNeighborhoodToolTest {
   void refusesTheNeighborhoodWhenTheEdgeReadIsRefused() {
     RdfRepository repository = answeringRepository();
     var refusal = new RdfStorageUnsupportedException("Policy pushdown unavailable");
-    when(repository.readSparqlQuery(
+    when(repository.executeSparqlQueryDirect(
             anyString(),
             org.mockito.ArgumentMatchers.eq("application/sparql-results+json"),
             any(AccessScope.class)))
@@ -372,14 +372,14 @@ class EntityNeighborhoodToolTest {
 
   private static RdfRepository answeringRepository() {
     final RdfRepository repository = enabledRepository();
-    when(repository.readSparqlQuery(
+    when(repository.executeSparqlQueryDirect(
             anyString(), org.mockito.ArgumentMatchers.eq("text/turtle"), any(AccessScope.class)))
-        .thenReturn(SparqlReadResult.of(""));
-    when(repository.readSparqlQuery(
+        .thenReturn("");
+    when(repository.executeSparqlQueryDirect(
             anyString(),
             org.mockito.ArgumentMatchers.eq("application/sparql-results+json"),
             any(AccessScope.class)))
-        .thenReturn(SparqlReadResult.of("{\"results\":{\"bindings\":[]}}"));
+        .thenReturn("{\"results\":{\"bindings\":[]}}");
     return repository;
   }
 
@@ -403,7 +403,8 @@ class EntityNeighborhoodToolTest {
                     Map.of("entityId", UUID.randomUUID().toString(), "entityType", "table")));
 
     RdfToolAuthorization.assertSparqlGrantRequested(authorizer, SECURITY_CONTEXT);
-    verify(repository, never()).readSparqlQuery(anyString(), anyString(), any(AccessScope.class));
+    verify(repository, never())
+        .executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class));
   }
 
   @Test
@@ -422,7 +423,8 @@ class EntityNeighborhoodToolTest {
                       Map.of("entityId", UUID.randomUUID().toString(), "entityType", "table")));
     }
 
-    verify(repository, never()).readSparqlQuery(anyString(), anyString(), any(AccessScope.class));
+    verify(repository, never())
+        .executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class));
   }
 
   private static EntityNeighborhoodTool tool(RdfRepository repository) {

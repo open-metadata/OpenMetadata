@@ -73,7 +73,7 @@ import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.agent.AgentSparqlAudit;
 import org.openmetadata.service.rdf.agent.AgentSparqlException;
 import org.openmetadata.service.rdf.extension.CustomOntologyRepository;
-import org.openmetadata.service.rdf.storage.SparqlReadResult;
+import org.openmetadata.service.rdf.storage.AccessFilterExactness;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
@@ -208,7 +208,7 @@ class RdfResourceTest {
     assertEquals(Entity.RDF, resource.getValue().getResource());
     assertEquals(
         List.of(MetadataOperation.EXECUTE_SPARQL_QUERY), operation.getValue().getOperations(null));
-    verify(repository, never()).readAssertedSparqlQuery(any(), any(), any(AccessScope.class));
+    verify(repository, never()).executeAssertedSparqlQuery(any(), any(), any(AccessScope.class));
   }
 
   @Test
@@ -217,10 +217,13 @@ class RdfResourceTest {
     Principal alice = () -> "alice";
     when(securityContext.getUserPrincipal()).thenReturn(alice);
     ArgumentCaptor<AccessScope> scope = ArgumentCaptor.forClass(AccessScope.class);
-    when(repository.readAssertedSparqlQuery(
+    when(repository.executeAssertedSparqlQuery(
             any(), eq("application/sparql-results+json"), scope.capture()))
-        .thenReturn(
-            SparqlReadResult.of("{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}"));
+        .thenAnswer(
+            read -> {
+              AccessFilterExactness.report(true);
+              return "{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}";
+            });
 
     Response response;
     try (MockedStatic<DefaultAuthorizer> subjects = callerIs(securityContext, "alice")) {
@@ -244,10 +247,9 @@ class RdfResourceTest {
     CatalogSecurityContext impersonated =
         new CatalogSecurityContext(
             alice, "http", SecurityContext.DIGEST_AUTH, Set.of(), false, "bot", null);
-    when(repository.readAssertedSparqlQuery(
+    when(repository.executeAssertedSparqlQuery(
             any(), eq("application/sparql-results+json"), any(AccessScope.class)))
-        .thenReturn(
-            SparqlReadResult.of("{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}"));
+        .thenReturn("{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}");
     Logger auditLogger = (Logger) org.slf4j.LoggerFactory.getLogger(AgentSparqlAudit.class);
     ListAppender<ILoggingEvent> appender = new ListAppender<>();
     appender.start();

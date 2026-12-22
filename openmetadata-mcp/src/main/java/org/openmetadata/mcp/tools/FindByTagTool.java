@@ -25,6 +25,7 @@ import org.apache.jena.query.ParameterizedSparqlString;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfUtils;
+import org.openmetadata.service.rdf.storage.AccessFilterExactness;
 import org.openmetadata.service.rdf.storage.SparqlReadResult;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.listaccess.AccessScope;
@@ -87,7 +88,12 @@ public class FindByTagTool extends RdfMcpTool<FindByTagTool.Result> {
         guardedGraphRead(
             securityContext,
             scope,
-            () -> repository.readSparqlQuery(sparql, "application/sparql-results+json", scope));
+            () ->
+                AccessFilterExactness.observe(
+                    scope,
+                    () ->
+                        repository.executeSparqlQueryDirect(
+                            sparql, "application/sparql-results+json", scope)));
     List<EntityMatch> matches = parseRows(read.body());
 
     return new Result(

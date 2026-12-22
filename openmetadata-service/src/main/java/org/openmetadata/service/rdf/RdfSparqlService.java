@@ -29,6 +29,7 @@ import org.apache.jena.update.UpdateException;
 import org.apache.jena.update.UpdateFactory;
 import org.apache.jena.update.UpdateRequest;
 import org.openmetadata.service.rdf.federation.SparqlFederationGuard;
+import org.openmetadata.service.rdf.storage.AccessFilterExactness;
 import org.openmetadata.service.rdf.storage.SparqlReadResult;
 import org.openmetadata.service.security.listaccess.AccessScope;
 
@@ -75,11 +76,7 @@ public final class RdfSparqlService {
    * exact.
    */
   public SparqlReadResult readJsonWithoutInference(final String sparql, final AccessScope scope) {
-    Objects.requireNonNull(scope, "scope");
-    SparqlReadResult read =
-        repository.readAssertedSparqlQuery(sparql, ResultFormat.JSON.mediaType, scope);
-    SparqlQueryLimits.requireBoundedOutput(read.body());
-    return read;
+    return AccessFilterExactness.observe(scope, () -> selectJsonWithoutInference(sparql, scope));
   }
 
   public void update(final String sparql) {

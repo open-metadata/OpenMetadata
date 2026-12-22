@@ -1682,21 +1682,11 @@ public class JenaFusekiStorage implements RdfStorageInterface {
 
   @Override
   public String executeSparqlQuery(String sparqlQuery, String format, AccessScope scope) {
-    return readSparqlQuery(sparqlQuery, format, scope).body();
-  }
-
-  /**
-   * The read is exact when the Policy AST it sent is: a plan that refers to a team by its member
-   * digest, lists a lower bound of a team's members, or approximates a condition can only select
-   * fewer rows than the caller may see (ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows).
-   */
-  @Override
-  public SparqlReadResult readSparqlQuery(String sparqlQuery, String format, AccessScope scope) {
     Objects.requireNonNull(scope, "scope");
     throwIfCircuitOpen("executeSparqlQuery");
     PushdownPlan<String> policy = resolvePolicyPlan(scope);
     try {
-      SparqlReadResult result = queryRetryingARefusedLeaf(sparqlQuery, format, scope, policy);
+      String result = queryRetryingARefusedLeaf(sparqlQuery, format, scope, policy);
       recordSuccess();
       return result;
     } catch (UnsupportedRdfSerializationException | RdfStorageUnsupportedException exception) {
@@ -1717,9 +1707,9 @@ public class JenaFusekiStorage implements RdfStorageInterface {
    * Re-probe it and, if it no longer advertises version 2, send this read again with the version 1
    * header; any other failure, or a refusal by a Fuseki that still advertises 2, is rethrown.
    */
-  private SparqlReadResult queryRetryingARefusedLeaf(
+  private String queryRetryingARefusedLeaf(
       String sparqlQuery, String format, AccessScope scope, PushdownPlan<String> policy) {
-    SparqlReadResult result;
+    String result;
     try {
       result = runQuery(sparqlQuery, format, policy);
     } catch (RuntimeException refusal) {
@@ -1732,12 +1722,19 @@ public class JenaFusekiStorage implements RdfStorageInterface {
     return result;
   }
 
-  private SparqlReadResult runQuery(
-      String sparqlQuery, String format, PushdownPlan<String> policy) {
+  /**
+   * Reports how exact the Policy AST of the answered request was: a plan that refers to a team by
+   * its member digest, lists a lower bound of a team's members, or approximates a condition can
+   * only select fewer rows than the caller may see. A refused request reports nothing, so a resent
+   * read reports only the header that was answered
+   * (ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows).
+   */
+  private String runQuery(String sparqlQuery, String format, PushdownPlan<String> policy) {
     String body =
         runWithTimeout(
             () -> doExecuteSparqlQuery(sparqlQuery, format, policy.query()), "executeSparqlQuery");
-    return new SparqlReadResult(body, policy.exact());
+    AccessFilterExactness.report(policy.exact());
+    return body;
   }
 
   private static boolean isRefusedLeaf(String policyAstHeader, RuntimeException failure) {

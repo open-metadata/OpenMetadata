@@ -443,11 +443,6 @@ class RdfResourcePolicyPushdownTest {
             inv ->
                 storage.executeSparqlQuery(
                     inv.getArgument(0), inv.getArgument(1), inv.getArgument(2)));
-    when(repository.readAssertedSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
-        .thenAnswer(
-            inv ->
-                storage.readSparqlQuery(
-                    inv.getArgument(0), inv.getArgument(1), inv.getArgument(2)));
     when(repository.executeAssertedSparqlQuery(anyString(), anyString()))
         .thenAnswer(
             inv ->

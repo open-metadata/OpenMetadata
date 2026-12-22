@@ -42,7 +42,6 @@ import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
-import org.openmetadata.service.rdf.storage.SparqlReadResult;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
@@ -124,17 +123,16 @@ class FindByTagToolTest {
   @Test
   void returnsTypedEntityMatches() throws IOException {
     RdfRepository repository = enabledRepository();
-    when(repository.readSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
+    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
         .thenReturn(
-            SparqlReadResult.of(
-                """
+            """
             {"results":{"bindings":[{
               "entity":{"type":"uri","value":"https://open-metadata.org/entity/table/abc"},
               "entityType":{"type":"uri","value":"https://open-metadata.org/ontology/Table"},
               "fqn":{"type":"literal","value":"service.database.schema.table"},
               "label":{"type":"literal","value":"table"}
             }]}}
-            """));
+            """);
 
     FindByTagTool.Result result =
         tool(repository).execute(AUTHORIZER, SECURITY_CONTEXT, Map.of("tagFqn", "PII.Sensitive"));
@@ -201,8 +199,8 @@ class FindByTagToolTest {
   @Test
   void returnsAnEmptyImmutableResultAndClampsLimit() throws IOException {
     RdfRepository repository = enabledRepository();
-    when(repository.readSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
-        .thenReturn(SparqlReadResult.of("{\"results\":{\"bindings\":[]}}"));
+    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
+        .thenReturn("{\"results\":{\"bindings\":[]}}");
 
     FindByTagTool.Result result =
         tool(repository)
@@ -224,7 +222,8 @@ class FindByTagToolTest {
             projectionTool(repository, RdfProjectionState.REBUILDING)
                 .execute(AUTHORIZER, SECURITY_CONTEXT, Map.of("tagFqn", "PII.Sensitive")));
 
-    verify(repository, never()).readSparqlQuery(anyString(), anyString(), any(AccessScope.class));
+    verify(repository, never())
+        .executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class));
   }
 
   @Test
@@ -238,15 +237,16 @@ class FindByTagToolTest {
             projectionTool(repository, RdfProjectionState.DEGRADED)
                 .execute(AUTHORIZER, SECURITY_CONTEXT, Map.of("tagFqn", "PII.Sensitive")));
 
-    verify(repository, never()).readSparqlQuery(anyString(), anyString(), any(AccessScope.class));
+    verify(repository, never())
+        .executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class));
   }
 
   @Test
   void aNonAdministratorIsAnsweredOnceTheProjectionIsReady() throws IOException {
     RdfToolAuthorization.resolveCallersAs(subjects, false);
     final RdfRepository repository = enabledRepository();
-    when(repository.readSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
-        .thenReturn(SparqlReadResult.of("{\"results\":{\"bindings\":[]}}"));
+    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
+        .thenReturn("{\"results\":{\"bindings\":[]}}");
 
     final FindByTagTool.Result result =
         projectionTool(repository, RdfProjectionState.READY)
@@ -258,8 +258,8 @@ class FindByTagToolTest {
   @Test
   void anAdministratorIsAnsweredWhateverTheProjectionState() throws IOException {
     final RdfRepository repository = enabledRepository();
-    when(repository.readSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
-        .thenReturn(SparqlReadResult.of("{\"results\":{\"bindings\":[]}}"));
+    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
+        .thenReturn("{\"results\":{\"bindings\":[]}}");
 
     final FindByTagTool.Result result =
         projectionTool(repository, RdfProjectionState.DEGRADED)
@@ -285,7 +285,8 @@ class FindByTagToolTest {
                 .execute(authorizer, SECURITY_CONTEXT, Map.of("tagFqn", "PII.Sensitive")));
 
     RdfToolAuthorization.assertSparqlGrantRequested(authorizer, SECURITY_CONTEXT);
-    verify(repository, never()).readSparqlQuery(anyString(), anyString(), any(AccessScope.class));
+    verify(repository, never())
+        .executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class));
   }
 
   @Test
@@ -299,7 +300,8 @@ class FindByTagToolTest {
           () -> tool(repository).execute(AUTHORIZER, caller, Map.of("tagFqn", "PII.Sensitive")));
     }
 
-    verify(repository, never()).readSparqlQuery(anyString(), anyString(), any(AccessScope.class));
+    verify(repository, never())
+        .executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class));
   }
 
   private static FindByTagTool tool(RdfRepository repository) {

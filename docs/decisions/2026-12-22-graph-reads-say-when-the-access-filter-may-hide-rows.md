@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-22 (initial)
 - **Deciders:** OpenMetadata maintainers (search, graph and access control)
-- **Guard:** `FusekiPolicyAstClientTest`, `AgentSparqlServiceTest`,
+- **Guard:** `AccessFilterExactnessTest`, `FusekiPolicyAstClientTest`, `AgentSparqlServiceTest`,
   `SparqlQueryToolAgentProfileTest`, `RdfGraphToolAccessTest`, `ToolOutputSchemaTest`
 - **Related:** #40709, #40598, open-metadata/ai-platform#2476,
   ADR:2026-12-14-graph-reads-refer-to-large-teams-by-id,
@@ -21,11 +21,18 @@ complete.
 
 ## Decision
 
-- The read reports whether its access filter was exact. `RdfStorageInterface.readSparqlQuery`
-  returns `SparqlReadResult(body, exact)`; Fuseki storage sets `exact` from the plan it sent, and a
-  read resent with the version 1 header carries the exactness of that header. A read the knowledge
-  graph does not filter (administrator, system) is exact. `executeSparqlQuery` keeps returning the
-  body for callers that do not report completeness.
+- The store reports whether the access filter of each answered request was exact, and a caller that
+  tells its reader about completeness observes those reports around its read:
+  `AccessFilterExactness.observe(scope, read)` returns `SparqlReadResult(body, exact)`. The read
+  methods of `RdfRepository` and `RdfStorageInterface` keep their signatures and stay the only read
+  path.
+- Fuseki storage reports the exactness of the plan it sent, on the thread that asked for the read
+  and only after Fuseki answered. A refused request reports nothing, so a read resent with the
+  version 1 header carries the exactness of that header.
+- A missing report is never a complete answer. A read the graph filters is exact only if the store
+  reported so for every request behind it; a report lost to another thread, or a store that does
+  not report, leaves the answer marked as possibly incomplete. A read the graph does not filter
+  (administrator, system, enforcement off) is exact without a report.
 - The server's own plan is the signal. It is known before Fuseki is called, so the JDK query path
   needs no response headers and Fuseki needs no change. Fuseki's `X-OpenMetadata-Policy-Inexact`
   is not read.
@@ -44,7 +51,19 @@ complete.
   answer to fall back to; the `sparql_query` description tells the agent to say the answer may be
   incomplete or confirm it through the search or entity tools.
 
+## Alternatives
+
+- **A second read method that returns the body and the flag.** The type then carries the flag, but
+  every wrapper and every stand-in for the repository has to provide both methods, and one that
+  has only the first breaks when a caller moves to the second.
+- **Asking separately whether the filter for a scope may hide rows.** The answer is not about the
+  read that was served: the compiled plan can expire or be recompiled between the question and the
+  read, and a read resent with the version 1 header runs under another plan.
+
 ## Consequences
+
+The report travels beside the return value, on the reading thread, so a store that applies a filter
+must call `AccessFilterExactness.report` for its answers to count as complete.
 
 An answer that may be partial is labelled as such, and an exact one serializes as before. The
 flag is conservative: a plan with the `OWNER_IN_TEAM` leaf is not exact even when the graph's
