@@ -264,10 +264,11 @@ class DataProductOdpsContractIT {
             "/v1/dataProducts/odps?domain=" + domain.getFullyQualifiedName(),
             doc.toString());
 
+    assertNotEquals(source.getId().toString(), imported.path("id").asText());
     assertEquals(newName, imported.path("name").asText());
     assertEquals(
-        source.getEntityStatus(),
+        EntityStatus.UNPROCESSED,
         storedStatus(imported.path("id").asText()),
-        "an ODPS status of production does not approve the imported product");
+        "an ODPS status of production leaves the imported product Unprocessed, not Approved");
   }
 }
