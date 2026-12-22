@@ -85,8 +85,18 @@ public final class SharedInheritanceScope implements AutoCloseable {
     return ancestor;
   }
 
+  /**
+   * Scopes close in the reverse of the order they opened, on the thread that opened them. Any other
+   * close stops sharing on this thread before it fails: restoring {@code enclosing} could bring back
+   * a scope that is already closed, whose ancestors a reused thread would then keep serving.
+   */
   @Override
   public void close() {
+    if (CURRENT.get() != this) {
+      CURRENT.remove();
+      throw new IllegalStateException(
+          "A SharedInheritanceScope must be closed once, on its own thread, innermost first");
+    }
     if (enclosing == null) {
       CURRENT.remove();
     } else {

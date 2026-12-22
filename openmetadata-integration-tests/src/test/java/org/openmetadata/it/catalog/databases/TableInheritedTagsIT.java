@@ -1,13 +1,17 @@
 package org.openmetadata.it.catalog.databases;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.ServerCaches;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -19,9 +23,13 @@ import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.StoredProcedure;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.StoredProcedureLanguage;
 import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.models.ListParams;
+import org.openmetadata.service.Entity;
 
 /** When a read of a table or a stored procedure loads the tags of its ancestors. */
 @ExtendWith(TestNamespaceExtension.class)
@@ -112,6 +120,56 @@ class TableInheritedTagsIT {
 
     assertEquals(List.of(PII_SENSITIVE), tags.stream().map(TagLabel::getTagFQN).toList());
     assertEquals(TagLabel.LabelType.DERIVED, tags.getFirst().getLabelType());
+  }
+
+  /**
+   * The ancestors' tags are looked up by the names in the table's parent references. Those are kept
+   * in its stored row, so a row with out-of-date names must still inherit and still be denied.
+   */
+  @Test
+  void tagsRead_inheritsWhenTheStoredParentNamesAreStale(TestNamespace ns) {
+    DatabaseSchema plain = DatabaseSchemaTestFactory.createSimple(ns);
+    DatabaseSchema schema =
+        SdkClients.adminClient()
+            .databaseSchemas()
+            .create(
+                new CreateDatabaseSchema()
+                    .withName(ns.prefix("tagged"))
+                    .withDatabase(plain.getDatabase().getFullyQualifiedName())
+                    .withTags(List.of(piiSensitive())));
+    Table table = TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "stale");
+    OpenMetadataClient denied =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns, Entity.TABLE, MetadataOperation.VIEW_BASIC, "matchAnyTag('" + PII_SENSITIVE + "')");
+    storeStaleParentNames(table);
+
+    List<TagLabel> tags = readWithTags(table).getTags();
+
+    assertEquals(List.of(PII_SENSITIVE), tags.stream().map(TagLabel::getTagFQN).toList());
+    assertThrows(ForbiddenException.class, () -> denied.tables().get(table.getId().toString(), ""));
+  }
+
+  /**
+   * No API renames a schema or a database, so only SQL can leave a table with their old names, as a
+   * migration that rewrites the parents alone would. The row is legacy for as long as a table keeps
+   * its parent references in its stored JSON
+   * (ADR:2026-11-27-stored-parent-references-are-resolved-on-read).
+   */
+  private static void storeStaleParentNames(Table table) {
+    String update =
+        "mysql".equalsIgnoreCase(System.getProperty("databaseType", "postgres"))
+            ? "UPDATE table_entity SET json = JSON_SET(json,"
+                + " '$.databaseSchema.fullyQualifiedName', 'old.db.schema',"
+                + " '$.database.fullyQualifiedName', 'old.db') WHERE id = :id"
+            : "UPDATE table_entity SET json = jsonb_set(jsonb_set(json,"
+                + " '{databaseSchema,fullyQualifiedName}', '\"old.db.schema\"'),"
+                + " '{database,fullyQualifiedName}', '\"old.db\"') WHERE id = :id";
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                assertEquals(
+                    1, handle.createUpdate(update).bind("id", table.getId().toString()).execute()));
+    ServerCaches.evict(Entity.TABLE, table.getId(), table.getFullyQualifiedName());
   }
 
   private static Table readWithTags(Table table) {

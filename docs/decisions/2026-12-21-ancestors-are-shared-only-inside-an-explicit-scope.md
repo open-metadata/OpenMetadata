@@ -7,7 +7,8 @@
   `LineageEdgeQueryBudgetIT` (`getById_loadsTheSharedAncestorsOnceAndNoTags`,
   `getByName_loadsTheSharedAncestorsOnceAndNoTags`, `putById_authorizesBothEndsOnOneAncestorLoad`,
   `patchById_authorizesBothEndsOnOneAncestorLoad`,
-  `deleteByName_authorizesBothEndsOnOneAncestorLoad`), `TableInheritedTagsIT`
+  `deleteByName_authorizesBothEndsOnOneAncestorLoad`), `TableInheritedTagsIT`,
+  `TableInheritedPolicyIT`
 - **Related:** #38697, #38865, #31133
 
 ## Context
@@ -29,6 +30,10 @@ and approval workflows left terms in Draft.
   ten: each end has two or three ancestors, held once per set of fields. The cap only bounds a
   future caller that authorizes many entities in one scope. A dropped ancestor is loaded again, so
   the cap can cost a query but never change a result.
+- Scopes close innermost first, on the thread that opened them. Any other close stops sharing on that
+  thread and throws, so a mistake costs queries and an error, never a stale ancestor.
+- A shared ancestor is read-only. Inheritance copies the references and tag labels it takes; a
+  repository that overrides `applyInheritance` or `setInheritedFields` keeps to that.
 - An ancestor is loaded with `tags` only when the read asks for `tags`.
 
 ## Consequences

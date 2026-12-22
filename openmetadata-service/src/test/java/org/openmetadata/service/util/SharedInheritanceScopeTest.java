@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Database;
@@ -77,6 +78,37 @@ class SharedInheritanceScopeTest {
   }
 
   @Test
+  void closingTheOuterScopeFirstFailsAndLeavesNothingShared() {
+    SharedInheritanceScope outer = SharedInheritanceScope.open();
+    loadSchema(OWNERS, "outer");
+    SharedInheritanceScope inner = SharedInheritanceScope.open();
+    loadSchema(OWNERS, "inner");
+
+    assertThrows(IllegalStateException.class, outer::close);
+    assertEquals("after outer", loadSchema(OWNERS, "after outer"));
+
+    assertThrows(IllegalStateException.class, inner::close);
+    assertEquals("after inner", loadSchema(OWNERS, "after inner"));
+  }
+
+  @Test
+  void theHundredAndFirstAncestorEvictsOnlyTheOldest() {
+    UUID second = UUID.randomUUID();
+    try (SharedInheritanceScope ignored = SharedInheritanceScope.open()) {
+      loadSchema(OWNERS, "oldest");
+      loadDatabase(second, "second");
+      loadOtherDatabases(98);
+      assertEquals("oldest", loadSchema(OWNERS, "reloaded"), "100 ancestors are all kept");
+
+      loadOtherDatabases(1);
+
+      assertEquals("second", loadDatabase(second, "reloaded"), "the second oldest is kept");
+      assertEquals("reloaded", loadSchema(OWNERS, "reloaded"), "the evicted one is loaded again");
+      assertEquals("reloaded", loadSchema(OWNERS, "again"), "and is shared from then on");
+    }
+  }
+
+  @Test
   void loadingAnAncestorMayLoadItsOwnParent() {
     UUID databaseId = UUID.randomUUID();
     try (SharedInheritanceScope ignored = SharedInheritanceScope.open()) {
@@ -120,6 +152,10 @@ class SharedInheritanceScopeTest {
             Include.ALL,
             () -> new DatabaseSchema().withName(name))
         .getName();
+  }
+
+  private static void loadOtherDatabases(int count) {
+    IntStream.range(0, count).forEach(ignored -> loadDatabase(UUID.randomUUID(), "other"));
   }
 
   private static String loadDatabase(UUID id, String name) {
