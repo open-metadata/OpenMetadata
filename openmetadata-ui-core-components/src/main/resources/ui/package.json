@@ -135,7 +135,7 @@
     "terser": "^5.51.3",
     "typescript": "^5.0.0",
     "typescript-eslint": "^8.73.0",
-    "vite": "^7.3.7",
+    "vite": "^7.3.8",
     "vite-plugin-dts": "^4.5.4"
   },
   "resolutions": {
