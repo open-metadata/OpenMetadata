@@ -458,7 +458,7 @@ const AddLineagePopover = ({
 
   const { drawerHeader } = useDrawerHeader({
     title,
-    subtitle: t(copy.subtitle),
+    subtitle: t(copy.subtitle, { entity: currentName }),
     onClose: handleClose,
   });
 
