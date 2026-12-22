@@ -5782,7 +5782,10 @@ export interface AirflowConnectionObject {
      * and merged.
      *
      * Replace existing descriptions and display names with the ones from SageMaker Unified
-     * Studio. Owners, tags, domains and custom property values are always merged.
+     * Studio, and replace an entity's domain with its SageMaker Unified Studio domain. Without
+     * it, existing descriptions, display names and domains are kept. Owners are added unless
+     * the entity is owned by a team, tags are always added, and custom property values from
+     * SageMaker Unified Studio are always written.
      */
     overwriteMetadata?:     boolean;
     requestTimeoutSeconds?: number;
