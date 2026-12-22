@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -497,6 +498,23 @@ class DefaultInheritedFieldEntitySearchTest {
   }
 
   @Test
+  void shouldCountTheNamesPastTheFirst500FromASecondAggregation() throws IOException {
+    final SubjectContext caller = mock(SubjectContext.class);
+    when(searchRepository.aggregate(any(), any(), any(), any(), same(caller)))
+        .thenReturn(
+            jsonObject("{\"filter#tag_count_0\": {\"doc_count\": 7}}"),
+            jsonObject("{\"filter#tag_count_0\": {\"doc_count\": 4}}"));
+
+    final Map<String, Integer> counts =
+        inheritedFieldSearch.getTagAssetCounts(tagNames(501), caller);
+
+    assertEquals(7, counts.get("Commerce.Tag0"), "first name of the first aggregation");
+    assertEquals(0, counts.get("Commerce.Tag499"), "last name of the first aggregation");
+    assertEquals(4, counts.get("Commerce.Tag500"), "only name of the second aggregation");
+    assertEquals(501, counts.size(), "every name counted");
+  }
+
+  @Test
   void shouldCountEachTagWithTheCallersSearchWhenTheAggregationIsRefused() throws IOException {
     final SubjectContext caller = mock(SubjectContext.class);
     when(searchRepository.aggregate(any(), any(), any(), any(), same(caller)))
@@ -665,6 +683,10 @@ class DefaultInheritedFieldEntitySearchTest {
             total, hits);
 
     return Response.ok(responseBody).build();
+  }
+
+  private static List<String> tagNames(final int count) {
+    return IntStream.range(0, count).mapToObj(i -> "Commerce.Tag" + i).toList();
   }
 
   private JsonObject jsonObject(String json) {
