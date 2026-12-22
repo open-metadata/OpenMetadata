@@ -339,7 +339,11 @@ export const useTestCaseIncidentHeader = ({
       status?.stateId &&
       [incidentStateId, incidentTaskId].includes(status.stateId)
     ) {
-      setTestCaseStatusData(status);
+      // The history is a cache. After a change made elsewhere it can be older
+      // than the status this hook fetched, which then stands.
+      setTestCaseStatusData((current) =>
+        (current?.timestamp ?? 0) > (status.timestamp ?? 0) ? current : status
+      );
       // Refresh the open-task count on any transition: resolving closes a task and
       // reopening opens one, so gating on Resolved left the tab badge stale after reopen.
       fetchTaskCount();

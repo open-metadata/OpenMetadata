@@ -392,6 +392,12 @@ function getTaskForAsset(
     : undefined;
 }
 
+// A reassign leaves the task in its stage, where the same action stays on offer.
+// It is never "consumed", so it must not be hidden until the stage moves on.
+const isSameStageAction = (action: TaskResolveAction, task: Task) =>
+  Boolean(action.transition?.targetStageId) &&
+  action.transition?.targetStageId === task.workflowStageId;
+
 const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
   taskId,
   restrictedAsset,
@@ -771,7 +777,10 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
             ? updated.status
             : action.targetTaskStatus ?? updated.status,
         };
-        consumedTransitionIdsRef.current.add(action.id);
+        const staysInStage = isSameStageAction(action, task);
+        if (!staysInStage) {
+          consumedTransitionIdsRef.current.add(action.id);
+        }
         setTask(resolved);
         void queryClient.invalidateQueries({
           queryKey: [TASK_ABOUT_ENTITY_QUERY_KEY],
@@ -784,7 +793,9 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
           onResolved?.(resolved);
         }
         // Only a workflow transition can be echoed back by a lagging engine.
-        if (action.transition) {
+        if (staysInStage) {
+          void loadTask();
+        } else if (action.transition) {
           void syncTransitionsAfter(action.id);
         }
       } catch (error) {
@@ -803,6 +814,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     [
       task,
       formSchema,
+      loadTask,
       onResolved,
       onTaskUpdated,
       queryClient,

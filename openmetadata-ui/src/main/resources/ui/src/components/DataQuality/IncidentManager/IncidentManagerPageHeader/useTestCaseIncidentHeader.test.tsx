@@ -336,6 +336,47 @@ describe('useTestCaseIncidentHeader', () => {
     expect(mockFeedActions.fetchUpdatedTask).toHaveBeenCalledWith(task.id);
   });
 
+  // The history cache outlives the page. An incident resolved elsewhere comes
+  // back with a newer status than the one cached here.
+  it.each([
+    ['keeps the fetched status over an older cached one', 1, 'Resolved'],
+    ['takes a cached status newer than the fetched one', 3, 'Assigned'],
+  ])('%s', async (_, cachedAt, expected) => {
+    const stateId = MOCK_TASK_DATA[1].id;
+    (getListTestCaseIncidentByStateId as jest.Mock).mockResolvedValueOnce({
+      data: [
+        {
+          id: 'fetched',
+          stateId,
+          timestamp: 2,
+          testCaseResolutionStatusType: 'Resolved',
+        },
+      ],
+    });
+    const cached = [
+      {
+        id: 'cached',
+        stateId,
+        timestamp: cachedAt,
+        testCaseResolutionStatusType: 'Assigned',
+      },
+    ];
+    const history = useIncidentHistory as jest.Mock;
+    const original = history.getMockImplementation();
+    history.mockImplementation(() => ({
+      statuses: cached,
+      addStatuses: mockAddStatuses,
+    }));
+
+    const { result } = renderIncidentHeaderHook();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    history.mockImplementation(original);
+
+    expect(
+      result.current.testCaseStatusData?.testCaseResolutionStatusType
+    ).toBe(expected);
+  });
+
   it('handleSeverityUpdate should patch the incident and update the provider', async () => {
     const { result } = renderIncidentHeaderHook();
 

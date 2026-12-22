@@ -1194,6 +1194,32 @@ describe('TaskDetailPanel', () => {
     );
   });
 
+  // A reassign keeps the incident in its Assigned stage, which goes on offering
+  // it. Hiding it as already used would allow one reassign per visit.
+  it('still offers reassign after a reassign', async () => {
+    const assigned = {
+      ...TASK,
+      workflowStageId: 'assigned',
+      availableTransitions: [
+        { id: 'reassign', label: 'Reassign', targetStageId: 'assigned' },
+      ],
+    };
+    mockGetTaskById.mockResolvedValue({ data: assigned });
+    mockResolveTask.mockResolvedValue(assigned);
+    await act(async () => render(<TaskDetailPanel taskId="task-1" />));
+
+    for (const reassigns of [1, 2]) {
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('task-transition-reassign'));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('picker-save'));
+      });
+
+      expect(mockResolveTask).toHaveBeenCalledTimes(reassigns);
+    }
+  });
+
   it('does not fire an assign transition when the picker selection is empty', async () => {
     mockGetTaskById.mockResolvedValue({
       data: {
