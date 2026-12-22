@@ -4,10 +4,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.StringReader;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVRecord;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -15,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.util.CsvJobClient;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -37,10 +45,12 @@ import org.openmetadata.sdk.network.RequestOptions;
  * <pre>
  *   grandparent → parent → root → a → b → c
  *                               root → b
+ *                                      a → d
  * </pre>
  *
  * b is a direct child and also a grandchild through a, so it is counted once, at depth 1, by the
- * table view, its badge, the depth-1 view and getPaginationInfo alike.
+ * table view, its badge, the depth-1 view and getPaginationInfo alike. b, c and d are Tier1 and a
+ * is not, so a Tier1 view shows d, whose only parent it leaves out.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class LineageImpactAnalysisCountsIT {
@@ -56,6 +66,7 @@ public class LineageImpactAnalysisCountsIT {
   private Table a;
   private Table b;
   private Table c;
+  private Table d;
 
   @BeforeAll
   void setUp() {
@@ -75,6 +86,7 @@ public class LineageImpactAnalysisCountsIT {
     a = table(namespace, schema, "a", null);
     b = table(namespace, schema, "b", tier1);
     c = table(namespace, schema, "c", tier1);
+    d = table(namespace, schema, "d", tier1);
 
     edge(grandparent, parent);
     edge(parent, root);
@@ -82,6 +94,7 @@ public class LineageImpactAnalysisCountsIT {
     edge(root, b);
     edge(a, b);
     edge(b, c);
+    edge(a, d);
 
     Awaitility.await("lineage of " + root.getName() + " indexed")
         .atMost(Duration.ofSeconds(90))
@@ -89,13 +102,13 @@ public class LineageImpactAnalysisCountsIT {
         .ignoreExceptions()
         .until(
             () ->
-                nodeDepths(entityCount("Downstream", 3, null), fqn(root)).size() == 3
+                nodeDepths(entityCount("Downstream", 3, null), fqn(root)).size() == 4
                     && nodeDepths(entityCount("Upstream", 3, null), fqn(root)).size() == 2);
   }
 
   @AfterAll
   void tearDown() {
-    for (Table table : List.of(c, b, a, root, parent, grandparent)) {
+    for (Table table : List.of(d, c, b, a, root, parent, grandparent)) {
       try {
         client.tables().delete(table.getId().toString());
       } catch (Exception ignored) {
@@ -109,9 +122,9 @@ public class LineageImpactAnalysisCountsIT {
     JsonNode page = entityCount(3, null);
 
     assertEquals(
-        Map.of(0, 1, 1, 2, 2, 1),
+        Map.of(0, 1, 1, 2, 2, 2),
         depthCounts(page.path("paginationInfo").path("downstreamDepthInfo")));
-    assertEquals(Map.of(fqn(a), 1, fqn(b), 1, fqn(c), 2), nodeDepths(page, fqn(root)));
+    assertEquals(Map.of(fqn(a), 1, fqn(b), 1, fqn(c), 2, fqn(d), 2), nodeDepths(page, fqn(root)));
   }
 
   @Test
@@ -130,9 +143,38 @@ public class LineageImpactAnalysisCountsIT {
     JsonNode page = entityCount(3, TIER1_FILTER);
 
     assertEquals(
-        Map.of(0, 1, 1, 1, 2, 1),
+        Map.of(0, 1, 1, 1, 2, 2),
         depthCounts(page.path("paginationInfo").path("downstreamDepthInfo")));
-    assertEquals(Map.of(fqn(b), 1, fqn(c), 2), nodeDepths(page, fqn(root)));
+    assertEquals(Map.of(fqn(b), 1, fqn(c), 2, fqn(d), 2), nodeDepths(page, fqn(root)));
+  }
+
+  @Test
+  void aFilteredExportListsEveryAssetTheFilteredTableShows() throws Exception {
+    CsvJobClient jobs = CsvJobClient.onDefaultServer();
+    String jobId =
+        jobs.startExport(
+            "/v1/lineage/exportByEntityCountAsync?entityType=table&direction=Downstream"
+                + "&nodeDepth=3&maxDepth=3&fqn="
+                + URLEncoder.encode(fqn(root), StandardCharsets.UTF_8)
+                + "&query_filter="
+                + URLEncoder.encode(TIER1_FILTER, StandardCharsets.UTF_8));
+    jobs.awaitJobStatus(jobId, "COMPLETED");
+    List<CSVRecord> rows =
+        CSVFormat.DEFAULT
+            .builder()
+            .setHeader()
+            .build()
+            .parse(new StringReader(jobs.downloadResult(jobId).body()))
+            .getRecords();
+
+    Map<String, Set<String>> sourcesByImpacted = new HashMap<>();
+    rows.forEach(
+        row ->
+            sourcesByImpacted
+                .computeIfAbsent(row.get("toEntityFQN"), impacted -> new HashSet<>())
+                .add(row.get("fromEntityFQN")));
+    assertEquals(Set.of(fqn(b), fqn(c), fqn(d)), sourcesByImpacted.keySet());
+    assertEquals(Set.of(fqn(a)), sourcesByImpacted.get(fqn(d)));
   }
 
   @Test
@@ -142,8 +184,8 @@ public class LineageImpactAnalysisCountsIT {
 
     JsonNode all = paginationInfo(2, 3);
     assertEquals(Map.of(0, 1, 1, 1, 2, 1), depthCounts(all.path("upstreamDepthInfo")));
-    assertEquals(Map.of(0, 1, 1, 2, 2, 1), depthCounts(all.path("downstreamDepthInfo")));
-    assertEquals(4, all.path("totalDownstreamEntities").asInt());
+    assertEquals(Map.of(0, 1, 1, 2, 2, 2), depthCounts(all.path("downstreamDepthInfo")));
+    assertEquals(5, all.path("totalDownstreamEntities").asInt());
   }
 
   private Table table(TestNamespace namespace, DatabaseSchema schema, String name, TagLabel tier) {
