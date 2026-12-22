@@ -40,6 +40,7 @@ import org.openmetadata.service.cache.CacheKeys;
 import org.openmetadata.service.cache.CacheProvider;
 import org.openmetadata.service.cache.Invalidatable;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 
 /** Two-level cache and distributed single-flight coordinator for persona context documents. */
 @Slf4j
@@ -270,16 +271,18 @@ public class PersonaContextCache implements Invalidatable {
     }
     try {
       REFRESH_EXECUTOR.execute(
-          () -> {
-            try {
-              refresh(persona);
-            } catch (RuntimeException exception) {
-              LOG.warn(
-                  "Persona context compilation failed for {}: {}",
-                  persona.getFullyQualifiedName(),
-                  exception.getMessage());
-            }
-          });
+          () ->
+              PerRequestContextCleaner.runInCleanContext(
+                  () -> {
+                    try {
+                      refresh(persona);
+                    } catch (RuntimeException exception) {
+                      LOG.warn(
+                          "Persona context compilation failed for {}: {}",
+                          persona.getFullyQualifiedName(),
+                          exception.getMessage());
+                    }
+                  }));
     } catch (RejectedExecutionException exception) {
       markFailed(persona, exception);
       LOG.warn("Persona context refresh queue is full for {}", persona.getFullyQualifiedName());

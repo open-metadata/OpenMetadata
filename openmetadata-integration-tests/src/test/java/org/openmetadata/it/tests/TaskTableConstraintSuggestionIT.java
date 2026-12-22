@@ -441,9 +441,12 @@ public class TaskTableConstraintSuggestionIT {
     assertEquals(before, descriptionOf(table));
   }
 
+  /**
+   * Issue #25491: deleting the referred table drops the foreign key that referred to it, so a
+   * constraint suggestion on the referring table is no longer stuck behind "Table not found".
+   */
   @Test
-  void approvingIsRefusedWhileAnExistingForeignKeyReferstoADeletedTableAndTheTaskCanBeRejected(
-      TestNamespace ns) {
+  void approvingSucceedsOnceTheReferredTableIsDeletedDropsItsForeignKey(TestNamespace ns) {
     Table orders = adminTable(ns, "stuckorders");
     Table customers = adminTable(ns, "stuckcustomers");
     String customerId = FullyQualifiedName.add(customers.getFullyQualifiedName(), "id");
@@ -455,27 +458,18 @@ public class TaskTableConstraintSuggestionIT {
     SdkClients.adminClient()
         .tables()
         .delete(customers.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+    assertEquals(
+        List.of(), constraintsOf(orders), "the foreign key to the deleted table goes with it");
+
     Task task = suggest(ns, orders, "stuck", constraint(ConstraintType.UNIQUE, "name"), null);
-    awaitWorkflowTask(task);
 
-    InvalidRequestException refused =
-        assertThrows(InvalidRequestException.class, () -> apply(SdkClients.adminClient(), task));
+    Task approved = apply(SdkClients.adminClient(), task);
 
-    assertTrue(
-        refused.getMessage().contains("Table not found: " + customers.getFullyQualifiedName()),
-        refused.getMessage());
-    assertEquals(1, constraintsOf(orders).size());
-    assertStillOpen(task);
-    assertTrue(WorkflowHandler.getInstance().hasActiveRuntimeTask(task.getId()));
-
-    Task rejected =
-        SdkClients.adminClient()
-            .tasks()
-            .resolve(
-                task.getId().toString(),
-                new ResolveTask().withResolutionType(TaskResolutionType.Rejected));
-
-    assertEquals(TaskEntityStatus.Rejected, rejected.getStatus());
+    assertEquals(TaskEntityStatus.Approved, approved.getStatus());
+    List<TableConstraint> constraints = constraintsOf(orders);
+    assertEquals(1, constraints.size());
+    assertEquals(ConstraintType.UNIQUE, constraints.get(0).getConstraintType());
+    assertEquals(List.of("name"), constraints.get(0).getColumns());
   }
 
   private static String descriptionOf(Table table) {

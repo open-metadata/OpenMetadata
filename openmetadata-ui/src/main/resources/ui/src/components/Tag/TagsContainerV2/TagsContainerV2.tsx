@@ -47,9 +47,18 @@ import { LayoutType } from '../TagsViewer/TagsViewer.interface';
 import './tags-container.style.less';
 import { TagsContainerV2Props } from './TagsContainerV2.interface';
 
+// A caller that sets showTaskHandler decides on the task buttons by itself, so a
+// user who can create tasks but not edit tags can still request tags, as on the
+// Description section. Without it, the task buttons follow the edit permission,
+// which keeps read-only views (version pages) unchanged.
+const shouldShowTaskButtons = (
+  showTaskHandler: boolean | undefined,
+  permission: boolean
+) => showTaskHandler ?? permission;
+
 const TagsContainerV2 = ({
   permission,
-  showTaskHandler = true,
+  showTaskHandler,
   selectedTags,
   entityType,
   entityFqn,
@@ -344,30 +353,33 @@ const TagsContainerV2 = ({
     [entityType, entityFqn, onThreadLinkSelect]
   );
 
+  const showTaskButtons = shouldShowTaskButtons(showTaskHandler, permission);
+
   const headerExtra = useMemo(() => {
-    if (!permission) {
+    if (!permission && !showTaskButtons) {
       return null;
     }
 
     return (
       <Box align="center" gap={2}>
-        {withSelectorPopover(
-          addTagButton ?? (
-            <ButtonUtility
-              data-testid="edit-button"
-              icon={Edit01}
-              tooltip={t('label.edit-entity', {
-                entity:
-                  tagType === TagSource.Classification
-                    ? t('label.tag-plural')
-                    : t('label.glossary-term'),
-              })}
-              onClick={handleAddClick}
-            />
-          ),
-          'header'
-        )}
-        {showTaskHandler && (
+        {permission &&
+          withSelectorPopover(
+            addTagButton ?? (
+              <ButtonUtility
+                data-testid="edit-button"
+                icon={Edit01}
+                tooltip={t('label.edit-entity', {
+                  entity:
+                    tagType === TagSource.Classification
+                      ? t('label.tag-plural')
+                      : t('label.glossary-term'),
+                })}
+                onClick={handleAddClick}
+              />
+            ),
+            'header'
+          )}
+        {showTaskButtons && (
           <>
             {tagType === TagSource.Classification && requestTagElement}
             {conversationThreadElement}
@@ -380,7 +392,7 @@ const TagsContainerV2 = ({
     tagType,
     isEditTags,
     permission,
-    showTaskHandler,
+    showTaskButtons,
     requestTagElement,
     conversationThreadElement,
     withSelectorPopover,

@@ -272,6 +272,28 @@ public class ContextMemoryLifecycleIT {
     assertEquals(stage, admin().get(idOf(pending)).getEntityStatus());
   }
 
+  @ParameterizedTest
+  @EnumSource(
+      value = ContextMemoryStatus.class,
+      names = {"APPROVED", "REJECTED"})
+  void anUnprocessedMemoryIsDecidedByTheVersionGuardedStatusPatch(
+      ContextMemoryStatus decision, TestNamespace ns) {
+    ContextMemory pending =
+        admin().create(memory(ns, "undecided").withEntityStatus(ContextMemoryStatus.UNPROCESSED));
+    JsonNode patch =
+        JsonUtils.readTree(
+            "[{\"op\":\"test\",\"path\":\"/updatedAt\",\"value\":"
+                + pending.getUpdatedAt()
+                + "},{\"op\":\"replace\",\"path\":\"/entityStatus\",\"value\":\""
+                + decision.value()
+                + "\"}]");
+
+    ContextMemory decided = admin().patch(idOf(pending), patch);
+
+    assertEquals(decision, decided.getEntityStatus());
+    assertEquals(decision, admin().get(idOf(pending)).getEntityStatus());
+  }
+
   @Test
   void approvingAndAmending_preservesApprovalUntilExplicitlyRequeued(TestNamespace ns) {
     ContextMemory pending = admin().create(memory(ns, "reviewed-memory").withEntityStatus(null));

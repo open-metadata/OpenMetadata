@@ -66,7 +66,6 @@ import { getTermQuery } from '../../utils/SearchPureUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import { commonUserDetailColumns } from '../../utils/Users.util';
-import './user-list-page-v1.less';
 
 const extractSource = <T,>({ _source }: { _source: T }): T => _source;
 

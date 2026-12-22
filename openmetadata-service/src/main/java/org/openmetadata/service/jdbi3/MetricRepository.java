@@ -129,6 +129,11 @@ public class MetricRepository extends EntityRepository<Metric> {
   private static final int ASSET_SCAN_BATCH_SIZE = 200;
   private static final int HIERARCHY_SCAN_BATCH_SIZE = 200;
   static final int MAX_OBSERVABILITY_ASSET_DETAILS = 1_000;
+  static final int LINKED_ASSET_PAGE_SIZE = 100;
+  // Each page re-ranks all of a metric's links, so rounds are capped at the detail rollup's
+  // linked-asset limit. Offset paging; switch to keyset per metric if 10 rounds is slow.
+  static final int MAX_LINKED_ASSET_PAGES =
+      MAX_OBSERVABILITY_ASSET_DETAILS / LINKED_ASSET_PAGE_SIZE;
   // Fields every hierarchy row carries (tree roots, group members, detail context), so the list
   // renders the same columns whichever endpoint a row came from.
   static final String HIERARCHY_FIELDS =
@@ -1270,6 +1275,97 @@ public class MetricRepository extends EntityRepository<Metric> {
       Set<UUID> visibleAssetIds,
       Set<UUID> testVisibleAssetIds) {
     return observabilityBuilder.build(metricId, linkedAssets, visibleAssetIds, testVisibleAssetIds);
+  }
+
+  /**
+   * Metrics with at least one non-deleted linked asset. Soft-deleting an asset leaves its
+   * relationship row in place, so assets are resolved the way the detail rollup resolves them.
+   * Links are read a page per metric at a time, and a metric stops being read at its first live
+   * asset, so a metric linked to thousands of assets usually costs one page. A metric still
+   * unresolved after {@link #MAX_LINKED_ASSET_PAGES} pages counts as linked: its health is Unknown
+   * either way, only the reason differs.
+   */
+  Set<UUID> getMetricIdsWithLinkedAssets(List<UUID> metricIds) {
+    Set<UUID> withLinkedAssets = new HashSet<>();
+    List<UUID> pending = metricIds;
+    int offset = 0;
+    while (!pending.isEmpty() && offset < MAX_LINKED_ASSET_PAGES * LINKED_ASSET_PAGE_SIZE) {
+      List<EntityDataDAOs.MetricLinkedAsset> page =
+          daoCollection
+              .metricDAO()
+              .findLinkedAssetsPage(
+                  pending.stream().map(UUID::toString).toList(),
+                  Relationship.APPLIED_TO.ordinal(),
+                  offset,
+                  LINKED_ASSET_PAGE_SIZE);
+      Set<UUID> liveAssetIds = liveAssetIds(page);
+      page.stream()
+          .filter(link -> liveAssetIds.contains(link.assetId()))
+          .forEach(link -> withLinkedAssets.add(link.metricId()));
+      pending = metricsWithMoreLinks(page, withLinkedAssets);
+      offset += LINKED_ASSET_PAGE_SIZE;
+    }
+    withLinkedAssets.addAll(pending);
+    return withLinkedAssets;
+  }
+
+  private static List<UUID> metricsWithMoreLinks(
+      List<EntityDataDAOs.MetricLinkedAsset> page, Set<UUID> resolved) {
+    return page.stream()
+        .collect(
+            Collectors.groupingBy(
+                EntityDataDAOs.MetricLinkedAsset::metricId, Collectors.counting()))
+        .entrySet()
+        .stream()
+        .filter(links -> links.getValue() == LINKED_ASSET_PAGE_SIZE)
+        .map(Map.Entry::getKey)
+        .filter(metricId -> !resolved.contains(metricId))
+        .toList();
+  }
+
+  private Set<UUID> liveAssetIds(List<EntityDataDAOs.MetricLinkedAsset> links) {
+    Map<UUID, String> typeByAssetId = new HashMap<>();
+    links.forEach(link -> typeByAssetId.put(link.assetId(), link.assetType()));
+    List<CollectionDAO.EntityRelationshipRecord> records =
+        typeByAssetId.entrySet().stream()
+            .map(
+                asset ->
+                    CollectionDAO.EntityRelationshipRecord.builder()
+                        .id(asset.getKey())
+                        .type(asset.getValue())
+                        .build())
+            .toList();
+    return Entity.getEntityRelationshipRepository()
+        .getEntityReferences(records, NON_DELETED)
+        .stream()
+        .map(EntityReference::getId)
+        .collect(Collectors.toSet());
+  }
+
+  /** Linked tables each metric reads from, for every metric in one query. */
+  Map<UUID, List<UUID>> getUpstreamTableIds(List<UUID> metricIds) {
+    return daoCollection
+        .metricDAO()
+        .findUpstreamTables(
+            metricIds.stream().map(UUID::toString).toList(),
+            Relationship.APPLIED_TO.ordinal(),
+            Relationship.UPSTREAM.ordinal())
+        .stream()
+        .collect(
+            Collectors.groupingBy(
+                EntityDataDAOs.MetricUpstreamTable::metricId,
+                Collectors.mapping(
+                    EntityDataDAOs.MetricUpstreamTable::tableId, Collectors.toList())));
+  }
+
+  public List<MetricObservability> getObservabilitySummaries(List<UUID> metricIds) {
+    List<MetricObservability> summaries = List.of();
+    if (!metricIds.isEmpty()) {
+      summaries =
+          observabilityBuilder.buildSummaries(
+              Entity.getEntityReferencesByIds(METRIC, metricIds, NON_DELETED));
+    }
+    return summaries;
   }
 
   public ResultList<MetricHierarchyItem> listHierarchy(int limit, int offset, String query) {

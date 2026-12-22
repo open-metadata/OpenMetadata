@@ -37,6 +37,7 @@ from metadata.profiler.metrics.system.dml_operation import DatabaseDMLOperations
 from metadata.profiler.metrics.system.system import (
     TABLE_BATCH_WINDOW,
     SystemMetricsComputer,
+    SystemMetricsWindow,
     TableBatch,
     register_system_metrics,
 )
@@ -626,8 +627,10 @@ class SnowflakeSystemMetricsComputer(SystemMetricsComputer):
         runner: QueryRunner,
         service_connection_config: SnowflakeConnection,
         table_entity: Table,
+        window: SystemMetricsWindow,
     ):
         self.session = session
+        self.window = window
         self.runner = runner
         self.table = runner.table_name
         self.database = runner.session.get_bind().url.database
@@ -734,6 +737,7 @@ class SnowflakeSystemMetricsComputer(SystemMetricsComputer):
                 session=self.session,
                 table_names=[table for _, _, table in targets],
                 service_connection_config=self.service_connection_config,
+                window=self.window,
             )
         ) as entries:
             return index_query_history(entries, resolver=self.resolver, targets=targets, reserve=reserve)
@@ -746,6 +750,7 @@ class SnowflakeSystemMetricsComputer(SystemMetricsComputer):
                 session=self.session,
                 table_names=[table for _, _, table in targets],
                 service_connection_config=self.service_connection_config,
+                window=self.window,
             )
         ) as entries:
             return index_dynamic_table_refreshes(entries, targets=targets, reserve=reserve)

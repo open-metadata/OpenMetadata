@@ -10,46 +10,25 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen, waitFor } from '@testing-library/react';
-import applicationsClassBase from '../AppDetails/ApplicationsClassBase';
+import { render, screen } from '@testing-library/react';
 import AppLogo from './AppLogo.component';
 
 describe('AppLogo', () => {
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
-  it('renders the core colour icon without the grey circle for a known app', () => {
-    const importSpy = jest.spyOn(applicationsClassBase, 'importAppLogo');
-    jest
-      .spyOn(applicationsClassBase, 'getAppColoredIcon')
-      .mockReturnValue(({ className }) => (
-        <svg className={className} data-testid="colored-icon" />
-      ));
-
+  it('renders the full-colour core icon for a known app', () => {
     const { container } = render(
       <AppLogo appName="SearchIndexingApplication" />
     );
 
-    expect(screen.getByTestId('colored-icon')).toHaveClass('tw:size-16');
-    expect(container.querySelector('.bg-grey-1')).toBeNull();
-    expect(importSpy).not.toHaveBeenCalled();
+    expect(container.querySelector('svg')).toHaveClass('tw:size-16');
+    expect(screen.queryByTestId('app-logo-fallback')).not.toBeInTheDocument();
   });
 
-  it('falls back to the imported logo inside the grey circle for an unknown app', async () => {
-    jest
-      .spyOn(applicationsClassBase, 'getAppColoredIcon')
-      .mockReturnValue(undefined);
-    jest.spyOn(applicationsClassBase, 'importAppLogo').mockResolvedValue({
-      ReactComponent: () => <svg data-testid="fallback-logo" />,
-    } as unknown as Awaited<ReturnType<typeof applicationsClassBase.importAppLogo>>);
+  it('renders the default glyph on a neutral tile for an unknown app', () => {
+    render(<AppLogo appName="UnknownApplication" />);
 
-    const { container } = render(<AppLogo appName="UnknownApplication" />);
+    const tile = screen.getByTestId('app-logo-fallback');
 
-    await waitFor(() =>
-      expect(screen.getByTestId('fallback-logo')).toBeInTheDocument()
-    );
-
-    expect(container.querySelector('.bg-grey-1')).not.toBeNull();
+    expect(tile).toHaveClass('tw:bg-secondary');
+    expect(tile.querySelector('svg')).toHaveClass('tw:size-8');
   });
 });

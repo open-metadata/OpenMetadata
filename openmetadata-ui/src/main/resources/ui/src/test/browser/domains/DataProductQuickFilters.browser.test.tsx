@@ -79,9 +79,11 @@ const indexed = (doc: Doc): Doc => ({
 
 /** The documents `queryFilter` selects, as their original `_source`. */
 const select = (queryFilter: string) => {
-  const ids = filterDocs(PRODUCTS.map(indexed), queryFilter).map((d) => d.id);
+  const ids = new Set(
+    filterDocs(PRODUCTS.map(indexed), queryFilter).map((d) => d.id)
+  );
 
-  return PRODUCTS.filter((d) => ids.includes(d.id));
+  return PRODUCTS.filter((d) => ids.has(d.id));
 };
 
 const valuesAt = (doc: unknown, path: string[]): string[] => {

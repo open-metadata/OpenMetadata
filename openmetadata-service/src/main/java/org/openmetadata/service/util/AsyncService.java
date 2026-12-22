@@ -56,6 +56,7 @@ public class AsyncService {
     BULK_ASSET_OPERATION,
     CSV_CHANGE_EVENT,
     CSV_IMPORT,
+    DATA_CONTRACT_VALIDATION,
     ENTITY_DELETE_RESTORE,
     PIPELINE_REDEPLOY,
     PROFILER_CLEANUP,
@@ -388,8 +389,10 @@ public class AsyncService {
     }
 
     private void run(Runnable task) {
-      queued.decrementAndGet();
+      // Mark active before leaving queued so queued==0 && active==0 never observes a mid-handoff
+      // zero while a submitted task is still pending or running.
       active.incrementAndGet();
+      queued.decrementAndGet();
       try {
         task.run();
       } finally {
@@ -398,8 +401,8 @@ public class AsyncService {
     }
 
     private <T> T call(Callable<T> task) throws Exception {
-      queued.decrementAndGet();
       active.incrementAndGet();
+      queued.decrementAndGet();
       try {
         return task.call();
       } finally {

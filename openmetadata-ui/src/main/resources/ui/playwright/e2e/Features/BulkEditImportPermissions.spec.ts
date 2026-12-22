@@ -28,6 +28,12 @@ import { test as base } from '../fixtures/pages';
 // and otherwise redirects to 404. These specs assert that gate end-to-end: a
 // user with EditAll reaches every bulk edit/import page, while Data Consumer,
 // Data Steward and view-only users are blocked from all of them.
+//
+// Kept: src/test/browser/bulk-import/BulkEditImportPermissions.browser.test.tsx
+// covers the router's gate against mocked grants, but no Java IT checks the
+// server resolves these policies (the seeded Data Steward and Data Consumer
+// policies, a ViewAll-only role, an EditAll role) to EditAll on glossaries,
+// terms, tables, databases, schemas and database services by name.
 
 const BULK_EDIT_RESOURCES = [
   'glossary',

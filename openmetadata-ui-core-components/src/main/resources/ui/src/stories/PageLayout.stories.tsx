@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Database01, HomeLine } from '../icons';
+import { Database, HomeLine } from '../icons';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import React from 'react';
 import { PageLayout } from '../components/application/page-layout/page-layout';
@@ -196,7 +196,7 @@ export const WithPageHeader: Story = {
             { id: 'services', label: 'Services', href: '#' },
             { id: 'snowflake', label: 'Snowflake' },
           ]}
-          icon={Database01}
+          icon={Database}
           search={{ placeholder: 'Search...', 'aria-label': 'Search' }}
           subtitle="Production data warehouse service"
           title="Snowflake"

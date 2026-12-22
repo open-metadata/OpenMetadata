@@ -31,11 +31,11 @@ import org.testcontainers.utility.DockerImageName;
  */
 public final class FusekiTestImage {
   /**
-   * Built from open-metadata/jena release/6.3.0 at bae34d78. The tag is the workflow's immutable
+   * Built from open-metadata/jena release/6.3.0 at 6177fc40. The tag is the workflow's immutable
    * {@code <version>-<commit>} tag; its index digest is
-   * sha256:ae4dd49d90b007c1f3e9663d57665f45221b823c0f23b49f81f14d1764e700e7.
+   * sha256:5c75b71ee15ea2e38bb396cac77e45ce8e6300d578ac14b2e2a71430281d7049.
    */
-  public static final String DEFAULT_IMAGE = "openmetadata/fuseki:6.3.0-bae34d7";
+  public static final String DEFAULT_IMAGE = "openmetadata/fuseki:6.3.0-6177fc4";
 
   public static final String IMAGE_PROPERTY = "rdfContainerImage";
   public static final int PORT = 3030;

@@ -1,19 +1,106 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.BiPredicate;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 class ColumnUtilTest {
+
+  @Test
+  void columnUpdateDistinguishesCaseVariantsThatAreAddedOrRemoved() {
+    Column lower = column("coord", ColumnDataType.NUMERIC);
+    Column upper = column("COORD", ColumnDataType.NUMERIC);
+    List<Column> single = List.of(lower);
+    List<Column> siblings = List.of(upper, lower);
+    BiPredicate<Column, Column> addition =
+        ColumnUtil.disambiguateColumnMatch(single, siblings, EntityUtil.columnMatch);
+    BiPredicate<Column, Column> removal =
+        ColumnUtil.disambiguateColumnMatch(siblings, single, EntityUtil.columnMatch);
+
+    assertFalse(addition.test(lower, upper));
+    assertFalse(removal.test(upper, lower));
+    assertTrue(addition.test(lower, lower));
+    assertTrue(removal.test(lower, lower));
+  }
+
+  @Test
+  void columnUpdatePairsCaseRenamesByCompatibleType() {
+    Column original = column("coord", ColumnDataType.NUMERIC);
+    Column renamed = column("COORD", ColumnDataType.NUMERIC);
+    Column sibling = column("Coord", ColumnDataType.STRING);
+    Column renamedSibling = column("cOoRd", ColumnDataType.STRING);
+    BiPredicate<Column, Column> match =
+        ColumnUtil.disambiguateColumnMatch(
+            List.of(original, sibling), List.of(renamed, renamedSibling), EntityUtil.columnMatch);
+
+    assertTrue(match.test(original, renamed));
+    assertTrue(match.test(renamed, original));
+    assertTrue(match.test(sibling, renamedSibling));
+    assertFalse(match.test(sibling, renamed));
+  }
+
+  @Test
+  void columnUpdateDoesNotRenameColumnsThatChangeTypesAtTheSameName() {
+    Column lowerNumber = column("coord", ColumnDataType.NUMERIC);
+    Column upperString = column("COORD", ColumnDataType.STRING);
+    Column lowerString = column("coord", ColumnDataType.STRING);
+    Column upperNumber = column("COORD", ColumnDataType.NUMERIC);
+    BiPredicate<Column, Column> match =
+        ColumnUtil.disambiguateColumnMatch(
+            List.of(lowerNumber, upperString),
+            List.of(lowerString, upperNumber),
+            EntityUtil.columnMatch);
+
+    assertFalse(match.test(lowerNumber, lowerString));
+    assertFalse(match.test(lowerNumber, upperNumber));
+    assertFalse(match.test(upperString, lowerString));
+  }
+
+  @Test
+  void columnUpdateRequiresTheCaseRenameToBeUniqueInBothDirections() {
+    Column lower = column("coord", ColumnDataType.NUMERIC);
+    Column upper = column("COORD", ColumnDataType.NUMERIC);
+    Column mixed = column("Coord", ColumnDataType.NUMERIC);
+    BiPredicate<Column, Column> split =
+        ColumnUtil.disambiguateColumnMatch(
+            List.of(lower), List.of(mixed, upper), EntityUtil.columnMatch);
+    BiPredicate<Column, Column> merge =
+        ColumnUtil.disambiguateColumnMatch(
+            List.of(mixed, upper), List.of(lower), EntityUtil.columnMatch);
+
+    assertFalse(split.test(lower, upper));
+    assertFalse(merge.test(upper, lower));
+  }
+
+  @Test
+  void columnUpdateRetainsMatchingForRepeatedExactHeaders() {
+    Column originalHeader = column("heading", ColumnDataType.STRING);
+    Column firstHeader = column("HEADING", ColumnDataType.STRING);
+    Column secondHeader = column("HEADING", ColumnDataType.STRING);
+    Column lower = column("coord", ColumnDataType.NUMERIC);
+    Column upper = column("COORD", ColumnDataType.NUMERIC);
+    BiPredicate<Column, Column> match =
+        ColumnUtil.disambiguateColumnMatch(
+            List.of(originalHeader, lower, upper),
+            List.of(firstHeader, secondHeader, lower, upper),
+            EntityUtil.columnMatch);
+
+    assertTrue(match.test(originalHeader, firstHeader));
+    assertTrue(match.test(secondHeader, originalHeader));
+    assertFalse(match.test(lower, upper));
+  }
 
   private Column column(String name, ColumnDataType dataType, Column... children) {
     return new Column()

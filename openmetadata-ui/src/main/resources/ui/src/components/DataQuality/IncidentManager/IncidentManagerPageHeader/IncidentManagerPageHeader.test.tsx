@@ -43,11 +43,19 @@ const mockEntityPermissions = {
   EditCustomFields: true,
 };
 
-const mockUseActivityFeedProviderValue = {
-  postFeed: jest.fn(),
-  testCaseResolutionStatus: MOCK_TEST_CASE_RESOLUTION_STATUS,
-  updateTestCaseIncidentStatus: jest.fn(),
+const mockFeedActions = {
+  fetchUpdatedTask: jest.fn(),
 };
+const mockAddStatuses = jest.fn();
+
+jest.mock('../../../../hooks/useIncidentHistory', () => ({
+  getIncidentStateId: jest.requireActual('../../../../hooks/useIncidentHistory')
+    .getIncidentStateId,
+  useIncidentHistory: jest.fn().mockImplementation(() => ({
+    statuses: MOCK_TEST_CASE_RESOLUTION_STATUS,
+    addStatuses: mockAddStatuses,
+  })),
+}));
 
 const mockOnOwnerUpdate = jest.fn();
 const mockFetchTaskCount = jest.fn();
@@ -106,16 +114,9 @@ jest.mock('../../../../rest/incidentManagerAPI', () => ({
     .mockImplementation(() => Promise.resolve()),
 }));
 
-jest.mock(
-  '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider',
-  () => ({
-    useActivityFeedProvider: jest
-      .fn()
-      .mockImplementation(() => mockUseActivityFeedProviderValue),
-    __esModule: true,
-    default: 'ActivityFeedProvider',
-  })
-);
+jest.mock('../../../ActivityFeed/ActivityFeedProvider/useFeedActions', () => ({
+  useFeedActions: jest.fn().mockImplementation(() => mockFeedActions),
+}));
 
 jest.mock('react-router-dom', () => ({
   Link: jest
@@ -314,9 +315,7 @@ describe('Incident Manager Page Header component', () => {
 
     expect(updateTestCaseIncidentById).toHaveBeenCalled();
 
-    expect(
-      mockUseActivityFeedProviderValue.updateTestCaseIncidentStatus
-    ).toHaveBeenCalled();
+    expect(mockAddStatuses).toHaveBeenCalled();
   });
 
   it('should call updateTestCaseIncidentStatus onClick of onIncidentStatusUpdate', async () => {
@@ -333,9 +332,7 @@ describe('Incident Manager Page Header component', () => {
       fireEvent.click(screen.getByTestId('test-case-incident-manager-status'));
     });
 
-    expect(
-      mockUseActivityFeedProviderValue.updateTestCaseIncidentStatus
-    ).toHaveBeenCalled();
+    expect(mockAddStatuses).toHaveBeenCalled();
   });
 
   it('Component should render without status details', async () => {

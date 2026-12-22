@@ -56,7 +56,13 @@ describe('PersonaAIContext', () => {
   });
 
   it('renders the empty state without mutation actions for read-only users', async () => {
-    render(<PersonaAIContext canEdit={false} persona={persona} />);
+    render(
+      <PersonaAIContext
+        canEdit={false}
+        persona={persona}
+        onOpenVersionHistory={jest.fn()}
+      />
+    );
 
     expect(
       await screen.findByText('message.no-ai-context-rules')
@@ -77,7 +83,13 @@ describe('PersonaAIContext', () => {
       ],
     });
 
-    render(<PersonaAIContext canEdit={false} persona={persona} />);
+    render(
+      <PersonaAIContext
+        canEdit={false}
+        persona={persona}
+        onOpenVersionHistory={jest.fn()}
+      />
+    );
 
     expect(await screen.findByText('Gold tables')).toBeInTheDocument();
     expect(screen.queryByText('label.add-rule')).not.toBeInTheDocument();
@@ -86,6 +98,22 @@ describe('PersonaAIContext', () => {
     expect(
       screen.getByTestId('persona-ai-context-settings-card')
     ).toHaveAttribute('data-disabled', 'true');
+  });
+
+  it('opens version history from the header version button', async () => {
+    const onOpenVersionHistory = jest.fn();
+
+    render(
+      <PersonaAIContext
+        canEdit={false}
+        persona={{ ...persona, version: 0.2 }}
+        onOpenVersionHistory={onOpenVersionHistory}
+      />
+    );
+
+    fireEvent.click(await screen.findByTestId('persona-context-version'));
+
+    expect(onOpenVersionHistory).toHaveBeenCalledTimes(1);
   });
 
   it('shows rule creation actions to editors', async () => {
@@ -99,7 +127,13 @@ describe('PersonaAIContext', () => {
       ],
     });
 
-    render(<PersonaAIContext canEdit persona={persona} />);
+    render(
+      <PersonaAIContext
+        canEdit
+        persona={persona}
+        onOpenVersionHistory={jest.fn()}
+      />
+    );
 
     expect(await screen.findByText('label.add-rule')).toBeInTheDocument();
     expect(screen.getByText('label.preview-context')).toBeInTheDocument();
@@ -109,7 +143,13 @@ describe('PersonaAIContext', () => {
   });
 
   it('offers both add-rule entry points while the rule list is empty', async () => {
-    render(<PersonaAIContext canEdit persona={persona} />);
+    render(
+      <PersonaAIContext
+        canEdit
+        persona={persona}
+        onOpenVersionHistory={jest.fn()}
+      />
+    );
 
     expect(await screen.findAllByText('label.add-rule')).toHaveLength(2);
   });
@@ -133,7 +173,13 @@ describe('PersonaAIContext', () => {
       enabled: false,
     });
 
-    render(<PersonaAIContext canEdit persona={persona} />);
+    render(
+      <PersonaAIContext
+        canEdit
+        persona={persona}
+        onOpenVersionHistory={jest.fn()}
+      />
+    );
 
     const enabledSwitch = await screen.findByTestId('persona-context-enabled');
     fireEvent.click(enabledSwitch);
@@ -162,7 +208,13 @@ describe('PersonaAIContext', () => {
       prompt: 'You assist finance analysts.',
     });
 
-    render(<PersonaAIContext canEdit persona={persona} />);
+    render(
+      <PersonaAIContext
+        canEdit
+        persona={persona}
+        onOpenVersionHistory={jest.fn()}
+      />
+    );
 
     fireEvent.change(
       await screen.findByRole('textbox', { name: /label\.prompt/ }),
@@ -195,7 +247,13 @@ describe('PersonaAIContext', () => {
     };
     mockedGetPersonaAIContext.mockResolvedValue(definition);
 
-    render(<PersonaAIContext canEdit persona={persona} />);
+    render(
+      <PersonaAIContext
+        canEdit
+        persona={persona}
+        onOpenVersionHistory={jest.fn()}
+      />
+    );
 
     const budget = await screen.findByTestId(
       'persona-context-character-budget'

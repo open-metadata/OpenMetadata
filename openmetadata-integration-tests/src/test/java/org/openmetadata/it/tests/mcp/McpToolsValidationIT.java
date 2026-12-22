@@ -2,6 +2,7 @@ package org.openmetadata.it.tests.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.openmetadata.it.util.ApiAssertions.assertNotFound;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
@@ -22,13 +23,16 @@ import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.LLMModelTestFactory;
+import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.api.services.DatabaseConnection;
 import org.openmetadata.schema.entity.ai.LLMModel;
@@ -36,12 +40,20 @@ import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.services.connections.database.MysqlConnection;
 import org.openmetadata.schema.services.connections.database.common.basicAuth;
+import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.Edge;
+import org.openmetadata.schema.type.EntityLineage;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.LineageDetails;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @Execution(ExecutionMode.SAME_THREAD)
@@ -54,6 +66,7 @@ public class McpToolsValidationIT extends McpTestBase {
   private static String testGlossaryName;
   private static String createdTestCaseName;
 
+  private static final String CREATE_TEST_CASE_TOOL = "create_test_case";
   private static final int WIDE_TABLE_COLUMN_COUNT = 400;
   private static final int WIDE_COLUMN_DESCRIPTION_CHARS = 400;
 
@@ -336,10 +349,23 @@ public class McpToolsValidationIT extends McpTestBase {
             .withColumns(testTable.getColumns());
     Table targetTable = post("tables", createTable2, Table.class);
 
-    Map<String, Object> toolCall =
-        McpTestUtils.createLineageToolCall(
-            "table", testTable.getId().toString(), "table", targetTable.getId().toString());
-    JsonNode result = executeToolCall(toolCall);
+    String sourceColumn = FullyQualifiedName.add(testTable.getFullyQualifiedName(), "id");
+    String targetColumn = FullyQualifiedName.add(targetTable.getFullyQualifiedName(), "id");
+    Map<String, Object> arguments =
+        Map.of(
+            "fromEntity", testTable.getEntityReference(),
+            "toEntity", targetTable.getEntityReference(),
+            "description", "Copy order IDs",
+            "lineageDetails",
+                Map.of(
+                    "sqlQuery", "SELECT id FROM orders",
+                    "source", "ViewLineage",
+                    "columnsLineage",
+                        List.of(
+                            Map.of(
+                                "fromColumns", List.of(sourceColumn), "toColumn", targetColumn))));
+    JsonNode result =
+        executeToolCall(McpTestUtils.createToolCallRequest("create_lineage", arguments));
 
     assertThat(result.has("content")).isTrue();
     JsonNode content = result.get("content");
@@ -352,10 +378,50 @@ public class McpToolsValidationIT extends McpTestBase {
     assertThat(response.has("result")).isTrue();
     assertThat(response.get("result").asText()).contains("successfully");
 
+    LineageDetails saved = storedLineage(testTable, targetTable);
+    assertThat(saved.getDescription()).isEqualTo("Copy order IDs");
+    assertThat(saved.getSqlQuery()).isEqualTo("SELECT id FROM orders");
+    assertThat(saved.getSource()).isEqualTo(LineageDetails.Source.VIEW_LINEAGE);
+    assertThat(saved.getColumnsLineage())
+        .singleElement()
+        .satisfies(
+            mapping -> {
+              assertThat(mapping.getFromColumns()).containsExactly(sourceColumn);
+              assertThat(mapping.getToColumn()).isEqualTo(targetColumn);
+            });
+
+    JsonNode updated =
+        executeToolCall(
+            McpTestUtils.createToolCallRequest(
+                "create_lineage",
+                Map.of(
+                    "fromEntity",
+                    testTable.getEntityReference(),
+                    "toEntity",
+                    targetTable.getEntityReference(),
+                    "lineageDetails",
+                    Map.of("description", "Copy the primary key"))));
+    assertThat(updated.path("isError").asBoolean()).as(updated.toString()).isFalse();
+    LineageDetails revised = storedLineage(testTable, targetTable);
+    assertThat(revised.getDescription()).isEqualTo("Copy the primary key");
+    assertThat(revised.getColumnsLineage()).isEqualTo(saved.getColumnsLineage());
+
     Map<String, Object> getLineageCall =
         McpTestUtils.createGetLineageToolCall("table", testTable.getFullyQualifiedName(), 1, 1);
     JsonNode lineageResult = executeToolCall(getLineageCall);
     validateLineageResponse(lineageResult, testTable.getFullyQualifiedName());
+  }
+
+  private static LineageDetails storedLineage(Table from, Table to) throws Exception {
+    EntityLineage lineage =
+        get(
+            "lineage/table/" + from.getId() + "?upstreamDepth=0&downstreamDepth=1",
+            EntityLineage.class);
+    return lineage.getDownstreamEdges().stream()
+        .filter(edge -> to.getId().equals(edge.getToEntity()))
+        .findFirst()
+        .map(Edge::getLineageDetails)
+        .orElseThrow();
   }
 
   @Test
@@ -453,6 +519,284 @@ public class McpToolsValidationIT extends McpTestBase {
     JsonNode response = OBJECT_MAPPER.readTree(firstResult.get("text").asText());
     assertThat(response.has("name")).isTrue();
     assertThat(response.get("name").asText()).isEqualTo(testCaseName);
+    assertThat(response.path("displayName").asText()).isEqualTo(testCaseName);
+  }
+
+  @Test
+  void testCreateTestCaseWithDisplayNameAndTags(TestNamespace ns) throws Exception {
+    String testCaseName = ns.prefix("row_count_check");
+    String displayName = "Orders row count";
+    TagLabel tag = SharedEntities.get().PII_SENSITIVE_TAG_LABEL;
+    String tableFqn = testTable.getFullyQualifiedName();
+    Map<String, Object> arguments = rowCountTestCaseArguments(testCaseName, tableFqn);
+    arguments.put("displayName", displayName);
+    arguments.put("tags", List.of(tag));
+
+    JsonNode result =
+        executeToolCall(McpTestUtils.createToolCallRequest(CREATE_TEST_CASE_TOOL, arguments));
+    assertThat(result.path("isError").asBoolean()).as(result.toString()).isFalse();
+
+    TestCase created =
+        SdkClients.adminClient()
+            .testCases()
+            .getByName(FullyQualifiedName.add(tableFqn, testCaseName), "tags");
+    assertThat(created.getDisplayName()).isEqualTo(displayName);
+    assertThat(created.getTags()).extracting(TagLabel::getTagFQN).containsExactly(tag.getTagFQN());
+  }
+
+  @Test
+  void testCreateTestCaseOverwritePreservesOmittedText(TestNamespace ns) throws Exception {
+    String name = ns.prefix("preserve_test_case_text");
+    String tableFqn = testTable.getFullyQualifiedName();
+    String displayName = "Orders row count";
+    String description = "The row count expected after ingesting orders";
+    Map<String, Object> arguments = rowCountTestCaseArguments(name, tableFqn);
+    arguments.put("displayName", displayName);
+    arguments.put("description", description);
+    JsonNode created =
+        executeToolCall(McpTestUtils.createToolCallRequest(CREATE_TEST_CASE_TOOL, arguments));
+    assertThat(created.path("isError").asBoolean()).as(created.toString()).isFalse();
+
+    Map<String, Object> update = rowCountTestCaseArguments(name, tableFqn);
+    update.put("parameterValues", List.of(Map.of("name", "value", "value", "101")));
+    JsonNode result =
+        executeToolCall(McpTestUtils.createToolCallRequest(CREATE_TEST_CASE_TOOL, update));
+    assertThat(result.path("isError").asBoolean()).as(result.toString()).isFalse();
+    assertThat(result.path("structuredContent").path("_operation").asText()).isEqualTo("updated");
+    TestCase stored =
+        SdkClients.adminClient().testCases().getByName(FullyQualifiedName.add(tableFqn, name));
+    assertThat(stored.getDisplayName()).isEqualTo(displayName);
+    assertThat(stored.getDescription()).isEqualTo(description);
+    assertThat(stored.getParameterValues().getFirst().getValue()).isEqualTo("101");
+  }
+
+  @Test
+  void testCreateTestCasePersistsRestOptions(TestNamespace ns) throws Exception {
+    String name = ns.prefix("row_count_options");
+    String fqn = testTable.getFullyQualifiedName();
+    EntityReference owner = SharedEntities.get().USER1.getEntityReference();
+    EntityReference reviewer = SharedEntities.get().USER2.getEntityReference();
+    Map<String, Object> arguments = rowCountTestCaseArguments(name, fqn);
+    arguments.put("testDefinitionName", "tableRowCountToBeBetween");
+    arguments.put(
+        "parameterValues",
+        List.of(
+            Map.of("name", "minValue", "value", "0"), Map.of("name", "maxValue", "value", "100")));
+    arguments.put("dataQualityDimension", "Accuracy");
+    arguments.put("owners", List.of(owner));
+    arguments.put("reviewers", List.of(reviewer));
+    arguments.put("computePassedFailedRowCount", true);
+    arguments.put("useDynamicAssertion", true);
+    arguments.put("dimensionColumns", List.of("id"));
+    arguments.put("topDimensions", 3);
+
+    JsonNode result =
+        executeToolCall(McpTestUtils.createToolCallRequest(CREATE_TEST_CASE_TOOL, arguments));
+    assertThat(result.path("isError").asBoolean()).as(result.toString()).isFalse();
+    TestCase created =
+        SdkClients.adminClient()
+            .testCases()
+            .getByName(FullyQualifiedName.add(fqn, name), "owners,reviewers");
+    assertThat(created.getDataQualityDimension().getName()).isEqualTo("Accuracy");
+    assertThat(created.getOwners())
+        .extracting(EntityReference::getId)
+        .containsExactly(owner.getId());
+    assertThat(created.getReviewers())
+        .extracting(EntityReference::getId)
+        .containsExactly(reviewer.getId());
+    assertThat(created.getComputePassedFailedRowCount()).isTrue();
+    assertThat(created.getUseDynamicAssertion()).isTrue();
+    assertThat(created.getDimensionColumns()).containsExactly("id");
+    assertThat(created.getTopDimensions()).isEqualTo(3);
+  }
+
+  @Test
+  void testCreateEntityRejectsUnknownTopLevelArgument(TestNamespace ns) throws Exception {
+    String name = ns.shortPrefix("unknown_glossary_argument");
+    JsonNode result =
+        executeToolCall(
+            McpTestUtils.createToolCallRequest(
+                "create_entity",
+                Map.of(
+                    "entityType",
+                    "glossary",
+                    "name",
+                    name,
+                    "description",
+                    "Regression glossary",
+                    "displayname",
+                    "Ignored")));
+    assertThat(result.path("isError").asBoolean()).as(result.toString()).isTrue();
+    assertThat(result.path("structuredContent").path("statusCode").asInt()).isEqualTo(400);
+    assertThat(result.path("structuredContent").path("error").asText()).contains("displayname");
+    assertNotFound(
+        () -> SdkClients.adminClient().glossaries().getByName(name),
+        "An unsupported argument must prevent the write");
+  }
+
+  @Test
+  void testCreateEntityAcceptsRestReferencesAndLabels(TestNamespace ns) throws Exception {
+    var shared = SharedEntities.get();
+    var client = SdkClients.adminClient();
+    DataProduct product =
+        client
+            .dataProducts()
+            .create(
+                new CreateDataProduct()
+                    .withName(ns.shortPrefix("data_product"))
+                    .withDescription("MCP create test product")
+                    .withDomains(List.of(shared.DOMAIN.getFullyQualifiedName())));
+    String name = ns.shortPrefix("labels_glossary");
+    TagLabel tag = shared.GLOSSARY1_TERM1_LABEL;
+    Map<String, Object> arguments =
+        Map.of(
+            "entityType", "glossary",
+            "name", name,
+            "description", "Glossary with a direct owner, reviewer and tag label",
+            "owners", List.of(shared.USER1.getEntityReference()),
+            "reviewers", List.of(shared.USER2.getEntityReference()),
+            "domains", List.of(shared.DOMAIN.getFullyQualifiedName()),
+            "tags", List.of(tag),
+            "attributes", Map.of("dataProducts", List.of(product.getFullyQualifiedName())));
+
+    JsonNode result =
+        executeToolCall(McpTestUtils.createToolCallRequest("create_entity", arguments));
+    assertThat(result.path("isError").asBoolean()).as(result.toString()).isFalse();
+    Glossary saved = client.glossaries().getByName(name, "owners,reviewers,tags,dataProducts");
+    assertThat(saved.getOwners())
+        .extracting(EntityReference::getId)
+        .containsExactly(shared.USER1.getId());
+    assertThat(saved.getReviewers())
+        .extracting(EntityReference::getId)
+        .containsExactly(shared.USER2.getId());
+    assertThat(saved.getTags())
+        .anySatisfy(
+            label -> {
+              assertThat(label.getTagFQN()).isEqualTo(tag.getTagFQN());
+              assertThat(label.getSource()).isEqualTo(TagLabel.TagSource.GLOSSARY);
+            });
+    assertThat(saved.getDataProducts())
+        .extracting(EntityReference::getId)
+        .containsExactly(product.getId());
+  }
+
+  @Test
+  void testCreateDatabaseSchemaUsesParentServiceAndDomain(TestNamespace ns) throws Exception {
+    var client = SdkClients.adminClient();
+    var domain = SharedEntities.get().DOMAIN;
+    String domainFqn = domain.getFullyQualifiedName();
+    String name = ns.shortPrefix("schema_with_derived_service");
+    Database database =
+        client
+            .databases()
+            .create(
+                new CreateDatabase()
+                    .withName(ns.shortPrefix("parent_database"))
+                    .withService(testSchema.getService().getFullyQualifiedName())
+                    .withDomains(List.of(domainFqn)));
+    DataProduct product =
+        client
+            .dataProducts()
+            .create(
+                new CreateDataProduct()
+                    .withName(ns.shortPrefix("inherited_product"))
+                    .withDescription("Product in the parent's domain")
+                    .withDomains(List.of(domainFqn)));
+    Map<String, Object> arguments =
+        Map.of(
+            "entityType",
+            "databaseSchema",
+            "name",
+            name,
+            "attributes",
+            Map.of(
+                "database",
+                database.getEntityReference(),
+                "dataProducts",
+                List.of(
+                    Map.of(
+                        "type",
+                        Entity.DATA_PRODUCT,
+                        "fullyQualifiedName",
+                        product.getFullyQualifiedName()))));
+
+    JsonNode result =
+        executeToolCall(McpTestUtils.createToolCallRequest("create_entity", arguments));
+    assertThat(result.path("isError").asBoolean()).as(result.toString()).isFalse();
+    DatabaseSchema saved =
+        SdkClients.adminClient()
+            .databaseSchemas()
+            .getByName(
+                FullyQualifiedName.add(database.getFullyQualifiedName(), name),
+                "domains,dataProducts");
+    assertThat(saved.getService().getId()).isEqualTo(testSchema.getService().getId());
+    assertThat(saved.getDomains()).extracting(EntityReference::getId).contains(domain.getId());
+    assertThat(saved.getDataProducts())
+        .extracting(EntityReference::getId)
+        .contains(product.getId());
+  }
+
+  @Test
+  void testCreateTestCaseRejectsUnknownArgument(TestNamespace ns) throws Exception {
+    String testCaseName = ns.prefix("invalid_row_count_check");
+    String tableFqn = testTable.getFullyQualifiedName();
+    Map<String, Object> arguments = rowCountTestCaseArguments(testCaseName, tableFqn);
+    arguments.put("displayname", "Orders row count");
+
+    assertTestCaseRejected(
+        arguments, FullyQualifiedName.add(tableFqn, testCaseName), "displayname");
+  }
+
+  @Test
+  void testCreateTestCaseRejectsMutuallyExclusiveTags(TestNamespace ns) throws Exception {
+    Table table =
+        post(
+            "tables",
+            new CreateTable()
+                .withName(ns.shortPrefix("tag_conflicts"))
+                .withDatabaseSchema(testSchema.getFullyQualifiedName())
+                .withColumns(
+                    List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT))),
+            Table.class);
+    String tableFqn = table.getFullyQualifiedName();
+    String testCaseName = ns.prefix("conflicting_tags_check");
+    Map<String, Object> arguments = rowCountTestCaseArguments(testCaseName, tableFqn);
+    arguments.put("tags", List.of(Map.of("tagFQN", "Tier.Tier1"), Map.of("tagFQN", "Tier.Tier2")));
+
+    assertTestCaseRejected(
+        arguments, FullyQualifiedName.add(tableFqn, testCaseName), "mutually exclusive");
+    assertNotFound(
+        () ->
+            SdkClients.adminClient()
+                .testSuites()
+                .getByName(FullyQualifiedName.add(tableFqn, Entity.TEST_SUITE)),
+        "The rejected MCP call must leave no test suite behind");
+  }
+
+  private void assertTestCaseRejected(
+      Map<String, Object> arguments, String testCaseFqn, String expectedError) throws Exception {
+    JsonNode result =
+        executeToolCall(McpTestUtils.createToolCallRequest(CREATE_TEST_CASE_TOOL, arguments));
+    assertThat(result.path("isError").asBoolean()).as(result.toString()).isTrue();
+    assertThat(result.path("structuredContent").path("statusCode").asInt()).isEqualTo(400);
+    assertThat(result.path("structuredContent").path("error").asText()).contains(expectedError);
+    assertNotFound(
+        () -> SdkClients.adminClient().testCases().getByName(testCaseFqn),
+        "The rejected MCP call must leave no test case behind");
+  }
+
+  private static Map<String, Object> rowCountTestCaseArguments(
+      String testCaseName, String tableFqn) {
+    return new HashMap<>(
+        Map.of(
+            "name",
+            testCaseName,
+            "fqn",
+            tableFqn,
+            "testDefinitionName",
+            "tableRowCountToEqual",
+            "parameterValues",
+            List.of(Map.of("name", "value", "value", "100"))));
   }
 
   @Test
@@ -463,7 +807,7 @@ public class McpToolsValidationIT extends McpTestBase {
     arguments.put("fqn", testTable.getFullyQualifiedName());
     arguments.put("parameterValues", List.of());
     Map<String, Object> toolCall =
-        McpTestUtils.createToolCallRequest("create_test_case", arguments);
+        McpTestUtils.createToolCallRequest(CREATE_TEST_CASE_TOOL, arguments);
 
     JsonNode result = executeToolCall(toolCall);
     assertThat(result.has("isError")).isTrue();

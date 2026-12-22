@@ -22,7 +22,6 @@ import { getFrontEndFormat } from '../../../../utils/FeedUtilsPure';
 import { stripMarkdown } from '../../../../utils/RichTextStringUtils';
 import DeferredWidget from '../../../common/DeferredWidget/DeferredWidget.component';
 import { INBOX_RECESSED_SURFACE_CLASS } from '../../../discovery/personal-space/InboxPage/inbox.utils';
-import './feed-card-body-v1.less';
 import { FeedCardBodyV1Props } from './FeedCardBodyV1.interface';
 
 const ActivityDescriptionFeed = withSuspenseFallback(

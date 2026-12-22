@@ -21,6 +21,7 @@ import playwright from 'eslint-plugin-playwright';
 import react from 'eslint-plugin-react';
 import reactHooks from 'eslint-plugin-react-hooks';
 import sonarjs from 'eslint-plugin-sonarjs';
+import unicorn from 'eslint-plugin-unicorn';
 import globals from 'globals';
 import * as jsoncParser from 'jsonc-eslint-parser';
 import tseslint from 'typescript-eslint';
@@ -31,6 +32,26 @@ import openMetadataPermissions from './eslint-rules/openmetadata-permissions.mjs
 import openMetadataPlaywright from './eslint-rules/openmetadata-playwright.mjs';
 import openMetadataUiPatterns from './eslint-rules/openmetadata-ui-patterns.mjs';
 import omPlaywright from './playwright/eslint-rules/index.mjs';
+
+// jsx-a11y 6.10.2's prefer-tag-over-role crashes on a non-string `role` prop
+// (`<RoleCard role={entityRef} />`). Only a static string role can map to a
+// native tag, so pass the rule only those elements.
+const preferTagOverRole = jsxA11y.rules['prefer-tag-over-role'];
+const createPreferTagOverRole = preferTagOverRole.create;
+preferTagOverRole.create = (context) => {
+  const { JSXOpeningElement } = createPreferTagOverRole(context);
+  const isStringRole = ({ type, name, value }) =>
+    type === 'JSXAttribute' &&
+    name.name === 'role' &&
+    (typeof value?.value === 'string' ||
+      typeof value?.expression?.value === 'string' ||
+      value?.expression?.type === 'TemplateLiteral');
+
+  return {
+    JSXOpeningElement: (node) =>
+      node.attributes.some(isStringRole) && JSXOpeningElement(node),
+  };
+};
 
 // Flat config replaces a rule's options wholesale, so every block that sets
 // `@typescript-eslint/no-restricted-imports` must list this again.
@@ -127,6 +148,7 @@ export default [
       'openmetadata-permissions': openMetadataPermissions,
       'openmetadata-ui-patterns': openMetadataUiPatterns,
       sonarjs,
+      unicorn,
       'jsx-a11y': jsxA11y,
     },
 
@@ -240,20 +262,13 @@ export default [
         },
       ],
 
-      // SonarJS — same engine and rule ids (Sxxxx) as the SonarCloud analysis
-      // that already runs on every UI PR, so a finding here is the finding
-      // Sonar reports, only faster and in the editor.
+      // SonarJS — same engine and rule ids (Sxxxx) as SonarCloud. ESLint is the
+      // only place these run: there is no SonarCloud analysis of the UI.
       //
-      // ONLY rules with zero existing violations across src/ are listed. ESLint
-      // reports per file, not per added line, so a rule with a legacy backlog
-      // would fail PRs for code they merely touched. The high-backlog rules —
-      // no-duplicate-string (640), cognitive-complexity (85), no-collapsible-if
-      // (21), no-redundant-jump (14), no-duplicated-branches (9),
-      // no-identical-functions (6) — are deliberately NOT here: SonarCloud's
-      // Clean-as-You-Code gate scopes them to new lines, which ESLint cannot do.
-      // Also held back for a small backlog, mostly in tests: no-extra-arguments
-      // (20), prefer-object-literal (1), no-redundant-boolean (1).
-      // Promote a rule here once its backlog is cleared.
+      // Rules with a legacy backlog are still `error`: their existing
+      // violations are recorded in eslint-suppressions.json, so only new
+      // violations fail. Once a rule's backlog is cleared, `yarn
+      // lint:src:suppressions` prunes its entries.
       'sonarjs/no-identical-conditions': 'error',
       'sonarjs/no-identical-expressions': 'error',
       'sonarjs/no-gratuitous-expressions': 'error',
@@ -270,6 +285,20 @@ export default [
       'sonarjs/prefer-while': 'error',
       'sonarjs/no-unthrown-error': 'error',
       'sonarjs/no-misleading-array-reverse': 'error',
+
+      // SonarCloud's open backlog, at parity. Baseline in eslint-suppressions.json.
+      'sonarjs/no-ignored-exceptions': 'error', // S2486
+      'sonarjs/slow-regex': 'error', // S5852
+      'sonarjs/prefer-native-lodash-alternative': 'error', // S8907
+      'jsx-a11y/prefer-tag-over-role': 'error', // S6819
+      'react/no-unused-prop-types': 'error', // S6767
+      // Sonar runs these unicorn rules as S7773/S7761/S7776. They autofix, and
+      // `--fix` rewrites suppressed violations too, so their fixable backlog
+      // was fixed tree-wide; only suggestion-only hits (global isNaN/isFinite,
+      // which coerce) are in the baseline.
+      'unicorn/prefer-number-properties': 'error',
+      'unicorn/prefer-dom-node-dataset': 'error',
+      'unicorn/prefer-set-has': 'error',
 
       // Accessibility. eslint-plugin-jsx-a11y was already a devDependency but
       // had never been registered, so none of it ran.

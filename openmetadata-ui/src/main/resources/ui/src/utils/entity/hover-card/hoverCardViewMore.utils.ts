@@ -25,15 +25,38 @@ import type { HoverCardConfig } from './hoverCard.types';
 export const getHoverCardViewMoreHref = (
   entityType: string,
   fqn: string,
-  config: HoverCardConfig | undefined
+  config: HoverCardConfig | undefined,
+  entity?: unknown
 ): string | undefined => {
   let href: string | undefined;
 
   if (config?.viewMoreHref) {
-    href = config.viewMoreHref(fqn);
+    href = config.viewMoreHref(fqn, entity);
   } else if (config || entityUtilClassBase.hasEntityLink(entityType)) {
     href = entityUtilClassBase.getEntityLink(entityType, fqn);
   }
 
   return href;
 };
+
+/**
+ * The page of an entity the card names (a tag chip, an owner's team), or none
+ * when its type has no route, rather than the Table fallback route.
+ */
+export const getEntityPageHref = (
+  entityType: string | undefined,
+  fqn: string | undefined
+): string | undefined =>
+  entityType && fqn && entityUtilClassBase.hasEntityLink(entityType)
+    ? entityUtilClassBase.getEntityLink(entityType, fqn)
+    : undefined;
+
+/**
+ * View more for a type OpenMetadata has no page for: none, rather than the
+ * Table fallback route, unless a downstream build routes the type
+ * (`hasEntityLink`), as Collate does for its AI asset pages.
+ */
+export const getRoutedViewMoreHref =
+  (entityType: string) =>
+  (fqn: string): string | undefined =>
+    getEntityPageHref(entityType, fqn);

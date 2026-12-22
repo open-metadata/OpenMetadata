@@ -114,16 +114,19 @@ const EntityLinkAnchor: React.FC<{
     }
   };
 
+  const linkClassName = `entity-markdown-link ${className || ''}`;
+
   return (
     <EntityPopOverCard
       entityFQN={entityInfo.fullyQualifiedName}
       entityType={entityInfo.entityType}>
-      <Link
-        className={`entity-markdown-link ${className || ''}`}
-        to={entityPath}
-        onClick={handleClick}>
-        {children}
-      </Link>
+      {entityUtilClassBase.isPagelessEntityType(entityInfo.entityType) ? (
+        <span className={linkClassName}>{children}</span>
+      ) : (
+        <Link className={linkClassName} to={entityPath} onClick={handleClick}>
+          {children}
+        </Link>
+      )}
     </EntityPopOverCard>
   );
 };

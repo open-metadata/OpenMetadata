@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -15,6 +17,9 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import jakarta.json.Json;
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.SecurityContext;
+import jakarta.ws.rs.core.UriInfo;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -31,14 +36,20 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.DatabaseTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.ContractSLA;
@@ -128,7 +139,12 @@ import org.openmetadata.service.datacontract.odcs.ODCSProfiles;
 import org.openmetadata.service.datacontract.odcs.ODCSPublishedSchema;
 import org.openmetadata.service.jdbi3.DataContractRepository;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.limits.DefaultLimits;
 import org.openmetadata.service.resources.data.DataContractResource;
+import org.openmetadata.service.security.AuthRequest;
+import org.openmetadata.service.security.AuthorizationLogic;
+import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -203,32 +219,72 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                 .withDataLength(255)));
   }
 
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("DataContractResourceIT");
+  private static volatile Database sharedDatabase;
+  private static volatile DatabaseSchema sharedSchema;
+
+  @BeforeAll
+  static void createSharedSchema() {
+    SdkClients.adminClient();
+    final String shortId = CLASS_NAMESPACE.uniqueShortId();
+    final DatabaseService service =
+        DatabaseServiceTestFactory.createPostgresWithName("dc_svc_" + shortId, CLASS_NAMESPACE);
+    sharedDatabase =
+        DatabaseTestFactory.createWithName(service.getFullyQualifiedName(), "dc_db_" + shortId);
+    sharedSchema =
+        DatabaseSchemaTestFactory.create(
+            sharedDatabase.getFullyQualifiedName(), "dc_schema_" + shortId);
+  }
+
+  @AfterAll
+  static void deleteSharedSchema() {
+    sharedSchema = null;
+    sharedDatabase = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DatabaseSchema resolveSchema(TestNamespace ns) {
+    DatabaseSchema schema = sharedSchema;
+    return schema != null && ns.belongsTo(DataContractResourceIT.class)
+        ? schema
+        : DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+  }
+
+  private Database resolveDatabase(TestNamespace ns) {
+    Database database = sharedDatabase;
+    return database != null && ns.belongsTo(DataContractResourceIT.class)
+        ? database
+        : DatabaseTestFactory.create(
+            ns, DatabaseServiceTestFactory.createPostgres(ns).getFullyQualifiedName());
+  }
+
   private Table createTestTable(TestNamespace ns, List<Column> columns) {
+    return createTestTableInSchema(ns, resolveSchema(ns), columns);
+  }
+
+  // Schema-level contract tests attach a DataContract to the table's DatabaseSchema, so each one
+  // needs its own schema under sharedDatabase to avoid leaking inheritance to sibling tests.
+  private Table createTestTableInIsolatedSchema(TestNamespace ns) {
     String shortId = ns.uniqueShortId();
-
-    org.openmetadata.schema.services.connections.database.PostgresConnection conn =
-        org.openmetadata.sdk.fluent.DatabaseServices.postgresConnection()
-            .hostPort("localhost:5432")
-            .username("test")
-            .build();
-
-    DatabaseService service =
-        org.openmetadata.sdk.fluent.DatabaseServices.builder()
-            .name("dc_svc_" + shortId)
-            .connection(conn)
-            .description("Test Postgres service for data contract")
-            .create();
-
-    org.openmetadata.schema.api.data.CreateDatabase dbReq =
-        new org.openmetadata.schema.api.data.CreateDatabase();
-    dbReq.setName("dc_db_" + shortId);
-    dbReq.setService(service.getFullyQualifiedName());
-    Database database = SdkClients.adminClient().databases().create(dbReq);
-
     CreateDatabaseSchema schemaReq = new CreateDatabaseSchema();
-    schemaReq.setName("dc_schema_" + shortId);
-    schemaReq.setDatabase(database.getFullyQualifiedName());
-    DatabaseSchema schema = SdkClients.adminClient().databaseSchemas().create(schemaReq);
+    schemaReq.setName("dc_iso_schema_" + shortId);
+    schemaReq.setDatabase(resolveDatabase(ns).getFullyQualifiedName());
+    DatabaseSchema isolatedSchema = SdkClients.adminClient().databaseSchemas().create(schemaReq);
+    return createTestTableInSchema(
+        ns,
+        isolatedSchema,
+        List.of(
+            new Column().withName("id").withDataType(ColumnDataType.BIGINT),
+            new Column().withName("name").withDataType(ColumnDataType.VARCHAR).withDataLength(255),
+            new Column()
+                .withName("email")
+                .withDataType(ColumnDataType.VARCHAR)
+                .withDataLength(255)));
+  }
+
+  private Table createTestTableInSchema(
+      TestNamespace ns, DatabaseSchema schema, List<Column> columns) {
+    String shortId = ns.uniqueShortId();
 
     CreateTable tableRequest = new CreateTable();
     tableRequest.setName("dc_table_" + shortId);
@@ -383,7 +439,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   @Test
   void testTableInheritsApprovedSchemaContract(TestNamespace ns) {
-    Table table = createTestTable(ns);
+    Table table = createTestTableInIsolatedSchema(ns);
 
     DataContract schemaContract =
         createEntity(
@@ -400,6 +456,223 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     assertEquals(table.getId(), effective.getEntity().getId());
     assertTrue(effective.getInherited());
     assertEquals(minuteFrequency(15), effective.getSla().getRefreshFrequency());
+    assertEquals(EntityStatus.APPROVED, effective.getEntityStatus());
+  }
+
+  @Test
+  void testTableKeepsSchemaContractStatusAfterValidationGivesItAnEmptyContract(TestNamespace ns) {
+    Table table = createTestTableInIsolatedSchema(ns);
+    createApprovedSchemaContract(ns, table);
+
+    validateByEntity(table);
+    DataContract effective =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+
+    assertNotEquals(Boolean.TRUE, effective.getInherited(), "validation stores an own contract");
+    assertEquals(EntityStatus.APPROVED, effective.getEntityStatus());
+  }
+
+  @Test
+  void testTableContractWithOwnRulesKeepsItsOwnStatusOverSchemaContract(TestNamespace ns) {
+    Table table = createTestTableInIsolatedSchema(ns);
+    createApprovedSchemaContract(ns, table);
+    createEntity(
+        new CreateDataContract()
+            .withName(ns.prefix("table_contract"))
+            .withEntity(table.getEntityReference())
+            .withEntityStatus(EntityStatus.DRAFT)
+            .withSemantics(
+                List.of(
+                    new SemanticsRule()
+                        .withName("Description Required")
+                        .withDescription("Ensures description is provided")
+                        .withRule("{ \"!!\": { \"var\": \"description\" } }"))));
+
+    DataContract effective =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+
+    assertEquals(EntityStatus.DRAFT, effective.getEntityStatus());
+  }
+
+  @Test
+  void testTableKeepsRejectedStatusOfItsEmptyContractOverSchemaContract(TestNamespace ns) {
+    Table table = createTestTableInIsolatedSchema(ns);
+    createApprovedSchemaContract(ns, table);
+    createEntity(
+        new CreateDataContract()
+            .withName(ns.prefix("table_contract"))
+            .withEntity(table.getEntityReference())
+            .withEntityStatus(EntityStatus.REJECTED));
+
+    DataContract effective =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+
+    assertEquals(EntityStatus.REJECTED, effective.getEntityStatus());
+  }
+
+  @Test
+  void testTableShowsSchemaContractDescriptionAfterValidationGivesItAnEmptyContract(
+      TestNamespace ns) {
+    Table table = createTestTableInIsolatedSchema(ns);
+    DataContract schemaContract = createApprovedSchemaContract(ns, table);
+
+    validateByEntity(table);
+    DataContract effective =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+
+    assertNotEquals(Boolean.TRUE, effective.getInherited(), "validation stores an own contract");
+    assertEquals(schemaContract.getDescription(), effective.getDescription());
+  }
+
+  @Test
+  void testTableContractKeepsItsOwnDescriptionOverSchemaContract(TestNamespace ns) {
+    Table table = createTestTableInIsolatedSchema(ns);
+    createApprovedSchemaContract(ns, table);
+    createEntity(
+        new CreateDataContract()
+            .withName(ns.prefix("table_contract"))
+            .withEntity(table.getEntityReference())
+            .withDescription("Rules specific to this table"));
+
+    DataContract effective =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+
+    assertEquals("Rules specific to this table", effective.getDescription());
+  }
+
+  @Test
+  void testRunNowOnASchemaContractValidatesEveryTableItGoverns(TestNamespace ns) {
+    Table first = createTestTableInIsolatedSchema(ns);
+    Table second = siblingTable(first, ns.uniqueShortId());
+    DataContract schemaContract =
+        createEntity(
+            new CreateDataContract()
+                .withName(ns.prefix("schema_contract"))
+                .withEntity(first.getDatabaseSchema())
+                .withEntityStatus(EntityStatus.APPROVED)
+                .withSemantics(
+                    List.of(
+                        new SemanticsRule()
+                            .withName("Has one owner")
+                            .withDescription("Exactly one owner")
+                            .withRule("{\"==\":[{\"length\":{\"var\":\"owners\"}},1]}"))));
+
+    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
+
+    for (Table table : List.of(first, second)) {
+      Awaitility.await("table " + table.getName() + " validated against the schema contract")
+          .atMost(Duration.ofMinutes(2))
+          .pollInterval(Duration.ofSeconds(1))
+          .ignoreExceptions()
+          .untilAsserted(
+              () -> {
+                DataContract own =
+                    SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+                assertNotEquals(Boolean.TRUE, own.getInherited(), "results need a stored contract");
+                assertEquals(
+                    ContractExecutionStatus.Failed,
+                    SdkClients.adminClient()
+                        .dataContracts()
+                        .getLatestResult(own.getId())
+                        .getContractExecutionStatus());
+              });
+    }
+  }
+
+  @Test
+  void testRunNowOnASchemaContractSkipsTablesThatDidNotChange(TestNamespace ns) {
+    Table table = createTestTableInIsolatedSchema(ns);
+    DataContract schemaContract =
+        createEntity(
+            new CreateDataContract()
+                .withName(ns.prefix("schema_contract"))
+                .withEntity(table.getDatabaseSchema())
+                .withEntityStatus(EntityStatus.APPROVED)
+                .withSemantics(
+                    List.of(
+                        new SemanticsRule()
+                            .withName("Has one owner")
+                            .withDescription("Exactly one owner")
+                            .withRule("{\"==\":[{\"length\":{\"var\":\"owners\"}},1]}"))));
+    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
+    String firstResult = awaitLatestResultOf(table, null);
+
+    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
+    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
+
+    // A table validates in a second or two here, so a re-run would show inside this window.
+    Awaitility.await("no new result for the unchanged table")
+        .during(Duration.ofSeconds(10))
+        .atMost(Duration.ofSeconds(15))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(() -> firstResult.equals(latestResultIdOf(table)));
+
+    SdkClients.adminClient()
+        .tables()
+        .update(
+            table.getId().toString(),
+            SdkClients.adminClient()
+                .tables()
+                .get(table.getId().toString())
+                .withDescription("Changed after the last run"));
+    SdkClients.adminClient().dataContracts().validate(schemaContract.getId());
+    awaitLatestResultOf(table, firstResult);
+  }
+
+  /** Waits for the table's stored contract to hold a result other than {@code previous}. */
+  private static String awaitLatestResultOf(Table table, String previous) {
+    return Awaitility.await("a new result on table " + table.getName())
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> latestResultIdOf(table), id -> id != null && !id.equals(previous));
+  }
+
+  private static String latestResultIdOf(Table table) {
+    DataContract stored =
+        SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
+    // Before the background validator materializes the table's own results contract, getByEntityId
+    // returns the inherited schema contract; wait for the table's own contract so we never capture
+    // the parent contract's result id as firstResult.
+    return Boolean.TRUE.equals(stored.getInherited())
+        ? null
+        : SdkClients.adminClient()
+            .dataContracts()
+            .getLatestResult(stored.getId())
+            .getId()
+            .toString();
+  }
+
+  private static Table siblingTable(Table table, String suffix) {
+    CreateTable request =
+        new CreateTable()
+            .withName("dc_sibling_" + suffix)
+            .withDatabaseSchema(table.getDatabaseSchema().getFullyQualifiedName())
+            .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)));
+    return SdkClients.adminClient().tables().create(request);
+  }
+
+  private DataContract createApprovedSchemaContract(TestNamespace ns, Table table) {
+    return createEntity(
+        new CreateDataContract()
+            .withName(ns.prefix("schema_contract"))
+            .withEntity(table.getDatabaseSchema())
+            .withDescription("Contract governing every table in the schema")
+            .withEntityStatus(EntityStatus.APPROVED));
+  }
+
+  private static void validateByEntity(Table table) {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.POST,
+            "/v1/dataContracts/entity/validate",
+            null,
+            DataContractResult.class,
+            RequestOptions.builder()
+                .queryParam("entityId", table.getId().toString())
+                .queryParam("entityType", "table")
+                .build());
   }
 
   @Test
@@ -9116,6 +9389,57 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   /**
+   * The UI's Replace import (#39904) is a single PUT that keeps the contract's name. It is safe
+   * only because prepare rejects the contract before anything is written: if the test-suite step
+   * ran first, a rejected Replace whose file has no qualityExpectations would drop the suite.
+   */
+  @Test
+  void testRejectedPutUpdateLeavesContractAndTestSuiteUnchanged(TestNamespace ns) {
+    Table table = createTestTable(ns);
+    TestCase testCase =
+        SdkClients.adminClient()
+            .testCases()
+            .create(
+                new CreateTestCase()
+                    .withName(ns.prefix("rejected_put_tc"))
+                    .withEntityLink("<#E::table::" + table.getFullyQualifiedName() + ">")
+                    .withTestDefinition("tableRowCountToBeBetween")
+                    .withParameterValues(
+                        List.of(
+                            new TestCaseParameterValue().withName("minValue").withValue("0"),
+                            new TestCaseParameterValue().withName("maxValue").withValue("100"))));
+    DataContract contract =
+        createEntity(
+            new CreateDataContract()
+                .withName(ns.prefix("rejected_put"))
+                .withEntity(table.getEntityReference())
+                .withQualityExpectations(List.of(testCase.getEntityReference())));
+    assertNotNull(contract.getTestSuite());
+
+    CreateDataContract rejectedReplace =
+        new CreateDataContract()
+            .withName(contract.getName())
+            .withEntity(table.getEntityReference())
+            .withSchema(
+                List.of(new Column().withName("not_in_table").withDataType(ColumnDataType.STRING)));
+    OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> SdkClients.adminClient().dataContracts().createOrUpdate(rejectedReplace));
+    assertEquals(400, error.getStatusCode());
+
+    DataContract stored =
+        SdkClients.adminClient()
+            .dataContracts()
+            .get(contract.getId().toString(), "qualityExpectations");
+    assertEquals(contract.getVersion(), stored.getVersion());
+    assertEquals(contract.getTestSuite().getId(), stored.getTestSuite().getId());
+    assertEquals(1, stored.getQualityExpectations().size());
+    assertNotNull(
+        SdkClients.adminClient().testSuites().get(contract.getTestSuite().getId().toString()));
+  }
+
+  /**
    * Regression guard for the NaN qualityScore bug. When every test case referenced by a contract's
    * qualityExpectations is soft-deleted (without pruning qualityExpectations), the auto-created DQ
    * pipeline completion fires {@code onTestSuiteExecutionComplete -> updateContractDQResults ->
@@ -9683,6 +10007,68 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
         first.getQualityExpectations().stream().map(EntityReference::getId).sorted().toList(),
         second.getQualityExpectations().stream().map(EntityReference::getId).sorted().toList());
     assertEquals("5000", parameter(testCaseNamed(second, "odcs_row_count_range"), "maxValue"));
+  }
+
+  @Test
+  void testODCSReplaceKeepsATestThatChangedDuringImport(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = createTestTable(ns, QUALITY_RULE_COLUMNS);
+    String yaml =
+        odcsWithQualityRules(ns.prefix("odcs_replace_conflict"), table.getName())
+                .split("\nquality:\n", 2)[0]
+            + "\n";
+    DataContract first =
+        admin.dataContracts().createOrUpdateFromODCSYaml(yaml, table.getId(), "table");
+    TestCase existing = testCaseNamed(first, "odcs_row_count_range");
+    DataContractResource resource =
+        new DataContractResource(
+            authorizerWithConcurrentTestEdit(admin, existing), new DefaultLimits());
+
+    UriInfo uriInfo = mock(UriInfo.class);
+    when(uriInfo.getBaseUri()).thenReturn(URI.create(SdkClients.baseUrl() + "/api/"));
+    try (Response response =
+        resource.createOrUpdateFromODCSYaml(
+            uriInfo,
+            new CatalogSecurityContext(
+                () -> "admin", "http", CatalogSecurityContext.OPENID_AUTH, java.util.Set.of()),
+            table.getId(),
+            "table",
+            "replace",
+            null,
+            true,
+            yaml.replace("mustBeBetween: [1, 1000]", "mustBeBetween: [1, 5000]"))) {
+      assertEquals(200, response.getStatus());
+      assertEquals("1", response.getHeaderString("X-OpenMetadata-Skipped-Quality-Rules"));
+    }
+    DataContract stored = getEntityByName(first.getFullyQualifiedName());
+    TestCase stillLinked = testCaseNamed(stored, "odcs_row_count_range");
+    assertEquals(first.getTestSuite().getId(), stored.getTestSuite().getId());
+    assertEquals(existing.getId(), stillLinked.getId());
+    assertEquals("concurrent edit", stillLinked.getDescription());
+    assertEquals("1000", parameter(stillLinked, "maxValue"));
+  }
+
+  private static DefaultAuthorizer authorizerWithConcurrentTestEdit(
+      OpenMetadataClient admin, TestCase existing) {
+    return new DefaultAuthorizer() {
+      @Override
+      public void authorizeRequests(
+          SecurityContext context, List<AuthRequest> requests, AuthorizationLogic logic) {
+        super.authorizeRequests(context, requests, logic);
+        if (requests.stream()
+            .anyMatch(
+                request ->
+                    Entity.TEST_CASE.equals(request.operationContext().getResource())
+                        && existing
+                            .getId()
+                            .equals(request.resourceContext().getEntity().getId()))) {
+          String id = existing.getId().toString();
+          admin
+              .testCases()
+              .update(id, admin.testCases().get(id).withDescription("concurrent edit"));
+        }
+      }
+    };
   }
 
   @Test

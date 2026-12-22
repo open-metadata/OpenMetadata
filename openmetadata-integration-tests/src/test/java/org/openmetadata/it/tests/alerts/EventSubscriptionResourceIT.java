@@ -40,13 +40,22 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.tests.BaseEntityIT;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.domains.CreateDataProduct;
+import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
 import org.openmetadata.schema.api.events.AlertFilteringInput;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
 import org.openmetadata.schema.api.events.CreateNotificationTemplate;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.DataProduct;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.events.AlertType;
 import org.openmetadata.schema.entity.events.Argument;
 import org.openmetadata.schema.entity.events.ArgumentsInput;
@@ -61,6 +70,7 @@ import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.NotificationFilterOperation;
 import org.openmetadata.schema.type.Webhook;
+import org.openmetadata.schema.type.api.BulkAssets;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
@@ -614,6 +624,121 @@ public class EventSubscriptionResourceIT
     assertNotNull(subscription.getInput());
     assertNotNull(subscription.getInput().getFilters());
     assertFalse(subscription.getInput().getFilters().isEmpty());
+  }
+
+  @Test
+  void test_dataProductMembershipWebhooks(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Domain domain =
+        client
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.prefix("memberships"))
+                    .withDescription("Membership webhook test")
+                    .withDomainType(DomainType.AGGREGATE));
+    DataProduct selected = membershipProduct(ns, domain, "selected");
+    DataProduct other = membershipProduct(ns, domain, "other");
+    Table table =
+        client
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(ns.prefix("asset"))
+                    .withDatabaseSchema(
+                        DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName())
+                    .withDomains(List.of(domain.getFullyQualifiedName())));
+    BulkAssets asset = new BulkAssets().withAssets(List.of(table.getEntityReference()));
+
+    try (RecordingReceiver receiver = new RecordingReceiver()) {
+      EventSubscription all = membershipAlert(ns, receiver, "all", null);
+      EventSubscription scoped = membershipAlert(ns, receiver, "selected", selected.getId());
+      try {
+        client.dataProducts().bulkAddAssets(other.getFullyQualifiedName(), asset);
+        client.dataProducts().bulkRemoveAssets(other.getFullyQualifiedName(), asset);
+        client.dataProducts().bulkAddAssets(selected.getFullyQualifiedName(), asset);
+        client.dataProducts().bulkRemoveAssets(selected.getFullyQualifiedName(), asset);
+
+        Awaitility.await("membership events on both webhook destinations")
+            .atMost(Duration.ofSeconds(60))
+            .until(
+                () ->
+                    membershipBodies(receiver, "/all", table.getId()).size() >= 4
+                        && membershipBodies(receiver, "/selected", table.getId()).size() >= 2);
+
+        List<JsonNode> everyProduct = membershipBodies(receiver, "/all", table.getId());
+        List<JsonNode> selectedProduct = membershipBodies(receiver, "/selected", table.getId());
+        assertEquals(4, everyProduct.size());
+        assertEquals(2, selectedProduct.size());
+        assertMembershipDelta(everyProduct, "fieldsAdded", "newValue", other.getId());
+        assertMembershipDelta(everyProduct, "fieldsDeleted", "oldValue", other.getId());
+        assertMembershipDelta(selectedProduct, "fieldsAdded", "newValue", selected.getId());
+        assertMembershipDelta(selectedProduct, "fieldsDeleted", "oldValue", selected.getId());
+      } finally {
+        client.eventSubscriptions().delete(scoped.getId().toString());
+        client.eventSubscriptions().delete(all.getId().toString());
+      }
+    }
+  }
+
+  private static DataProduct membershipProduct(TestNamespace ns, Domain domain, String suffix) {
+    return SdkClients.adminClient()
+        .dataProducts()
+        .create(
+            new CreateDataProduct()
+                .withName(ns.prefix(suffix))
+                .withDescription("Membership webhook test")
+                .withDomains(List.of(domain.getFullyQualifiedName())));
+  }
+
+  private EventSubscription membershipAlert(
+      TestNamespace ns, RecordingReceiver receiver, String target, UUID productId) {
+    var filter = new ArgumentsInput().withEffect(Effect.INCLUDE);
+    if (productId == null) {
+      filter.withName("filterByAnyDataProductMembershipChange");
+    } else {
+      filter
+          .withName("filterBySelectedDataProductMembershipChange")
+          .withArguments(
+              List.of(
+                  new Argument()
+                      .withName("dataProductIdList")
+                      .withInput(List.of(productId.toString()))));
+    }
+    return createEntity(
+        new CreateEventSubscription()
+            .withName(ns.prefix("membership_" + target))
+            .withAlertType(AlertType.NOTIFICATION)
+            .withResources(List.of("all"))
+            .withEnabled(true)
+            .withPollInterval(2)
+            .withInput(new AlertFilteringInput().withFilters(List.of(filter)))
+            .withDestinations(List.of(webhookDestination(receiver.url("/" + target), null, null))));
+  }
+
+  private static List<JsonNode> membershipBodies(
+      RecordingReceiver receiver, String path, UUID assetId) {
+    return receiver.received().stream()
+        .filter(request -> path.equals(request.path()))
+        .map(request -> JsonUtils.readTree(request.body()))
+        .filter(event -> assetId.toString().equals(event.path("entityId").asText()))
+        .filter(event -> "entityUpdated".equals(event.path("eventType").asText()))
+        .toList();
+  }
+
+  private static void assertMembershipDelta(
+      List<JsonNode> events, String fields, String value, UUID productId) {
+    assertTrue(
+        events.stream()
+            .flatMap(
+                event ->
+                    StreamSupport.stream(
+                        event.path("changeDescription").path(fields).spliterator(), false))
+            .filter(field -> "dataProducts".equals(field.path("name").asText()))
+            .map(field -> field.path(value))
+            .map(data -> data.isTextual() ? JsonUtils.readTree(data.asText()) : data)
+            .flatMap(data -> StreamSupport.stream(data.spliterator(), false))
+            .anyMatch(ref -> productId.toString().equals(ref.path("id").asText())));
   }
 
   @Test
@@ -2773,6 +2898,75 @@ public class EventSubscriptionResourceIT
       assertEquals("/first", receiver.received().getFirst().path());
       assertEquals(headerValue, headerOf(receiver.received().getFirst(), "Authorization"));
     }
+  }
+
+  /**
+   * Create on notification templates and alerts is all a user needs to add a template and an alert
+   * that sends with it.
+   */
+  @Test
+  void test_createOnlyUserCreatesTemplateAndAlertUsingIt(TestNamespace ns) {
+    OpenMetadataClient creator = AlertFixtures.alertCreatorClient();
+    org.openmetadata.schema.entity.events.NotificationTemplate template =
+        creator
+            .notificationTemplates()
+            .create(
+                new CreateNotificationTemplate()
+                    .withName(ns.prefix("creator_template"))
+                    .withDescription("Template made by a create-only user")
+                    .withTemplateSubject("Notification Subject")
+                    .withTemplateBody("<div>Creator template</div>"));
+
+    EventSubscription alert =
+        creator
+            .eventSubscriptions()
+            .create(
+                new CreateEventSubscription()
+                    .withName(ns.prefix("creator_alert"))
+                    .withAlertType(AlertType.NOTIFICATION)
+                    .withResources(List.of("all"))
+                    .withEnabled(false)
+                    .withDestinations(getWebhookDestination(ns))
+                    .withNotificationTemplate(
+                        new org.openmetadata.schema.type.EntityReference()
+                            .withId(template.getId())
+                            .withType("notificationTemplate")));
+
+    assertEquals(
+        template.getId(), getEntity(alert.getId().toString()).getNotificationTemplate().getId());
+  }
+
+  /** A user without alert permissions can neither add an alert nor delete one. */
+  @Test
+  void test_userWithoutAlertPermission_createAndDelete_403(TestNamespace ns) {
+    EventSubscription existing = createEntity(createRequest(ns.prefix("sub_guarded_delete"), ns));
+    // Without the user row the token resolves to 404 (user not found) instead of 403.
+    UserTestFactory.getDataConsumer(ns);
+    OpenMetadataClient consumer = SdkClients.dataConsumerClient();
+
+    OpenMetadataException createRefused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                consumer
+                    .eventSubscriptions()
+                    .create(createRequest(ns.prefix("sub_refused_create"), ns)));
+    OpenMetadataException deleteRefused =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> consumer.eventSubscriptions().delete(existing.getId().toString()));
+
+    assertEquals(403, createRefused.getStatusCode(), createRefused.getMessage());
+    assertEquals(403, deleteRefused.getStatusCode(), deleteRefused.getMessage());
+    OpenMetadataException missing =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.adminClient()
+                    .eventSubscriptions()
+                    .getByName(ns.prefix("sub_refused_create")));
+    assertEquals(404, missing.getStatusCode(), missing.getMessage());
+    assertEquals(existing.getId(), getEntity(existing.getId().toString()).getId());
   }
 
   /** Stored secrets are tested only by a caller allowed to edit the alert that holds them. */

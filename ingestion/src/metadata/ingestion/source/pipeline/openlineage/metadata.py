@@ -1693,7 +1693,7 @@ class OpenlineageSource(PipelineServiceSource):
             if not pipeline_fqn:
                 logger.warning("Could not build the FQN of pipeline '%s', skipping its run status.", pipeline_name)
                 return
-            rows = self.metadata.list_pipeline_statuses(
+            rows = self.metadata.list_pipeline_statuses_by_key(
                 pipeline_fqn, update.run_key, update.run_key + RUN_KEY_WINDOW_MS - 1
             )
             placed = place_run(rows, update)

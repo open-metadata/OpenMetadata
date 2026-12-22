@@ -42,16 +42,9 @@ public final class RdfSparqlService {
     this.federationGuard = Objects.requireNonNull(federationGuard);
   }
 
-  public QueryResult query(String sparql, String requestedFormat, String inferenceLevel) {
-    return query(ReadQuery.parse(sparql), requestedFormat, inferenceLevel);
-  }
-
-  public QueryResult query(ReadQuery query, String requestedFormat, String inferenceLevel) {
-    return query(
-        query,
-        requestedFormat,
-        inferenceLevel,
-        AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ));
+  public QueryResult query(
+      String sparql, String requestedFormat, String inferenceLevel, AccessScope scope) {
+    return query(ReadQuery.parse(sparql), requestedFormat, inferenceLevel, scope);
   }
 
   public QueryResult query(
@@ -70,18 +63,9 @@ public final class RdfSparqlService {
    * Runs an already-validated SELECT as SPARQL JSON over asserted data only, leaving out triples
    * that materialized inference rules derived.
    */
-  public String selectJsonWithoutInference(final String sparql) {
-    return selectJsonWithoutInference(
-        sparql, AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ));
-  }
-
-  /** Scope-enforced variant pushing {@link AccessScope} down to Fuseki via Policy AST. */
   public String selectJsonWithoutInference(final String sparql, final AccessScope scope) {
     Objects.requireNonNull(scope, "scope");
-    String raw =
-        KnowledgeGraphAccess.filtersFor(scope)
-            ? repository.executeAssertedSparqlQuery(sparql, ResultFormat.JSON.mediaType, scope)
-            : repository.executeAssertedSparqlQuery(sparql, ResultFormat.JSON.mediaType);
+    String raw = repository.executeAssertedSparqlQuery(sparql, ResultFormat.JSON.mediaType, scope);
     return SparqlQueryLimits.requireBoundedOutput(raw);
   }
 
@@ -122,11 +106,8 @@ public final class RdfSparqlService {
   private QueryResult inferredQuery(
       String sparql, ResultFormat format, String inferenceLevel, AccessScope scope) {
     RdfRepository.InferenceQueryResult result =
-        KnowledgeGraphAccess.filtersFor(scope)
-            ? repository.executeSparqlQueryWithInferenceResult(
-                sparql, format.mediaType, inferenceLevel, scope)
-            : repository.executeSparqlQueryWithInferenceResult(
-                sparql, format.mediaType, inferenceLevel);
+        repository.executeSparqlQueryWithInferenceResult(
+            sparql, format.mediaType, inferenceLevel, scope);
     return new QueryResult(
         SparqlQueryLimits.requireBoundedOutput(result.results()),
         format.externalName,
@@ -135,10 +116,7 @@ public final class RdfSparqlService {
   }
 
   private QueryResult directQuery(String sparql, ResultFormat format, AccessScope scope) {
-    String raw =
-        KnowledgeGraphAccess.filtersFor(scope)
-            ? repository.executeAssertedSparqlQuery(sparql, format.mediaType, scope)
-            : repository.executeAssertedSparqlQuery(sparql, format.mediaType);
+    String raw = repository.executeAssertedSparqlQuery(sparql, format.mediaType, scope);
     return new QueryResult(
         SparqlQueryLimits.requireBoundedOutput(raw), format.externalName, format.mediaType, null);
   }

@@ -98,15 +98,11 @@ export const StatusIndicator = ({ status }: StatusIndicatorInterface) => {
 };
 
 /**
- * It takes in an array of PipelineStatus objects and a string, and returns an array of
- * ViewDataInterface objects
+ * It takes in an array of PipelineStatus objects and returns one ViewDataInterface row per task
  * @param {PipelineStatus[] | undefined} executions - PipelineStatus[] | undefined
- * @param {string | undefined} status - The status of the pipeline.
  */
 export const getTableViewData = (
-  executions: PipelineStatus[] | undefined,
-  status: string | undefined,
-  searchString: string | undefined
+  executions: PipelineStatus[] | undefined
 ): Array<ViewDataInterface> | undefined => {
   if (isUndefined(executions)) {
     return;
@@ -131,7 +127,8 @@ export const getTableViewData = (
       viewData.push({
         name: execute.name,
         status: execute.executionStatus,
-        timestamp: formatDateTime(execution.timestamp),
+        // `timestamp` is the run's key (Airflow's logical date), not when it ran.
+        timestamp: formatDateTime(execution.startTime ?? execution.timestamp),
         executionStatus: execute.executionStatus,
         type: '--',
         key: execution.timestamp,
@@ -145,17 +142,7 @@ export const getTableViewData = (
     });
   });
 
-  return viewData
-    .filter((view) =>
-      searchString && searchString.length > 0
-        ? toLower(view.name)?.includes(toLower(searchString))
-        : true
-    )
-    .filter((view) =>
-      status !== MenuOptions.all
-        ? toLower(view.status)?.includes(toLower(status))
-        : true
-    );
+  return viewData;
 };
 
 /**
@@ -168,7 +155,11 @@ export const getTreeViewData = (
   executions: PipelineStatus[],
   status: string | undefined
 ) => {
-  const taskStatusArr = getTableViewData(executions, status, undefined);
+  const taskStatusArr = getTableViewData(executions)?.filter((view) =>
+    status !== MenuOptions.all
+      ? toLower(view.status)?.includes(toLower(status))
+      : true
+  );
 
   return groupBy(taskStatusArr, 'name');
 };

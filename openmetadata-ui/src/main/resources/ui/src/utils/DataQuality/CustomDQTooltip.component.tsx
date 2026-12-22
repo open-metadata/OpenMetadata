@@ -50,7 +50,7 @@ export const DQTooltipContent = ({
 }: DQTooltipContentProps) => (
   <div
     className={classNames(
-      'tw:bg-primary tw:rounded-xl tw:border tw:border-border-secondary tw:shadow-md tw:p-2.5',
+      'tw:bg-floating tw:rounded-xl tw:border tw:border-border-secondary tw:shadow-md tw:p-2.5',
       className
     )}>
     <p className="tw:m-0 tw:text-primary tw:font-medium tw:text-xs">{header}</p>

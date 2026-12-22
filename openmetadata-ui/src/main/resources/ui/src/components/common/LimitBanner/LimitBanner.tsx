@@ -10,30 +10,48 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ButtonUtility } from '@openmetadata/ui-core-components';
+import { ButtonUtility, Typography } from '@openmetadata/ui-core-components';
 import { Alert, XClose } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { useLimitStore } from '../../../context/LimitsProvider/useLimitsStore';
 import { getSettingsLink } from '../../../utils/SettingsModalLinkUtils';
-import './limit-banner.less';
 
 export const LimitBanner = () => {
   const { t } = useTranslation();
   const { bannerDetails, setBannerDetails } = useLimitStore();
+  const isErrored = bannerDetails?.type === 'danger';
 
   return (
     <header
-      className={classNames('pricing-banner', {
-        errored: bannerDetails?.type === 'danger',
-      })}
+      className={classNames(
+        'pricing-banner tw:flex tw:items-center tw:justify-between tw:px-6 tw:leading-[inherit]',
+        isErrored
+          ? 'errored tw:bg-utility-error-200'
+          : 'tw:bg-utility-warning-50'
+      )}
       hidden={!bannerDetails}>
       <div className="d-flex ">
-        <Alert className="tw:self-center tw:shrink-0" size={24} />
+        <Alert
+          className={classNames(
+            'tw:self-center tw:shrink-0',
+            isErrored
+              ? 'tw:text-utility-error-500'
+              : 'tw:text-utility-warning-400'
+          )}
+          size={24}
+        />
         <div className="p-l-sm">
-          <p className="pricing-header">{bannerDetails?.header}</p>
-          <p className="pricing-subheader">
+          <Typography
+            as="p"
+            className="pricing-header"
+            size="text-sm"
+            weight="semibold">
+            {bannerDetails?.header}
+          </Typography>
+          {/* Plain <p>: Typography's prose wrapper recolours the link inside. */}
+          <p className="pricing-subheader tw:text-xs tw:text-quaternary">
             {bannerDetails?.subheader} {t('message.learn-more-about')}{' '}
             <Link to={getSettingsLink('/settings/billing/plans')}>
               {t('label.plans-and-pricing')}

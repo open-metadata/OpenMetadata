@@ -1,9 +1,9 @@
 # An ontology change set can carry table bindings and shapes
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-22 (initial); v2 2026-11-22 (every path that returns operations asks for the draft read right, and a save is refused when the writer's sight changed since its read); v3 2026-11-22 (every endpoint that acts on a change set asks that right, and a stored change event holds no operations, and records that a masked field changed without its values)
+- **Revisions:** v1 2026-11-22 (initial); v2 2026-11-22 (every path that returns operations asks for the draft read right, and a save is refused when the writer's sight changed since its read); v3 2026-11-22 (every endpoint that acts on a change set asks that right, and a stored change event holds no operations, and records that a masked field changed without its values); v4 2026-12-07 (a join onto a foreign key the table declares is stored as confirmed)
 - **Deciders:** Ontology Studio maintainers
-- **Guard:** `OntologyBindingAndShapeOperationTest`, `OntologyDraftPreflightTest`, `OntologyBindingChangeExecutorTest`, `OntologyChangeApplicationServiceTest`, `OntologyChangeEvidenceViewTest`, `OntologyChangeSetBindingIT`, `OntologyChangeSetEvidenceIT`, `OntologyChangeSetEvidenceMcpIT`, `OntologyChangeSetDraftReadIT`, `OntologyChangeSetDraftReadMcpIT`, `OntologyChangeSetSaveSightIT`, `RdfOntologyChangeSetViewIT`, `RdfExcludedEntitiesTest`, `PatchEntityToolTest`, `OntologyChangeSetCommandReadIT`, `OntologyChangeSetEventDeliveryIT`, `OntologyChangeSetEndpointRightsTest`, `OntologyChangeSetReadAccessTest`, `ChangeEventMaskingTest`, `OntologyChangeEventPublisherTest`
+- **Guard:** `OntologyDeclaredJoinsTest`, `OntologyBindingAndShapeOperationTest`, `OntologyDraftPreflightTest`, `OntologyBindingChangeExecutorTest`, `OntologyChangeApplicationServiceTest`, `OntologyChangeEvidenceViewTest`, `OntologyChangeSetBindingIT`, `OntologyChangeSetEvidenceIT`, `OntologyChangeSetEvidenceMcpIT`, `OntologyChangeSetDraftReadIT`, `OntologyChangeSetDraftReadMcpIT`, `OntologyChangeSetSaveSightIT`, `RdfOntologyChangeSetViewIT`, `RdfExcludedEntitiesTest`, `PatchEntityToolTest`, `OntologyChangeSetCommandReadIT`, `OntologyChangeSetEventDeliveryIT`, `OntologyChangeSetEndpointRightsTest`, `OntologyChangeSetReadAccessTest`, `ChangeEventMaskingTest`, `OntologyChangeEventPublisherTest`
 - **Related:** ADR:2026-10-19-native-concept-bindings-remain-operational-metadata (amended by this
   record), ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records,
   ADR:2026-11-21-ontology-shapes-hold-the-supported-shacl-constraints,
@@ -33,9 +33,14 @@ a proposal must not name a table to a reader who may not view it.
   (ADR:2026-11-21-a-table-binding-says-how-its-rows-become-records). Applying it adds or replaces
   that one table's binding of the class and keeps the other bindings of the class. A change set
   writes each pair of class and table once.
-- A `join` in a binding operation is `{targetAssetId, on}` and has no status. The server stores it
-  as `inferred`, also when it replaces a join that a person had confirmed. Only the bindings API
-  stores `confirmed`.
+- A `join` in a binding operation is `{targetAssetId, on}` and has no status. The server decides
+  the status from the catalog when it applies the operation (v4, 2026-12-07). The join is
+  `confirmed` when the bound table declares a `FOREIGN_KEY` constraint onto the target table whose
+  column pairs equal `on` as a set, so a composite key matches in any column order. It is
+  `inferred` in every other case, also when it replaces a join that a person had confirmed and the
+  table declares no such key. The caller cannot ask for either status. The bindings API stores
+  `confirmed` for a person's write as before. A join stores no basis, so the declared key is not
+  recorded beside it. It is read again from the table.
 - `UPSERT_SHAPE` carries `shape`, a shape as the shape API stores it, and may carry `basis`, which
   is `declared` or `observed`.
 - A binding operation needs its class and a shape operation needs its target class.

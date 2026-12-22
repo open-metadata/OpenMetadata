@@ -10,13 +10,17 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Badge, ContextCard } from '@openmetadata/ui-core-components';
-import { ReactNode } from 'react';
+import {
+  Badge,
+  ContextCard,
+  ContextCardTone,
+} from '@openmetadata/ui-core-components';
+import { ReactNode, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { HoverCardView } from '../../../utils/entity/hover-card/hoverCard.types';
-import searchClassBase from '../../../utils/SearchClassBase';
 import ProfilePicture from '../../common/ProfilePicture/ProfilePicture';
 import { EntityHoverCardDetails } from '../EntityHoverCardDetails/EntityHoverCardDetails';
+import type { getEntityHoverCardIcon } from './entityHoverCardIcon';
 
 export interface EntityHoverCardBodyProps {
   view: HoverCardView;
@@ -30,6 +34,52 @@ export interface EntityHoverCardBodyProps {
   title?: ReactNode;
 }
 
+const TINT_TONES = new Set<string>(['error', 'warning', 'success']);
+
+/** The status tone the card takes, for a view that asks to be tinted by it. */
+const getStatusTone = (
+  view: HoverCardView,
+  status: HoverCardView['status']
+): ContextCardTone | undefined =>
+  view.tintByStatus && status && TINT_TONES.has(status.status)
+    ? (status.status as ContextCardTone)
+    : undefined;
+
+let loadedIconLookup: typeof getEntityHoverCardIcon | undefined;
+
+const loadIconLookup = () =>
+  import('./entityHoverCardIcon').then((m) => {
+    loadedIconLookup = m.getEntityHoverCardIcon;
+
+    return loadedIconLookup;
+  });
+
+/** A person's avatar, an app's own icon, or the type's glyph, the last two once their lookup has loaded. */
+const useHeaderIcon = (view: HoverCardView) => {
+  const [getIcon, setGetIcon] = useState(() => loadedIconLookup);
+
+  useEffect(() => {
+    let active = true;
+    if (!getIcon) {
+      loadIconLookup().then((lookup) => {
+        if (active) {
+          setGetIcon(() => lookup);
+        }
+      });
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [getIcon]);
+
+  return view.avatarName ? (
+    <ProfilePicture name={view.avatarName} size="md" />
+  ) : (
+    getIcon?.(view.entityType, view.appName)
+  );
+};
+
 /** The hover card's slots for one entity. The card and its surface come from `ContextHoverCard`. */
 export const EntityHoverCardBody = ({
   view,
@@ -41,6 +91,8 @@ export const EntityHoverCardBody = ({
 }: EntityHoverCardBodyProps) => {
   const { t } = useTranslation();
   const status = isForbidden ? undefined : view.status;
+  const tone = getStatusTone(view, status);
+  const headerIcon = useHeaderIcon(view);
   let content: ReactNode = (
     <EntityHoverCardDetails
       extraInfo={extraInfo}
@@ -61,6 +113,7 @@ export const EntityHoverCardBody = ({
 
   return (
     <>
+      {tone && <ContextCard.Tone tone={tone} />}
       {status && (
         <ContextCard.Status
           label={status.label}
@@ -69,13 +122,7 @@ export const EntityHoverCardBody = ({
         />
       )}
       <ContextCard.Header
-        icon={
-          view.avatarName ? (
-            <ProfilePicture name={view.avatarName} size="md" />
-          ) : (
-            searchClassBase.getEntityIconMapper()[view.entityType]?.icon
-          )
-        }
+        icon={headerIcon}
         iconSrc={view.iconSrc}
         path={view.path}
         title={title ?? view.title}

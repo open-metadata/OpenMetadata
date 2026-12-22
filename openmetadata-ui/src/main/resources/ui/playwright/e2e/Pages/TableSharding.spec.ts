@@ -12,6 +12,7 @@
  */
 import { Table } from '../../../src/generated/entity/data/table';
 import { IngestionPipeline } from '../../../src/generated/entity/services/ingestionPipelines/ingestionPipeline';
+import { migratedTo } from '../../constant/migration';
 import { DatabaseServiceClass } from '../../support/entity/service/DatabaseServiceClass';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/userPages';
@@ -19,6 +20,10 @@ import { performAdminLogin } from '../../utils/admin';
 import { deleteFixtureEntity, okJson } from '../../utils/apiResponse';
 import { clickIgnoringToasts, uuid } from '../../utils/common';
 import { waitForSearchIndexed } from '../../utils/polling';
+
+const BROWSER_TEST = migratedTo.browser(
+  'src/test/browser/table-sharding/TableSharding.browser.test.tsx'
+);
 
 test.describe('BigQuery sharded table identity', { tag: '@Discovery' }, () => {
   let ordinary: TableClass;
@@ -218,106 +223,114 @@ test.describe('BigQuery sharded table identity', { tag: '@Discovery' }, () => {
     });
   }
 
-  test('shows representative metadata and opens the family from an older physical name', async ({
-    adminPage,
-  }) => {
-    await test.step('Inspect the representative widget', async () => {
-      await adminPage.goto(
-        `/table/${encodeURIComponent(family.fullyQualifiedName!)}`
-      );
-      await expect(adminPage.getByTestId('table-sharding')).toBeVisible();
-      await expect(
-        adminPage.getByRole('link', { name: 'events_20260102' })
-      ).toHaveAttribute('href', /t=events_20260102/);
-    });
-    await test.step('Search the older physical name with independent suggestion pagination', async () => {
-      const physical = family.fullyQualifiedName!.replace(
-        'events_yyyymmdd',
-        'events_20260101'
-      );
-      await adminPage.goto(
-        `/explore/tables?search=${encodeURIComponent(physical)}&page=2`
-      );
-      const suggestions = adminPage.getByRole('region', {
-        name: 'Matching sharded families',
+  test(
+    'shows representative metadata and opens the family from an older physical name',
+    BROWSER_TEST,
+    async ({ adminPage }) => {
+      await test.step('Inspect the representative widget', async () => {
+        await adminPage.goto(
+          `/table/${encodeURIComponent(family.fullyQualifiedName!)}`
+        );
+        await expect(adminPage.getByTestId('table-sharding')).toBeVisible();
+        await expect(
+          adminPage.getByRole('link', { name: 'events_20260102' })
+        ).toHaveAttribute('href', /t=events_20260102/);
       });
-      await expect(suggestions).toBeVisible();
-      await expect(suggestions).toBeInViewport();
-      await suggestions
-        .getByRole('link', { name: family.fullyQualifiedName })
-        .click();
-      await expect(adminPage.getByTestId('table-sharding')).toBeVisible();
-    });
-  });
-
-  test('keeps physical sources with table and column history after rollover', async ({
-    adminPage,
-  }) => {
-    const sourcePrefix = `${ordinary.databaseResponseData.name}.${ordinary.schemaResponseData.name}.`;
-    await adminPage.goto(
-      `/table/${encodeURIComponent(family.fullyQualifiedName ?? '')}`
-    );
-    await adminPage.getByTestId('profiler').click();
-    await adminPage
-      .getByRole('tab', { name: 'Table Profile', exact: true })
-      .click();
-    await expect(
-      adminPage.getByTestId('latest-profile-execution-source')
-    ).toContainText(`${sourcePrefix}events_20260102`);
-    await expect(adminPage.getByTestId('operation-metrics')).toHaveCount(0);
-    await expect(
-      adminPage.getByText(
-        'System metrics are not supported for sharded tables.'
-      )
-    ).toHaveCount(0);
-
-    await test.step('Inspect an older table-profile point', async () => {
-      const chart = adminPage.locator('#rowCount_graph svg');
-      await expect(chart).toBeVisible();
-      const bounds = await chart.boundingBox();
-      if (!bounds) {
-        throw new Error('Row-count chart has no visible bounds');
-      }
-      await chart.hover({
-        position: { x: bounds.width / 2, y: bounds.height / 2 },
+      await test.step('Search the older physical name with independent suggestion pagination', async () => {
+        const physical = family.fullyQualifiedName!.replace(
+          'events_yyyymmdd',
+          'events_20260101'
+        );
+        await adminPage.goto(
+          `/explore/tables?search=${encodeURIComponent(physical)}&page=2`
+        );
+        const suggestions = adminPage.getByRole('region', {
+          name: 'Matching sharded families',
+        });
+        await expect(suggestions).toBeVisible();
+        await expect(suggestions).toBeInViewport();
+        await suggestions
+          .getByRole('link', { name: family.fullyQualifiedName })
+          .click();
+        await expect(adminPage.getByTestId('table-sharding')).toBeVisible();
       });
-      await expect(
-        adminPage.getByTestId('historical-profile-execution-source')
-      ).toHaveText(`Measured physical table${sourcePrefix}events_20260101`);
-      await chart.hover({ position: { x: 60, y: bounds.height / 2 } });
-      await expect(
-        adminPage.getByTestId('historical-profile-execution-source')
-      ).toContainText('Physical execution scope unavailable.');
-    });
+    }
+  );
 
-    await test.step('Inspect an older column-profile point', async () => {
+  test(
+    'keeps physical sources with table and column history after rollover',
+    BROWSER_TEST,
+    async ({ adminPage }) => {
+      const sourcePrefix = `${ordinary.databaseResponseData.name}.${ordinary.schemaResponseData.name}.`;
+      await adminPage.goto(
+        `/table/${encodeURIComponent(family.fullyQualifiedName ?? '')}`
+      );
+      await adminPage.getByTestId('profiler').click();
       await adminPage
-        .getByRole('tab', { name: 'Column Profile', exact: true })
+        .getByRole('tab', { name: 'Table Profile', exact: true })
         .click();
-      await adminPage.getByRole('link', { name: 'id', exact: true }).click();
       await expect(
         adminPage.getByTestId('latest-profile-execution-source')
       ).toContainText(`${sourcePrefix}events_20260102`);
-      const chart = adminPage.locator('#count_graph svg');
-      await expect(chart).toBeVisible();
-      const bounds = await chart.boundingBox();
-      if (!bounds) {
-        throw new Error('Column-count chart has no visible bounds');
-      }
-      await chart.hover({
-        position: { x: bounds.width / 2, y: bounds.height / 2 },
-      });
+      await expect(adminPage.getByTestId('operation-metrics')).toHaveCount(0);
       await expect(
-        adminPage.getByTestId('historical-profile-execution-source')
-      ).toContainText(`${sourcePrefix}events_20260101`);
-    });
-  });
+        adminPage.getByText(
+          'System metrics are not supported for sharded tables.'
+        )
+      ).toHaveCount(0);
 
-  test('omits the widget on an ordinary table', async ({ adminPage }) => {
-    await ordinary.visitEntityPage(adminPage);
-    await expect(
-      adminPage.getByTestId('entity-header-display-name')
-    ).toBeVisible();
-    await expect(adminPage.getByTestId('table-sharding')).toHaveCount(0);
-  });
+      await test.step('Inspect an older table-profile point', async () => {
+        const chart = adminPage.locator('#rowCount_graph svg');
+        await expect(chart).toBeVisible();
+        const bounds = await chart.boundingBox();
+        if (!bounds) {
+          throw new Error('Row-count chart has no visible bounds');
+        }
+        await chart.hover({
+          position: { x: bounds.width / 2, y: bounds.height / 2 },
+        });
+        await expect(
+          adminPage.getByTestId('historical-profile-execution-source')
+        ).toHaveText(`Measured physical table${sourcePrefix}events_20260101`);
+        await chart.hover({ position: { x: 60, y: bounds.height / 2 } });
+        await expect(
+          adminPage.getByTestId('historical-profile-execution-source')
+        ).toContainText('Physical execution scope unavailable.');
+      });
+
+      await test.step('Inspect an older column-profile point', async () => {
+        await adminPage
+          .getByRole('tab', { name: 'Column Profile', exact: true })
+          .click();
+        await adminPage.getByRole('link', { name: 'id', exact: true }).click();
+        await expect(
+          adminPage.getByTestId('latest-profile-execution-source')
+        ).toContainText(`${sourcePrefix}events_20260102`);
+        const chart = adminPage.locator('#count_graph svg');
+        await expect(chart).toBeVisible();
+        const bounds = await chart.boundingBox();
+        if (!bounds) {
+          throw new Error('Column-count chart has no visible bounds');
+        }
+        await chart.hover({
+          position: { x: bounds.width / 2, y: bounds.height / 2 },
+        });
+        await expect(
+          adminPage.getByTestId('historical-profile-execution-source')
+        ).toContainText(`${sourcePrefix}events_20260101`);
+      });
+    }
+  );
+
+  test(
+    'omits the widget on an ordinary table',
+    BROWSER_TEST,
+    async ({ adminPage }) => {
+      await ordinary.visitEntityPage(adminPage);
+      await expect(
+        adminPage.getByTestId('entity-header-display-name')
+      ).toBeVisible();
+      await expect(adminPage.getByTestId('table-sharding')).toHaveCount(0);
+    }
+  );
 });

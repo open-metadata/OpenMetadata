@@ -80,36 +80,38 @@ const StatTile: React.FC<StatTileProps> = ({
   icon,
 }) => (
   <Card className="tw:flex-1" variant="muted">
-    <Card.Content className="tw:flex tw:flex-col tw:gap-2">
-      <Box align="center" gap={2}>
-        <FeaturedIcon
-          color="success"
-          icon={icon}
-          shape="square"
-          size="sm"
-          theme="light"
-        />
-        <Box direction="col">
-          <Typography className="tw:text-utility-gray-900" weight="semibold">
-            {count}
-          </Typography>
+    <Card.Content>
+      <Box direction="col" gap={2}>
+        <Box align="center" gap={2}>
+          <FeaturedIcon
+            color="success"
+            icon={icon}
+            shape="square"
+            size="sm"
+            theme="light"
+          />
+          <Box direction="col">
+            <Typography className="tw:text-utility-gray-900" weight="semibold">
+              {count}
+            </Typography>
+            <Typography
+              className="tw:text-utility-gray-700"
+              size="text-sm"
+              weight="medium">
+              {label}
+            </Typography>
+          </Box>
+        </Box>
+        <Divider className="tw:h-0 tw:bg-transparent tw:border-t tw:border-dashed tw:border-border-secondary tw:-mx-1" />
+        {subLabel && (
           <Typography
             className="tw:text-utility-gray-700"
-            size="text-sm"
-            weight="medium">
-            {label}
+            size="text-xs"
+            weight="regular">
+            {subLabel}
           </Typography>
-        </Box>
+        )}
       </Box>
-      <Divider className="tw:h-0 tw:bg-transparent tw:border-t tw:border-dashed tw:border-border-secondary tw:-mx-1" />
-      {subLabel && (
-        <Typography
-          className="tw:text-utility-gray-700"
-          size="text-xs"
-          weight="regular">
-          {subLabel}
-        </Typography>
-      )}
     </Card.Content>
   </Card>
 );

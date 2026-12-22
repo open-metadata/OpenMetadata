@@ -40,7 +40,9 @@ export const DescriptionTabs = ({
   onChange,
 }: Props) => {
   const { t } = useTranslation();
-  const [description] = useState(value);
+  // Read the prop, not a copy in state: the page fills the current value after
+  // this component has mounted with an empty payload.
+  const description = value;
   const [diffs, setDiffs] = useState<Change[]>([]);
   const [activeTab, setActiveTab] = useState<string>('3');
   const markdownRef = useRef<EditorContentRef>({} as EditorContentRef);

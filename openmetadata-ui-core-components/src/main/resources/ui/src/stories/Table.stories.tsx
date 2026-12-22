@@ -179,6 +179,27 @@ export const SmallSize: Story = {
   ),
 };
 
+export const WithoutRowHover: Story = {
+  render: () => (
+    <Table aria-label="Users table (read-only)" highlightRowOnHover={false}>
+      <Table.Header>
+        <Table.Head isRowHeader label="Name" />
+        <Table.Head label="Email" />
+        <Table.Head label="Role" />
+      </Table.Header>
+      <AriaTableBody>
+        {SAMPLE_DATA.map((user) => (
+          <Table.Row id={String(user.id)} key={user.id}>
+            <Table.Cell>{user.name}</Table.Cell>
+            <Table.Cell>{user.email}</Table.Cell>
+            <Table.Cell>{user.role}</Table.Cell>
+          </Table.Row>
+        ))}
+      </AriaTableBody>
+    </Table>
+  ),
+};
+
 export const CenteredColumn: Story = {
   render: () => (
     <Table aria-label="Users table (centred status)">

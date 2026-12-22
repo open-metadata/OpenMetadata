@@ -390,7 +390,7 @@ const EdgeInfoDrawer = ({
                 <Loader />
               ) : (
                 <div className="d-flex flex-col">
-                  <div className="tw:mt-4 tw:last:border-b-0 tw:[&_.description-section]:mt-0">
+                  <div className="tw:mt-4 tw:last:border-b-0">
                     <DescriptionSection
                       description={edgeEntity?.description ?? ''}
                       entityFqn={edgeEntity.fromEntity.fullyQualifiedName}

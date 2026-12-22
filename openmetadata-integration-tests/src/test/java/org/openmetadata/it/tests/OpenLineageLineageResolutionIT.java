@@ -1278,8 +1278,65 @@ public class OpenLineageLineageResolutionIT {
         functionByColumns);
   }
 
+  /**
+   * A malformed schema facet on one dataset must fail only that dataset (reported as
+   * invalidEntity), not abort the whole event. The event still returns HTTP 200 partial_success
+   * with the other edge written; before the fix the malformed facet threw out of createTable and
+   * the resource returned HTTP 500 with zero edges.
+   */
   @Test
   @Order(32)
+  @ResourceLock(
+      value = SharedResourceLocks.OPEN_LINEAGE_SETTINGS,
+      mode = ResourceAccessMode.READ_WRITE)
+  void mappedNamespaceWithMalformedFacet_failsOnlyThatDatasetAndWritesTheOtherEdge()
+      throws Exception {
+    String namespace = uniqueDatasetNamespace();
+    String inputName = "ol_mal_in_" + uniqueSuffix();
+    String outputName = "ol_mal_out_" + uniqueSuffix();
+    String malformedName = "ol_mal_bad_" + uniqueSuffix();
+    Tables.create().name(inputName).inSchema(schemaFqn).withColumns(DEFAULT_COLUMNS).execute();
+    Tables.create().name(outputName).inSchema(schemaFqn).withColumns(DEFAULT_COLUMNS).execute();
+
+    // A type size that overflows Integer; type is an unconstrained string so it passes REST
+    // validation and reaches createTable, where toColumns throws NumberFormatException.
+    Map<String, Object> malformedDataset =
+        Map.of(
+            "namespace",
+            namespace,
+            "name",
+            "ecommerce_db.shopify." + malformedName,
+            "facets",
+            Map.of(
+                "schema",
+                Map.of(
+                    "fields",
+                    List.of(Map.of("name", "c", "type", "varchar(99999999999999999999)")))));
+
+    JsonNode response =
+        withOpenLineageSettings(
+            autoCreateUnder(namespace),
+            () ->
+                send(
+                    completeEvent("ol_mal_ns", "ol_mal_job_" + uniqueSuffix())
+                        .addInput("ecommerce_db.shopify." + inputName, namespace)
+                        .addOutput("ecommerce_db.shopify." + outputName, namespace)
+                        .addOutput(malformedDataset)));
+
+    // HTTP 200 partial_success: the valid input->output edge is still written.
+    assertEquals("partial_success", response.get("status").asText(), response.toString());
+    assertEquals(1, response.get("lineageEdgesCreated").asInt(), response.toString());
+    JsonNode unresolved = response.get("unresolvedDatasets");
+    assertEquals(1, unresolved.size(), response.toString());
+    assertEquals("ecommerce_db.shopify." + malformedName, unresolved.get(0).get("name").asText());
+    assertEquals("invalidEntity", unresolved.get(0).get("reason").asText(), response.toString());
+    // No empty shell is left behind for the malformed-facet dataset.
+    assertNotFound(
+        () -> SdkClients.adminClient().tables().getByName(schemaFqn + "." + malformedName));
+  }
+
+  @Test
+  @Order(33)
   void eventTime_withNumericUtcOffsetAndMicroseconds_preservesTruncatedEpochMillis(TestNamespace ns)
       throws Exception {
     long expectedEpochMs = 1788856189711L; // 2026-09-08T08:29:49.711Z

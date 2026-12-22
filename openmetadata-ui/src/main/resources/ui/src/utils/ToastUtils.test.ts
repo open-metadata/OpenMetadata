@@ -22,7 +22,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
 }));
 
 const STALE_PATCH_MESSAGE =
-  'The JSON Object \'{"id":"1","name":"orders","tags":[],"votes":{}}\' contains no mapping for the name \'extension\'';
+  "JSON Patch operation 0 ('add' at '/extension/owner') does not apply to the current version of the entity: no member 'extension' at the root";
 
 const serverError = (method: string, message: string) =>
   ({
@@ -35,7 +35,7 @@ describe('showErrorToast', () => {
     jest.clearAllMocks();
   });
 
-  it('replaces a stale-patch error, which embeds the whole entity, with a refresh hint', () => {
+  it('replaces a stale-patch error with a refresh hint', () => {
     showErrorToast(serverError('patch', STALE_PATCH_MESSAGE));
 
     expect(toast.error).toHaveBeenCalledWith(

@@ -26,6 +26,15 @@ public record DashboardDataModelIndex(DashboardDataModel dashboardDataModel)
     return Entity.DASHBOARD_DATA_MODEL;
   }
 
+  @Override
+  public Set<String> getRequiredReindexFields() {
+    Set<String> fields = new HashSet<>(DataAssetIndex.super.getRequiredReindexFields());
+    // Columns gate column tags and column reference custom properties in setFieldsInBulk.
+    // The column tree is already in the stored JSON and the doc, so this adds no size or depth.
+    fields.add("columns");
+    return Set.copyOf(fields);
+  }
+
   public Map<String, Object> buildSearchIndexDocInternal(Map<String, Object> doc) {
     if (dashboardDataModel.getColumns() != null) {
       List<FlattenColumn> cols = new ArrayList<>();

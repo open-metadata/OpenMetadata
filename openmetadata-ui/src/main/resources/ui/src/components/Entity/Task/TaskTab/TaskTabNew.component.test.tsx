@@ -14,9 +14,15 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { act } from 'react';
 import { MemoryRouter } from 'react-router-dom';
+import {
+  AI_APP_MODE,
+  DEFAULT_APP_MODE,
+} from '../../../../constants/appMode.constants';
 import { EntityType } from '../../../../enums/entity.enum';
 import { ReviewVoteDecision } from '../../../../generated/entity/tasks/task';
+import { TestCaseResolutionStatusTypes } from '../../../../generated/tests/testCaseResolutionStatus';
 import { AccessType } from '../../../../generated/type/dataAccessRequestPayload';
+import { useAppModeStore } from '../../../../hooks/useAppMode';
 import APIClient from '../../../../rest/axiosClient';
 import {
   Task,
@@ -324,21 +330,33 @@ jest.mock('../../../../context/PermissionProvider/PermissionProvider', () => ({
   })),
 }));
 
-const mockFetchUpdatedThread = jest.fn().mockResolvedValue({});
+const mockFetchUpdatedTask = jest.fn().mockResolvedValue({});
 const mockPostFeed = jest.fn().mockResolvedValue({});
 jest.mock(
   '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider',
   () => ({
     useActivityFeedProvider: jest.fn().mockImplementation(() => ({
-      postFeed: mockPostFeed,
-      updateTask: jest.fn(),
-      fetchUpdatedThread: mockFetchUpdatedThread,
-      updateTestCaseIncidentStatus: jest.fn(),
-      testCaseResolutionStatus: [],
-      isPostsLoading: false,
+      setActiveTask: jest.fn(),
     })),
   })
 );
+
+jest.mock('../../../ActivityFeed/ActivityFeedProvider/useFeedActions', () => ({
+  useFeedActions: jest.fn().mockImplementation(() => ({
+    postFeed: mockPostFeed,
+    updateTask: jest.fn(),
+    fetchUpdatedTask: mockFetchUpdatedTask,
+  })),
+}));
+
+const mockAddIncidentStatuses = jest.fn();
+jest.mock('../../../../hooks/useIncidentHistory', () => ({
+  ...jest.requireActual('../../../../hooks/useIncidentHistory'),
+  useIncidentHistory: jest.fn().mockImplementation(() => ({
+    statuses: [],
+    addStatuses: mockAddIncidentStatuses,
+  })),
+}));
 
 const mockShowErrorToast = jest.fn();
 const mockShowSuccessToast = jest.fn();
@@ -361,8 +379,13 @@ jest.mock('../../../../rest/userAPI', () => ({
   getUsers: jest.fn().mockResolvedValue({ data: [] }),
 }));
 
+const mockTransitionIncident = jest.fn().mockResolvedValue({});
+const mockGetIncidentHistory = jest.fn();
 jest.mock('../../../../rest/incidentManagerAPI', () => ({
   postTestCaseIncidentStatus: jest.fn().mockResolvedValue({}),
+  transitionIncident: (...args: unknown[]) => mockTransitionIncident(...args),
+  getListTestCaseIncidentByStateId: (...args: unknown[]) =>
+    mockGetIncidentHistory(...args),
 }));
 
 jest.mock('../../../../utils/EntityLink', () => {
@@ -588,6 +611,34 @@ describe('TaskTabNew Component', () => {
     expect(screen.getByTestId('task-title')).not.toHaveTextContent(
       '#TASK-00002'
     );
+  });
+
+  // AI mode serves no `/users` page: a task about a user opens the settings
+  // modal, resolved when the title is clicked.
+  it('should open a task about a user in the settings modal in AI mode', async () => {
+    const mockNavigate = jest.fn();
+    const { useNavigate } = require('react-router-dom');
+    const {
+      getTaskDetailPathFromTask,
+    } = require('../../../../utils/TaskNavigationUtils');
+    useNavigate.mockReturnValue(mockNavigate);
+    getTaskDetailPathFromTask.mockReturnValueOnce(
+      '/users/alice/activity_feed/tasks'
+    );
+    useAppModeStore.getState().setMode(AI_APP_MODE);
+
+    try {
+      await act(async () => {
+        render(<TaskTabNew {...mockProps} />, {
+          wrapper: MemoryRouter,
+        });
+      });
+      fireEvent.click(screen.getByTestId('task-title'));
+
+      expect(mockNavigate).toHaveBeenCalledWith('#members/user/alice/tasks');
+    } finally {
+      useAppModeStore.getState().setMode(DEFAULT_APP_MODE);
+    }
   });
 
   it('should display created by information', async () => {
@@ -838,6 +889,51 @@ describe('TaskTabNew Component', () => {
     expect(
       screen.getByTestId('incident-task-action-primary')
     ).toHaveTextContent('label.re-assign');
+  });
+
+  it('adds the latest status to the incident history after resolving', async () => {
+    const latest = {
+      id: 'resolved-status',
+      testCaseResolutionStatusType: TestCaseResolutionStatusTypes.Resolved,
+    };
+    mockGetIncidentHistory.mockResolvedValueOnce({ data: [latest] });
+    const unassignedIncident = { ...MOCK_INCIDENT_TASK, assignees: [] };
+
+    await act(async () => {
+      render(
+        <TaskTabNew
+          {...mockProps}
+          entityType={EntityType.TEST_CASE}
+          task={unassignedIncident}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+    fireEvent.click(screen.getByTestId('incident-task-action-primary'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'label.save' }));
+    });
+
+    expect(mockTransitionIncident).toHaveBeenCalledWith(
+      unassignedIncident.id,
+      expect.objectContaining({ transitionId: 'resolve' })
+    );
+    expect(mockGetIncidentHistory).toHaveBeenCalledWith(
+      'resolution-status-id',
+      { limit: 1 }
+    );
+    expect(mockAddIncidentStatuses).toHaveBeenCalledWith([latest]);
+    expect(mockFetchUpdatedTask).toHaveBeenCalledWith(unassignedIncident.id);
+  });
+
+  it('does not read incident history for a task that is not an incident', async () => {
+    await act(async () => {
+      render(<TaskTabNew {...mockProps} task={MOCK_APPROVAL_TASK} />, {
+        wrapper: MemoryRouter,
+      });
+    });
+
+    expect(mockGetIncidentHistory).not.toHaveBeenCalled();
   });
 
   it('should resolve task form schema for approval tasks as well', async () => {
@@ -1697,6 +1793,31 @@ describe('TaskTabNew Component', () => {
           })
         )
       );
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('button', { name: 'label.ok' })
+        ).not.toBeInTheDocument()
+      );
+    });
+
+    it('keeps the form open when the resolution fails', async () => {
+      const { resolveTask } = require('../../../../rest/tasksAPI');
+      resolveTask.mockRejectedValueOnce(new Error('boom'));
+      await renderWorkflowTask([REJECT]);
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('workflow-task-action-primary'));
+      });
+      fireEvent.change(screen.getByTestId('transition-comment'), {
+        target: { value: '<p>Not a real change</p>' },
+      });
+      await pressOk();
+
+      await waitFor(() => expect(mockShowErrorToast).toHaveBeenCalled());
+
+      expect(
+        screen.getByRole('button', { name: 'label.ok' })
+      ).toBeInTheDocument();
     });
 
     // The edit modal's Reject used to resolve straight away, with no comment.
@@ -2264,7 +2385,7 @@ describe('TaskTabNew Component', () => {
       const { deleteTaskComment } = require('../../../../rest/tasksAPI');
       await renderWithComment();
 
-      mockFetchUpdatedThread.mockClear();
+      mockFetchUpdatedTask.mockClear();
 
       await act(async () => {
         await (lastCommentCardProps().onDelete as () => Promise<void>)();
@@ -2274,9 +2395,8 @@ describe('TaskTabNew Component', () => {
         MOCK_TASK_WITH_COMMENT.id,
         'comment-1'
       );
-      expect(mockFetchUpdatedThread).toHaveBeenCalledWith(
-        MOCK_TASK_WITH_COMMENT.id,
-        true
+      expect(mockFetchUpdatedTask).toHaveBeenCalledWith(
+        MOCK_TASK_WITH_COMMENT.id
       );
     });
 
@@ -2312,7 +2432,7 @@ describe('TaskTabNew Component', () => {
       const { editTaskComment } = require('../../../../rest/tasksAPI');
       await renderWithComment();
 
-      mockFetchUpdatedThread.mockClear();
+      mockFetchUpdatedTask.mockClear();
 
       await act(async () => {
         await (
@@ -2325,9 +2445,8 @@ describe('TaskTabNew Component', () => {
         'comment-1',
         'an edited comment'
       );
-      expect(mockFetchUpdatedThread).toHaveBeenCalledWith(
-        MOCK_TASK_WITH_COMMENT.id,
-        true
+      expect(mockFetchUpdatedTask).toHaveBeenCalledWith(
+        MOCK_TASK_WITH_COMMENT.id
       );
     });
   });

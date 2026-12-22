@@ -311,6 +311,24 @@ describe('AssetSelectionDrawer', () => {
     expect(mockOnCancel).toHaveBeenCalledTimes(1);
   });
 
+  it('should not close while a saved change waits to be indexed', () => {
+    (useAssetSelectionState as jest.Mock).mockReturnValue({
+      ...baseState,
+      isRefreshPending: true,
+    });
+    render(
+      <AssetSelectionDrawer
+        open
+        entityFqn="glossary.term"
+        onCancel={mockOnCancel}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('footer-cancel'));
+
+    expect(mockOnCancel).not.toHaveBeenCalled();
+  });
+
   it('should pass infoBannerText through to the content body', () => {
     render(
       <AssetSelectionDrawer

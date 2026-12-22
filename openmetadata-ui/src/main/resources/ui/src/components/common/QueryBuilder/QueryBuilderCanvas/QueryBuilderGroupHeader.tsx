@@ -57,7 +57,7 @@ const QueryBuilderGroupHeader: FC<QueryBuilderGroupHeaderProps> = ({
           }>
           <TabList
             data-testid="advanced-search-conjunction"
-            size="sm"
+            size={preset.conjunctionSize ?? 'sm'}
             type="button-border">
             {conjunctions.map((key) => (
               <Tab

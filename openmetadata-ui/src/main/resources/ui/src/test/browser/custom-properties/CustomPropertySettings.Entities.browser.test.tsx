@@ -38,6 +38,7 @@ for (const entity of [
   { path: 'metrics', entityType: 'metric' },
   { path: 'charts', entityType: 'chart' },
   { path: 'column', entityType: 'tableColumn' },
+  { path: 'topicFields', entityType: 'topicField' },
 ]) {
   describeCustomPropertySettings(entity, STRING);
 }

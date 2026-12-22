@@ -289,6 +289,47 @@ export const suppressWelcomeScreen = async (page: Page, userName: string) => {
   }
 };
 
+const USER_PREFERENCES_STORE_KEY = 'user-preferences-store';
+
+/**
+ * Mark the AI-mode intro video as already seen for this user.
+ *
+ * The AI shell opens that video in a modal on a user's first AI-mode visit
+ * (AiModeIntroVideo.tsx), and the modal makes the rest of the page inert, so
+ * every AI-mode click would time out behind it. The flag is seeded into the
+ * persisted `user-preferences-store` slice keyed by `currentUser.name` before
+ * the first navigation, the same way as `suppressWelcomeScreen`; at sign-in
+ * the app uploads it as the user's `aiModeIntroVideo` server preference.
+ */
+export const suppressAiModeIntroVideo = async (
+  page: Page,
+  userName: string
+) => {
+  const name = userName.includes('@') ? userName.split('@')[0] : userName;
+  const seed = ({ key, user }: { key: string; user: string }) => {
+    const stored = JSON.parse(localStorage.getItem(key) ?? 'null') ?? {
+      state: {},
+      version: 0,
+    };
+    const preferences = stored.state?.preferences ?? {};
+    stored.state = {
+      ...stored.state,
+      preferences: {
+        ...preferences,
+        [user]: { ...preferences[user], hasSeenAiModeIntroVideo: true },
+      },
+    };
+    localStorage.setItem(key, JSON.stringify(stored));
+  };
+  const arg = { key: USER_PREFERENCES_STORE_KEY, user: name };
+
+  await page.addInitScript(seed, arg);
+
+  if (/^https?:/.test(page.url())) {
+    await page.evaluate(seed, arg);
+  }
+};
+
 export const redirectToHomePage = async (
   page: Page,
   _waitForLoaders = true
@@ -935,133 +976,6 @@ export const waitForSearchResult = async (
     .toBe(true);
 };
 
-export const verifyDomainPropagation = async (
-  page: Page,
-  domain: Domain['responseData'],
-  childFqnSearchTerm: string,
-  exploreTabName?: string
-) => {
-  // Domain propagation from the parent service to its children — and the
-  // subsequent search reindex — is eventually consistent. Gate on the search
-  // API actually reflecting the propagated domain before touching the UI, so
-  // the test converges on real backend state instead of racing a fixed UI-poll
-  // window under CI load.
-  const { apiContext, afterAction } = await getApiContext(page);
-  await expect
-    .poll(
-      async () => {
-        const response = await apiContext.get(
-          `/api/v1/search/query?q=${encodeURIComponent(
-            childFqnSearchTerm
-          )}&index=all&from=0&size=10`
-        );
-
-        const hits: {
-          _source?: {
-            name?: string;
-            fullyQualifiedName?: string;
-            domains?: { name?: string; fullyQualifiedName?: string }[];
-          };
-        }[] = response.ok() ? (await response.json())?.hits?.hits ?? [] : [];
-        const source = hits.find(
-          (hit) =>
-            hit._source?.fullyQualifiedName === childFqnSearchTerm ||
-            hit._source?.name === childFqnSearchTerm
-        )?._source;
-
-        return Boolean(
-          source?.domains?.some(
-            (entityDomain) =>
-              entityDomain.fullyQualifiedName === domain.fullyQualifiedName ||
-              entityDomain.name === domain.name
-          )
-        );
-      },
-      { timeout: 90_000, intervals: [2_000, 5_000, 10_000] }
-    )
-    .toBe(true);
-  await afterAction();
-
-  // The propagated domain is now indexed. Run a single explore search and
-  // web-first wait for the entity card, then assert it carries the domain by
-  // display name. (The old poll reloaded the page between attempts, dropping
-  // the search term so it could never re-find the card; and the explore card
-  // renders domains via DomainLabel, which exposes no `domain-link` testid.)
-  const searchBox = page.getByTestId('searchBox');
-  await searchBox.fill(childFqnSearchTerm);
-  await searchBox.press('Enter');
-  await waitForAllLoadersToDisappear(page);
-
-  if (exploreTabName) {
-    await page
-      .getByTestId('explore-left-panel')
-      .getByRole('tab', { name: exploreTabName })
-      .click();
-    await waitForAllLoadersToDisappear(page);
-  }
-
-  const entityCard = page.getByTestId(`table-data-card_${childFqnSearchTerm}`);
-  await expect(entityCard).toBeVisible({ timeout: ACTION_TIMEOUT });
-  await expect(entityCard).toContainText(domain.displayName);
-};
-
-/**
- * Wait for a hard-deleted entity to disappear from the search index.
- *
- * Search-index deletion is eventually consistent: a selection dropdown
- * queried immediately after `DELETE /api/v1/...?hardDelete=true` can still
- * return the deleted entity and fail a `not.toBeVisible()` assertion (the
- * ExplorePageRightPanel deleted-entity flake family — run 32500973433).
- * Gate on the search API no longer returning the entity before asserting
- * its absence in the UI, mirroring how verifyDomainPropagation gates on
- * presence.
- */
-export const waitForDeletionFromSearchIndex = async (
-  apiContext: APIRequestContext,
-  searchTerm: string,
-  searchIndex: string,
-  matchNames: string[]
-) => {
-  await expect
-    .poll(
-      async () => {
-        const response = await apiContext.get(
-          `/api/v1/search/query?q=${encodeURIComponent(
-            searchTerm
-          )}&index=${searchIndex}&from=0&size=10`
-        );
-
-        // This poll resolves on `false` ("entity gone"), the OPPOSITE
-        // polarity of verifyDomainPropagation — so a transient search error
-        // must read as "still present" (keep polling), never as an empty
-        // result set, or a single flaky 5xx would pass the gate against a
-        // stale index.
-        if (!response.ok()) {
-          return true;
-        }
-
-        const hits: {
-          _source?: {
-            name?: string;
-            displayName?: string;
-            fullyQualifiedName?: string;
-          };
-        }[] = (await response.json())?.hits?.hits ?? [];
-
-        return hits.some((hit) =>
-          matchNames.some(
-            (name) =>
-              hit._source?.name === name ||
-              hit._source?.displayName === name ||
-              hit._source?.fullyQualifiedName === name
-          )
-        );
-      },
-      { timeout: 30_000, intervals: [1_000, 2_000, 3_000, 5_000] }
-    )
-    .toBe(false);
-};
-
 export const replaceAllSpacialCharWith_ = (text: string) => {
   return text.replaceAll(/[&/\\#, +()$~%.'":*?<>{}]/g, '_');
 };
@@ -1576,23 +1490,20 @@ export const testTableSorting = async (
     return (await firstCell.textContent())?.trim();
   };
 
-  const initialValue = await getFirstCellValue();
+  // Compare the two sort directions with each other, not with the default order: a server-sorted
+  // Name column orders by display name while the default follows name, so the same row can lead
+  // both. The list refetches after a click, so wait for the header to take the new order first.
+  const initialSort = await header.getAttribute('aria-sort');
+  await header.click();
+  await expect
+    .poll(() => header.getAttribute('aria-sort'))
+    .not.toBe(initialSort);
+  await waitForAllLoadersToDisappear(page);
+  const firstDirectionValue = await getFirstCellValue();
 
   await header.click();
-  await waitForAllLoadersToDisappear(page);
-  await header.click();
-  await waitForAllLoadersToDisappear(page);
 
-  const afterFirstClickValue = await getFirstCellValue();
-
-  expect(afterFirstClickValue).not.toBe(initialValue);
-
-  await header.click();
-  await waitForAllLoadersToDisappear(page);
-
-  const afterSecondClickValue = await getFirstCellValue();
-
-  expect(afterSecondClickValue).not.toBe(afterFirstClickValue);
+  await expect.poll(getFirstCellValue).not.toBe(firstDirectionValue);
 };
 
 export const testTableSearch = async (
@@ -1728,10 +1639,6 @@ export const pickSelectOption = async (
     await option.press('Enter', { timeout: 2_000 });
     await expect(selected).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 15_000 });
-};
-
-export const dismissHoverPopovers = async (page: Page) => {
-  await page.mouse.move(0, 0);
 };
 
 export const dismissToasts = async (page: Page) => {
