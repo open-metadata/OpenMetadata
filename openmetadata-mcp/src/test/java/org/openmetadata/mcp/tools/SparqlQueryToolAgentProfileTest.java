@@ -140,7 +140,7 @@ class SparqlQueryToolAgentProfileTest {
     when(repository.readAssertedSparqlQuery(anyString(), eq(JSON), any(AccessScope.class)))
         .thenReturn(new SparqlReadResult(rows(1_001), false));
 
-    final SparqlQueryTool.Result result = run(repository, Map.of("query", SELECT_ALL));
+    final SparqlQueryTool.Result result = run(repository, Map.of("query", "SELECT ?s WHERE { ?s ?p ?o }"));
 
     assertEquals("TRUNCATED", result.completeness().status());
     assertEquals("SERVER_ROW_LIMIT", result.completeness().reason());
