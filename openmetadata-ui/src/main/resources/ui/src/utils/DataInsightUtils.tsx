@@ -19,7 +19,7 @@ import {
 import type { SystemChartType } from '../enums/DataInsight.enum';
 import type { DataInsightChartResult } from '../generated/dataInsight/dataInsightChartResult';
 import { DataInsightChartType } from '../generated/dataInsight/dataInsightChartResult';
-import { DataInsightCustomChartResult } from '../rest/DataInsightAPI';
+import type { DataInsightCustomChartResult } from '../interface/data-insight.interface';
 import { t, translateWithNestedKeys } from './i18next/LocalUtil';
 import { pluralize } from './StringUtils';
 

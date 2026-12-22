@@ -33,10 +33,8 @@ import { ServiceCategory } from '../../../enums/service.enum';
 import { getTitleByChartType } from '../../../utils/ServiceInsightsTabPureUtils';
 import { getReadableCountString } from '../../../utils/ServicePureUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
-import {
-  ChartSeriesData,
-  PlatformInsightsWidgetProps,
-} from './PlatformInsightsWidget.interface';
+import { PlatformInsightsWidgetProps } from './PlatformInsightsWidget.interface';
+import type { ChartSeriesData } from '../../../interface/data-insight.interface';
 
 const renderViewMoreExpandIcon = (
   t: ReturnType<typeof useTranslation>['t']

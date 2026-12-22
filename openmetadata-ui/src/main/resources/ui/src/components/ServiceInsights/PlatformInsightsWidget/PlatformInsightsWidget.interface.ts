@@ -11,13 +11,8 @@
  *  limitations under the License.
  */
 
-import type {
-  ChartData,
-  ChartSeriesData,
-} from '../../../interface/data-insight.interface';
+import type { ChartSeriesData } from '../../../interface/data-insight.interface';
 import { ServiceInsightWidgetCommonProps } from '../ServiceInsightsTab.interface';
-
-export type { ChartData, ChartSeriesData };
 
 export interface PlatformInsightsWidgetProps
   extends ServiceInsightWidgetCommonProps {

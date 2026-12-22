@@ -23,8 +23,6 @@ import {
   StopChartDataStreamConnectionResponse,
 } from './DataInsightAPI.interface';
 
-export type { DataInsightCustomChartResult };
-
 export const getAggregateChartData = async (params: ChartAggregateParam) => {
   const response = await APIClient.get<DataInsightChartResult>(
     '/analytics/dataInsights/charts/aggregate',

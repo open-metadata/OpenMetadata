@@ -23,11 +23,11 @@ import React from 'react';
 import withSuspenseFallback from '../components/AppRouter/withSuspenseFallback';
 import NoDataPlaceholder from '../components/common/EmptyPlaceholder/NoDataPlaceholder';
 import type { AgentsStatusWidgetProps } from '../components/ServiceInsights/AgentsStatusWidget/AgentsStatusWidget.interface';
+import type { PlatformInsightsWidgetProps } from '../components/ServiceInsights/PlatformInsightsWidget/PlatformInsightsWidget.interface';
 import type {
   ChartData,
   ChartSeriesData,
-  PlatformInsightsWidgetProps,
-} from '../components/ServiceInsights/PlatformInsightsWidget/PlatformInsightsWidget.interface';
+} from '../interface/data-insight.interface';
 import type { ServiceInsightWidgetCommonProps } from '../components/ServiceInsights/ServiceInsightsTab.interface';
 import type { TotalAssetsWidgetProps } from '../components/ServiceInsights/TotalDataAssetsWidget/TotalDataAssetsWidget.interface';
 import type { MetadataAgentsWidgetProps } from '../components/Settings/Services/Ingestion/MetadataAgentsWidget/MetadataAgentsWidget.interface';

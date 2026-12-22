@@ -18,10 +18,8 @@ import { AGGREGATE_PAGE_SIZE_LARGE } from '../constants/constants';
 import { SystemChartType } from '../enums/DataInsight.enum';
 import { EntityType } from '../enums/entity.enum';
 import { SearchIndex } from '../enums/search.enum';
-import {
-  DataInsightCustomChartResult,
-  getMultiChartsPreviewByName,
-} from '../rest/DataInsightAPI';
+import { getMultiChartsPreviewByName } from '../rest/DataInsightAPI';
+import type { DataInsightCustomChartResult } from '../interface/data-insight.interface';
 import { postAggregateFieldOptions } from '../rest/miscAPI';
 import { getFormattedDataAssetServiceType } from '../utils/DataAssetServiceUtils';
 import { getAggregations } from '../utils/ExplorePureUtils';

@@ -12,7 +12,7 @@
  */
 import { isNil, isUndefined } from 'lodash';
 import type { ServiceTypes } from 'Models';
-import type { DataInsightCustomChartResult } from '../rest/DataInsightAPI';
+import type { DataInsightCustomChartResult } from '../interface/data-insight.interface';
 import { getEntityIcon } from './EntityIconUtils';
 import { getEntityNameLabel } from './EntityNameUtils';
 import { getAssetsByServiceType } from './ServiceInsightsTabPureUtils';

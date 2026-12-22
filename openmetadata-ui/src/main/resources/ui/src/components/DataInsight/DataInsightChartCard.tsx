@@ -50,10 +50,8 @@ import { getLayoutGutter } from '../../utils/common/layout.utils';
 import { SystemChartType } from '../../enums/DataInsight.enum';
 import { SearchIndex } from '../../enums/search.enum';
 import { DataInsightChart } from '../../generated/api/dataInsight/kpi/createKpiRequest';
-import {
-  DataInsightCustomChartResult,
-  getChartPreviewByName,
-} from '../../rest/DataInsightAPI';
+import { getChartPreviewByName } from '../../rest/DataInsightAPI';
+import type { DataInsightCustomChartResult } from '../../interface/data-insight.interface';
 import {
   axisTickFormatter,
   updateActiveChartFilter,
