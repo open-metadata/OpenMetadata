@@ -16,11 +16,11 @@ asked for one backdrop everywhere.
 ## Decision
 - Every backdrop (core `Modal`'s `ModalOverlay`, `SlideoutMenu` in every variant, the mobile nav, and
   any hand-built overlay) is `tw:bg-overlay/50`. A caller does not override its colour or opacity.
-- Light mode sets `--color-bg-overlay` to the primary text colour (`text-primary`, `gray-900`).
+- Light mode sets `--color-bg-overlay` to the primary text colour (`text-primary`, `gray-900`), so changing that token changes the light backdrop too.
 - Dark mode keeps `--color-bg-overlay` near-black (`gray-950`).
 
 ## Consequences
-The floating drawer's backdrop gets darker than the guide's "light scrim", and modals get lighter
+Light-mode backdrops now follow `text-primary`: a change to that token is also a backdrop change, and should be checked on an open modal and drawer. The floating drawer's backdrop gets darker than the guide's "light scrim", and modals get lighter
 than before, so drawers and modals match in both themes. A new overlay should use core
 `ModalOverlay` or `SlideoutMenu` rather than its own `fixed inset-0` div; when it cannot, it uses
 `tw:bg-overlay/50`.
