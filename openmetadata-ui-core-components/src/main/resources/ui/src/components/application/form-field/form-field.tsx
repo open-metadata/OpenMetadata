@@ -38,8 +38,8 @@ export const Field: FC<{ field: FieldProp }> = ({ field }) => {
     hasSeparator = false,
   } = field;
 
-  const generatedId = useId();
-  const labelId = `${id ?? generatedId}-label`;
+  // Not derived from the field id: callers find a field by its `root/…` id prefix.
+  const labelId = useId();
 
   const effectiveRules: RegisterOptions = { ...rules };
   if (required && !effectiveRules.required) {
