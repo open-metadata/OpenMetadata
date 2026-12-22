@@ -14,6 +14,7 @@ package org.openmetadata.service.rdf;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -38,6 +39,35 @@ class RdfLiveWriteLaneTest {
   void aQueuedPayloadTakesTheLaneOfTheWriteItHolds(
       final String description, final String payload, final RdfLiveWriteLane expected) {
     assertEquals(expected, RdfLiveWriteLane.ofPayload(payload));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("heads")
+  void aDueMembershipWriteGoesFirstUnlessAnUnknownLaneWritePrecedesItElseTheOldestOnceDue(
+      final String description,
+      final Long membership,
+      final Long oldest,
+      final Long oldestUnknown,
+      final Set<Long> due,
+      final Long expected) {
+    assertEquals(
+        expected,
+        RdfLiveWriteLane.next(membership, oldest, oldestUnknown, Long::longValue, due::contains));
+  }
+
+  static Stream<Arguments> heads() {
+    return Stream.of(
+        Arguments.of("membership before an older write", 5L, 1L, null, Set.of(1L, 5L), 5L),
+        Arguments.of("membership past an older write awaiting retry", 5L, 1L, null, Set.of(5L), 5L),
+        Arguments.of("older write while membership awaits retry", 5L, 1L, null, Set.of(1L), 1L),
+        Arguments.of(
+            "membership awaiting retry holds back later writes", 1L, 1L, null, Set.of(), null),
+        Arguments.of("older unknown-lane write first", 5L, 1L, 3L, Set.of(1L, 3L, 5L), 1L),
+        Arguments.of(
+            "membership before a later unknown-lane write", 5L, 1L, 7L, Set.of(1L, 5L), 5L),
+        Arguments.of("unknown-lane write awaiting retry holds back", 5L, 3L, 3L, Set.of(5L), null),
+        Arguments.of("oldest write with no membership write", null, 1L, null, Set.of(1L), 1L),
+        Arguments.of("empty queue", null, null, null, Set.of(), null));
   }
 
   static Stream<Arguments> payloads() {

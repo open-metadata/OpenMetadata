@@ -173,8 +173,9 @@ CREATE TABLE IF NOT EXISTS ai_registry_skill_entity (
 -- ADR:2026-10-22-guarded-index-ddl-runs-from-a-java-data-migration.
 
 -- The lane of a queued live graph write. A team's membership edges, and the deletes of teams and
--- users that remove them, are drained ahead of other queued writes; rows written by an older
--- server take the ordered lane.
+-- users that remove them, are drained ahead of other queued writes. The column is nullable with no
+-- default: a row queued before this migration, or by an older server, has no lane, and no
+-- membership write is drained ahead of it.
 -- ADR:2026-12-22-team-membership-graph-writes-have-their-own-lane
 SET @rdf_live_write_queue_lane_ddl = (
   SELECT IF(
@@ -186,7 +187,7 @@ SET @rdf_live_write_queue_lane_ddl = (
         AND column_name = 'lane'
     ),
     'SELECT 1',
-    'ALTER TABLE rdf_live_write_queue ADD COLUMN lane SMALLINT NOT NULL DEFAULT 0, ADD INDEX idx_rdf_live_write_queue_lane (lane, id)'
+    'ALTER TABLE rdf_live_write_queue ADD COLUMN lane SMALLINT NULL, ADD INDEX idx_rdf_live_write_queue_lane (lane, id)'
   )
 );
 PREPARE rdf_live_write_queue_lane_stmt FROM @rdf_live_write_queue_lane_ddl;

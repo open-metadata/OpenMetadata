@@ -201,58 +201,45 @@ public class RdfLiveWriteRecoveryIT {
 
   @ParameterizedTest
   @EnumSource(RdfTestDatabase.Backend.class)
-  void aMembershipChangeIsAppliedBeforeEarlierOrderedRowsAndInItsOwnOrder(
+  void aMembershipChangeOvertakesOrderedRowsButNotAnOlderRowWhoseLaneIsUnknown(
       final RdfTestDatabase.Backend backend) {
     try (Fixture fixture = new Fixture(backend)) {
-      final List<String> bulk = List.of(testCase(), testCase(), testCase());
-      // A server without lanes enqueues every row, a membership edge too, in the ordered lane.
-      final String olderServerMembership =
-          change(edge(Entity.TEAM, Entity.USER, Relationship.HAS), false);
+      final List<String> bulk = List.of(testCase(), testCase());
       final EntityRelationship membership = edge(Entity.TEAM, Entity.USER, Relationship.HAS);
       final String added = change(membership, false);
       final String removed = change(membership, true);
-      fixture.primary.enqueueAll(bulk);
-      fixture.enqueueWithoutRecordingTheWatermark(olderServerMembership);
-      fixture.primary.enqueue(added);
-      fixture.primary.enqueue(removed);
+      final EntityRelationship legacy = edge(Entity.TEAM, Entity.USER, Relationship.HAS);
+      final String legacyRemoval = change(legacy, true);
+      final String reAdded = change(legacy, false);
+      fixture.primary.enqueueAll(List.of(bulk.get(0), bulk.get(1), added, removed));
+      // Queued before the lane column existed, or by an older server: its lane is unknown.
+      fixture.enqueueWithoutRecordingTheWatermark(legacyRemoval);
+      fixture.primary.enqueue(reAdded);
 
       assertEquals(
-          List.of(added, removed, bulk.get(0), bulk.get(1), bulk.get(2), olderServerMembership),
+          List.of(added, removed, bulk.get(0), bulk.get(1), legacyRemoval, reAdded),
           fixture.drain());
     }
   }
 
   @ParameterizedTest
   @EnumSource(RdfTestDatabase.Backend.class)
-  void aMembershipWriteAwaitingItsRetryHoldsBackOnlyTheMembershipWritesAfterIt(
+  void aMembershipWriteAwaitingItsRetryHoldsBackEveryWriteQueuedAfterIt(
       final RdfTestDatabase.Backend backend) {
     try (Fixture fixture = new Fixture(backend)) {
-      final String bulk = testCase();
-      final EntityRelationship membership = edge(Entity.TEAM, Entity.USER, Relationship.HAS);
-      final String added = change(membership, false);
-      final String removed = change(membership, true);
-      fixture.primary.enqueue(bulk);
-      fixture.primary.enqueue(added);
-      fixture.primary.enqueue(removed);
-      fixture.deliverOnceFailing(added);
-
-      assertEquals(List.of(bulk), fixture.drain());
-      fixture.clock.advance(1000);
-      assertEquals(List.of(added, removed), fixture.drain());
-    }
-  }
-
-  @ParameterizedTest
-  @EnumSource(RdfTestDatabase.Backend.class)
-  void aMembershipWriteAwaitingItsRetryReadsAsDegradedBehindAnOlderHealthyWrite(
-      final RdfTestDatabase.Backend backend) {
-    try (Fixture fixture = new Fixture(backend)) {
-      final String membership = change(edge(Entity.TEAM, Entity.USER, Relationship.HAS), false);
-      fixture.primary.enqueue(testCase());
-      fixture.primary.enqueue(membership);
-      fixture.deliverOnceFailing(membership);
+      final UUID user = UUID.randomUUID();
+      final String earlier = testCase();
+      final String deleted = JsonUtils.pojoToJson(new RdfLiveWrite.EntityDelete(Entity.USER, user));
+      final String restored =
+          JsonUtils.pojoToJson(new RdfLiveWrite.EntityUpdate(Entity.USER, user));
+      final String reAdded = change(edge(Entity.TEAM, Entity.USER, Relationship.HAS), false);
+      fixture.primary.enqueueAll(List.of(earlier, deleted, restored, reAdded));
+      fixture.deliverOnceFailing(deleted);
 
       assertTrue(fixture.other.isDegraded());
+      assertEquals(List.of(earlier), fixture.drain());
+      fixture.clock.advance(1000);
+      assertEquals(List.of(deleted, reAdded, restored), fixture.drain());
     }
   }
 

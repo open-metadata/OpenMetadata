@@ -12,24 +12,23 @@
  */
 package org.openmetadata.service.rdf;
 
-import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.function.ToLongFunction;
 import org.openmetadata.schema.type.EntityRelationship;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 
 /**
- * The queue lane a live graph write is delivered in. Each lane is first in, first out; the writer
- * applies a ready membership write before any ordered one, so a team's {@code om:has} edges do not
- * wait behind a bulk write (ADR:2026-12-22-team-membership-graph-writes-have-their-own-lane).
+ * The queue lane a live graph write is delivered in. A due membership write is applied before older
+ * writes of the other lane, so a team's {@code om:has} edges do not wait behind a bulk write
+ * (ADR:2026-12-22-team-membership-graph-writes-have-their-own-lane). A row queued without a lane,
+ * before the lane column existed or by an older server, has an unknown lane.
  */
 public enum RdfLiveWriteLane {
   ORDERED(0),
   MEMBERSHIP(1);
-
-  /** The order the writer looks for a ready head in. */
-  static final List<RdfLiveWriteLane> BY_PRIORITY = List.of(MEMBERSHIP, ORDERED);
 
   private static final Set<String> MEMBERSHIP_ENDS = Set.of(Entity.TEAM, Entity.USER);
 
@@ -57,6 +56,40 @@ public enum RdfLiveWriteLane {
           default -> false;
         };
     return membership ? MEMBERSHIP : ORDERED;
+  }
+
+  /**
+   * The queued write to deliver next, or null when none may go yet. The oldest membership write
+   * goes first when it is due and no write of unknown lane is queued before it, since that write
+   * may be a membership write. Otherwise only the oldest write of the queue may go, once it is due.
+   * So a membership write waiting for its retry holds back every write queued after it, while an
+   * ordered write, or one of unknown lane, waiting for its retry holds back every write after it
+   * except membership writes that no write of unknown lane precedes.
+   *
+   * @param membershipHead the oldest membership write, or null
+   * @param oldest the oldest queued write of any lane, or null
+   * @param oldestUnknownLaneId the id of the oldest write whose lane is unknown, or null
+   */
+  static <T> T next(
+      final T membershipHead,
+      final T oldest,
+      final Long oldestUnknownLaneId,
+      final ToLongFunction<T> id,
+      final Predicate<T> due) {
+    final boolean membershipFirst =
+        membershipHead != null
+            && due.test(membershipHead)
+            && (oldestUnknownLaneId == null
+                || id.applyAsLong(membershipHead) < oldestUnknownLaneId);
+    final T next;
+    if (membershipFirst) {
+      next = membershipHead;
+    } else if (oldest != null && due.test(oldest)) {
+      next = oldest;
+    } else {
+      next = null;
+    }
+    return next;
   }
 
   /** The lane of a queued payload; one that is not a live write, or is unreadable, is ordered. */

@@ -4,9 +4,8 @@
 - **Revisions:** v1 2026-12-22 (initial)
 - **Deciders:** OpenMetadata maintainers (search, graph and access control)
 - **Guard:** `RdfLiveWriteLaneTest`, `RdfLiveWriteRecoveryIT`
-  (`aMembershipChangeIsAppliedBeforeEarlierOrderedRowsAndInItsOwnOrder`,
-  `aMembershipWriteAwaitingItsRetryHoldsBackOnlyTheMembershipWritesAfterIt`,
-  `aMembershipWriteAwaitingItsRetryReadsAsDegradedBehindAnOlderHealthyWrite`)
+  (`aMembershipChangeOvertakesOrderedRowsButNotAnOlderRowWhoseLaneIsUnknown`,
+  `aMembershipWriteAwaitingItsRetryHoldsBackEveryWriteQueuedAfterIt`)
 - **Related:** #40706, #40598, open-metadata/ai-platform#2476,
   ADR:2026-12-14-graph-reads-refer-to-large-teams-by-id,
   ADR:2026-10-11-rdf-freshness-watermarks-have-one-writer-per-table
@@ -32,30 +31,53 @@ narrower than they should be. They never got wider.
     edge that the user's earlier delete, still queued, then removes.
 
   Every other write goes in the **ordered** lane, and so does any payload that is not a live
-  write. Rows enqueued by a server without this change take the ordered lane by default.
+  write.
 - The store reads the lane from the payload when it enqueues, so producers and the writer are
-  unchanged.
-- Each lane is first in, first out. A drain step applies the oldest due row of the membership lane,
-  or, if no membership row is due, the oldest due row of the ordered lane. A row waiting for its
-  retry holds back only the rows of its own lane. So an add then a removal of the same membership
-  apply in that order, even if the add has to be retried.
-- Applying an ordered write after a later membership write is safe. The ordered writes that can
-  state or remove these edges read the database when they apply: an entity update loads the
-  entity, or deletes it when it is gone or soft-deleted, and a relationship add checks the row and
-  both ends. The ordered lane never removes a membership edge unconditionally.
+  unchanged. The column is nullable and has no default: a row queued before the migration, or by
+  an older server during a rolling upgrade, has an **unknown** lane (`NULL`). It may hold a
+  membership write.
+- A drain step applies, in this order of preference:
+  1. the oldest membership write, if it is due and no row of unknown lane is older than it;
+  2. otherwise the oldest row of the queue, of any lane, if it is due.
+
+  If neither is due, nothing is applied. So:
+  - membership writes keep their own order, so an add then a removal of the same membership
+    apply in that order, even if the add has to be retried;
+  - a row of unknown lane is never overtaken by a membership write. While one is queued ahead of
+    the oldest membership write, the queue is delivered by id alone, as before lanes;
+  - an ordered write, or one of unknown lane, is applied only when it is the oldest row, so it
+    never overtakes a membership write. A membership write waiting for its retry holds back every
+    row queued after it, and the queue stalls as it did before lanes. Without this, a team's or
+    user's delete waiting for its retry would let the restore that followed it apply first, and its
+    retry would then remove the restored entity and its edges;
+  - an ordered write waiting for its retry holds back every row after it except membership
+    writes.
+- Applying a membership write before an older ordered write is safe, also while that ordered
+  write waits for its retry. A membership add checks the relationship row and both ends when it
+  applies. A membership removal and a team's or user's delete remove triples without reading the
+  database, so the older ordered write applies after them. Every ordered write that can state
+  those triples reads the database when it applies: an entity update loads the entity, or deletes
+  it when it is gone or soft-deleted, and a relationship add checks the row and both ends. So it
+  projects the current state and cannot bring back what the database no longer holds. The ordered
+  lane never removes a membership edge, or the triples of a team or a user, without reading the
+  database. The reverse, an ordered write before an older membership write, is not safe, so it is
+  not allowed.
 - Nothing else changes: the single writer and its fence, the enqueue lock, the 500-row enqueue
   chunks, the 100-write drain budget, retries, backoff, the maintenance wait and dead letters. The
   acknowledged watermark is still the lowest queued id minus one, so a row applied early never
   moves it past an older row that is still queued. The projection reads as lagging when the oldest
-  row of either lane is retrying or is 30 s old.
+  row of the queue, or the oldest membership write, is retrying or is 30 s old.
 
 ## Consequences
 
 A membership change waits only behind other membership writes: the edges of other memberships
-and the deletes of teams and users. A bulk write of other relationships no longer delays it. A bulk
-change of memberships, such as a team edit or import that touches thousands of users, still
-drains at one row per edge, now ahead of other queued writes, which wait behind it. Batching a bulk
-call into one graph write was not done: the 4,885 rows include entity refreshes as well as edges,
-and each edge add checks the database on its own. A rolling upgrade can drain with an older server
-that ignores lanes; it delivers oldest first, as before. A new kind of write that can remove a
-`<team> om:has <user>` edge without reading the database must go in the membership lane.
+and the deletes of teams and users. A bulk write of other relationships no longer delays it. Rows
+of unknown lane drain in id order first, so lanes take effect once the rows queued before the
+upgrade, and those of any older server still running, are delivered. A bulk change of
+memberships, such as a team edit or import that touches thousands of users, still drains at one
+row per edge, now ahead of other queued writes, which wait behind it. Batching a bulk call into
+one graph write was not done: the 4,885 rows include entity refreshes as well as edges, and each
+edge add checks the database on its own. A rolling upgrade can drain with an older server that
+ignores lanes; it delivers oldest first and waits on the oldest row's retry, as before. A new kind
+of write that can remove a `<team> om:has <user>` edge, or a team's or user's triples, without
+reading the database must go in the membership lane.
