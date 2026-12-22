@@ -395,7 +395,8 @@ public class OntologyRepository extends OntologyEntityRepository<Ontology> {
         .map(json -> JsonUtils.readValue(json, OntologyRelease.class).getReviewTask())
         .filter(Objects::nonNull)
         .map(tasks::findCommittedTask)
-        .filter(task -> task != null && !TaskRepository.isTerminalStatus(task.getStatus()))
+        .filter(
+            task -> task != null && TaskRepository.OPEN_TASK_STATUSES.contains(task.getStatus()))
         .forEach(
             task -> tasks.closeTask(tasks.hydrateStoredTask(task), user, ARCHIVED_REVIEW_COMMENT));
   }

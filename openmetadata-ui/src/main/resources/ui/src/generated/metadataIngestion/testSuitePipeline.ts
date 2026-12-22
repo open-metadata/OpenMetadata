@@ -274,6 +274,8 @@ export interface ServiceConnection {
  *
  * Sap Hana Database Connection Config
  *
+ * Logical business entities exposed by SAP S/4HANA OData services over HTTPS.
+ *
  * MongoDB Connection Config
  *
  * Cassandra Connection Config
@@ -439,6 +441,8 @@ export interface ServiceConnection {
  * Custom Search Service connection to build a source that is not supported by OpenMetadata
  * yet.
  *
+ * Apache Solr Connection.
+ *
  * Apache Ranger Connection Config
  *
  * Google Drive Connection Config
@@ -466,7 +470,9 @@ export interface AirflowConnectionObject {
      */
     docURL?: string;
     /**
-     * OpenAPI Schema source config. Either a URL or a file path must be provided.
+     * OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a
+     * local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with
+     * awsCredentials).
      */
     openAPISchemaConnection?: OpenAPISchemaConnection;
     /**
@@ -536,6 +542,8 @@ export interface AirflowConnectionObject {
      * OpenSearch Type
      *
      * Custom search service type
+     *
+     * Solr Type
      */
     type?: AirflowConnectionType;
     /**
@@ -779,6 +787,9 @@ export interface AirflowConnectionObject {
      *
      * Host and port of the OpenSearch service.
      *
+     * Base URL of the Solr instance, e.g. `http://localhost:8983/solr`. For SolrCloud, point at
+     * any node of the cluster.
+     *
      * Apache Ranger Admin URL.
      */
     hostPort?: string;
@@ -886,6 +897,8 @@ export interface AirflowConnectionObject {
      * password to connect  to the Atlas.
      *
      * Password to connect to the Collibra.
+     *
+     * Password to connect to Solr.
      */
     password?: string;
     /**
@@ -1030,6 +1043,9 @@ export interface AirflowConnectionObject {
      *
      * Username to connect to the Collibra. This user should have privileges to read all the
      * metadata in Collibra.
+     *
+     * Username to connect to Solr. This user should have privileges to read all the metadata in
+     * Solr.
      */
     username?: string;
     /**
@@ -1303,6 +1319,9 @@ export interface AirflowConnectionObject {
      * Whether to import Hex project categories as OpenMetadata tags
      *
      * Include Tags for Indexing
+     *
+     * Migrate Purview classifications and labels as tags under the classification set in
+     * classificationName.
      */
     includeTags?: boolean;
     /**
@@ -1423,9 +1442,8 @@ export interface AirflowConnectionObject {
      */
     taxonomyProjectID?: string[];
     /**
-     * Location used to query INFORMATION_SCHEMA.JOBS_BY_PROJECT to fetch usage data. You can
-     * pass multi-regions, such as `us` or `eu`, or you specific region. Australia and Asia
-     * multi-regions are not yet in GA.
+     * BigQuery location used for usage and profiler system metrics. Enter a multi-region such
+     * as `us` or `eu`, or the name of a single region.
      */
     usageLocation?: string;
     /**
@@ -1976,6 +1994,11 @@ export interface AirflowConnectionObject {
      */
     skipColdStorage?: boolean;
     /**
+     * Approved service names or absolute paths on the SAP host. Omit to discover services
+     * through the SAP Gateway catalog.
+     */
+    services?: string[];
+    /**
      * Couchbase connection Bucket options.
      */
     bucket?: string;
@@ -2404,7 +2427,12 @@ export interface AirflowConnectionObject {
      */
     glossaryFilterPattern?: FilterPattern;
     accountName?:           string;
-    assetMappings?:         AssetMapping[];
+    /**
+     * Optional. Regular-expression rules for Purview asset types the connector does not match
+     * on its own, or to override how it matches one. A rule for a Purview type replaces the
+     * built-in matching for that type.
+     */
+    assetMappings?: AssetMapping[];
     /**
      * Azure Active Directory authority URI. Defaults to https://login.microsoftonline.com/
      */
@@ -2424,17 +2452,49 @@ export interface AirflowConnectionObject {
      */
     identityLimit?: number;
     /**
+     * Migrate Purview custom attributes as custom properties on assets, glossaries, glossary
+     * terms, domains and data products.
+     */
+    includeCustomProperties?: boolean;
+    /**
+     * Migrate Purview descriptions onto existing assets and their columns. Glossary terms,
+     * domains and data products always keep their description, which OpenMetadata requires.
+     */
+    includeDescriptions?: boolean;
+    /**
+     * Migrate Purview glossaries and terms. When disabled, term assignments on assets are
+     * skipped as well.
+     */
+    includeGlossaries?: boolean;
+    /**
      * Use classic description when userDescription is absent. Disabled by default because scans
      * can populate description.
      */
     includeLegacyDescriptions?: boolean;
-    maxRetries?:                number;
+    /**
+     * Migrate lineage curated in Purview, including column lineage, between existing assets.
+     */
+    includeLineage?: boolean;
+    /**
+     * Migrate Purview owner and expert contacts, matched to existing OpenMetadata users and
+     * teams.
+     */
+    includeOwners?: boolean;
+    maxRetries?:    number;
     /**
      * Replace existing curated descriptions when true. Existing owners and labels are retained
      * and merged.
      */
-    overwriteMetadata?:      boolean;
-    requestTimeoutSeconds?:  number;
+    overwriteMetadata?:     boolean;
+    requestTimeoutSeconds?: number;
+    /**
+     * Optional. The OpenMetadata services holding the assets Purview describes, for example the
+     * Azure SQL and Snowflake services. Each Purview asset is matched to the listed service its
+     * source belongs to, read from the service's connection (host, account or workspace). Leave
+     * empty to consider every service; assets whose source fits none, or several, are reported
+     * and skipped.
+     */
+    targetServices?:         TargetService[];
     unifiedCatalogEndpoint?: string;
     /**
      * Pipeline Service Number Of Status
@@ -2668,6 +2728,8 @@ export interface AirflowConnectionObject {
     containerName?: string;
     /**
      * Connection Timeout in Seconds
+     *
+     * Connection timeout in seconds when talking to the Solr instance.
      */
     connectionTimeoutSecs?: number;
     /**
@@ -2687,7 +2749,8 @@ export interface AirflowConnectionObject {
     /**
      * Specific shared drive ID to connect to
      *
-     * SharePoint drive ID. If not provided, default document library will be used
+     * SharePoint drive (document library) ID. If not provided, every document library of the
+     * site is ingested.
      */
     driveId?: string;
     /**
@@ -5198,7 +5261,9 @@ export interface NifiCredentialsConfiguration {
 }
 
 /**
- * OpenAPI Schema source config. Either a URL or a file path must be provided.
+ * OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a
+ * local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with
+ * awsCredentials).
  *
  * Open API Schema URL Connection Config
  *
@@ -5621,6 +5686,22 @@ export interface SSLCertificates {
 }
 
 /**
+ * An OpenMetadata service whose assets Purview describes.
+ */
+export interface TargetService {
+    /**
+     * Only when Purview names this source differently from the service's connection, for
+     * example through a private endpoint or an alias. Copy it from the start of one of its
+     * assets' fully qualified names in Purview, for example myserver.database.windows.net.
+     */
+    purviewServer?: string;
+    /**
+     * Name of the OpenMetadata service.
+     */
+    service: string;
+}
+
+/**
  * Client SSL/TLS settings.
  */
 export enum SSLTLSSettings {
@@ -5732,6 +5813,10 @@ export enum TokenType {
  * OpenSearch service type
  *
  * Custom search service type
+ *
+ * Solr Type
+ *
+ * Solr service type
  *
  * Apache Ranger service type
  *
@@ -5865,6 +5950,7 @@ export enum AirflowConnectionType {
     SapERP = "SapErp",
     SapHana = "SapHana",
     SapS4Hana = "SapS4Hana",
+    SapS4HanaApplication = "SapS4HanaApplication",
     SapSuccessFactors = "SapSuccessFactors",
     ServiceNow = "ServiceNow",
     SharePoint = "SharePoint",
@@ -5873,6 +5959,7 @@ export enum AirflowConnectionType {
     Sklearn = "Sklearn",
     Snowflake = "Snowflake",
     Snowplow = "Snowplow",
+    Solr = "Solr",
     Spark = "Spark",
     Spline = "Spline",
     Ssas = "SSAS",

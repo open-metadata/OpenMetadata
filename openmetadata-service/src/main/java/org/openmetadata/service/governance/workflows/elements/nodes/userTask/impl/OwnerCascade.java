@@ -20,8 +20,10 @@ final class OwnerCascade {
   static List<String> resolve(
       final EntityInterface<?> entity,
       final String entityType,
+      final boolean asksServiceOwners,
       final Function<List<EntityReference>, List<String>> expandTeams) {
-    final List<String> serviceOwners = expandTeams.apply(serviceOwners(entity));
+    final List<String> serviceOwners =
+        asksServiceOwners ? expandTeams.apply(serviceOwners(entity)) : List.of();
     return serviceOwners.isEmpty()
         ? expandTeams.apply(domainOwners(entityType, entity))
         : serviceOwners;

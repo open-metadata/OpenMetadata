@@ -19,9 +19,11 @@ from abc import ABC
 from collections import OrderedDict, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime, time, timedelta, timezone
 from typing import Generic, Protocol, TypeVar
 
 from sqlalchemy import text
+from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import Session
 
 from metadata.generated.schema.configuration.profilerConfiguration import MetricType
@@ -38,6 +40,7 @@ logger = profiler_logger()
 
 MAX_SIZE_IN_BYTES = 2 * 1024**3  # 2GB
 DEFAULT_SYSTEM_METRICS_BATCH_SIZE = 50
+DEFAULT_SYSTEM_METRICS_LOOKBACK_DAYS = 2
 
 
 def recursive_dic():
@@ -85,6 +88,20 @@ class CacheProvider(ABC, Generic[T]):
         result = get_queries_fn(*args, **kwargs)
         self.cache.put(cache_path, result)
         return result
+
+
+@dataclass(frozen=True)
+class SystemMetricsWindow:
+    """Half-open UTC calendar interval anchored to the profiler run, even across midnight."""
+
+    start: datetime
+    end: datetime
+
+    @classmethod
+    def for_run(cls, started_at: datetime, days: int) -> "SystemMetricsWindow":
+        today = started_at.astimezone(timezone.utc).date()
+        end = datetime.combine(today + timedelta(days=1), time.min, tzinfo=timezone.utc)
+        return cls(end - timedelta(days=days), end)
 
 
 @dataclass(frozen=True)
@@ -214,13 +231,13 @@ class SystemMetricsRegistry:
         cls._registry[dialect.name.lower()] = implementation
 
     @classmethod
-    def get(cls, dialect: PythonDialects) -> type["SystemMetricsComputer"] | None:
+    def get(cls, dialect: PythonDialects | Dialect) -> type["SystemMetricsComputer"] | None:
         if dialect.name.lower() not in cls._registry:
             cls._discover_implementation(dialect)
         return cls._registry.get(dialect.name.lower())
 
     @classmethod
-    def _discover_implementation(cls, dialect: PythonDialects):
+    def _discover_implementation(cls, dialect: PythonDialects | Dialect):
         """Auto-discover the implementation in the profiler metrics.
 
         The module is imported for its side effect: ``@register_system_metrics`` puts the
@@ -240,9 +257,12 @@ class SystemMetricsRegistry:
         cls._registry.setdefault(dialect_name, None)
 
 
+ComputerT = TypeVar("ComputerT", bound=SystemMetricsComputer)
+
+
 def register_system_metrics(
     dialect: PythonDialects,
-) -> Callable[[type["SystemMetricsComputer"]], type["SystemMetricsComputer"]]:
+) -> Callable[[type[ComputerT]], type[ComputerT]]:
     """Decorator to register a system metric implementation
 
     Args:
@@ -252,7 +272,7 @@ def register_system_metrics(
         Callable: decorator function
     """
 
-    def decorator(cls: type["SystemMetricsComputer"]):
+    def decorator(cls: type[ComputerT]) -> type[ComputerT]:
         SystemMetricsRegistry.register(dialect, cls)
         return cls
 
@@ -264,7 +284,7 @@ class System(SystemMetric):
         1. freshness
         2. affected rows
 
-    This is supported only for BigQuery, Snowflake, and Redshift
+    Available for dialects registered with SystemMetricsRegistry.
     """
 
     schema_metric_type = MetricType.system

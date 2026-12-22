@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { OpenMetadataBaseURLConfiguration } from '../../../../../../generated/configuration/openMetadataBaseUrlConfiguration';
 import { SettingType } from '../../../../../../generated/settings/settings';
 import { getSettingsConfigFromConfigType } from '../../../../../../rest/settingConfigAPI';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import SettingsSourceBanner from '../../../../../platform/settings/SettingsSourceBanner/SettingsSourceBanner';
 import SettingsSection, { ReadOnlyRow } from '../../components/SettingsSection';
 import { BRAND_URL_FIELDS } from './PlatformSettings.constants';
@@ -39,6 +40,7 @@ const BrandUrlSettings = (props: PlatformSettingsPageProps) => {
   const {
     data: config,
     isLoading,
+    isFetchFailed,
     reload,
   } = useSettingsFetch(fetchBrandUrlConfig);
   const {
@@ -55,8 +57,16 @@ const BrandUrlSettings = (props: PlatformSettingsPageProps) => {
     isLoading || isSourceLoading,
     props,
     undefined,
-    !isFullyManaged
+    !isFullyManaged && !isFetchFailed
   );
+
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
 
   if (isLoading) {
     return <SettingsSkeleton rows={1} />;

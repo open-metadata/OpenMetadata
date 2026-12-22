@@ -137,6 +137,40 @@ describe('navConfig', () => {
     expect(resolveActiveSubNavKey(sections, '/obs', null)).toBe('overview');
   });
 
+  it('matches an item path carrying a query only while its params hold', () => {
+    const filtered: SubNavSection[] = [
+      {
+        items: [
+          { key: 'all', labelKey: 'label.all', path: '/obs' },
+          {
+            key: 'failed',
+            labelKey: 'label.failed',
+            path: '/obs?status=failed',
+          },
+        ],
+      },
+    ];
+
+    expect(
+      resolveActiveSubNavKey(
+        filtered,
+        '/obs',
+        undefined,
+        '?status=failed&page=2'
+      )
+    ).toBe('failed');
+    expect(
+      resolveActiveSubNavKey(filtered, '/obs', undefined, '?status=passed')
+    ).toBe('all');
+    expect(resolveActiveSubNavKey(filtered, '/obs')).toBe('all');
+  });
+
+  it('ignores the query for items whose path carries none', () => {
+    expect(
+      resolveActiveSubNavKey(sections, '/obs/tests', undefined, '?groupBy=x')
+    ).toBe('tests');
+  });
+
   it('navigates to the item action path on click', () => {
     const navigate = jest.fn();
     const item: MainNavItem = {

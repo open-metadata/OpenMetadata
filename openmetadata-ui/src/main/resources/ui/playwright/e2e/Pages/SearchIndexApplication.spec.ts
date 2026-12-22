@@ -12,6 +12,7 @@
  */
 import test, { APIResponse, expect, Page, Response } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import {
   APPLICATION_LIST,
@@ -52,7 +53,7 @@ interface AppRunRecordResponse {
  */
 const installSearchIndexApplication = async (page: Page) => {
   const getMarketPlaceResponse = page.waitForResponse(
-    '/api/v1/apps/marketplace?limit=12'
+    '/api/v1/apps/marketplace?limit=48'
   );
   await page.click('[data-testid="add-application"]');
 
@@ -226,232 +227,246 @@ const rerunSearchIndexApplicationForTable = async (
 };
 
 test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
-  test('Search Index Application', async ({ page }) => {
-    test.slow();
+  test(
+    'Search Index Application',
+    migratedTo.split(
+      'src/test/browser/settings/SearchIndexApplication.browser.test.tsx',
+      'TestSuiteReindexIT#reindexScopedToTablesWithBatchSizeSucceeds'
+    ),
+    async ({ page }) => {
+      test.slow();
 
-    await test.step('Visit Application page', async () => {
-      await redirectToHomePage(page);
+      await test.step('Visit Application page', async () => {
+        await redirectToHomePage(page);
 
-      // If a previous retry left the app uninstalled, reinstall via API.
-      const { apiContext } = await getApiContext(page);
-      const appCheckResponse = await apiContext.get(
-        '/api/v1/apps/name/SearchIndexingApplication'
-      );
-
-      if (appCheckResponse.status() === 404) {
-        // appConfiguration must be passed so the Configuration tab renders in the UI.
-        const marketplaceResponse = await apiContext.get(
-          '/api/v1/apps/marketplace/name/SearchIndexingApplication'
+        // If a previous retry left the app uninstalled, reinstall via API.
+        const { apiContext } = await getApiContext(page);
+        const appCheckResponse = await apiContext.get(
+          '/api/v1/apps/name/SearchIndexingApplication'
         );
-        const { appConfiguration } = await marketplaceResponse.json();
 
-        await apiContext.post('/api/v1/apps', {
-          data: {
-            name: 'SearchIndexingApplication',
-            displayName: 'Search Indexing',
-            appConfiguration,
-            appSchedule: { scheduleTimeline: 'None' },
-          },
-        });
-      }
+        if (appCheckResponse.status() === 404) {
+          // appConfiguration must be passed so the Configuration tab renders in the UI.
+          const marketplaceResponse = await apiContext.get(
+            '/api/v1/apps/marketplace/name/SearchIndexingApplication'
+          );
+          const { appConfiguration } = await marketplaceResponse.json();
 
-      await settingClick(page, GlobalSettingOptions.APPLICATIONS);
-    });
+          await apiContext.post('/api/v1/apps', {
+            data: {
+              name: 'SearchIndexingApplication',
+              displayName: 'Search Indexing',
+              appConfiguration,
+              appSchedule: { scheduleTimeline: 'None' },
+            },
+          });
+        }
 
-    await test.step('Verify last execution run', async () => {
-      const statusAPI = page.waitForResponse(
-        '/api/v1/apps/name/SearchIndexingApplication/status?offset=0&limit=1'
-      );
-      await openApplicationDetails(page, 'search-indexing-application-card');
-      const statusResponse = await statusAPI;
+        await settingClick(page, GlobalSettingOptions.APPLICATIONS);
+      });
 
-      expect(statusResponse.status()).toBe(200);
-
-      await verifyLastExecutionRun(page, statusResponse);
-    });
-
-    await test.step('View App Run Config', async () => {
-      await page.getByTestId('app-historical-config').click();
-      const configDialog = page.getByTestId('edit-table-type-property-modal');
-
-      await expect(configDialog).toBeVisible();
-      await expect(configDialog).toContainText('Search Indexing Configuration');
-
-      await page.getByTestId('app-run-config-close').click();
-
-      await expect(configDialog).not.toBeVisible();
-    });
-
-    await test.step('Schedule the application in a timezone', async () => {
-      await page.click('[data-testid="edit-button"]');
-      await selectScheduleType(page);
-      await selectScheduleTimezone(page, 'Asia/Tokyo');
-
-      const deployResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/apps') &&
-          !response.url().includes('/status') &&
-          response.request().method() !== 'GET'
-      );
-      await page
-        .getByTestId('update-schedule-modal')
-        .getByTestId('deploy-button')
-        .click();
-      const savedApp = await (await deployResponse).json();
-
-      expect(savedApp.appSchedule.timezone).toBe('Asia/Tokyo');
-
-      await toastNotification(page, 'Schedule saved successfully');
-
-      await expect(page.getByTestId('schedule-timezone')).toHaveText(
-        'Asia/Tokyo'
-      );
-    });
-
-    await test.step('Edit application', async () => {
-      await page.click('[data-testid="edit-button"]');
-      await selectOnDemandSchedule(page);
-
-      const deployResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/apps') &&
-          !response.url().includes('/status') &&
-          response.request().method() !== 'GET'
-      );
-      await page
-        .getByTestId('update-schedule-modal')
-        .getByTestId('deploy-button')
-        .click();
-      await deployResponse;
-
-      await toastNotification(page, 'Schedule saved successfully');
-
-      expect(await page.innerText('[data-testid="schedule-type"]')).toContain(
-        'None'
-      );
-
-      await page.click('[data-testid="configuration"]');
-
-      await expect(page.getByTestId('service-requirements')).toContainText(
-        'Search Indexing Application'
-      );
-
-      await expect(page.locator('form')).toContainText('Auto Tune');
-
-      await page.fill('#root\\/batchSize', '100');
-
-      // Entities is an enum multi-select with an "All" option. Picking a specific entity replaces
-      // "All", so the stored ["all"] becomes ["table"]. A retry may already have saved Table.
-      const entitiesField = page.getByTestId('enum-multi-select-root/entities');
-      const tableChip = entitiesField.getByText('Table', { exact: true });
-
-      if (!(await tableChip.isVisible())) {
-        // Search first: the list is server-driven, and "Table Column" also matches "table".
-        await entitiesField.getByRole('combobox').fill('Table');
-        await page
-          .locator('[role="listbox"]:visible')
-          .getByRole('option', { name: 'Table', exact: true })
-          .click();
-      }
-
-      await expect(tableChip).toBeVisible();
-      await expect(
-        entitiesField.getByText('All', { exact: true })
-      ).toBeHidden();
-
-      // Need an outside click to close the dropdown
-      await clickOutside(page);
-      await expect(page.locator('[role="listbox"]:visible')).toHaveCount(0);
-
-      const languageTrigger = page
-        .getByTestId('select-widget-root/searchIndexMappingLanguage')
-        .getByRole('button');
-
-      await chooseSelectOption(
-        languageTrigger,
-        page.getByTestId('select-option-JP'),
-        languageTrigger.filter({ hasText: 'JP' })
-      );
-
-      const responseAfterSubmit = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/apps') &&
-          !response.url().includes('/status') &&
-          response.request().method() !== 'GET'
-      );
-      await page.click('[data-testid="submit-btn"]');
-      await responseAfterSubmit;
-
-      await toastNotification(page, 'Configuration saved successfully');
-    });
-
-    await test.step('Uninstall application', async () => {
-      // The config edit creates a new app instance server-side.
-      // Reload to pick up the current instance ID before attempting delete.
-      const appResponse = page.waitForResponse(
-        (response) =>
-          response
-            .url()
-            .includes('/api/v1/apps/name/SearchIndexingApplication') &&
-          !response.url().includes('/status') &&
-          response.request().method() === 'GET'
-      );
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await appResponse;
-
-      await page.click('[data-testid="manage-button"]');
-      await page.click('[data-testid="uninstall-button-title"]');
-
-      const deleteRequest = page.waitForResponse(
-        '/api/v1/apps/name/SearchIndexingApplication?hardDelete=true'
-      );
-      await page.click('[data-testid="save-button"]');
-      await deleteRequest;
-
-      await toastNotification(page, 'Application uninstalled successfully');
-
-      await expectApplicationNotInstalled(
-        page,
-        'search-indexing-application-card'
-      );
-    });
-
-    await test.step('Install application', async () => {
-      await installSearchIndexApplication(page);
-    });
-
-    if (process.env.PLAYWRIGHT_IS_OSS) {
-      await test.step('Run application and rerun with table-only config', async () => {
-        test.slow(true); // Test time shouldn't exceed while re-fetching the history API.
-
-        await openApplicationDetails(page, 'search-indexing-application-card');
-
-        const previousRunStartTime = await getLatestRunStartTime(page);
-        const triggerPipelineResponse = page.waitForResponse(
-          '/api/v1/apps/trigger/SearchIndexingApplication'
-        );
-        await page.click('[data-testid="run-now-button"]');
-
-        await triggerPipelineResponse;
-
-        await toastNotification(page, 'Application triggered successfully');
-
+      await test.step('Verify last execution run', async () => {
         const statusAPI = page.waitForResponse(
           '/api/v1/apps/name/SearchIndexingApplication/status?offset=0&limit=1'
         );
-        await page.reload({ waitUntil: 'domcontentloaded' });
+        await openApplicationDetails(page, 'search-indexing-application-card');
         const statusResponse = await statusAPI;
 
         expect(statusResponse.status()).toBe(200);
 
         await verifyLastExecutionRun(page, statusResponse);
-        const firstRunStartTime = await waitForNewSuccessfulRun(
-          page,
-          previousRunStartTime
+      });
+
+      await test.step('View App Run Config', async () => {
+        await page.getByTestId('app-historical-config').click();
+        const configDialog = page.getByTestId('edit-table-type-property-modal');
+
+        await expect(configDialog).toBeVisible();
+        await expect(configDialog).toContainText(
+          'Search Indexing Configuration'
         );
 
-        await rerunSearchIndexApplicationForTable(page, firstRunStartTime);
+        await page.getByTestId('app-run-config-close').click();
+
+        await expect(configDialog).not.toBeVisible();
       });
+
+      await test.step('Schedule the application in a timezone', async () => {
+        await page.click('[data-testid="edit-button"]');
+        await selectScheduleType(page);
+        await selectScheduleTimezone(page, 'Asia/Tokyo');
+
+        const deployResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/apps') &&
+            !response.url().includes('/status') &&
+            response.request().method() !== 'GET'
+        );
+        await page
+          .getByTestId('update-schedule-modal')
+          .getByTestId('deploy-button')
+          .click();
+        const savedApp = await (await deployResponse).json();
+
+        expect(savedApp.appSchedule.timezone).toBe('Asia/Tokyo');
+
+        await toastNotification(page, 'Schedule saved successfully');
+
+        await expect(page.getByTestId('schedule-timezone')).toHaveText(
+          'Asia/Tokyo'
+        );
+      });
+
+      await test.step('Edit application', async () => {
+        await page.click('[data-testid="edit-button"]');
+        await selectOnDemandSchedule(page);
+
+        const deployResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/apps') &&
+            !response.url().includes('/status') &&
+            response.request().method() !== 'GET'
+        );
+        await page
+          .getByTestId('update-schedule-modal')
+          .getByTestId('deploy-button')
+          .click();
+        await deployResponse;
+
+        await toastNotification(page, 'Schedule saved successfully');
+
+        expect(await page.innerText('[data-testid="schedule-type"]')).toContain(
+          'None'
+        );
+
+        await page.click('[data-testid="configuration"]');
+
+        await expect(page.getByTestId('service-requirements')).toContainText(
+          'Search Indexing Application'
+        );
+
+        await expect(page.locator('form')).toContainText('Auto Tune');
+
+        await page.fill('#root\\/batchSize', '100');
+
+        // Entities is an enum multi-select with an "All" option. Picking a specific entity replaces
+        // "All", so the stored ["all"] becomes ["table"]. A retry may already have saved Table.
+        const entitiesField = page.getByTestId(
+          'enum-multi-select-root/entities'
+        );
+        const tableChip = entitiesField.getByText('Table', { exact: true });
+
+        if (!(await tableChip.isVisible())) {
+          // Search first: the list is server-driven, and "Table Column" also matches "table".
+          await entitiesField.getByRole('combobox').fill('Table');
+          await page
+            .locator('[role="listbox"]:visible')
+            .getByRole('option', { name: 'Table', exact: true })
+            .click();
+        }
+
+        await expect(tableChip).toBeVisible();
+        await expect(
+          entitiesField.getByText('All', { exact: true })
+        ).toBeHidden();
+
+        // Need an outside click to close the dropdown
+        await clickOutside(page);
+        await expect(page.locator('[role="listbox"]:visible')).toHaveCount(0);
+
+        const languageTrigger = page
+          .getByTestId('select-widget-root/searchIndexMappingLanguage')
+          .getByRole('button');
+
+        await chooseSelectOption(
+          languageTrigger,
+          page.getByTestId('select-option-JP'),
+          languageTrigger.filter({ hasText: 'JP' })
+        );
+
+        const responseAfterSubmit = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/apps') &&
+            !response.url().includes('/status') &&
+            response.request().method() !== 'GET'
+        );
+        await page.click('[data-testid="submit-btn"]');
+        await responseAfterSubmit;
+
+        await toastNotification(page, 'Configuration saved successfully');
+      });
+
+      await test.step('Uninstall application', async () => {
+        // The config edit creates a new app instance server-side.
+        // Reload to pick up the current instance ID before attempting delete.
+        const appResponse = page.waitForResponse(
+          (response) =>
+            response
+              .url()
+              .includes('/api/v1/apps/name/SearchIndexingApplication') &&
+            !response.url().includes('/status') &&
+            response.request().method() === 'GET'
+        );
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await appResponse;
+
+        await page.click('[data-testid="manage-button"]');
+        await page.click('[data-testid="uninstall-button-title"]');
+
+        const deleteRequest = page.waitForResponse(
+          '/api/v1/apps/name/SearchIndexingApplication?hardDelete=true'
+        );
+        await page.click('[data-testid="save-button"]');
+        await deleteRequest;
+
+        await toastNotification(page, 'Application uninstalled successfully');
+
+        await expectApplicationNotInstalled(
+          page,
+          'search-indexing-application-card'
+        );
+      });
+
+      await test.step('Install application', async () => {
+        await installSearchIndexApplication(page);
+      });
+
+      if (process.env.PLAYWRIGHT_IS_OSS) {
+        await test.step('Run application and rerun with table-only config', async () => {
+          test.slow(true); // Test time shouldn't exceed while re-fetching the history API.
+
+          await openApplicationDetails(
+            page,
+            'search-indexing-application-card'
+          );
+
+          const previousRunStartTime = await getLatestRunStartTime(page);
+          const triggerPipelineResponse = page.waitForResponse(
+            '/api/v1/apps/trigger/SearchIndexingApplication'
+          );
+          await page.click('[data-testid="run-now-button"]');
+
+          await triggerPipelineResponse;
+
+          await toastNotification(page, 'Application triggered successfully');
+
+          const statusAPI = page.waitForResponse(
+            '/api/v1/apps/name/SearchIndexingApplication/status?offset=0&limit=1'
+          );
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          const statusResponse = await statusAPI;
+
+          expect(statusResponse.status()).toBe(200);
+
+          await verifyLastExecutionRun(page, statusResponse);
+          const firstRunStartTime = await waitForNewSuccessfulRun(
+            page,
+            previousRunStartTime
+          );
+
+          await rerunSearchIndexApplicationForTable(page, firstRunStartTime);
+        });
+      }
     }
-  });
+  );
 });

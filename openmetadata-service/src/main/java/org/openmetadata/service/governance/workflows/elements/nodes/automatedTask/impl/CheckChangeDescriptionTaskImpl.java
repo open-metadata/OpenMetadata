@@ -3,6 +3,7 @@ package org.openmetadata.service.governance.workflows.elements.nodes.automatedTa
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
+import static org.openmetadata.service.governance.workflows.Workflow.INHERITED_CHANGE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_EVENT_TYPE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_VERSION_VARIABLE;
@@ -72,13 +73,14 @@ public class CheckChangeDescriptionTaskImpl implements JavaDelegate {
   }
 
   /** The version the triggering event produced and the event's type, as the trigger passed them. */
-  private record TriggeringEvent(Object version, Object type) {
-    static final TriggeringEvent NONE = new TriggeringEvent(null, null);
+  private record TriggeringEvent(Object version, Object type, Object inheritedChange) {
+    static final TriggeringEvent NONE = new TriggeringEvent(null, null, null);
 
     static TriggeringEvent from(WorkflowVariableHandler varHandler) {
       return new TriggeringEvent(
           varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE),
-          varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_EVENT_TYPE_VARIABLE));
+          varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_EVENT_TYPE_VARIABLE),
+          varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, INHERITED_CHANGE_VARIABLE));
     }
   }
 
@@ -111,7 +113,8 @@ public class CheckChangeDescriptionTaskImpl implements JavaDelegate {
     // change of the version its event produced. No change description means a create event -> true.
     ChangeDescription changeDescription =
         changeRules.changeRequest() == null
-            ? TriggeringChange.of(entity, triggeringEvent.version())
+            ? TriggeringChange.of(
+                entity, triggeringEvent.version(), triggeringEvent.inheritedChange())
             : ChangeRequestService.proposedChangeDescription(
                 changeRules.changeRequest().changeRequestId());
     if (changeDescription == null) {

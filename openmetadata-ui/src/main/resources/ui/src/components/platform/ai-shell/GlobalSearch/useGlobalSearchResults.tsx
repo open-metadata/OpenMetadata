@@ -14,11 +14,11 @@ import { FeaturedIcon } from '@openmetadata/ui-core-components';
 import { ClipboardCheck } from '@openmetadata/ui-core-components/icons';
 import { get, isString } from 'lodash';
 import { useEffect, useRef, useState } from 'react';
-import { EntityFields } from '../../../../enums/AdvancedSearch.enum';
 import { SORT_ORDER } from '../../../../enums/common.enum';
 import { EntityType } from '../../../../enums/entity.enum';
 import { SearchIndex } from '../../../../enums/search.enum';
 import { TaskStatus, TaskType } from '../../../../generated/entity/tasks/task';
+import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { SearchSourceAlias } from '../../../../interface/search.interface';
 import {
   searchEntityTypeCounts,
@@ -45,6 +45,7 @@ import {
   DEFAULT_ASSET_SORT,
   GLOBAL_SEARCH_DEBOUNCE_MS,
   TASKS_CATEGORY,
+  UNUSED_SOURCE_FIELDS,
 } from './GlobalSearch.constants';
 import {
   GlobalSearchCategory,
@@ -134,23 +135,6 @@ const toTaskRow = (task: Task): GlobalSearchRow => ({
   href: `${PERSONAL_SPACE_ROUTES.INBOX_TASKS}?${INBOX_TASK_ID_PARAM}=${task.id}`,
 });
 
-/** Narrows the `all` index to one entity type, plus that tab's own filters. */
-const entityTypeFilter = (
-  entityType: string,
-  facets: GlobalSearchFacetSelection,
-  customPropertyFilter?: string
-) => ({
-  query: {
-    bool: {
-      must: [
-        { term: { [EntityFields.ENTITY_TYPE_KEYWORD]: entityType } },
-        ...(getTabQueryFilter(facets, customPropertyFilter)?.query.bool.must ??
-          []),
-      ],
-    },
-  },
-});
-
 /**
  * Whether the UI has a page for an entity type. A type the link resolver can't
  * place (e.g. an internal type, or a plugin type with no page) is left out of
@@ -217,6 +201,8 @@ const fetchAssets = async (params: GlobalSearchQuery, signal: AbortSignal) => {
     // The sort control lives on the Data assets tab only.
     sortField: isAssetsTab ? params.sort : DEFAULT_ASSET_SORT,
     sortOrder: isAssetsTab ? params.sortOrder : SORT_ORDER.DESC,
+    excludeSourceFields: UNUSED_SOURCE_FIELDS,
+    includeAggregations: false,
     signal,
   });
 
@@ -235,18 +221,18 @@ const fetchEntityType = async (
 ): Promise<GlobalSearchSection> => {
   const res = await searchQuery({
     query: params.query,
-    searchIndex: SearchIndex.ALL,
+    // The type's own index, as the counts use: the `all` alias narrowed by a
+    // type filter returns the same hits but searches every index to find them.
+    searchIndex: entityType as SearchIndex,
     pageNumber: 1,
     pageSize: pageSizeFor(entityType, params.filter),
     trackTotalHits: true,
     queryFilter:
       params.filter === entityType
-        ? entityTypeFilter(
-            entityType,
-            params.facets,
-            params.customPropertyFilter
-          )
-        : entityTypeFilter(entityType, {}),
+        ? getTabQueryFilter(params.facets, params.customPropertyFilter)
+        : undefined,
+    excludeSourceFields: UNUSED_SOURCE_FIELDS,
+    includeAggregations: false,
     signal,
   });
 
@@ -278,38 +264,65 @@ const fetchTasks = async (params: GlobalSearchQuery, signal: AbortSignal) => {
   };
 };
 
+type SectionHandler = (
+  key: GlobalSearchCategory,
+  section: GlobalSearchSection
+) => void;
+
 /**
- * The categories come from the search API, not a fixed list: data assets are
- * whatever the server's `dataAsset` alias holds; every other entity type the
- * `all` alias returns for the query becomes its own category.
+ * Which entity types the server's `dataAsset` alias holds. A query only narrows
+ * which of them match, so the set is loaded once per user with a match-all
+ * query instead of a second count request on every keystroke. A type with no
+ * visible documents at that load is listed as its own tab until reload:
+ * ADR:2026-12-14-ai-mode-global-search-shows-sections-as-they-land
  */
-type CategoryEntries = [GlobalSearchCategory, GlobalSearchSection][];
+let assetEntityTypes:
+  | { user?: string; types: Promise<Set<string>> }
+  | undefined;
 
-interface CategoryJob {
-  entries: CategoryEntries;
-  /** Some of the job's searches failed; the entries are what succeeded. */
-  failed?: boolean;
-}
-
-const fetchEntityCategories = async (
-  params: GlobalSearchQuery,
-  signal: AbortSignal
-): Promise<CategoryJob> => {
-  const [assetCounts, allCounts] = await Promise.all([
-    searchEntityTypeCounts({
-      query: params.query,
+const getAssetEntityTypes = () => {
+  const user = useApplicationStore.getState().currentUser?.name;
+  if (assetEntityTypes?.user !== user || !assetEntityTypes) {
+    const types = searchEntityTypeCounts({
+      query: '*',
       searchIndex: [SearchIndex.DATA_ASSET],
-      signal,
-    }),
+    }).then((response) => new Set(getBuckets(response).map(({ key }) => key)));
+    // A failed load is retried by the next search rather than cached.
+    types.catch(() => {
+      if (assetEntityTypes?.types === types) {
+        assetEntityTypes = undefined;
+      }
+    });
+    assetEntityTypes = { user, types };
+  }
+
+  return assetEntityTypes.types;
+};
+
+export const resetAssetEntityTypes = () => {
+  assetEntityTypes = undefined;
+};
+
+/**
+ * Every entity type the `all` alias returns for the query that isn't a data
+ * asset becomes its own category. Resolves `true` when one of its searches failed.
+ */
+const fetchOtherEntityTypes = async (
+  params: GlobalSearchQuery,
+  signal: AbortSignal,
+  {
+    onTypes,
+    onSection,
+  }: { onTypes: (types: string[]) => void; onSection: SectionHandler }
+) => {
+  const [assetTypes, allCounts] = await Promise.all([
+    getAssetEntityTypes(),
     searchEntityTypeCounts({
       query: params.query,
       searchIndex: [SearchIndex.ALL],
       signal,
     }),
   ]);
-  const assetTypes = new Set(
-    getBuckets(assetCounts).map((bucket) => bucket.key)
-  );
   const otherTypes = getBuckets(allCounts)
     .filter(
       (bucket) =>
@@ -318,22 +331,16 @@ const fetchEntityCategories = async (
         canOpenEntityType(bucket.key)
     )
     .map((bucket) => bucket.key);
+  onTypes(otherTypes);
+  const settled = await Promise.allSettled(
+    otherTypes.map((type) =>
+      fetchEntityType(type, params, signal).then((section) =>
+        onSection(type, section)
+      )
+    )
+  );
 
-  const settled = await Promise.allSettled([
-    assetTypes.size > 0
-      ? fetchAssets(params, signal)
-      : Promise.resolve({ count: 0, rows: [] }),
-    ...otherTypes.map((type) => fetchEntityType(type, params, signal)),
-  ]);
-  const keys = [ASSETS_CATEGORY, ...otherTypes];
-
-  return {
-    entries: settled.flatMap(
-      (result, index): CategoryEntries =>
-        result.status === 'fulfilled' ? [[keys[index], result.value]] : []
-    ),
-    failed: settled.some((result) => result.status === 'rejected'),
-  };
+  return settled.some((result) => result.status === 'rejected');
 };
 
 // A plugin's search runs inside a promise, so one that throws synchronously
@@ -381,38 +388,60 @@ const fetchActiveCategory = async (
   }
 };
 
+/**
+ * Every search starts at once; `onProgress` gets the results so far each time
+ * one lands, so the list can show before the slowest search settles.
+ */
 const fetchAll = async (
   params: GlobalSearchQuery,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onProgress: (results: GlobalSearchResults) => void
 ): Promise<FetchOutcome> => {
   const sources = getSearchedSources(params);
-  const jobs: Promise<CategoryJob>[] = sources.map((source) =>
-    searchSource(source, params.query, signal).then((section) => ({
-      entries: [[source.key, section]],
-    }))
+  const landed: GlobalSearchResults = {};
+  let otherTypes: string[] = [];
+  // Sections keep one order however their searches race: sources, data
+  // assets, the other types as the counts list them, then tasks.
+  const ordered = () =>
+    Object.fromEntries(
+      [
+        ...sources.map((source) => source.key),
+        ASSETS_CATEGORY,
+        ...otherTypes,
+        TASKS_CATEGORY,
+      ]
+        .filter((key) => key in landed)
+        .map((key) => [key, landed[key]])
+    );
+  const collect: SectionHandler = (key, section) => {
+    landed[key] = section;
+    onProgress(ordered());
+  };
+  const track = (
+    key: GlobalSearchCategory,
+    request: Promise<GlobalSearchSection>
+  ) => request.then((section) => collect(key, section)).then(() => false);
+  const jobs = sources.map((source) =>
+    track(source.key, searchSource(source, params.query, signal))
   );
   if (!params.scopedSources) {
-    jobs.push(fetchEntityCategories(params, signal));
     jobs.push(
-      fetchTasks(params, signal).then((section) => ({
-        entries: [[TASKS_CATEGORY, section]],
-      }))
+      track(ASSETS_CATEGORY, fetchAssets(params, signal)),
+      fetchOtherEntityTypes(params, signal, {
+        onTypes: (types) => {
+          otherTypes = types;
+        },
+        onSection: collect,
+      }),
+      track(TASKS_CATEGORY, fetchTasks(params, signal))
     );
   }
   const settled = await Promise.allSettled(jobs);
-  const results: GlobalSearchResults = {};
-  settled.forEach((result) => {
-    if (result.status === 'fulfilled') {
-      result.value.entries.forEach(([key, section]) => {
-        results[key] = section;
-      });
-    }
-  });
 
   return {
-    results,
+    results: ordered(),
     failed: settled.some(
-      (result) => result.status === 'rejected' || result.value.failed
+      (result) => result.status === 'rejected' || result.value
     ),
   };
 };
@@ -495,11 +524,25 @@ export const useGlobalSearchResults = (params: GlobalSearchQuery) => {
       loadedQueryKey.current === queryKey &&
       params.filter !== 'all' &&
       !leavesFilteredTab;
+    // Partial results show once the section the user is looking at lands (data
+    // assets on All); until then the previous list stays, rather than the open
+    // tab blanking or a few small sections jumping in.
+    const leadCategory =
+      params.filter === 'all' ? ASSETS_CATEGORY : params.filter;
+    const showProgress = (partial: GlobalSearchResults) => {
+      if (!controller.signal.aborted && leadCategory in partial) {
+        loadedListKey.current = listKey;
+        setResults(partial);
+        // A previous query's error would hide these rows; the final result
+        // decides the error again once every request settles.
+        setHasError(false);
+      }
+    };
     const timer = setTimeout(async () => {
       const request = { ...params, query: trimmed };
       const next = isRefine
         ? await fetchActiveCategory(request, controller.signal)
-        : await fetchAll(request, controller.signal);
+        : await fetchAll(request, controller.signal, showProgress);
       if (controller.signal.aborted) {
         return;
       }

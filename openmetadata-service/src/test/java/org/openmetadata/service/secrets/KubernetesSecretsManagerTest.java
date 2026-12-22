@@ -43,6 +43,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.openmetadata.schema.entity.services.ServiceType;
 import org.openmetadata.schema.security.secrets.Parameters;
 import org.openmetadata.service.exception.SecretsManagerException;
 
@@ -304,6 +305,20 @@ class KubernetesSecretsManagerTest {
         "openmetadata-service-mydb", secretsManager.buildSecretId(true, "service", "mydb_"));
     assertEquals(
         "openmetadata-service-my-db", secretsManager.buildSecretId(true, "service", "my__db"));
+  }
+
+  @Test
+  void anotherNamespaceBuildsTheIdsThatDeploymentSanitized() {
+    SecretNamespace old = new SecretNamespace("", "om--old-");
+
+    assertEquals(
+        "om-old-database-svc", secretsManager.serviceRoot(old, ServiceType.DATABASE, "svc"));
+    assertEquals("om-old-", secretsManager.referencePrefix(old));
+    assertEquals(
+        253,
+        secretsManager
+            .serviceRoot(new SecretNamespace("", "c".repeat(260)), ServiceType.DATABASE, "svc")
+            .length());
   }
 
   @Test

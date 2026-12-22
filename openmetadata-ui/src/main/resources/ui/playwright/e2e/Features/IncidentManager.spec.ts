@@ -1057,7 +1057,9 @@ test(
                 mentionedUser.responseData.name
               }`
             );
-            await recipient.goBack();
+            // A fresh Inbox load, not goBack(): the second click once landed on
+            // the first incident in CI after a history back (not reproduced locally).
+            await recipient.goto('/inbox/activity?filter=mentions');
           }
 
           await recipient.goto(`/inbox/tasks?taskId=${resolvedTasks[0].id}`);

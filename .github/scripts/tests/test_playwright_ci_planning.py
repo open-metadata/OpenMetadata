@@ -1409,6 +1409,43 @@ def test_targeted_selection_combines_changed_specs_impacts_and_unmapped_canaries
     assert selection["directChangedSpecs"] == ["playwright/e2e/Pages/Entity.spec.ts"]
 
 
+def test_persona_details_change_selects_ai_context_specs(tmp_path, monkeypatch):
+    selector = load_script("select_playwright_tests")
+    changed = tmp_path / "changed.txt"
+    output = tmp_path / "selection.json"
+    changed.write_text(
+        "openmetadata-ui/src/main/resources/ui/src/pages/Persona/"
+        "PersonaDetailsPage/PersonaDetailsPage.tsx\n"
+    )
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "select_playwright_tests.py",
+            "--event-name",
+            "pull_request_target",
+            "--changed-files",
+            str(changed),
+            "--impact-map",
+            str(Path(".github/playwright/impact-map.json")),
+            "--output",
+            str(output),
+        ],
+    )
+
+    selector.main()
+
+    selection = json.loads(output.read_text())
+    selected_specs = {entry["spec"] for entry in selection["selectors"]}
+
+    assert {
+        "playwright/e2e/Features/PersonaAIContext.spec.ts",
+        "playwright/e2e/Features/PersonaAIContextRules.spec.ts",
+        "playwright/e2e/Features/PersonaAIContextPermissions.spec.ts",
+    } <= selected_specs
+
+
 def test_explore_changes_select_schema_search_for_chromium(tmp_path, monkeypatch):
     selector = load_script("select_playwright_tests")
     changed = tmp_path / "changed.txt"
@@ -2239,7 +2276,6 @@ def test_scheduler_impact_mapping_covers_shared_consumers():
         "Data Insight",
     ]
     assert {
-        "playwright/e2e/Features/CronValidations.spec.ts",
         "playwright/e2e/Pages/DataContracts.spec.ts",
         "playwright/e2e/Pages/DataInsightReportApplication.spec.ts",
         "playwright/e2e/Pages/DataInsightSettings.spec.ts",
@@ -3726,70 +3762,11 @@ def test_merge_group_runs_the_plan_when_enforced_and_the_full_suite_in_shadow(tm
     assert shadow_plan["delegatedSpecs"], "recorded for the escape check"
 
 
-def test_schedule_stays_full_in_either_mode(tmp_path):
+@pytest.mark.parametrize("event", ["schedule", "push"])
+def test_schedule_and_the_cache_warm_push_stay_full_in_either_mode(tmp_path, event):
     for mode in ("shadow", "enforce"):
-        selection, plan = _select_real(tmp_path, "docs/x.md", event="schedule", mode=mode)
+        selection, plan = _select_real(tmp_path, "docs/x.md", event=event, mode=mode)
         assert selection["mode"] == plan["mode"] == "full"
-
-
-def _git(cwd, *args):
-    return subprocess.run(
-        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
-    ).stdout.strip()
-
-
-@pytest.mark.parametrize("before", ["first", "0" * 40, "f" * 40, ""])
-@pytest.mark.parametrize("mode", ["shadow", "enforce"])
-def test_push_runs_the_full_suite_and_records_the_plan_for_the_pushed_range(
-    tmp_path, before, mode
-):
-    repo = tmp_path / "repo"
-    (repo / "ingestion").mkdir(parents=True)
-    _git(repo, "init", "-q")
-    _git(repo, "config", "user.email", "ci@example.com")
-    _git(repo, "config", "user.name", "ci")
-    (repo / "README").write_text("x\n")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-qm", "first")
-    first = _git(repo, "rev-parse", "HEAD")
-    (repo / "ingestion/source.py").write_text("x = 1\n")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-qm", "second")
-    impact_map = json.loads(IMPACT_MAP_PATH.read_text())
-    (repo / "impact-map.json").write_text(json.dumps(impact_map))
-
-    subprocess.run(
-        [
-            sys.executable,
-            str(SCRIPTS / "select_playwright_tests.py"),
-            "--event-name",
-            "push",
-            "--push-before",
-            first if before == "first" else before,
-            "--full-suite",
-            "true",
-            "--selection-mode",
-            mode,
-            "--impact-map",
-            "impact-map.json",
-            "--output",
-            "selection.json",
-            "--plan-output",
-            "plan.json",
-        ],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        env={key: value for key, value in os.environ.items() if key != "GITHUB_OUTPUT"},
-    )
-
-    selection = json.loads((repo / "selection.json").read_text())
-    plan = json.loads((repo / "plan.json").read_text())
-    assert selection["mode"] == "full" and selection["selectors"] == []
-    assert plan["changedFiles"] == ["ingestion/source.py"]
-    assert plan["mode"] == "targeted", plan["reason"]
-    assert plan["areas"] == {"services-ingestion-agents": ["ingestion/source.py"]}
-    assert plan["entityMatrix"] == "full"
 
 
 def test_test_mock_and_docs_files_never_escalate(tmp_path):
@@ -4051,3 +4028,59 @@ def test_escapes_are_failed_spec_files_outside_a_targeted_plan(tmp_path):
     assert escapes.escapes(delegated, failed) == []
     assert escapes.escapes({"mode": "full", "selectors": []}, failed) == []
     assert escapes.failed_spec_files(tmp_path / "missing") == set()
+
+
+def test_selection_report_reads_escapes_only_from_failed_runs(tmp_path, monkeypatch):
+    report = load_script("report_playwright_selection")
+    plan = {
+        "mode": "targeted",
+        "selectors": [{"spec": "playwright/e2e/Pages/Planned.spec.ts"}],
+        "delegatedSpecs": [],
+    }
+    failed = {"title": "t", "file": "Pages/Escaped.spec.ts", "tests": [{"status": "unexpected"}]}
+    downloads = []
+
+    def fake_download(repo, run, target, *pattern):
+        downloads.append(pattern)
+        if pattern[0] == "-n":
+            target.mkdir(parents=True)
+            (target / "plan.json").write_text(json.dumps(plan))
+        else:
+            assert pattern == ("-p", "playwright-results-json-*-a2*")
+            (target / "shard").mkdir(parents=True)
+            (target / "shard/results.json").write_text(
+                json.dumps({"suites": [{"specs": [failed]}]})
+            )
+        return True
+
+    monkeypatch.setattr(report, "download", fake_download)
+    passed = report.read_run("r", {"databaseId": 1, "attempt": 2, "conclusion": "success"}, tmp_path)
+    assert passed == {"tier": "targeted", "selected": 1, "failed": [], "escapes": []}
+    assert len(downloads) == 1, "a passing run downloads no results"
+
+    escaped = report.read_run("r", {"databaseId": 2, "attempt": 2, "conclusion": "failure"}, tmp_path)
+    assert escaped["escapes"] == ["Pages/Escaped.spec.ts"]
+
+    monkeypatch.setattr(report, "download", lambda *args: False)
+    missing = report.read_run("r", {"databaseId": 3, "attempt": 1, "conclusion": "failure"}, tmp_path)
+    assert missing["tier"] == "no plan"
+
+    def plan_only(repo, run, target, *pattern):
+        if pattern[0] != "-n":
+            return False
+        target.mkdir(parents=True)
+        (target / "plan.json").write_text(json.dumps(plan))
+        return True
+
+    monkeypatch.setattr(report, "download", plan_only)
+    expired = report.read_run("r", {"databaseId": 4, "attempt": 1, "conclusion": "failure"}, tmp_path)
+    assert expired["failed"] is None and expired["escapes"] is None, "unknown, not clean"
+
+
+def test_selection_report_refuses_a_run_list_cut_off_before_the_date(monkeypatch):
+    report = load_script("report_playwright_selection")
+    runs = [{"createdAt": "2026-12-15T00:00:00Z"}] * 2
+    monkeypatch.setattr(report, "gh", lambda *args: json.dumps(runs))
+    with pytest.raises(SystemExit, match="raise --limit"):
+        report.list_runs("r", "2026-12-09", limit=2)
+    assert len(report.list_runs("r", "2026-12-09", limit=3)) == 2

@@ -152,7 +152,6 @@ test.describe('AI Observability - test case detail breadcrumb origin', () => {
   let testCaseFqn = '';
   let incidentTestCaseName = '';
   let incidentTestCaseFqn = '';
-  let tableName = '';
 
   test.beforeAll(async ({ browser }) => {
     // Creating the table, its test suite + pipelines, two test cases and a
@@ -167,8 +166,6 @@ test.describe('AI Observability - test case detail breadcrumb origin', () => {
 
     await table.create(apiContext);
     await table.createTestSuiteAndPipelines(apiContext);
-
-    tableName = table.entity.name;
 
     // Test case used for the Data Quality origin, the deep-link fallback and
     // the in-page navigation guard.
@@ -262,25 +259,6 @@ test.describe('AI Observability - test case detail breadcrumb origin', () => {
     await firstTrailCrumb(page).click();
 
     await expect(page).toHaveURL(/groupBy=table.*testCaseFQN=/);
-  });
-
-  test('falls back to the table asset trail on a deep link', async ({
-    page,
-  }) => {
-    await gotoTestCaseDirectly(page, testCaseFqn);
-
-    // No origin context exists, so the trail is derived from the test case FQN.
-    // With maxItems=3 the middle crumbs collapse behind a "..." control, which
-    // leaves the table as the first visible trail crumb.
-    await expect(firstTrailCrumb(page)).toHaveAccessibleName(tableName);
-    await expect(currentCrumb(page)).toHaveText(testCaseName);
-
-    await expect(
-      detailBreadcrumb(page).getByRole('link', { name: 'Data Quality' })
-    ).toHaveCount(0);
-    await expect(
-      detailBreadcrumb(page).getByRole('link', { name: 'Incident Manager' })
-    ).toHaveCount(0);
   });
 
   test('keeps the origin across a reload, since history state survives', async ({

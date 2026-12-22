@@ -12,7 +12,12 @@
  */
 
 import type { FieldProp } from '@openmetadata/ui-core-components';
-import { Box, FieldTypes, FormFields } from '@openmetadata/ui-core-components';
+import {
+  Box,
+  FieldTypes,
+  FormField,
+  FormFields,
+} from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -27,10 +32,17 @@ import { useApplicationStore } from '../../../../../../hooks/useApplicationStore
 import { useFormFieldDocs } from '../../../../../../hooks/useFormFieldDocs';
 import { updateSettingsConfig } from '../../../../../../rest/settingConfigAPI';
 import {
+  ArchitectureLayerDraft,
+  hasLayerDraftErrors,
+  toArchitectureLayersSetting,
+  toLayerDrafts,
+} from '../../../../../../utils/Lineage/architectureLayerEditor.utils';
+import {
   showErrorToast,
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
 import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
+import ArchitectureLayersEditor from '../../../../../Settings/ArchitectureLayersEditor/ArchitectureLayersEditor';
 import {
   fetchLineageSettings,
   LINEAGE_LAYER_LABELS,
@@ -54,6 +66,7 @@ interface LineageFormValues {
   downstreamDepth: string;
   lineageLayer: SelectOption | null;
   pipelineViewMode: SelectOption | null;
+  architectureLayers: ArchitectureLayerDraft[];
 }
 
 const LineageSettingsForm = ({
@@ -77,6 +90,7 @@ const LineageSettingsForm = ({
       downstreamDepth: '',
       lineageLayer: null,
       pipelineViewMode: null,
+      architectureLayers: [],
     },
   });
 
@@ -108,6 +122,7 @@ const LineageSettingsForm = ({
       pipelineViewMode: config?.pipelineViewMode
         ? { id: config.pipelineViewMode }
         : null,
+      architectureLayers: toLayerDrafts(config?.architectureLayers),
     });
   }, [config, form]);
 
@@ -176,6 +191,9 @@ const LineageSettingsForm = ({
           downstreamDepth: Number(values.downstreamDepth),
           lineageLayer: values.lineageLayer?.id as LineageLayer,
           pipelineViewMode: values.pipelineViewMode?.id as PipelineViewMode,
+          architectureLayers: toArchitectureLayersSetting(
+            values.architectureLayers
+          ),
         },
       });
       showSuccessToast(
@@ -223,6 +241,23 @@ const LineageSettingsForm = ({
       onSubmit={handleSubmit}>
       <SettingsFormSection title={t('label.lineage')}>
         <FormFields fields={fields} />
+        <FormField
+          control={form.control}
+          name="architectureLayers"
+          rules={{
+            validate: (drafts) =>
+              !hasLayerDraftErrors(drafts) ||
+              t('message.architecture-layers-invalid'),
+          }}>
+          {({ field, fieldState }) => (
+            <ArchitectureLayersEditor
+              error={fieldState.error?.message}
+              showErrors={fieldState.invalid}
+              value={field.value}
+              onChange={field.onChange}
+            />
+          )}
+        </FormField>
       </SettingsFormSection>
     </SettingsFormLayout>
   );

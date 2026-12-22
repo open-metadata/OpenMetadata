@@ -10,7 +10,7 @@
 #  limitations under the License.
 
 """
-Tests for source API path normalization used by TrackedREST metrics.
+Tests for the source API calls TrackedREST records and the paths it records them under.
 
 Regression coverage for #29141: opaque identifier segments embedded deep in a path
 (e.g. Sigma's /workbooks/{id}/lineage/elements/{elementId}) must collapse to {id} so
@@ -18,11 +18,50 @@ the cardinality of "source_api_calls" stays bounded.
 """
 
 import pytest
+from requests import Response
 
 from metadata.ingestion.connections.source_api_client import (
+    TrackedREST,
     _is_id_segment,
     normalize_api_path,
 )
+from metadata.ingestion.ometa.client import ClientConfig, LimitsException
+from metadata.utils.operation_metrics import OperationMetricsState
+
+SOURCE_NAME = "example"
+REFRESHES_PATH = "/groups/3f2a1b4c-1111-2222-3333-444455556666/refreshes"
+REFRESHES_OPERATION = "GET:/groups/{id}/refreshes"
+
+
+@pytest.fixture
+def client_answering(monkeypatch):
+    """A TrackedREST whose HTTP session answers every request with one status."""
+
+    def build(status):
+        client = TrackedREST(ClientConfig(base_url="https://api.example.com"), source_name=SOURCE_NAME)
+        requests_sent = []
+        waits = []
+
+        def request(method, url, **_):
+            requests_sent.append((method, str(url)))
+            response = Response()
+            response.status_code = status
+            response.url = str(url)
+            response._content = b"{}"
+            return response
+
+        monkeypatch.setattr(client._session, "request", request)
+        monkeypatch.setattr("metadata.ingestion.ometa.client.time.sleep", waits.append)
+        return client, requests_sent, waits
+
+    OperationMetricsState().reset()
+    yield build
+    OperationMetricsState().reset()
+
+
+def recorded_calls(operation):
+    calls = OperationMetricsState().get_summary().get("source_api_calls", {})
+    return calls.get(operation, {}).get(SOURCE_NAME, {}).get("count", 0)
 
 
 @pytest.mark.parametrize(
@@ -108,3 +147,23 @@ def test_should_collapse_digit_bearing_static_word_as_accepted_tradeoff(segment)
 )
 def test_should_normalize_identifier_segments_when_extracting_api_path(raw_path, expected):
     assert normalize_api_path(raw_path) == expected
+
+
+def test_raw_get_is_counted_and_keeps_its_status_and_retries(client_answering):
+    client, requests_sent, waits = client_answering(503)
+
+    response = client.get_raw(REFRESHES_PATH, retries=0)
+
+    assert response.status_code == 503
+    assert len(requests_sent) == 1
+    assert waits == []
+    assert recorded_calls(REFRESHES_OPERATION) == 1
+
+
+def test_raw_get_that_raises_is_still_counted(client_answering):
+    client, _, _ = client_answering(429)
+
+    with pytest.raises(LimitsException):
+        client.get_raw(REFRESHES_PATH, retries=0)
+
+    assert recorded_calls(REFRESHES_OPERATION) == 1

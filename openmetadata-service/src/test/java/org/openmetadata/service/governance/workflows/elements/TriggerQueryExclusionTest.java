@@ -74,10 +74,11 @@ class TriggerQueryExclusionTest {
         processIds(triggerModel(PERIODIC_TRIGGER, "webhook")));
   }
 
+  // A trigger listening to updates also starts on inherited changes, per entity type it keeps.
   @Test
   void eventTriggerOfAGitSinkHasNoQuerySignal() {
     assertEquals(
-        Set.of("table-entityCreated", "table-entityUpdated"),
+        Set.of("table-entityCreated", "table-entityUpdated", "table-entityInheritedUpdated"),
         signalIds(triggerModel(EVENT_TRIGGER, "git")));
   }
 
@@ -87,8 +88,10 @@ class TriggerQueryExclusionTest {
         Set.of(
             "table-entityCreated",
             "table-entityUpdated",
+            "table-entityInheritedUpdated",
             "query-entityCreated",
-            "query-entityUpdated"),
+            "query-entityUpdated",
+            "query-entityInheritedUpdated"),
         signalIds(triggerModel(EVENT_TRIGGER, "webhook")));
   }
 

@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box, Typography } from '@openmetadata/ui-core-components';
+import { Badge, Box, Typography } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import { toString } from 'lodash';
 import { forwardRef } from 'react';
@@ -22,127 +22,165 @@ import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getUserPath } from '../../../utils/RouterUtils';
 import { getSettingsLink } from '../../../utils/SettingsModalLinkUtils';
 import UserPopOverCard from '../../common/PopOverCard/UserPopOverCard';
-import { EntityVersionButtonProps } from './EntityVersionTimeline.interface';
+import { VersionButtonProps } from './EntityVersionTimeline.interface';
+import { getInteractiveProps } from './VersionButton.utils';
 
-export const VersionButton = forwardRef<
-  HTMLDivElement,
-  EntityVersionButtonProps
->(
+const VersionAuthor = ({
+  updatedBy,
+  impersonatedBy,
+  updatedAt,
+}: Pick<
+  VersionButtonProps['version'],
+  'updatedBy' | 'impersonatedBy' | 'updatedAt'
+>) => {
+  const { t } = useTranslation();
+  // Older CSV imports stored the importer's name in both writer fields.
+  const impersonatingBot =
+    impersonatedBy === updatedBy ? undefined : impersonatedBy;
+  const [, , user] = useUserProfile({
+    permission: Boolean(updatedBy),
+    name: updatedBy,
+  });
+  const [, , impersonator] = useUserProfile({
+    permission: Boolean(impersonatingBot),
+    name: impersonatingBot ?? '',
+  });
+
+  return (
+    <>
+      {updatedBy ? (
+        <Box align="center" gap={2} wrap="wrap">
+          <UserPopOverCard profileWidth={16} userName={updatedBy}>
+            <Link
+              className="tw:text-xs tw:font-medium"
+              to={getSettingsLink(getUserPath(updatedBy))}>
+              {getEntityName(user)}
+            </Link>
+          </UserPopOverCard>
+          <Typography color="quaternary" size="text-xs">
+            ·
+          </Typography>
+          <Typography color="quaternary" size="text-xs">
+            {formatDateTime(updatedAt)}
+          </Typography>
+        </Box>
+      ) : null}
+      {impersonatingBot ? (
+        <Box
+          align="center"
+          data-testid="version-impersonated-by"
+          gap={1}
+          wrap="wrap">
+          <Typography size="text-xs">
+            {t('label.impersonated-by-with-colon')}
+          </Typography>
+          <UserPopOverCard profileWidth={16} userName={impersonatingBot}>
+            <Link
+              className="tw:text-xs"
+              to={getSettingsLink(getUserPath(impersonatingBot))}>
+              {getEntityName(impersonator) || impersonatingBot}
+            </Link>
+          </UserPopOverCard>
+        </Box>
+      ) : null}
+    </>
+  );
+};
+
+/**
+ * One row of a version-history timeline: dot and connector, version title with
+ * Major / Current badges, change summary, author and date. Shared by the entity
+ * version timeline and the Persona AI context version history. Without
+ * `onVersionSelect` the row is read-only.
+ */
+export const VersionButton = forwardRef<HTMLDivElement, VersionButtonProps>(
   (
-    { version, onVersionSelect, selected, isMajorVersion, className, summary },
+    {
+      version,
+      onVersionSelect,
+      selected = false,
+      isMajorVersion = false,
+      hasNext = false,
+      label,
+      action,
+      className,
+      summary,
+    },
     ref
   ) => {
     const { t } = useTranslation();
-
-    const {
-      updatedBy,
-      impersonatedBy,
-      version: versionNumber,
-      updatedAt,
-    } = version;
-    // Older CSV imports stored the importer's name in both writer fields.
-    const impersonatingBot =
-      impersonatedBy === updatedBy ? undefined : impersonatedBy;
-    const [, , user] = useUserProfile({
-      permission: true,
-      name: updatedBy,
-    });
-    const [, , impersonator] = useUserProfile({
-      permission: Boolean(impersonatingBot),
-      name: impersonatingBot ?? '',
-    });
-
-    const versionText = `v${Number.parseFloat(toString(versionNumber)).toFixed(
-      1
-    )}`;
+    const number = Number.parseFloat(toString(version.version)).toFixed(1);
+    const versionText = `v${number}`;
+    const select = onVersionSelect
+      ? () => onVersionSelect(toString(version.version))
+      : undefined;
 
     return (
       <div
-        aria-label={versionText}
+        // A labelled row reads like the version header: `v1 · 0.2` → name, then the bare number.
+        aria-label={label ? `${label} ${number}` : versionText}
         className={classNames(
-          'timeline-content p-b-md cursor-pointer',
+          'tw:group tw:flex tw:gap-3',
+          { 'tw:cursor-pointer': select },
           className
         )}
         data-testid={`version-entry-${versionText}`}
         ref={ref}
-        role="button"
-        tabIndex={0}
-        onClick={() => onVersionSelect(toString(versionNumber))}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            onVersionSelect(toString(versionNumber));
-          }
-        }}>
-        <div className="timeline-wrapper">
+        {...getInteractiveProps(select)}>
+        <Box align="center" className="tw:shrink-0" direction="col">
           <span
             className={classNames(
-              'timeline-rounder',
+              'tw:mt-0.5 tw:flex tw:size-4.5 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:border-3',
+              selected ? 'tw:border-brand-solid' : 'tw:border-utility-brand-200'
+            )}
+            data-testid={`version-selector-${versionText}`}>
+            {selected ? (
+              <span className="tw:size-2 tw:rounded-full tw:bg-brand-solid" />
+            ) : null}
+          </span>
+          <span
+            className={classNames(
+              'tw:w-0.5 tw:flex-1 tw:bg-utility-brand-200',
               {
-                selected,
-              },
-              {
-                major: isMajorVersion,
+                'tw:group-last:hidden': !hasNext,
               }
             )}
-            data-testid={`version-selector-${versionText}`}
+            data-testid={`version-connector-${versionText}`}
           />
-          <span className={classNames('timeline-line')} />
-        </div>
-        <div>
-          <Typography
-            className={classNames('d-flex font-medium', {
-              'text-primary': selected,
-            })}>
-            <span>{versionText}</span>
-            {isMajorVersion ? (
-              <span
-                className="m-l-xs text-xs font-medium text-grey-body tw-bg-tag p-x-xs p-y-xss bg-grey rounded-4"
-                style={{ backgroundColor: '#EEEAF8' }}>
-                {t('label.major')}
-              </span>
-            ) : null}
-          </Typography>
+        </Box>
+        <Box className="tw:mb-5 tw:min-w-0 tw:flex-1" direction="col" gap={1}>
+          <Box align="center" gap={2} justify="between">
+            <Box align="center" gap={2} wrap="wrap">
+              <Typography
+                color={selected ? 'brand' : undefined}
+                size="text-sm"
+                weight="semibold">
+                {label ?? versionText}
+              </Typography>
+              {label ? (
+                <Typography color="secondary" size="text-xs">
+                  {number}
+                </Typography>
+              ) : null}
+              {isMajorVersion ? (
+                <Badge color="gray" size="sm">
+                  {t('label.major')}
+                </Badge>
+              ) : null}
+            </Box>
+            {action}
+          </Box>
           <div
-            className={classNames('text-xs font-normal tw:wrap-break-word', {
-              'diff-description': selected,
-            })}
+            className="tw:text-xs tw:text-secondary tw:wrap-break-word"
             data-testid="version-change-description">
             {summary}
           </div>
-          <div className="text-xs d-flex gap-1 items-center flex-wrap">
-            <UserPopOverCard
-              className="font-italic"
-              profileWidth={16}
-              userName={updatedBy}>
-              <Link
-                className="thread-author m-r-xss"
-                to={getSettingsLink(getUserPath(updatedBy))}>
-                {getEntityName(user)}
-              </Link>
-            </UserPopOverCard>
-            <span className="font-medium font-italic version-timestamp">
-              {formatDateTime(updatedAt)}
-            </span>
-          </div>
-          {impersonatingBot ? (
-            <Box
-              align="center"
-              data-testid="version-impersonated-by"
-              gap={1}
-              wrap="wrap">
-              <Typography size="text-xs">
-                {t('label.impersonated-by-with-colon')}
-              </Typography>
-              <UserPopOverCard profileWidth={16} userName={impersonatingBot}>
-                <Link
-                  className="tw:text-xs"
-                  to={getSettingsLink(getUserPath(impersonatingBot))}>
-                  {getEntityName(impersonator) || impersonatingBot}
-                </Link>
-              </UserPopOverCard>
-            </Box>
-          ) : null}
-        </div>
+          <VersionAuthor
+            impersonatedBy={version.impersonatedBy}
+            updatedAt={version.updatedAt}
+            updatedBy={version.updatedBy}
+          />
+        </Box>
       </div>
     );
   }

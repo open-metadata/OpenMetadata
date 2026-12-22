@@ -11,6 +11,7 @@ import static org.openmetadata.it.util.UriTestUtils.encodeURIComponent;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -159,6 +160,41 @@ public class SubResourceAuthorizationIT {
       assertColumnFields(noProfile, path, false, true);
       assertColumnFields(noTests, path, true, false);
     }
+  }
+
+  /**
+   * A profile-metric sort ranks columns by their profiles, so a caller without ViewDataProfile gets
+   * the default name order on every paged column read rather than the hidden ranking
+   * (ADR:2026-12-16-table-columns-page-by-profile-metric).
+   */
+  @Test
+  void tableColumnSort_byProfileMetric_needsViewDataProfile(TestNamespace ns) {
+    Table table = createTable(ns);
+    addColumnProfileAndMetric(table, "name");
+    OpenMetadataClient noProfile =
+        DenyPolicyPrincipals.clientDenied(
+            ns.shortPrefix("sortprofile"), "table", MetadataOperation.VIEW_DATA_PROFILE);
+    String sort = "sortBy=valuesCount&sortOrder=asc";
+    String fqn = encodeURIComponent(table.getFullyQualifiedName());
+    List<String> paths =
+        List.of(
+            "/v1/tables/" + table.getId() + "/columns?" + sort,
+            "/v1/tables/name/" + fqn + "/columns?" + sort,
+            "/v1/tables/" + table.getId() + "/columns/search?" + sort,
+            "/v1/tables/name/" + fqn + "/columns/search?" + sort);
+
+    for (String path : paths) {
+      assertEquals(List.of("name", "id"), columnNames(SdkClients.adminClient(), path), path);
+      assertEquals(List.of("id", "name"), columnNames(noProfile, path), path);
+    }
+  }
+
+  private static List<String> columnNames(OpenMetadataClient client, String path) {
+    List<String> names = new ArrayList<>();
+    JsonUtils.readTree(client.getHttpClient().executeForString(HttpMethod.GET, path, null))
+        .path("data")
+        .forEach(column -> names.add(column.path("name").asText()));
+    return names;
   }
 
   /**
@@ -640,8 +676,8 @@ public class SubResourceAuthorizationIT {
   }
 
   /**
-   * Search lineage finds its root by FQN alone; {@code type} only shapes the traversal. The root
-   * check must hold whatever type is sent: none, a wrong one, or none on the other search endpoints.
+   * The root check must hold whatever type is sent: none (resolved from search), or none on the
+   * other search endpoints. A wrong type resolves no entity, so it is a 404, never the root's graph.
    */
   @Test
   void lineageSearch_checksTheIndexedRootWhateverTypeIsSent(TestNamespace ns) {
@@ -664,10 +700,15 @@ public class SubResourceAuthorizationIT {
         .ignoreExceptions()
         .until(() -> adminGet(untyped).contains(sensitive.getId().toString()));
 
+    assertHttpStatusFor(
+        denied,
+        404,
+        HttpMethod.GET,
+        "/v1/lineage/getLineage?type=dashboard&upstreamDepth=1&downstreamDepth=1&fqn=" + fqn,
+        null);
     for (String path :
         List.of(
             untyped,
-            "/v1/lineage/getLineage?type=dashboard&upstreamDepth=1&downstreamDepth=1&fqn=" + fqn,
             "/v1/lineage/getLineage/Downstream?fqn=" + fqn,
             "/v1/lineage/getPaginationInfo?fqn=" + fqn,
             "/v1/lineage/export?upstreamDepth=1&downstreamDepth=1&fqn=" + fqn)) {

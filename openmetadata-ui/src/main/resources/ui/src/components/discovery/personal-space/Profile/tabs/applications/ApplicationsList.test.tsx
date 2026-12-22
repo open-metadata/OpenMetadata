@@ -94,6 +94,14 @@ describe('ApplicationsList', () => {
     ).toBeInTheDocument();
   });
 
+  it('requests 48 apps per page by default', async () => {
+    await renderList();
+
+    expect(getApplicationList).toHaveBeenCalledWith(
+      expect.objectContaining({ limit: 48 })
+    );
+  });
+
   it('marks a runtime-disabled app as unavailable', async () => {
     await renderList();
 

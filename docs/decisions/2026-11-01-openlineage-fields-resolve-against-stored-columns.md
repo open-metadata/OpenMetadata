@@ -29,7 +29,7 @@ not quoted.
   what `replace_separators` in `custom_basemodel_validation.py` produces: `::`, `>`, `"`, newline,
   carriage return and tab become `__reserved__colon__`, `__reserved__arrow__`,
   `__reserved__quote__`, `__reserved__newline__`, `__reserved__carriage_return__` and
-  `__reserved__tab__`.
+  `__reserved__tab__`, and every other character in `\x00`-`\x1f` becomes `__reserved__x<hh>__`.
 
 ## Consequences
 - A later metadata ingestion updates a column created from an event instead of adding a second one.
@@ -47,6 +47,6 @@ characters #30211 refuses, so a table with any other control character in a colu
 vertical tab, was rejected whole. Every other character in `\x00`-`\x1f` is now stored as
 `__reserved__x<hh>__`, its code in two lower-case hex digits (`\x0b` is `__reserved__x0b__`), and
 decoded back on fetch. Newline, carriage return and tab keep their named keywords, so names stored
-before this still match. `OpenLineageColumnMapper.toStoredName` is left as it was, so an
-OpenLineage field holding one of these characters does not yet match its stored column; it
-takes the hex form when that case is reported.
+before this still match. `OpenLineageColumnMapper.toStoredName` writes the same hex form, so an
+OpenLineage field holding one of these characters reaches its stored column, and a column created
+from an event takes the name a later metadata ingestion stores.

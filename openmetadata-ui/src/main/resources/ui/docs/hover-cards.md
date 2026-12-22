@@ -110,7 +110,19 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
   priority order and let the card cut.
 
 - **Tier** is stored as a `Tier.*` classification tag; the card shows it as a "Tier" pill and
-  leaves it out of the Tags row, so it never takes a chip slot.
+  leaves it out of the Tags row, so it never takes a chip slot. The pill names its tag
+  (`linksTo`), so its value links to the tag page.
+- **Links.** What a card names links to its page: tag and glossary term chips, domain and metric
+  chips, `refs` chips (teams, roles, a persona), the owners, and a pill with `linksTo`. Configs only
+  say what an item names (a `TagLabel`, an `EntityReference`, `linksTo: { type, fqn }`);
+  `EntityHoverCardDetails` turns that into an `href` with `getEntityPageHref`, which gives none for
+  a type with no page. Plain facts stay static (a data type, a constraint, a method, counts,
+  dates, status, path, title), as does a `visualTags` chip, the card's own subject. A deleted
+  entity's card links nothing, and a no-access card has no rows. Owners link to their profile but
+  open no owner hover card (`Owner interactive="links"`), so no second card opens over this one;
+  pressing a link closes the card. Tab from the trigger enters the card's links, Tab past the last
+  one leaves it, Shift+Tab from the first returns to the trigger and Escape closes it
+  (ADR:2026-12-11-the-entity-hover-card-links-what-it-names).
 - A live fact can return a `strip` (`{ tone, label }`); the card shows it below the card on a tinted
   frame. The Table config uses it for the most severe open incident on the table's test cases.
 

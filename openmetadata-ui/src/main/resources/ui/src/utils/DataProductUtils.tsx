@@ -135,6 +135,8 @@ export interface DataProductDetailPageTabProps {
   handleAssetSave: () => void;
   feedCount: FeedCounts;
   getEntityFeedCount: () => void;
+  // Takes the counts the feed tab reloads after a task on the data product is decided.
+  handleFeedCount?: (feedCount: FeedCounts) => void;
   // Reloads the data product after a task on it is decided, so its status and fields are current.
   onUpdateEntityDetails?: () => void;
   labelMap?: Record<EntityTabs, string>;
@@ -184,6 +186,7 @@ type DataProductNonVersionTabsProps = Pick<
   | 'feedCount'
   | 'getEntityFeedCount'
   | 'handleAssetClick'
+  | 'handleFeedCount'
   | 'handleAssetSave'
   | 'labelMap'
   | 'onUpdateEntityDetails'
@@ -219,6 +222,7 @@ const getDataProductNonVersionTabs = ({
   getEntityFeedCount,
   handleAssetClick,
   handleAssetSave,
+  handleFeedCount,
   labelMap,
   onUpdateEntityDetails,
   previewAsset,
@@ -249,6 +253,7 @@ const getDataProductNonVersionTabs = ({
           owners={dataProduct.owners}
           onFeedUpdate={getEntityFeedCount}
           onUpdateEntityDetails={onUpdateEntityDetails}
+          onUpdateFeedCount={handleFeedCount}
         />
       </ActivityFeedProvider>
     ),
@@ -389,6 +394,7 @@ export const getDataProductDetailTabs = ({
   handleAssetSave,
   feedCount,
   getEntityFeedCount,
+  handleFeedCount,
   labelMap,
   onUpdateEntityDetails,
 }: DataProductDetailPageTabProps) => {
@@ -419,6 +425,7 @@ export const getDataProductDetailTabs = ({
           getEntityFeedCount,
           handleAssetClick,
           handleAssetSave,
+          handleFeedCount,
           labelMap,
           onUpdateEntityDetails,
           previewAsset,

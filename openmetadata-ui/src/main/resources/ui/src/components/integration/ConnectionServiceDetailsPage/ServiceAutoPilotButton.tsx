@@ -11,11 +11,7 @@
  *  limitations under the License.
  */
 
-import {
-  Button,
-  Tooltip,
-  TooltipTrigger,
-} from '@openmetadata/ui-core-components';
+import { Button, Tooltip } from '@openmetadata/ui-core-components';
 import { Trigger } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
 import { AUTO_PILOT_APP_NAME } from '../../../constants/Applications.constant';
@@ -63,18 +59,16 @@ const ServiceAutoPilotButton = ({
     <Tooltip
       placement="top"
       title={disabledMessage ?? t('message.trigger-auto-pilot-application')}>
-      <TooltipTrigger>
-        <Button
-          color="primary"
-          data-testid="trigger-auto-pilot-application-button"
-          iconLeading={Trigger}
-          isDisabled={isDisabled}
-          isLoading={isLoading}
-          size="sm"
-          onPress={onTrigger}>
-          {t('label.trigger-entity', { entity: t('label.auto-pilot') })}
-        </Button>
-      </TooltipTrigger>
+      <Button
+        color="primary"
+        data-testid="trigger-auto-pilot-application-button"
+        iconLeading={Trigger}
+        isDisabled={isDisabled}
+        isLoading={isLoading}
+        size="sm"
+        onPress={onTrigger}>
+        {t('label.trigger-entity', { entity: t('label.auto-pilot') })}
+      </Button>
     </Tooltip>
   );
 };
