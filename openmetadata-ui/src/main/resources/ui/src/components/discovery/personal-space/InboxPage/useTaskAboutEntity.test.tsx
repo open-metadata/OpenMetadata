@@ -141,21 +141,76 @@ describe('useTaskAboutEntity', () => {
       ...INCIDENT_TASK,
       payload: { testCaseResolutionStatusId: 'old-state' },
     } as unknown as Task;
-    const BEFORE = { id: 's1', timestamp: 1, severity: 'Severity4' };
-    const AFTER = { id: 's2', timestamp: 2, severity: 'Severity1' };
-
-    it('merges the history kept under both ids', async () => {
+    const user = (id: string) => ({ assignee: { id, type: 'user' } });
+    const record = (timestamp: number, type: string, details?: object) => ({
+      id: `s${timestamp}`,
+      timestamp,
+      testCaseResolutionStatusType: type,
+      testCaseResolutionStatusDetails: details,
+      severity: `Severity${timestamp}`,
+    });
+    const serveHistory = (before: object[], after: object[]) =>
       mockGetIncidents.mockImplementation(async (stateId: string) => ({
-        data: [stateId === 't1' ? AFTER : BEFORE],
+        data: [...(stateId === 't1' ? after : before)].reverse(),
       }));
+    const OPENED = record(1, 'New');
+    const ASSIGNED = record(2, 'Assigned', user('dana'));
+
+    // The upgrade writes a second New, then repeats the last old step.
+    it.each([
+      ['an assigned incident', [OPENED, ASSIGNED], ASSIGNED],
+      [
+        'an acknowledged incident',
+        [OPENED, record(2, 'Ack')],
+        record(2, 'Ack'),
+      ],
+    ])(
+      'hides the steps the upgrade repeated for %s',
+      async (_, before, last) => {
+        const resolved = record(5, 'Resolved');
+        serveHistory(before, [
+          record(3, 'New'),
+          { ...last, id: 's4', timestamp: 4 },
+          resolved,
+        ]);
+
+        const { result } = renderHook(() => useTaskAboutEntity(MIGRATED_TASK), {
+          wrapper,
+        });
+        await waitFor(() => expect(result.current.about).toBeDefined());
+
+        expect(result.current.about?.incidentStatuses).toEqual([
+          ...before,
+          resolved,
+        ]);
+      }
+    );
+
+    it('keeps a step a user made after the upgrade', async () => {
+      const reassigned = record(4, 'Assigned', user('maria'));
+      serveHistory([OPENED], [record(3, 'New'), reassigned]);
 
       const { result } = renderHook(() => useTaskAboutEntity(MIGRATED_TASK), {
         wrapper,
       });
       await waitFor(() => expect(result.current.about).toBeDefined());
 
-      expect(result.current.about?.incidentStatuses).toEqual([BEFORE, AFTER]);
-      expect(result.current.about?.incidentSeverity).toBe('Severity1');
+      expect(result.current.about?.incidentStatuses).toEqual([
+        OPENED,
+        reassigned,
+      ]);
+    });
+
+    it('reads the severity from the newest record, even a repeated one', async () => {
+      serveHistory([OPENED], [record(3, 'New')]);
+
+      const { result } = renderHook(() => useTaskAboutEntity(MIGRATED_TASK), {
+        wrapper,
+      });
+      await waitFor(() => expect(result.current.about).toBeDefined());
+
+      expect(result.current.about?.incidentStatuses).toEqual([OPENED]);
+      expect(result.current.about?.incidentSeverity).toBe('Severity3');
     });
 
     it('shows no history rather than half of it when one read fails', async () => {
@@ -164,7 +219,7 @@ describe('useTaskAboutEntity', () => {
           throw new Error('down');
         }
 
-        return { data: [BEFORE] };
+        return { data: [OPENED] };
       });
 
       const { result } = renderHook(() => useTaskAboutEntity(MIGRATED_TASK), {

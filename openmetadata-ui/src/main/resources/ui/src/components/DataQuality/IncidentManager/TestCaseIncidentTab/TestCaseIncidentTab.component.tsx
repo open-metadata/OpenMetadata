@@ -226,11 +226,13 @@ const TestCaseIncidentTab = () => {
   const incidentStateId = getIncidentStateId(selectedTask);
   const { addStatuses } = useIncidentHistory(incidentStateId, false);
   const publishIncidentStatus = async () => {
-    if (!incidentStateId) {
+    if (!incidentStateId || !selectedTask) {
       return;
     }
     try {
-      const { data } = await getListTestCaseIncidentByStateId(incidentStateId, {
+      // The workflow files every new status under the task id, also for a
+      // migrated incident whose older history sits under another state id.
+      const { data } = await getListTestCaseIncidentByStateId(selectedTask.id, {
         limit: 1,
       });
       const latest = first(data);

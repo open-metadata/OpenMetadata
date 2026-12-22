@@ -333,13 +333,23 @@ export const useTestCaseIncidentHeader = ({
   useEffect(() => {
     const status = last(testCaseResolutionStatus);
 
-    if (status?.stateId === incidentStateId) {
+    // A migrated incident's newer statuses carry the task id, its older ones the
+    // payload's state id; both belong to this incident.
+    if (
+      status?.stateId &&
+      [incidentStateId, incidentTaskId].includes(status.stateId)
+    ) {
       setTestCaseStatusData(status);
       // Refresh the open-task count on any transition: resolving closes a task and
       // reopening opens one, so gating on Resolved left the tab badge stale after reopen.
       fetchTaskCount();
     }
-  }, [testCaseResolutionStatus, incidentStateId, fetchTaskCount]);
+  }, [
+    testCaseResolutionStatus,
+    incidentStateId,
+    incidentTaskId,
+    fetchTaskCount,
+  ]);
 
   useEffect(() => {
     const inlineStatus = testCaseData?.incidentStatus;

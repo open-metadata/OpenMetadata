@@ -57,26 +57,52 @@ const expectTaskListRequest = (statusGroup: TaskStatusGroup) =>
 jest.mock(
   '../../../discovery/personal-space/InboxPage/components/TaskDetailPanel',
   () =>
-    jest.fn().mockImplementation(({ taskId, fallbackTask, onResolved }) => (
-      <div>
-        TaskDetailPanel
-        <span data-testid="incident-detail-id">{taskId}</span>
-        <button
-          data-testid="resolve-btn"
-          onClick={() =>
-            onResolved({ ...fallbackTask, status: TaskEntityStatus.Completed })
-          }>
-          Resolve
-        </button>
-        <button
-          data-testid="ack-btn"
-          onClick={() =>
-            onResolved({ ...fallbackTask, status: TaskEntityStatus.InProgress })
-          }>
-          Ack
-        </button>
-      </div>
-    ))
+    jest
+      .fn()
+      .mockImplementation(
+        ({
+          taskId,
+          fallbackTask,
+          onResolved,
+          onTaskUpdated,
+          onCommentsChanged,
+        }) => (
+          <div>
+            TaskDetailPanel
+            <span data-testid="incident-detail-id">{taskId}</span>
+            <button
+              data-testid="resolve-btn"
+              onClick={() =>
+                onResolved({
+                  ...fallbackTask,
+                  status: TaskEntityStatus.Completed,
+                })
+              }>
+              Resolve
+            </button>
+            <button
+              data-testid="ack-btn"
+              onClick={() =>
+                onResolved({
+                  ...fallbackTask,
+                  status: TaskEntityStatus.InProgress,
+                })
+              }>
+              Ack
+            </button>
+            <button
+              data-testid="reassign-btn"
+              onClick={() => onTaskUpdated(fallbackTask)}>
+              Reassign
+            </button>
+            <button
+              data-testid="comment-btn"
+              onClick={() => onCommentsChanged(fallbackTask)}>
+              Comment
+            </button>
+          </div>
+        )
+      )
 );
 jest.mock('../../../common/Loader/Loader', () => {
   return jest.fn().mockImplementation(() => <div>Loader</div>);
@@ -294,6 +320,38 @@ describe('TestCaseIssueTab', () => {
       )
     );
     expectTaskListRequest(TaskStatusGroup.Open);
+  });
+
+  it('reads the new status and the list again after a reassign', async () => {
+    mockUseActivityFeedProviderValue.selectedTask = {
+      ...MOCK_TASK_DATA[0],
+      type: TaskEntityType.TestCaseResolution,
+      payload: { testCaseResolutionStatusId: 'pre-upgrade-state' },
+    } as unknown as Task;
+    renderWithQueryClient(<TestCaseIncidentTab />);
+    await screen.findByTestId('reassign-btn');
+    (listTasks as jest.Mock).mockClear();
+
+    fireEvent.click(screen.getByTestId('reassign-btn'));
+
+    // New statuses are filed under the task id, never the payload's.
+    await waitFor(() =>
+      expect(getListTestCaseIncidentByStateId).toHaveBeenLastCalledWith(
+        MOCK_TASK_DATA[0].id,
+        { limit: 1 }
+      )
+    );
+    await waitFor(() => expect(listTasks).toHaveBeenCalled());
+  });
+
+  it('reads the list again when a comment changes', async () => {
+    renderWithQueryClient(<TestCaseIncidentTab />);
+    await screen.findByTestId('comment-btn');
+    (listTasks as jest.Mock).mockClear();
+
+    fireEvent.click(screen.getByTestId('comment-btn'));
+
+    await waitFor(() => expect(listTasks).toHaveBeenCalled());
   });
 
   it('says so when the new status cannot be read for the page header', async () => {

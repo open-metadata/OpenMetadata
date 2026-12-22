@@ -258,6 +258,7 @@ jest.mock('./TaskDetailSummary', () => ({
 }));
 
 jest.mock('../useTaskAboutEntity', () => ({
+  TASK_ABOUT_ENTITY_QUERY_KEY: 'about-entity',
   useTaskAboutEntity: () => ({ about: undefined, isLoading: false }),
 }));
 
@@ -751,6 +752,10 @@ describe('TaskDetailPanel', () => {
     );
 
     expect(mockGetTaskById).toHaveBeenCalledTimes(2);
+    // Its timeline is read separately, so it has to be refreshed as well.
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ['about-entity'],
+    });
   });
 
   // Two header changes can land during one reload. The first answer is already

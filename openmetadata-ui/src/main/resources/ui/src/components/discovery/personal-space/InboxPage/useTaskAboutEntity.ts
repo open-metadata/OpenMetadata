@@ -12,10 +12,14 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { last, sortBy, uniqBy } from 'lodash';
+import { last, sortBy } from 'lodash';
 import { EntityType, TabSpecificField } from '../../../../enums/entity.enum';
 import { LineageDirection } from '../../../../generated/api/lineage/lineageDirection';
 import { Task } from '../../../../generated/entity/tasks/task';
+import {
+  TestCaseResolutionStatus,
+  TestCaseResolutionStatusTypes,
+} from '../../../../generated/tests/testCaseResolutionStatus';
 import { getIncidentStateId } from '../../../../hooks/useIncidentHistory';
 import { getListTestCaseIncidentByStateId } from '../../../../rest/incidentManagerAPI';
 import { getLineageByEntityCount } from '../../../../rest/lineageAPI';
@@ -66,26 +70,54 @@ const getAboutTarget = (task?: Task): TaskAboutTarget | undefined => {
     : undefined;
 };
 
-/** The test case's own context: what it tests, and against which table. */
+const readIncidentStatuses = (stateId: string) =>
+  getListTestCaseIncidentByStateId(stateId).then(({ data }) =>
+    sortBy(data, 'timestamp')
+  );
+
+const isSameStep = (
+  first?: TestCaseResolutionStatus,
+  second?: TestCaseResolutionStatus
+) =>
+  first?.testCaseResolutionStatusType ===
+    second?.testCaseResolutionStatusType &&
+  first?.testCaseResolutionStatusDetails?.assignee?.id ===
+    second?.testCaseResolutionStatusDetails?.assignee?.id;
+
+// The upgrade restarts a migrated incident's workflow, which records a second
+// New and then repeats the last old step (MigrationUtil v200,
+// applyMigratedIncidentState). Neither is something a user did.
+const dropReplayedSteps = (
+  before: TestCaseResolutionStatus[],
+  after: TestCaseResolutionStatus[]
+) => {
+  const opening =
+    after[0]?.testCaseResolutionStatusType === TestCaseResolutionStatusTypes.New
+      ? 1
+      : 0;
+  const replayed = isSameStep(after[opening], last(before)) ? 1 : 0;
+
+  return after.slice(opening + replayed);
+};
+
 // The incident's status history, oldest first. It drives the timeline and the
 // severity tile; a failed read just leaves both to what the task itself records.
 // An incident migrated from a thread keeps its pre-upgrade records under the
 // payload's state id, while the workflow files later ones under the task id, so
-// both are read and merged. If either read fails, neither is shown: half a
-// history would look complete. There are at most two ids, so one read each.
-const fetchIncidentStatuses = (stateIds: string[]) =>
-  Promise.all(
-    stateIds.map((stateId) => getListTestCaseIncidentByStateId(stateId))
-  )
-    .then((reads) =>
-      sortBy(
-        uniqBy(
-          reads.flatMap(({ data }) => data),
-          'id'
-        ),
-        'timestamp'
-      )
-    )
+// both are read and joined. If either read fails, neither is shown: half a
+// history would look complete.
+const fetchIncidentStatuses = ([stateId, taskId]: string[]) =>
+  Promise.all([
+    readIncidentStatuses(stateId),
+    taskId ? readIncidentStatuses(taskId) : [],
+  ])
+    .then(([before, after]) => ({
+      // A severity edit lands on the newest record, a replayed one included.
+      incidentSeverity: last([...before, ...after])?.severity,
+      incidentStatuses: before.length
+        ? [...before, ...dropReplayedSteps(before, after)]
+        : after,
+    }))
     .catch(() => undefined);
 
 // A test case carries no tier of its own; the tier that matters is the tested
@@ -97,13 +129,14 @@ const fetchTableTier = (tableFqn?: string) =>
         .catch(() => undefined)
     : Promise.resolve(undefined);
 
+// The test case's own context: what it tests, and against which table.
 // Fetched directly rather than through `getEntityByFqnUtil`, whose test-case
 // handler asks for owners only and so never returns the test definition.
 const fetchTestCaseContext = async (
   fqn: string,
   stateIds: string[]
 ): Promise<TaskAboutEntity> => {
-  const [testCase, incidentStatuses] = await Promise.all([
+  const [testCase, history] = await Promise.all([
     getTestCaseByFqn(fqn, {
       fields: [TabSpecificField.OWNERS, TabSpecificField.TEST_DEFINITION],
     }),
@@ -118,8 +151,7 @@ const fetchTestCaseContext = async (
     tier: await fetchTableTier(testCaseTableFqn),
     testCase,
     testCaseTableFqn,
-    incidentSeverity: last(incidentStatuses)?.severity,
-    incidentStatuses,
+    ...history,
   };
 };
 
