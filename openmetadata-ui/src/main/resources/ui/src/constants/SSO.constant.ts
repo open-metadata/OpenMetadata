@@ -778,6 +778,7 @@ export const COMMON_FIELD_TITLES = {
   },
   clientType: {
     'ui:title': 'Client Type',
+    'ui:enumNames': ['Public', 'Confidential'],
     'ui:widget': 'radio',
     'ui:options': {
       inline: true,
