@@ -611,64 +611,98 @@ class ChildChunkAccessRefreshTest {
    */
   @Test
   void anErrorThatEndsARefreshReportsItFailedAndStillPropagates() {
-    List<RuntimeException> escaped = new ArrayList<>();
-    List<String> handedBack = new ArrayList<>();
-    ChildChunkAccessRefresh children =
-        new ChildChunkAccessRefresh(
-            () -> vectorService,
-            pages(List.of()),
+    final List<String> reported = new ArrayList<>();
+    final ChildChunkAccessRefresh children =
+        withLanes(
             (entities, operation, work) -> {
               throw new OutOfMemoryError("no room to list the children");
-            },
-            (type, ids) -> List.of(),
-            asThePoolThreadRuns(escaped));
+            });
 
     final OutOfMemoryError thrown =
-        assertThrows(
-            OutOfMemoryError.class,
-            () ->
-                children.schedule(
-                    Refresh.ofEntities(
-                        refs(table()),
-                        () -> handedBack.add("failed"),
-                        () -> handedBack.add("completed"),
-                        () -> handedBack.add("released"))));
+        assertThrows(OutOfMemoryError.class, () -> children.schedule(reportingTo(reported)));
 
     assertEquals("no room to list the children", thrown.getMessage());
-    assertEquals(List.of("failed"), handedBack);
+    assertEquals(List.of("failed"), reported);
     assertEquals(1, missed("failed"));
   }
 
   /** A report that fails while an error ends a refresh does not replace that error. */
   @Test
   void aReportThatFailsWhileAnErrorEndsARefreshDoesNotMaskTheError() {
-    List<RuntimeException> escaped = new ArrayList<>();
-    ChildChunkAccessRefresh children =
-        new ChildChunkAccessRefresh(
-            () -> vectorService,
-            pages(List.of()),
+    final ChildChunkAccessRefresh children =
+        withLanes(
             (entities, operation, work) -> {
               throw new OutOfMemoryError("no room to list the children");
-            },
-            (type, ids) -> List.of(),
-            asThePoolThreadRuns(escaped));
+            });
+    final Runnable failingReport =
+        () -> {
+          throw new StackOverflowError("the report itself failed");
+        };
 
     final OutOfMemoryError thrown =
         assertThrows(
             OutOfMemoryError.class,
             () ->
                 children.schedule(
-                    Refresh.ofEntities(
-                        refs(table()),
-                        () -> {
-                          throw new StackOverflowError("the report itself failed");
-                        },
-                        () -> {},
-                        () -> {})));
+                    Refresh.ofEntities(refs(table()), failingReport, () -> {}, () -> {})));
 
     assertEquals("no room to list the children", thrown.getMessage());
     assertEquals(1, thrown.getSuppressed().length);
     assertEquals("the report itself failed", thrown.getSuppressed()[0].getMessage());
+  }
+
+  /** An error while a failure is logged does not keep that failure from being reported. */
+  @Test
+  void anErrorWhileAFailureIsLoggedStillReportsTheRefreshFailed() {
+    final List<String> reported = new ArrayList<>();
+    final IllegalStateException unloggable =
+        new IllegalStateException() {
+          @Override
+          public String getMessage() {
+            throw new OutOfMemoryError("no room for the log line");
+          }
+        };
+    final ChildChunkAccessRefresh children =
+        withLanes(
+            (entities, operation, work) -> {
+              throw unloggable;
+            });
+
+    assertThrows(OutOfMemoryError.class, () -> children.schedule(reportingTo(reported)));
+
+    assertEquals(List.of("failed"), reported);
+  }
+
+  /** A pool that cannot start its thread may keep the change, which must not run as well. */
+  @Test
+  void aChangeWhoseExecutorThrowsAnErrorIsReportedFailedOnce() {
+    final List<String> reported = new ArrayList<>();
+    final List<Runnable> kept = new ArrayList<>();
+    final Executor noThread =
+        command -> {
+          kept.add(command);
+          throw new OutOfMemoryError("unable to create native thread");
+        };
+    final ChildChunkAccessRefresh children =
+        refresh(pages(List.of()), (type, ids) -> List.of(), noThread);
+
+    assertThrows(OutOfMemoryError.class, () -> children.schedule(reportingTo(reported)));
+    kept.getFirst().run();
+
+    assertEquals(List.of("failed"), reported);
+  }
+
+  private ChildChunkAccessRefresh withLanes(final ChildChunkAccessRefresh.Lanes lanes) {
+    return new ChildChunkAccessRefresh(
+        () -> vectorService, pages(List.of()), lanes, (type, ids) -> List.of(), INLINE);
+  }
+
+  private static Refresh reportingTo(final List<String> reported) {
+    return Refresh.ofEntities(
+        refs(table()),
+        () -> reported.add("failed"),
+        () -> reported.add("completed"),
+        () -> reported.add("released"));
   }
 
   /** A refresh its thread is interrupted in, as at a stop, leaves the change on the retry queue. */
@@ -712,9 +746,7 @@ class ChildChunkAccessRefreshTest {
             },
             (type, ids) -> List.of(),
             asThePoolThreadRuns(escaped))
-        .schedule(
-            Refresh.ofEntities(
-                refs(table()), () -> handedBack.add("failed"), () -> handedBack.add("released")));
+        .schedule(reportingTo(handedBack));
     try {
       new ChildChunkAccessRefresh(
               () -> vectorService,
@@ -730,6 +762,7 @@ class ChildChunkAccessRefreshTest {
                   List.of(SCHEMA_CHILDREN),
                   List.of(),
                   () -> handedBack.add("failed"),
+                  () -> handedBack.add("completed"),
                   () -> handedBack.add("released")));
     } finally {
       Thread.interrupted();

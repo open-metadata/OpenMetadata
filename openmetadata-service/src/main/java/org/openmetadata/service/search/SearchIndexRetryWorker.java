@@ -81,8 +81,10 @@ public class SearchIndexRetryWorker implements Managed {
   private static final long STALE_THRESHOLD_MS = 10 * 60 * 1000;
 
   /**
-   * How long a claim handed to the chunk refresh thread is renewed, counted from the hand-off, so
-   * time spent waiting in the refresh thread's queue counts. A holder listing takes up to
+   * How long the claim of a queued rename or delete row (see {@link #replayQueuedChunkRefresh}) is
+   * renewed, counted from its hand-off to the chunk refresh thread, so time spent waiting in that
+   * thread's queue counts. The claim of a replayed parent row has no limit, whether it waits for a
+   * reconcile or only for chunk refreshes. A holder listing takes up to
    * {@code PAGE_WAIT} (10 minutes) a page and the refresh thread works one change at a time; a
    * refresh not finished by this limit is taken to have stopped making progress, and its claim is
    * failed as one attempt.
@@ -217,18 +219,19 @@ public class SearchIndexRetryWorker implements Managed {
         }
       } catch (Throwable failure) {
         // Nothing restarts this thread, so an Error (an OutOfMemoryError, say) must not end it.
-        logLoopFailure(workerId, failure);
+        logWithoutThrowing(
+            () -> LOG.error("Unexpected error in search index retry worker {}", workerId, failure));
         sleep(POLL_INTERVAL_SECONDS);
       }
     }
   }
 
-  private static void logLoopFailure(final int workerId, final Throwable failure) {
+  private static void logWithoutThrowing(final Runnable log) {
     try {
-      LOG.error("Unexpected error in search index retry worker {}", workerId, failure);
+      log.run();
     } catch (Throwable loggingFailure) {
       // Logging allocates and can fail again while the heap is exhausted. Dropping this line is
-      // better than letting the error end the worker.
+      // better than letting the error end the worker or the claim renewal.
     }
   }
 
@@ -648,8 +651,9 @@ public class SearchIndexRetryWorker implements Managed {
   /**
    * A record that waits for the work its replay handed off. It counts the chunk refreshes still to
    * report and whether a queued reconcile is, and ends once the replay has returned and none is
-   * left. A chunk refresh scheduled after it ended, by a reconcile that a stop took over and that
-   * kept running, reports to the retry queue on its own.
+   * left. A chunk refresh can be scheduled after that only by a reconcile that a stop took over and
+   * that kept running. The row was then already given back, or its attempt counted, so only a
+   * failure not yet counted is still recorded, on the retry queue.
    */
   private final class ReconcileClaim implements InheritedReferenceReconciler.ReplayClaim {
     private final HeldClaim held;
@@ -663,7 +667,6 @@ public class SearchIndexRetryWorker implements Managed {
     private boolean chunkFailed;
     private boolean chunkNotRun;
     private boolean failureCounted;
-    private boolean deferred;
 
     ReconcileClaim(final HeldClaim held) {
       this.held = held;
@@ -701,7 +704,7 @@ public class SearchIndexRetryWorker implements Managed {
       if (ended) {
         report =
             new InheritedReferenceReconciler.ChunkRefreshReport(
-                () -> {}, this::failedAfterTheEnd, this::notRunAfterTheEnd);
+                () -> {}, this::failedAfterTheEnd, () -> {});
       } else {
         pendingChunkRefreshes++;
         final AtomicBoolean reported = new AtomicBoolean();
@@ -742,10 +745,8 @@ public class SearchIndexRetryWorker implements Managed {
         recordCountedFailure(record, ChildChunkAccessRefresh.REQUEUE_REASON);
       } else if (reconcileMissed != null) {
         failureCounted = InheritedReferenceReconciler.FAILED.equals(reconcileMissed);
-        deferred = !failureCounted;
         recordReconcileMissed(record, reconcileMissed);
       } else if (chunkNotRun) {
-        deferred = true;
         releaseClaim(record);
       } else {
         completeClaim(record);
@@ -761,18 +762,6 @@ public class SearchIndexRetryWorker implements Managed {
             && STATUS_FAILED.equals(status)) {
           reportExhausted(record, ChildChunkAccessRefresh.REQUEUE_REASON);
         }
-      }
-    }
-
-    // A refresh not run after the claim ended goes back on the row with the attempts it had.
-    private synchronized void notRunAfterTheEnd() {
-      if (!failureCounted && !deferred) {
-        deferred = true;
-        final String status =
-            record.getRetryCount() >= MAX_PROCESSING_ATTEMPTS - 1
-                ? STATUS_PENDING_RETRY_2
-                : STATUS_PENDING_RETRY_1;
-        SearchIndexRetryQueue.enqueueDeferred(collectionDAO, record, status);
       }
     }
   }
@@ -1089,8 +1078,10 @@ public class SearchIndexRetryWorker implements Managed {
       } else if (renewClaim(held.record()) == 0) {
         heldClaims.remove(held);
       }
-    } catch (RuntimeException e) {
-      LOG.warn("Failed to renew a held retry claim: {}", e.getMessage());
+    } catch (Throwable failure) {
+      // One that escapes ends the renewal timer for good, and every held claim would go stale.
+      logWithoutThrowing(
+          () -> LOG.warn("Failed to renew a held retry claim: {}", failure.getMessage()));
     }
   }
 
@@ -1102,8 +1093,9 @@ public class SearchIndexRetryWorker implements Managed {
 
   /**
    * A claim kept for work a replay handed off. A queued rename or delete refresh expires after
-   * {@value #MAX_HELD_CLAIM_MS} ms; a reconcile's claim is kept until the reconcile reports, since
-   * it waits behind the other queued reconciles for as long as they take.
+   * {@value #MAX_HELD_CLAIM_MS} ms; a parent row's claim is kept until its reconcile, if any, and
+   * its chunk refreshes report, since they wait behind the other queued changes for as long as those
+   * take.
    */
   private record HeldClaim(SearchIndexRetryRecord record, long heldSince, boolean expires) {
     static HeldClaim untilExpiry(SearchIndexRetryRecord record, long heldSince) {

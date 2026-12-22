@@ -119,13 +119,13 @@ domains then disagreed with what the API returns.
   ADR:2026-12-14-a-parent-access-change-restamps-its-childrens-chunks-from-the-entity lists only the
   children that name the term in their parent field, and a term below a nested term does not. Those
   pages include soft-deleted terms. A failed chunk refresh of a fresh change queues the term's
-  propagation. During a replay, it records a failure on the claim when the reconcile ends. A first
-  failure reported after completion queues the replay's original payload with its incremented attempt
-  count and backoff (or `FAILED` at the cap); a fresh waiting change retains its attempt budget. A
-  chunk refresh dropped by a server stop, queued or in progress, consumes no attempt, even if its
-  reconcile already completed. The replay is deferred with backoff, and a refresh that fails
-  still consumes an attempt. At a server stop the reconcile is closed before the chunk refresh,
-  because its pages queue chunk refreshes.
+  propagation. During a replay, it counts one attempt on the claim when the claim ends (v10). A first
+  failure reported after a stop gave the row back queues the replay's original payload with its
+  incremented attempt count and backoff (or `FAILED` at the cap); a fresh waiting change retains its
+  attempt budget. A chunk refresh dropped by a server stop, queued or in progress, consumes no
+  attempt, even if its reconcile already finished. The replay is deferred with backoff, and a
+  refresh that fails still consumes an attempt. At a server stop the reconcile is closed before the
+  chunk refresh, because its pages queue chunk refreshes.
 
 ## Consequences
 
@@ -196,6 +196,10 @@ later queued the change again on a new row.
 - Until then the claim is held and renewed like a reconcile's (the timer above, no expiry). A
   server that dies before the reports arrive leaves the claim to go stale, and another server
   replays the row.
-- A chunk refresh scheduled after the claim ended, by a reconcile that a stop took over and that
-  kept running, still reports as before: a failure queues the replay's payload with its counted
-  attempt, a refresh not run queues it with the attempts it had.
+- Only a reconcile that a stop took over and that kept running can schedule a chunk refresh after
+  the claim ended. The row was then already given back, or its attempt counted. A failure not yet
+  counted still queues the replay's payload with its counted attempt; a refresh that was not run
+  writes nothing more.
+- Cost: a new failed change of the same parent joins the held row and is replayed only after the
+  claim ends, so it can wait for the whole chunk refresh queue (one thread, up to 1,000 changes).
+  Before, the row of a replay without a reconcile was free as soon as the replay returned.

@@ -75,9 +75,10 @@ import lombok.extern.slf4j.Slf4j;
  * worker replays each parent's propagation, which queues the reconcile again from the first page;
  * pages that already hold the values are no-ops. A replayed parent goes back to the retry row it
  * was replayed from instead (see {@link ReplayClaim}), and a parent that finishes is reported to
- * it, so that row stays claimed until its reconcile ends. A failed nested chunk refresh counts
- * against the replay's retry budget, even if it reports after the reconcile has ended; one that
- * was not run, because its queue was full or the server stopped, does not.
+ * it; that row stays claimed until its reconcile and every chunk refresh of the replay have
+ * reported. A failed nested chunk refresh counts against the replay's retry budget, even if it
+ * reports after the reconcile has ended; one that was not run, because its queue was full or the
+ * server stopped, does not.
  */
 @Slf4j
 final class InheritedReferenceReconciler {

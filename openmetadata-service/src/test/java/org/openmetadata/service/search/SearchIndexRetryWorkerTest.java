@@ -22,7 +22,6 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -31,6 +30,7 @@ import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.openmetadata.service.search.SearchIndexRetryQueue.STATUS_FAILED;
 import static org.openmetadata.service.search.SearchIndexRetryQueue.STATUS_IN_PROGRESS;
@@ -54,6 +54,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.EntityInterface;
@@ -1089,116 +1091,6 @@ class SearchIndexRetryWorkerTest {
     verify(queue, never()).enqueue(any(), any(), any(), any());
   }
 
-  @Test
-  void aLateChunkRefreshFailureEnqueuesTheCountedAttemptOnlyOnce() throws Exception {
-    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
-    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
-    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
-    when(queue.deleteClaimed(anyString(), anyString(), anyString())).thenReturn(1);
-    final SearchRepository repository = mock(SearchRepository.class);
-    final AtomicReference<InheritedReferenceReconciler.ReplayClaim> claim = new AtomicReference<>();
-    when(repository.propagateEntityAfterRetry(any(), any(), any()))
-        .thenAnswer(
-            invocation -> {
-              claim.set(invocation.getArgument(2));
-              return true;
-            });
-    final SearchIndexRetryWorker retryWorker =
-        new SearchIndexRetryWorker(collectionDAO, repository);
-    final SearchIndexRetryRecord record = replayRecord(2);
-    retryWorker.propagateAfterRetry(entity(false), record);
-    claim.get().finished();
-    claim.get().chunkRefresh().failed().run();
-    claim.get().chunkRefresh().failed().run();
-    verify(queue).deleteClaimed(record.getEntityId(), record.getEntityFqn(), REPLAY_CLAIM);
-    verify(queue).enqueueRetry(eq(record), eq(STATUS_FAILED), any());
-    verify(queue, never()).updateFailureAndRetryCount(any(), any(), any(), any(), any());
-    verify(queue, never()).enqueue(any(), any(), any(), any());
-  }
-
-  @Test
-  void aStopPreservesTheAttemptOfACompletedReplayWithQueuedRefresh() throws Exception {
-    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
-    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class, CALLS_REAL_METHODS);
-    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
-    when(queue.deleteClaimed(anyString(), anyString(), anyString())).thenReturn(1);
-    final SearchRepository repository = mock(SearchRepository.class);
-    final AtomicReference<InheritedReferenceReconciler.ReplayClaim> claim = new AtomicReference<>();
-    when(repository.propagateEntityAfterRetry(any(), any(), any()))
-        .thenAnswer(
-            invocation -> {
-              claim.set(invocation.getArgument(2));
-              return true;
-            });
-    final SearchIndexRetryWorker retryWorker =
-        new SearchIndexRetryWorker(collectionDAO, repository);
-    final SearchIndexRetryRecord record = replayRecord(2);
-    final AtomicReference<SearchIndexRetryRecord> recreated = new AtomicReference<>();
-    doAnswer(
-            invocation -> {
-              recreated.set(
-                  new SearchIndexRetryRecord(
-                      record.getEntityId(),
-                      record.getEntityFqn(),
-                      null,
-                      invocation.getArgument(3),
-                      record.getEntityType(),
-                      invocation.getArgument(4),
-                      null));
-              return null;
-            })
-        .when(queue)
-        .lockOrCreate(anyString(), anyString(), anyString(), anyString(), anyInt());
-    when(queue.readLockedRecord(record.getEntityId(), record.getEntityFqn()))
-        .thenAnswer(invocation -> recreated.get());
-    final VectorIndexService vector = mock(VectorIndexService.class);
-    final CountDownLatch started = new CountDownLatch(1);
-    when(vector.executeGenericRequest(anyString(), anyString(), anyString()))
-        .thenAnswer(
-            invocation -> {
-              started.countDown();
-              try {
-                new CountDownLatch(1).await();
-              } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-              }
-              return "{}";
-            });
-    final ChildChunkAccessRefresh refresh = ChildChunkAccessRefresh.forServer(() -> vector);
-    final List<ChildChunkAccessRefresh.Children> children =
-        List.of(
-            new ChildChunkAccessRefresh.Children(
-                List.of("table_search_index"),
-                List.of(Entity.TABLE),
-                "database.id",
-                record.getEntityId()));
-    try {
-      refresh.schedule(ChildChunkAccessRefresh.Refresh.ofListed(children, List.of(), () -> {}));
-      assertTrue(started.await(10, TimeUnit.SECONDS));
-      retryWorker.propagateAfterRetry(entity(false), record);
-      claim.get().finished();
-      for (int scheduled = 0; scheduled < 2; scheduled++) {
-        refresh.schedule(reportingTo(claim.get().chunkRefresh(), children));
-      }
-    } finally {
-      refresh.close();
-    }
-    verify(queue)
-        .lockOrCreate(
-            record.getEntityId(),
-            record.getEntityFqn(),
-            record.getEntityType(),
-            STATUS_PENDING_RETRY_2,
-            2);
-    verify(queue)
-        .saveRetriedReason(
-            record.getEntityId(),
-            record.getEntityFqn(),
-            record.getFailureReason(),
-            STATUS_PENDING_RETRY_2,
-            2);
-  }
-
   /**
    * A server stop defers a replay without consuming an attempt, and the chunk refreshes its pages
    * queued are dropped by the same stop; the deferred replay schedules them again, so dropping them
@@ -1231,9 +1123,11 @@ class SearchIndexRetryWorkerTest {
     verify(queue, never()).updateFailureAndRetryCount(any(), any(), any(), any(), any());
   }
 
-  /** A chunk refresh that fails after a stop deferred its replay still counts the attempt. */
-  @Test
-  void aChunkRefreshFailingAfterAStopDeferredItsReplayCountsTheAttempt() throws Exception {
+  /** A chunk refresh that fails after a stop deferred its replay still counts the attempt, once. */
+  @ParameterizedTest
+  @CsvSource({"1," + STATUS_PENDING_RETRY_2, "2," + STATUS_FAILED})
+  void aChunkRefreshFailingAfterAStopDeferredItsReplayCountsTheAttempt(
+      final int attempts, final String nextStatus) throws Exception {
     final CollectionDAO collectionDAO = mock(CollectionDAO.class);
     final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
     when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
@@ -1248,12 +1142,12 @@ class SearchIndexRetryWorkerTest {
             });
     final SearchIndexRetryWorker retryWorker =
         new SearchIndexRetryWorker(collectionDAO, repository);
-    final SearchIndexRetryRecord record = replayRecord(1);
+    final SearchIndexRetryRecord record = replayRecord(attempts);
     retryWorker.propagateAfterRetry(entity(false), record);
     claim.get().missed(InheritedReferenceReconciler.STOPPED);
     claim.get().chunkRefresh().failed().run();
     claim.get().chunkRefresh().failed().run();
-    verify(queue).enqueueRetry(eq(record), eq(STATUS_PENDING_RETRY_2), any());
+    verify(queue).enqueueRetry(eq(record), eq(nextStatus), any());
     verify(queue, never()).updateFailureAndRetryCount(any(), any(), any(), any(), any());
   }
 
@@ -1296,6 +1190,89 @@ class SearchIndexRetryWorkerTest {
     replay.verifyReleasedWithoutAnAttempt();
   }
 
+  /** One refresh that failed counts one attempt, whatever another that was not run reports. */
+  @Test
+  void aFailedChunkRefreshBesideOneNotRunCountsOneAttempt() throws Exception {
+    final HeldReplay replay = new HeldReplay();
+    final InheritedReferenceReconciler.ChunkRefreshReport first = replay.chunkRefreshReport();
+    final InheritedReferenceReconciler.ChunkRefreshReport second = replay.chunkRefreshReport();
+    replay.claim.get().finished();
+    first.failed().run();
+    second.released().run();
+    replay.verifyOneAttemptCounted();
+  }
+
+  /** One refresh that was not run gives the row back, though another carried every child. */
+  @Test
+  void aChunkRefreshNotRunBesideACompletedOneGivesTheRowBack() throws Exception {
+    final HeldReplay replay = new HeldReplay();
+    final InheritedReferenceReconciler.ChunkRefreshReport first = replay.chunkRefreshReport();
+    final InheritedReferenceReconciler.ChunkRefreshReport second = replay.chunkRefreshReport();
+    replay.claim.get().finished();
+    first.released().run();
+    second.completed().run();
+    replay.verifyReleasedWithoutAnAttempt();
+  }
+
+  /** A reconcile that did not finish writes nothing to the row while a refresh is still queued. */
+  @Test
+  void aMissedReconcileWaitsForAQueuedChunkRefreshBeforeItsRowIsWritten() throws Exception {
+    final HeldReplay replay = new HeldReplay();
+    final InheritedReferenceReconciler.ChunkRefreshReport queued = replay.chunkRefreshReport();
+    replay.claim.get().missed(InheritedReferenceReconciler.STOPPED);
+    verifyNoInteractions(replay.queue);
+    queued.failed().run();
+    replay.verifyOneAttemptCounted();
+  }
+
+  /**
+   * A replay that throws has its row written by the error handler, so a refresh it scheduled before
+   * that writes nothing to the row, and its claim is no longer renewed.
+   */
+  @Test
+  void aChunkRefreshOfAReplayThatThrewWritesNothingToItsRow() throws Exception {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    final SearchRepository repository = mock(SearchRepository.class);
+    final AtomicReference<InheritedReferenceReconciler.ChunkRefreshReport> scheduled =
+        new AtomicReference<>();
+    when(repository.propagateEntityAfterRetry(any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              final InheritedReferenceReconciler.ReplayClaim claim = invocation.getArgument(2);
+              scheduled.set(claim.chunkRefresh());
+              throw new IOException("the index is unavailable");
+            });
+    final SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(collectionDAO, repository);
+    final EntityInterface<?> parent = entity(false);
+    final SearchIndexRetryRecord record = replayRecord(1);
+    assertThrows(IOException.class, () -> retryWorker.propagateAfterRetry(parent, record));
+    scheduled.get().completed().run();
+    retryWorker.renewHeldClaims();
+    verifyNoInteractions(queue);
+  }
+
+  /** An error while one claim is renewed ends neither the other renewals nor the timer. */
+  @Test
+  void anErrorInOneRenewalDoesNotStopTheOthers() throws Exception {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    when(queue.renewClaim(anyString(), anyString(), anyString()))
+        .thenThrow(new StackOverflowError("no room for the statement"))
+        .thenReturn(1);
+    final SearchRepository repository = mock(SearchRepository.class);
+    when(repository.propagateEntityAfterRetry(any(), any(), any())).thenReturn(true);
+    final SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(collectionDAO, repository);
+    retryWorker.propagateAfterRetry(entity(false), replayRecord(0));
+    retryWorker.propagateAfterRetry(entity(false), replayRecord(0));
+    retryWorker.renewHeldClaims();
+    verify(queue, times(2)).renewClaim(anyString(), anyString(), eq(REPLAY_CLAIM));
+  }
+
   private static ChildChunkAccessRefresh.Refresh reportingTo(
       final InheritedReferenceReconciler.ChunkRefreshReport report,
       final List<ChildChunkAccessRefresh.Children> children) {
@@ -1311,7 +1288,11 @@ class SearchIndexRetryWorkerTest {
     for (int queued = 0; queued < 100_000 && turnedAway.get() == 0; queued++) {
       refresh.schedule(
           ChildChunkAccessRefresh.Refresh.ofListed(
-              children, List.of(), turnedAway::incrementAndGet, turnedAway::incrementAndGet));
+              children,
+              List.of(),
+              turnedAway::incrementAndGet,
+              () -> {},
+              turnedAway::incrementAndGet));
     }
     assertEquals(1, turnedAway.get(), "the refresh queue is full");
   }
@@ -1335,6 +1316,7 @@ class SearchIndexRetryWorkerTest {
       final CollectionDAO collectionDAO = mock(CollectionDAO.class);
       when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
       when(queue.releaseClaim(anyString(), anyString(), anyString(), anyString())).thenReturn(1);
+      when(queue.updateFailureAndRetryCount(any(), any(), any(), any(), any())).thenReturn(1);
       final SearchRepository repository = mock(SearchRepository.class);
       when(repository.propagateEntityAfterRetry(any(), any(), any()))
           .thenAnswer(
@@ -1367,8 +1349,25 @@ class SearchIndexRetryWorkerTest {
       assertTrue(started.await(10, TimeUnit.SECONDS));
     }
 
+    InheritedReferenceReconciler.ChunkRefreshReport chunkRefreshReport() {
+      return claim.get().chunkRefresh();
+    }
+
     ChildChunkAccessRefresh.Refresh chunkRefresh() {
-      return reportingTo(claim.get().chunkRefresh(), children);
+      return reportingTo(chunkRefreshReport(), children);
+    }
+
+    void verifyOneAttemptCounted() {
+      verify(queue)
+          .updateFailureAndRetryCount(
+              eq(record.getEntityId()),
+              eq(record.getEntityFqn()),
+              anyString(),
+              eq(STATUS_PENDING_RETRY_2),
+              eq(REPLAY_CLAIM));
+      verify(queue, never()).releaseClaim(any(), any(), any(), any());
+      verify(queue, never()).deleteClaimed(any(), any(), any());
+      verify(queue, never()).enqueueRetry(any(), any(), any());
     }
 
     void verifyReleasedWithoutAnAttempt() {
