@@ -11,22 +11,13 @@
  *  limitations under the License.
  */
 
-import { SystemChartType } from '../../../enums/DataInsight.enum';
+import type {
+  ChartData,
+  ChartSeriesData,
+} from '../../../interface/data-insight.interface';
 import { ServiceInsightWidgetCommonProps } from '../ServiceInsightsTab.interface';
 
-export interface ChartData {
-  day: number;
-  count: number;
-}
-
-export interface ChartSeriesData {
-  chartType?: SystemChartType;
-  percentageChange?: number;
-  currentPercentage: number;
-  isIncreased?: boolean;
-  noRecords?: boolean;
-  numberOfDays: number;
-}
+export type { ChartData, ChartSeriesData };
 
 export interface PlatformInsightsWidgetProps
   extends ServiceInsightWidgetCommonProps {

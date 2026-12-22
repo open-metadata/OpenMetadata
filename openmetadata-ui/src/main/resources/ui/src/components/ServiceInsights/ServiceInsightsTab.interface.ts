@@ -24,10 +24,9 @@ import { WorkflowInstance } from '../../generated/governance/workflows/workflowI
 import { WorkflowInstanceState } from '../../generated/governance/workflows/workflowInstanceState';
 import { ServicesType } from '../../interface/service.interface';
 import { CollateAgentAutomation } from '../../rest/applicationAPI';
-import {
-  ChartData,
-  ChartSeriesData,
-} from './PlatformInsightsWidget/PlatformInsightsWidget.interface';
+import type { ChartsResults } from '../../interface/data-insight.interface';
+
+export type { ChartsResults };
 
 export interface ServiceInsightsTabProps {
   serviceDetails: ServicesType;
@@ -44,11 +43,6 @@ export interface WorkflowStatesData {
 export interface ServiceInsightWidgetCommonProps {
   serviceDetails: ServicesType;
   workflowStatesData?: WorkflowStatesData;
-}
-export interface ChartsResults {
-  platformInsightsChart: ChartSeriesData[];
-  piiDistributionChart: ChartData[];
-  tierDistributionChart: ChartData[];
 }
 
 export interface AgentsLiveInfo

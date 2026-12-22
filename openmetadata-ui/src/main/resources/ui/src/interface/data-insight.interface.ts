@@ -16,7 +16,7 @@ import { ReportData } from '../generated/analytics/reportData';
 import { DataReportIndex } from '../generated/dataInsight/dataInsightChart';
 import { DataInsightChartType } from '../generated/dataInsight/dataInsightChartResult';
 import { KpiResult, KpiTargetType } from '../generated/dataInsight/kpi/kpi';
-import { KeysOfUnion } from './search.interface';
+import type { KeysOfUnion } from './search.interface';
 
 export interface ChartAggregateParam {
   dataInsightChartName: DataInsightChartType;
@@ -105,4 +105,24 @@ export interface DataInsightCustomChartResult {
     term: string;
     metric?: string;
   }>;
+}
+
+export interface ChartData {
+  day: number;
+  count: number;
+}
+
+export interface ChartSeriesData {
+  chartType?: SystemChartType;
+  percentageChange?: number;
+  currentPercentage: number;
+  isIncreased?: boolean;
+  noRecords?: boolean;
+  numberOfDays: number;
+}
+
+export interface ChartsResults {
+  platformInsightsChart: ChartSeriesData[];
+  piiDistributionChart: ChartData[];
+  tierDistributionChart: ChartData[];
 }
