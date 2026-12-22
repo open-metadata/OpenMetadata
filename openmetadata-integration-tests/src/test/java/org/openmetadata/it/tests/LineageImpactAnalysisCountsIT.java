@@ -8,6 +8,7 @@ import java.io.StringReader;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -108,7 +109,10 @@ public class LineageImpactAnalysisCountsIT {
 
   @AfterAll
   void tearDown() {
-    for (Table table : List.of(d, c, b, a, root, parent, grandparent)) {
+    for (Table table : Arrays.asList(d, c, b, a, root, parent, grandparent)) {
+      if (table == null) {
+        continue;
+      }
       try {
         client.tables().delete(table.getId().toString());
       } catch (Exception ignored) {
