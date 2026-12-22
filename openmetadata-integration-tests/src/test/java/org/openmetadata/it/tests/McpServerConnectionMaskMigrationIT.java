@@ -15,6 +15,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
@@ -39,7 +40,9 @@ import org.openmetadata.schema.entity.ai.McpTransportType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.jdbi3.MigrationDAO;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
+import org.openmetadata.service.migration.utils.DataMigrationStep;
 import org.openmetadata.service.migration.utils.v213.McpServerConnectionMaskMigration;
 
 /**
@@ -80,6 +83,18 @@ class McpServerConnectionMaskMigrationIT {
           assertTrue(once.contains("GITHUB_TOKEN"), "env names stay");
           assertEquals(once, storedRows(handle, server.getId()), "a second run changes nothing");
         });
+  }
+
+  /** The server runs the step in 2.1.3, the version a 2.1 database runs it in. */
+  @Test
+  void theServerRunsTheStepIn213() {
+    assumeFalse(OssTestServer.isExternalMode(), "Reads the embedded server's database");
+    final String marker =
+        DataMigrationStep.markerFor("2.1.3", McpServerConnectionMaskMigration.STEP_NAME);
+
+    assertNotNull(
+        TestSuiteBootstrap.getJdbi().onDemand(MigrationDAO.class).getSqlQuery("2.1.3", marker),
+        marker);
   }
 
   private static McpServer createServer(String name) throws Exception {
