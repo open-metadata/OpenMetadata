@@ -59,6 +59,18 @@ export interface DatabaseServiceProfilerPipeline {
      */
     schemaFilterPattern?: FilterPattern;
     /**
+     * Only the system metric uses this list of additional BigQuery projects that run jobs
+     * against these tables. The billing project (or the table project if unset) is always
+     * included. The profiler needs bigquery.jobs.listAll in each project.
+     */
+    systemMetricsJobProjectIds?: string[];
+    /**
+     * Number of UTC calendar days of activity to collect for the system metric (1–30),
+     * including the day the run starts. The default of 2 covers today and yesterday in UTC.
+     * Available history depends on database retention.
+     */
+    systemMetricsLookbackDays?: number;
+    /**
      * Regex exclude tables or databases that matches the pattern.
      */
     tableFilterPattern?: FilterPattern;

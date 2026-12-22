@@ -17,14 +17,22 @@ import {
   Page,
   Response,
 } from '@playwright/test';
+import { Operation } from 'fast-json-patch';
 import { get, isEmpty, isUndefined } from 'lodash';
 import { ACTION_TIMEOUT } from '../constant/common';
 import { LONG_DESCRIPTION_END_TEXT } from '../constant/domain';
+import { SidebarItem } from '../constant/sidebar';
 import { DataProduct } from '../support/domain/DataProduct';
 import { Domain } from '../support/domain/Domain';
 import { SubDomain } from '../support/domain/SubDomain';
+import { DashboardClass } from '../support/entity/DashboardClass';
 import { EntityTypeEndpoint } from '../support/entity/Entity.interface';
 import { EntityClass } from '../support/entity/EntityClass';
+import { DashboardServiceClass } from '../support/entity/service/DashboardServiceClass';
+import { DatabaseServiceClass } from '../support/entity/service/DatabaseServiceClass';
+import { MessagingServiceClass } from '../support/entity/service/MessagingServiceClass';
+import { TableClass } from '../support/entity/TableClass';
+import { TopicClass } from '../support/entity/TopicClass';
 import { TagClass } from '../support/tag/TagClass';
 import {
   closeFirstPopupAlert,
@@ -37,10 +45,20 @@ import {
 } from './common';
 import {
   addOwner,
+  escapeESReservedCharacters,
+  openClassificationTagPicker,
   searchCertification,
   visitEntityPageByFqn,
   waitForAllLoadersToDisappear,
 } from './entity';
+import {
+  applyGlossaryPicker,
+  openGlossaryPicker,
+  toggleGlossaryTermInPicker,
+} from './glossaryPicker';
+import { waitForSearchIndexed } from './polling';
+import { sidebarClick } from './sidebar';
+import { waitForResponseWithStatus } from './waitHelpers';
 
 const waitForSearchDebounce = async (page: Page) => {
   // Wait for loader to appear and disappear after search
@@ -99,6 +117,42 @@ export const addTierWidget = async (
   await expect(page.getByTestId('Tier')).toContainText(tier);
 };
 
+export const addCertificationWidget = async (
+  page: Page,
+  certification: TagClass,
+  endpoint: string,
+  isUpdate = false
+) => {
+  await openWidgetEditor(
+    page,
+    'add-certification',
+    'edit-certification',
+    isUpdate
+  );
+
+  const certificationMenu = page.getByTestId('drop-down-menu');
+  await certificationMenu.waitFor({ state: 'visible' });
+  await searchCertification(page, certification.responseData.name);
+
+  const patchRequest = page.waitForResponse(
+    (response) =>
+      response.url().includes(`/api/v1/${endpoint}`) &&
+      response.request().method() === 'PATCH'
+  );
+  // Picking a row commits it and closes the menu.
+  await certificationMenu
+    .getByTestId(certification.responseData.fullyQualifiedName)
+    .click();
+
+  const patchResponse = await patchRequest;
+  expect(patchResponse.status()).toBe(200);
+  await certificationMenu.waitFor({ state: 'hidden' });
+
+  await expect(page.getByTestId('certification-label')).toContainText(
+    certification.responseData.displayName
+  );
+};
+
 export const assignCertificationForWidget = async (
   page: Page,
   certification: TagClass,
@@ -127,6 +181,49 @@ export const assignCertificationForWidget = async (
   await expect(page.getByTestId('certification-label')).toContainText(
     certification.responseData.displayName
   );
+};
+
+export const removeTierFromWidget = async (page: Page, endpoint: string) => {
+  await page.getByTestId('edit-tier').click();
+  await waitForAllLoadersToDisappear(page);
+
+  const patchRequest = page.waitForResponse(
+    (response) =>
+      response.url().includes(`/api/v1/${endpoint}`) &&
+      response.request().method() === 'PATCH'
+  );
+  await page
+    .getByTestId('drop-down-menu')
+    .getByTestId('clear-filter-btn')
+    .click();
+
+  const response = await patchRequest;
+  expect(response.status()).toBe(200);
+
+  await waitForAllLoadersToDisappear(page);
+
+  await expect(page.getByTestId('add-tier')).toBeVisible();
+};
+
+export const removeCertificationFromWidget = async (
+  page: Page,
+  endpoint: string
+) => {
+  await page.getByTestId('edit-certification').click();
+  const certificationMenu = page.getByTestId('drop-down-menu');
+  await certificationMenu.waitFor({ state: 'visible' });
+  const patchRequest = page.waitForResponse(
+    (response) =>
+      response.url().includes(`/api/v1/${endpoint}`) &&
+      response.request().method() === 'PATCH'
+  );
+  await certificationMenu.getByTestId('clear-filter-btn').click();
+
+  const response = await patchRequest;
+  expect(response.status()).toBe(200);
+  await certificationMenu.waitFor({ state: 'hidden' });
+
+  await expect(page.getByTestId('add-certification')).toBeVisible();
 };
 
 export const assignDomain = async (page: Page, domain: Domain['data']) => {
@@ -563,6 +660,30 @@ export const checkAssetsCount = async (page: Page, count: number) => {
     .toBe(count.toString());
 };
 
+export const verifyDomainOnAssetPages = async (
+  page: Page,
+  assets: EntityClass[],
+  domainDisplayName: string,
+  renamedDomainName?: string
+) => {
+  for (const asset of assets) {
+    await asset.visitEntityPage(page);
+    await expect(page.getByTestId('domain-link')).toContainText(
+      domainDisplayName
+    );
+  }
+
+  if (renamedDomainName) {
+    const domainRes = page.waitForResponse('/api/v1/domains/name/*');
+    await page.getByTestId('domain-link').click();
+    await domainRes;
+    await waitForAllLoadersToDisappear(page);
+    await expect(page.getByTestId('entity-header-name')).toContainText(
+      renamedDomainName
+    );
+  }
+};
+
 export const checkDataProductCount = async (page: Page, count: number) => {
   await expect
     .poll(
@@ -617,6 +738,37 @@ export const checkSubDomainCount = async (page: Page, count: number) => {
     .toBe(count.toString());
 };
 
+export const verifyDomain = async (
+  page: Page,
+  domain: Domain['data'] | SubDomain['data'],
+  parentDomain?: Domain['data'],
+  isDomain = true
+) => {
+  await checkDomainDisplayName(page, domain.displayName);
+
+  await expect(page.getByText(domain.description)).toBeVisible();
+
+  expect(
+    await page.locator(`[id="KnowledgePanel\\.Description"]`).textContent()
+  ).toContain(domain.description);
+
+  if (!isEmpty(domain.owners) && !isUndefined(domain.owners)) {
+    await expect(
+      page.getByTestId('domain-owner-name').getByTestId('owner-link')
+    ).toContainText(domain.owners[0].name);
+  }
+
+  await expect(page.getByTestId('domain-type-label')).toContainText(
+    domain.domainType
+  );
+
+  if (!isDomain && parentDomain) {
+    await expect(
+      page.getByRole('link', { name: parentDomain.fullyQualifiedName })
+    ).toBeVisible();
+  }
+};
+
 export const createDomain = async (
   page: Page,
   domain: Domain['data'],
@@ -660,6 +812,79 @@ export const createSubDomain = async (
   const saveRes = page.waitForResponse('/api/v1/domains');
   await page.getByTestId('save-btn').click();
   await saveRes;
+};
+
+export const addAssetsToDomain = async (
+  page: Page,
+  domain: Domain,
+  assets: EntityClass[],
+  navigateToAssetsTab = true,
+  skipDomainSelection = false
+) => {
+  if (navigateToAssetsTab) {
+    await goToAssetsTab(page, domain.data, skipDomainSelection);
+  }
+  await checkAssetsCount(page, 0);
+
+  await expect(page.getByTestId('empty-placeholder')).toBeVisible();
+
+  await page.getByTestId('domain-details-add-button').click();
+  const assetRes = page.waitForResponse('/api/v1/search/query?q=&index=all&*');
+  await page.getByRole('menuitem', { name: 'Assets', exact: true }).click();
+  await assetRes;
+
+  for (const asset of assets) {
+    const name = get(asset, 'entityResponseData.name');
+    const fqn = get(asset, 'entityResponseData.fullyQualifiedName');
+    const entityDisplayName = get(asset, 'entityResponseData.displayName');
+    const visibleName = entityDisplayName ?? name ?? '';
+
+    const searchRes = page.waitForResponse(
+      `/api/v1/search/query?q=${encodeURIComponent(
+        visibleName
+      )}&index=all&from=0&size=25&*`
+    );
+    await page
+      .getByTestId('asset-selection-modal')
+      .getByTestId('searchbar')
+      .fill(visibleName);
+    await searchRes;
+
+    await page
+      .locator(`[data-testid="table-data-card_${fqn}"]`)
+      .getByTestId('asset-checkbox')
+      .click();
+
+    await expect(
+      page.locator(
+        `[data-testid="table-data-card_${fqn}"] [data-testid="entity-header-name"]`
+      )
+    ).toContainText(visibleName);
+  }
+
+  const assetsAddRes = page.waitForResponse(`/api/v1/domains/*/assets/add`);
+  const searchRes = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    const queryParams = new URLSearchParams(url.search);
+    const queryFilter = queryParams.get('query_filter');
+
+    return (
+      response
+        .url()
+        .includes('/api/v1/search/query?q=&index=all&from=0&size=15') &&
+      queryFilter !== null &&
+      queryFilter !== ''
+    );
+  });
+  await page.getByTestId('save-btn').click();
+  await assetsAddRes;
+
+  await searchRes;
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForAllLoadersToDisappear(page);
+
+  await checkAssetsCount(page, assets.length);
 };
 
 export const addServicesToDomain = async (
@@ -795,6 +1020,98 @@ export const addAssetsToDataProduct = async (
   await waitForAllLoadersToDisappear(page);
 };
 
+export const removeAssetsFromDataProduct = async (
+  page: Page,
+  dataProduct: DataProduct['data'],
+  assets: EntityClass[]
+) => {
+  await page.getByTestId('assets').click();
+  for (const asset of assets) {
+    const name = get(asset, 'entityResponseData.name') as string | undefined;
+    const fqn = get(asset, 'entityResponseData.fullyQualifiedName') as
+      | string
+      | undefined;
+
+    if (!name || !fqn) {
+      throw new Error(
+        `removeAssetsFromDataProduct: asset missing entityResponseData.name or fullyQualifiedName. Got name=${name}, fqn=${fqn}`
+      );
+    }
+
+    // Narrow to this card so neighbor cards' streaming metadata
+    // (tags/owners/counts) can't reflow the target during .check().
+    // Tab wraps `q=*<value>*`, so match the name anywhere in the URL.
+    const searchRes = page.waitForResponse(
+      (response) =>
+        response.url().includes('/api/v1/search/query') &&
+        response.url().includes(name)
+    );
+    await page.getByTestId('searchbar').fill(name);
+    await searchRes;
+    await waitForAllLoadersToDisappear(page);
+
+    await page
+      .locator(`[data-testid="table-data-card_${fqn}"]`)
+      .getByTestId('asset-checkbox')
+      .click();
+  }
+
+  // Clear the filter before delete-all so the request URL matches the
+  // helper's wait pattern (a filtered list can otherwise defer or drop
+  // the /assets/remove request).
+  await page.getByTestId('searchbar').clear();
+  await waitForAllLoadersToDisappear(page);
+
+  const assetsRemoveRes = page.waitForResponse(
+    `/api/v1/dataProducts/${encodeURIComponent(
+      dataProduct.fullyQualifiedName ?? ''
+    )}/assets/remove`
+  );
+
+  await page.getByTestId('delete-all-button').click();
+  await assetsRemoveRes;
+};
+
+/**
+ * `ownServices` gives each asset its own service — pass it when the test
+ * assigns the domain to the services too; the shared ones would carry every
+ * concurrent test's domain.
+ */
+export const setupAssetsForDomain = async (
+  page: Page,
+  { ownServices = false }: { ownServices?: boolean } = {}
+) => {
+  const { afterAction, apiContext } = await getApiContext(page);
+  const table = new TableClass(
+    ownServices ? { service: new DatabaseServiceClass() } : {}
+  );
+  const topic = new TopicClass(
+    ownServices ? { service: new MessagingServiceClass() } : {}
+  );
+  const dashboard = new DashboardClass(
+    ownServices ? { service: new DashboardServiceClass() } : {}
+  );
+  await Promise.all([
+    table.create(apiContext),
+    topic.create(apiContext),
+    dashboard.create(apiContext),
+  ]);
+
+  const assetCleanup = async () => {
+    await Promise.all([
+      table.delete(apiContext),
+      topic.delete(apiContext),
+      dashboard.delete(apiContext),
+    ]);
+    await afterAction();
+  };
+
+  return {
+    assets: [table, topic, dashboard],
+    assetCleanup,
+  };
+};
+
 export const createDataProduct = async (
   page: Page,
   dataProduct: DataProduct['data']
@@ -814,6 +1131,114 @@ export const createDataProduct = async (
   const saveRes = page.waitForResponse('/api/v1/dataProducts');
   await page.getByTestId('save-btn').click();
   await saveRes;
+};
+
+export const createDataProductFromListPage = async (
+  page: Page,
+  dataProduct: DataProduct['data'],
+  domain: Domain['data']
+) => {
+  await page.getByTestId('add-entity-button').click();
+
+  await expect(page.getByTestId('form-heading')).toContainText(
+    'Add Data Product'
+  );
+
+  await fillCommonFormItems(page, dataProduct);
+
+  // Fill domain field (required when creating from list page)
+  const domainContainer = page.getByTestId('domain-select');
+  await domainContainer.scrollIntoViewIfNeeded();
+  await domainContainer.waitFor({ state: 'visible' });
+  const domainInput = domainContainer.getByRole('combobox');
+  await domainInput.click();
+
+  const searchDomain = page.waitForResponse(
+    `/api/v1/search/query?q=*index=domain*`
+  );
+  await domainInput.fill(domain.displayName);
+  await searchDomain;
+
+  const domainOption = page.getByText(domain.displayName);
+  await domainOption.waitFor({ state: 'visible', timeout: 5000 });
+  await domainOption.click();
+
+  const saveRes = page.waitForResponse('/api/v1/dataProducts');
+  await page.getByTestId('save-btn').click();
+  await saveRes;
+};
+
+export const addTagsAndGlossaryToDomain = async (
+  page: Page,
+  {
+    tagFqn,
+    glossaryTermFqn,
+    glossaryTermName,
+    isDomain = true,
+  }: {
+    tagFqn: string;
+    glossaryTermFqn: string;
+    // From the term, never split out of the FQN: a name can contain dots.
+    glossaryTermName: string;
+    isDomain?: boolean;
+  }
+) => {
+  const patchUrl = (response: import('@playwright/test').Response) =>
+    response
+      .url()
+      .includes(`/api/v1/${isDomain ? 'domains' : 'dataProducts'}/`) &&
+    response.request().method() === 'PATCH';
+
+  const tagsContainer = '[data-testid="tags-container"]';
+  const trigger = page.locator(`${tagsContainer} [data-testid="add-tag"]`);
+
+  await openClassificationTagPicker(page, trigger);
+
+  const searchTagResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/v1/search/query') &&
+      response
+        .url()
+        .includes(encodeURIComponent(escapeESReservedCharacters(tagFqn))) &&
+      response.request().method() === 'GET'
+  );
+  await page.getByTestId('classification-tag-picker-search').fill(tagFqn);
+  await searchTagResponse;
+  await page.getByTestId(`tree-node-${tagFqn}`).click();
+
+  await page.getByTestId('update-btn').waitFor({ state: 'visible' });
+  const tagPatchResponse = page.waitForResponse(patchUrl);
+  await expect(page.getByTestId('update-btn')).toBeEnabled();
+  await page.getByTestId('update-btn').click();
+  await tagPatchResponse;
+
+  // Add glossary term (uses the new GlossaryTermPicker)
+  await openGlossaryPicker(
+    page,
+    page.locator('[data-testid="glossary-container"] [data-testid="add-tag"]')
+  );
+  await toggleGlossaryTermInPicker(page, {
+    name: glossaryTermName,
+    fullyQualifiedName: glossaryTermFqn,
+  });
+  await applyGlossaryPicker(page, patchUrl);
+};
+
+/**
+ * Clears the caller's persisted navbar selection (User.defaultDomain). The pick is stored on the
+ * user, so a spec that selects a domain must clear it or every later list call by that user
+ * (in this and other specs) stays scoped to it.
+ */
+export const clearPersistedDomain = async (apiContext: APIRequestContext) => {
+  const me = await (await apiContext.get('/api/v1/users/loggedInUser')).json();
+  const res = await apiContext.patch(`/api/v1/users/${me.id}`, {
+    data: [{ op: 'add', path: '/defaultDomain', value: null }],
+    headers: { 'Content-Type': 'application/json-patch+json' },
+  });
+
+  expect(res.ok(), `clearing defaultDomain returned ${res.status()}`).toBe(
+    true
+  );
 };
 
 /**
@@ -874,6 +1299,40 @@ export const removePortFromDataProduct = async (
   await removeRes;
 };
 
+/**
+ * Renames a domain or subdomain via the UI.
+ * Opens the manage menu, clicks rename, fills the new name and saves.
+ */
+export const renameDomain = async (page: Page, newName: string) => {
+  await page.getByTestId('manage-button').click();
+  await page.getByTestId('rename-button-title').click();
+
+  await expect(
+    page.getByRole('dialog').filter({ hasNot: page.getByRole('menu') })
+  ).toBeVisible();
+
+  await page.locator('#name').clear();
+  await page.locator('#name').fill(newName);
+
+  const patchRes = waitForResponseWithStatus(
+    page,
+    (response) =>
+      response.url().includes('/api/v1/domains/') &&
+      response.request().method() === 'PATCH',
+    'ok'
+  );
+  await page.getByTestId('save-button').click();
+  await patchRes;
+  await page.waitForURL(
+    (url) => url.pathname.includes(encodeURIComponent(newName)),
+    { waitUntil: 'domcontentloaded' }
+  );
+
+  const domainRes = page.waitForResponse('/api/v1/domains/name/*');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await domainRes;
+};
+
 const SEARCH_QUERY_PATH = '/api/v1/search/query';
 
 /** `q` with ES escaping stripped, so it compares against the term the test typed. */
@@ -928,6 +1387,171 @@ export const selectDomainFromNavbar = async (
 
   // The label confirms the domain filter applied.
   await expect(domainDropdown).toContainText(searchTerm);
+};
+
+/** Runs one Explore search and returns the FQNs it matched. */
+const runExploreSearch = async (page: Page, searchTerm: string) => {
+  const searchBox = page.getByTestId('searchBox');
+  const searchResponse = page.waitForResponse(
+    (response) => {
+      const params = searchQueryParams(response);
+
+      if (!params || response.status() !== 200) {
+        return false;
+      }
+
+      // `track_total_hits` is on the Explore results request only, not the navbar suggestions query.
+      return (
+        unescaped(params.get('q')).includes(searchTerm) &&
+        params.get('track_total_hits') === 'true'
+      );
+    },
+    { timeout: ACTION_TIMEOUT }
+  );
+
+  await searchBox.fill(searchTerm);
+  await searchBox.press('Enter');
+  const response = await searchResponse;
+  await waitForAllLoadersToDisappear(page);
+
+  const body = await response.json();
+
+  return (
+    (body?.hits?.hits ?? []) as { _source?: { fullyQualifiedName?: string } }[]
+  )
+    .map((hit) => hit._source?.fullyQualifiedName)
+    .filter((fqn): fqn is string => Boolean(fqn));
+};
+
+/** Searches Explore and expects the entity's card. */
+export const searchAndExpectEntityVisible = async (
+  page: Page,
+  entity: {
+    entityResponseData: {
+      name: string;
+      displayName?: string;
+      fullyQualifiedName?: string;
+    };
+  },
+  timeout?: number
+) => {
+  const name = get(
+    entity,
+    'entityResponseData.displayName',
+    entity.entityResponseData.name
+  );
+  const fqn = entity.entityResponseData.fullyQualifiedName;
+  const card = page.locator(`[data-testid="table-data-card_${fqn}"]`);
+
+  await runExploreSearch(page, name);
+
+  await expect(card).toBeVisible({ timeout: timeout ?? 15_000 });
+};
+
+/** Searches Explore and expects no card, after waiting for the entity to be indexed. */
+export const searchAndExpectEntityNotVisible = async (
+  page: Page,
+  entity: {
+    entityResponseData: {
+      name: string;
+      displayName?: string;
+      fullyQualifiedName?: string;
+    };
+  }
+) => {
+  const { apiContext, afterAction } = await getApiContext(page);
+
+  try {
+    await waitForSearchIndexed(
+      apiContext,
+      entity.entityResponseData.fullyQualifiedName,
+      'all'
+    );
+  } finally {
+    await afterAction();
+  }
+
+  const name = get(
+    entity,
+    'entityResponseData.displayName',
+    entity.entityResponseData.name
+  );
+  const fqn = entity.entityResponseData.fullyQualifiedName;
+  const card = page.locator(`[data-testid="table-data-card_${fqn}"]`);
+
+  const hitFqns = await runExploreSearch(page, name);
+
+  // Check the response too, not just the rendered list.
+  expect(hitFqns).not.toContain(fqn);
+  await expect(card).toHaveCount(0);
+};
+
+/** `query_filter` matching a single domain by exact FQN. */
+export const domainQueryFilter = (domainFqn: string) =>
+  JSON.stringify({
+    query: {
+      bool: {
+        must: [{ term: { 'domains.fullyQualifiedName': domainFqn } }],
+      },
+    },
+  });
+
+/** Assigns a domain and waits until the search document carries it. */
+export const assignDomainToEntity = async (
+  apiContext: APIRequestContext,
+  entity: {
+    entityResponseData?: { fullyQualifiedName?: string };
+    patch: (options: {
+      apiContext: APIRequestContext;
+      patchData: Operation[];
+    }) => Promise<unknown>;
+  },
+  domain: { responseData: { id?: string; fullyQualifiedName?: string } }
+) => {
+  await entity.patch({
+    apiContext,
+    patchData: [
+      {
+        op: 'add',
+        path: '/domains',
+        value: [
+          {
+            id: domain.responseData.id,
+            type: 'domain',
+          },
+        ],
+      },
+    ],
+  });
+
+  const domainFqn = domain.responseData.fullyQualifiedName;
+
+  if (!domainFqn) {
+    throw new Error('assignDomainToEntity: domain has no fullyQualifiedName');
+  }
+
+  await waitForSearchIndexed(
+    apiContext,
+    entity.entityResponseData?.fullyQualifiedName,
+    'all',
+    { queryFilter: domainQueryFilter(domainFqn) }
+  );
+};
+
+export const verifyDescriptionRequiresScroll = async (
+  container: Locator,
+  page: Page
+) => {
+  const lateContent = container.getByText(LONG_DESCRIPTION_END_TEXT);
+
+  await expect(lateContent).toBeAttached();
+  await expect(lateContent).not.toBeInViewport();
+
+  await lateContent.scrollIntoViewIfNeeded();
+  // eslint-disable-next-line playwright/no-wait-for-timeout -- scroll animation settling time
+  await page.waitForTimeout(300);
+
+  await expect(lateContent).toBeInViewport();
 };
 
 export const verifyEndOfDescriptionReachable = async (
@@ -1027,4 +1651,42 @@ export const addAssetToDomainViaApi = async (
   }
 
   return response.json();
+};
+
+export const openDataProductDrawer = async (page: Page, domain: Domain) => {
+  await sidebarClick(page, SidebarItem.DATA_PRODUCT);
+  await page.getByTestId('add-entity-button').click();
+  await expect(page.getByTestId('form-heading')).toContainText(
+    'Add Data Product'
+  );
+
+  await page.getByTestId('name').locator('input').fill(`test-dp-${Date.now()}`);
+
+  const descriptionEditor = page
+    .locator('.add-domain-form-description')
+    .locator('[contenteditable="true"]');
+  await descriptionEditor.waitFor({ state: 'visible', timeout: 10000 });
+  await descriptionEditor.click();
+  await page.keyboard.type('Test data product description');
+
+  const domainContainer = page.getByTestId('domain-select');
+  await domainContainer.scrollIntoViewIfNeeded();
+  await domainContainer.waitFor({ state: 'visible' });
+  const domainInput = domainContainer.getByRole('combobox');
+  await domainInput.click();
+
+  const searchDomain = page.waitForResponse(
+    /\/api\/v1\/search\/query\?q=.*index=domain.*/
+  );
+  await domainInput.fill(domain.data.displayName);
+  await searchDomain;
+
+  const domainOption = page.getByText(domain.data.displayName);
+  await domainOption.waitFor({ state: 'visible', timeout: 5000 });
+  await domainOption.click();
+
+  // Wait for the DomainSelectableList Popover overlay to close before returning.
+  await page
+    .locator('.domain-select-popover')
+    .waitFor({ state: 'hidden', timeout: 5000 });
 };

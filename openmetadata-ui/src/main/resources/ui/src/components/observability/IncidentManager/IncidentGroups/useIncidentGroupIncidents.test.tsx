@@ -108,34 +108,63 @@ describe('useIncidentGroupIncidents', () => {
         limit: 4,
       })
     );
-    expect(mockList.mock.calls[0][0].page).toBe(1);
+    expect(mockList.mock.calls[0][0].offset).toBeUndefined();
     expect(result.current.isLoading).toBe(false);
     expect(result.current.paging).toEqual({ total: 9, after: 'cursor-2' });
   });
 
-  it('should jump to a page and refetch in a new page size', async () => {
+  it('should continue from the cursor and refetch in a new page size', async () => {
     const { result } = renderIncidents(GROUP);
     await waitFor(() => expect(result.current.isLoading).toBe(false));
+    const firstEnd = mockList.mock.calls[0][0].endTs;
 
-    act(() => result.current.handlePageChange(3));
+    act(() => result.current.handlePageChange(2));
 
     await waitFor(() =>
       expect(mockList).toHaveBeenLastCalledWith(
-        expect.objectContaining({ page: 3, limit: 4 })
+        expect.objectContaining({
+          offset: 'cursor-2',
+          endTs: firstEnd,
+          limit: 4,
+        })
       )
     );
 
-    expect(result.current.currentPage).toBe(3);
+    expect(result.current.currentPage).toBe(2);
 
     act(() => result.current.handlePageSizeChange(8));
 
     await waitFor(() =>
       expect(mockList).toHaveBeenLastCalledWith(
-        expect.objectContaining({ limit: 8 })
+        expect.objectContaining({ offset: undefined, limit: 8 })
       )
     );
 
     expect(result.current.currentPage).toBe(1);
+  });
+
+  it('should continue through an empty page with a continuation', async () => {
+    mockList
+      .mockResolvedValueOnce({
+        data: [],
+        paging: { total: 0, after: 'cursor-2' },
+      })
+      .mockResolvedValueOnce({ data: INCIDENTS, paging: { total: 2 } });
+    const { result } = renderIncidents(GROUP);
+
+    await waitFor(() => expect(result.current.totalPages).toBe(2));
+
+    expect(result.current.incidents).toEqual([]);
+
+    act(() => result.current.handlePageChange(2));
+
+    await waitFor(() => expect(result.current.incidents).toEqual(INCIDENTS));
+
+    expect(mockList).toHaveBeenLastCalledWith(
+      expect.objectContaining({ offset: 'cursor-2' })
+    );
+    expect(result.current.currentPage).toBe(2);
+    expect(result.current.totalPages).toBe(2);
   });
 
   it('should scope the incidents to the active domain', async () => {
@@ -164,12 +193,12 @@ describe('useIncidentGroupIncidents', () => {
     expect(showErrorToast).not.toHaveBeenCalled();
   });
 
-  it('should read the page again on refresh', async () => {
+  it('should retry a failed page', async () => {
     mockList.mockRejectedValueOnce(new Error('failure'));
     const { result } = renderIncidents(GROUP);
     await waitFor(() => expect(result.current.isError).toBe(true));
 
-    act(() => result.current.refresh());
+    act(() => result.current.retry());
 
     await waitFor(() => expect(result.current.incidents).toEqual(INCIDENTS));
 
@@ -218,22 +247,34 @@ describe('useIncidentGroupIncidents', () => {
     expect(result.current.incidents).toEqual(INCIDENTS);
   });
 
-  it('should step back to the last page when a refresh empties the current one', async () => {
-    const { result } = renderIncidents(GROUP);
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
+  it('should read a fresh first page after an incident changes', async () => {
+    const initialTime = 1_790_000_000_000;
+    const updateTime = initialTime + 1_000;
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(initialTime);
+    try {
+      const { result } = renderIncidents(GROUP);
+      await waitFor(() => expect(result.current.incidents).toEqual(INCIDENTS));
 
-    act(() => result.current.handlePageChange(3));
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
+      act(() => result.current.handlePageChange(2));
+      await waitFor(() =>
+        expect(mockList).toHaveBeenLastCalledWith(
+          expect.objectContaining({ endTs: initialTime, offset: 'cursor-2' })
+        )
+      );
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-    mockList.mockResolvedValueOnce({ data: [], paging: { total: 5 } });
-    act(() => result.current.refresh());
+      clock.mockReturnValue(updateTime);
+      act(() => result.current.refresh());
 
-    await waitFor(() =>
-      expect(mockList).toHaveBeenLastCalledWith(
-        expect.objectContaining({ page: 2 })
-      )
-    );
+      await waitFor(() =>
+        expect(mockList).toHaveBeenLastCalledWith(
+          expect.objectContaining({ endTs: updateTime, offset: undefined })
+        )
+      );
 
-    expect(result.current.currentPage).toBe(2);
+      expect(result.current.currentPage).toBe(1);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

@@ -19,14 +19,7 @@ import {
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { first, isEmpty } from 'lodash';
-import {
-  lazy,
-  RefObject,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
+import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 import { observerOptions } from '../../../../constants/Mydata.constants';
@@ -344,7 +337,7 @@ const TestCaseIncidentTab = () => {
           className="w-full"
           data-testid="observer-element"
           id="observer-element"
-          ref={elementRef as RefObject<HTMLDivElement>}
+          ref={elementRef}
           style={{ height: '2px' }}
         />
       </div>
