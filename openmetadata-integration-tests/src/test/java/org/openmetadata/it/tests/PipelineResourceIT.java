@@ -1440,7 +1440,8 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
 
   /**
    * A table observed by pipeline {@code dag_10} belongs to it alone: not to {@code dag_1}, whose FQN
-   * prefixes it, nor to {@code DAG_10}, which differs only in case.
+   * prefixes it, nor to {@code DAG_10}, which differs only in case. {@code dag_10} also gets nothing
+   * from {@code dagx10}: a {@code LIKE} on its key reads {@code _} as any character and matched it.
    */
   @Test
   void get_pipelineObservability_matchesTheExactPipeline_200_OK(TestNamespace ns) {
@@ -1450,14 +1451,23 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     final Pipeline observed = createPipelineNamed(service, baseName + "_dag_10");
     final Pipeline prefixNamesake = createPipelineNamed(service, baseName + "_dag_1");
     final Pipeline caseVariant = createPipelineNamed(service, baseName + "_DAG_10");
+    final Pipeline wildcardNamesake = createPipelineNamed(service, baseName + "_dagx10");
     final DatabaseSchema schema =
         DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
     final Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    final Table wildcardTable =
+        TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "wildcard_table");
     client
         .tables()
         .addPipelineObservability(
             table.getId(),
             List.of(new PipelineObservability().withPipeline(observed.getEntityReference())));
+    client
+        .tables()
+        .addPipelineObservability(
+            wildcardTable.getId(),
+            List.of(
+                new PipelineObservability().withPipeline(wildcardNamesake.getEntityReference())));
 
     final Map<String, Integer> impactedAssetsByPipeline =
         listPipelineSummaries(client, service.getName(), baseName).getData().stream()
@@ -1468,11 +1478,17 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
         () ->
             assertEquals(
                 Map.of(
-                    observed.getName(), 1, prefixNamesake.getName(), 0, caseVariant.getName(), 0),
+                    observed.getName(), 1,
+                    prefixNamesake.getName(), 0,
+                    caseVariant.getName(), 0,
+                    wildcardNamesake.getName(), 1),
                 impactedAssetsByPipeline),
         () -> assertEquals(List.of(table.getId()), observedTableIds(client, observed)),
         () -> assertEquals(List.of(), observedTableIds(client, prefixNamesake)),
-        () -> assertEquals(List.of(), observedTableIds(client, caseVariant)));
+        () -> assertEquals(List.of(), observedTableIds(client, caseVariant)),
+        () ->
+            assertEquals(
+                List.of(wildcardTable.getId()), observedTableIds(client, wildcardNamesake)));
   }
 
   private static ResultList<PipelineSummary> listPipelineSummaries(
