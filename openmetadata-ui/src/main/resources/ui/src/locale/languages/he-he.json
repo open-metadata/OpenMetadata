@@ -1761,6 +1761,7 @@
     "grid": "רשת",
     "group": "קבוצה",
     "group-by": "קבץ לפי",
+    "group-by-layer": "קבץ לפי שכבה",
     "group-count_few": "<0>{{count}}</0> קבוצות",
     "group-count_many": "<0>{{count}}</0> קבוצות",
     "group-count_one": "<0>{{count}}</0> קבוצה",

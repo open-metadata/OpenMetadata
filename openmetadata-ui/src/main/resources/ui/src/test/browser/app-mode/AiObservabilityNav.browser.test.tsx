@@ -22,6 +22,8 @@ import { makeAlert, serveAlerts } from '../fixtures/alerts';
 import {
   makeBasicTestSuite,
   makeLogicalTestSuite,
+  makeTestCase,
+  serveTestCasePage,
   serveTestCases,
   serveTestSuites,
 } from '../fixtures/dataQuality';
@@ -164,5 +166,44 @@ describe('AI mode › Observability navigation', suiteTimeout(150_000), () => {
     await expect.element(sidebar()).toBeVisible();
 
     expect(currentUrl()).toBe(url);
+  });
+
+  test('the open incident chart opens the AI incident manager', async () => {
+    serveTestCases([]);
+    await mountInAiMode('/observability/data-quality/dashboard');
+
+    const openIncidents = page.getByTestId(
+      'incident-New-type-area-chart-widget-container'
+    );
+
+    await expect
+      .element(openIncidents.getByRole('link'), { timeout: scaled(60_000) })
+      .toBeVisible();
+
+    await userEvent.click(openIncidents.getByRole('link'));
+
+    await expect.poll(currentUrl).toMatch(/^\/observability\/incident-manager/);
+    await expect.element(sidebar()).toBeVisible();
+  });
+
+  test('the test case Incident tab keeps the URL inside the AI shell', async () => {
+    const testCase = makeTestCase(1);
+    serveTestCasePage(testCase);
+    await mountInAiMode(
+      `/observability/test-case/${testCase.fullyQualifiedName}/test-case-results`
+    );
+
+    const incidentTab = page.getByTestId('incident');
+
+    await expect
+      .element(incidentTab, { timeout: scaled(60_000) })
+      .toBeVisible();
+
+    await userEvent.click(incidentTab);
+
+    await expect
+      .poll(currentUrl)
+      .toBe(`/observability/test-case/${testCase.fullyQualifiedName}/issues`);
+    await expect.element(sidebar()).toBeVisible();
   });
 });

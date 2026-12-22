@@ -1761,6 +1761,7 @@
     "grid": "그리드",
     "group": "그룹",
     "group-by": "그룹화 기준",
+    "group-by-layer": "계층별로 그룹화",
     "group-count_few": "<0>{{count}}</0>개 그룹",
     "group-count_many": "<0>{{count}}</0>개 그룹",
     "group-count_one": "<0>{{count}}</0>개 그룹",
