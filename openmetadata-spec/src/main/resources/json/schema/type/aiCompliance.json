@@ -19,6 +19,7 @@
         "ISO_IEC_42001",
         "UK_AI_Regulation",
         "China_AI_Regulations",
+        "SOC_2_AI",
         "Custom"
       ],
       "javaEnums": [
@@ -30,6 +31,7 @@
         {"name": "ISO_IEC_42001"},
         {"name": "UK_AI_Regulation"},
         {"name": "China_AI_Regulations"},
+        {"name": "SOC_2_AI"},
         {"name": "Custom"}
       ]
     },

@@ -84,6 +84,13 @@ REMEDIATIONS = {
         "Place new integration tests under org.openmetadata.it.., not "
         "org.openmetadata.service.., and test through the public API."
     ),
+    "no_service_internals": (
+        "Act and assert through the public API (R2). Read your own stored rows through "
+        "TestSuiteBootstrap.getJdbi(); count your own requests' statements through "
+        "SqlQueryCounter and evict your own entities through ServerCaches (R2a, R2c). A class "
+        "that truly needs the server's internals is added to the baseline, which code owners "
+        "review."
+    ),
     "shared_resource_locks": (
         "A new SharedResourceLocks constant lets more classes block each other. Isolate the "
         "data with TestNamespace instead; if a resource truly cannot be scoped, add its name "
@@ -127,6 +134,15 @@ RE_METRICS_USAGE = re.compile(
 RE_METRICS_STATIC_IMPORT = re.compile(
     r"^\s*import\s+static\s+io\.micrometer\.core\.instrument\.Metrics\.", re.MULTILINE
 )
+# Read from the source, not the bytecode: javac copies a constant such as Entity.TABLE into the
+# class that uses it, so the compiled class no longer names Entity. Entity's constants are type and
+# field names and are allowed, by import or by full name; any other reference to the server, or a
+# call or method reference on Entity, is not. Matched on code with comments and strings removed.
+RE_SERVICE_REF = re.compile(r"\borg\.openmetadata\.service\b(?!\.Entity\s*(?:;|\.[A-Z]))")
+RE_ENTITY_IMPORT = re.compile(
+    r"^\s*import\s+org\.openmetadata\.service\.Entity\s*;", re.MULTILINE
+)
+RE_ENTITY_CALL = re.compile(r"\bEntity\s*(?:\.\s*[a-z]\w*\s*\(|::)")
 RE_MOCK_STATIC = re.compile(r"\bmockStatic\s*\(")
 RE_ISOLATED_LOCK = re.compile(
     r"@(?:org\.junit\.jupiter\.api\.parallel\.)?(?:Isolated|ResourceLock|ResourceLocks)\b"
@@ -286,6 +302,12 @@ def has_global_metrics(stripped: str) -> bool:
     return bool(
         re.search(r"\bio\.micrometer\.core\.instrument\.Metrics\s*\.", stripped)
     )
+
+
+def uses_service_internals(stripped: str) -> bool:
+    """Names the server beyond Entity's constants (R2): see RE_SERVICE_REF."""
+    calls_entity = RE_ENTITY_IMPORT.search(stripped) and RE_ENTITY_CALL.search(stripped)
+    return bool(RE_SERVICE_REF.search(stripped) or calls_entity)
 
 
 def shared_lock_names(it_root: Path) -> frozenset[str]:
@@ -463,6 +485,7 @@ def scan_it_tests(
         "no_new_base_entity_it": collect_base_entity_subclasses(it_root) - skip,
         "serial_lane": collect_serial_lane_classes(it_root) - skip,
         "no_it_in_service_package": set(),
+        "no_service_internals": set(),
         "rdf_agent_sparql_requires_isolation": set(),
     }
     paths: dict[str, Path] = {}
@@ -493,6 +516,8 @@ def scan_it_tests(
             findings["no_shared_entities"].add(fqcn)
         if fqcn.startswith("org.openmetadata.service."):
             findings["no_it_in_service_package"].add(fqcn)
+        if uses_service_internals(stripped):
+            findings["no_service_internals"].add(fqcn)
         if '"/v1/rdf/sparql/agent"' in raw and not has_top_level_lane_tags(
             stripped, java_file.stem, RUNS_ALONE_WITH_RDF
         ):

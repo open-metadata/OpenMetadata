@@ -33,12 +33,14 @@ import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.rdf.SparqlQuery;
 import org.openmetadata.schema.api.rdf.SparqlRdfDirection;
@@ -46,10 +48,12 @@ import org.openmetadata.schema.api.rdf.SparqlRdfTerm;
 import org.openmetadata.schema.api.rdf.SparqlRdfTermType;
 import org.openmetadata.schema.api.rdf.SparqlResponse;
 import org.openmetadata.schema.api.rdf.SparqlTripleTerm;
+import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.TableConstraint;
@@ -69,9 +73,8 @@ import org.openmetadata.service.Entity;
  * Uses the Fuseki SPARQL endpoint to verify entity creation, updates, and deletion.
  *
  * <p>Runs alone in the rdf lane's isolated fork ({@link TestLane#SERIAL}): its waits give the
- * server's shared RDF live
- * write queue 10 seconds to deliver its own entities, which holds only while no other class's
- * writes queue ahead of them.
+ * server's shared RDF live write queue {@link #PROJECTION_TIMEOUT} to deliver its own entities,
+ * which holds only while no other class's writes queue ahead of them.
  *
  * <p>Migrated from: org.openmetadata.service.resources.rdf.RdfResourceTest
  */
@@ -81,6 +84,8 @@ import org.openmetadata.service.Entity;
 public class RdfResourceIT {
 
   private static final String TABLE_RDF_TYPE = "dcat:Dataset";
+  // The projection writes asynchronously; RdfTestUtils waits as long for an entity to appear.
+  private static final Duration PROJECTION_TIMEOUT = Duration.ofSeconds(30);
   private static final String BASE_URI = "https://open-metadata.org/";
   private static final String OM_NS = BASE_URI + "ontology/";
   private static final String POLICY_FILTER_STATUS = "Knowledge Graph Policy Filter";
@@ -194,10 +199,37 @@ public class RdfResourceIT {
     Tables.delete(
         table.getId().toString(), java.util.Map.of("hardDelete", "true", "recursive", "true"));
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(10))
+    Awaitility.await("table " + table.getId() + " gone from the graph after its hard delete")
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(() -> RdfTestUtils.verifyEntityNotInRdf(table.getFullyQualifiedName()));
+  }
+
+  @Test
+  void aDatabaseIsACatalogContainedByItsServiceAndOwnedByItsOwner(final TestNamespace ns) {
+    final DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    final User owner = UserTestFactory.createUser(ns, "rdf_db_owner");
+    final Database database =
+        SdkClients.adminClient()
+            .databases()
+            .create(
+                new CreateDatabase()
+                    .withName(ns.prefix("rdf_db"))
+                    .withService(service.getFullyQualifiedName())
+                    .withOwners(List.of(owner.getEntityReference())));
+
+    RdfTestUtils.verifyEntityInRdf(database, "dcat:Catalog");
+    // The projection writes asynchronously, and these two checks do not wait on their own.
+    Awaitility.await("service and owner edges of database " + database.getId())
+        .atMost(PROJECTION_TIMEOUT)
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () -> {
+              RdfTestUtils.verifyContainsRelationshipInRdf(
+                  service.getEntityReference(), database.getEntityReference());
+              RdfTestUtils.verifyOwnerInRdf(
+                  database.getFullyQualifiedName(), owner.getEntityReference());
+            });
   }
 
   @Test
@@ -270,8 +302,8 @@ public class RdfResourceIT {
     Table updated = Tables.update(table.getId().toString(), table);
     assertNotNull(updated);
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(10))
+    Awaitility.await("table " + updated.getId() + " updated in the graph")
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(() -> RdfTestUtils.verifyEntityUpdatedInRdf(updated));
   }
@@ -301,8 +333,8 @@ public class RdfResourceIT {
     String idColumnFqn = table.getFullyQualifiedName() + ".id";
     String emailColumnFqn = table.getFullyQualifiedName() + ".email";
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(15))
+    Awaitility.await("columns of table " + table.getId() + " typed as om:Column")
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(
             () -> {
@@ -334,8 +366,8 @@ public class RdfResourceIT {
     String emailFqn = table.getFullyQualifiedName() + ".email";
     String countryFqn = table.getFullyQualifiedName() + ".country";
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(15))
+    Awaitility.await("column properties of table " + table.getId())
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(
             () -> {
@@ -393,8 +425,8 @@ public class RdfResourceIT {
 
     String orderCustomerIdFqn = ordersTable.getFullyQualifiedName() + ".customer_id";
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(15))
+    Awaitility.await("foreign key of table " + ordersTable.getId())
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(
             () -> {
@@ -620,8 +652,8 @@ public class RdfResourceIT {
             .POST(HttpRequest.BodyPublishers.noBody())
             .build();
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(15))
+    Awaitility.await("SHACL report for table " + table.getId())
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofSeconds(1))
         .untilAsserted(
             () -> {

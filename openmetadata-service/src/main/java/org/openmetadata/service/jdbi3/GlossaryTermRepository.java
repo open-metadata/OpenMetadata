@@ -331,23 +331,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
               .collect(Collectors.toList());
     }
 
-    Map<String, Integer> glossaryTermAssetCounts = new HashMap<>();
-
-    for (String fqn : fqns) {
-      InheritedFieldQuery query = InheritedFieldQuery.forGlossaryTerm(fqn, 0, 0).forCaller(caller);
-
-      Integer count =
-          inheritedFieldEntitySearch.getCountForField(
-              query,
-              () -> {
-                LOG.warn("Search fallback for glossary term {} asset count. Returning 0.", fqn);
-                return 0;
-              });
-
-      glossaryTermAssetCounts.put(fqn, count);
-    }
-
-    return glossaryTermAssetCounts;
+    return inheritedFieldEntitySearch.getTagAssetCounts(fqns, caller);
   }
 
   public OntologyDataGraph getOntologyDataGraph(

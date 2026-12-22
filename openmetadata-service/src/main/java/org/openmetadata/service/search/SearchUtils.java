@@ -181,9 +181,8 @@ public final class SearchUtils {
   /**
    * Every Lucene regexp metacharacter that has special meaning in the terms-aggregation {@code
    * include} regexp (the engine Elasticsearch/OpenSearch use for {@code terms.include.regexp}).
-   * Mirrors the set escaped by {@code ColumnAggregator.toCaseInsensitiveRegex} so the two
-   * include-regex builders stay in sync. {@code $} is not a Lucene regexp anchor but is escaped
-   * for parity and because escaping it is a no-op match-wise.
+   * {@code $} is not a Lucene regexp anchor but is escaped because escaping it is a no-op
+   * match-wise.
    */
   private static final String LUCENE_REGEXP_METACHARACTERS = ".+*?|[](){}^$\\~@&#<>\"";
 

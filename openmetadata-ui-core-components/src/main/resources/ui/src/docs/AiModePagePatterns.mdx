@@ -95,13 +95,13 @@ PageLayout scroll="page"
 - **Composer:** a `TextArea` with send/stop as a round `ButtonUtility`, attachments as
   `BadgeWithButton`, and suggestion chips above it (pills, 12px text, wrap, 8px gap).
 - **Chat drawer:** `ModalOverlay` aligned right > `Modal` at 45% width > `Dialog`, header row with
-  the AskCollate icon, a 16/600 title and expand/close `ButtonUtility`.
+  the AskCollate icon, a 16/500 title and expand/close `ButtonUtility`.
 
 ### Settings and forms
 
 - Dialog: `Dialog title=… dividers="scroll"` 480–600px wide, fields in a `Box direction="col" gap={4}`,
   footer `Button secondary sm` + `Button primary sm`. [Rendered](?path=/story/patterns-ai-mode--form-dialog)
-- Drawer: `SlideoutMenu` 520–640px, title 16/600 in `SlideoutMenu.Header`.
+- Drawer: `SlideoutMenu` 520–640px; `SlideoutMenu.Header` `title` (16/500) and `subtitle` (14/400).
 - Wizard: `Dialog` + `ProgressSteps`, steps of `Card` grids.
 
 ## Recurring compositions

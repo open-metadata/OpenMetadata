@@ -140,8 +140,15 @@ self-review. They answer "is the change worth it?", which the per-finding list d
   - both halves of a paired operation (follower add **and** remove);
   - totals: compute `total` after RBAC filtering, or it reveals how many hits were hidden. That
     includes counts a separate query computes, and the entity-count pages those counts describe are
-    cut from the same filtered set, so those pages and their counts agree;
+    cut from the same filtered set, so those pages and their counts agree. A paged search puts the
+    caller's search access in its query (`AccessScope.forUser`, which follows the Search
+    enforcement setting), so the offset, the page and the total count the same rows; a total cut page by page changes between pages and ends paging early;
   - background jobs: `ImpersonationContext` is a thread-local and is not copied into jobs.
+- **Authorizing where a walk starts authorizes only that asset.** Any read that returns an asset's
+  neighbours applies the shared view filter to every neighbour, edge and edge attachment (pipeline,
+  SQL, column mappings) for the effective caller. This covers lineage, impact and root-cause walks
+  and relationship graphs. A domain prune is not a view check. A path with no caller returns no
+  neighbours. Counts come from the filtered set.
 - **A returned document is decided by what it names, not only by whether it may be returned.** A
   search hit, lineage node or other stored document can carry other assets inside it: an
   `upstreamLineage` entry's upstream asset, an embedded pipeline or stored procedure, the column
@@ -150,6 +157,11 @@ self-review. They answer "is the change worth it?", which the per-finding list d
   (`UpstreamLineageEntries` via `SearchLineagePermissionFilter`), in one batch per response, not per
   hit and not in a new copy of the rule
   (ADR:2026-12-11-search-hits-name-only-the-lineage-the-caller-can-view).
+- **Inherited fields in derived records follow their canonical source.** When a search write
+  matches multiple levels of descendants, verify that each field still follows the closest
+  applicable source. Cover assignments, replacements and removals, including descendants behind
+  an intermediate override. Bound descendant lookups and search request payloads independently
+  of catalog size.
 - **Guards fail closed.** A guard rejects, or treats the caller as unprivileged, when its key input
   is absent:
   - an optional `type` parameter;
@@ -585,7 +597,7 @@ Severity:
 - 🔴 A test of the wrong kind in the merge-queue lanes (a benchmark, a test that needs no server);
   a lane or kind tag on a method; an IT taken out of the merge queue because it is slow (R1, I10).
 - 🔴 A new test that matches a playbook pattern P1 to P17 (`openmetadata-integration-tests/IT_PLAYBOOK.md`,
-  section 3), unless an interim rule allows its shape (E3, I5, I10, R2a, R2b).
+  section 3), unless an interim rule allows its shape (E3, I5, I10, R2a, R2b, R2c).
 - 🟡 Over-testing (E1, E3, E5): name the test to drop or merge.
 - 🟡 Logic in a test or an unclear failure message (E8), including an unnamed wait (I7); large data
   without a reason (E10); a parameterized case with no name for its case, or a one-case
