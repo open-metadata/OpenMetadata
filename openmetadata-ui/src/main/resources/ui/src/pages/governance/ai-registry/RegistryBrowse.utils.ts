@@ -20,6 +20,7 @@ import type { RegistryAssetType } from '../../../rest/aiRegistryAPI';
 import { registryStatusFilter } from './RegistryStatus.utils';
 
 export type RegistryView = 'table' | 'cards' | 'board';
+export type RegistrySort = 'updated' | 'name';
 export type RegistryFilters = {
   domain?: string;
   product?: string;
@@ -135,5 +136,8 @@ export const readRegistryFilters = (
 };
 export const registryView = (value: string | null): RegistryView =>
   value === 'cards' || value === 'board' ? value : 'table';
+
+export const registrySort = (value: string | null): RegistrySort =>
+  value === 'name' ? 'name' : 'updated';
 
 export const singleFilterSelection = (value?: string) => (value ? [value] : []);

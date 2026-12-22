@@ -12,7 +12,6 @@
  */
 
 import { FilterSelect } from '@openmetadata/ui-core-components';
-import { DataProduct, Globe01 } from '@openmetadata/ui-core-components/icons';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -75,15 +74,14 @@ export default function RegistryFacet({
         options.isError ? t('message.something-went-wrong') : undefined
       }
       isLoading={options.isFetching}
-      label={t('label.any-entity', {
-        entity: t(
-          isDomain ? 'label.domain-lowercase' : 'label.data-product-lowercase'
-        ),
-      })}
+      label={
+        isDomain
+          ? t('label.all-domain-plural')
+          : t('label.all-entity', { entity: t('label.data-product-plural') })
+      }
       options={options.data ?? []}
       selectedValues={singleFilterSelection(value)}
       selectionMode="single"
-      triggerIcon={isDomain ? Globe01 : DataProduct}
       triggerVariant="button"
       onChange={(values) => onChange(values[0])}
       onOpenChange={(isOpen) => {

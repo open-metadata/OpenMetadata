@@ -30,6 +30,12 @@ import { worker } from '../../../test/browser/msw';
 import { renderApp } from '../../../test/browser/renderWithApp';
 import { formatDate } from '../../../utils/date-time/DateTimeUtils';
 
+const sorts = (queries: URL[]) =>
+  queries.map(
+    ({ searchParams }) =>
+      `${searchParams.get('sort_field')}:${searchParams.get('sort_order')}`
+  );
+
 it('retains the filtered registry URL across views and opens the selected skill and its package files', async () => {
   const skill = {
     ...named('skill', 1),
@@ -94,7 +100,7 @@ it('retains the filtered registry URL across views and opens the selected skill 
   await expect.element(page.getByText('Every report uses UTC.')).toBeVisible();
 });
 
-it.each([DEFAULT_APP_MODE, AI_APP_MODE])(
+it.each([DEFAULT_APP_MODE])(
   'searches only AI assets and opens a keyboard-selected result in %s mode',
   async (mode) => {
     useAppModeStore.getState().setMode(mode);
@@ -119,35 +125,21 @@ it.each([DEFAULT_APP_MODE, AI_APP_MODE])(
     await renderApp('/ai-registry/', undefined, {
       router: (
         <>
-          {mode === DEFAULT_APP_MODE && <NavBar />}
+          <NavBar />
           <AuthenticatedAppRouter />
         </>
       ),
     });
 
     await expect
-      .element(
-        page.getByRole('heading', {
-          name: mode === AI_APP_MODE ? 'All assets' : 'AI Registry',
-        })
-      )
+      .element(page.getByRole('heading', { name: 'AI Registry' }))
       .toBeVisible();
 
     const search = page.getByRole('combobox', {
       name: 'Search AI assets, skills, agents, models…',
     });
 
-    if (mode === AI_APP_MODE) {
-      await expect
-        .element(
-          page.getByRole('button', {
-            name: 'Search AI assets, skills, agents, models…',
-          })
-        )
-        .toHaveAccessibleName(/Search AI assets.*\((⌘K|Ctrl\+K)\)/);
-    } else {
-      await expect.element(search).toBeVisible();
-    }
+    await expect.element(search).toBeVisible();
 
     await userEvent.keyboard('{ControlOrMeta>}k{/ControlOrMeta}');
 
@@ -194,7 +186,7 @@ it.each([DEFAULT_APP_MODE, AI_APP_MODE])(
   }
 );
 
-it('titles the AI-mode registry once in its page header and keeps the list toolbar without the Classic top bar', async () => {
+it('titles the AI-mode registry once in its page header with search, Add and sort, without the Classic top bar', async () => {
   useAppModeStore.getState().setMode(AI_APP_MODE);
   const skill = {
     ...named('forecast', 1),
@@ -204,10 +196,18 @@ it('titles the AI-mode registry once in its page header and keeps the list toolb
   const queries = serveSearch('aiSkill', [skill]);
   await renderApp('/ai-registry');
 
-  const title = page.getByRole('heading', { name: 'All assets', exact: true });
+  const title = page.getByRole('heading', { name: 'AI Registry', exact: true });
 
   await expect.element(title).toBeVisible();
   expect(title.elements()).toHaveLength(1);
+  await expect
+    .element(
+      page.getByText(
+        'Register, discover and govern every AI asset in one place.'
+      )
+    )
+    .toBeVisible();
+  await expect.poll(() => sorts(queries)).toContain('updatedAt:desc');
   await expect
     .element(
       page.getByRole('combobox', {
@@ -220,16 +220,22 @@ it('titles the AI-mode registry once in its page header and keeps the list toolb
     .toBeVisible();
   await expect.element(page.getByText('1', { exact: true })).toBeVisible();
   await expect
-    .element(page.getByRole('button', { name: 'Register an AI asset' }))
+    .element(page.getByRole('button', { name: 'Add', exact: true }))
     .toBeVisible();
 
-  await page
-    .getByPlaceholder('Search assets, skills, domains, data products…')
-    .fill('forecast');
+  await page.getByPlaceholder('Search Assets').fill('forecast');
 
   await expect
     .poll(() => queries.at(-1)?.searchParams.get('q'))
     .toBe('forecast');
+
+  await page.getByRole('button', { name: 'Last Updated' }).click();
+  await page.getByRole('menuitemradio', { name: 'Name' }).click();
+
+  await expect
+    .element(page.getByTestId('__location'))
+    .toHaveTextContent('sort=name');
+  await expect.poll(() => sorts(queries)).toContain('displayName.keyword:asc');
 
   await page.getByLabelText('Status board', { exact: true }).click();
 
@@ -255,19 +261,9 @@ it('keeps the search, filters, view controls and card links usable on a phone', 
     .element(page.getByRole('link', { name: asset.displayName }))
     .toBeVisible();
 
-  const filters = page.getByRole('button', { name: 'Filters', exact: true });
-
-  await expect.element(filters).toHaveAttribute('aria-expanded', 'true');
-
   await expect
-    .element(page.getByRole('button', { name: 'Any status' }))
+    .element(page.getByRole('button', { name: 'All Statuses' }))
     .toBeVisible();
-
-  await filters.click();
-
-  await expect
-    .element(page.getByRole('button', { name: 'Any status' }))
-    .not.toBeInTheDocument();
 
   await page.getByLabelText('Status board', { exact: true }).click();
 
@@ -326,7 +322,7 @@ it.each(['', '/files'])(
   }
 );
 
-it('shows and hides registry filters and clears the query without changing the view', async () => {
+it('shows the registry filters and clears the query without changing the view', async () => {
   serveSearch('aiSkill', [
     { ...named('registry-skill', 1), entityType: 'aiSkill' },
   ]);
@@ -334,17 +330,11 @@ it('shows and hides registry filters and clears the query without changing the v
     '/ai-registry?type=aiSkill&status=Approved&q=registry&view=cards'
   );
 
-  const filters = page.getByRole('button', { name: 'Filters', exact: true });
-  await filters.click();
-
   await expect
-    .element(page.getByRole('button', { name: 'Any domain' }))
-    .not.toBeInTheDocument();
-
-  await filters.click();
-
+    .element(page.getByRole('button', { name: 'All Domains' }))
+    .toBeVisible();
   await expect
-    .element(page.getByRole('button', { name: 'Any domain' }))
+    .element(page.getByRole('button', { name: 'All Data Products' }))
     .toBeVisible();
 
   await page.getByRole('button', { name: 'Clear all' }).click();
@@ -353,7 +343,7 @@ it('shows and hides registry filters and clears the query without changing the v
     .element(page.getByTestId('__location'))
     .toHaveTextContent('/ai-registry?view=cards');
   await expect
-    .element(page.getByRole('button', { name: 'Any status' }))
+    .element(page.getByRole('button', { name: 'All Statuses' }))
     .toBeVisible();
 });
 

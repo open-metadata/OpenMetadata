@@ -14,11 +14,12 @@
 import {
   Badge,
   Box,
+  Button,
   Card,
   PageLayout,
   PaginationCardWithControls,
 } from '@openmetadata/ui-core-components';
-import { CpuChip01 } from '@openmetadata/ui-core-components/icons';
+import { CpuChip01, Plus } from '@openmetadata/ui-core-components/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -27,14 +28,15 @@ import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitl
 import NoDataPlaceholder from '../../../components/common/EmptyPlaceholder/NoDataPlaceholder';
 import NoFilteredResultsPlaceholder from '../../../components/common/EmptyPlaceholder/NoFilteredResultsPlaceholder';
 import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
+import HeaderBreadcrumb from '../../../components/common/HeaderBreadcrumb/HeaderBreadcrumb.component';
 import Loader from '../../../components/common/Loader/Loader';
-import { getRegistryBrowseLabel } from '../../../components/governance/ai-registry/aiRegistry.module';
+import Searchbar from '../../../components/common/SearchBarComponent/SearchBar.component';
 import RegistryAssetForm from '../../../components/governance/ai-registry/RegistryAssetForm';
+import { ROUTES } from '../../../constants/constants';
 import { useRegistryCreateTypes } from '../../../hooks/governance/useRegistryCreateTypes';
 import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useDomainStore } from '../../../hooks/useDomainStore';
 import { getAIRegistryDetailPath } from '../../../utils/RouterUtils';
-import RegistryAssetSearch from './RegistryAssetSearch';
 import RegistryFilterBar from './RegistryFilterBar';
 import { REGISTRY_PAGE_SIZE } from './RegistryPresentation.constants';
 import RegistryResults from './RegistryResults';
@@ -42,6 +44,7 @@ import RegistryResults from './RegistryResults';
 import {
   readRegistryFilters,
   registryPageNumber,
+  registrySort,
   registryView,
 } from './RegistryBrowse.utils';
 import { fetchRegistryPage } from './RegistrySearch.utils';
@@ -58,6 +61,7 @@ export default function AIRegistryPage() {
   const filters = readRegistryFilters(params);
   const page = registryPageNumber(params.get('page'));
   const view = registryView(params.get('view'));
+  const sort = registrySort(params.get('sort'));
   const search = params.get('q') ?? '';
   const setParam = (key: string, value?: string) => {
     setParams(
@@ -68,7 +72,7 @@ export default function AIRegistryPage() {
         } else {
           next.delete(key);
         }
-        if (key !== 'page' && key !== 'view') {
+        if (key !== 'page' && key !== 'view' && key !== 'sort') {
           next.delete('page');
         }
 
@@ -80,8 +84,9 @@ export default function AIRegistryPage() {
   const filtered = Boolean(search || Object.values(filters).some(Boolean));
   const clear = () => setParams(view === 'table' ? {} : { view });
   const result = useQuery({
-    queryKey: ['ai-registry-list', activeDomain, search, filters, page],
-    queryFn: ({ signal }) => fetchRegistryPage(filters, search, page, signal),
+    queryKey: ['ai-registry-list', activeDomain, search, filters, page, sort],
+    queryFn: ({ signal }) =>
+      fetchRegistryPage(filters, search, page, sort, signal),
   });
   const title = t('label.ai-registry');
   const total = result.data?.total;
@@ -128,17 +133,44 @@ export default function AIRegistryPage() {
       }}
     />
   );
+  const searchBar = (
+    <Searchbar
+      removeMargin
+      containerClassName="tw:w-full tw:min-w-0 tw:sm:w-85! tw:[&_[role=group]]:shadow-none"
+      placeholder={t('label.search-entity', {
+        entity: t('label.asset-plural'),
+      })}
+      searchValue={search}
+      typingInterval={250}
+      onSearch={(value) => setParam('q', value)}
+    />
+  );
+  const addButton = createTypes.length > 0 && (
+    <Button
+      color="primary"
+      iconLeading={Plus}
+      size="md"
+      onPress={() => setRegistering(true)}>
+      {t('label.add')}
+    </Button>
+  );
   const filterBar = (
     <RegistryFilterBar
-      canRegister={createTypes.length > 0}
       filtered={filtered}
       filters={filters}
-      search={search}
+      leading={
+        isAiMode ? undefined : (
+          <>
+            {searchBar}
+            {addButton}
+          </>
+        )
+      }
+      sort={sort}
       total={total}
       view={view}
       onClear={clear}
       onFilterChange={setParam}
-      onRegister={() => setRegistering(true)}
     />
   );
   const results = (
@@ -163,15 +195,35 @@ export default function AIRegistryPage() {
     <PageLayout>
       <DocumentTitle title={title} />
       <PageLayout.PageHeader
-        actions={<RegistryAssetSearch asAction />}
+        actions={
+          <Box align="center" gap={3}>
+            {searchBar}
+            {addButton}
+          </Box>
+        }
         badge={
           <Badge color="brand" size="sm" type="color">
             {t('label.beta')}
           </Badge>
         }
+        breadcrumb={
+          <HeaderBreadcrumb
+            noMargin
+            items={[
+              {
+                label: null,
+                ariaLabel: title,
+                icon: CpuChip01,
+                href: ROUTES.AI_REGISTRY,
+              },
+              { label: title },
+            ]}
+            showHome={false}
+          />
+        }
         className="tw:mb-2"
-        icon={CpuChip01}
-        title={t(getRegistryBrowseLabel(filters.type))}
+        subtitle={t('message.ai-registry-subtitle')}
+        title={title}
         variant="gradient"
       />
       <PageLayout.Content>
