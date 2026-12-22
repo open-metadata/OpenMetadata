@@ -130,6 +130,33 @@ class LineageDepthWalkTest {
   }
 
   @Test
+  void aMatchKeepsItsEdgeFromAParentTheFilterLeavesOut() throws Exception {
+    builder.node(fqn("table"), false).node(fqn("view"), true);
+    builder.edge(ROOT, "table").edge("table", "view");
+
+    SearchLineageResult result = emptyResult();
+    builder.entityCountPage(result, downstream(3, 0, 50, LOOKER_FILTER));
+
+    assertEquals(Set.of(fqn("table") + "--->" + fqn("view")), result.getDownstreamEdges().keySet());
+  }
+
+  @Test
+  void anUpstreamMatchKeepsItsEdgeToAChildTheFilterLeavesOut() throws Exception {
+    builder.node(fqn("source"), true).node(fqn("staging"), false);
+    builder.edge("source", "staging").edge("staging", ROOT);
+
+    SearchLineageResult result = emptyResult();
+    Map<Integer, Integer> counts =
+        builder.entityCountPage(
+            result, downstream(3, 0, 50, LOOKER_FILTER).withDirection(LineageDirection.UPSTREAM));
+
+    assertEquals(Map.of(2, 1), counts);
+    assertEquals(Map.of(fqn("source"), -2), depthsOnPage(result));
+    assertEquals(
+        Set.of(fqn("source") + "--->" + fqn("staging")), result.getUpstreamEdges().keySet());
+  }
+
+  @Test
   void wholeDocumentsAreLoadedForThePageOnly() throws Exception {
     for (int i = 0; i < 120; i++) {
       builder.node(fqn(String.format("n%03d", i)), i < 60);
