@@ -383,14 +383,16 @@ describe('Test case Incident tab', suiteTimeout(120_000), () => {
     await openIncidentTab();
     const severityTile = panel().getByTestId(/-severity$/);
 
+    await expect.element(severityTile).toHaveTextContent('Severity 1');
+
     await userEvent.click(page.getByTestId('edit-severity-icon'));
     await userEvent.click(
       page.getByTestId('severity-select').getByRole('button')
     );
-    await userEvent.click(page.getByRole('option', { name: 'Severity 1' }));
+    await userEvent.click(page.getByRole('option', { name: 'Severity 3' }));
     await userEvent.click(page.getByRole('button', { name: 'Save' }));
 
-    await expect.element(severityTile).toHaveTextContent('Severity 1');
+    await expect.element(severityTile).toHaveTextContent('Severity 3');
   });
 
   test('an Ack from the page header reaches the open task panel', async () => {
