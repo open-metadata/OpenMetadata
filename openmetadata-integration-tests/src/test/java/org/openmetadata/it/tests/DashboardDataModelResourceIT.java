@@ -1255,6 +1255,22 @@ public class DashboardDataModelResourceIT
     assertNull(getEntity(created.getId().toString()).getRefreshSchedules());
   }
 
+  @Test
+  void patch_nullRefreshScheduleIsRejected(TestNamespace ns) {
+    DashboardDataModel created = createEntity(createRequest(ns.prefix("refresh_null"), ns));
+
+    OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                patchRefreshSchedules(
+                    created, "[{\"op\":\"add\",\"path\":\"/refreshSchedules\",\"value\":[null]}]"));
+
+    assertEquals(400, error.getStatusCode(), error.getMessage());
+    assertTrue(error.getMessage().contains("cannot be null"), error.getMessage());
+    assertNull(getEntity(created.getId().toString()).getRefreshSchedules());
+  }
+
   private static RefreshSchedule dataRefresh(String timezone, String... times) {
     return new RefreshSchedule()
         .withKind(RefreshScheduleKind.DATA_REFRESH)

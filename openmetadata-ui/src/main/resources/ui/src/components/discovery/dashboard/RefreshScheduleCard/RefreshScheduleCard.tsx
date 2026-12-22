@@ -11,13 +11,16 @@
  *  limitations under the License.
  */
 import { Box, Divider, Typography } from '@openmetadata/ui-core-components';
-import { useEffect } from 'react';
+import { DateTime } from 'luxon';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ONE_MINUTE_IN_MILLISECOND } from '../../../../constants/constants';
 import { DetailPageWidgetKeys } from '../../../../enums/CustomizeDetailPage.enum';
 import {
   DashboardDataModel,
   DataModelType,
 } from '../../../../generated/entity/data/dashboardDataModel';
+import { usePollingEffect } from '../../../../hooks/usePollingEffect';
 import { getFormattedDataAssetServiceType } from '../../../../utils/DataAssetServiceUtils';
 import { isRecordedLifeCycleTimestamp } from '../../../../utils/DataAssetsHeader.utils';
 import WidgetCard from '../../../common/WidgetCard/WidgetCard';
@@ -34,6 +37,14 @@ export const RefreshScheduleCard = () => {
   const { data, filterWidgets } = useGenericContext<DashboardDataModel>();
   const { t } = useTranslation();
   const isShown = isRefreshCardShown(data);
+  const [now, setNow] = useState(() => DateTime.now());
+
+  // The next refresh is read off the clock, so a page left open would
+  // otherwise keep naming a run that has already passed.
+  usePollingEffect(() => setNow(DateTime.now()), {
+    enabled: isShown,
+    intervalMs: ONE_MINUTE_IN_MILLISECOND,
+  });
 
   useEffect(() => {
     if (!isShown) {
@@ -51,7 +62,7 @@ export const RefreshScheduleCard = () => {
   const lastRefreshed = isRecordedLifeCycleTimestamp(updatedAt)
     ? updatedAt
     : undefined;
-  const nextRefresh = getNextRefreshFact(schedules, t);
+  const nextRefresh = getNextRefreshFact(schedules, t, now);
   // Only Power BI records lifeCycle.updated from completed refreshes; other
   // connectors store edit times there.
   const lastRefresh =

@@ -48,6 +48,16 @@ class RefreshScheduleValidatorTest {
     assertTrue(error.getMessage().contains("kind"), error.getMessage());
   }
 
+  @Test
+  void nullScheduleIsRejected() {
+    List<RefreshSchedule> schedules = Arrays.asList(dataRefresh("02:00"), null);
+
+    BadRequestException error =
+        assertThrows(BadRequestException.class, () -> RefreshScheduleValidator.validate(schedules));
+
+    assertTrue(error.getMessage().contains("null"), error.getMessage());
+  }
+
   @ParameterizedTest
   @ValueSource(ints = {0, -15})
   void intervalBelowOneMinuteIsRejected(int intervalMinutes) {

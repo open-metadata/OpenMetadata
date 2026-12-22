@@ -137,7 +137,11 @@ describe('getNextRefresh', () => {
       dataRefresh({ timezone: 'Mars/Olympus', times: ['15:28'] }),
     ],
     ['without days', dataRefresh({ days: undefined, times: ['15:28'] })],
-    ['on an interval', dataRefresh({ intervalMinutes: 60 })],
+    ['without times', dataRefresh({})],
+    [
+      'on an interval, even with set times',
+      dataRefresh({ intervalMinutes: 60, times: ['15:28'] }),
+    ],
   ])('finds none for a schedule %s', (_, schedule) => {
     expect(getNextRefresh([schedule], NOW)).toBeUndefined();
   });

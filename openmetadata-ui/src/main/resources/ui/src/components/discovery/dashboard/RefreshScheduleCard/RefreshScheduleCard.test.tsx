@@ -10,8 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { Settings, Zone } from 'luxon';
+import { ONE_MINUTE_IN_MILLISECOND } from '../../../../constants/constants';
 import { DetailPageWidgetKeys } from '../../../../enums/CustomizeDetailPage.enum';
 import {
   DashboardDataModel,
@@ -80,6 +81,7 @@ describe('RefreshScheduleCard', () => {
   });
 
   afterEach(() => {
+    jest.useRealTimers();
     Settings.defaultZone = zone;
     Settings.now = now;
   });
@@ -106,6 +108,27 @@ describe('RefreshScheduleCard', () => {
       lastRefresh.getByText('Dec 07, 2026, 10:28 AM (UTC+00:00)')
     ).toBeInTheDocument();
     expect(lastRefresh.getByText('14 days ago')).toBeInTheDocument();
+  });
+
+  it('moves on to the following refresh once one passes while the page is open', () => {
+    jest.useFakeTimers();
+    renderCard(powerBIModel({ refreshSchedules: [dailyAt('10:29', true)] }));
+    const nextRefresh = () => within(screen.getByTestId('next-refresh'));
+
+    expect(
+      nextRefresh().getByText('Dec 21, 2026, 10:29 AM (UTC+00:00)')
+    ).toBeInTheDocument();
+    expect(nextRefresh().getByText('in 1 minute')).toBeInTheDocument();
+
+    act(() => {
+      Settings.now = () => NOW + 2 * ONE_MINUTE_IN_MILLISECOND;
+      jest.advanceTimersByTime(ONE_MINUTE_IN_MILLISECOND);
+    });
+
+    expect(
+      nextRefresh().getByText('Dec 22, 2026, 10:29 AM (UTC+00:00)')
+    ).toBeInTheDocument();
+    expect(nextRefresh().getByText('in 23 hours')).toBeInTheDocument();
   });
 
   it('says a switched-off schedule has no next refresh', () => {

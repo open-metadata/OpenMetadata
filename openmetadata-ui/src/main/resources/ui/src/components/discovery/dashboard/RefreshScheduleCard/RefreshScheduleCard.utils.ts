@@ -70,6 +70,7 @@ const hasKnownZone = (schedule: RefreshSchedule, now: DateTime) =>
 const nextRunOf = (schedule: RefreshSchedule, now: DateTime) => {
   const canRun =
     schedule.enabled !== false &&
+    !schedule.intervalMinutes &&
     hasKnownZone(schedule, now) &&
     hasSetTimes(schedule);
 
@@ -83,8 +84,9 @@ const nextRunOf = (schedule: RefreshSchedule, now: DateTime) => {
 
 /**
  * The soonest set time across the schedules that run, read in each
- * schedule's own IANA zone. Schedules on an interval, or whose zone is not an
- * IANA id, have no time that can be named.
+ * schedule's own IANA zone. Schedules on an interval, whose cadence shows the
+ * interval in place of any set times, or whose zone is not an IANA id, have no
+ * time that can be named.
  */
 export const getNextRefresh = (
   schedules: RefreshSchedule[] = [],

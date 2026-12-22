@@ -23,8 +23,8 @@ import org.openmetadata.service.exception.BadRequestException;
 
 /**
  * Source refresh schedules carry 24-hour HH:mm times in an IANA zone, so every client computes the
- * next refresh the same way. Bean validation does not cover PATCH or the items of {@code times},
- * so repositories call this from {@code prepare()}.
+ * next refresh the same way. Bean validation does not cover PATCH, null entries in the list or the
+ * items of {@code times}, so repositories call this from {@code prepare()}.
  * ADR:2026-12-21-data-models-carry-source-refresh-schedules
  */
 public final class RefreshScheduleValidator {
@@ -35,10 +35,18 @@ public final class RefreshScheduleValidator {
   /** Rejects the first invalid schedule with a 400 and stores each valid zone trimmed. */
   public static void validate(List<RefreshSchedule> schedules) {
     for (final RefreshSchedule schedule : listOrEmpty(schedules)) {
+      requirePresent(schedule);
       requireKind(schedule);
       requirePositiveInterval(schedule);
       requireTimesOfDay(schedule);
       schedule.setTimezone(TimezoneUtil.normalize(schedule.getTimezone()));
+    }
+  }
+
+  private static void requirePresent(RefreshSchedule schedule) {
+    if (schedule == null) {
+      throw new BadRequestException(
+          "A refresh schedule cannot be null. Send each schedule as an object with a kind.");
     }
   }
 
