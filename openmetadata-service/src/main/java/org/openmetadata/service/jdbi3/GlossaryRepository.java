@@ -434,9 +434,8 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     private Map<UUID, String> propertyCells = Map.of();
     // The terms this import moves or renames, by the fully qualified name they had before.
     private final Map<String, GlossaryTerm> movedTerms = new HashMap<>();
-    // Ids by the fully qualified names terms had when the file first moved one, and by the names
-    // its
-    // rows gave them since. A row may name a parent by any of these.
+    // Ids by each path a term had when the file first moved one, or was given by a row since.
+    // A row may name a parent by any of these.
     private final Map<String, UUID> termIdsByOldFqn = new HashMap<>();
     // True while no row of this import can have anything to keep or check; computed on the first
     // row and dropped as soon as a row names a property.
@@ -629,9 +628,8 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       return parent;
     }
 
-    // The closest known term on the path is resolved first and the result again, because the rest
-    // of
-    // the path may name another moved term.
+    // Resolves the closest known term on the path, then the result again: the rest of the path
+    // may name another moved term.
     private String currentFqn(String fqn) {
       Set<String> resolved = new HashSet<>();
       String current = fqn;
