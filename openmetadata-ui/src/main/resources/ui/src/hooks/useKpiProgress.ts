@@ -17,7 +17,6 @@ import { PAGE_SIZE_LARGE } from '../constants/constants';
 import { TabSpecificField } from '../enums/entity.enum';
 import { Kpi, KpiTargetType } from '../generated/dataInsight/kpi/kpi';
 import { getListKpiResult, getListKPIs } from '../rest/KpiAPI';
-import { getEntityName } from '../utils/EntityNameUtils';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -254,7 +253,7 @@ export const useKpiProgress = (
           // just as well and is what its results are fetched by.
           id: kpi.id ?? kpi.fullyQualifiedName ?? kpi.name,
           metricType: kpi.metricType,
-          name: getEntityName(kpi),
+          name: kpi.displayName?.trim() || kpi.name,
           projected,
           series,
           status: resolveStatus(projected, kpi.targetValue, daysLeft, current),

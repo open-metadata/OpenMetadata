@@ -394,19 +394,22 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
     }
   );
 
-  test('labels a KPI with no display name by its name', async () => {
-    const unnamed = makeKpi(3, 'description', '');
-    serveDataInsight([unnamed]);
-    await openDataInsight();
+  test.each(['', '   '])(
+    'labels a KPI with the display name "%s" by its name',
+    async (displayName) => {
+      const unnamed = makeKpi(3, 'description', displayName);
+      serveDataInsight([unnamed]);
+      await openDataInsight();
 
-    await expect
-      .element(
-        page
-          .getByTestId('kpi-latest-result-container')
-          .getByTestId(unnamed.name)
-      )
-      .toHaveTextContent(unnamed.name);
-  });
+      await expect
+        .element(
+          page
+            .getByTestId('kpi-latest-result-container')
+            .getByTestId(unnamed.name)
+        )
+        .toHaveTextContent(unnamed.name);
+    }
+  );
 
   test('edits a KPI target to 50', async () => {
     const { kpi } = serveDataInsight();

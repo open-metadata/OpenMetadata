@@ -272,18 +272,23 @@ describe('useKpiProgress', () => {
     await waitFor(() => expect(result.current.kpis[0].windowDays).toBeNull());
   });
 
-  it('labels a KPI with an empty display name by its name', async () => {
-    mockGetListKPIs.mockResolvedValue(
-      kpiList({ ...(kpi(NOW + 10 * DAY_MS) as object), displayName: '' })
-    );
-    mockGetListKpiResult.mockResolvedValue(kpiResults({ count: 40, day: NOW }));
+  it.each(['', '   '])(
+    'labels a KPI with the display name "%s" by its name',
+    async (displayName) => {
+      mockGetListKPIs.mockResolvedValue(
+        kpiList({ ...(kpi(NOW + 10 * DAY_MS) as object), displayName })
+      );
+      mockGetListKpiResult.mockResolvedValue(
+        kpiResults({ count: 40, day: NOW })
+      );
 
-    const { result } = renderHook(() => useKpiProgress(), { wrapper });
+      const { result } = renderHook(() => useKpiProgress(), { wrapper });
 
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-    expect(result.current.kpis[0].name).toBe('completeness');
-  });
+      expect(result.current.kpis[0].name).toBe('completeness');
+    }
+  );
 
   // A range switch is a new key; without placeholder data the card dropped
   // back to its first-load skeleton and unmounted the range filter.
