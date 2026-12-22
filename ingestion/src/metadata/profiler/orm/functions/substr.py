@@ -10,7 +10,7 @@
 #  limitations under the License.
 
 """
-Define Concat function
+Define Substr function
 """
 # Keep SQA docs style defining custom constructs
 
