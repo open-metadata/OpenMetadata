@@ -15,7 +15,8 @@ import ELKGraph, {
   ElkExtendedEdge,
   ElkNode,
   LayoutOptions,
-} from 'elkjs/lib/elk.bundled.js';
+} from 'elkjs/lib/elk-api.js';
+import { createElkWorker } from './ELKWorker';
 
 const collapseParallelEdges = (edges: ElkExtendedEdge[]) => {
   const seen = new Set<string>();
@@ -56,7 +57,7 @@ class ELKLayout {
 
   static getElk() {
     if (!this.elk) {
-      this.elk = new ELKGraph();
+      this.elk = new ELKGraph({ workerFactory: createElkWorker });
     }
 
     return this.elk;

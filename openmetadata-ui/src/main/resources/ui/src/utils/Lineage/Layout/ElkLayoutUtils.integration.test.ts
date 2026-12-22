@@ -200,4 +200,72 @@ describe('createNodes + getELKLayoutedElements ordering', () => {
     },
     ELK_LAYOUT_TIMEOUT_MS
   );
+
+  // Warehouse and BI lineage is mostly nodes with several parents, which costs
+  // ELK far more than a fan-in: the PREFER_NODES model order took about 11 s on
+  // this graph and still broke the parents' order, which the last check catches.
+  it(
+    'lays out 631 nodes with 1-3 parents each in seconds, each column ordered by its parents',
+    async () => {
+      const pad = (index: number) => String(index).padStart(3, '0');
+      const root = 'svc.db.root';
+      const column = (depth: number, size: number) =>
+        Array.from({ length: size }, (_, i) => `svc.db.d${depth}_${pad(i)}`);
+      const columns = [column(1, 30), column(2, 150), column(3, 450)];
+      const parentsOf = new Map<string, string[]>(
+        columns[0].map((id) => [id, [root]])
+      );
+      columns.slice(1).forEach((ids, depth) => {
+        const previous = columns[depth];
+        ids.forEach((id, j) =>
+          parentsOf.set(id, [
+            ...new Set(
+              [j * 7, j * 13 + 3, j * 31 + 11]
+                .slice(0, 1 + (j % 3))
+                .map((k) => previous[k % previous.length])
+            ),
+          ])
+        );
+      });
+      const edges = [...parentsOf].flatMap(([child, parents]) =>
+        parents.map((parent) => edge(parent, child))
+      );
+
+      const startedAt = Date.now();
+      const { nodes: layouted } = await getELKLayoutedElements(
+        createNodes(
+          shuffle([root, ...columns.flat()].map(table)),
+          [],
+          root,
+          new Map(),
+          new Map()
+        ),
+        edges
+      );
+
+      expect(Date.now() - startedAt).toBeLessThan(15000);
+
+      // Each column follows the mean drawn position of its nodes' parents.
+      columns.slice(1).forEach((ids, depth) => {
+        const parentIndex = new Map(
+          columnOrder(layouted, new Set(columns[depth])).map((id, i) => [id, i])
+        );
+        const meanParentIndex = columnOrder(layouted, new Set(ids)).map(
+          (id) => {
+            const parents = parentsOf.get(id) ?? [];
+
+            return (
+              parents.reduce((sum, p) => sum + (parentIndex.get(p) ?? 0), 0) /
+              parents.length
+            );
+          }
+        );
+
+        expect(meanParentIndex).toEqual(
+          [...meanParentIndex].sort((a, b) => a - b)
+        );
+      });
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
 });

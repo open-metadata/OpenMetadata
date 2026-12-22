@@ -10,12 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk.bundled.js';
+import { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api.js';
 import ELKLayout from './ELKUtil';
 
 const mockElkLayout = jest.fn();
 
-jest.mock('elkjs/lib/elk.bundled.js', () => {
+jest.mock('elkjs/lib/elk-api.js', () => {
   return jest.fn().mockImplementation(() => ({
     layout: mockElkLayout,
   }));
