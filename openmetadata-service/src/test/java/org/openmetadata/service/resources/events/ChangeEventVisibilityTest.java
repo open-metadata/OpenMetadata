@@ -24,15 +24,20 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.feed.Conversation;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
@@ -40,39 +45,55 @@ import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.resources.events.ChangeEventVisibility.Checks;
 import org.openmetadata.service.security.ViewPermissionFilter;
-import org.openmetadata.service.security.policyevaluator.ConversationResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 
 class ChangeEventVisibilityTest {
+  private static final String RECOGNIZER_FEEDBACK = "recognizerFeedback";
+  private static final List<MetadataOperation> VIEW_BASIC = List.of(MetadataOperation.VIEW_BASIC);
+
+  private final Map<String, Class<? extends EntityInterface<?>>> previousClasses = new HashMap<>();
   private ViewPermissionFilter viewPermissionFilter;
   private SecurityContext securityContext;
-  private Class<? extends EntityInterface<?>> previousTableClass;
+  private List<String> storedIdQueries;
+  private Set<UUID> stored;
+  private List<Conversation> conversationChecks;
+  private Predicate<Conversation> conversationReadable;
+  private Map<String, EntityRepository<?>> repositories;
 
   @BeforeEach
   void setUp() {
     viewPermissionFilter = mock(ViewPermissionFilter.class);
     securityContext = mock(SecurityContext.class);
-    previousTableClass = EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.get(Entity.TABLE);
-    EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.put(Entity.TABLE, Table.class);
+    storedIdQueries = new ArrayList<>();
+    stored = Set.of();
+    conversationChecks = new ArrayList<>();
+    conversationReadable = conversation -> false;
+    repositories = new HashMap<>();
+    registerClass(Entity.TABLE, Table.class);
+    registerClass(Entity.DOMAIN, Domain.class);
   }
 
   @AfterEach
   void tearDown() {
-    if (previousTableClass == null) {
-      EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.remove(Entity.TABLE);
-    } else {
-      EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.put(Entity.TABLE, previousTableClass);
-    }
+    previousClasses.forEach(
+        (type, previous) -> {
+          if (previous == null) {
+            EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.remove(type);
+          } else {
+            EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.put(type, previous);
+          }
+        });
   }
 
   @Test
   void adminCallerBypassesFiltering() {
-    ChangeEventVisibility visibility =
-        new ChangeEventVisibility(viewPermissionFilter, sc -> true, (t, id) -> false);
-    ChangeEvent event = event(UUID.randomUUID(), Entity.TABLE, EventType.ENTITY_UPDATED);
+    final ChangeEvent event = event(UUID.randomUUID(), Entity.TABLE, EventType.ENTITY_UPDATED);
 
-    List<ChangeEvent> result = visibility.filter(securityContext, List.of(event));
+    final List<ChangeEvent> result =
+        visibility(true, type -> true).filter(securityContext, List.of(event));
 
     assertEquals(List.of(event), result);
     verifyNoInteractions(viewPermissionFilter);
@@ -80,8 +101,7 @@ class ChangeEventVisibilityTest {
 
   @Test
   void nullOrEmptyInputReturnsEmptyList() {
-    ChangeEventVisibility visibility =
-        new ChangeEventVisibility(viewPermissionFilter, sc -> false, (t, id) -> false);
+    final ChangeEventVisibility visibility = visibility(false, type -> true);
 
     assertTrue(visibility.filter(securityContext, null).isEmpty());
     assertTrue(visibility.filter(securityContext, List.of()).isEmpty());
@@ -89,128 +109,214 @@ class ChangeEventVisibilityTest {
   }
 
   @Test
-  void nonAdminRetainsOnlyViewableEntitiesAndDeduplicatesRefs() {
-    UUID allowedId = UUID.randomUUID();
-    UUID deniedId = UUID.randomUUID();
-    ChangeEvent allowedCreated = event(allowedId, Entity.TABLE, EventType.ENTITY_CREATED);
-    ChangeEvent allowedUpdated = event(allowedId, Entity.TABLE, EventType.ENTITY_UPDATED);
-    ChangeEvent deniedUpdated = event(deniedId, Entity.TABLE, EventType.ENTITY_UPDATED);
-    ChangeEvent missingEntityId =
-        new ChangeEvent().withEntityType(Entity.TABLE).withEventType(EventType.ENTITY_UPDATED);
-    ChangeEvent missingEntityType =
-        new ChangeEvent().withEntityId(UUID.randomUUID()).withEventType(EventType.ENTITY_UPDATED);
+  void callerNoRuleCanRefuseReadsEveryEventUnchecked() {
+    final UUID deletedId = UUID.randomUUID();
+    final List<ChangeEvent> events =
+        List.of(
+            event(deletedId, Entity.TABLE, EventType.ENTITY_CREATED),
+            event(deletedId, Entity.TABLE, EventType.ENTITY_UPDATED),
+            event(deletedId, Entity.TABLE, EventType.ENTITY_DELETED),
+            event(UUID.randomUUID(), RECOGNIZER_FEEDBACK, EventType.ENTITY_CREATED));
 
+    final List<ChangeEvent> result =
+        visibility(false, type -> false).filter(securityContext, events);
+
+    assertEquals(events, result);
+    verifyNoInteractions(viewPermissionFilter);
+    assertTrue(storedIdQueries.isEmpty());
+  }
+
+  @Test
+  void onlyTypesARuleCouldRefuseAreChecked() {
+    final ChangeEvent table = event(UUID.randomUUID(), Entity.TABLE, EventType.ENTITY_UPDATED);
+    final ChangeEvent glossaryTerm =
+        event(UUID.randomUUID(), Entity.GLOSSARY_TERM, EventType.ENTITY_UPDATED);
+    stored = Set.of(glossaryTerm.getEntityId());
+    when(viewPermissionFilter.viewableIds(eq(securityContext), anyList())).thenReturn(Set.of());
+
+    final List<ChangeEvent> result =
+        visibility(false, Entity.GLOSSARY_TERM::equals)
+            .filter(securityContext, List.of(table, glossaryTerm));
+
+    assertEquals(List.of(table), result);
+    assertEquals(List.of(Entity.GLOSSARY_TERM), checkedTypes());
+  }
+
+  @Test
+  void nonAdminRetainsOnlyViewableEntitiesAndDeduplicatesRefs() {
+    final UUID allowedId = UUID.randomUUID();
+    final UUID deniedId = UUID.randomUUID();
+    final ChangeEvent allowedCreated = event(allowedId, Entity.TABLE, EventType.ENTITY_CREATED);
+    final ChangeEvent allowedUpdated = event(allowedId, Entity.TABLE, EventType.ENTITY_UPDATED);
+    final ChangeEvent deniedUpdated = event(deniedId, Entity.TABLE, EventType.ENTITY_UPDATED);
+    final ChangeEvent missingEntityId =
+        new ChangeEvent().withEntityType(Entity.TABLE).withEventType(EventType.ENTITY_UPDATED);
+    final ChangeEvent missingEntityType =
+        new ChangeEvent().withEntityId(UUID.randomUUID()).withEventType(EventType.ENTITY_UPDATED);
+    stored = Set.of(allowedId, deniedId);
     when(viewPermissionFilter.viewableIds(eq(securityContext), anyList()))
         .thenReturn(Set.of(allowedId));
 
-    ChangeEventVisibility visibility =
-        new ChangeEventVisibility(viewPermissionFilter, sc -> false, (t, id) -> true);
-    List<ChangeEvent> result =
-        visibility.filter(
-            securityContext,
-            List.of(
-                allowedCreated, allowedUpdated, deniedUpdated, missingEntityId, missingEntityType));
+    final List<ChangeEvent> result =
+        visibility(false, type -> true)
+            .filter(
+                securityContext,
+                List.of(
+                    allowedCreated,
+                    allowedUpdated,
+                    deniedUpdated,
+                    missingEntityId,
+                    missingEntityType));
 
     assertEquals(List.of(allowedCreated, allowedUpdated), result);
-    @SuppressWarnings("unchecked")
-    ArgumentCaptor<List<EntityReference>> refsCaptor = ArgumentCaptor.forClass(List.class);
-    verify(viewPermissionFilter).viewableIds(eq(securityContext), refsCaptor.capture());
-    assertEquals(2, refsCaptor.getValue().size());
+    assertEquals(2, checkedReferences().size());
   }
 
   @Test
-  void conversationEventsUseConversationResourceContextAndFailClosed() {
-    UUID allowedId = UUID.randomUUID();
-    UUID deniedId = UUID.randomUUID();
-    UUID malformedId = UUID.randomUUID();
+  void conversationIsCheckedOnlyWhenARuleCouldRefuseItOrItsSubject() {
+    final ChangeEvent onTable = conversationEvent(Entity.TABLE);
+    final ChangeEvent onGlossaryTerm = conversationEvent(Entity.GLOSSARY_TERM);
+    final ChangeEvent missingPayload =
+        event(UUID.randomUUID(), Entity.CONVERSATION, EventType.ENTITY_CREATED);
+    conversationReadable = conversation -> false;
 
-    ChangeEvent allowedConv =
-        event(allowedId, Entity.CONVERSATION, EventType.ENTITY_CREATED)
-            .withEntity(new Conversation().withId(allowedId).withAbout("<#E::table::t1>"));
-    ChangeEvent deniedConv =
-        event(deniedId, Entity.CONVERSATION, EventType.ENTITY_CREATED)
-            .withEntity(new Conversation().withId(deniedId).withAbout("<#E::table::t2>"));
-    ChangeEvent missingPayload = event(malformedId, Entity.CONVERSATION, EventType.ENTITY_CREATED);
+    final List<ChangeEvent> result =
+        visibility(false, Entity.GLOSSARY_TERM::equals)
+            .filter(securityContext, List.of(onTable, onGlossaryTerm, missingPayload));
 
-    when(viewPermissionFilter.viewableIds(eq(securityContext), anyList())).thenReturn(Set.of());
-    when(viewPermissionFilter.isPermitted(
-            eq(securityContext),
-            eq(Entity.CONVERSATION),
-            eq(List.of(MetadataOperation.VIEW_BASIC)),
-            any(ResourceContextInterface.class)))
-        .thenAnswer(
-            invocation -> {
-              ResourceContextInterface ctx = invocation.getArgument(3);
-              Conversation c = ((ConversationResourceContext) ctx).conversation();
-              return c != null && allowedId.equals(c.getId());
-            });
-
-    ChangeEventVisibility visibility =
-        new ChangeEventVisibility(viewPermissionFilter, sc -> false, (t, id) -> true);
-    List<ChangeEvent> result =
-        visibility.filter(securityContext, List.of(allowedConv, deniedConv, missingPayload));
-
-    assertEquals(List.of(allowedConv), result);
+    assertEquals(List.of(onTable), result);
+    assertEquals(1, conversationChecks.size());
+    assertEquals(Entity.GLOSSARY_TERM, conversationChecks.getFirst().getEntityRef().getType());
   }
 
   @Test
-  void hardDeletedEventEvaluatesSnapshotOnlyWhenAbsentFromRepository() {
-    UUID deletedAllowedId = UUID.randomUUID();
-    UUID liveDeniedId = UUID.randomUUID();
-    UUID domainAId = UUID.randomUUID();
-    UUID domainBId = UUID.randomUUID();
-    EntityReference serviceRef =
-        new EntityReference().withId(UUID.randomUUID()).withType(Entity.DATABASE_SERVICE);
-    EntityReference ownerRef =
-        new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER);
-    TagLabel tag = new TagLabel().withTagFQN("Tier.Tier1");
+  void conversationTheCallerMayReadIsKept() {
+    final ChangeEvent readable = conversationEvent(Entity.TABLE);
+    final UUID readableId = readable.getEntityId();
+    conversationReadable = conversation -> readableId.equals(conversation.getId());
 
-    Table deletedTable =
-        new Table()
-            .withId(deletedAllowedId)
-            .withName("t_a")
-            .withService(serviceRef)
-            .withOwners(List.of(ownerRef))
-            .withTags(List.of(tag));
-    Table liveDeniedTable =
-        new Table()
-            .withId(liveDeniedId)
-            .withName("t_b")
-            .withDomains(List.of(new EntityReference().withId(domainBId).withType(Entity.DOMAIN)));
+    final List<ChangeEvent> result =
+        visibility(false, type -> true)
+            .filter(securityContext, List.of(readable, conversationEvent(Entity.TABLE)));
 
-    ChangeEvent deletedAllowed =
-        event(deletedAllowedId, Entity.TABLE, EventType.ENTITY_DELETED)
-            .withDomains(List.of(domainAId))
-            .withEntity(deletedTable);
-    ChangeEvent liveDenied =
-        event(liveDeniedId, Entity.TABLE, EventType.ENTITY_DELETED).withEntity(liveDeniedTable);
-    ChangeEvent emptySnapshotDeleted =
+    assertEquals(List.of(readable), result);
+  }
+
+  @Test
+  void everyEventOfAHardDeletedEntityIsJudgedOnItsSnapshot() {
+    final UUID domainA = UUID.randomUUID();
+    final UUID deletedId = UUID.randomUUID();
+    final UUID liveDeniedId = UUID.randomUUID();
+    final Table deleted = new Table().withId(deletedId).withName("t_a");
+    final ChangeEvent created =
+        event(deletedId, Entity.TABLE, EventType.ENTITY_CREATED)
+            .withDomains(List.of(domainA))
+            .withEntity(deleted);
+    final ChangeEvent hardDeleted =
+        event(deletedId, Entity.TABLE, EventType.ENTITY_DELETED)
+            .withDomains(List.of(domainA))
+            .withEntity(deleted);
+    final ChangeEvent liveDenied =
+        event(liveDeniedId, Entity.TABLE, EventType.ENTITY_UPDATED)
+            .withDomains(List.of(domainA))
+            .withEntity(new Table().withId(liveDeniedId).withName("t_b"));
+    final ChangeEvent noSnapshot =
         event(UUID.randomUUID(), Entity.TABLE, EventType.ENTITY_DELETED)
-            .withDomains(List.of(domainAId));
+            .withDomains(List.of(domainA));
+    stored = Set.of(liveDeniedId);
+    repositories.put(Entity.TABLE, repository(Entity.TABLE));
+    when(viewPermissionFilter.viewableIds(eq(securityContext), anyList())).thenReturn(Set.of());
+    permitSnapshotsIn(Entity.TABLE, domainA);
 
+    final List<ChangeEvent> result =
+        visibility(false, type -> true)
+            .filter(securityContext, List.of(created, hardDeleted, liveDenied, noSnapshot));
+
+    assertEquals(List.of(created, hardDeleted), result);
+    assertEquals(List.of(Entity.TABLE), storedIdQueries);
+  }
+
+  @Test
+  void deletedDomainIsItsOwnDomainAndKeepsItsSnapshotTags() {
+    final UUID domainId = UUID.randomUUID();
+    final TagLabel tag = new TagLabel().withTagFQN("Tier.Tier1");
+    final ChangeEvent deleted =
+        event(domainId, Entity.DOMAIN, EventType.ENTITY_DELETED)
+            .withEntity(new Domain().withId(domainId).withName("d").withTags(List.of(tag)));
+    final EntityRepository<?> domains = repository(Entity.DOMAIN);
+    when(domains.getAllTags(any())).thenReturn(List.of(tag));
+    repositories.put(Entity.DOMAIN, domains);
     when(viewPermissionFilter.viewableIds(eq(securityContext), anyList())).thenReturn(Set.of());
     when(viewPermissionFilter.isPermitted(
-            eq(securityContext),
-            eq(Entity.TABLE),
-            eq(List.of(MetadataOperation.VIEW_BASIC)),
-            any(ResourceContextInterface.class)))
+            eq(securityContext), eq(Entity.DOMAIN), eq(VIEW_BASIC), any()))
         .thenAnswer(
             invocation -> {
-              ResourceContextInterface ctx = invocation.getArgument(3);
-              return ctx.getDomains().stream().anyMatch(d -> domainAId.equals(d.getId()))
-                  && ctx.getOwners().equals(List.of(ownerRef))
-                  && ctx.getTags().equals(List.of(tag))
-                  && serviceRef.equals(ctx.getServiceReference());
+              final ResourceContextInterface context = invocation.getArgument(3);
+              return context.getDomains().stream().anyMatch(d -> domainId.equals(d.getId()))
+                  && context.getTags().equals(List.of(tag));
             });
 
-    ChangeEventVisibility visibility =
-        new ChangeEventVisibility(
-            viewPermissionFilter, sc -> false, (type, id) -> liveDeniedId.equals(id));
-    List<ChangeEvent> result =
-        visibility.filter(
-            securityContext, List.of(deletedAllowed, liveDenied, emptySnapshotDeleted));
+    final List<ChangeEvent> result =
+        visibility(false, type -> true).filter(securityContext, List.of(deleted));
 
-    assertEquals(List.of(deletedAllowed), result);
+    assertEquals(List.of(deleted), result);
+  }
+
+  private ChangeEventVisibility visibility(boolean admin, Predicate<String> mayHide) {
+    return new ChangeEventVisibility(
+        viewPermissionFilter,
+        new Checks(
+            context -> admin,
+            (context, type) -> mayHide.test(type),
+            (type, ids) -> {
+              storedIdQueries.add(type);
+              return Set.copyOf(ids.stream().filter(stored::contains).toList());
+            },
+            (context, conversation) -> {
+              conversationChecks.add(conversation);
+              return conversationReadable.test(conversation);
+            },
+            repositories::get));
+  }
+
+  private void permitSnapshotsIn(String entityType, UUID domainId) {
+    when(viewPermissionFilter.isPermitted(
+            eq(securityContext), eq(entityType), eq(VIEW_BASIC), any()))
+        .thenAnswer(
+            invocation -> {
+              final ResourceContextInterface context = invocation.getArgument(3);
+              return context.getDomains().stream().anyMatch(d -> domainId.equals(d.getId()));
+            });
+  }
+
+  private List<EntityReference> checkedReferences() {
+    @SuppressWarnings("unchecked")
+    final ArgumentCaptor<List<EntityReference>> captor = ArgumentCaptor.forClass(List.class);
+    verify(viewPermissionFilter).viewableIds(eq(securityContext), captor.capture());
+    return captor.getValue();
+  }
+
+  private List<String> checkedTypes() {
+    return checkedReferences().stream().map(EntityReference::getType).distinct().toList();
+  }
+
+  private static EntityRepository<?> repository(String entityType) {
+    final EntityRepository<?> repository = mock(EntityRepository.class);
+    when(repository.getEntityType()).thenReturn(entityType);
+    return repository;
+  }
+
+  private void registerClass(String entityType, Class<? extends EntityInterface<?>> entityClass) {
+    previousClasses.put(entityType, EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.get(entityType));
+    EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.put(entityType, entityClass);
+  }
+
+  private static ChangeEvent conversationEvent(String aboutType) {
+    final UUID id = UUID.randomUUID();
+    final EntityReference about =
+        new EntityReference().withId(UUID.randomUUID()).withType(aboutType);
+    return event(id, Entity.CONVERSATION, EventType.ENTITY_CREATED)
+        .withEntity(new Conversation().withId(id).withEntityRef(about));
   }
 
   private static ChangeEvent event(UUID id, String entityType, EventType eventType) {

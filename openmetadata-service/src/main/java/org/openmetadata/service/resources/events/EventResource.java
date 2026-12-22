@@ -161,7 +161,8 @@ public class EventResource {
               schema = @Schema(type = "string"))
           @QueryParam("after")
           String after) {
-    // Admins and unscoped bots may read the stream; non-admin callers only see permitted entities.
+    // Admins read the stream as stored; any other bot gets the events of entities it may view,
+    // checked only for types one of its rules could refuse (e.g. a domain-only role).
     authorizer.authorizeAdminOrBot(securityContext);
     ChangeEventRepository.Query query =
         new ChangeEventRepository.Query(

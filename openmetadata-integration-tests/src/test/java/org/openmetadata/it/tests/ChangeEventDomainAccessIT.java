@@ -56,6 +56,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.api.BulkAssets;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -123,6 +124,64 @@ class ChangeEventDomainAccessIT {
     } finally {
       admin.bots().delete(botA.bot().getId().toString());
     }
+  }
+
+  @Test
+  void unscopedBotKeepsEveryEventOfAHardDeletedEntity(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Domain domain = createDomain(admin, ns, "unscoped");
+    long since = System.currentTimeMillis();
+    Table table = createDomainTable(admin, ns, "unscoped", domain);
+    admin.tables().update(table.getId(), table.withDescription("updated before delete"));
+    admin
+        .tables()
+        .delete(table.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+    awaitEventIds(admin, "table", "table", "table", since, Set.of(table.getId()));
+
+    Set<EventType> seen =
+        eventTypesOf(
+            collectAllPages(SdkClients.ingestionBotClient(), "table", "table", "table", since),
+            table.getId());
+
+    assertEquals(
+        Set.of(EventType.ENTITY_CREATED, EventType.ENTITY_UPDATED, EventType.ENTITY_DELETED),
+        seen,
+        "a bot no rule can refuse reads the stream as it is");
+  }
+
+  @Test
+  void domainScopedBotSeesEarlierEventsOfItsOwnHardDeletedEntityOnly(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Domain domainA = createDomain(admin, ns, "hist_a");
+    Domain domainB = createDomain(admin, ns, "hist_b");
+    long since = System.currentTimeMillis();
+    Table tableA = createDomainTable(admin, ns, "hist_a", domainA);
+    Table tableB = createDomainTable(admin, ns, "hist_b", domainB);
+    BotHolder botA = createDomainBot(admin, ns, domainA);
+    try {
+      Map<String, String> hardDelete = Map.of("hardDelete", "true", "recursive", "true");
+      admin.tables().delete(tableA.getId().toString(), hardDelete);
+      admin.tables().delete(tableB.getId().toString(), hardDelete);
+      awaitEventIds(admin, "table", null, "table", since, Set.of(tableA.getId(), tableB.getId()));
+
+      List<ChangeEvent> events = collectAllPages(botA.client(), "table", null, "table", since);
+
+      assertEquals(
+          Set.of(EventType.ENTITY_CREATED, EventType.ENTITY_DELETED),
+          eventTypesOf(events, tableA.getId()),
+          "a deleted entity of the bot's domain is judged on its snapshot");
+      assertTrue(
+          eventTypesOf(events, tableB.getId()).isEmpty(), "bot-a must not see domain-b history");
+    } finally {
+      admin.bots().delete(botA.bot().getId().toString());
+    }
+  }
+
+  private static Set<EventType> eventTypesOf(List<ChangeEvent> events, UUID entityId) {
+    return events.stream()
+        .filter(event -> entityId.equals(event.getEntityId()))
+        .map(ChangeEvent::getEventType)
+        .collect(Collectors.toSet());
   }
 
   private record BotHolder(Bot bot, OpenMetadataClient client) {}

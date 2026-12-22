@@ -361,6 +361,21 @@ public class ConversationRepository {
     return withHref(uriInfo, conversation);
   }
 
+  /**
+   * Whether the caller may read the conversation as {@link #get} reads it, without throwing (e.g. to
+   * decide which conversation change events a caller receives).
+   */
+  public boolean canRead(
+      SecurityContext securityContext, Authorizer authorizer, Conversation conversation) {
+    boolean readable = true;
+    try {
+      authorizeHiddenRead(securityContext, authorizer, conversation);
+    } catch (EntityNotFoundException e) {
+      readable = false;
+    }
+    return readable;
+  }
+
   public boolean exists(UUID conversationId) {
     return conversationDAO.exists(conversationId.toString());
   }

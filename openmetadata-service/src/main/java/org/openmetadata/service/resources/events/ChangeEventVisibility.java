@@ -19,268 +19,325 @@ import static org.openmetadata.service.Entity.CONVERSATION;
 import static org.openmetadata.service.Entity.DOMAIN;
 
 import jakarta.ws.rs.core.SecurityContext;
-import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.jdbi.v3.core.JdbiException;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.feed.Conversation;
+import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
-import org.openmetadata.schema.type.EventType;
-import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.ViewPermissionFilter;
-import org.openmetadata.service.security.policyevaluator.ConversationResourceContext;
+import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
+import org.openmetadata.service.security.policyevaluator.RowDecisionGate;
 
-/** Filters change events according to the caller's {@link MetadataOperation#VIEW_BASIC} access. */
+/**
+ * Keeps the change events a non-admin caller may read. Events of a type no rule of the caller can
+ * refuse are kept unchecked (e.g. a bot granted ViewAll on All); the rest are checked as a read of
+ * their entity, and an entity no longer stored is judged on the snapshot its event carries
+ * (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read).
+ */
 @Slf4j
 public class ChangeEventVisibility {
   private static final List<MetadataOperation> VIEW_BASIC_ONLY =
       List.of(MetadataOperation.VIEW_BASIC);
 
+  /** Whether a rule could refuse the caller an entity of the type. */
   @FunctionalInterface
-  interface EntityExistenceChecker {
-    boolean exists(String entityType, UUID entityId);
+  interface TypeGate {
+    boolean mayHide(SecurityContext securityContext, String entityType);
   }
+
+  /** The ids, among those given, whose entity of the type is still stored. */
+  @FunctionalInterface
+  interface StoredIds {
+    Set<UUID> of(String entityType, List<UUID> ids);
+  }
+
+  /** Whether the caller may read a conversation, as {@code GET /v1/conversations/{id}} decides. */
+  @FunctionalInterface
+  interface ConversationAccess {
+    boolean canRead(SecurityContext securityContext, Conversation conversation);
+  }
+
+  /** What deciding an event needs besides the caller's view of live entities. */
+  record Checks(
+      Predicate<SecurityContext> isAdmin,
+      TypeGate typeGate,
+      StoredIds storedIds,
+      ConversationAccess conversationAccess,
+      Function<String, EntityRepository<?>> repositories) {}
 
   private final ViewPermissionFilter viewPermissionFilter;
-  private final Predicate<SecurityContext> adminCheck;
-  private final EntityExistenceChecker existenceChecker;
+  private final Checks checks;
 
   public ChangeEventVisibility(Authorizer authorizer) {
-    this(
-        new ViewPermissionFilter(authorizer),
-        sc -> DefaultAuthorizer.getSubjectContext(sc).isAdmin(),
-        ChangeEventVisibility::entityExistsInRepository);
+    this(new ViewPermissionFilter(authorizer), defaultChecks(authorizer));
   }
 
-  ChangeEventVisibility(
-      ViewPermissionFilter viewPermissionFilter,
-      Predicate<SecurityContext> adminCheck,
-      EntityExistenceChecker existenceChecker) {
+  ChangeEventVisibility(ViewPermissionFilter viewPermissionFilter, Checks checks) {
     this.viewPermissionFilter = viewPermissionFilter;
-    this.adminCheck = adminCheck;
-    this.existenceChecker = existenceChecker;
+    this.checks = checks;
+  }
+
+  private static Checks defaultChecks(Authorizer authorizer) {
+    return new Checks(
+        securityContext -> DefaultAuthorizer.getSubjectContext(securityContext).isAdmin(),
+        (securityContext, entityType) ->
+            RowDecisionGate.mayDiffer(
+                DefaultAuthorizer.getSubjectContext(securityContext), entityType, VIEW_BASIC_ONLY),
+        ChangeEventVisibility::storedIds,
+        (securityContext, conversation) ->
+            Entity.getConversationRepository().canRead(securityContext, authorizer, conversation),
+        ChangeEventVisibility::lookupRepository);
   }
 
   public boolean isAdmin(SecurityContext securityContext) {
-    return adminCheck.test(securityContext);
+    return checks.isAdmin().test(securityContext);
   }
 
   public List<ChangeEvent> filter(SecurityContext securityContext, List<ChangeEvent> events) {
-    List<ChangeEvent> visible = Collections.emptyList();
-    if (!nullOrEmpty(events)) {
-      if (isAdmin(securityContext)) {
-        visible = events;
-      } else {
-        Set<UUID> viewableIds =
-            viewPermissionFilter.viewableIds(securityContext, collectEntityReferences(events));
-        visible = retainVisibleEvents(securityContext, events, viewableIds);
-      }
+    final List<ChangeEvent> given = listOrEmpty(events);
+    return given.isEmpty() || isAdmin(securityContext)
+        ? given
+        : retainReadable(securityContext, given);
+  }
+
+  private List<ChangeEvent> retainReadable(
+      SecurityContext securityContext, List<ChangeEvent> events) {
+    final Predicate<String> mayHide = typesThatMayHide(securityContext);
+    final List<ChangeEvent> wellFormed =
+        events.stream().filter(ChangeEventVisibility::isWellFormed).toList();
+    final List<ChangeEvent> entityChecked =
+        wellFormed.stream()
+            .filter(event -> !isConversation(event) && mayHide.test(event.getEntityType()))
+            .toList();
+    final Set<ChangeEvent> readable = readableOfChecked(securityContext, entityChecked);
+    return wellFormed.stream()
+        .filter(event -> isKept(securityContext, event, mayHide, readable))
+        .toList();
+  }
+
+  private boolean isKept(
+      SecurityContext securityContext,
+      ChangeEvent event,
+      Predicate<String> mayHide,
+      Set<ChangeEvent> readable) {
+    final boolean kept;
+    if (isConversation(event)) {
+      kept = isConversationReadable(securityContext, event, mayHide);
+    } else {
+      kept = !mayHide.test(event.getEntityType()) || readable.contains(event);
     }
-    return visible;
+    return kept;
   }
 
-  private List<EntityReference> collectEntityReferences(List<ChangeEvent> events) {
-    Set<UUID> seen = new HashSet<>();
-    List<EntityReference> refs = new ArrayList<>();
-    for (ChangeEvent event : events) {
-      if (isBatchCheckable(event) && seen.add(event.getEntityId())) {
-        refs.add(new EntityReference().withId(event.getEntityId()).withType(event.getEntityType()));
-      }
+  /** One answer per type for the whole page, as other mixed listings ask it. */
+  private Predicate<String> typesThatMayHide(SecurityContext securityContext) {
+    final Map<String, Boolean> byType = new HashMap<>();
+    return type ->
+        byType.computeIfAbsent(type, key -> checks.typeGate().mayHide(securityContext, key));
+  }
+
+  /**
+   * The events, of those whose type a rule could refuse, the caller may read: the entity is live
+   * and viewable, or it is no longer stored and its snapshot is viewable. A live entity the caller
+   * may not view is never judged on a snapshot.
+   */
+  private Set<ChangeEvent> readableOfChecked(
+      SecurityContext securityContext, List<ChangeEvent> events) {
+    final Set<ChangeEvent> readable = Collections.newSetFromMap(new IdentityHashMap<>());
+    if (!events.isEmpty()) {
+      final Set<UUID> viewable =
+          viewPermissionFilter.viewableIds(securityContext, references(events));
+      final List<ChangeEvent> notViewable =
+          events.stream().filter(event -> !viewable.contains(event.getEntityId())).toList();
+      final Map<String, Set<UUID>> stored = storedByType(notViewable);
+      events.stream()
+          .filter(
+              event ->
+                  viewable.contains(event.getEntityId())
+                      || isSnapshotReadable(securityContext, event, stored))
+          .forEach(readable::add);
     }
-    return refs;
+    return readable;
   }
 
-  private static boolean isBatchCheckable(ChangeEvent event) {
-    return event != null
-        && event.getEntityId() != null
-        && !nullOrEmpty(event.getEntityType())
-        && !CONVERSATION.equalsIgnoreCase(event.getEntityType());
+  private static List<EntityReference> references(List<ChangeEvent> events) {
+    return events.stream()
+        .map(
+            event ->
+                new EntityReference().withId(event.getEntityId()).withType(event.getEntityType()))
+        .filter(distinctBy(EntityReference::getId))
+        .toList();
   }
 
-  private List<ChangeEvent> retainVisibleEvents(
-      SecurityContext securityContext, List<ChangeEvent> events, Set<UUID> viewableIds) {
-    List<ChangeEvent> visible = new ArrayList<>();
-    for (ChangeEvent event : events) {
-      if (isEventVisible(securityContext, event, viewableIds)) {
-        visible.add(event);
-      }
-    }
-    return visible;
+  /** One existence query per type, not one per event. */
+  private Map<String, Set<UUID>> storedByType(List<ChangeEvent> events) {
+    final Map<String, List<UUID>> idsByType =
+        events.stream()
+            .collect(
+                Collectors.groupingBy(
+                    ChangeEvent::getEntityType,
+                    Collectors.mapping(ChangeEvent::getEntityId, Collectors.toList())));
+    final Map<String, Set<UUID>> stored = new HashMap<>();
+    idsByType.forEach(
+        (type, ids) -> stored.put(type, checks.storedIds().of(type, List.copyOf(Set.copyOf(ids)))));
+    return stored;
   }
 
-  private boolean isEventVisible(
-      SecurityContext securityContext, ChangeEvent event, Set<UUID> viewableIds) {
-    boolean visible = false;
-    if (event != null && event.getEntityId() != null && !nullOrEmpty(event.getEntityType())) {
-      if (CONVERSATION.equalsIgnoreCase(event.getEntityType())) {
-        visible = isConversationVisible(securityContext, event);
-      } else if (viewableIds.contains(event.getEntityId())) {
-        visible = true;
-      } else if (event.getEventType() == EventType.ENTITY_DELETED) {
-        visible = isHardDeletedEventVisible(securityContext, event);
-      }
-    }
-    return visible;
+  private boolean isSnapshotReadable(
+      SecurityContext securityContext, ChangeEvent event, Map<String, Set<UUID>> stored) {
+    final boolean absent =
+        !stored.getOrDefault(event.getEntityType(), Set.of()).contains(event.getEntityId());
+    final ResourceContextInterface snapshot = absent ? snapshotContext(event) : null;
+    return snapshot != null
+        && viewPermissionFilter.isPermitted(
+            securityContext, event.getEntityType(), VIEW_BASIC_ONLY, snapshot);
   }
 
-  private boolean isConversationVisible(SecurityContext securityContext, ChangeEvent event) {
-    boolean visible = false;
-    if (event.getEntity() != null) {
-      try {
-        Conversation conversation =
-            JsonUtils.readOrConvertValueLenient(event.getEntity(), Conversation.class);
-        visible =
-            conversation != null
-                && viewPermissionFilter.isPermitted(
-                    securityContext,
-                    CONVERSATION,
-                    VIEW_BASIC_ONLY,
-                    new ConversationResourceContext(conversation));
-      } catch (Exception e) {
-        LOG.warn("Failed to authorize conversation change event {}", event.getEntityId(), e);
-        visible = false;
-      }
-    }
-    return visible;
+  /**
+   * A conversation is read as its own endpoint reads it, which also needs the entity it is about.
+   * Neither check runs when no rule could refuse the conversation or its subject.
+   */
+  private boolean isConversationReadable(
+      SecurityContext securityContext, ChangeEvent event, Predicate<String> mayHide) {
+    final Conversation conversation = parse(event, Conversation.class);
+    final EntityReference about = conversation == null ? null : conversation.getEntityRef();
+    final boolean unchecked =
+        conversation != null
+            && !mayHide.test(CONVERSATION)
+            && (about == null || about.getType() == null || !mayHide.test(about.getType()));
+    return unchecked
+        || (conversation != null
+            && checks.conversationAccess().canRead(securityContext, conversation));
   }
 
-  private boolean isHardDeletedEventVisible(SecurityContext securityContext, ChangeEvent event) {
-    boolean visible = false;
-    if (!existenceChecker.exists(event.getEntityType(), event.getEntityId())) {
-      ResourceContextInterface snapshotContext = snapshotResourceContext(event);
-      visible =
-          snapshotContext != null
-              && viewPermissionFilter.isPermitted(
-                  securityContext, event.getEntityType(), VIEW_BASIC_ONLY, snapshotContext);
-    }
-    return visible;
-  }
-
-  private ResourceContextInterface snapshotResourceContext(ChangeEvent event) {
-    ResourceContextInterface context = null;
-    Class<? extends EntityInterface<?>> entityClass =
+  private ResourceContextInterface snapshotContext(ChangeEvent event) {
+    final EntityRepository<?> repository = checks.repositories().apply(event.getEntityType());
+    final Class<? extends EntityInterface<?>> entityClass =
         Entity.getEntityClassFromType(event.getEntityType());
-    if (entityClass != null && event.getEntity() != null) {
-      try {
-        EntityInterface<?> entity =
-            JsonUtils.readOrConvertValueLenient(event.getEntity(), entityClass);
-        if (entity != null) {
-          context =
-              new SnapshotResourceContext(
-                  event.getEntityType(),
-                  entity,
-                  resolveDomains(event, entity),
-                  resolveTags(event.getEntityType(), entity));
-        }
-      } catch (Exception e) {
-        LOG.warn(
-            "Failed to parse deleted snapshot for {} {}",
-            event.getEntityType(),
-            event.getEntityId(),
-            e);
-        context = null;
-      }
-    }
-    return context;
+    final EntityInterface<?> entity = entityClass == null ? null : parse(event, entityClass);
+    return repository == null || entity == null
+        ? null
+        : SnapshotContext.of(event.getEntityType(), withEventDomains(entity, event), repository);
   }
 
-  private static List<EntityReference> resolveDomains(
-      ChangeEvent event, EntityInterface<?> entity) {
-    List<EntityReference> domains;
-    if (!nullOrEmpty(entity.getDomains())) {
-      domains = entity.getDomains();
-    } else if (!nullOrEmpty(event.getDomains())) {
-      domains =
+  /** The event's domains stand in for a snapshot written without them. */
+  private static EntityInterface<?> withEventDomains(EntityInterface<?> entity, ChangeEvent event) {
+    if (nullOrEmpty(entity.getDomains()) && !nullOrEmpty(event.getDomains())) {
+      entity.setDomains(
           event.getDomains().stream()
               .filter(Objects::nonNull)
               .map(id -> new EntityReference().withId(id).withType(DOMAIN))
-              .toList();
-    } else {
-      domains = Collections.emptyList();
+              .toList());
     }
-    return domains;
+    return entity;
   }
 
-  private static List<TagLabel> resolveTags(String entityType, EntityInterface<?> entity) {
-    EntityRepository<? extends EntityInterface<?>> repository = lookupRepository(entityType);
-    return repository != null
-        ? listOrEmpty(repository.getAllTags(entity))
-        : listOrEmpty(entity.getTags());
-  }
-
-  private static boolean entityExistsInRepository(String entityType, UUID entityId) {
-    boolean exists = false;
-    EntityRepository<? extends EntityInterface<?>> repository = lookupRepository(entityType);
-    if (repository != null) {
+  private static <E> E parse(ChangeEvent event, Class<E> type) {
+    E parsed = null;
+    if (event.getEntity() != null) {
       try {
-        repository.find(entityId, Include.ALL);
-        exists = true;
-      } catch (EntityNotFoundException ignored) {
-        exists = false;
-      } catch (Exception e) {
-        LOG.warn("Unable to verify entity presence for {} {}", entityType, entityId, e);
-        exists = true;
+        parsed = JsonUtils.readOrConvertValueLenient(event.getEntity(), type);
+      } catch (JsonParsingException | IllegalArgumentException e) {
+        LOG.warn(
+            "Unreadable {} payload in change event {}", type.getSimpleName(), event.getId(), e);
       }
     }
-    return exists;
+    return parsed;
   }
 
-  private static EntityRepository<? extends EntityInterface<?>> lookupRepository(
-      String entityType) {
-    EntityRepository<? extends EntityInterface<?>> repository = null;
+  private static boolean isWellFormed(ChangeEvent event) {
+    return event != null && event.getEntityId() != null && !nullOrEmpty(event.getEntityType());
+  }
+
+  private static boolean isConversation(ChangeEvent event) {
+    return CONVERSATION.equalsIgnoreCase(event.getEntityType());
+  }
+
+  private static <T, K> Predicate<T> distinctBy(Function<T, K> key) {
+    final Set<K> seen = new HashSet<>();
+    return item -> seen.add(key.apply(item));
+  }
+
+  /**
+   * Ids still stored. A failed lookup counts every id as stored, so the event is hidden rather than
+   * judged on a snapshot of an entity that may still exist.
+   */
+  private static Set<UUID> storedIds(String entityType, List<UUID> ids) {
+    final EntityRepository<?> repository = lookupRepository(entityType);
+    Set<UUID> stored = Set.of();
+    if (repository != null) {
+      final EntityDAO<?> dao = repository.getDao();
+      try {
+        stored =
+            dao
+                .findExistingIds(dao.getTableName(), ids.stream().map(UUID::toString).toList())
+                .stream()
+                .map(UUID::fromString)
+                .collect(Collectors.toSet());
+      } catch (JdbiException e) {
+        LOG.warn("Existence check failed for {} change events; hiding them", entityType, e);
+        stored = Set.copyOf(ids);
+      }
+    }
+    return stored;
+  }
+
+  private static EntityRepository<?> lookupRepository(String entityType) {
+    EntityRepository<?> repository = null;
     try {
       repository = Entity.getEntityRepository(entityType);
-    } catch (EntityNotFoundException ignored) {
-      repository = null;
+    } catch (EntityNotFoundException e) {
+      LOG.debug("No entity repository for change event type {}", entityType);
     }
     return repository;
   }
 
-  private record SnapshotResourceContext(
-      String resource,
-      EntityInterface<?> entity,
-      List<EntityReference> domains,
-      List<TagLabel> tags)
-      implements ResourceContextInterface {
-    @Override
-    public String getResource() {
-      return resource;
+  /**
+   * An entity no longer stored, judged as a read of it is (a domain is its own domain, a service its
+   * own service, a data contract takes its governed entity's domains) but on the tags its snapshot
+   * carries, since the stored tags went with the entity.
+   */
+  static final class SnapshotContext<T extends EntityInterface<?>> extends ResourceContext<T> {
+    private final EntityRepository<T> repository;
+
+    private SnapshotContext(String resource, T entity, EntityRepository<T> repository) {
+      super(resource, entity, repository);
+      this.repository = repository;
     }
 
-    @Override
-    public List<EntityReference> getOwners() {
-      return listOrEmpty(entity.getOwners());
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static ResourceContextInterface of(
+        String resource, EntityInterface<?> entity, EntityRepository<?> repository) {
+      return new SnapshotContext(resource, entity, repository);
     }
 
     @Override
     public List<TagLabel> getTags() {
-      return tags;
-    }
-
-    @Override
-    public EntityInterface<?> getEntity() {
-      return entity;
-    }
-
-    @Override
-    public List<EntityReference> getDomains() {
-      return domains;
+      return listOrEmpty(repository.getAllTags(getEntity()));
     }
   }
 }
