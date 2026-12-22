@@ -4222,9 +4222,10 @@ public class SearchRepository {
 
   /**
    * Chunks of entities that inherit from {@code entity} outside the inherited-field propagation: a
-   * test case inherits the tags of the column it tests and the reviewers of its test suites, which
-   * no update-by-query carries. Runs for each change of the entity, and again when a queued change
-   * of it is replayed. A table without test cases schedules nothing.
+   * test case inherits the tags of the column it tests and the reviewers of its test suites, and a
+   * glossary term the reviewers of its glossary and parent terms, which no update-by-query carries.
+   * Runs for each change of the entity, and again when a queued change of it is replayed. A table
+   * without test cases schedules nothing.
    */
   void refreshDependentChunkAccess(
       String entityType, EntityInterface<?> entity, ChangeDescription changeDescription) {
@@ -4339,7 +4340,8 @@ public class SearchRepository {
    * level, after {@code afterId} in id order. The parent's name is read when the listing runs, so a
    * rename that commits first is followed. A parent hard-deleted since has no terms left to list.
    */
-  List<String> glossaryTermIdsBelow(UUID parentId, String parentType, String afterId, int limit) {
+  List<String> glossaryTermIdsBelow(
+      final UUID parentId, final String parentType, final String afterId, final int limit) {
     List<String> ids;
     try {
       final String fqn =
