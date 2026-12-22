@@ -4,8 +4,8 @@
 - **Revisions:** v1 2026-12-22 (initial)
 - **Deciders:** chirag-madlani
 - **Guard:** `rest/queries/lineageQuery.test.ts` (cache hit, refetch after invalidation) and
-  `utils/EntityLineageUtils.test.tsx` (`addLineageHandler`/`removeLineageHandler` invalidate on
-  success only)
+  `utils/EntityLineagePureUtils.test.ts` (`addLineageHandler`/`removeLineageHandler` invalidate on
+  success only), and `components/Lineage/Lineage/Lineage.test.tsx` (edge-detail save and refetch)
 - **Related:** `rest/queries/lineageQuery.ts`
 
 ## Context
