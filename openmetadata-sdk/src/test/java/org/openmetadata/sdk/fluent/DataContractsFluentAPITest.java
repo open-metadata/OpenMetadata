@@ -285,6 +285,31 @@ public class DataContractsFluentAPITest {
         "requests sent");
   }
 
+  @Test
+  void deleteSendsADeleteWithoutHardDelete() {
+    http.respond(HttpMethod.DELETE, CONTRACT_PATH, null);
+
+    DataContracts.find(CONTRACT_ID).delete().confirm();
+
+    assertEquals(
+        List.of("DELETE /v1/dataContracts/6f1c2d3e-4a5b-4c6d-8e7f-901234567890"),
+        http.requestLines(),
+        "requests sent");
+  }
+
+  @Test
+  void deletePermanentlySendsHardDelete() {
+    http.respond(HttpMethod.DELETE, CONTRACT_PATH, null);
+
+    DataContracts.find(CONTRACT_ID).delete().permanently().confirm();
+
+    assertEquals(
+        List.of("DELETE /v1/dataContracts/6f1c2d3e-4a5b-4c6d-8e7f-901234567890"),
+        http.requestLines(),
+        "requests sent");
+    assertEquals(Map.of("hardDelete", "true"), http.lastQueryParams(), "query parameters");
+  }
+
   private static DataContract contract() {
     return new DataContract()
         .withId(CONTRACT_ID)
