@@ -16,18 +16,29 @@ package org.openmetadata.service.resources;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import java.lang.reflect.Constructor;
 import java.util.List;
 import org.jdbi.v3.core.Jdbi;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.openmetadata.schema.configuration.StartupChecksums;
+import org.openmetadata.schema.settings.Settings;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
+import org.openmetadata.service.config.StartupConfiguration;
+import org.openmetadata.service.jdbi3.SystemRepository;
 import org.openmetadata.service.limits.Limits;
+import org.openmetadata.service.resources.CollectionRegistry.CollectionDetails;
 import org.openmetadata.service.resources.policies.PolicyResource;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.AuthenticatorHandler;
+import org.openmetadata.service.seeding.SeedDataGate;
 
 class CollectionRegistryTest {
   private static final List<String> HIGH_ORDER_ONTOLOGY_COLLECTIONS =
@@ -65,6 +76,35 @@ class CollectionRegistryTest {
     assertThrows(
         NoSuchMethodException.class,
         () -> CollectionRegistry.resolveConstructor(NonPublicNoArgsResource.class));
+  }
+
+  @Test
+  void onlyAResourceThatFailsToStartKeepsSeedDataReloading() {
+    assertNotNull(seedFingerprintStoredAfterRegistering(UnknownSignatureResource.class));
+    assertNull(seedFingerprintStoredAfterRegistering(FailingResource.class));
+  }
+
+  private static String seedFingerprintStoredAfterRegistering(Class<?> resourceClass) {
+    SystemRepository repository = mock(SystemRepository.class);
+    SeedDataGate gate = SeedDataGate.getInstance();
+    try {
+      gate.configure(new StartupConfiguration(), repository);
+      gate.recordSearchTemplateFingerprint("templates");
+      CollectionRegistry.registerResource(
+          new CollectionDetails(null, resourceClass.getName(), 0, false),
+          null,
+          null,
+          null,
+          null,
+          null,
+          null);
+      gate.stampIfClean();
+    } finally {
+      gate.reset();
+    }
+    ArgumentCaptor<Settings> stored = ArgumentCaptor.forClass(Settings.class);
+    verify(repository).updateSetting(stored.capture());
+    return ((StartupChecksums) stored.getValue().getConfigValue()).getSeedDataFingerprint();
   }
 
   @Test
@@ -156,6 +196,12 @@ class CollectionRegistryTest {
 
   private static class UnknownSignatureResource {
     UnknownSignatureResource(String value) {}
+  }
+
+  private static class FailingResource {
+    public FailingResource() {
+      throw new IllegalStateException("cannot start");
+    }
   }
 
   private static class NonPublicNoArgsResource {

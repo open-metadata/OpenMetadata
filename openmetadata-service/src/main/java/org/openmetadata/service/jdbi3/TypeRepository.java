@@ -28,6 +28,7 @@ import jakarta.validation.ConstraintViolationException;
 import jakarta.ws.rs.core.UriInfo;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -137,7 +138,11 @@ public class TypeRepository extends EntityRepository<Type> {
   }
 
   public void populateRegistryFromDatabase() {
-    listAll(getFields(UPDATE_FIELDS), new ListFilter(NON_DELETED)).forEach(this::addToRegistry);
+    // The type table has no deleted column to filter on. Field types go first because a custom
+    // property can only be added once its value type is in the registry.
+    listAll(getFields(UPDATE_FIELDS), new ListFilter(Include.ALL)).stream()
+        .sorted(Comparator.comparing(Type::getCategory))
+        .forEach(this::addToRegistry);
   }
 
   @Override
