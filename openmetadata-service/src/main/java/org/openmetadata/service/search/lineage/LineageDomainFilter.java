@@ -19,6 +19,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -96,8 +97,7 @@ public final class LineageDomainFilter {
     return page;
   }
 
-  private static Set<String> visibleNodes(
-      SearchLineageResult result, SubjectContext subjectContext) {
+  static Set<String> visibleNodes(SearchLineageResult result, SubjectContext subjectContext) {
     Set<String> visible = new HashSet<>();
     for (Map.Entry<String, NodeInformation> entry : result.getNodes().entrySet()) {
       if (subjectContext.hasDomains(nodeDomains(entry.getValue()))) {
@@ -149,6 +149,77 @@ public final class LineageDomainFilter {
       }
     }
     return domainRefs;
+  }
+
+  /**
+   * {@code candidates} ordered by BFS distance from {@code rootFqn} over {@code result}'s edges;
+   * any remaining candidates follow by node depth from the root, then FQN.
+   */
+  static List<String> bfsOrder(SearchLineageResult result, Set<String> candidates, String rootFqn) {
+    List<String> ordered = new ArrayList<>(candidates.size());
+    Set<String> visited = new HashSet<>();
+    if (rootFqn != null && candidates.contains(rootFqn)) {
+      collectBfs(result, candidates, rootFqn, visited, ordered);
+    }
+    appendUnvisitedByDepth(result, candidates, visited, ordered);
+    return ordered;
+  }
+
+  private static void collectBfs(
+      SearchLineageResult result,
+      Set<String> candidates,
+      String rootFqn,
+      Set<String> visited,
+      List<String> ordered) {
+    Map<String, Set<String>> adjacency = buildAdjacency(result, candidates);
+    Deque<String> queue = new ArrayDeque<>();
+    queue.add(rootFqn);
+    visited.add(rootFqn);
+    ordered.add(rootFqn);
+    while (!queue.isEmpty()) {
+      List<String> neighbors = new ArrayList<>(adjacency.getOrDefault(queue.poll(), Set.of()));
+      neighbors.sort(String::compareTo);
+      for (String neighbor : neighbors) {
+        if (visited.add(neighbor)) {
+          queue.add(neighbor);
+          ordered.add(neighbor);
+        }
+      }
+    }
+  }
+
+  private static void appendUnvisitedByDepth(
+      SearchLineageResult result,
+      Set<String> candidates,
+      Set<String> visited,
+      List<String> ordered) {
+    List<String> remaining = new ArrayList<>(candidates.size());
+    for (String candidate : candidates) {
+      if (!visited.contains(candidate)) {
+        remaining.add(candidate);
+      }
+    }
+    remaining.sort(
+        Comparator.<String, Integer>comparing(fqn -> absNodeDepth(result, fqn))
+            .thenComparing(Comparator.naturalOrder()));
+    ordered.addAll(remaining);
+  }
+
+  private static int absNodeDepth(SearchLineageResult result, String fqn) {
+    NodeInformation node = result.getNodes() == null ? null : result.getNodes().get(fqn);
+    Integer depth = node == null ? null : node.getNodeDepth();
+    return depth == null ? Integer.MAX_VALUE : Math.abs(depth);
+  }
+
+  /** The nodes one edge of {@code result} links to one of {@code nodes}, other than those. */
+  static Set<String> neighbours(SearchLineageResult result, Set<String> nodes) {
+    Set<String> linked = new HashSet<>();
+    Map<String, Set<String>> adjacency = buildAdjacency(result, result.getNodes().keySet());
+    for (String node : nodes) {
+      linked.addAll(adjacency.getOrDefault(node, Set.of()));
+    }
+    linked.removeAll(nodes);
+    return linked;
   }
 
   /** The visible nodes reachable from {@code rootFqn} through visible nodes only. */
@@ -241,7 +312,7 @@ public final class LineageDomainFilter {
     return from != null && to != null && keep.contains(from) && keep.contains(to);
   }
 
-  private static String edgeFqn(RelationshipRef ref) {
+  static String edgeFqn(RelationshipRef ref) {
     return ref == null ? null : ref.getFullyQualifiedName();
   }
 }

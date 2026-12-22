@@ -24,18 +24,20 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.APIServiceTestFactory;
-import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.DriveServiceTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -46,6 +48,8 @@ import org.openmetadata.schema.api.data.ColumnUpdate;
 import org.openmetadata.schema.api.data.CreateAPICollection;
 import org.openmetadata.schema.api.data.CreateAPIEndpoint;
 import org.openmetadata.schema.api.data.CreateContainer;
+import org.openmetadata.schema.api.data.CreateDatabase;
+import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateFile;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
@@ -56,6 +60,7 @@ import org.openmetadata.schema.api.tests.CreateTestCase;
 import org.openmetadata.schema.entity.data.APICollection;
 import org.openmetadata.schema.entity.data.APIEndpoint;
 import org.openmetadata.schema.entity.data.Container;
+import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
@@ -102,6 +107,39 @@ import org.openmetadata.service.util.FullyQualifiedName;
 @ExtendWith(TestNamespaceExtension.class)
 public class GlossaryTermApprovedTaggingIT {
   private static final String UPPERCASE_ID = "ID";
+  private static final TestNamespace CLASS_NAMESPACE =
+      new TestNamespace("GlossaryTermApprovedTaggingIT");
+  private static volatile Database sharedDatabase;
+  private static volatile DatabaseSchema sharedSchema;
+
+  // Compact service/database/schema names keep table FQNs short enough for test-case suites.
+  @BeforeAll
+  static void createSharedSchema() {
+    final String id = CLASS_NAMESPACE.uniqueShortId();
+    final DatabaseService service =
+        DatabaseServiceTestFactory.createPostgresWithName("pg_%s".formatted(id), CLASS_NAMESPACE);
+    sharedDatabase =
+        SdkClients.adminClient()
+            .databases()
+            .create(
+                new CreateDatabase()
+                    .withName("db_%s".formatted(id))
+                    .withService(service.getFullyQualifiedName()));
+    sharedSchema =
+        SdkClients.adminClient()
+            .databaseSchemas()
+            .create(
+                new CreateDatabaseSchema()
+                    .withName("s_%s".formatted(id))
+                    .withDatabase(sharedDatabase.getFullyQualifiedName()));
+  }
+
+  @AfterAll
+  static void deleteSharedSchema() {
+    sharedSchema = null;
+    sharedDatabase = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
 
   @Test
   void createTableWithDeprecatedTerm_holdsIt(TestNamespace ns) {
@@ -297,7 +335,7 @@ public class GlossaryTermApprovedTaggingIT {
   void createManyWithDeprecatedTerm_createsEveryInputAndHoldsTheTerm(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     GlossaryTerm term = deprecatedTerm(client, ns);
-    Table table = client.tables().create(tableRequest(ns, shortSchema(ns), "create_many_dep"));
+    Table table = client.tables().create(tableRequest(ns, schema(ns), "create_many_dep"));
     CreateTestCase valid = rowCountTestCase(table, ns.shortPrefix("valid_case"));
     CreateTestCase tagged =
         rowCountTestCase(table, ns.shortPrefix("tagged_case")).withTags(List.of(label(term)));
@@ -647,7 +685,7 @@ public class GlossaryTermApprovedTaggingIT {
 
     Awaitility.await("held term shown once approved")
         .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollInterval(Duration.ofMillis(200))
         .until(
             () -> {
               Table shown = reread(client, table);
@@ -660,7 +698,7 @@ public class GlossaryTermApprovedTaggingIT {
         "approval is an ordinary edit of the asset, so it records a version");
     Awaitility.await("approval records a change event for the asset")
         .atMost(Duration.ofSeconds(30))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollInterval(Duration.ofMillis(200))
         .until(() -> updateEventsSince(client, approvedAt).contains(table.getId().toString()));
   }
 
@@ -708,7 +746,7 @@ public class GlossaryTermApprovedTaggingIT {
 
     Awaitility.await("held term and its classification shown once approved")
         .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollInterval(Duration.ofMillis(200))
         .until(
             () -> {
               List<TagLabel> shown = reread(client, table).getTags();
@@ -734,7 +772,7 @@ public class GlossaryTermApprovedTaggingIT {
 
     Awaitility.await("held term shown once approved again in the same session")
         .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollInterval(Duration.ofMillis(200))
         .until(() -> hasTerm(reread(client, table).getTags(), term));
     assertTrue(pendingTargets(term).isEmpty());
   }
@@ -776,7 +814,7 @@ public class GlossaryTermApprovedTaggingIT {
 
     Awaitility.await("the table shows the term")
         .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollInterval(Duration.ofMillis(200))
         .until(() -> hasTerm(reread(client, table).getTags(), held));
     assertFalse(hasTerm(reread(client, table).getColumns().get(0).getTags(), held));
     assertEquals(1, pendingTargets(held).size(), "the conflicting column keeps it pending");
@@ -865,7 +903,7 @@ public class GlossaryTermApprovedTaggingIT {
     OpenMetadataClient client = SdkClients.adminClient();
     GlossaryTerm term = deprecatedTerm(client, ns);
     // The metric's name is the column's FQN, so the FQN has to fit a name.
-    CreateTable request = tableRequest(ns, shortSchema(ns), "pending_collision");
+    CreateTable request = tableRequest(ns, schema(ns), "pending_collision");
     request.setName("t_%s".formatted(ns.uniqueShortId()));
     request.getColumns().get(0).setTags(List.of(label(term)));
     Table table = client.tables().create(request);
@@ -957,10 +995,10 @@ public class GlossaryTermApprovedTaggingIT {
    * it are other assets and keep theirs. A reference sent with only its id is enough.
    */
   @Test
-  void removingTheTermFromAnAssetKeepsItOnAssetsNestedUnderIt(TestNamespace ns) {
-    OpenMetadataClient admin = SdkClients.adminClient();
-    GlossaryTerm term = deprecatedTerm(admin, ns);
-    DatabaseSchema schema = schema(ns);
+  void removingTheTermFromAnAssetKeepsItOnAssetsNestedUnderIt(final TestNamespace ns) {
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final GlossaryTerm term = deprecatedTerm(admin, ns);
+    final DatabaseSchema schema = isolatedSchema(ns);
     DatabaseSchema fetched = admin.databaseSchemas().get(schema.getId().toString(), "tags");
     fetched.setTags(List.of(label(term)));
     admin.databaseSchemas().update(schema.getId().toString(), fetched);
@@ -1076,17 +1114,17 @@ public class GlossaryTermApprovedTaggingIT {
     return updated;
   }
 
-  // A test case's suite is named after its table, so the table's FQN has to stay short.
-  private static DatabaseSchema shortSchema(TestNamespace ns) {
-    String id = ns.uniqueShortId();
-    DatabaseService service =
-        DatabaseServiceTestFactory.createPostgresWithName("pg_%s".formatted(id), ns);
-    return DatabaseSchemaTestFactory.createSimpleWithName("s_%s".formatted(id), ns, service);
+  private static DatabaseSchema schema(final TestNamespace ns) {
+    return sharedSchema;
   }
 
-  private static DatabaseSchema schema(TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    return DatabaseSchemaTestFactory.createSimple(ns, service);
+  private static DatabaseSchema isolatedSchema(final TestNamespace ns) {
+    return SdkClients.adminClient()
+        .databaseSchemas()
+        .create(
+            new CreateDatabaseSchema()
+                .withName("s_%s".formatted(ns.uniqueShortId()))
+                .withDatabase(sharedDatabase.getFullyQualifiedName()));
   }
 
   private static CreateTable tableRequest(TestNamespace ns, DatabaseSchema schema, String suffix) {

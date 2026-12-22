@@ -778,16 +778,20 @@ public class DomainIsolationIT {
       OpenMetadataClient restricted = createRestrictedUserClient(admin, prefix, own, cleanup);
       boolean original = enableSearchAccessControl(admin);
       cleanup.push(() -> restoreSearchAccessControl(admin, original));
-      Awaitility.await()
+      // Wait only until both domains are searchable for each caller; each poll of the full matrix
+      // makes twelve requests, which outlasts the timeout on a loaded search node.
+      Awaitility.await("both domains indexed")
           .atMost(Duration.ofSeconds(30))
           .untilAsserted(
               () -> {
-                for (boolean includeTopHit : List.of(false, true)) {
-                  assertEquals(2, domainCount(admin, prefix, includeTopHit));
-                  assertEquals(1, domainCount(restricted, prefix, includeTopHit));
-                  assertEquals(2, domainCount(admin, prefix, includeTopHit));
-                }
+                assertEquals(2, domainCount(admin, prefix, false));
+                assertEquals(1, domainCount(restricted, prefix, false));
               });
+      for (boolean includeTopHit : List.of(false, true)) {
+        assertEquals(2, domainCount(admin, prefix, includeTopHit));
+        assertEquals(1, domainCount(restricted, prefix, includeTopHit));
+        assertEquals(2, domainCount(admin, prefix, includeTopHit));
+      }
     } finally {
       drain(cleanup);
     }

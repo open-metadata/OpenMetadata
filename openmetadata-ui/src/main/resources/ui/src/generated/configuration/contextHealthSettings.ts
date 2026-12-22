@@ -17,6 +17,10 @@
  */
 export interface ContextHealthSettings {
     /**
+     * Settings for finding and judging conflicting definitions.
+     */
+    conflicts?: Conflicts;
+    /**
      * Minimum evidence before a fix is proposed.
      */
     fixThresholds?: FixThresholds;
@@ -40,6 +44,22 @@ export interface ContextHealthSettings {
      * Ranking weights.
      */
     weights?: Weights;
+}
+
+/**
+ * Settings for finding and judging conflicting definitions.
+ */
+export interface Conflicts {
+    /**
+     * Maximum new definition pairs the conflict judge assesses per analysis run. Pairs over the
+     * cap wait for later runs, and 0 turns judging off.
+     */
+    maxJudgedPerRun?: number;
+    /**
+     * Maximum changed definitions the look-alike search reads per analysis run. Remaining
+     * definitions are searched in later runs, and 0 turns look-alike search off.
+     */
+    maxSearchedPerRun?: number;
 }
 
 /**

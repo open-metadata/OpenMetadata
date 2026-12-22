@@ -33,6 +33,9 @@ export interface TagSelectOption {
   isDisabled?: boolean;
 }
 
+const optionText = (option: TagSelectOption) =>
+  typeof option.label === 'string' ? option.label : option.id;
+
 export interface TagSelectProps {
   options: TagSelectOption[];
   value: string[];
@@ -92,7 +95,11 @@ export const TagSelect = ({
               }>
               <TagList className="tw:flex tw:flex-wrap tw:gap-1.5">
                 {selected.map((option) => (
-                  <Tag id={option.id} isDisabled={isDisabled} key={option.id}>
+                  <Tag
+                    id={option.id}
+                    isDisabled={isDisabled}
+                    key={option.id}
+                    textValue={optionText(option)}>
                     {option.label}
                   </Tag>
                 ))}
@@ -134,11 +141,7 @@ export const TagSelect = ({
                   <SelectItem
                     id={option.id}
                     isDisabled={option.isDisabled}
-                    textValue={
-                      typeof option.label === 'string'
-                        ? option.label
-                        : option.id
-                    }>
+                    textValue={optionText(option)}>
                     {option.label}
                   </SelectItem>
                 )}

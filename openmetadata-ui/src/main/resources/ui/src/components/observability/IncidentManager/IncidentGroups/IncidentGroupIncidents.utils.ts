@@ -16,13 +16,48 @@ import {
   IncidentGroupBy,
   TestCaseIncidentGroup,
 } from '../../../../generated/tests/testCaseIncidentGroup';
+import { Paging } from '../../../../generated/type/paging';
 import { TestCaseIncidentStatusParams } from '../../../../rest/incidentManagerAPI';
+import { computeTotalPages } from '../../../../utils/PaginationUtils';
 import { INCIDENT_GROUP_STATUS_OPTIONS } from './IncidentGroups.constants';
-import { IncidentGroupFilters } from './IncidentGroups.types';
+import { IncidentGroupFilters, IncidentPage } from './IncidentGroups.types';
 import {
   getIncidentGroupsQuery,
   isUnownedIncidentGroup,
 } from './IncidentGroups.utils';
+
+export const getNextIncidentPage = (
+  page: IncidentPage,
+  paging?: Paging
+): IncidentPage | undefined => {
+  const after = paging?.after;
+
+  return after && after !== page.offset
+    ? { number: page.number + 1, offset: after, previous: page }
+    : undefined;
+};
+
+export const getIncidentPageCount = (
+  page: IncidentPage,
+  pageSize: number,
+  next?: IncidentPage,
+  paging?: Paging
+) =>
+  next
+    ? Math.max(next.number, computeTotalPages(pageSize, paging?.total ?? 0))
+    : page.number;
+
+export const getAdjacentIncidentPage = (
+  page: IncidentPage,
+  requestedPage: number,
+  next?: IncidentPage
+): IncidentPage | undefined => {
+  if (requestedPage === page.number - 1) {
+    return page.previous;
+  }
+
+  return requestedPage === page.number + 1 ? next : undefined;
+};
 
 const getDimensionFilter = (
   group: TestCaseIncidentGroup

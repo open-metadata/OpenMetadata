@@ -863,7 +863,7 @@ public class TestSuiteRepository extends EntityRepository<TestSuite> {
       String updatedBy, TestSuite original, boolean hardDelete) {
     // deleting a logical will delete the test suite and only remove the relationship to
     // test cases if hardDelete is true. Test Cases will not be deleted.
-    preDelete(original, updatedBy);
+    preDelete(original, updatedBy, hardDelete);
     setFieldsInternal(original, putFields);
     deleteChildIngestionPipelines(original.getId(), hardDelete, updatedBy);
 

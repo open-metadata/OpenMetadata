@@ -78,6 +78,9 @@ export const LIST_PAGE_SIZE_OPTIONS = [
 ];
 export const GRID_PAGE_SIZE_BASE = 12;
 export const GRID_PAGE_SIZE_OPTIONS = [GRID_PAGE_SIZE_BASE, 24, 48];
+// Installed and marketplace apps are a small set, so their grids use one fixed
+// large page with no size picker (ADR:2026-10-13-ui-page-sizes-lists-15-25-50-grids-12-24-48).
+export const APPLICATIONS_PAGE_SIZE_OPTIONS = [48];
 export const PAGE_SIZE_EXTRA_LARGE = 100;
 export const AGGREGATE_PAGE_SIZE_LARGE = 1000;
 export const ES_MAX_PAGE_SIZE = 10000;
@@ -169,6 +172,8 @@ export const ROUTES = {
   REPORTS: '/reports',
   EXPLORE: '/explore',
   EXPLORE_WITH_TAB: `/explore/${PLACEHOLDER_ROUTE_TAB}`,
+  AI_REGISTRY: '/ai-registry',
+  AI_REGISTRY_DETAIL: `/ai-registry/${PLACEHOLDER_ROUTE_ENTITY_TYPE}/${PLACEHOLDER_ROUTE_FQN}`,
   ONTOLOGY_EXPLORER: '/governance/ontology',
   SPARQL_PLAYGROUND: '/governance/sparql',
   WORKFLOWS: '/workflows',
@@ -433,6 +438,7 @@ export const ENTITY_PATH = {
   column: 'tableColumn',
   topicFields: 'topicField',
   aiApplications: 'aiApplication',
+  aiSkills: 'aiSkill',
   llmModels: 'llmModel',
   mcpServers: 'mcpServer',
   agentExecutions: 'agentExecution',

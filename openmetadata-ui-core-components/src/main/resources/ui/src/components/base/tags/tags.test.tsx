@@ -12,7 +12,7 @@
  */
 
 import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Tag, TagGroup, TagList } from './tags';
 
 describe('Tag — keyboard focus ring', () => {
@@ -99,5 +99,40 @@ describe('Tag — keyboard focus ring', () => {
     expect(removeButton).toHaveClass('tw:focus-visible:outline-offset-2');
     expect(removeButton).toHaveClass('tw:focus-visible:outline-focus-ring');
     expect(removeButton).not.toHaveClass('tw:focus:outline-hidden');
+  });
+});
+
+describe('Tag — textValue', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('names a tag with element children by its textValue', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    render(
+      <TagGroup label="Owners">
+        <TagList>
+          <Tag id="jane" textValue="Jane Doe">
+            <span aria-hidden="true">JD</span>
+            <span>Jane</span>
+          </Tag>
+        </TagList>
+      </TagGroup>
+    );
+
+    expect(screen.getByRole('row', { name: 'Jane Doe' })).toBeInTheDocument();
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('textValue'));
+  });
+
+  it('defaults textValue to a plain-text child', () => {
+    render(
+      <TagGroup label="Fruits">
+        <TagList>
+          <Tag id="apple">Apple</Tag>
+        </TagList>
+      </TagGroup>
+    );
+
+    expect(screen.getByRole('row', { name: 'Apple' })).toBeInTheDocument();
   });
 });

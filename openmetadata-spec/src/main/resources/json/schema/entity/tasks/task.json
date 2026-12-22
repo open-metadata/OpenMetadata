@@ -50,6 +50,7 @@
         "CustomTask",
         "MemoryConflictReview",
         "MetadataCompletion",
+        "StatusUpdate",
         "ContextHealthFix"
       ],
       "javaEnums": [
@@ -70,6 +71,7 @@
         {"name": "CustomTask"},
         {"name": "MemoryConflictReview"},
         {"name": "MetadataCompletion"},
+        {"name": "StatusUpdate"},
         {"name": "ContextHealthFix"}
       ]
     },

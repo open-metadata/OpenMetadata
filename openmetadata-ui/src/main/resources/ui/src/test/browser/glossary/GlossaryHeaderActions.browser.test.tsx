@@ -15,8 +15,8 @@
  * The glossary and term page headers: renaming and changing a term's parent
  * from the manage menu, cancelling a delete, a page whose description was
  * removed, and a page the reader may not see. That the server applies the
- * rename or the move, or refuses the read, is GlossaryResourceIT's and
- * GlossaryTermResourceIT's job.
+ * rename or the move, or refuses the read, is GlossaryResourceIT's and the
+ * GlossaryTerm*IT classes' job.
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';

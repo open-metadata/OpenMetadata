@@ -54,7 +54,9 @@ const serveUserSearch = () => {
       const query = new URL(request.url).searchParams.get('q') ?? '';
       queries.push(query);
       await delay(600);
-      const names = query === '*' ? ['aaron', 'admin', 'bob'] : ['admin'];
+      // A focus response can arrive before the debounced search starts.
+      // Only the completed search should make the target selectable.
+      const names = query === '*admin*' ? ['admin'] : ['aaron', 'bob'];
 
       return HttpResponse.json({
         hits: { total: { value: names.length }, hits: names.map(userHit) },

@@ -20,6 +20,7 @@ import org.openmetadata.schema.entity.app.mcp.McpToolCallUsage;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exception.WebServiceException;
 import org.openmetadata.service.limits.Limits;
+import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
@@ -32,6 +33,8 @@ public class DefaultToolContext {
   private static final int STATUS_TOO_MANY_REQUESTS = 429;
   private static final int STATUS_INTERNAL_ERROR = 500;
   private static final int STATUS_GATEWAY_TIMEOUT = 504;
+  private static final String RDF_POLICY_FILTER_UNAVAILABLE =
+      RdfPolicyFilterUnavailableException.class.getSimpleName();
   private static final String OVERSIZED_ADVICE =
       "Response exceeded the size limit and was withheld. Narrow your request — use a more specific "
           + "query, request fewer results, or fetch a single entity by its fullyQualifiedName.";
@@ -404,7 +407,8 @@ public class DefaultToolContext {
           new CategoryMatcher(
               meta ->
                   meta.name().contains("RdfNotEnabled")
-                      || meta.name().contains("RdfProjectionDegraded"),
+                      || meta.name().contains("RdfProjectionDegraded")
+                      || meta.name().contains(RDF_POLICY_FILTER_UNAVAILABLE),
               McpToolCallUsage.ErrorCategory.VALIDATION,
               STATUS_BAD_REQUEST),
           // Validation by class name runs before the NotFound message heuristic below, so a

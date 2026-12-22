@@ -325,6 +325,7 @@ export const mapPipelineToAgent = (pipeline: IngestionPipeline): Agent => {
     verb,
     status: uiStatus,
     enabled: pipeline.enabled,
+    deployed: pipeline.deployed,
     errors,
     warnings,
     schedule: pipeline.airflowConfig?.scheduleInterval,
