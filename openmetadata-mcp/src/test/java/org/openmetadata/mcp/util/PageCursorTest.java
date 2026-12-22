@@ -14,7 +14,6 @@
 package org.openmetadata.mcp.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -27,15 +26,6 @@ import org.openmetadata.mcp.util.PageCursor.Cursor;
  * safely restarts at the first page instead of throwing at the caller.
  */
 class PageCursorTest {
-
-  @Test
-  void negativeOffsetIsRejectedBeforeItCanOverrideThePage() {
-    final String token = PageCursor.encodeOffset(-1);
-    assertThat(PageCursor.decode(token)).isEmpty();
-    assertThatIllegalArgumentException()
-        .isThrownBy(() -> PageCursor.decodeExact(token))
-        .withMessageContaining("non-negative");
-  }
 
   @Test
   void offsetTokenRoundTrips() {

@@ -48,13 +48,7 @@ class RelationshipTypeToolDiscoveryTest {
   private static void assertCatalogGuidance(final McpSchema.Tool search) {
     assertThat(search.annotations().readOnlyHint()).isTrue();
     assertThat(search.description())
-        .contains(
-            "relationshipType",
-            GET_ENTITY_DETAILS,
-            "RDF",
-            "nextCursor",
-            "query='owns'",
-            "only to list all types");
+        .contains("entityType='relationshipType', query='*' and size=50", GET_ENTITY_DETAILS);
     final JsonNode properties = JsonUtils.valueToTree(search).at("/inputSchema/properties");
     assertThat(properties.at("/entityType/description").asText()).contains("relationshipType");
     assertThat(properties.at("/fields/description").asText())

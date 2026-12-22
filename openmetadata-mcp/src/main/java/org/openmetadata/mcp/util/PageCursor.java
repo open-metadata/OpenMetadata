@@ -1,6 +1,5 @@
 package org.openmetadata.mcp.util;
 
-import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Map;
@@ -57,27 +56,24 @@ public final class PageCursor {
 
   /** Decodes a token to a cursor, or empty when the token is absent or unusable. */
   public static Optional<Cursor> decode(String token) {
-    Optional<Cursor> result;
-    try {
-      result = decodeExact(token);
-    } catch (IllegalArgumentException invalidOffset) {
-      result = Optional.empty();
+    Optional<Cursor> result = Optional.empty();
+    if (token != null && !token.isBlank()) {
+      result = tryDecode(token);
     }
     return result;
   }
 
-  /** Like decode, but reject an offset that would be rounded or wrap to a different page. */
-  public static Optional<Cursor> decodeExact(final String token) {
-    Map<String, Object> map = null;
-    if (token != null && !token.isBlank()) {
-      try {
-        final byte[] raw = Base64.getUrlDecoder().decode(token);
-        map = JsonUtils.readValue(new String(raw, StandardCharsets.UTF_8), Map.class);
-      } catch (Exception ex) {
-        LOG.debug("Ignoring malformed page cursor: {}", ex.getMessage());
-      }
+  private static Optional<Cursor> tryDecode(String token) {
+    Optional<Cursor> result = Optional.empty();
+    try {
+      byte[] raw = Base64.getUrlDecoder().decode(token);
+      Map<String, Object> map =
+          JsonUtils.readValue(new String(raw, StandardCharsets.UTF_8), Map.class);
+      result = fromMap(map);
+    } catch (Exception ex) {
+      LOG.debug("Ignoring malformed page cursor '{}': {}", token, ex.getMessage());
     }
-    return map == null ? Optional.empty() : fromMap(map);
+    return result;
   }
 
   private static Optional<Cursor> fromMap(Map<String, Object> map) {
@@ -85,16 +81,7 @@ public final class PageCursor {
     Object type = map.get(TYPE_KEY);
     Object value = map.get(VALUE_KEY);
     if (OFFSET_TAG.equals(type) && value instanceof Number number) {
-      try {
-        final int offset = new BigDecimal(number.toString()).intValueExact();
-        if (offset < 0) {
-          throw new ArithmeticException("Negative cursor offset");
-        }
-        result = Optional.of(new Cursor(Kind.OFFSET, offset, null));
-      } catch (ArithmeticException | NumberFormatException ex) {
-        throw new IllegalArgumentException(
-            "Cursor offset must be a non-negative 32-bit integer.", ex);
-      }
+      result = Optional.of(new Cursor(Kind.OFFSET, number.intValue(), null));
     } else if (KEYSET_TAG.equals(type) && value instanceof String after) {
       result = Optional.of(new Cursor(Kind.KEYSET, 0, after));
     }

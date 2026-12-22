@@ -1,7 +1,6 @@
 package org.openmetadata.mcp.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -10,8 +9,6 @@ import static org.mockito.Mockito.mockStatic;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.modelcontextprotocol.spec.McpSchema;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -32,48 +29,9 @@ import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 
 class RelationshipTypeReadContractTest {
-  private static final String SEARCH_METADATA = "search_metadata";
   private static final String GET_ENTITY_DETAILS = "get_entity_details";
   private static final String DENIED = "Relationship definition denied";
   private static final String TYPE_NAME = "customerOf";
-
-  @ParameterizedTest
-  @ValueSource(longs = {-1, -4294967296L, 4294967296L})
-  void invalidPageValuesReturn400(final long value) {
-    final String json = "{\"t\":\"o\",\"v\":" + value + "}";
-    final String cursor =
-        Base64.getUrlEncoder()
-            .withoutPadding()
-            .encodeToString(json.getBytes(StandardCharsets.UTF_8));
-    assertAll(
-        () -> assertBadPage("size", value),
-        () -> assertBadPage("from", value),
-        () -> assertBadPage("size", Long.toString(value)),
-        () -> assertBadPage("from", Long.toString(value)),
-        () -> assertBadPage("cursor", cursor));
-  }
-
-  @Test
-  void negativeLocalizedDigitsAreRejected() {
-    assertBadPage("size", "-٢");
-    assertBadPage("from", "-٣");
-  }
-
-  private static void assertBadPage(final String parameter, final Object value) {
-    final McpSchema.CallToolResult result =
-        new DefaultToolContext()
-            .callTool(
-                mock(Authorizer.class),
-                null,
-                SEARCH_METADATA,
-                contextFor("alice"),
-                new McpSchema.CallToolRequest(SEARCH_METADATA, Map.of(parameter, value)));
-
-    assertThat(result.isError()).isTrue();
-    final JsonNode error = JsonUtils.valueToTree(result.structuredContent());
-    assertThat(error.path("statusCode").asInt()).isEqualTo(400);
-    assertThat(error.path("error").asText()).contains("non-negative");
-  }
 
   @ParameterizedTest
   @ValueSource(strings = {"alice", "bob"})

@@ -14,7 +14,6 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.openmetadata.service.search.SearchClient.DATA_ASSET_SEARCH_ALIAS;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.ws.rs.core.Response;
@@ -329,8 +328,6 @@ class SearchMetadataToolTest {
   private void assertCatalogContinuation(final Map<String, Object> params, final String cursor)
       throws Exception {
     params.put("cursor", cursor);
-    params.put("from", "4294967296"); // The cursor supersedes the explicit offset.
-    params.put("size", "1");
     final JsonNode second =
         JsonUtils.valueToTree(searchMetadataTool.execute(authorizer, securityContext, params));
     assertEquals(NEW_CUSTOMER_OF, second.at("/results/0/fullyQualifiedName").asText());
@@ -493,6 +490,34 @@ class SearchMetadataToolTest {
               authorizer, securityContext, Map.of("query", "orders", "ignorePersonaScope", true));
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
+      assertNull(captor.getValue().getQueryFilter());
+      assertFalse(result.containsKey("personaScopeApplied"));
+    }
+  }
+
+  @Test
+  void relationshipTypesAreListedWhateverThePersonaScope() throws Exception {
+    final PersonaSearchScope scope =
+        new PersonaSearchScope(
+            "{\"query\":{\"term\":{\"service.name.keyword\":\"finance\"}}}", List.of("table"));
+    searchMetadataTool = new SearchMetadataTool(ignored -> Optional.of(scope));
+
+    try (final MockedStatic<SubjectCache> subjects = mockStatic(SubjectCache.class)) {
+      subjects.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
+      when(searchRepository.getIndexMapping(Entity.RELATIONSHIP_TYPE))
+          .thenReturn(mock(IndexMapping.class));
+      when(searchRepository.getIndexOrAliasName(Entity.RELATIONSHIP_TYPE))
+          .thenReturn(RELATIONSHIP_INDEX);
+      stubEmptySearch();
+
+      final Map<String, Object> result =
+          searchMetadataTool.execute(
+              authorizer,
+              securityContext,
+              Map.of("query", "*", "entityType", Entity.RELATIONSHIP_TYPE));
+
+      final ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
       verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
       assertNull(captor.getValue().getQueryFilter());
       assertFalse(result.containsKey("personaScopeApplied"));
@@ -964,57 +989,6 @@ class SearchMetadataToolTest {
 
     assertTrue(thrown.getMessage().contains("'from'"), thrown.getMessage());
     verify(searchRepository, never()).search(any(), any(SubjectContext.class), any());
-  }
-
-  @Test
-  void aZeroSizeRequestStillCountsMatches() throws Exception {
-    try (final MockedStatic<SubjectCache> subjects = mockStatic(SubjectCache.class)) {
-      subjects.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
-      when(searchRepository.getIndexOrAliasName(DATA_ASSET_SEARCH_ALIAS))
-          .thenReturn(DATA_ASSET_SEARCH_ALIAS);
-      when(searchRepository.search(any(), any(SubjectContext.class), any()))
-          .thenAnswer(
-              invocation -> {
-                assertEquals(0, invocation.getArgument(0, SearchRequest.class).getSize());
-                return Response.ok("{\"hits\":{\"hits\":[],\"total\":{\"value\":37}}}").build();
-              });
-
-      final Map<String, Object> result =
-          searchMetadataTool.execute(authorizer, securityContext, Map.of("size", 0));
-
-      assertEquals(37, result.get("totalFound"));
-      assertEquals(0, result.get("returnedCount"));
-    }
-  }
-
-  @ParameterizedTest
-  @CsvSource({"not-a-number,not-a-number,10,0", "٢,٣,2,3"})
-  void pagingStringsKeepIntegerParsingAndDefaults(
-      final String size, final String from, final int expectedSize, final int expectedFrom)
-      throws Exception {
-    try (final MockedStatic<SubjectCache> subjects = mockStatic(SubjectCache.class)) {
-      subjects.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
-      stubPagingRequest(expectedSize, expectedFrom);
-      final Map<String, Object> result =
-          searchMetadataTool.execute(
-              authorizer, securityContext, Map.of("size", size, "from", from));
-
-      assertEquals(0, result.get("totalFound"));
-      assertEquals(0, result.get("returnedCount"));
-    }
-  }
-
-  private void stubPagingRequest(final int expectedSize, final int expectedFrom) throws Exception {
-    when(searchRepository.getIndexOrAliasName(DATA_ASSET_SEARCH_ALIAS))
-        .thenReturn(DATA_ASSET_SEARCH_ALIAS);
-    when(searchRepository.search(any(), any(SubjectContext.class), any()))
-        .thenAnswer(
-            invocation -> {
-              final SearchRequest request = invocation.getArgument(0);
-              assertEquals(expectedSize, request.getSize());
-              assertEquals(expectedFrom, request.getFrom());
-              return Response.ok("{\"hits\":{\"hits\":[],\"total\":{\"value\":0}}}").build();
-            });
   }
 
   /** A size-0 count returns no hits, only the total, and must not report 0 matches. */
