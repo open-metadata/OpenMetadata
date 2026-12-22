@@ -170,6 +170,7 @@ export const useAssetSelectionState = ({
   const [quickFilterQuery, setQuickFilterQuery] =
     useState<QueryFilterInterface>();
   const [filters, setFilters] = useState<ExploreQuickFilterField[]>([]);
+  const latestFetchIdRef = useRef(0);
 
   const { socket } = useWebSocketConnector();
 
@@ -185,6 +186,9 @@ export const useAssetSelectionState = ({
       index?: SearchIndex;
       updatedQueryFilter?: Record<string, unknown>;
     }) => {
+      const fetchId = ++latestFetchIdRef.current;
+      const isLatestFetch = () => fetchId === latestFetchIdRef.current;
+
       try {
         setIsLoading(true);
         const searchFn = useQueryPost ? searchQueryPost : searchQuery;
@@ -196,13 +200,29 @@ export const useAssetSelectionState = ({
           queryFilter: updatedQueryFilter,
           includeDeleted: false,
         });
+        // A slower earlier search must not replace the results that followed it.
+        if (!isLatestFetch()) {
+          return;
+        }
         const hits = res.hits.hits as SearchedDataProps['data'];
         setTotalCount(res.hits.total.value ?? 0);
         setItems(page === 1 ? hits : (prevItems) => [...prevItems, ...hits]);
         setPageNumber(page);
         setAggregations(getAggregations(res?.aggregations));
+      } catch (err) {
+        if (isLatestFetch()) {
+          // The listed assets answer an earlier search, so they must not stay
+          // selectable as if they matched this one.
+          if (page === 1) {
+            setItems([]);
+            setTotalCount(0);
+          }
+          showErrorToast(err as AxiosError);
+        }
       } finally {
-        setIsLoading(false);
+        if (isLatestFetch()) {
+          setIsLoading(false);
+        }
       }
     },
     [activeFilter, useQueryPost]
