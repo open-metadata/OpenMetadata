@@ -295,6 +295,7 @@ public class DataContractsFluentAPITest {
         List.of("DELETE /v1/dataContracts/6f1c2d3e-4a5b-4c6d-8e7f-901234567890"),
         http.requestLines(),
         "requests sent");
+    assertEquals(Map.of(), http.lastQueryParams(), "a soft delete sends no hardDelete");
   }
 
   @Test

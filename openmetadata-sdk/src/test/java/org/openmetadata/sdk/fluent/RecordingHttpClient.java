@@ -45,7 +45,8 @@ final class RecordingHttpClient implements HttpClient {
   }
 
   Map<String, String> lastQueryParams() {
-    return requests.getLast().options().getQueryParams();
+    RequestOptions options = requests.getLast().options();
+    return options == null ? Map.of() : options.getQueryParams();
   }
 
   @Override
