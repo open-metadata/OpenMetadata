@@ -98,10 +98,19 @@ export interface EntityReferencePicker {
   options: EntityReferenceOption[];
   onFocus: () => void;
   onSearchChange: (searchText: string) => void;
+  /** Covers the search debounce too, so the field shows loading from the keystroke. */
+  isFetching: boolean;
+}
+
+export interface PickerFieldProps {
+  entityLabel: string;
+  isLoading: boolean;
+  onFocus: () => void;
+  onSearchChange: (searchText: string) => void;
+  options: EntityReferenceOption[];
 }
 
 export interface SearchEntityReferencePicker extends EntityReferencePicker {
-  isFetching: boolean;
   isPlaceholderData: boolean;
   error: Error | null;
   refetch: () => Promise<unknown>;
@@ -175,6 +184,18 @@ const useSearchPicker = (
 };
 
 /** Users and teams, for an owners or reviewers picker. */
+/** The `getField` props that wire a picker to an async select; `entityLabel` is a plural noun. */
+export const getPickerFieldProps = (
+  { options, onFocus, onSearchChange, isFetching }: EntityReferencePicker,
+  entityLabel: string
+): PickerFieldProps => ({
+  entityLabel,
+  isLoading: isFetching,
+  onFocus,
+  onSearchChange,
+  options,
+});
+
 export const useUserTeamOptions = (scope?: string) =>
   useSearchPicker('user-team-options', fetchUserTeamOptions, scope);
 

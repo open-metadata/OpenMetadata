@@ -11,7 +11,13 @@
  *  limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import Assignees from './Assignees';
 
 const mockOptions = [
@@ -95,5 +101,35 @@ describe('Test assignees component', () => {
     expect(container).toBeInTheDocument();
 
     expect(options).toBeInTheDocument();
+  });
+
+  it('shows loading from the keystroke until the search resolves', async () => {
+    let finishSearch: () => void = () => undefined;
+    const onSearch = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishSearch = resolve;
+        })
+    );
+    render(<Assignees {...mockProps} value={[]} onSearch={onSearch} />);
+    const input = screen.getByRole('combobox');
+
+    fireEvent.mouseDown(input);
+
+    expect(await screen.findByText('adam_matthews2')).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: 'ale' } });
+
+    expect(onSearch).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('adam_matthews2')).not.toBeInTheDocument();
+
+    await waitFor(() => expect(onSearch).toHaveBeenCalledWith('ale'));
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+
+    await act(async () => finishSearch());
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });
