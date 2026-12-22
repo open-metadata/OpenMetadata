@@ -13,12 +13,16 @@
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { ComponentProps, ComponentType, ReactNode } from 'react';
+import { OperationPermission } from '../../../../../context/PermissionProvider/PermissionProvider.interface';
 import { Task } from '../../../../../generated/entity/tasks/task';
+import { queryClient } from '../../../../../queryClient';
 import APIClient from '../../../../../rest/axiosClient';
 import {
   renderWithQueryClient,
   runQueryNotificationsSynchronously,
 } from '../../../../../test/unit/test-utils';
+import { getDerivedPermissionFlags } from '../../../../../utils/PermissionDerivation';
+import { DEFAULT_ENTITY_PERMISSION } from '../../../../../utils/PermissionsUtils';
 
 jest.mock('../../../../../rest/axiosClient', () => ({ get: jest.fn() }));
 runQueryNotificationsSynchronously();
@@ -257,9 +261,36 @@ jest.mock('./TaskDetailSummary', () => ({
   ),
 }));
 
+let mockAbout: Record<string, unknown> | undefined;
+
 jest.mock('../useTaskAboutEntity', () => ({
   TASK_ABOUT_ENTITY_QUERY_KEY: 'about-entity',
-  useTaskAboutEntity: () => ({ about: undefined, isLoading: false }),
+  useTaskAboutEntity: () => ({ about: mockAbout, isLoading: false }),
+}));
+
+// The viewer's permissions on the incident's test case and table, by resource.
+let mockEntityPermissions: Record<string, Partial<OperationPermission>> = {};
+const mockUseEntityPermissions = jest.fn(
+  (resource: string, _fqn: string, options?: { enabled?: boolean }) => {
+    const permissions = {
+      ...DEFAULT_ENTITY_PERMISSION,
+      ...(options?.enabled === false ? {} : mockEntityPermissions[resource]),
+    };
+
+    return {
+      permissions,
+      isLoading: false,
+      error: null,
+      refresh: jest.fn(),
+      ...getDerivedPermissionFlags(permissions, false),
+    };
+  }
+);
+
+jest.mock('hooks/useEntityPermissions/useEntityPermissions', () => ({
+  useEntityPermissions: (
+    ...args: Parameters<typeof mockUseEntityPermissions>
+  ) => mockUseEntityPermissions(...args),
 }));
 
 jest.mock('./TaskActionCommentModal', () => ({
@@ -622,6 +653,8 @@ beforeEach(() => {
     contributionsReady: true,
   };
   mockCurrentUser = { name: 'bob' };
+  mockAbout = undefined;
+  mockEntityPermissions = {};
   mockGetTaskById.mockResolvedValue({ data: TASK });
   mockGetEntityPermission.mockResolvedValue({ ResolveTask: true });
   mockGetResolvedTaskFormSchema.mockResolvedValue(undefined);
@@ -1952,16 +1985,168 @@ describe('TaskDetailPanel', () => {
       });
     });
 
-    it('does not gate an incident task on ResolveTask and skips the permission fetch', async () => {
-      mockGetTaskById.mockResolvedValue({
-        data: { ...TASK, type: 'TestCaseResolution' },
+    describe('incident task', () => {
+      const renderIncident = async (
+        resolveTask: boolean,
+        overrides: Record<string, unknown> = {},
+        listRow?: Task
+      ) => {
+        mockAbout = {
+          testCase: { fullyQualifiedName: 'svc.db.schema.orders.row_count' },
+          testCaseTableFqn: 'svc.db.schema.orders',
+        };
+        mockGetTaskById.mockResolvedValue({
+          data: {
+            ...TASK,
+            type: 'TestCaseResolution',
+            availableTransitions: [
+              { id: 'ack', label: 'Acknowledge' },
+              { id: 'assign', label: 'Assign' },
+            ],
+            ...overrides,
+          },
+        });
+        mockGetEntityPermission.mockResolvedValue({ ResolveTask: resolveTask });
+
+        await act(async () =>
+          render(<TaskDetailPanel fallbackTask={listRow} taskId="task-1" />)
+        );
+      };
+
+      it('shows no actions to a viewer who may neither resolve the task nor edit the incident', async () => {
+        await renderIncident(false);
+
+        expect(mockUseEntityPermissions).toHaveBeenCalledWith(
+          'testCase',
+          'svc.db.schema.orders.row_count',
+          expect.objectContaining({ enabled: true })
+        );
+        expect(mockUseEntityPermissions).toHaveBeenCalledWith(
+          'table',
+          'svc.db.schema.orders',
+          { enabled: true }
+        );
+        expect(screen.queryByTestId('task-transition-ack')).toBeNull();
+        expect(screen.queryByTestId('task-transition-assign')).toBeNull();
+        expect(
+          screen.queryByTestId('task-resolve-denied-hint')
+        ).not.toBeInTheDocument();
       });
-      mockGetEntityPermission.mockResolvedValue({ ResolveTask: false });
 
-      await act(async () => render(<TaskDetailPanel taskId="task-1" />));
+      // checkPermissionsForResolveTask refuses the edit fallback to the filer.
+      it('shows no actions to the incident’s creator, whatever they may edit', async () => {
+        mockCurrentUser = { name: 'bob', id: 'u2' };
+        mockEntityPermissions = { testCase: { EditAll: true } };
+        await renderIncident(false, { createdBy: { id: 'u2', name: 'bob' } });
 
-      expect(mockGetEntityPermission).not.toHaveBeenCalled();
-      expect(screen.getByText('label.approve')).toBeInTheDocument();
+        expect(screen.queryByTestId('task-transition-ack')).toBeNull();
+      });
+
+      it('shows the actions to the creator when the task policy lets them resolve it', async () => {
+        mockCurrentUser = { name: 'bob', id: 'u2' };
+        await renderIncident(true, { createdBy: { id: 'u2', name: 'bob' } });
+
+        expect(screen.getByTestId('task-transition-ack')).toBeInTheDocument();
+      });
+
+      it('asks for a fresh verdict on opening, once, however the task loads', async () => {
+        const removeQueries = jest.spyOn(queryClient, 'removeQueries');
+        removeQueries.mockClear();
+        mockGetEntityPermission.mockClear();
+        await renderIncident(
+          true,
+          { assignees: [{ id: 'u1', name: 'alice', type: 'user' }] },
+          { ...TASK, type: 'TestCaseResolution' } as unknown as Task
+        );
+
+        expect(screen.getByTestId('task-transition-ack')).toBeInTheDocument();
+        expect(removeQueries).toHaveBeenCalledTimes(1);
+        expect(removeQueries).toHaveBeenCalledWith({
+          queryKey: ['permissions', 'entityById', 'task', 'task-1'],
+        });
+      });
+
+      it.each([
+        [
+          'someone else',
+          { assignees: [{ id: 'u2', name: 'bob', type: 'user' }] },
+        ],
+        [
+          'no one but keeps the assignee as reviewer',
+          {
+            assignees: [],
+            reviewers: [{ id: 'u1', name: 'alice', type: 'user' }],
+          },
+        ],
+      ])(
+        'drops the actions once a reassign names %s',
+        async (_, reassigned) => {
+          const reassign = {
+            id: 'reassign',
+            label: 'Reassign',
+            targetStageId: 'assigned',
+          };
+          const assigned = {
+            assignees: [{ id: 'u1', name: 'alice', type: 'user' }],
+            workflowStageId: 'assigned',
+            availableTransitions: [
+              reassign,
+              { id: 'ack', label: 'Acknowledge' },
+            ],
+          };
+          const removeQueries = jest.spyOn(queryClient, 'removeQueries');
+          await renderIncident(true, assigned);
+
+          expect(screen.getByTestId('task-transition-ack')).toBeInTheDocument();
+
+          removeQueries.mockClear();
+
+          mockGetEntityPermission.mockResolvedValue({ ResolveTask: false });
+          mockResolveTask.mockResolvedValue({
+            ...TASK,
+            type: 'TestCaseResolution',
+            ...assigned,
+            ...reassigned,
+          });
+          await act(async () => {
+            fireEvent.click(screen.getByTestId('picker-save'));
+          });
+
+          expect(removeQueries).toHaveBeenCalledWith({
+            queryKey: ['permissions', 'entityById', 'task', 'task-1'],
+          });
+          expect(screen.queryByTestId('task-transition-ack')).toBeNull();
+          expect(screen.queryByTestId('task-transition-reassign')).toBeNull();
+        }
+      );
+
+      it('shows the actions to a viewer the task policy lets resolve it', async () => {
+        await renderIncident(true);
+
+        expect(screen.getByTestId('task-transition-ack')).toBeInTheDocument();
+        expect(
+          screen.getByTestId('task-transition-assign')
+        ).toBeInTheDocument();
+      });
+
+      it.each([
+        ['EditStatus on the test case', 'testCase', 'EditStatus'],
+        ['EditTests on the test case', 'testCase', 'EditTests'],
+        ['EditAll on the test case', 'testCase', 'EditAll'],
+        ['EditTests on the table', 'table', 'EditTests'],
+        ['EditAll on the table', 'table', 'EditAll'],
+      ])(
+        'shows the actions to a viewer with %s',
+        async (_, resource, operation) => {
+          mockEntityPermissions = { [resource]: { [operation]: true } };
+          await renderIncident(false);
+
+          expect(screen.getByTestId('task-transition-ack')).toBeInTheDocument();
+          expect(
+            screen.getByTestId('task-transition-assign')
+          ).toBeInTheDocument();
+        }
+      );
     });
   });
 
