@@ -813,9 +813,9 @@ it('keeps board columns in status order, collapses empty ones and flags risky as
   await expect.element(page.getByText('No description')).toBeVisible();
   await expect
     .element(page.getByText('High risk'))
-    .toHaveClass(/tw:text-error-primary/);
+    .toHaveClass('tw:text-error-primary');
   await expect.element(page.getByText('Uses PII')).toBeVisible();
   await expect
     .element(page.getByText('Unauthorized', { exact: true }))
-    .toHaveClass(/tw:text-error-primary/);
+    .toHaveClass('tw:text-error-primary');
 });

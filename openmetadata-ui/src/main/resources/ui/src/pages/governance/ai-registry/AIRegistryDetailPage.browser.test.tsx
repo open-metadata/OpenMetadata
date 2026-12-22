@@ -18,6 +18,7 @@ import { AI_APP_MODE } from '../../../constants/appMode.constants';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { TaskCategory, TaskType } from '../../../generated/entity/tasks/task';
 import { useAppModeStore } from '../../../hooks/useAppMode';
+import { DOMAINS, serveDomains } from '../../../test/browser/fixtures/domains';
 import { named } from '../../../test/browser/fixtures/entities';
 import { serveSearch } from '../../../test/browser/fixtures/paging';
 import {
@@ -42,9 +43,12 @@ it('titles an AI-mode asset once in its own header, without the Classic registry
   );
   await renderApp(`/ai-registry/aiSkill/${skill.fullyQualifiedName}`);
 
-  const assetTitle = page.getByRole('heading', { level: 1 });
+  const assetTitle = page.getByRole('heading', {
+    name: skill.displayName,
+    level: 2,
+  });
 
-  await expect.element(assetTitle).toHaveTextContent(skill.displayName);
+  await expect.element(assetTitle).toBeVisible();
   expect(assetTitle.elements()).toHaveLength(1);
   await expect
     .element(page.getByRole('heading', { name: 'AI Registry', exact: true }))
@@ -386,7 +390,7 @@ it('keeps permitted catalog edits available without opening the masked skill pac
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
 
   await expect
-    .element(page.getByRole('heading', { name: 'Seasonal forecast', level: 1 }))
+    .element(page.getByRole('heading', { name: 'Seasonal forecast', level: 2 }))
     .toBeVisible();
   expect(writes).toEqual([
     [{ op: 'replace', path: '/displayName', value: 'Seasonal forecast' }],
@@ -714,4 +718,49 @@ it('follows a skill and soft deletes it only after confirmation', async () => {
   await expect
     .element(page.getByTestId('__location'))
     .toHaveTextContent(/^\/ai-registry$/);
+});
+
+it('adds a domain from the header picker with one versioned patch', async () => {
+  const skill = {
+    ...named('forecast', 1),
+    fullyQualifiedName: 'forecast',
+    instructions: 'Use the warehouse.',
+    version: 1.2,
+  };
+  let saved: Record<string, unknown> = skill;
+  const writes: Array<{ version: string | null; body: unknown }> = [];
+  serveDomains();
+  worker.use(
+    http.get('/api/v1/aiSkills/name/:fqn', () => HttpResponse.json(saved)),
+    http.patch('/api/v1/aiSkills/:id', async ({ request }) => {
+      writes.push({
+        version: request.headers.get('If-Match'),
+        body: await request.json(),
+      });
+      saved = { ...skill, domains: [DOMAINS[0]], version: 1.3 };
+
+      return HttpResponse.json(saved);
+    })
+  );
+  await renderApp('/ai-registry/aiSkill/forecast');
+  await page.getByRole('button', { name: 'Add Domains' }).click();
+  await page.getByText(DOMAINS[0].displayName ?? '').click();
+  await page.getByRole('button', { name: /^Apply/ }).click();
+
+  await expect
+    .element(
+      page
+        .getByTestId('header-property-domains')
+        .getByText(DOMAINS[0].displayName ?? '')
+    )
+    .toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0].version).toBe('W/"1.2"');
+  expect(writes[0].body).toEqual([
+    {
+      op: 'add',
+      path: '/domains',
+      value: [{ id: DOMAINS[0].id, type: 'domain' }],
+    },
+  ]);
 });

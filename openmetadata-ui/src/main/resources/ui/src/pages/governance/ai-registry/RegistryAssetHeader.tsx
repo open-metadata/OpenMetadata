@@ -14,125 +14,206 @@
 import {
   Badge,
   Box,
-  ButtonUtility,
   Card,
   ClassificationTag,
-  DomainTag,
   Owner,
 } from '@openmetadata/ui-core-components';
+import classNames from 'classnames';
+import { isEmpty } from 'lodash';
+import { cloneElement, ReactElement, ReactNode } from 'react';
+import { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
+import Certification from '../../../components/Certification/Certification.component';
+import CertificationTag from '../../../components/common/CertificationTag/CertificationTag';
+import DomainTags from '../../../components/common/DomainTags/DomainTags';
+import DomainSelectableList from '../../../components/common/DomainSelectableList/DomainSelectableList.component';
 import HeaderBreadcrumb from '../../../components/common/HeaderBreadcrumb/HeaderBreadcrumb.component';
+import TierCard from '../../../components/common/TierCard/TierCard';
+import { UserTeamSelectableList } from '../../../components/common/UserTeamSelectableList/UserTeamSelectableList.component';
+import EntityHeaderProperties from '../../../components/DataAssets/EntityHeaderProperties/EntityHeaderProperties';
+import { HeaderProperty } from '../../../components/DataAssets/EntityHeaderProperties/EntityHeaderProperties.types';
+import { EntityPageTitle } from '../../../components/Entity/EntityPageTitle/EntityPageTitle';
 import { AIRegistryEntityType } from '../../../constants/aiRegistry.constants';
 import { ROUTES } from '../../../constants/constants';
+import { HeaderPropertyId } from '../../../constants/EntityHeaderProperties.constants';
+import { Operation } from '../../../generated/entity/policies/policy';
+import { EntityReference } from '../../../generated/type/entityReference';
 import { RegistryAsset } from '../../../rest/aiRegistryAPI';
 import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import { getDomainPath } from '../../../utils/RouterUtils';
+import Fqn from '../../../utils/Fqn';
 import {
   getCertificationTag,
   getTierTags,
 } from '../../../utils/TablePureUtils';
 import {
-  getRegistryPresentation,
-  getRegistryStatusColor,
-  REGISTRY_STATUS_LABELS,
-} from './RegistryPresentation.constants';
-import { getRegistryStatus } from './RegistryStatus.utils';
-
-import { ReactNode } from 'react';
-
-import { Edit01 } from '@openmetadata/ui-core-components/icons';
-import { useState } from 'react';
-import Certification from '../../../components/Certification/Certification.component';
-import CertificationTag from '../../../components/common/CertificationTag/CertificationTag';
-import CopyButton from '../../../components/common/CopyButton/CopyButton';
-import TierCard from '../../../components/common/TierCard/TierCard';
-import { Operation } from '../../../generated/entity/policies/policy';
-import Fqn from '../../../utils/Fqn';
-import {
   updateCertificationTag,
   updateTierTag,
 } from '../../../utils/TagsPureUtils';
 import { useRegistryEditor } from './RegistryDetailEditor';
+import {
+  getRegistryPresentation,
+  getRegistryStatusColor,
+  REGISTRY_STAGE_COLORS,
+  REGISTRY_STAGE_LABELS,
+  REGISTRY_STATUS_LABELS,
+} from './RegistryPresentation.constants';
+import { getRegistryStatus } from './RegistryStatus.utils';
 
-function useEditPencil() {
-  const { t } = useTranslation();
+type Property = Omit<HeaderProperty, 'isEmpty' | 'isReadOnly'> & {
+  value: unknown;
+  readOnly?: boolean;
+};
 
-  return (label: string, action?: () => void) => (
-    <ButtonUtility
-      icon={Edit01}
-      size="xs"
-      tooltip={t('label.edit-entity', { entity: t(label) })}
-      onClick={action}
-    />
+const toHeaderProperty = ({
+  value,
+  readOnly,
+  ...property
+}: Property): HeaderProperty => ({
+  ...property,
+  isEmpty: isEmpty(value) && typeof value !== 'number',
+  isReadOnly: Boolean(readOnly),
+});
+
+const asReferences = (
+  value: EntityReference | EntityReference[] | undefined
+): EntityReference[] =>
+  (Array.isArray(value) ? value : [value]).flatMap((ref) =>
+    ref ? [{ id: ref.id, type: 'domain' }] : []
   );
+
+type Editor = ReturnType<typeof useRegistryEditor>;
+
+interface PropertyContext {
+  asset: RegistryAsset;
+  t: TFunction;
+  editor: Editor;
+  save: (next: RegistryAsset) => Promise<void>;
 }
 
-function useTierField(asset: RegistryAsset) {
-  const { historical, permissions, update } = useRegistryEditor();
-  const pencil = useEditPencil();
-  const [tierOpen, setTierOpen] = useState(false);
+const peopleEditor =
+  (
+    { asset, save }: PropertyContext,
+    path: 'owners' | 'reviewers',
+    label?: string
+  ) =>
+  (trigger: ReactElement) =>
+    (
+      <UserTeamSelectableList
+        hasPermission
+        label={label}
+        multiple={{ user: true, team: false }}
+        owner={asset[path]}
+        previewSelected={path === 'reviewers'}
+        triggerClassName="tw:flex"
+        onUpdate={(refs) => save({ ...asset, [path]: refs ?? [] })}>
+        {trigger}
+      </UserTeamSelectableList>
+    );
+
+const ownerList = (owners?: EntityReference[]) => (
+  <Owner
+    avatarSize={24}
+    isCompactView={false}
+    maxVisibleOwners={3}
+    owners={owners}
+    showLabel={false}
+  />
+);
+
+function getPeopleProperties(context: PropertyContext): Property[] {
+  const { asset, t, save, editor } = context;
+  const canEdit = (path: string) => Boolean(editor.editField(path));
+
+  return [
+    {
+      id: HeaderPropertyId.Domains,
+      label: t('label.domain-plural'),
+      value: asset.domains,
+      content: <DomainTags domains={asset.domains} maxVisible={1} />,
+      renderEditor: canEdit('domains')
+        ? (trigger) => (
+            <DomainSelectableList
+              hasPermission
+              multiple
+              selectedDomain={asset.domains}
+              onUpdate={(domains) =>
+                save({ ...asset, domains: asReferences(domains) })
+              }>
+              {trigger}
+            </DomainSelectableList>
+          )
+        : undefined,
+    },
+    {
+      id: HeaderPropertyId.Owners,
+      label: t('label.owner-plural'),
+      value: asset.owners,
+      content: ownerList(asset.owners),
+      renderEditor: canEdit('owners')
+        ? peopleEditor(context, 'owners')
+        : undefined,
+    },
+    {
+      id: HeaderPropertyId.Reviewers,
+      label: t('label.reviewer-plural'),
+      value: asset.reviewers,
+      content: ownerList(asset.reviewers),
+      renderEditor: canEdit('reviewers')
+        ? peopleEditor(context, 'reviewers', t('label.reviewer-plural'))
+        : undefined,
+    },
+  ];
+}
+
+function getTierProperty({
+  asset,
+  t,
+  save,
+  editor,
+}: PropertyContext): Property {
   const tags = asset.tags ?? [];
   const tier = getTierTags(tags);
-  const tierField = {
-    label: 'label.tier',
-    action: !historical && permissions.canEditTier && (
-      <TierCard
-        currentTier={tier?.tagFQN}
-        open={tierOpen}
-        updateTier={async (tag) => {
-          try {
-            await update({ ...asset, tags: updateTierTag(tags, tag) });
-          } catch {
-            /* The editor reports the failed PATCH. */
-          } finally {
-            setTierOpen(false);
-          }
-        }}
-        onOpenChange={setTierOpen}>
-        {pencil('label.tier')}
-      </TierCard>
-    ),
-    value: tier && (
+
+  return {
+    id: HeaderPropertyId.Tier,
+    label: t('label.tier'),
+    value: tier,
+    content: tier && (
       <ClassificationTag
         label={tier.displayName || tier.tagFQN.split('.').pop() || tier.tagFQN}
         size="sm"
       />
     ),
+    renderEditor:
+      !editor.historical && editor.permissions.canEditTier
+        ? (trigger) => (
+            <TierCard
+              currentTier={tier?.tagFQN}
+              updateTier={(tag) =>
+                save({ ...asset, tags: updateTierTag(tags, tag) })
+              }>
+              {trigger}
+            </TierCard>
+          )
+        : undefined,
   };
-
-  return tierField;
 }
 
-function useCertificationField(asset: RegistryAsset) {
-  const { historical, permissions, update } = useRegistryEditor();
-  const pencil = useEditPencil();
-  const [certOpen, setCertOpen] = useState(false);
-  const tags = asset.tags ?? [];
+function getCertificationProperty({
+  asset,
+  t,
+  save,
+  editor,
+}: PropertyContext): Property {
   const cert = 'certification' in asset ? asset.certification : undefined;
-  const certTag = cert?.tagLabel ?? getCertificationTag(tags);
+  const certTag = cert?.tagLabel ?? getCertificationTag(asset.tags ?? []);
 
   return {
-    label: 'label.certification',
-    action: !historical && permissions.can(Operation.EditCertification) && (
-      <Certification
-        permission
-        currentCertificate={certTag?.tagFQN}
-        popoverProps={{ open: certOpen, onOpenChange: setCertOpen }}
-        onCertificationUpdate={async (tag) => {
-          try {
-            await update({
-              ...asset,
-              certification: updateCertificationTag(tag),
-            });
-          } catch {
-            /* The editor reports the failed PATCH. */
-          }
-        }}>
-        {pencil('label.certification')}
-      </Certification>
-    ),
-    value: cert ? (
+    id: HeaderPropertyId.Certification,
+    label: t('label.certification'),
+    value: cert ?? certTag,
+    content: cert ? (
       <CertificationTag
         showName
         certification={{
@@ -146,122 +227,90 @@ function useCertificationField(asset: RegistryAsset) {
     ) : (
       certTag?.displayName
     ),
+    renderEditor:
+      !editor.historical && editor.permissions.can(Operation.EditCertification)
+        ? (trigger) => (
+            <Certification
+              permission
+              currentCertificate={certTag?.tagFQN}
+              onCertificationUpdate={(tag) =>
+                save({ ...asset, certification: updateCertificationTag(tag) })
+              }>
+              {trigger}
+            </Certification>
+          )
+        : undefined,
   };
 }
 
-function useClassifications(asset: RegistryAsset, type: AIRegistryEntityType) {
-  const tier = useTierField(asset);
-  const certification = useCertificationField(asset);
-
-  return type === 'promptTemplate' ? [tier] : [tier, certification];
-}
-
-function AssetMetadata({
-  asset,
-  typeLabel,
-  type,
-}: {
-  asset: RegistryAsset;
-  type: AIRegistryEntityType;
-  typeLabel: string;
-}) {
-  const { t } = useTranslation();
-  const { editField } = useRegistryEditor();
-  const pencil = useEditPencil();
-  const classifications = useClassifications(asset, type);
+function getStageProperty({ asset, t, editor }: PropertyContext): Property {
   const stage =
     'developmentStage' in asset ? asset.developmentStage : undefined;
+  const edit = editor.editField('developmentStage');
+
+  return {
+    id: HeaderPropertyId.Stage,
+    label: t('label.stage'),
+    value: stage,
+    content: stage && (
+      <Badge
+        color={REGISTRY_STAGE_COLORS[stage] ?? 'gray'}
+        size="sm"
+        type="color">
+        {t(REGISTRY_STAGE_LABELS[stage] ?? stage)}
+      </Badge>
+    ),
+    // The stage has no inline picker: its pencil opens the asset form.
+    renderEditor: edit
+      ? (trigger) =>
+          cloneElement(trigger as ReactElement<{ onPress?: () => void }>, {
+            onPress: edit,
+          })
+      : undefined,
+  };
+}
+
+function useHeaderProperties(
+  asset: RegistryAsset,
+  type: AIRegistryEntityType,
+  typeLabel: string
+): HeaderProperty[] {
+  const { t } = useTranslation();
+  const editor = useRegistryEditor();
+  const save = async (next: RegistryAsset) => {
+    try {
+      await editor.update(next);
+    } catch {
+      /* The editor reports the failed PATCH. */
+    }
+  };
+  const context = { asset, t, editor, save };
   const created =
     asset.lifeCycle?.created?.timestamp ??
     ('createdAt' in asset ? asset.createdAt : undefined);
-  const fieldEdit = (path: string, label: string) => {
-    const edit = editField(path);
 
-    return edit && pencil(label, edit);
-  };
-  const fields: Array<{
-    label: string;
-    action?: ReactNode;
-    value?: ReactNode;
-  }> = [
+  return [
+    ...getPeopleProperties(context),
+    getTierProperty(context),
+    ...(type === 'promptTemplate' ? [] : [getCertificationProperty(context)]),
+    ...(type === 'aiApplication' || type === 'mcpServer'
+      ? [getStageProperty(context)]
+      : []),
     {
-      label: 'label.domain-plural',
-      action: fieldEdit('domains', 'label.domain-plural'),
-      value: asset.domains?.map((ref) => (
-        <DomainTag
-          href={
-            ref.fullyQualifiedName
-              ? getDomainPath(ref.fullyQualifiedName)
-              : undefined
-          }
-          key={ref.id}
-          label={getEntityName(ref)}
-          size="sm"
-        />
-      )),
+      id: HeaderPropertyId.Type,
+      label: t('label.type'),
+      value: typeLabel,
+      content: typeLabel,
+      readOnly: true,
     },
     {
-      label: 'label.owner-plural',
-      action: fieldEdit('owners', 'label.owner-plural'),
-      value: (
-        <Owner
-          isCompactView={false}
-          owners={asset.owners}
-          placeHolder={t('label.unassigned')}
-          showLabel={false}
-        />
-      ),
+      id: HeaderPropertyId.CreatedTime,
+      label: t('label.created-time'),
+      value: created,
+      content: created == null ? undefined : formatDateTime(created),
+      readOnly: true,
     },
-    {
-      label: 'label.reviewer-plural',
-      action: fieldEdit('reviewers', 'label.reviewer-plural'),
-      value: asset.reviewers?.length ? (
-        <Owner
-          isCompactView={false}
-          owners={asset.reviewers}
-          showLabel={false}
-        />
-      ) : undefined,
-    },
-    ...classifications,
-  ];
-  if (type === 'aiApplication' || type === 'mcpServer') {
-    fields.push({
-      label: 'label.stage',
-      action: fieldEdit('developmentStage', 'label.stage'),
-      value: stage && (
-        <Badge
-          color={stage === 'Production' ? 'success' : 'gray'}
-          size="sm"
-          type="color">
-          {stage}
-        </Badge>
-      ),
-    });
-  }
-  fields.push(
-    { label: 'label.type', value: typeLabel },
-    {
-      label: 'label.created-time',
-      value: created == null ? undefined : formatDateTime(created),
-    }
-  );
-
-  return (
-    <dl className="tw:m-0 tw:flex tw:flex-wrap tw:gap-x-7 tw:gap-y-4">
-      {fields.map(({ label, value, action }) => (
-        <div className="tw:min-w-0" key={label}>
-          <dt className="tw:mb-1.5 tw:flex tw:min-h-5 tw:items-center tw:gap-1 tw:text-sm tw:font-medium tw:text-tertiary">
-            {t(label)}
-            {action}
-          </dt>
-          <dd className="tw:m-0 tw:flex tw:min-h-6 tw:flex-wrap tw:items-center tw:gap-1 tw:text-sm tw:font-medium">
-            {value && !(Array.isArray(value) && !value.length) ? value : '—'}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
+  ].map(toHeaderProperty);
 }
 
 export default function RegistryAssetHeader({
@@ -295,68 +344,66 @@ export default function RegistryAssetHeader({
   const parents = Fqn.split(fqn).slice(0, -1);
   const service = 'service' in asset ? asset.service : undefined;
   const status = getRegistryStatus(asset);
+  const properties = useHeaderProperties(asset, type, t(metadataKey));
 
   return (
-    <Card className="tw:shadow-xs">
-      <Card.Content className="tw:px-4 tw:py-4 tw:md:px-[22px] tw:md:py-5">
+    <Card>
+      <Card.Content>
         <Box direction="col" gap={5}>
-          <Box
-            align="center"
-            className="tw:min-w-0"
-            gap={2}
-            justify="between"
-            wrap="wrap">
-            <HeaderBreadcrumb
-              noMargin
-              className="tw:min-w-0 tw:max-w-full"
-              items={[
-                { label: t('label.ai-registry'), href: ROUTES.AI_REGISTRY },
-                ...parents.map((part, i) => ({
-                  isDisabled: true,
-                  label:
-                    i === 0 && service
-                      ? getEntityName(service)
-                      : Fqn.unquoteName(part),
-                })),
-                { label: name },
-              ]}
-              showHome={false}
-            />
+          <Box align="center" gap={4} justify="between" wrap="wrap">
+            <Box className="tw:min-w-0 tw:flex-1">
+              <HeaderBreadcrumb
+                autoCollapse
+                noMargin
+                items={[
+                  { label: t('label.ai-registry'), href: ROUTES.AI_REGISTRY },
+                  ...parents.map((part, i) => ({
+                    isDisabled: true,
+                    label:
+                      i === 0 && service
+                        ? getEntityName(service)
+                        : Fqn.unquoteName(part),
+                  })),
+                  { label: name },
+                ]}
+                showHome={false}
+                size="xs"
+              />
+            </Box>
             <Box align="center" gap={1}>
               {toolbar}
             </Box>
           </Box>
-          <Box align="start" gap={3}>
-            <span
-              className={`tw:grid tw:size-12 tw:shrink-0 tw:place-items-center tw:rounded-xl tw:border tw:border-secondary ${className}`}>
-              <Icon className="tw:size-6" />
-            </span>
-            <Box className="tw:min-w-0 tw:flex-1" direction="col" gap={1}>
-              <Box align="center" gap={2} wrap="wrap">
-                <h1 className="tw:m-0 tw:text-2xl tw:leading-tight tw:font-bold tw:break-words">
-                  {name}
-                </h1>
-                <CopyButton
-                  size="xs"
-                  tooltip={t('label.copy-fqn')}
-                  value={fqn}
-                />
-                {status && (
+          <Box align="center" gap={4} wrap="wrap">
+            <EntityPageTitle
+              badges={
+                status && (
                   <Badge
                     color={getRegistryStatusColor(status)}
                     size="sm"
                     type="color">
                     {t(REGISTRY_STATUS_LABELS[status] ?? status)}
                   </Badge>
-                )}
-              </Box>
-              <span className="tw:font-mono tw:text-sm tw:wrap-anywhere tw:text-tertiary">
-                {fqn}
-              </span>
+                )
+              }
+              deleted={asset.deleted}
+              displayName={asset.displayName}
+              icon={
+                <span
+                  className={classNames(
+                    'tw:grid tw:size-10 tw:shrink-0 tw:place-items-center tw:rounded-lg tw:border tw:border-secondary',
+                    className
+                  )}>
+                  <Icon aria-hidden className="tw:size-5" />
+                </span>
+              }
+              name={asset.name}
+            />
+            <Box align="center" className="tw:shrink-0" gap={2}>
+              {actions}
             </Box>
-            {actions}
           </Box>
-          <AssetMetadata asset={asset} type={type} typeLabel={t(metadataKey)} />
+          <EntityHeaderProperties properties={properties} />
         </Box>
       </Card.Content>
     </Card>

@@ -184,7 +184,7 @@ export default function RegistryDetailContent({
     );
   }
   if (current.id === 'lineage') {
-    return <RegistryLineage fqn={fqn} type={type} />;
+    return <RegistryLineage asset={asset} type={type} />;
   }
   if (
     ['runs', 'sessions'].includes(current.id) &&
