@@ -19,6 +19,7 @@ import {
   queryByTestId,
   queryByText,
   screen,
+  waitFor,
   within,
 } from '@testing-library/react';
 import { forwardRef } from 'react';
@@ -259,6 +260,15 @@ describe('Test CreateUser component', () => {
 
     expect(await findByTestId(container, 'token-expiry')).toBeInTheDocument();
     expect(queryByTestId(container, 'roles-dropdown')).not.toBeInTheDocument();
+  });
+
+  it('loads the roles as the form opens, before the picker is focused', async () => {
+    (searchRoles as jest.Mock).mockClear();
+    renderWithQueryClient(<CreateUser {...propsValue} />);
+
+    await waitFor(() =>
+      expect(searchRoles).toHaveBeenCalledWith('', expect.anything())
+    );
   });
 
   it('searches roles on the server, showing loading instead of the previous roles', async () => {
