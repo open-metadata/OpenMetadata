@@ -95,9 +95,13 @@ const KPIFormFields = ({ form, chartItems, isEditing }: KPIFormFieldsProps) => {
         control={form.control}
         name="chartType"
         rules={{
-          required: t('message.field-text-is-required', {
-            fieldText: t('label.data-insight-chart'),
-          }),
+          // On edit the chart is read-only and not saved, and a KPI on a chart
+          // other than the four KPI charts has none to show.
+          required:
+            !isEditing &&
+            t('message.field-text-is-required', {
+              fieldText: t('label.data-insight-chart'),
+            }),
         }}>
         {({ field, fieldState }) => (
           <Select

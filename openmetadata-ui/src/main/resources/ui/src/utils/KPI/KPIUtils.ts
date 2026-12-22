@@ -89,7 +89,7 @@ export const getKPIChartType = (kpiFQN: DataInsightChart) => {
     case DataInsightChart.NumberOfDataAssetWithOwnerKpi:
       return KPIChartType.Owner;
     default:
-      return KPIChartType.Description;
+      return undefined;
   }
 };
 

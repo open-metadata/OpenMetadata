@@ -50,7 +50,7 @@ export interface UIKpiResult extends KpiResult {
   startDate: number;
   endDate: number;
   displayName: string;
-  // Unset when the KPI points at a chart other than the four KPI charts.
+  // Unset when getKPIChartType has no case for the KPI's chart.
   chartType?: KPIChartType;
 }
 

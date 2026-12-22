@@ -369,10 +369,13 @@ export const getEpochMillisForFutureDays = (days: number) =>
   DateTime.now().plus({ days }).toMillis();
 export const getUnixSecondsForPastDays = (days: number) =>
   DateTime.now().minus({ days }).toUnixInteger();
-// Floored, so an end date that passed less than a day ago is already -1, not 0
-// (ADR:2026-12-21-an-unmet-kpi-is-overdue-once-its-end-date-has-passed).
+// Counts calendar days in the viewer's zone: any time on the end date's own day is 0,
+// any earlier day is negative (ADR:2026-12-21-an-unmet-kpi-is-overdue-once-its-end-date-has-passed).
 export const getDaysRemaining = (timestamp: number) =>
-  Math.floor(DateTime.fromMillis(timestamp).diff(DateTime.now(), 'days').days);
+  Math.floor(
+    DateTime.fromMillis(timestamp).endOf('day').diff(DateTime.now(), 'days')
+      .days
+  );
 
 export const isValidDateFormat = (format: string) => {
   try {

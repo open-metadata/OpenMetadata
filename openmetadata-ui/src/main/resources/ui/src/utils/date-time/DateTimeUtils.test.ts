@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Settings } from 'luxon';
+import { DateTime, Settings } from 'luxon';
 import {
   calculateInterval,
   convertMillisecondsToHumanReadableFormat,
@@ -956,15 +956,21 @@ describe('DateTimeUtils', () => {
 });
 
 describe('getDaysRemaining', () => {
-  const HOUR_MS = 60 * 60 * 1000;
-  const DAY_MS = 24 * HOUR_MS;
+  const daysFromToday = (days: number, edge: 'startOf' | 'endOf') =>
+    DateTime.now().plus({ days })[edge]('day').toMillis();
 
-  it('counts the whole days left before a future end date', () => {
-    expect(getDaysRemaining(Date.now() + 2.5 * DAY_MS)).toBe(2);
+  it('counts the calendar days left before a future end date', () => {
+    expect(getDaysRemaining(daysFromToday(2, 'startOf'))).toBe(2);
+    expect(getDaysRemaining(daysFromToday(2, 'endOf'))).toBe(2);
   });
 
-  it('is negative as soon as the end date has passed', () => {
-    expect(getDaysRemaining(Date.now() - HOUR_MS)).toBe(-1);
-    expect(getDaysRemaining(Date.now() - 2.5 * DAY_MS)).toBe(-3);
+  it("is 0 at any time on the end date's own day", () => {
+    expect(getDaysRemaining(daysFromToday(0, 'startOf'))).toBe(0);
+    expect(getDaysRemaining(daysFromToday(0, 'endOf'))).toBe(0);
+  });
+
+  it("is negative once the end date's day has passed", () => {
+    expect(getDaysRemaining(daysFromToday(-1, 'endOf'))).toBe(-1);
+    expect(getDaysRemaining(daysFromToday(-3, 'startOf'))).toBe(-3);
   });
 });

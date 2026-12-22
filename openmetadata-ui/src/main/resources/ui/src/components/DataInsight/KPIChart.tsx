@@ -143,9 +143,6 @@ const KPIChart: FC<Props> = ({
           const kpiTarget = kpi?.targetValue;
 
           if (!isUndefined(kpi) && !isUndefined(kpiTarget)) {
-            const chartFqn = kpi.dataInsightChart
-              .fullyQualifiedName as DataInsightChart;
-
             return {
               ...previous,
               [kpiName]: {
@@ -155,9 +152,9 @@ const KPIChart: FC<Props> = ({
                 startDate: kpi?.startDate,
                 endDate: kpi?.endDate,
                 displayName: kpi.displayName ?? kpiName,
-                chartType: Object.values(DataInsightChart).includes(chartFqn)
-                  ? getKPIChartType(chartFqn)
-                  : undefined,
+                chartType: getKPIChartType(
+                  kpi.dataInsightChart.fullyQualifiedName as DataInsightChart
+                ),
               },
             };
           }

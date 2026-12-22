@@ -417,6 +417,9 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
     await expect
       .element(target, { timeout: scaled(30_000) })
       .toHaveValue(OWNER_KPI.targetValue);
+    await expect
+      .element(page.getByTestId('chartType').getByRole('button'))
+      .toHaveTextContent('Owner KPI');
 
     await userEvent.fill(target, '50');
     await userEvent.click(page.getByTestId('submit-btn'));
@@ -431,6 +434,34 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
 
     await expect.poll(currentUrl).toBe('/data-insights/kpi');
     await expect.element(kpiRow(OWNER_KPI.name)).toHaveTextContent(/50%/);
+  });
+
+  test('saves an edit to a KPI whose chart is not a KPI chart', async () => {
+    const tierKpi = makeKpi(4, 'owner', 'Tier coverage');
+    const { kpi } = serveDataInsight([
+      {
+        ...tierKpi,
+        dataInsightChart: {
+          ...tierKpi.dataInsightChart,
+          fullyQualifiedName: 'tier_coverage',
+        },
+      },
+    ]);
+    await openDataInsight('kpi');
+    await userEvent.click(
+      page.getByTestId(`edit-action-${tierKpi.displayName}`)
+    );
+
+    const target = page.getByRole('spinbutton', { name: 'Metric Value' });
+
+    await expect
+      .element(target, { timeout: scaled(30_000) })
+      .toHaveValue(tierKpi.targetValue);
+
+    await userEvent.fill(target, '50');
+    await userEvent.click(page.getByTestId('submit-btn'));
+
+    await expect.poll(() => kpi.patches.length).toBe(1);
   });
 
   test("moves an existing KPI's start and end dates to past days", async () => {
