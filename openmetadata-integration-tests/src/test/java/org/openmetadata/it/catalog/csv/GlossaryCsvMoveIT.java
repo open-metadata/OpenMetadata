@@ -24,10 +24,12 @@ import static org.openmetadata.it.catalog.csv.GlossaryCsvTestSupport.label;
 import static org.openmetadata.it.catalog.csv.GlossaryCsvTestSupport.patch;
 import static org.openmetadata.it.catalog.csv.GlossaryCsvTestSupport.post;
 import static org.openmetadata.it.catalog.csv.GlossaryCsvTestSupport.send;
+import static org.openmetadata.it.util.SearchDocs.awaitDocAsserted;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.util.List;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
@@ -89,6 +91,14 @@ class GlossaryCsvMoveIT {
     final JsonNode tagged = get("/v1/tables/" + table + "?fields=tags,columns");
     assertEquals(fqn("newParent.term"), tagged.at("/tags/0/tagFQN").asText());
     assertEquals(fqn("newParent.term"), tagged.at("/columns/0/tags/0/tagFQN").asText());
+    // The Assets tab of a term reads search.
+    awaitDocAsserted(
+        "table_search_index",
+        UUID.fromString(table),
+        doc -> {
+          assertEquals(fqn("newParent.term"), doc.at("/tags/0/tagFQN").asText());
+          assertEquals(fqn("newParent.term"), doc.at("/columns/0/tags/0/tagFQN").asText());
+        });
   }
 
   @Test

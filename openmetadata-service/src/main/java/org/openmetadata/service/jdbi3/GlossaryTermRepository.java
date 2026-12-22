@@ -4264,11 +4264,14 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       written = super.updateManyEntitiesForImport(originals, updates, updatedBy, impersonatedBy);
     } else {
       final List<GlossaryTerm> renamed = renames.stream().map(updates::get).toList();
-      final List<GlossaryTerm> others =
+      final List<Integer> others =
           rowsByRename.get(false).stream()
               .filter(row -> !isRenamedLater(row, renames, updates))
-              .map(updates::get)
               .toList();
+      final Set<String> oldFqns =
+          renames.stream()
+              .map(row -> originals.get(row).getFullyQualifiedName())
+              .collect(Collectors.toSet());
       checkModificationsAllowed(renamed);
       authorizeImportedDomains(
           renames.stream().map(originals::get).toList(),
@@ -4276,9 +4279,13 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
           ChangeActor.recorded(updatedBy, impersonatedBy));
       renamed.forEach(update -> updateOneForImport(update, updatedBy, impersonatedBy));
       written = new ArrayList<>(renamed);
+      final List<GlossaryTerm> stored =
+          others.stream()
+              .map(row -> readAfterRenames(originals.get(row), updates.get(row), oldFqns))
+              .toList();
       written.addAll(
           updateManyEntitiesForImport(
-              readAgainAfterRename(others), others, updatedBy, impersonatedBy));
+              stored, others.stream().map(updates::get).toList(), updatedBy, impersonatedBy));
     }
     return written;
   }
@@ -4295,10 +4302,23 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     return !original.getFullyQualifiedName().equals(update.getFullyQualifiedName());
   }
 
-  // A rename above may have changed the stored name of these terms or of their parents.
-  private List<GlossaryTerm> readAgainAfterRename(final List<GlossaryTerm> updates) {
-    updates.forEach(update -> prepareInternal(update, true));
-    return updates.stream().map(update -> find(update.getId(), Include.ALL, false)).toList();
+  // Only a term at or under an old name was changed by the renames, so only that one is read again.
+  private GlossaryTerm readAfterRenames(
+      final GlossaryTerm original, final GlossaryTerm update, final Set<String> oldFqns) {
+    GlossaryTerm stored = original;
+    if (isAtOrUnder(original.getFullyQualifiedName(), oldFqns)) {
+      prepareInternal(update, true);
+      stored = find(update.getId(), Include.ALL, false);
+    }
+    return stored;
+  }
+
+  private static boolean isAtOrUnder(final String fqn, final Set<String> ancestors) {
+    String current = fqn;
+    while (current != null && !ancestors.contains(current)) {
+      current = FullyQualifiedName.getParentFQN(current);
+    }
+    return current != null;
   }
 
   /** Written as a PATCH, because a PUT keeps the stored value of a cell the file leaves empty. */
