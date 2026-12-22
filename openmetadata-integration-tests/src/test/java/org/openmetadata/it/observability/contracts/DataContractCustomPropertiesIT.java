@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -26,6 +27,7 @@ import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateDataContract;
@@ -45,12 +47,13 @@ import org.openmetadata.sdk.network.HttpMethod;
 /**
  * Data contract custom properties: their values survive results and export as ODCS.
  *
- * <p>These tests write to the seeded {@code dataContract} type, which every class on the server
- * shares (I1). A custom property exists only as a definition on its entity type; there is no
- * per-namespace copy of the type, so a test of how a registered property's value is stored and
- * exported has to register one there. Each test registers properties named under its own
- * TestNamespace, so no two tests or runs share a property, and removes them when it ends.
+ * <p>Serial (I5): these tests add custom properties to the seeded {@code dataContract} type, which
+ * every contract on the server shares. A custom property exists only as a definition on its entity
+ * type and there is no per-namespace copy of the type, so the change cannot be scoped to this
+ * class's data, and removing the properties afterwards does not undo it for classes that ran
+ * meanwhile (I8).
  */
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.CONCURRENT)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)

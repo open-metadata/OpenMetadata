@@ -27,6 +27,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
@@ -165,8 +166,9 @@ public class DataContractOdcsImportIT {
 
   /**
    * An invalid document is blocked in the preview, rejected by the parse route and every write
-   * route, and leaves no contract or test case behind. Detection in every published version is
-   * covered by ODCSVersionedImportTest.
+   * route, and leaves no contract or test case behind. One case per point where the server refuses
+   * a document (ODCSImportService#read): the version profile and the published schema. Detection
+   * in every published version is covered by ODCSVersionedImportTest.
    */
   @ParameterizedTest(name = "{0}")
   @MethodSource("invalidOdcsDocuments")
@@ -207,29 +209,6 @@ public class DataContractOdcsImportIT {
 
   private static Stream<InvalidOdcsDocument> invalidOdcsDocuments() {
     return Stream.of(
-        new InvalidOdcsDocument(
-            "missing version",
-            """
-            apiVersion: v3.1.0
-            kind: DataContract
-            id: 0b9f6a1e-7c2d-4f3a-9e8b-1d2c3b4a5f60
-            name: invalid_document
-            status: active
-            schema:
-              - name: %s
-                logicalType: object
-                properties:
-                  - name: id
-                    logicalType: integer
-                quality:
-                  - name: must_not_exist
-                    type: library
-                    metric: rowCount
-                    mustBeGreaterThan: 0
-            """,
-            "version",
-            "v3.1.0",
-            ".odcs_must_not_exist"),
         new InvalidOdcsDocument(
             "missing apiVersion",
             """
@@ -868,36 +847,38 @@ public class DataContractOdcsImportIT {
     assertEquals(400, error.getStatusCode(), error::getMessage);
   }
 
-  /** A contract name one character past the 256 an entity name allows is rejected with 400. */
-  @Test
-  void testImportODCSWithVeryLongContractName(TestNamespace ns) {
-    Table table = createTable(ns);
-    ODCSDataContract odcs = minimalDocument(UUID.randomUUID().toString(), "a".repeat(257));
+  /** The import routes that create a contract with a document's name. */
+  enum OdcsCreateRoute {
+    POST_IMPORT {
+      @Override
+      void create(ODCSDataContract odcs, UUID tableId) {
+        SdkClients.adminClient().dataContracts().importFromODCS(odcs, tableId, "table", false);
+      }
+    },
+    PUT_WITH_NO_STORED_CONTRACT {
+      @Override
+      void create(ODCSDataContract odcs, UUID tableId) {
+        SdkClients.adminClient()
+            .dataContracts()
+            .createOrUpdateFromODCS(odcs, tableId, "table", "merge");
+      }
+    };
 
-    OpenMetadataException error =
-        assertThrows(
-            OpenMetadataException.class,
-            () ->
-                SdkClients.adminClient()
-                    .dataContracts()
-                    .importFromODCS(odcs, table.getId(), "table", false));
-
-    assertEquals(400, error.getStatusCode(), error::getMessage);
+    abstract void create(ODCSDataContract odcs, UUID tableId);
   }
 
-  /** The PUT route creates a contract when none is stored, so it checks the name the same way. */
-  @Test
-  void testCreateOrUpdateFromODCSWithVeryLongNameCreatesNothing(TestNamespace ns) {
+  /**
+   * A contract name one character past the 256 an entity name allows is rejected with 400 by every
+   * route that would store it, and no contract is created.
+   */
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(OdcsCreateRoute.class)
+  void testImportODCSWithVeryLongContractName(OdcsCreateRoute route, TestNamespace ns) {
     Table table = createTable(ns);
     ODCSDataContract odcs = minimalDocument(UUID.randomUUID().toString(), "a".repeat(257));
 
     OpenMetadataException error =
-        assertThrows(
-            OpenMetadataException.class,
-            () ->
-                SdkClients.adminClient()
-                    .dataContracts()
-                    .createOrUpdateFromODCS(odcs, table.getId(), "table", "merge"));
+        assertThrows(OpenMetadataException.class, () -> route.create(odcs, table.getId()));
 
     assertEquals(400, error.getStatusCode(), error::getMessage);
     assertEquals(
