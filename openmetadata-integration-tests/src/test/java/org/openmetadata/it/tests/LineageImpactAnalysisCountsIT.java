@@ -1,0 +1,297 @@
+package org.openmetadata.it.tests;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.StringReader;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVRecord;
+import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.util.CsvJobClient;
+import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.lineage.AddLineage;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.type.EntitiesEdge;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.LineageDetails;
+import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
+
+/**
+ * Impact Analysis counts on a lineage where one table is reached through two paths:
+ *
+ * <pre>
+ *   grandparent → parent → root → a → b → c
+ *                               root → b
+ *                                      a → d
+ * </pre>
+ *
+ * b is a direct child and also a grandchild through a, so it is counted once, at depth 1, by the
+ * table view, its badge, the depth-1 view and getPaginationInfo alike. b, c and d are Tier1 and a
+ * is not, so a Tier1 view shows d, whose only parent it leaves out.
+ */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+public class LineageImpactAnalysisCountsIT {
+
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final String TIER1_FILTER =
+      "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"tier.tagFQN\":\"Tier.Tier1\"}}]}}}";
+
+  private OpenMetadataClient client;
+  private Table grandparent;
+  private Table parent;
+  private Table root;
+  private Table a;
+  private Table b;
+  private Table c;
+  private Table d;
+
+  @BeforeAll
+  void setUp() {
+    client = SdkClients.adminClient();
+    TestNamespace namespace = new TestNamespace("LineageImpactCountsIT");
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(namespace);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(namespace, service);
+    TagLabel tier1 =
+        new TagLabel()
+            .withTagFQN("Tier.Tier1")
+            .withSource(TagLabel.TagSource.CLASSIFICATION)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+
+    grandparent = table(namespace, schema, "grandparent", null);
+    parent = table(namespace, schema, "parent", null);
+    root = table(namespace, schema, "root", null);
+    a = table(namespace, schema, "a", null);
+    b = table(namespace, schema, "b", tier1);
+    c = table(namespace, schema, "c", tier1);
+    d = table(namespace, schema, "d", tier1);
+
+    edge(grandparent, parent);
+    edge(parent, root);
+    edge(root, a);
+    edge(root, b);
+    edge(a, b);
+    edge(b, c);
+    edge(a, d);
+
+    Awaitility.await("lineage of " + root.getName() + " indexed")
+        .atMost(Duration.ofSeconds(90))
+        .pollInterval(Duration.ofMillis(500))
+        .ignoreExceptions()
+        .until(
+            () ->
+                nodeDepths(entityCount("Downstream", 3, null), fqn(root)).size() == 4
+                    && nodeDepths(entityCount("Upstream", 3, null), fqn(root)).size() == 2);
+  }
+
+  @AfterAll
+  void tearDown() {
+    for (Table table : Arrays.asList(d, c, b, a, root, parent, grandparent)) {
+      if (table == null) {
+        continue;
+      }
+      try {
+        client.tables().delete(table.getId().toString());
+      } catch (Exception ignored) {
+        // already gone
+      }
+    }
+  }
+
+  @Test
+  void tableViewCountsATableReachedTwiceOnceAtItsShallowestDepth() throws Exception {
+    JsonNode page = entityCount(3, null);
+
+    assertEquals(
+        Map.of(0, 1, 1, 2, 2, 2),
+        depthCounts(page.path("paginationInfo").path("downstreamDepthInfo")));
+    assertEquals(Map.of(fqn(a), 1, fqn(b), 1, fqn(c), 2, fqn(d), 2), nodeDepths(page, fqn(root)));
+  }
+
+  @Test
+  void depthOneShowsTheSameDirectChildrenItsBadgeCounts() throws Exception {
+    JsonNode depthThree = entityCount(3, null);
+    JsonNode depthOne = entityCount(1, null);
+
+    assertEquals(
+        depthCounts(depthThree.path("paginationInfo").path("downstreamDepthInfo")).get(1),
+        nodeDepths(depthOne, fqn(root)).size());
+    assertEquals(Map.of(fqn(a), 1, fqn(b), 1), nodeDepths(depthOne, fqn(root)));
+  }
+
+  @Test
+  void aNodeFilterCountsEachMatchOnce() throws Exception {
+    JsonNode page = entityCount(3, TIER1_FILTER);
+
+    assertEquals(
+        Map.of(0, 1, 1, 1, 2, 2),
+        depthCounts(page.path("paginationInfo").path("downstreamDepthInfo")));
+    assertEquals(Map.of(fqn(b), 1, fqn(c), 2, fqn(d), 2), nodeDepths(page, fqn(root)));
+  }
+
+  @Test
+  void aFilteredExportListsEveryAssetTheFilteredTableShows() throws Exception {
+    CsvJobClient jobs = CsvJobClient.onDefaultServer();
+    String jobId =
+        jobs.startExport(
+            "/v1/lineage/exportByEntityCountAsync?entityType=table&direction=Downstream"
+                + "&nodeDepth=3&maxDepth=3&fqn="
+                + URLEncoder.encode(fqn(root), StandardCharsets.UTF_8)
+                + "&query_filter="
+                + URLEncoder.encode(TIER1_FILTER, StandardCharsets.UTF_8));
+    jobs.awaitJobStatus(jobId, "COMPLETED");
+    List<CSVRecord> rows =
+        CSVFormat.DEFAULT
+            .builder()
+            .setHeader()
+            .build()
+            .parse(new StringReader(jobs.downloadResult(jobId).body()))
+            .getRecords();
+
+    Map<String, Set<String>> sourcesByImpacted = new HashMap<>();
+    rows.forEach(
+        row ->
+            sourcesByImpacted
+                .computeIfAbsent(row.get("toEntityFQN"), impacted -> new HashSet<>())
+                .add(row.get("fromEntityFQN")));
+    assertEquals(Set.of(fqn(b), fqn(c), fqn(d)), sourcesByImpacted.keySet());
+    assertEquals(Set.of(fqn(a)), sourcesByImpacted.get(fqn(d)));
+  }
+
+  @Test
+  void paginationInfoCountsEveryRequestedDepthInBothDirections() throws Exception {
+    assertEquals(Map.of(0, 1, 1, 1), depthCounts(paginationInfo(1, 1).path("upstreamDepthInfo")));
+    assertEquals(Map.of(0, 1, 1, 2), depthCounts(paginationInfo(1, 1).path("downstreamDepthInfo")));
+
+    JsonNode all = paginationInfo(2, 3);
+    assertEquals(Map.of(0, 1, 1, 1, 2, 1), depthCounts(all.path("upstreamDepthInfo")));
+    assertEquals(Map.of(0, 1, 1, 2, 2, 2), depthCounts(all.path("downstreamDepthInfo")));
+    assertEquals(5, all.path("totalDownstreamEntities").asInt());
+  }
+
+  private Table table(TestNamespace namespace, DatabaseSchema schema, String name, TagLabel tier) {
+    CreateTable create =
+        new CreateTable()
+            .withName(namespace.prefix(name))
+            .withDatabaseSchema(schema.getFullyQualifiedName())
+            .withColumns(List.of(ColumnBuilder.of("id", "INT").build()));
+    if (tier != null) {
+      create.withTags(List.of(tier));
+    }
+    return client.tables().create(create);
+  }
+
+  private void edge(Table from, Table to) {
+    AddLineage addLineage =
+        new AddLineage()
+            .withEdge(
+                new EntitiesEdge()
+                    .withFromEntity(reference(from))
+                    .withToEntity(reference(to))
+                    .withLineageDetails(
+                        new LineageDetails().withSource(LineageDetails.Source.MANUAL)));
+    Awaitility.await("lineage " + from.getName() + " → " + to.getName())
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofMillis(250))
+        .ignoreExceptions()
+        .until(
+            () -> {
+              client.lineage().addLineage(addLineage);
+              return true;
+            });
+  }
+
+  private static EntityReference reference(Table table) {
+    return new EntityReference().withId(table.getId()).withType("table");
+  }
+
+  private JsonNode entityCount(int depth, String queryFilter) throws Exception {
+    return entityCount("Downstream", depth, queryFilter);
+  }
+
+  private JsonNode entityCount(String direction, int depth, String queryFilter) throws Exception {
+    RequestOptions.Builder options =
+        RequestOptions.builder()
+            .queryParam("fqn", fqn(root))
+            .queryParam("entityType", "table")
+            .queryParam("direction", direction)
+            .queryParam("nodeDepth", String.valueOf(depth))
+            .queryParam("maxDepth", String.valueOf(depth))
+            .queryParam("upstreamDepth", String.valueOf(depth))
+            .queryParam("downstreamDepth", String.valueOf(depth))
+            .queryParam("from", "0")
+            .queryParam("size", "50")
+            .queryParam("include_pagination_info", "true");
+    if (queryFilter != null) {
+      options.queryParam("query_filter", queryFilter);
+    }
+    return MAPPER.readTree(
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET, "/v1/lineage/getLineageByEntityCount", null, options.build()));
+  }
+
+  private JsonNode paginationInfo(int upstreamDepth, int downstreamDepth) throws Exception {
+    return MAPPER.readTree(
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/lineage/getPaginationInfo",
+                null,
+                RequestOptions.builder()
+                    .queryParam("fqn", fqn(root))
+                    .queryParam("type", "table")
+                    .queryParam("upstreamDepth", String.valueOf(upstreamDepth))
+                    .queryParam("downstreamDepth", String.valueOf(downstreamDepth))
+                    .build()));
+  }
+
+  private static Map<Integer, Integer> depthCounts(JsonNode depthInfo) {
+    Map<Integer, Integer> counts = new HashMap<>();
+    depthInfo.forEach(
+        depth -> counts.put(depth.path("depth").asInt(), depth.path("entityCount").asInt()));
+    return counts;
+  }
+
+  private static Map<String, Integer> nodeDepths(JsonNode page, String rootFqn) {
+    Map<String, Integer> depths = new HashMap<>();
+    page.path("nodes")
+        .fields()
+        .forEachRemaining(
+            node -> {
+              if (!node.getKey().equals(rootFqn)) {
+                depths.put(node.getKey(), node.getValue().path("nodeDepth").asInt());
+              }
+            });
+    return depths;
+  }
+
+  private static String fqn(Table table) {
+    return table.getFullyQualifiedName();
+  }
+}
