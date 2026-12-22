@@ -119,13 +119,15 @@ public class ListCursorReadableRowsIT {
     assertFalse(page.path("paging").hasNonNull("after"), page.toString());
   }
 
-  /** A plain cursor of the same listing: an admin's listing is exact and keeps its cursors plain. */
+  /** A plain cursor on a readable row: an admin's listing is exact and keeps its cursors plain. */
   private static String plainCursor(final Fixture fixture) throws Exception {
-    final JsonNode first = listTables(SdkClients.adminClient(), fixture.schema, "&limit=2");
+    final JsonNode first = listTables(SdkClients.adminClient(), fixture.schema, "&limit=4");
     final String plain = first.path("paging").path("after").asText(null);
     assertNotNull(plain, first.toString());
     assertFalse(isSealed(plain), plain);
-    assertEquals(names(first).getLast(), rowNamedBy(fixture, plain));
+    final String named = rowNamedBy(fixture, plain);
+    assertEquals(names(first).getLast(), named);
+    assertTrue(fixture.visible.contains(named), named);
     return plain;
   }
 
