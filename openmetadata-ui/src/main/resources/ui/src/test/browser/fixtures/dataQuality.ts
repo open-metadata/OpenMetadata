@@ -17,6 +17,7 @@ import {
 } from 'fast-json-patch';
 import { isUndefined } from 'lodash';
 import { http, HttpResponse } from 'msw';
+import { cleanup } from 'vitest-browser-react';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { CreateIngestionPipeline } from '../../../generated/api/services/ingestionPipelines/createIngestionPipeline';
 import { CreateTestCase } from '../../../generated/api/tests/createTestCase';
@@ -57,6 +58,7 @@ import { TestDefinition } from '../../../generated/tests/testDefinition';
 import { TestSuite } from '../../../generated/tests/testSuite';
 import { EntityHistory } from '../../../generated/type/entityHistory';
 import { EntityReference } from '../../../generated/type/entityReference';
+import { queryClient } from '../../../queryClient';
 import {
   INCIDENT_TRANSITION_ID,
   ResolveTask,
@@ -1134,4 +1136,14 @@ export const serveIncidentGroups = (
   );
 
   return server;
+};
+
+/**
+ * A reload: unmounts the app and drops every cached query, so `mount` starts
+ * the page from its URL alone.
+ */
+export const remount = async (mount: () => Promise<unknown>) => {
+  await cleanup();
+  queryClient.clear();
+  await mount();
 };

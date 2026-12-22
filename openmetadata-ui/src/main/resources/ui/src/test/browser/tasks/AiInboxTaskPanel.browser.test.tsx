@@ -39,11 +39,12 @@ import { currentUrl, renderAiApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
   DESCRIPTION_TRANSITIONS,
-  INCIDENT_TRANSITIONS,
+  incidentOf,
   serveTaskAboutTable,
   serveTasks,
   tableRef,
   taskOf,
+  TaskServer,
   userRef,
 } from './taskServer';
 
@@ -160,15 +161,7 @@ const DESCRIPTION_TASK = taskOf(11, ASSET_REF, {
   workflowStageId: 'review',
   availableTransitions: DESCRIPTION_TRANSITIONS,
 });
-const INCIDENT = taskOf(12, ASSET_REF, {
-  name: 'Orders went stale',
-  category: TaskCategory.Incident,
-  type: TaskType.IncidentResolution,
-  assignees: [ME],
-  workflowStageId: 'new',
-  availableTransitions: INCIDENT_TRANSITIONS,
-  payload: { incidentType: 'Freshness', severity: 'High' },
-});
+const INCIDENT = incidentOf(12, ASSET_REF, { assignees: [ME] });
 const LONG_TITLED = taskOf(13, ASSET_REF, {
   name: 'Long titled approval',
   displayName: LONG_TITLE,
@@ -178,10 +171,16 @@ const LONG_TITLED = taskOf(13, ASSET_REF, {
   payload: {},
 });
 
-/** Opens Triage on the queue above, then `task` in the detail pane. */
+const fieldsOf = (url?: URL) =>
+  url?.searchParams.get('fields')?.split(',') ?? [];
+
+/**
+ * Opens Triage on the queue above, then `task` in the detail pane. Returns
+ * the task server and every read of the asset table.
+ */
 const openTriageTask = async (task: typeof DESCRIPTION_TASK) => {
   const tasks = serveTasks([DESCRIPTION_TASK, INCIDENT, LONG_TITLED], ME);
-  serveTaskAboutTable(ASSET);
+  const tableReads = serveTaskAboutTable(ASSET);
   serveActivityViews([]);
   await renderAiApp('/inbox/tasks', ADMIN.user);
   const row = page.getByTestId(`inbox-task-${task.id}`);
@@ -192,7 +191,23 @@ const openTriageTask = async (task: typeof DESCRIPTION_TASK) => {
 
   await expect.element(panel()).toHaveTextContent(task.taskId ?? '');
 
-  return tasks;
+  return { tasks, tableReads };
+};
+
+/** The pane read `task` with what its header, summary and timeline show. */
+const expectTaskRead = (tasks: TaskServer, task: typeof DESCRIPTION_TASK) => {
+  const read = tasks.reads.at(-1);
+
+  expect(read?.pathname).toBe(`/api/v1/tasks/${task.id}`);
+  expect(fieldsOf(read)).toEqual(
+    expect.arrayContaining([
+      'about',
+      'assignees',
+      'availableTransitions',
+      'comments',
+      'payload',
+    ])
+  );
 };
 
 describe('Triage task detail', suiteTimeout(300_000), () => {
@@ -232,7 +247,7 @@ describe('Triage task detail', suiteTimeout(300_000), () => {
   });
 
   test('shows the task detail as one pane: asset, events and composer', async () => {
-    await openTriageTask(DESCRIPTION_TASK);
+    const { tasks, tableReads } = await openTriageTask(DESCRIPTION_TASK);
 
     await expect.element(panel().getByTestId('task-asset-card')).toBeVisible();
     await expect
@@ -243,10 +258,16 @@ describe('Triage task detail', suiteTimeout(300_000), () => {
       .toBeVisible();
     // No tab hides half the pane.
     expect(panel().getByRole('tab').elements()).toHaveLength(0);
+
+    expectTaskRead(tasks, DESCRIPTION_TASK);
+
+    expect(tableReads.at(-1)?.pathname).toBe(
+      `/api/v1/tables/name/${ASSET_FQN}`
+    );
   });
 
   test('shows the asset a task concerns with its tier, PII and columns', async () => {
-    await openTriageTask(DESCRIPTION_TASK);
+    const { tableReads } = await openTriageTask(DESCRIPTION_TASK);
     const card = panel().getByTestId('task-asset-card');
 
     await expect.element(card).toHaveTextContent(ASSET.name);
@@ -254,10 +275,17 @@ describe('Triage task detail', suiteTimeout(300_000), () => {
     // Exact, so it is the badge and not the column tile's "1 PII".
     await expect.element(card.getByText('PII', { exact: true })).toBeVisible();
     await expect.element(card).toHaveTextContent('Columns · 1 PII');
+    // The tier and PII come from the table's and its columns' tags.
+    expect(tableReads.at(-1)?.pathname).toBe(
+      `/api/v1/tables/name/${ASSET_FQN}`
+    );
+    expect(fieldsOf(tableReads.at(-1))).toEqual(
+      expect.arrayContaining(['tags', 'columns'])
+    );
   });
 
   test('cancelling the reject comment leaves the task untouched', async () => {
-    const tasks = await openTriageTask(DESCRIPTION_TASK);
+    const { tasks } = await openTriageTask(DESCRIPTION_TASK);
     const reject = panel().getByTestId('task-reject');
 
     await expect.element(reject).toBeEnabled();
@@ -282,7 +310,7 @@ describe('Triage task detail', suiteTimeout(300_000), () => {
   });
 
   test('shows a clamped title in full in a tooltip', async () => {
-    await openTriageTask(LONG_TITLED);
+    const { tasks } = await openTriageTask(LONG_TITLED);
     const title = panel().getByTestId('clamped-text');
 
     await expect.element(title).toBeVisible();
@@ -292,5 +320,7 @@ describe('Triage task detail', suiteTimeout(300_000), () => {
     await expect
       .element(page.getByRole('tooltip'))
       .toHaveTextContent(LONG_TITLE);
+
+    expectTaskRead(tasks, LONG_TITLED);
   });
 });

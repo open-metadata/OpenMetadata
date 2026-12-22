@@ -18,11 +18,9 @@
  */
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
-import { cleanup } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 import { TestCase, TestCaseStatus } from '../../../../generated/tests/testCase';
 import { IncidentGroupBy } from '../../../../generated/tests/testCaseIncidentGroup';
-import { queryClient } from '../../../../queryClient';
 // Registers the `getByCSS` locator.
 import { serveObservability } from '../../app-mode/appMode';
 import '../../entity-matrix/entityMatrix';
@@ -31,13 +29,14 @@ import {
   makeIncidentGroup,
   makeTestCase,
   makeTestCaseResult,
+  remount,
   serveIncidentGroups,
   serveTestCasePage,
   serveTestCases,
 } from '../../fixtures/dataQuality';
 import { ADMIN, servePersona } from '../../fixtures/personas';
 import { makeTable } from '../../fixtures/table';
-import { EMPTY_LIST, worker } from '../../msw';
+import { worker } from '../../msw';
 import { currentUrl, renderAiApp } from '../../renderWithApp';
 import { scaled, suiteTimeout } from '../../timeouts';
 
@@ -79,6 +78,33 @@ const expectDetailPage = async () => {
   await expect.element(detailBreadcrumb()).toBeVisible();
 };
 
+/**
+ * Records each read of a test case by FQN; the request falls through to the
+ * handler `serveTestCasePage` registered, so register this after it.
+ */
+const recordTestCaseReads = () => {
+  const reads: URL[] = [];
+  worker.use(
+    http.get('/api/v1/dataQuality/testCases/name/:fqn', ({ request }) => {
+      reads.push(new URL(request.url));
+    })
+  );
+
+  return reads;
+};
+
+/** The detail page read `testCase` by its FQN, with what its header shows. */
+const expectReadByFqn = (reads: URL[], testCase: TestCase) => {
+  const read = reads.at(-1);
+
+  expect(decodeURIComponent(read?.pathname ?? '')).toBe(
+    `/api/v1/dataQuality/testCases/name/${testCase.fullyQualifiedName}`
+  );
+  expect(read?.searchParams.get('fields')?.split(',')).toEqual(
+    expect.arrayContaining(['testDefinition', 'testSuite', 'owners'])
+  );
+};
+
 const openFromDataQualityList = async (testCase: TestCase) => {
   await renderAiApp('/observability/data-quality/test-cases');
 
@@ -98,15 +124,15 @@ const openFromDataQualityList = async (testCase: TestCase) => {
 const reload = async () => {
   const url = currentUrl();
   const state: unknown = history.state;
-  await cleanup();
-  queryClient.clear();
-  await renderAiApp(url, ADMIN.user, {
-    wrap: (app) => {
-      history.replaceState(state, '', url);
+  await remount(() =>
+    renderAiApp(url, ADMIN.user, {
+      wrap: (app) => {
+        history.replaceState(state, '', url);
 
-      return app;
-    },
-  });
+        return app;
+      },
+    })
+  );
   await expectDetailPage();
 };
 
@@ -117,10 +143,8 @@ describe(
     beforeEach(() => {
       servePersona(ADMIN);
       serveObservability();
+      // The test cases list's table and tag filters list their options.
       worker.use(
-        // The sidebar's task count.
-        http.get('/api/v1/tasks/visible', () => HttpResponse.json(EMPTY_LIST)),
-        // The test cases list's table and tag filters list their options.
         http.get('/api/v1/search/query', () =>
           HttpResponse.json({ hits: { total: { value: 0 }, hits: [] } })
         )
@@ -130,18 +154,24 @@ describe(
     test('leads with Data Quality when opened from the test cases tab', async () => {
       serveTestCases([TEST_CASE]);
       serveTestCasePage(TEST_CASE);
+      const reads = recordTestCaseReads();
       await openFromDataQualityList(TEST_CASE);
 
       await expect.element(trailLink(1)).toHaveAccessibleName('Data Quality');
       await expect.element(currentCrumb()).toHaveTextContent(TEST_CASE.name);
+
+      expectReadByFqn(reads, TEST_CASE);
     });
 
     test('keeps the Data Quality origin when switching tabs on the detail page', async () => {
       serveTestCases([TEST_CASE]);
       serveTestCasePage(TEST_CASE);
+      const reads = recordTestCaseReads();
       await openFromDataQualityList(TEST_CASE);
 
       await expect.element(trailLink(1)).toHaveAccessibleName('Data Quality');
+
+      expectReadByFqn(reads, TEST_CASE);
 
       // Index rather than a name, so the guard holds whichever optional tabs
       // the test case exposes.
@@ -206,13 +236,18 @@ describe(
     test('keeps the origin across a reload, since history state survives', async () => {
       serveTestCases([TEST_CASE]);
       serveTestCasePage(TEST_CASE);
+      const reads = recordTestCaseReads();
       await openFromDataQualityList(TEST_CASE);
 
       await expect.element(trailLink(1)).toHaveAccessibleName('Data Quality');
 
+      const from = reads.length;
       await reload();
 
       await expect.element(trailLink(1)).toHaveAccessibleName('Data Quality');
+
+      // The reloaded page read the test case again rather than reusing a cache.
+      expectReadByFqn(reads.slice(from), TEST_CASE);
     });
 
     test('always heads the trail with the observability module crumb', async () => {

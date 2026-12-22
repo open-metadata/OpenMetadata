@@ -16,11 +16,9 @@ import { page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../generated/api/configuration/appConfiguration';
 import { DatabaseService } from '../../generated/entity/services/databaseService';
 import {
-  ConfigType,
   IngestionPipeline,
   PipelineState,
   PipelineStatus,
-  PipelineType,
   StepSummary,
 } from '../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import {
@@ -34,23 +32,18 @@ import {
 import { uid } from '../../test/browser/fixtures/entities';
 import {
   agentCard,
+  makeAgent,
+  makeService,
   servePipelinePages,
+  serveRunHistory,
+  sse,
 } from '../../test/browser/fixtures/serviceAgents';
-import { makeDatabaseService } from '../../test/browser/fixtures/services';
 import { allowAll, worker } from '../../test/browser/msw';
 import { networkIdle } from '../../test/browser/network';
 import { renderApp } from '../../test/browser/renderWithApp';
 import { scaled } from '../../test/browser/timeouts';
 
 const firstRender = { timeout: scaled(60_000) };
-
-const makeService = (i: number, name: string): DatabaseService => ({
-  ...makeDatabaseService(),
-  id: uid('5e7c1ce0', i),
-  name,
-  displayName: name,
-  fullyQualifiedName: name,
-});
 
 const SERVICE = makeService(1, 'agents-runs-service');
 
@@ -67,47 +60,6 @@ const run = (
   endDate: timestamp,
   status: steps,
 });
-
-const makeAgent = (
-  i: number,
-  service: DatabaseService,
-  runs: PipelineStatus[] = []
-): IngestionPipeline => ({
-  id: uid('a6e17000', i),
-  name: `agent-${i}`,
-  fullyQualifiedName: `${service.fullyQualifiedName}.agent-${i}`,
-  pipelineType: PipelineType.Metadata,
-  sourceConfig: { config: { type: ConfigType.DatabaseMetadata } },
-  airflowConfig: { scheduleInterval: '0 0 * * *' },
-  enabled: true,
-  deployed: true,
-  owners: [],
-  service: {
-    id: service.id,
-    type: 'databaseService',
-    name: service.name,
-  },
-  pipelineStatuses: runs,
-});
-
-/** The run-history drawer reads each agent's runs from its own endpoint, newest first. */
-const serveRunHistory = (pipelines: IngestionPipeline[]) =>
-  worker.use(
-    http.get(
-      '/api/v1/services/ingestionPipelines/:fqn/pipelineStatus',
-      ({ params }) => {
-        const runs =
-          pipelines.find(
-            (pipeline) => pipeline.fullyQualifiedName === params.fqn
-          )?.pipelineStatuses ?? [];
-
-        return HttpResponse.json({
-          data: runs,
-          paging: { total: runs.length },
-        });
-      }
-    )
-  );
 
 const openAgents = async (pipelines: IngestionPipeline[]) => {
   const requests = servePipelinePages(SERVICE, pipelines);
@@ -294,12 +246,7 @@ describe('Service Agents live progress', () => {
           }
           await discoveryHeld;
 
-          return new HttpResponse(`data: ${JSON.stringify(event)}\n\n`, {
-            headers: {
-              'content-type': 'text/event-stream',
-              'cache-control': 'no-cache',
-            },
-          });
+          return sse(`data: ${JSON.stringify(event)}\n\n`);
         }
       ),
       http.get('/api/v1/permissions/ingestionPipeline/name/:fqn', () =>
@@ -347,29 +294,12 @@ describe('AI-mode Service Agents tab while the agent list reloads', () => {
     `/connections/databaseServices/${service.name}/agents`;
 
   /**
-   * Serves each service its own agent. `holdNext` parks the next list request until `release`,
-   * resolving `held` when it arrives.
+   * Serves each service its own agent. `hold()` parks the next list request until `release`;
+   * `held` resolves when that request arrives.
    */
   const serveTwoServices = () => {
     servePipelinePages(SERVICE, [AGENT_A]);
-    const gate = {
-      armed: false,
-      held: Promise.resolve(),
-      release: () => undefined as void,
-    };
-    let markHeld = () => undefined as void;
-    const holdNext = () => {
-      gate.armed = true;
-      const released = new Promise<void>((resolve) => {
-        gate.release = resolve;
-      });
-      gate.held = new Promise<void>((resolve) => {
-        markHeld = resolve;
-      });
-
-      return released;
-    };
-    let released = Promise.resolve();
+    let pending: { arrived: () => void; released: Promise<void> } | undefined;
     worker.use(
       http.get('/api/v1/services/databaseServices/name/:fqn', ({ params }) =>
         HttpResponse.json(params.fqn === SERVICE_B.name ? SERVICE_B : SERVICE)
@@ -377,38 +307,44 @@ describe('AI-mode Service Agents tab while the agent list reloads', () => {
       http.get('/api/v1/services/ingestionPipelines', async ({ request }) => {
         const service = new URL(request.url).searchParams.get('service');
         const data = service === SERVICE_B.name ? [AGENT_B] : [AGENT_A];
-        if (gate.armed) {
-          gate.armed = false;
-          markHeld();
-          await released;
+        const slot = pending;
+        pending = undefined;
+        if (slot) {
+          slot.arrived();
+          await slot.released;
         }
 
         return HttpResponse.json({ data, paging: { total: data.length } });
       })
     );
 
-    return {
-      gate,
-      hold: () => {
-        released = holdNext();
-      },
+    return () => {
+      let release = () => undefined as void;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const held = new Promise<void>((arrived) => {
+        pending = { arrived, released };
+      });
+
+      return { held, release };
     };
   };
 
   beforeEach(serveShellChrome);
 
   it('keeps the agents and the summary card on screen while the list refreshes', async () => {
-    const { gate, hold } = serveTwoServices();
+    const hold = serveTwoServices();
 
     await mountApp(url(SERVICE), DefaultAppMode.AI);
 
     await expect.element(agentCard(AGENT_A), firstRender).toBeVisible();
     await expect.element(summaryCard()).toBeVisible();
 
+    const { held, release } = hold();
     try {
-      hold();
       await userEvent.click(page.getByTestId('agent-group-refresh'));
-      await gate.held;
+      await held;
 
       await expect
         .element(page.getByTestId('agent-group-refresh'))
@@ -419,45 +355,48 @@ describe('AI-mode Service Agents tab while the agent list reloads', () => {
         .element(page.getByTestId('agent-group-skeleton'))
         .not.toBeInTheDocument();
 
-      gate.release();
+      release();
 
       await expect
         .element(page.getByTestId('agent-group-refresh'))
         .toBeEnabled();
       await expect.element(agentCard(AGENT_A)).toBeVisible();
     } finally {
-      gate.release();
+      release();
     }
   });
 
   it("shows the loading state, not the previous service's agents, when the page moves to another service", async () => {
-    const { gate, hold } = serveTwoServices();
+    const hold = serveTwoServices();
 
     await mountApp(url(SERVICE), DefaultAppMode.AI);
 
     await expect.element(agentCard(AGENT_A), firstRender).toBeVisible();
     await expect.element(summaryCard()).toBeVisible();
 
+    const { held, release } = hold();
     try {
-      hold();
       // The page stays mounted across services, as when following a link from one to the other.
       globalThis.history.pushState({}, '', url(SERVICE_B));
       globalThis.dispatchEvent(new PopStateEvent('popstate'));
-      await gate.held;
+      await held;
 
+      await expect
+        .element(page.getByTestId('agent-group-refresh'))
+        .toBeDisabled();
       await expect
         .element(page.getByTestId('agent-group-skeleton'))
         .toBeVisible();
       await expect.element(agentCard(AGENT_A)).not.toBeInTheDocument();
       await expect.element(summaryCard()).not.toBeInTheDocument();
 
-      gate.release();
+      release();
 
       await expect.element(agentCard(AGENT_B)).toBeVisible();
       await expect.element(summaryCard()).toBeVisible();
       await expect.element(agentCard(AGENT_A)).not.toBeInTheDocument();
     } finally {
-      gate.release();
+      release();
     }
   });
 });

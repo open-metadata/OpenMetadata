@@ -158,6 +158,22 @@ export const taskOf = (
   ...overrides,
 });
 
+/** A new Freshness incident about `about`, in the workflow's `new` stage. */
+export const incidentOf = (
+  i: number,
+  about: EntityReference,
+  overrides: Partial<Task> = {}
+): Task =>
+  taskOf(i, about, {
+    name: 'Orders went stale',
+    category: TaskCategory.Incident,
+    type: TaskType.IncidentResolution,
+    workflowStageId: 'new',
+    availableTransitions: INCIDENT_TRANSITIONS,
+    payload: { incidentType: 'Freshness', severity: 'High' },
+    ...overrides,
+  });
+
 export interface TaskServer {
   current: (id: string) => Task;
   /** Stores `task` as though filed elsewhere; later reads return it. */
@@ -173,6 +189,8 @@ export interface TaskServer {
   lists: URLSearchParams[];
   /** The path of every list read, in order, matching `lists`. */
   listPaths: string[];
+  /** The URL of every single-task read, by id or by task id, in order. */
+  reads: URL[];
 }
 
 /**
@@ -202,6 +220,7 @@ export const serveTasks = (
     patches: [],
     lists: [],
     listPaths: [],
+    reads: [],
   };
   // An absent filter matches every task.
   const is = (wanted: string | null, actual?: string) =>
@@ -289,11 +308,13 @@ export const serveTasks = (
         total: all.length,
       });
     }),
-    http.get('/api/v1/tasks/name/:taskId', ({ params }) =>
-      HttpResponse.json(
+    http.get('/api/v1/tasks/name/:taskId', ({ params, request }) => {
+      server.reads.push(new URL(request.url));
+
+      return HttpResponse.json(
         [...store.values()].find((t) => t.taskId === params.taskId)
-      )
-    ),
+      );
+    }),
     http.get('/api/v1/tasks/assigned', list(isAssignee)),
     http.get(
       '/api/v1/tasks/created',
@@ -302,11 +323,13 @@ export const serveTasks = (
     http.get('/api/v1/tasks/owned', list()),
     http.get('/api/v1/tasks/visible', list()),
     http.get('/api/v1/tasks', list()),
-    http.get('/api/v1/tasks/:id', ({ params }) =>
-      store.has(String(params.id))
+    http.get('/api/v1/tasks/:id', ({ params, request }) => {
+      server.reads.push(new URL(request.url));
+
+      return store.has(String(params.id))
         ? HttpResponse.json(store.get(String(params.id)))
-        : HttpResponse.json({ code: 404 }, { status: 404 })
-    ),
+        : HttpResponse.json({ code: 404 }, { status: 404 });
+    }),
     http.post('/api/v1/tasks', async ({ request }) => {
       const body = (await request.json()) as CreateTask;
       server.created.push(body);
@@ -414,11 +437,16 @@ export const serveTasks = (
 
 /**
  * What a task's detail panel reads about the table it is about: the table,
- * and its downstream count (none).
+ * and its downstream count (none). Returns the URL of every table read.
  */
-export const serveTaskAboutTable = (table: Table) =>
+export const serveTaskAboutTable = (table: Table) => {
+  const reads: URL[] = [];
   worker.use(
-    http.get('/api/v1/tables/name/:fqn', () => HttpResponse.json(table)),
+    http.get('/api/v1/tables/name/:fqn', ({ request }) => {
+      reads.push(new URL(request.url));
+
+      return HttpResponse.json(table);
+    }),
     http.get('/api/v1/lineage/getLineageByEntityCount', () =>
       HttpResponse.json({
         nodes: {},
@@ -428,3 +456,6 @@ export const serveTaskAboutTable = (table: Table) =>
       })
     )
   );
+
+  return reads;
+};

@@ -29,22 +29,25 @@ import {
   MetadataService,
   MetadataServiceType,
 } from '../../../generated/entity/services/metadataService';
-import { LabelType, State, TagSource } from '../../../generated/type/tagLabel';
 import { serveAnnouncements } from '../fixtures/announcements';
 import { many, named, uid } from '../fixtures/entities';
-import { serveEmptyLists } from '../fixtures/hierarchy';
-import { cursorPage, encodeCursor, isListPage } from '../fixtures/paging';
+import { isListPage } from '../fixtures/paging';
 import { ADMIN, servePersona } from '../fixtures/personas';
 import { serveWildcardSearch } from '../fixtures/search';
 import { makeDatabaseService } from '../fixtures/services';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
+import { describePaginatedList } from '../paginationContract';
 import { currentUrl } from '../renderWithApp';
-import { scaled, suiteTimeout } from '../timeouts';
+import { suiteTimeout } from '../timeouts';
 import { mountApp, serveShellChrome } from './appMode';
-
-const PAGE_SIZE = 15;
-const firstRender = { timeout: scaled(60_000) };
+import {
+  firstRender,
+  PERSONAL_TAG,
+  rowOf,
+  serveAssets,
+  serveService,
+} from './connectionService';
 
 const SERVICE: DatabaseService = {
   ...makeDatabaseService(),
@@ -66,13 +69,6 @@ const OWNER = {
   displayName: 'PW Database Owner',
   fullyQualifiedName: 'pw_db_owner',
 };
-const PERSONAL_TAG = {
-  tagFQN: 'PersonalData.Personal',
-  name: 'Personal',
-  source: TagSource.Classification,
-  labelType: LabelType.Manual,
-  state: State.Confirmed,
-};
 
 const database = (i: number) => ({
   ...named('database', i, SERVICE_FQN),
@@ -82,43 +78,11 @@ const database = (i: number) => ({
   deleted: false,
 });
 
-// One more live database than a page holds, so the list has a second page.
-const DATABASES = many(PAGE_SIZE + 1, database);
-const DELETED_DATABASE = { ...database(PAGE_SIZE + 2), deleted: true };
+const DATABASES = many(3, database);
+const DELETED_DATABASE = { ...database(4), deleted: true };
 
-const rowOf = (item: { displayName: string }) =>
-  page.getByRole('row').filter({ hasText: item.displayName });
-
-/**
- * `/api/v1/databases` as the server pages it: live databases by default, only the soft-deleted
- * ones for `include=deleted`. Records every page request (not the `limit=0` count).
- */
-const serveDatabases = () => {
-  const calls: URL[] = [];
-  worker.use(
-    http.get('/api/v1/databases', ({ request }) => {
-      const url = new URL(request.url);
-      if (isListPage(url)) {
-        calls.push(url);
-      }
-      const items =
-        url.searchParams.get('include') === 'deleted'
-          ? [DELETED_DATABASE]
-          : DATABASES;
-
-      return HttpResponse.json(cursorPage(items, url));
-    })
-  );
-
-  return calls;
-};
-
-const serveService = (service: DatabaseService = SERVICE) =>
-  worker.use(
-    http.get('/api/v1/services/databaseServices/name/:fqn', () =>
-      HttpResponse.json(service)
-    )
-  );
+const serveDatabases = () =>
+  serveAssets('/api/v1/databases', DATABASES, [DELETED_DATABASE]);
 
 const openService = (query = '', fqn = SERVICE_FQN) =>
   mountApp(`/connections/databaseServices/${fqn}${query}`, DefaultAppMode.AI);
@@ -126,11 +90,11 @@ const openService = (query = '', fqn = SERVICE_FQN) =>
 describe('AI mode database service details', suiteTimeout(180_000), () => {
   beforeEach(() => {
     serveShellChrome();
-    serveService();
+    serveService('databaseServices', SERVICE);
   });
 
   it('shows the owners and tags of each database', async () => {
-    serveDatabases();
+    const calls = serveDatabases();
     await openService();
 
     const owned = rowOf(DATABASES[0]);
@@ -138,6 +102,14 @@ describe('AI mode database service details', suiteTimeout(180_000), () => {
     await expect.element(owned, firstRender).toBeVisible();
     await expect.element(owned).toHaveTextContent(OWNER.displayName);
     await expect.element(owned).toHaveTextContent('Personal');
+
+    const sent = calls.at(-1)?.searchParams;
+
+    expect(sent?.get('service')).toBe(SERVICE_FQN);
+    expect(sent?.get('include')).toBe('non-deleted');
+    expect(sent?.get('fields')?.split(',')).toEqual(
+      expect.arrayContaining(['owners', 'tags'])
+    );
   });
 
   it('opens the version history from the current version in the header', async () => {
@@ -186,7 +158,7 @@ describe('AI mode database service details', suiteTimeout(180_000), () => {
 
   it('shows its active announcement under the header on every tab', async () => {
     const title = 'Read-only during the migration';
-    serveAnnouncements([
+    const announcements = serveAnnouncements([
       {
         id: uid('9f4a5b6e', 1),
         name: 'service-announcement',
@@ -205,47 +177,19 @@ describe('AI mode database service details', suiteTimeout(180_000), () => {
 
     await expect.element(banner, firstRender).toHaveTextContent(title);
 
+    const sent = announcements.lists.at(-1);
+
+    expect(sent?.get('entityLink')).toBe(
+      `<#E::databaseService::${SERVICE_FQN}>`
+    );
+    expect(sent?.get('active')).toBe('true');
+
     await userEvent.click(page.getByRole('tab', { name: 'Connection' }));
 
     await expect
       .element(page.getByRole('tab', { name: 'Connection' }))
       .toHaveAttribute('aria-selected', 'true');
     await expect.element(banner).toHaveTextContent(title);
-  });
-
-  it('pages through the databases and keeps the page across a reload', async () => {
-    const calls = serveDatabases();
-    const lastOnFirstPage = DATABASES[PAGE_SIZE - 1];
-    const firstOnSecondPage = DATABASES[PAGE_SIZE];
-    let screen = await openService(`?pageSize=${PAGE_SIZE}`);
-
-    await expect.element(rowOf(DATABASES[0]), firstRender).toBeVisible();
-    await expect.element(rowOf(lastOnFirstPage)).toBeVisible();
-    await expect.element(rowOf(firstOnSecondPage)).not.toBeInTheDocument();
-
-    await userEvent.click(page.getByTestId('next'));
-
-    await expect.element(rowOf(firstOnSecondPage)).toBeVisible();
-    await expect.element(rowOf(DATABASES[0])).not.toBeInTheDocument();
-    expect(calls.at(-1)?.searchParams.get('after')).toBe(
-      encodeCursor(PAGE_SIZE)
-    );
-
-    const url = currentUrl();
-    await screen.unmount();
-    calls.length = 0;
-    screen = await mountApp(url, DefaultAppMode.AI);
-
-    await expect.element(rowOf(firstOnSecondPage), firstRender).toBeVisible();
-    await expect.element(rowOf(DATABASES[0])).not.toBeInTheDocument();
-
-    await networkIdle();
-
-    expect(calls.map((call) => call.searchParams.get('after'))).toEqual([
-      encodeCursor(PAGE_SIZE),
-    ]);
-
-    await screen.unmount();
   });
 
   it('lists soft-deleted databases when the Deleted switch is on', async () => {
@@ -304,24 +248,31 @@ describe('AI mode soft-deleted database service', suiteTimeout(120_000), () => {
   beforeEach(() => {
     serveShellChrome();
     servePersona(ADMIN);
-    serveEmptyLists(['/api/v1/databases']);
   });
 
   it('offers no domain, owner or tier edits', async () => {
-    serveService();
+    serveService('databaseServices', SERVICE);
+    const calls = serveDatabases();
     let screen = await openService();
 
     for (const testId of HEADER_EDIT_BUTTONS) {
       await expect.element(page.getByTestId(testId), firstRender).toBeVisible();
     }
 
+    await expect.element(rowOf(DATABASES[0])).toBeVisible();
+    expect(calls.at(-1)?.searchParams.get('include')).toBe('non-deleted');
+
     await screen.unmount();
-    serveService({ ...SERVICE, deleted: true });
+    serveService('databaseServices', { ...SERVICE, deleted: true });
+    calls.length = 0;
     screen = await openService();
 
     await expect
       .element(page.getByTestId('deleted-badge'), firstRender)
       .toBeVisible();
+    // A deleted service's databases are deleted with it, so the page lists the deleted ones.
+    await expect.element(rowOf(DELETED_DATABASE)).toBeVisible();
+    expect(calls.at(-1)?.searchParams.get('include')).toBe('deleted');
 
     for (const testId of HEADER_EDIT_BUTTONS) {
       await expect.element(page.getByTestId(testId)).not.toBeInTheDocument();
@@ -348,11 +299,7 @@ describe('AI mode metadata service details', suiteTimeout(120_000), () => {
 
   // As classic: a metadata service has no child assets, so no data-assets tab.
   it('offers no data-assets tab', async () => {
-    worker.use(
-      http.get('/api/v1/services/metadataServices/name/:fqn', () =>
-        HttpResponse.json(METADATA_SERVICE)
-      )
-    );
+    serveService('metadataServices', METADATA_SERVICE);
     await mountApp(
       '/connections/metadataServices/OpenMetadata/connection',
       DefaultAppMode.AI
@@ -365,4 +312,19 @@ describe('AI mode metadata service details', suiteTimeout(120_000), () => {
       .element(page.getByTestId('dataAssets-tab'))
       .not.toBeInTheDocument();
   });
+});
+
+describePaginatedList({
+  name: 'AI mode service databases',
+  route: `/connections/databaseServices/${SERVICE_FQN}`,
+  listPath: '/api/v1/databases',
+  isPageRequest: isListPage,
+  items: many(40, database),
+  itemLabel: (item) => item.displayName,
+  setup: () => {
+    serveShellChrome();
+    serveService('databaseServices', SERVICE);
+  },
+  mount: (url) => mountApp(url, DefaultAppMode.AI),
+  rowSelector: 'tbody tr',
 });

@@ -28,12 +28,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
 import { Operation } from '../../../generated/entity/policies/policy';
-import {
-  Task,
-  TaskCategory,
-  TaskStatus,
-  TaskType,
-} from '../../../generated/entity/tasks/task';
+import { Task, TaskStatus } from '../../../generated/entity/tasks/task';
 import { usePersonalSpaceStore } from '../../../hooks/usePersonalSpaceStore';
 import { mountApp, serveShellChrome } from '../app-mode/appMode';
 import { openPicker, setSelected } from '../entity-matrix/entityMatrix';
@@ -45,7 +40,7 @@ import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { currentUrl, renderAiApp } from '../renderWithApp';
 import {
-  INCIDENT_TRANSITIONS,
+  incidentOf,
   serveTaskAboutTable,
   serveTasks,
   tableRef,
@@ -236,15 +231,7 @@ describe('The AI-mode Inbox Triage queue', suiteTimeout(300_000), () => {
     status: TaskStatus.Approved,
     assignees: [ME],
   });
-  const INCIDENT = taskOf(24, TABLE, {
-    name: 'Orders went stale',
-    category: TaskCategory.Incident,
-    type: TaskType.IncidentResolution,
-    assignees: [ME],
-    workflowStageId: 'new',
-    availableTransitions: INCIDENT_TRANSITIONS,
-    payload: { incidentType: 'Freshness', severity: 'High' },
-  });
+  const INCIDENT = incidentOf(24, TABLE, { assignees: [ME] });
   const QUEUE = [OPEN_TASK, SEARCHED_TASK, CLOSED_TASK, INCIDENT];
 
   const row = (task: Task) => page.getByTestId(`inbox-task-${task.id}`);

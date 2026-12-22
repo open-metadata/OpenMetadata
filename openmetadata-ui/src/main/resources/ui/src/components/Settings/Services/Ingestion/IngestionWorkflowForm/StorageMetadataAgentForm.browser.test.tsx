@@ -11,8 +11,7 @@
  *  limitations under the License.
  */
 import { http, HttpResponse } from 'msw';
-import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup } from 'vitest-browser-react';
+import { describe, expect, it } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
   IngestionPipeline,
@@ -145,8 +144,6 @@ const expectBlockedThenAdvances = async (
 };
 
 describe('Storage metadata agent form', suiteTimeout(150_000), () => {
-  afterEach(() => cleanup());
-
   it('manifest editor is full width, clears cleanly and keeps caret stable', async () => {
     await openMetadataEditForm();
 

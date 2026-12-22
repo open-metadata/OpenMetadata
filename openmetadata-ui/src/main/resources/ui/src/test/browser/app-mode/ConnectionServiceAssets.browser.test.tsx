@@ -18,68 +18,26 @@
  * directories, files and spreadsheets, each tab counted before it is opened. A drive service
  * name too long for the header ends in an ellipsis, with the full name on hover.
  */
-import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
-import { LabelType, State, TagSource } from '../../../generated/type/tagLabel';
 import { named } from '../fixtures/entities';
 import { serveEmptyLists } from '../fixtures/hierarchy';
-import { cursorPage, isListPage } from '../fixtures/paging';
 import {
   makeDashboardService,
   makeDriveService,
   makeStorageService,
 } from '../fixtures/services';
-import { worker } from '../msw';
 import { networkIdle } from '../network';
-import { scaled, suiteTimeout } from '../timeouts';
+import { suiteTimeout } from '../timeouts';
 import { mountApp, serveShellChrome } from './appMode';
-
-const firstRender = { timeout: scaled(60_000) };
-
-interface Asset {
-  name: string;
-  displayName: string;
-  parent?: { id: string; type: string };
-}
-
-const rowOf = (item: Asset) =>
-  page.getByRole('row').filter({ hasText: item.displayName });
-
-const serveService = (
-  category: string,
-  service: { fullyQualifiedName?: string }
-) =>
-  worker.use(
-    http.get(`/api/v1/services/${category}/name/:fqn`, () =>
-      HttpResponse.json(service)
-    )
-  );
-
-/**
- * A child-asset list as the server answers it: `root=true` drops nested assets, `limit=0`
- * returns only the total. Records the page requests, not the counts.
- */
-const serveAssets = (path: string, items: Asset[]) => {
-  const calls: URL[] = [];
-  worker.use(
-    http.get(path, ({ request }) => {
-      const url = new URL(request.url);
-      if (isListPage(url)) {
-        calls.push(url);
-      }
-      const listed =
-        url.searchParams.get('root') === 'true'
-          ? items.filter((item) => !item.parent)
-          : items;
-
-      return HttpResponse.json(cursorPage(listed, url));
-    })
-  );
-
-  return calls;
-};
+import {
+  firstRender,
+  PERSONAL_TAG,
+  rowOf,
+  serveAssets,
+  serveService,
+} from './connectionService';
 
 describe('AI mode service assets', suiteTimeout(180_000), () => {
   beforeEach(serveShellChrome);
@@ -107,15 +65,7 @@ describe('AI mode service assets', suiteTimeout(180_000), () => {
     const service = makeDashboardService();
     const dataModel = {
       ...named('data_model', 1, service.fullyQualifiedName),
-      tags: [
-        {
-          tagFQN: 'PersonalData.Personal',
-          name: 'Personal',
-          source: TagSource.Classification,
-          labelType: LabelType.Manual,
-          state: State.Confirmed,
-        },
-      ],
+      tags: [PERSONAL_TAG],
     };
     serveService('dashboardServices', service);
     serveEmptyLists(['/api/v1/dashboards']);

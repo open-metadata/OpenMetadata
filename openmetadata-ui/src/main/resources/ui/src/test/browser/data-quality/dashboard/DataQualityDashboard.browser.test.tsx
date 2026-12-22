@@ -31,6 +31,7 @@ import {
   entityConfig,
   mountEntityPage,
   openOwnerPicker,
+  openPicker,
   pickGlossaryTerm,
   servePickers,
   USERS,
@@ -605,7 +606,15 @@ describe('Data Quality dashboard in AI mode', () => {
       const reports = await openAiDashboard();
       const from = reports.length;
 
-      await openOwnerPicker('Users', 'search-dropdown-owner');
+      await openPicker(
+        page.getByTestId('search-dropdown-owner'),
+        page.getByTestId('select-owner-tabs')
+      );
+      await userEvent.click(
+        page
+          .getByTestId('select-owner-tabs')
+          .getByRole('tab', { name: 'Users' })
+      );
       await userEvent.click(
         page.getByTestId('owner-option').filter({ hasText: owner.displayName })
       );

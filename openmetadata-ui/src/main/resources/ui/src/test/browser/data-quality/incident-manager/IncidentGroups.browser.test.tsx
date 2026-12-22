@@ -16,9 +16,7 @@
  * the server's job; these tests check what the page asks for, from the URL
  * and the user's clicks, and how it shows the groups it gets back.
  */
-import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
-import { cleanup } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 import {
   IncidentGroupBy,
@@ -30,18 +28,17 @@ import {
   Severities as IncidentSeverities,
   TestCaseResolutionStatusTypes,
 } from '../../../../generated/tests/testCaseResolutionStatus';
-import { queryClient } from '../../../../queryClient';
 import { serveObservability } from '../../app-mode/appMode';
 import {
   makeIncident,
   makeIncidentGroup,
   makeTestCase,
+  remount,
   serveIncidentGroups,
 } from '../../fixtures/dataQuality';
 import { uid } from '../../fixtures/entities';
 import { ADMIN, servePersona } from '../../fixtures/personas';
 import { TABLE_FQN } from '../../fixtures/table';
-import { EMPTY_LIST, worker } from '../../msw';
 import { networkIdle } from '../../network';
 import { currentUrl, renderAiApp } from '../../renderWithApp';
 import { scaled, suiteTimeout } from '../../timeouts';
@@ -129,15 +126,12 @@ const openGroups = async (params: Record<string, string>) => {
     .toBeVisible();
 };
 
-/**
- * A reload: the app unmounts and mounts again on the same URL, with nothing
- * cached, so the page reads its state from the URL alone.
- */
-const reload = async () => {
+const reload = () => {
   const url = currentUrl();
-  await cleanup();
-  queryClient.clear();
-  await openGroups(Object.fromEntries(new URLSearchParams(url.split('?')[1])));
+
+  return remount(() =>
+    openGroups(Object.fromEntries(new URLSearchParams(url.split('?')[1])))
+  );
 };
 
 describe(
@@ -147,10 +141,6 @@ describe(
     beforeEach(() => {
       servePersona(ADMIN);
       serveObservability();
-      // The sidebar's task count.
-      worker.use(
-        http.get('/api/v1/tasks/visible', () => HttpResponse.json(EMPTY_LIST))
-      );
       server = serveIncidentGroups(GROUPS, INCIDENTS, [
         ROW_COUNT_CASE,
         COLUMN_COUNT_CASE,
@@ -269,12 +259,12 @@ describe(
         Severities.Severity4,
       ]);
 
-      await cleanup();
-      queryClient.clear();
-      await openGroups({
-        groupBy: IncidentGroupBy.TestDefinition,
-        severity: Severities.Severity1,
-      });
+      await remount(() =>
+        openGroups({
+          groupBy: IncidentGroupBy.TestDefinition,
+          severity: Severities.Severity1,
+        })
+      );
 
       await expect
         .element(page.getByTestId('incident-groups-no-match'))
@@ -299,6 +289,7 @@ describe(
       // The chevron's press stays with it: the row does not also preview.
       expect(drawer().query()).toBeNull();
 
+      const from = server.groupRequests.length;
       await reload();
 
       await expect
@@ -307,9 +298,9 @@ describe(
       await expect.poll(() => incidentRows().all()).toHaveLength(2);
       // The reloaded page reads the one group the URL names.
       expect(
-        server.groupRequests.some(
-          (url) => url.searchParams.get('group') === TABLE_FQN
-        )
+        server.groupRequests
+          .slice(from)
+          .some((url) => url.searchParams.get('group') === TABLE_FQN)
       ).toBe(true);
 
       history.back();
@@ -335,6 +326,7 @@ describe(
       expect(lastGroupsParams()?.get('sortType')).toBe('desc');
       expect(currentUrl()).toMatch(/sortField=severity&sortType=desc/);
 
+      const from = server.groupRequests.length;
       await reload();
       await networkIdle();
 
@@ -342,8 +334,12 @@ describe(
         .element(severityHeader)
         .toHaveAttribute('aria-sort', 'descending');
       expect(currentUrl()).toMatch(/sortField=severity&sortType=desc/);
-      expect(lastGroupsParams()?.get('sortField')).toBe('severity');
-      expect(lastGroupsParams()?.get('sortType')).toBe('desc');
+
+      // The reloaded page's own read, not the one the click sent.
+      const reloaded = server.groupRequests.slice(from).at(-1)?.searchParams;
+
+      expect(reloaded?.get('sortField')).toBe('severity');
+      expect(reloaded?.get('sortType')).toBe('desc');
     });
 
     test('previews a row pressed while another group is selected', async () => {

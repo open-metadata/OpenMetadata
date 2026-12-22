@@ -13,8 +13,54 @@
 import { http, HttpResponse } from 'msw';
 import { page } from 'vitest/browser';
 import { DatabaseService } from '../../../generated/entity/services/databaseService';
-import { IngestionPipeline } from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
+import {
+  ConfigType,
+  IngestionPipeline,
+  PipelineStatus,
+  PipelineType,
+} from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { EMPTY_LIST, worker } from '../msw';
+import { uid } from './entities';
+import { makeDatabaseService } from './services';
+
+export const makeService = (i: number, name: string): DatabaseService => ({
+  ...makeDatabaseService(),
+  id: uid('5e7c1ce0', i),
+  name,
+  displayName: name,
+  fullyQualifiedName: name,
+});
+
+export const makeAgent = (
+  i: number,
+  service: DatabaseService,
+  runs: PipelineStatus[] = []
+): IngestionPipeline => ({
+  id: uid('a6e17000', i),
+  name: `agent-${i}`,
+  fullyQualifiedName: `${service.fullyQualifiedName}.agent-${i}`,
+  pipelineType: PipelineType.Metadata,
+  sourceConfig: { config: { type: ConfigType.DatabaseMetadata } },
+  airflowConfig: { scheduleInterval: '0 0 * * *' },
+  enabled: true,
+  deployed: true,
+  owners: [],
+  service: {
+    id: service.id,
+    type: 'databaseService',
+    name: service.name,
+  },
+  pipelineStatuses: runs,
+});
+
+/** A server-sent-events response carrying `body`. */
+export const sse = (body: BodyInit) =>
+  new HttpResponse(body, {
+    headers: {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache',
+    },
+  });
 
 export const agentCard = (pipeline: IngestionPipeline) =>
   page.getByTestId(`agent-card-${pipeline.fullyQualifiedName}`);
@@ -59,6 +105,33 @@ export const servePipelinePages = (
       HttpResponse.json(service)
     ),
     http.get('/api/v1/databases', () => HttpResponse.json(EMPTY_LIST))
+  );
+
+  return requests;
+};
+
+/**
+ * The run-history drawer reads each agent's runs from its own endpoint, newest first. Records each
+ * read it serves.
+ */
+export const serveRunHistory = (pipelines: IngestionPipeline[]) => {
+  const requests: URL[] = [];
+  worker.use(
+    http.get(
+      '/api/v1/services/ingestionPipelines/:fqn/pipelineStatus',
+      ({ params, request }) => {
+        requests.push(new URL(request.url));
+        const runs =
+          pipelines.find(
+            (pipeline) => pipeline.fullyQualifiedName === params.fqn
+          )?.pipelineStatuses ?? [];
+
+        return HttpResponse.json({
+          data: runs,
+          paging: { total: runs.length },
+        });
+      }
+    )
   );
 
   return requests;

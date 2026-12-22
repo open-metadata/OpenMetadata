@@ -17,23 +17,21 @@
  * `IngestionPipelineLogStreamIT`.
  */
 import { http, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import {
-  ConfigType,
-  IngestionPipeline,
-  PipelineState,
-  PipelineType,
-} from '../../generated/entity/services/ingestionPipelines/ingestionPipeline';
+import { PipelineState } from '../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import {
   LogStreamEndReason,
   LogStreamEvent,
   LogStreamEventType,
 } from '../../generated/entity/services/ingestionPipelines/logStreamEvent';
+import { DEFAULT_POLL_INTERVAL_MS } from '../../hooks/usePollingEffect';
 import { uid } from '../../test/browser/fixtures/entities';
 import {
   agentCard,
+  makeAgent,
   servePipelinePages,
+  sse,
 } from '../../test/browser/fixtures/serviceAgents';
 import { makeDatabaseService } from '../../test/browser/fixtures/services';
 import { worker } from '../../test/browser/msw';
@@ -44,26 +42,15 @@ import { scaled } from '../../test/browser/timeouts';
 const MARKER = 'BROWSER_LOG_MARKER';
 const RUN_ID = uid('109a0000', 1);
 const SERVICE = makeDatabaseService();
-const AGENT: IngestionPipeline = {
-  id: uid('109a6e17', 1),
-  name: 'log-stream-agent',
-  fullyQualifiedName: `${SERVICE.fullyQualifiedName}.log-stream-agent`,
-  pipelineType: PipelineType.Metadata,
-  sourceConfig: { config: { type: ConfigType.DatabaseMetadata } },
-  airflowConfig: { scheduleInterval: '0 0 * * *' },
-  enabled: true,
-  deployed: true,
-  owners: [],
-  // A run id and a non-terminal state are what make the viewer stream at all.
-  pipelineStatuses: [
-    {
-      runId: RUN_ID,
-      pipelineState: PipelineState.Running,
-      startDate: Date.now(),
-      timestamp: Date.now(),
-    },
-  ],
-};
+// A run id and a non-terminal state are what make the viewer stream at all.
+const AGENT = makeAgent(1, SERVICE, [
+  {
+    runId: RUN_ID,
+    pipelineState: PipelineState.Running,
+    startDate: Date.now(),
+    timestamp: Date.now(),
+  },
+]);
 
 const logText = (count: number, from = 1) =>
   Array.from(
@@ -138,12 +125,7 @@ const openAgentLogs = async (connections: Connection[]) => {
             })
           : sseText(frames);
 
-        return new HttpResponse(body, {
-          headers: {
-            'content-type': 'text/event-stream',
-            'cache-control': 'no-cache',
-          },
-        });
+        return sse(body);
       }
     )
   );
@@ -157,6 +139,10 @@ const openAgentLogs = async (connections: Connection[]) => {
       timeout: scaled(60_000),
     })
     .toHaveTextContent('Running');
+
+  // Only intervals the log viewer starts from here on are faked, so `pastOnePoll` can tick its
+  // fallback poll without waiting it out; the page's own intervals keep real time.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
 
   await userEvent.click(card.getByTestId('logs-button'));
 
@@ -183,6 +169,15 @@ const lineCount = () =>
 
 const reconnect = { timeout: scaled(15_000) };
 
+/**
+ * Steps past one tick of the paginated fallback poll and lets any read it started finish, so a
+ * read count taken after it would include a poll that resumed.
+ */
+const pastOnePoll = async () => {
+  await vi.advanceTimersByTimeAsync(DEFAULT_POLL_INTERVAL_MS + 1);
+  await networkIdle();
+};
+
 // The viewer's own slack (`SCROLL_BOTTOM_THRESHOLD_PX`) before the view counts as off the tail.
 const TAIL_SLACK_PX = 40;
 
@@ -194,6 +189,10 @@ const nextFrames = () =>
   );
 
 describe('Agent log stream handover to the paginated endpoint', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('a run that keeps streaming is never polled, and reconnects from its cursor', async () => {
     const { streamRequests, paginated } = await openAgentLogs([
       // Closed with no frame saying why: the client backs off, then resumes.
@@ -213,7 +212,7 @@ describe('Agent log stream handover to the paginated endpoint', () => {
       .element(page.getByTestId('log-viewer-stream-error'))
       .not.toBeInTheDocument();
 
-    await networkIdle();
+    await pastOnePoll();
 
     expect(paginated.calls).toBe(0);
   });
@@ -254,7 +253,7 @@ describe('Agent log stream handover to the paginated endpoint', () => {
       .element(page.getByTestId('log-viewer-stream-error'))
       .not.toBeInTheDocument();
 
-    await networkIdle();
+    await pastOnePoll();
 
     expect(paginated.calls).toBe(0);
   });
@@ -306,14 +305,20 @@ describe('Agent log stream handover to the paginated endpoint', () => {
     await expect.poll(atTail).toBe(true);
 
     // A native scrollbar drag sends no wheel, key or pointer event: only the offsets move away
-    // from the tail, which the viewer's own catch-up never does.
-    for (let step = 0; step < 4; step++) {
-      scroller().scrollTop = Math.max(0, scroller().scrollTop - 200);
-      await nextFrames();
-    }
+    // from the tail, which the viewer's own catch-up never does. On a slow runner several scroll
+    // writes can land in one long frame and reach the viewer as a single report it reads as its
+    // own catch-up, so drag another step only while following has not paused.
+    await expect
+      .poll(async () => {
+        if (follow.element().getAttribute('aria-pressed') !== 'false') {
+          scroller().scrollTop = Math.max(0, scroller().scrollTop - 200);
+          await nextFrames();
+        }
 
-    await expect.element(follow).toHaveAttribute('aria-pressed', 'false');
-    expect(atTail()).toBe(false);
+        return follow.element().getAttribute('aria-pressed');
+      })
+      .toBe('false');
+    await expect.poll(atTail).toBe(false);
 
     await userEvent.click(follow);
 
@@ -401,7 +406,7 @@ describe('Agent log stream handover to the paginated endpoint', () => {
 
     await expect.poll(() => paginated.calls).toBe(1);
 
-    await networkIdle();
+    await pastOnePoll();
 
     expect(paginated.calls).toBe(1);
     expect(streamRequests).toHaveLength(1);
