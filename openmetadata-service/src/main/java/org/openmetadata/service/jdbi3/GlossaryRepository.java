@@ -34,6 +34,7 @@ import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
 import static org.openmetadata.service.util.EntityUtil.compareTagLabel;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.annotations.VisibleForTesting;
 import jakarta.json.JsonPatch;
 import java.io.IOException;
 import java.net.URI;
@@ -560,6 +561,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
      * otherwise the rows of all but the first fail. Read from the whole file before any row is
      * imported, so a dry run and a real import reject the same rows whatever their order.
      */
+    @VisibleForTesting
     public static Set<Long> rowsReusingNames(
         final List<CSVRecord> csvRecords,
         final int columnCount,
