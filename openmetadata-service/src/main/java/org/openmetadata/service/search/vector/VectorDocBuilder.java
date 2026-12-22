@@ -7,6 +7,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -66,6 +67,35 @@ public class VectorDocBuilder {
   public static final int CHUNK_DOC_VERSION = 9;
 
   public static final String ACCESS_FINGERPRINT_FIELD = "accessFingerprint";
+  private static final String TAGS = "tags";
+  private static final String DOMAINS = "domains";
+  private static final String TIER = "tier";
+  private static final String CERTIFICATION = "certification";
+  private static final String TAG_LABEL = "tagLabel";
+  private static final String TAG_FQN = "tagFQN";
+  private static final String POLICY_TAGS = "policyTags";
+  private static final String REVIEWERS = "reviewers";
+  private static final String ID = "id";
+  private static final String FULLY_QUALIFIED_NAME = "fullyQualifiedName";
+
+  /** The chunk fields, as dotted paths, that hold the names of the domains an entity is in. */
+  public static final List<String> DOMAIN_NAME_FIELDS =
+      List.of(DOMAINS + "." + FULLY_QUALIFIED_NAME);
+
+  /**
+   * The chunk fields, as dotted paths, that hold the names of the tags and glossary terms on an
+   * entity, its tier and certification, and those on its columns.
+   */
+  public static final List<String> LABEL_NAME_FIELDS =
+      List.of(
+          TAGS + "." + TAG_FQN,
+          POLICY_TAGS,
+          TIER + "." + TAG_FQN,
+          CERTIFICATION + "." + TAG_LABEL + "." + TAG_FQN);
+
+  /** The chunk field, as a dotted path, that holds the ids of an entity's reviewers. */
+  public static final String REVIEWER_ID_FIELD = REVIEWERS + "." + ID;
+
   private static final String CONTEXT_SEPARATOR = " | ";
   private static final String CHUNK_FOOTER_FORMAT = " | chunk %d/%d";
 
@@ -281,16 +311,13 @@ public class VectorDocBuilder {
     EntityReference reference = entity.getEntityReference();
     String entityType = reference == null ? null : reference.getType();
     final String body = ontologyBody == null ? buildBodyText(entity, entityType) : ontologyBody;
-    final String semanticBody =
-        OntologyTermSearch.isTerm(entityType) || entity instanceof ContextFile
-            ? body
-            : buildSemanticBodyText(entity, entityType);
+    final String semanticBody = semanticBodyFor(entity, entityType, body);
     ChunkContext ctx =
         new ChunkContext(
             entity,
             entityType,
             entity.getId().toString(),
-            computeFingerprintForEntity(entity, body),
+            computeFingerprintForEntity(entity, body, semanticBody),
             buildMetaLightText(entity, entityType),
             buildSemanticMetaLightText(entity, entityType),
             TextChunkManager.chunk(body),
@@ -382,12 +409,10 @@ public class VectorDocBuilder {
       EntityInterface<?> entity, String entityType) {
     Map<String, Object> fields = new HashMap<>();
     fields.put("entityType", entityType);
-    fields.put("deleted", Boolean.TRUE.equals(entity.getDeleted()));
     fields.put("docVersion", CHUNK_DOC_VERSION);
     putIfPresent(fields, "name", entity.getName());
     putIfPresent(fields, "fullyQualifiedName", entity.getFullyQualifiedName());
     putIfPresent(fields, "displayName", entity.getDisplayName());
-    putIfPresent(fields, "serviceType", extractServiceType(entity));
 
     String description = removeHtml(entity.getDescription());
     if (!description.isBlank()) {
@@ -398,36 +423,13 @@ public class VectorDocBuilder {
       fields.put("fqnParts", new ArrayList<>(fqnParts));
     }
 
-    List<Map<String, Object>> tags = tagFqnObjects(entity);
-    if (!tags.isEmpty()) {
-      fields.put("tags", tags);
-    }
-    List<Map<String, Object>> domains = domainNameObjects(entity);
-    if (!domains.isEmpty()) {
-      fields.put("domains", domains);
-    }
-    String tier = extractTierLabel(entity);
-    if (tier != null) {
-      fields.put("tier", Map.of("tagFQN", tier));
-    }
-    String certification = extractCertificationLabel(entity);
-    if (certification != null) {
-      fields.put("certification", Map.of("tagLabel", Map.of("tagFQN", certification)));
-    }
-    List<Map<String, Object>> owners = ownerNameObjects(entity);
-    if (!owners.isEmpty()) {
-      fields.put("owners", owners);
-    }
-    List<Map<String, Object>> reviewers = reviewerIdObjects(entity);
-    if (!reviewers.isEmpty()) {
-      fields.put("reviewers", reviewers);
-    }
-    List<String> policyTags = SearchIndexUtils.policyTagFqns(entity);
-    if (!policyTags.isEmpty()) {
-      fields.put("policyTags", policyTags);
-    }
-    fields.put(ACCESS_FINGERPRINT_FIELD, computeAccessFingerprint(entity));
-    addReferenceField(fields, entity, "service", "getService");
+    accessFields(entity)
+        .forEach(
+            (field, value) -> {
+              if (value != null) {
+                fields.put(field, value);
+              }
+            });
     addReferenceField(fields, entity, "database", "getDatabase");
     addReferenceField(fields, entity, "databaseSchema", "getDatabaseSchema");
 
@@ -443,9 +445,46 @@ public class VectorDocBuilder {
       addContextMemoryFields(fields, memory);
     }
     if (entity instanceof ContextFile file) {
+      // With its nulls, as the entity document stamps them.
       fields.putAll(ContextMemoryIndex.shareConfigFields(file.getShareConfig()));
     }
     return fields;
+  }
+
+  /**
+   * The chunk fields access control filters on, from the entity as it is now, together with the
+   * {@link #ACCESS_FINGERPRINT_FIELD} that records them. They are every value the fingerprint
+   * covers but the entity type, which an entity never changes, so a chunk these are written over is
+   * current when the fingerprint says so. A field the entity has no value for maps to null, so
+   * writing these over a stored chunk also clears a value the entity no longer has. Inherited
+   * owners, domains and tags are the entity's own once its repository resolved them, so a child
+   * with a value of its own keeps it.
+   */
+  public static Map<String, Object> accessFields(EntityInterface<?> entity) {
+    String tier = extractTierLabel(entity);
+    String certification = extractCertificationLabel(entity);
+    Map<String, Object> fields = new LinkedHashMap<>();
+    fields.put("deleted", Boolean.TRUE.equals(entity.getDeleted()));
+    fields.put("serviceType", extractServiceType(entity));
+    fields.put("service", referenceValue(entity, "getService"));
+    fields.put(TAGS, nullIfEmpty(tagFqnObjects(entity)));
+    fields.put(DOMAINS, nullIfEmpty(domainNameObjects(entity)));
+    fields.put(TIER, tier == null ? null : Map.of(TAG_FQN, tier));
+    fields.put(
+        CERTIFICATION,
+        certification == null ? null : Map.of(TAG_LABEL, Map.of(TAG_FQN, certification)));
+    fields.put("owners", nullIfEmpty(ownerNameObjects(entity)));
+    fields.put(REVIEWERS, nullIfEmpty(reviewerIdObjects(entity)));
+    fields.put(POLICY_TAGS, nullIfEmpty(SearchIndexUtils.policyTagFqns(entity)));
+    if (entity instanceof ContextFile file) {
+      fields.putAll(ContextMemoryIndex.shareConfigFields(file.getShareConfig()));
+    }
+    fields.put(ACCESS_FINGERPRINT_FIELD, computeAccessFingerprint(entity));
+    return fields;
+  }
+
+  private static <T> List<T> nullIfEmpty(List<T> values) {
+    return values.isEmpty() ? null : values;
   }
 
   /**
@@ -565,7 +604,7 @@ public class VectorDocBuilder {
         entity.getReviewers() != null ? entity.getReviewers() : Collections.emptyList();
     for (EntityReference reviewer : reviewerRefs) {
       if (reviewer.getId() != null) {
-        reviewers.add(Map.of("id", reviewer.getId().toString()));
+        reviewers.add(Map.of(ID, reviewer.getId().toString()));
       }
     }
     return reviewers;
@@ -579,26 +618,32 @@ public class VectorDocBuilder {
    */
   private static void addReferenceField(
       Map<String, Object> fields, EntityInterface<?> entity, String key, String getter) {
+    Map<String, Object> value = referenceValue(entity, getter);
+    if (value != null) {
+      fields.put(key, value);
+    }
+  }
+
+  /** The reference {@code getter} returns as a chunk stores it, or null when there is none. */
+  private static Map<String, Object> referenceValue(EntityInterface<?> entity, String getter) {
+    Map<String, Object> value = new HashMap<>();
     try {
       Method method = entity.getClass().getMethod(getter);
-      Object result = method.invoke(entity);
-      if (result instanceof EntityReference ref) {
-        Map<String, Object> value = new HashMap<>();
+      if (method.invoke(entity) instanceof EntityReference ref) {
         if (ref.getId() != null) {
           value.put("id", ref.getId().toString());
         }
         putIfPresent(value, "name", ref.getName());
         putIfPresent(value, "displayName", ref.getDisplayName());
-        if (!value.isEmpty()) {
-          fields.put(key, value);
-        }
       }
     } catch (NoSuchMethodException e) {
       // Expected: this entity type has no such reference; nothing to denormalize.
     } catch (ReflectiveOperationException e) {
       // A getter that exists but failed (e.g. threw) is a real problem worth surfacing.
-      LOG.debug("Failed to denormalize {} for entity {}: {}", key, entity.getId(), e.getMessage());
+      LOG.debug(
+          "Failed to denormalize {} for entity {}: {}", getter, entity.getId(), e.getMessage());
     }
+    return value.isEmpty() ? null : value;
   }
 
   private static void putIfPresent(Map<String, Object> fields, String key, String value) {
@@ -613,7 +658,7 @@ public class VectorDocBuilder {
         entity.getTags() != null ? entity.getTags() : Collections.emptyList();
     for (TagLabel tag : tagLabels) {
       if (tag.getTagFQN() != null) {
-        tags.add(Map.of("tagFQN", tag.getTagFQN()));
+        tags.add(Map.of(TAG_FQN, tag.getTagFQN()));
       }
     }
     return tags;
@@ -626,10 +671,10 @@ public class VectorDocBuilder {
     for (EntityReference domain : domainRefs) {
       Map<String, Object> domainFields = new HashMap<>();
       if (domain.getId() != null) {
-        domainFields.put("id", domain.getId().toString());
+        domainFields.put(ID, domain.getId().toString());
       }
       putIfPresent(domainFields, "name", domain.getName());
-      putIfPresent(domainFields, "fullyQualifiedName", domain.getFullyQualifiedName());
+      putIfPresent(domainFields, FULLY_QUALIFIED_NAME, domain.getFullyQualifiedName());
       if (!domainFields.isEmpty()) {
         domains.add(domainFields);
       }
@@ -659,9 +704,8 @@ public class VectorDocBuilder {
     String metaLight = buildMetaLightText(entity, entityType);
     String body = ontologyBody == null ? buildBodyText(entity, entityType) : ontologyBody;
     String semanticMetaLight = buildSemanticMetaLightText(entity, entityType);
-    String semanticBody =
-        OntologyTermSearch.isTerm(entityType) ? body : buildSemanticBodyText(entity, entityType);
-    String fingerprint = computeFingerprintForEntity(entity, body);
+    String semanticBody = semanticBodyFor(entity, entityType, body);
+    String fingerprint = computeFingerprintForEntity(entity, body, semanticBody);
 
     List<String> chunks = TextChunkManager.chunk(body);
     int chunkCount = chunks.size();
@@ -720,12 +764,24 @@ public class VectorDocBuilder {
   }
 
   public static String computeFingerprintForEntity(EntityInterface<?> entity, String body) {
+    final String entityType = entity.getEntityReference().getType();
+    final String semanticBody = semanticBodyFor(entity, entityType, body);
+    return computeFingerprintForEntity(entity, body, semanticBody);
+  }
+
+  private static String computeFingerprintForEntity(
+      EntityInterface<?> entity, String body, String semanticBody) {
     String metaLight = buildMetaLightText(entity, entity.getEntityReference().getType());
     // Live writers, staged rebuilds and ontology release checks share the process's embedding
     // configuration.
     String prefix = VertexAIEmbeddingClient.fingerprintPrefix(LlmConfigHolder.get());
+    final boolean chunksChanged =
+        TextChunkManager.hasChangedChunks(body)
+            || (!Objects.equals(body, semanticBody)
+                && TextChunkManager.hasChangedChunks(semanticBody));
+    final String chunkingVersion = chunksChanged ? "chunkUnitsV1|" : "";
     return TextChunkManager.computeFingerprint(
-        prefix + metaLight + "|" + body + shareConfigPart(entity));
+        chunkingVersion + prefix + metaLight + "|" + body + shareConfigPart(entity));
   }
 
   /**
@@ -1158,6 +1214,14 @@ public class VectorDocBuilder {
       return metaLight;
     }
     return metaLight + ". " + body;
+  }
+
+  private static String semanticBodyFor(
+      final EntityInterface<?> entity, final String entityType, final String body) {
+    // Reuse the ontology release body and avoid fetching the file's canonical snapshot again.
+    return OntologyTermSearch.isTerm(entityType) || entity instanceof ContextFile
+        ? body
+        : buildSemanticBodyText(entity, entityType);
   }
 
   static String buildSemanticBodyText(EntityInterface<?> entity, String entityType) {

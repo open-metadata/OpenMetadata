@@ -10,8 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { APIRequestContext, expect, Page } from '@playwright/test';
-import { ACTION_TIMEOUT } from '../constant/common';
+import { APIRequestContext, Page } from '@playwright/test';
 import {
   DATA_CONSUMER_RULES,
   ORGANIZATION_POLICY_RULES,
@@ -21,9 +20,6 @@ import { PolicyClass } from '../support/access-control/PoliciesClass';
 import { RolesClass } from '../support/access-control/RolesClass';
 import { UserClass } from '../support/user/UserClass';
 import { getApiContext, redirectToHomePage } from './common';
-import { waitForAllLoadersToDisappear } from './entity';
-import { dismissLineageMapOnboarding } from './lineage';
-import { waitForResponseWithStatus } from './waitHelpers';
 
 let policy: PolicyClass;
 let role: RolesClass;
@@ -103,121 +99,6 @@ export const assignRoleToUser = async (page: Page, testUser: UserClass) => {
       },
     ],
   });
-};
-
-export const checkNoPermissionPlaceholder = async (
-  page: Page,
-  label: string | RegExp,
-  permission = false
-) => {
-  const labelText =
-    typeof label === 'string' ? label : label.source.replace(/^\/|\/$/g, ''); // remove leading/trailing slashes
-
-  const placeholder = page
-    .getByLabel(label)
-    .locator('[data-testid="permission-error-placeholder"]');
-
-  if (permission) {
-    await expect(placeholder).not.toBeVisible();
-  } else {
-    await expect(placeholder).toBeVisible();
-    await expect(placeholder).toContainText(
-      `You don't have necessary permissions. Please check with the admin to get the View ${labelText} permission.`
-    );
-  }
-};
-
-export const validateViewPermissions = async (
-  page: Page,
-  permission?: {
-    viewSampleData?: boolean;
-    viewQueries?: boolean;
-    viewTests?: boolean;
-    editDisplayName?: boolean;
-  }
-) => {
-  // check Add domain permission
-  await expect(page.locator('[data-testid="add-domain"]')).not.toBeVisible();
-
-  if (permission?.editDisplayName) {
-    const editDisplayNameButton = page.locator(
-      '[data-testid="edit-displayName-button"]'
-    );
-    await expect(
-      editDisplayNameButton.filter({ visible: true })
-    ).not.toHaveCount(0, {
-      timeout: ACTION_TIMEOUT,
-    });
-  } else {
-    await expect(
-      page.locator('[data-testid="edit-displayName-button"]')
-    ).toHaveCount(0);
-  }
-
-  // check edit owner permission
-  await expect(page.locator('[data-testid="edit-owner"]')).not.toBeVisible();
-  // check edit description permission
-  await expect(
-    page.locator('[data-testid="edit-description"]')
-  ).not.toBeVisible();
-  // check edit tier permission
-  await expect(page.locator('[data-testid="edit-tier"]')).not.toBeVisible();
-
-  // check manage button
-  await expect(page.locator('[data-testid="manage-button"]')).toHaveCount(
-    permission?.editDisplayName ? 1 : 0
-  );
-
-  if (permission?.editDisplayName) {
-    await page.click('[data-testid="manage-button"]');
-    await page.click('[data-testid="rename-button"]');
-    await page.fill('#displayName', 'updated-table-name');
-    const updateDisplayNameResponse = waitForResponseWithStatus(
-      page,
-      (response) =>
-        response.request().method() === 'PATCH' &&
-        response.url().includes('api/v1/tables/'),
-      200
-    );
-    await page.click('[data-testid="save-button"]');
-
-    await updateDisplayNameResponse;
-
-    await expect(
-      page.locator('[data-testid="entity-header-display-name"]')
-    ).toContainText('updated-table-name');
-  }
-
-  await page.click('[data-testid="sample_data"]');
-  await waitForAllLoadersToDisappear(page);
-  await checkNoPermissionPlaceholder(
-    page,
-    /Sample Data/,
-    permission?.viewSampleData
-  );
-  await page.click('[data-testid="table_queries"]');
-  await waitForAllLoadersToDisappear(page);
-  await checkNoPermissionPlaceholder(page, /Queries/, permission?.viewQueries);
-
-  await page.click('[data-testid="profiler"]');
-  await waitForAllLoadersToDisappear(page);
-  await page.getByRole('tab', { name: 'Data Quality' }).click();
-  await waitForAllLoadersToDisappear(page);
-  await checkNoPermissionPlaceholder(
-    page,
-    /Data Observability/,
-    permission?.viewTests
-  );
-  await page.click('[data-testid="lineage"]');
-  await waitForAllLoadersToDisappear(page);
-  await dismissLineageMapOnboarding(page);
-
-  await expect(page.locator('.react-flow__node')).not.toHaveCount(0);
-  await expect(page.getByTestId('lineage-node-menu')).toHaveCount(0);
-
-  await page.click('[data-testid="custom_properties"]');
-  await waitForAllLoadersToDisappear(page);
-  await checkNoPermissionPlaceholder(page, /Custom Properties/);
 };
 
 export const updateDefaultDataConsumerPolicy = async (

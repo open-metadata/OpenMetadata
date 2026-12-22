@@ -1375,7 +1375,7 @@ def test_targeted_selection_combines_changed_specs_impacts_and_unmapped_canaries
             [
                 "openmetadata-ui/src/main/resources/ui/playwright/e2e/Pages/Entity.spec.ts",
                 "openmetadata-ui/src/main/resources/ui/src/components/Lineage/Lineage.tsx",
-                "docs/unmapped.md",
+                "images/unmapped.png",
             ]
         )
     )
@@ -1405,7 +1405,7 @@ def test_targeted_selection_combines_changed_specs_impacts_and_unmapped_canaries
         spec.startswith("playwright/e2e/Pages/Lineage/") for spec in selected_specs
     )
     assert "playwright/e2e/Pages/HealthCheck.spec.ts" in selected_specs
-    assert selection["unmappedFiles"] == ["docs/unmapped.md"]
+    assert selection["unmappedFiles"] == ["images/unmapped.png"]
     assert selection["directChangedSpecs"] == ["playwright/e2e/Pages/Entity.spec.ts"]
 
 
@@ -1441,7 +1441,6 @@ def test_persona_details_change_selects_ai_context_specs(tmp_path, monkeypatch):
 
     assert {
         "playwright/e2e/Features/PersonaAIContext.spec.ts",
-        "playwright/e2e/Features/PersonaAIContextRuleCardAndStates.spec.ts",
         "playwright/e2e/Features/PersonaAIContextRules.spec.ts",
         "playwright/e2e/Features/PersonaAIContextPermissions.spec.ts",
     } <= selected_specs
@@ -2277,7 +2276,6 @@ def test_scheduler_impact_mapping_covers_shared_consumers():
         "Data Insight",
     ]
     assert {
-        "playwright/e2e/Features/CronValidations.spec.ts",
         "playwright/e2e/Pages/DataContracts.spec.ts",
         "playwright/e2e/Pages/DataInsightReportApplication.spec.ts",
         "playwright/e2e/Pages/DataInsightSettings.spec.ts",
@@ -3460,10 +3458,9 @@ def test_unmapped_code_change_escalates_a_pr_to_the_full_plan(tmp_path, monkeypa
 
 def test_unmapped_docs_change_stays_on_the_targeted_plan(tmp_path, monkeypatch):
     """
-    Docs, changelogs, screenshots — none of these can break a spec, so an
-    unmapped docs edit must not drag in the whole suite. Only code paths
-    escalate; docs stay on smoke + canary the way the map already handled
-    them.
+    Docs, changelogs, screenshots — none of these can break a spec, so a
+    docs edit must not drag in the whole suite. Docs are in the map's
+    `ignored` list, so they skip every rung and the plan is smoke.
     """
     selector = load_script("select_playwright_tests")
     changed = tmp_path / "changed.txt"
@@ -3490,10 +3487,9 @@ def test_unmapped_docs_change_stays_on_the_targeted_plan(tmp_path, monkeypatch):
 
     selection = json.loads(output.read_text())
     assert selection["mode"] == "targeted"
-    # Same behaviour as before this change: docs are unmapped, so the canary
-    # slice is added on top of smoke. Selectors is therefore non-empty and
-    # nothing about the plan format has changed for this case.
-    assert selection["selectors"], "docs-only unmapped change should still add canary"
+    assert selection["selectors"], "a docs-only change still runs smoke"
+    assert selection["ignoredFiles"] == ["docs/rfc/2026-09-unmapped.md"]
+    assert selection["unmappedFiles"] == []
 
 
 def test_unmapped_code_escalation_records_all_unmapped_code_files_together(
@@ -3720,7 +3716,7 @@ def _specs(selection):
         (
             "ingestion/src/metadata/profiler/api/models.py",
             "data-quality-observability",
-            "playwright/e2e/Features/DataQuality/Profiler.spec.ts",
+            "playwright/e2e/Features/DataQuality/RunTestCase.spec.ts",
         ),
         (
             "openmetadata-ui/src/main/resources/ui/src/components/Lineage/Lineage.component.tsx",
@@ -3767,10 +3763,97 @@ def test_merge_group_runs_the_plan_when_enforced_and_the_full_suite_in_shadow(tm
 
 
 @pytest.mark.parametrize("event", ["schedule", "push"])
-def test_schedule_and_push_stay_full_in_either_mode(tmp_path, event):
+def test_schedule_and_the_cache_warm_push_stay_full_in_either_mode(tmp_path, event):
     for mode in ("shadow", "enforce"):
         selection, plan = _select_real(tmp_path, "docs/x.md", event=event, mode=mode)
         assert selection["mode"] == plan["mode"] == "full"
+
+
+def test_test_mock_and_docs_files_never_escalate(tmp_path):
+    ignored = [
+        f"{JAVA_ROOT.replace('src/main', 'src/test')}NewThingTest.java",
+        "openmetadata-ui/src/main/resources/ui/src/utils/NewThing.test.tsx",
+        "openmetadata-ui/src/main/resources/ui/src/test/browser/new/NewPage.browser.test.tsx",
+        "openmetadata-ui/src/main/resources/ui/src/test/browser/new/fixture.ts",
+        "openmetadata-ui/src/main/resources/ui/src/components/New/__mocks__/New.ts",
+        "openmetadata-service/README.md",
+        "openmetadata-docs/content/new.md",
+    ]
+    selection, _ = _select_real(tmp_path, *ignored)
+    assert selection["mode"] == "targeted", selection["reason"]
+    assert selection["ignoredFiles"] == ignored
+    assert selection["unmappedFiles"] == selection["unboundedCoreFiles"] == []
+    assert selection["areas"] == {}
+
+
+def test_an_ignored_file_beside_a_changed_spec_runs_only_the_spec(tmp_path):
+    spec = "openmetadata-ui/src/main/resources/ui/playwright/e2e/Pages/Glossary.spec.ts"
+    selection, _ = _select_real(
+        tmp_path, spec, "openmetadata-ui/src/main/resources/ui/src/utils/Glossary.test.ts"
+    )
+    assert _specs(selection) == {"playwright/e2e/Pages/Glossary.spec.ts"}
+
+
+def test_integration_tests_keep_their_mapping_instead_of_being_ignored(tmp_path):
+    changed = "openmetadata-integration-tests/src/test/java/org/openmetadata/it/FooIT.java"
+    selection, _ = _select_real(tmp_path, changed)
+    assert selection["ignoredFiles"] == []
+    assert selection["unmappedFiles"] == []
+
+
+def test_a_generated_service_type_selects_the_services_area_not_core(tmp_path):
+    changed = (
+        "openmetadata-ui/src/main/resources/ui/src/generated/entity/services/"
+        "databaseService.ts"
+    )
+    assert (REPO_ROOT / changed).is_file()
+    selection, _ = _select_real(tmp_path, changed)
+    assert selection["mode"] == "targeted", selection["reason"]
+    assert selection["areas"] == {"services-ingestion-agents": [changed]}
+    assert selection["unboundedCoreFiles"] == []
+
+
+def test_every_generated_type_area_names_a_real_area_and_directory():
+    impact_map = json.loads(IMPACT_MAP_PATH.read_text())
+    names = {area["name"] for area in impact_map["areas"]}
+    for prefix, area in impact_map["generatedTypeAreas"].items():
+        assert area in names, area
+        assert (REPO_ROOT / prefix).is_dir(), prefix
+
+
+def test_a_generated_type_no_prefix_matches_stays_core(tmp_path):
+    changed = "openmetadata-ui/src/main/resources/ui/src/generated/type/entityReference.ts"
+    assert (REPO_ROOT / changed).is_file()
+    selection, _ = _select_real(tmp_path, changed)
+    assert selection["mode"] == "full"
+    assert selection["unboundedCoreFiles"] == [changed]
+
+
+def test_an_ingestion_only_diff_plans_smoke_and_the_services_area(tmp_path):
+    impact_map = json.loads(IMPACT_MAP_PATH.read_text())
+    changed = [
+        "ingestion/src/metadata/utils/life_cycle_utils.py",
+        "ingestion/src/metadata/ingestion/source/database/snowflake/metadata.py",
+        "ingestion/tests/unit/test_life_cycle.py",
+        "ingestion/setup.py",
+    ]
+    selection, _ = _select_real(tmp_path, *changed)
+    assert selection["mode"] == "targeted", selection["reason"]
+    assert set(selection["areas"]["services-ingestion-agents"]) >= set(changed[:2])
+    assert set(selection["smoke"]) == {area["smoke"] for area in impact_map["areas"]}
+    assert selection["unboundedCoreFiles"] == selection["unmappedCodeFiles"] == []
+    # The hand mapping for ingestion/** still adds its specs.
+    assert "playwright/e2e/Pages/HealthCheck.spec.ts" in _specs(selection)
+
+
+def test_ingestion_beside_server_code_is_not_ingestion_only(tmp_path):
+    selection, _ = _select_real(
+        tmp_path,
+        "ingestion/src/metadata/utils/life_cycle_utils.py",
+        f"{JAVA_ROOT}Entity.java",
+    )
+    assert selection["mode"] == "full"
+    assert "ingestion/src/metadata/utils/life_cycle_utils.py" in selection["unboundedCoreFiles"]
 
 
 def test_shared_infrastructure_runs_the_full_suite_and_keeps_the_targeted_set(tmp_path):
@@ -3945,3 +4028,59 @@ def test_escapes_are_failed_spec_files_outside_a_targeted_plan(tmp_path):
     assert escapes.escapes(delegated, failed) == []
     assert escapes.escapes({"mode": "full", "selectors": []}, failed) == []
     assert escapes.failed_spec_files(tmp_path / "missing") == set()
+
+
+def test_selection_report_reads_escapes_only_from_failed_runs(tmp_path, monkeypatch):
+    report = load_script("report_playwright_selection")
+    plan = {
+        "mode": "targeted",
+        "selectors": [{"spec": "playwright/e2e/Pages/Planned.spec.ts"}],
+        "delegatedSpecs": [],
+    }
+    failed = {"title": "t", "file": "Pages/Escaped.spec.ts", "tests": [{"status": "unexpected"}]}
+    downloads = []
+
+    def fake_download(repo, run, target, *pattern):
+        downloads.append(pattern)
+        if pattern[0] == "-n":
+            target.mkdir(parents=True)
+            (target / "plan.json").write_text(json.dumps(plan))
+        else:
+            assert pattern == ("-p", "playwright-results-json-*-a2*")
+            (target / "shard").mkdir(parents=True)
+            (target / "shard/results.json").write_text(
+                json.dumps({"suites": [{"specs": [failed]}]})
+            )
+        return True
+
+    monkeypatch.setattr(report, "download", fake_download)
+    passed = report.read_run("r", {"databaseId": 1, "attempt": 2, "conclusion": "success"}, tmp_path)
+    assert passed == {"tier": "targeted", "selected": 1, "failed": [], "escapes": []}
+    assert len(downloads) == 1, "a passing run downloads no results"
+
+    escaped = report.read_run("r", {"databaseId": 2, "attempt": 2, "conclusion": "failure"}, tmp_path)
+    assert escaped["escapes"] == ["Pages/Escaped.spec.ts"]
+
+    monkeypatch.setattr(report, "download", lambda *args: False)
+    missing = report.read_run("r", {"databaseId": 3, "attempt": 1, "conclusion": "failure"}, tmp_path)
+    assert missing["tier"] == "no plan"
+
+    def plan_only(repo, run, target, *pattern):
+        if pattern[0] != "-n":
+            return False
+        target.mkdir(parents=True)
+        (target / "plan.json").write_text(json.dumps(plan))
+        return True
+
+    monkeypatch.setattr(report, "download", plan_only)
+    expired = report.read_run("r", {"databaseId": 4, "attempt": 1, "conclusion": "failure"}, tmp_path)
+    assert expired["failed"] is None and expired["escapes"] is None, "unknown, not clean"
+
+
+def test_selection_report_refuses_a_run_list_cut_off_before_the_date(monkeypatch):
+    report = load_script("report_playwright_selection")
+    runs = [{"createdAt": "2026-12-15T00:00:00Z"}] * 2
+    monkeypatch.setattr(report, "gh", lambda *args: json.dumps(runs))
+    with pytest.raises(SystemExit, match="raise --limit"):
+        report.list_runs("r", "2026-12-09", limit=2)
+    assert len(report.list_runs("r", "2026-12-09", limit=3)) == 2

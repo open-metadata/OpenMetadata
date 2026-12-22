@@ -32,6 +32,8 @@ from .baseline import (
     NATIVE_TABLE,
     NATIVE_TABLE_DESCRIPTION,
     NATIVE_VIEW,
+    PARTITIONED_TABLE,
+    STAR_VIEW,
     build_mssql_baseline,
 )
 
@@ -94,7 +96,10 @@ def mssql_expected(
         metadata=metadata,
         type_map=MSSQL_TYPE_MAP,
         database=database,
-        views=[_expected_native_view(metadata)],
+        views=[
+            _expected_view(metadata, NATIVE_VIEW, NATIVE_TABLE),
+            _expected_view(metadata, STAR_VIEW, PARTITIONED_TABLE),
+        ],
         stored_procedures=[
             ExpectedStoredProcedure(
                 name=ACTIVE_CUSTOMER_PROCEDURE,
@@ -121,15 +126,15 @@ def _describe(table: ExpectedTable, native_table_description: str) -> ExpectedTa
     return replace(table, description=native_table_description, columns=columns)
 
 
-def _expected_native_view(metadata) -> ExpectedTable:
-    """The view projects the native table's columns by name, so it carries the same types.
+def _expected_view(metadata, name: str, base: str) -> ExpectedTable:
+    """Both views project every column of their base table, so they carry the same types.
 
     SQL Server keeps no nullability constraint on a view column, so only names and
     types are declared here.
     """
-    native = next(table for table in derive_expected_tables(metadata, MSSQL_TYPE_MAP) if table.name == NATIVE_TABLE)
+    native = next(table for table in derive_expected_tables(metadata, MSSQL_TYPE_MAP) if table.name == base)
     return ExpectedTable(
-        name=NATIVE_VIEW,
+        name=name,
         table_type=TableType.View,
         columns=[replace(column, constraint=None, description=None) for column in native.columns],
     )

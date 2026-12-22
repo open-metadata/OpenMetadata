@@ -13,6 +13,7 @@
 Test Metrics behavior
 """
 
+import logging
 import os
 import sys
 from datetime import datetime
@@ -41,6 +42,7 @@ from metadata.profiler.processor.core import Profiler
 from metadata.profiler.processor.runner import PandasRunner
 from metadata.readers.dataframe.models import DatalakeColumnWrapper
 from metadata.sampler.pandas.sampler import DatalakeSampler
+from metadata.utils.logger import Loggers
 from metadata.utils.sqa_like_column import SQALikeColumn
 
 
@@ -66,6 +68,19 @@ def test_row_count_counts_completed_reads(chunks, expected):
 
     runner = None if chunks is None else PandasRunner(frames, frames)
     assert Metrics.rowCount().df_fn(runner) == expected
+
+
+def test_sum_logs_unknown_column_when_unset(caplog):
+    def frames():
+        yield DataFrame({"id": [1, 2]})
+
+    with caplog.at_level(logging.DEBUG, logger=Loggers.PROFILER.value):
+        assert Metrics.sum().df_fn(PandasRunner(frames, frames)) is None
+
+    assert any(
+        level == logging.DEBUG and message.startswith("Error while computing sum for column <unknown>:")
+        for _, level, message in caplog.record_tuples
+    )
 
 
 class Base(DeclarativeBase):

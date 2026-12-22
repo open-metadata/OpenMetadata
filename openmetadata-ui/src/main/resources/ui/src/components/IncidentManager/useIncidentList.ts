@@ -21,10 +21,12 @@ import {
   useState,
 } from 'react';
 import { DEFAULT_DOMAIN_VALUE } from '../../constants/constants';
+import { ResourceEntity } from '../../enums/permissions.enum';
 import { Table } from '../../generated/entity/data/table';
 import { Include } from '../../generated/type/include';
 import { usePaging } from '../../hooks/paging/usePaging';
 import { useDomainStore } from '../../hooks/useDomainStore';
+import { cacheInlinePermissions } from '../../hooks/useEntityPermissions/cacheInlinePermissions.utils';
 import { TestCaseIncidentStatusData } from '../../pages/IncidentManager/IncidentManager.interface';
 import { Option } from '../../pages/TasksPage/TasksPage.interface';
 import {
@@ -75,21 +77,35 @@ export const useIncidentList = ({
   // page the user already left must not overwrite the page they are on.
   const latestRequestId = useRef(0);
 
+  // A response landing after the page is left (a sign-out, for one) must not
+  // write rows, paging or its permissions into the shared permission cache.
+  useEffect(() => {
+    const requests = latestRequestId;
+
+    return () => {
+      requests.current += 1;
+    };
+  }, []);
+
   const fetchTestCaseIncidents = useCallback(
     async (params: TestCaseIncidentStatusParams) => {
       const requestId = ++latestRequestId.current;
       setTestCaseListData((prev) => ({ ...prev, isLoading: true }));
       try {
-        const { data, paging } = await getListTestCaseIncidentStatusFromSearch({
-          limit: pageSize,
-          offset: params.offset ?? 0,
-          latest: true,
-          include: tableDetails?.deleted ? Include.Deleted : Include.NonDeleted,
-          originEntityFQN: tableDetails?.fullyQualifiedName,
-          domain:
-            activeDomain === DEFAULT_DOMAIN_VALUE ? undefined : activeDomain,
-          ...params,
-        });
+        const { data, paging, entityPermissions } =
+          await getListTestCaseIncidentStatusFromSearch({
+            limit: pageSize,
+            includePermissions: true,
+            offset: params.offset ?? 0,
+            latest: true,
+            include: tableDetails?.deleted
+              ? Include.Deleted
+              : Include.NonDeleted,
+            originEntityFQN: tableDetails?.fullyQualifiedName,
+            domain:
+              activeDomain === DEFAULT_DOMAIN_VALUE ? undefined : activeDomain,
+            ...params,
+          });
         if (requestId !== latestRequestId.current) {
           return;
         }
@@ -113,7 +129,12 @@ export const useIncidentList = ({
           ...pre,
           options: assigneeOptions,
         }));
-        setTestCaseListData((prev) => ({ ...prev, data: data }));
+        const permissionsByFqn = cacheInlinePermissions(
+          ResourceEntity.TEST_CASE,
+          data.map((incident) => incident.testCaseReference),
+          entityPermissions
+        );
+        setTestCaseListData((prev) => ({ ...prev, data, permissionsByFqn }));
         handlePagingChange(paging);
       } catch (error) {
         if (requestId === latestRequestId.current) {

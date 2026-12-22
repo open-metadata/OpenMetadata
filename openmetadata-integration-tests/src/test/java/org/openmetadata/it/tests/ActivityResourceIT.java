@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.util.UriTestUtils.encodeURIComponent;
@@ -842,6 +843,34 @@ public class ActivityResourceIT {
             SdkClients.adminClient(),
             "/user/" + actor.getId(),
             Map.of("endTs", String.valueOf(newer.getTimestamp()))));
+  }
+
+  @Test
+  void test_getUserActivity_pagesPastEventsTheCallerCannotView(TestNamespace ns) throws Exception {
+    Table table = createTestTable(ns, "user-hidden-page");
+    User actor = UserTestFactory.createUser(ns, "hidden-page-actor");
+    long hour = 60 * 60 * 1000L;
+    long now = System.currentTimeMillis();
+    ActivityEvent visible = insertActivityAt(table.getDatabaseSchema(), actor, now - 3 * hour);
+    ActivityEvent hiddenOlder = insertTableActivityAt(table, actor, now - 2 * hour);
+    insertTableActivityAt(table, actor, now - hour);
+    OpenMetadataClient tableDenied =
+        DenyPolicyPrincipals.clientDenied(
+            ns.shortPrefix("hiddenpage"), Entity.TABLE, MetadataOperation.VIEW_BASIC);
+    String path = "/user/" + actor.getId();
+
+    ActivityEventList first = activityPage(tableDenied, path, Map.of("limit", "2"));
+    assertEquals(List.of(), first.getData(), "both newest events are on the hidden table");
+    assertEquals(
+        endTsAfter(hiddenOlder),
+        first.getPaging().getAfter(),
+        "a page the caller sees none of must still name the next page");
+
+    ActivityEventList last =
+        activityPage(tableDenied, path, Map.of("limit", "2", "endTs", endTsAfter(visible)));
+    assertEquals(
+        List.of(visible.getId()), last.getData().stream().map(ActivityEvent::getId).toList());
+    assertNull(last.getPaging().getAfter(), "a short page must be the last");
   }
 
   // ==================== Permission Tests ====================
@@ -1824,12 +1853,17 @@ public class ActivityResourceIT {
 
   private ActivityEvent insertTableActivityAt(Table table, User actor, long timestamp)
       throws Exception {
+    return insertActivityAt(table.getEntityReference(), actor, timestamp);
+  }
+
+  private ActivityEvent insertActivityAt(EntityReference entity, User actor, long timestamp)
+      throws Exception {
     return insertActivityEvent(
         SdkClients.adminClient(),
         new ActivityEvent()
             .withId(UUID.randomUUID())
             .withEventType(ActivityEventType.ENTITY_UPDATED)
-            .withEntity(table.getEntityReference())
+            .withEntity(entity)
             .withActor(actor.getEntityReference())
             .withTimestamp(timestamp)
             .withSummary("Activity at " + timestamp));

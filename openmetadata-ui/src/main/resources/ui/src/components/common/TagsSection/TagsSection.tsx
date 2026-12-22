@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import {
+  Box,
   Button,
   ButtonUtility,
   ClassificationTag,
@@ -27,7 +28,6 @@ import { getTagName, getTagRedirectLink } from '../../../utils/TagsPureUtils';
 import ClassificationTagPicker from '../ClassificationTagPicker/ClassificationTagPicker';
 import Loader from '../Loader/Loader';
 import { TagsSectionProps } from './TagsSection.interface';
-import './TagsSection.less';
 
 const getTagFqn = (tag: TagLabel) =>
   (tag.tagFQN || tag.name || tag.displayName || '').toString();
@@ -220,14 +220,14 @@ const TagsSectionV1: React.FC<TagsSectionProps> = ({
   }, [isLoading, nonTierTags, showAllTags, maxVisibleTags, t]);
 
   return (
-    <div className="tags-section">
-      <div className="tags-header">
+    <div className="tags-section tw:border-b-[0.6px] tw:border-subtle tw:pb-4">
+      <Box align="center" className="tags-header tw:mb-3 tw:px-3.5" gap={2}>
         <Typography size="text-xs" weight="semibold">
           {t('label.tag-plural')}
         </Typography>
         {editButton}
-      </div>
-      <div className="tags-content">{tagsContent}</div>
+      </Box>
+      <div className="tags-content tw:px-3.5">{tagsContent}</div>
     </div>
   );
 };

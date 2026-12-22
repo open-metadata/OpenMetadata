@@ -11,54 +11,36 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
+import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.TestCaseParameterValue;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnConstraint;
 import org.openmetadata.schema.type.TableData;
-import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /** Current catalog classification for failed-row samples, including built-in table comparisons. */
+@Slf4j
 public final class FailedRowsSamplePolicy {
   private static final String DIFF_TYPE = "diffType";
+  private static final String DIFF_TYPE_KEY = columnKey(DIFF_TYPE);
   private static final Set<String> DIFF_MARKERS = Set.of("+", "-");
   private static final Set<String> UNSAFE_COMPARISON_OVERRIDES =
-      Set.of("service2Url", "table1.keyColumns", "table1.extraColumns", "table2.extraColumns");
+      Set.of("service2Url", "table1.keyColumns");
   private static final ObjectReader PARAMETER_READER =
       JsonUtils.getObjectMapper()
           .reader()
           .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-          .with(JsonReadFeature.ALLOW_SINGLE_QUOTES.mappedFeature());
+          .with(JsonReadFeature.ALLOW_SINGLE_QUOTES.mappedFeature())
+          .with(JsonReadFeature.ALLOW_TRAILING_COMMA.mappedFeature());
 
   private FailedRowsSamplePolicy() {}
 
   private record ColumnState(Column column, boolean inheritedSensitive) {}
-
-  /** Read and validate a saved failed-row sample. */
-  public static TableData decode(String json) {
-    JsonNode node = JsonUtils.readTree(json);
-    if (!node.isObject()) {
-      throw new IllegalArgumentException("Invalid failed-row sample JSON");
-    }
-    if (!node.path("columns").isArray() || !node.path("rows").isArray()) {
-      throw new IllegalArgumentException("Invalid failed-row sample data");
-    }
-    TableData data = JsonUtils.readValue(node.toString(), TableData.class);
-    if (data == null
-        || data.getColumns() == null
-        || data.getRows() == null
-        || data.getColumns().stream().anyMatch(name -> name == null)
-        || data.getRows().stream()
-            .anyMatch(row -> row == null || row.size() != data.getColumns().size())) {
-      throw new IllegalArgumentException("Invalid failed-row sample data");
-    }
-    return data;
-  }
 
   public static TableData mask(TableData data, Table table) {
     Map<String, List<ColumnState>> columns = columns(table);
@@ -81,7 +63,9 @@ public final class FailedRowsSamplePolicy {
       }
       boolean unsafeOverride =
           UNSAFE_COMPARISON_OVERRIDES.stream()
-              .anyMatch(name -> values.get(name) != null && !values.get(name).isBlank());
+                  .anyMatch(name -> values.get(name) != null && !values.get(name).isBlank())
+              || hasExtraColumnsOverride(values.get("table1.extraColumns"))
+              || hasExtraColumnsOverride(values.get("table2.extraColumns"));
       return new TableDiffSettings(
           values.get("table2"),
           values.get("keyColumns"),
@@ -92,33 +76,36 @@ public final class FailedRowsSamplePolicy {
 
   public static TableData maskComparison(
       TableData data, Table left, Table right, TableDiffSettings settings) {
-    Map<String, List<ColumnState>> leftColumns = columns(left);
-    Map<String, List<ColumnState>> rightColumns = columns(right);
-    List<String> leftKeys = keys(settings.keyColumns(), left);
-    List<String> configuredRightKeys =
+    final Map<String, List<ColumnState>> leftColumns = columns(left);
+    final Map<String, List<ColumnState>> rightColumns = columns(right);
+    final List<String> leftKeys = keys(settings.keyColumns(), left);
+    final List<String> configuredRightKeys =
         settings.comparisonKeyColumns() == null
             ? List.of()
             : parseColumns(settings.comparisonKeyColumns());
-    boolean alternateKeys = configuredRightKeys != null && !configuredRightKeys.isEmpty();
-    List<String> rightKeys = alternateKeys ? configuredRightKeys : leftKeys;
-    boolean valid = configuredRightKeys != null && validComparison(settings, leftKeys, rightKeys);
-    boolean plainKeys =
+    final boolean alternateKeys = configuredRightKeys != null && !configuredRightKeys.isEmpty();
+    final List<String> rightKeys = alternateKeys ? configuredRightKeys : leftKeys;
+    final boolean valid =
+        configuredRightKeys != null && validComparison(settings, leftKeys, rightKeys);
+    final boolean plainKeys =
         valid
             && plainKeys(leftKeys, left, leftColumns)
             && plainKeys(rightKeys, right, rightColumns);
-    boolean marker = validMarker(data, left, right, leftColumns, rightColumns);
-    List<Boolean> mask = new ArrayList<>();
+    final boolean marker = validMarker(data, left, right, leftColumns, rightColumns);
+    final List<Boolean> mask = new ArrayList<>();
     for (int position = 0; position < data.getColumns().size(); position++) {
-      String name = data.getColumns().get(position);
-      boolean key =
-          alternateKeys && leftKeys != null && leftKeys.stream().anyMatch(name::equalsIgnoreCase);
-      boolean show =
-          position == 0 && DIFF_TYPE.equals(name)
-              ? marker
-              : valid
-                  && (key
-                      ? plainKeys
-                      : plain(name, left, leftColumns) && plain(name, right, rightColumns));
+      final String name = data.getColumns().get(position);
+      boolean show = false;
+      if (position == 0 && DIFF_TYPE.equals(name)) {
+        show = marker;
+      } else if (valid && name != null) {
+        final boolean key =
+            alternateKeys
+                && leftKeys.stream()
+                    .map(FailedRowsSamplePolicy::columnKey)
+                    .anyMatch(columnKey(name)::equals);
+        show = key ? plainKeys : plain(name, left, leftColumns) && plain(name, right, rightColumns);
+      }
       mask.add(!show);
     }
     return maskPositions(data, mask);
@@ -165,13 +152,22 @@ public final class FailedRowsSamplePolicy {
     return result;
   }
 
+  private static boolean hasExtraColumnsOverride(String value) {
+    boolean hasOverride = value != null && !value.isBlank();
+    if (hasOverride) {
+      final List<String> columns = parseColumns(value);
+      hasOverride = columns == null || !columns.isEmpty();
+    }
+    return hasOverride;
+  }
+
   private static List<String> parseColumns(String value) {
     List<String> result = null;
     try {
-      JsonNode node = PARAMETER_READER.readTree(value);
+      final JsonNode node = PARAMETER_READER.readTree(value);
       if (node != null && node.isArray()) {
-        List<String> names = new ArrayList<>();
-        for (JsonNode name : node) {
+        final List<String> names = new ArrayList<>();
+        for (final JsonNode name : node) {
           if (!name.isTextual() || name.textValue().isBlank()) {
             throw new IllegalArgumentException("Invalid TableDiff column name");
           }
@@ -181,8 +177,8 @@ public final class FailedRowsSamplePolicy {
           result = names;
         }
       }
-    } catch (JsonProcessingException | IllegalArgumentException ignored) {
-      result = null;
+    } catch (JsonProcessingException | IllegalArgumentException failure) {
+      LOG.debug("Could not parse configured TableDiff key columns");
     }
     return result;
   }
@@ -200,13 +196,13 @@ public final class FailedRowsSamplePolicy {
       Map<String, List<ColumnState>> rightColumns) {
     return left != null
         && right != null
-        && !directSensitive(left.getTags())
-        && !directSensitive(right.getTags())
+        && !PIIMasker.hasPiiSensitiveTag(left)
+        && !PIIMasker.hasPiiSensitiveTag(right)
         && !data.getColumns().isEmpty()
         && DIFF_TYPE.equals(data.getColumns().getFirst())
         && data.getColumns().stream().filter(DIFF_TYPE::equalsIgnoreCase).count() == 1
-        && !leftColumns.containsKey(DIFF_TYPE)
-        && !rightColumns.containsKey(DIFF_TYPE)
+        && !leftColumns.containsKey(DIFF_TYPE_KEY)
+        && !rightColumns.containsKey(DIFF_TYPE_KEY)
         && data.getRows().stream()
             .allMatch(row -> row.getFirst() instanceof String sign && DIFF_MARKERS.contains(sign));
   }
@@ -215,7 +211,10 @@ public final class FailedRowsSamplePolicy {
     TableData masked = JsonUtils.deepCopy(data, TableData.class);
     for (int index = 0; index < positions.size(); index++) {
       if (positions.get(index)) {
-        masked.getColumns().set(index, PIIMasker.flagMaskedName(masked.getColumns().get(index)));
+        final String name = masked.getColumns().get(index);
+        masked
+            .getColumns()
+            .set(index, name == null ? PIIMasker.MASKED_NAME : PIIMasker.flagMaskedName(name));
       }
     }
     for (List<Object> row : masked.getRows()) {
@@ -229,18 +228,20 @@ public final class FailedRowsSamplePolicy {
   }
 
   private static boolean plain(String name, Table table, Map<String, List<ColumnState>> columns) {
-    List<ColumnState> matches = name == null ? List.of() : columns.getOrDefault(name, List.of());
+    List<ColumnState> matches =
+        name == null ? List.of() : columns.getOrDefault(columnKey(name), List.of());
     return table != null
-        && !directSensitive(table.getTags())
+        && !PIIMasker.hasPiiSensitiveTag(table)
         && matches.size() == 1
         && !matches.getFirst().inheritedSensitive()
         && !PIIMasker.hasPiiSensitiveTag(matches.getFirst().column());
   }
 
   private static Map<String, List<ColumnState>> columns(Table table) {
-    Map<String, List<ColumnState>> result = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    Map<String, List<ColumnState>> result = new HashMap<>();
     if (table != null) {
-      collect(listOrEmpty(table.getColumns()), List.of(), directSensitive(table.getTags()), result);
+      collect(
+          listOrEmpty(table.getColumns()), List.of(), PIIMasker.hasPiiSensitiveTag(table), result);
     }
     return result;
   }
@@ -258,7 +259,7 @@ public final class FailedRowsSamplePolicy {
         collect(
             listOrEmpty(column.getChildren()),
             path,
-            inherited || directSensitive(column.getTags()),
+            inherited || PIIMasker.hasDirectPiiSensitiveTag(column),
             result);
       }
     }
@@ -266,15 +267,17 @@ public final class FailedRowsSamplePolicy {
 
   private static void addAliases(
       Map<String, List<ColumnState>> columns, List<String> path, ColumnState state) {
-    String qualified = FullyQualifiedName.build(path.toArray(String[]::new));
-    columns.computeIfAbsent(qualified, ignored -> new ArrayList<>()).add(state);
-    if (path.size() == 1 && !qualified.equalsIgnoreCase(path.getFirst())) {
-      columns.computeIfAbsent(path.getFirst(), ignored -> new ArrayList<>()).add(state);
+    final String qualifiedKey = columnKey(FullyQualifiedName.build(path.toArray(String[]::new)));
+    columns.computeIfAbsent(qualifiedKey, ignored -> new ArrayList<>()).add(state);
+    if (path.size() == 1) {
+      final String localKey = columnKey(path.getFirst());
+      if (!qualifiedKey.equals(localKey)) {
+        columns.computeIfAbsent(localKey, ignored -> new ArrayList<>()).add(state);
+      }
     }
   }
 
-  private static boolean directSensitive(List<TagLabel> tags) {
-    return listOrEmpty(tags).stream()
-        .anyMatch(tag -> PIIMasker.SENSITIVE_PII_TAG.equals(tag.getTagFQN()));
+  private static String columnKey(String name) {
+    return name.toLowerCase(Locale.ROOT);
   }
 }

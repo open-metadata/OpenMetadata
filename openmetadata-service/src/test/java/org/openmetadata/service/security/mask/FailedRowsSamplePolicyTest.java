@@ -14,7 +14,6 @@ import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.TableData;
 import org.openmetadata.schema.type.TagLabel;
-import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.security.mask.FailedRowsSamplePolicy.TableDiffSettings;
 
 class FailedRowsSamplePolicyTest {
@@ -26,6 +25,39 @@ class FailedRowsSamplePolicyTest {
         List.of("id-value", PIIMasker.MASKED_VALUE, PIIMasker.MASKED_VALUE, PIIMasker.MASKED_VALUE),
         FailedRowsSamplePolicy.mask(sample, table).getRows().getFirst());
     assertEquals(List.of("id", "SECRET", "removed", "count"), sample.getColumns());
+  }
+
+  @Test
+  void masksUnnamedOutputAndKeepsPlainOutputVisible() {
+    final Table table = table(column("id", false));
+    final TableData sample =
+        new TableData()
+            .withColumns(Arrays.asList(null, "id"))
+            .withRows(List.of(List.of("unnamed-value", "id-value")));
+
+    final TableData result = FailedRowsSamplePolicy.mask(sample, table);
+
+    assertEquals(List.of(PIIMasker.MASKED_NAME, "id"), result.getColumns());
+    assertEquals(List.of(PIIMasker.MASKED_VALUE, "id-value"), result.getRows().getFirst());
+  }
+
+  @Test
+  void masksUnnamedComparisonOutputAndKeepsPlainAlternateKeyVisible() {
+    final Table left = table(column("id", false));
+    final Table right = table(column("comparison_key", false));
+    final TableData sample =
+        new TableData()
+            .withColumns(Arrays.asList(null, "id"))
+            .withRows(List.of(List.of("unnamed-value", "id-value")));
+    final TableDiffSettings settings =
+        TableDiffSettings.fromParameters(
+            List.of(
+                param("keyColumns", "['id']"), param("table2.keyColumns", "['comparison_key']")));
+
+    final TableData result = FailedRowsSamplePolicy.maskComparison(sample, left, right, settings);
+
+    assertEquals(List.of(PIIMasker.MASKED_NAME, "id"), result.getColumns());
+    assertEquals(List.of(PIIMasker.MASKED_VALUE, "id-value"), result.getRows().getFirst());
   }
 
   @Test
@@ -71,6 +103,43 @@ class FailedRowsSamplePolicyTest {
   }
 
   @Test
+  void matchesRootLowercaseNamesAndMasksAmbiguousMatches() {
+    final String catalogName = "D\u0130M";
+    final String sampledName = "di\u0307m";
+    final Table table = table(column(catalogName, false));
+    final TableData sample = data(sampledName);
+
+    assertEquals(
+        sampledName + "-value",
+        FailedRowsSamplePolicy.mask(sample, table).getRows().getFirst().getFirst());
+
+    table.setColumns(List.of(column(catalogName, false), column(sampledName, false)));
+    assertEquals(
+        PIIMasker.MASKED_VALUE,
+        FailedRowsSamplePolicy.mask(sample, table).getRows().getFirst().getFirst());
+  }
+
+  @Test
+  void matchesAlternateKeysUsingRootLowercaseNames() {
+    final String catalogName = "D\u0130M";
+    final String sampledName = "di\u0307m";
+    final Table left = table(column(catalogName, false));
+    final Table right = table(column("comparison_key", false));
+    final TableDiffSettings settings =
+        TableDiffSettings.fromParameters(
+            List.of(
+                param("keyColumns", "[\"" + catalogName + "\"]"),
+                param("table2.keyColumns", "[\"comparison_key\"]")));
+
+    assertEquals(
+        sampledName + "-value",
+        FailedRowsSamplePolicy.maskComparison(data(sampledName), left, right, settings)
+            .getRows()
+            .getFirst()
+            .getFirst());
+  }
+
+  @Test
   void sensitiveDescendantsDoNotMaskPlainSiblingsButDirectAncestorsDo() {
     Table table =
         table(
@@ -87,19 +156,6 @@ class FailedRowsSamplePolicyTest {
                 data("parent", "parent.secret", "PARENT.PLAIN", "sensitive.child"), table)
             .getRows()
             .getFirst());
-  }
-
-  @Test
-  void decodesRawSample() {
-    TableData sample = data("status");
-    assertEquals(sample, FailedRowsSamplePolicy.decode(JsonUtils.pojoToJson(sample)));
-  }
-
-  @Test
-  void rejectsMalformedRawSample() {
-    assertThrows(
-        IllegalArgumentException.class,
-        () -> FailedRowsSamplePolicy.decode("{\"columns\":[\"id\"],\"rows\":[[1,2]]}"));
   }
 
   @Test
@@ -205,6 +261,25 @@ class FailedRowsSamplePolicyTest {
   }
 
   @Test
+  void comparisonAcceptsTrailingCommasAndEmptyExtraColumns() {
+    final Table left = table(column("id", false));
+    final Table right = table(column("comparison_key", false));
+    final TableDiffSettings settings =
+        TableDiffSettings.fromParameters(
+            List.of(
+                param("keyColumns", "['id',]"),
+                param("table2.keyColumns", "[\"comparison_key\",]"),
+                param("table1.extraColumns", "[]"),
+                param("table2.extraColumns", "[ ]")));
+
+    assertEquals(
+        List.of("id-value"),
+        FailedRowsSamplePolicy.maskComparison(data("id"), left, right, settings)
+            .getRows()
+            .getFirst());
+  }
+
+  @Test
   void comparisonMasksUnresolvedSourcesUnsafeOverridesAndMalformedParameters() {
     Table table = table(column("id", false));
     TableData sample = data("id");
@@ -219,7 +294,9 @@ class FailedRowsSamplePolicyTest {
         List.of(
             List.of(param("service2Url", "different database")),
             List.of(param("table2.extraColumns", "['secret']")),
+            List.of(param("table1.extraColumns", "[] []")),
             List.of(param("keyColumns", "not an array")),
+            List.of(param("keyColumns", "['id',] []")),
             List.of(param("keyColumns", "['id']"), param("table2.keyColumns", "['id','other']")))) {
       assertEquals(
           PIIMasker.MASKED_VALUE,

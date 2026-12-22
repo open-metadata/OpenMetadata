@@ -128,6 +128,8 @@ export const GenericWidget = (props: WidgetCommonProps) => {
       )
     );
   }, [currentPageType, props.widgetKey]);
+  const widgetTitle =
+    (isCustomPropertiesWidget && customPropertiesSettings.title) || widgetName;
 
   const cardContent = useMemo(() => {
     // Find the matching widget component based on prefix matching
@@ -170,9 +172,11 @@ export const GenericWidget = (props: WidgetCommonProps) => {
           <DotsGrid className="tw:size-4" />
         </span>
         <Typography
-          className="tw:min-w-0 tw:truncate tw:font-medium tw:text-primary"
-          size="text-sm">
-          {widgetName}
+          className="tw:min-w-0 tw:text-primary"
+          ellipsis={{ tooltip: true, excludeTriggerFromTabOrder: true }}
+          size="text-sm"
+          weight="medium">
+          {widgetTitle}
         </Typography>
         <Box align="center" className="tw:ml-auto tw:shrink-0" gap={2}>
           {isCustomPropertiesWidget && (
@@ -197,7 +201,7 @@ export const GenericWidget = (props: WidgetCommonProps) => {
               data-testid="widget-settings-button"
               icon={Settings01}
               size="lg"
-              tooltip={t('label.configure-entity', { entity: widgetName })}
+              tooltip={t('label.configure-entity', { entity: widgetTitle })}
               onClick={() => setIsSettingsOpen(true)}
             />
           )}

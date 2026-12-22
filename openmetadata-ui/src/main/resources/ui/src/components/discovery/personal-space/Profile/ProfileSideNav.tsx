@@ -77,7 +77,7 @@ const ProfileSideNav: React.FC<ProfileSideNavProps> = ({
 
   return (
     <Box
-      className="ai-profile-page__sidenav tw:flex tw:h-full tw:shrink-0 tw:flex-col tw:border-r tw:border-secondary tw:bg-utility-gray-50"
+      className="ai-profile-page__sidenav tw:w-66 tw:flex tw:h-full tw:shrink-0 tw:flex-col tw:border-r tw:border-secondary tw:bg-utility-gray-50"
       data-testid="profile-side-nav"
       direction="col">
       <Box

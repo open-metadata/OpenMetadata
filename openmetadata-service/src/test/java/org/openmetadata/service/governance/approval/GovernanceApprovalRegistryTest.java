@@ -1110,4 +1110,32 @@ class GovernanceApprovalRegistryTest {
           .withState(TagLabel.State.CONFIRMED);
     }
   }
+
+  @Nested
+  class StartsOnInheritedChanges {
+    @Test
+    void aDefaultWorkflowListeningToUpdatesStarts() {
+      assertTrue(GovernanceApprovalRegistry.startsOnInheritedChanges(workflow(defaultTrigger(""))));
+    }
+
+    @Test
+    void aWorkflowListeningOnlyToCreatesDoesNot() {
+      String createdOnly =
+          "{\"type\":\"eventBasedEntity\",\"config\":{\"entityTypes\":[\"table\"],"
+              + "\"events\":[\"Created\"]}}";
+      assertFalse(GovernanceApprovalRegistry.startsOnInheritedChanges(workflow(createdOnly)));
+    }
+
+    @Test
+    void anEnforceWorkflowDoesNot() {
+      assertFalse(GovernanceApprovalRegistry.startsOnInheritedChanges(enforcingTableWorkflow()));
+    }
+
+    @Test
+    void aSuspendedWorkflowDoesNot() {
+      assertFalse(
+          GovernanceApprovalRegistry.startsOnInheritedChanges(
+              workflow(defaultTrigger("")).withSuspended(true)));
+    }
+  }
 }

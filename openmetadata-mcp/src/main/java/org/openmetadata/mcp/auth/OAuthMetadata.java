@@ -77,6 +77,10 @@ public class OAuthMetadata {
   @JsonProperty("code_challenge_methods_supported")
   private List<String> codeChallengeMethodsSupported;
 
+  // RFC 9207: tells clients every authorization response names its issuer in "iss".
+  @JsonProperty("authorization_response_iss_parameter_supported")
+  private Boolean authorizationResponseIssParameterSupported;
+
   @JsonProperty("jwks_uri")
   private URI jwksUri;
 
@@ -264,6 +268,14 @@ public class OAuthMetadata {
 
   public void setCodeChallengeMethodsSupported(List<String> codeChallengeMethodsSupported) {
     this.codeChallengeMethodsSupported = codeChallengeMethodsSupported;
+  }
+
+  public Boolean getAuthorizationResponseIssParameterSupported() {
+    return authorizationResponseIssParameterSupported;
+  }
+
+  public void setAuthorizationResponseIssParameterSupported(Boolean supported) {
+    this.authorizationResponseIssParameterSupported = supported;
   }
 
   public URI getJwksUri() {

@@ -378,7 +378,7 @@ public class PIIMasker {
         .anyMatch(PIIMasker::hasDirectPiiSensitiveTag);
   }
 
-  private static boolean hasDirectPiiSensitiveTag(Column column) {
+  static boolean hasDirectPiiSensitiveTag(Column column) {
     return listOrEmpty(column.getTags()).stream()
         .map(TagLabel::getTagFQN)
         .anyMatch(SENSITIVE_PII_TAG::equals);
@@ -394,7 +394,7 @@ public class PIIMasker {
     return new TestCaseMasker(authorizer, securityContext).shouldMask(testCase);
   }
 
-  private static TestCase maskTestCase(TestCase testCase) {
+  public static TestCase maskTestCase(TestCase testCase) {
     maskTestCaseFields(testCase);
     testCase.setName(flagMaskedName(testCase.getName()));
     return testCase;
@@ -573,7 +573,7 @@ public class PIIMasker {
     return ColumnUtil.getAllTags(column).stream().anyMatch(SENSITIVE_PII_TAG::equals);
   }
 
-  private static boolean hasPiiSensitiveTag(Table table) {
+  static boolean hasPiiSensitiveTag(Table table) {
     return listOrEmpty(table.getTags()).stream()
         .map(TagLabel::getTagFQN)
         .anyMatch(SENSITIVE_PII_TAG::equals);

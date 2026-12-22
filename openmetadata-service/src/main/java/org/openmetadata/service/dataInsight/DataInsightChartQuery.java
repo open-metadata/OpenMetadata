@@ -12,6 +12,7 @@
  */
 package org.openmetadata.service.dataInsight;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
@@ -54,6 +55,22 @@ public record DataInsightChartQuery(
 
   public long end() {
     return range.end();
+  }
+
+  /**
+   * Refuses a request to any index but {@link #index()}: the caller's policy is chosen from that
+   * index, so a request sent elsewhere would be filtered with the wrong rendering.
+   */
+  public void requireRequestIndex(List<String> requestIndexes) {
+    if (!List.of(index).equals(requestIndexes)) {
+      throw new IllegalStateException(
+          "Chart '"
+              + chart.getName()
+              + "' was authorized for index '"
+              + index
+              + "' but its request reads "
+              + requestIndexes);
+    }
   }
 
   /** Builds a typed {@link DataInsightChartQuery} using the configured search index resolution. */

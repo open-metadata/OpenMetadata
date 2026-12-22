@@ -19,7 +19,7 @@ import traceback
 from sqlalchemy import text
 from sqlalchemy.engine import Engine, reflection
 from sqlalchemy.exc import ProgrammingError
-from sqlalchemy.schema import CreateTable, MetaData
+from sqlalchemy.schema import CreateTable, MetaData, Table
 
 from metadata.utils.logger import ingestion_logger
 
@@ -130,6 +130,11 @@ def convert_numpy_to_list(data):
     return data
 
 
+# Dialects whose get_table_names lists names SQLAlchemy has not normalized (Oracle's CUSTOMERS).
+# ADR:2026-12-21-table-ddl-is-keyed-by-the-name-the-source-lists
+UNNORMALIZED_TABLE_NAME_DIALECTS: set[str] = set()
+
+
 @reflection.cache
 def get_all_table_ddls(self, connection, query, schema_name, **kw):  # pylint: disable=unused-argument
     """
@@ -140,12 +145,27 @@ def get_all_table_ddls(self, connection, query, schema_name, **kw):  # pylint: d
         self.current_db: str = schema_name
         meta = MetaData()
         reflection_options = {name: kw[name] for name in self.dialect.reflection_options if name in kw}
+        if self.dialect.name in UNNORMALIZED_TABLE_NAME_DIALECTS:
+            # MetaData.reflect needs normalized names from get_table_names. A dialect that lists
+            # dictionary names instead (Oracle's CUSTOMERS, not customers) reflects each table by
+            # its normalized name, and keeps its DDL under the listed name the source looks it up by.
+            for name in self.get_table_names(schema_name):
+                table = Table(
+                    self.dialect.normalize_name(name),
+                    meta,
+                    schema=schema_name,
+                    autoload_with=connection,
+                    # Loads each foreign key's target too, so CreateTable can render the reference.
+                    **reflection_options,
+                )
+                self.all_table_ddls[(schema_name, name)] = str(CreateTable(table))
+            return
         meta.reflect(bind=connection, schema=schema_name, **reflection_options)
         for table in meta.sorted_tables or []:
             self.all_table_ddls[(table.schema, table.name)] = str(CreateTable(table))
     except Exception as exc:
         logger.debug(traceback.format_exc())
-        logger.debug(f"Failed to get table ddls for {schema_name}: {exc}")
+        logger.warning("Failed to get table ddls for %s: %s", schema_name, exc)
         # Roll back the aborted transaction so the connection remains usable
         # for subsequent queries (e.g. get_table_comment). Without this,
         # psycopg2 raises InFailedSqlTransaction on every query that follows.

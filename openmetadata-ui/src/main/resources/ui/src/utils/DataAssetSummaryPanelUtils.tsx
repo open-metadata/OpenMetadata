@@ -327,8 +327,7 @@ const getTopicOverview = (topicDetails: Topic) => {
 };
 
 const getPipelineOverview = (pipelineDetails: Pipeline) => {
-  const { owners, tags, sourceUrl, service, displayName, domains } =
-    pipelineDetails;
+  const { owners, tags, sourceUrl, service, domains } = pipelineDetails;
   const tier = getTierTags(tags ?? []);
   const serviceDisplayName = getEntityName(service);
 
@@ -337,7 +336,7 @@ const getPipelineOverview = (pipelineDetails: Pipeline) => {
     {
       name: `${i18n.t('label.pipeline')} ${i18n.t('label.url-uppercase')}`,
       dataTestId: 'pipeline-url-label',
-      value: renderHighlightedText(displayName ?? '') || NO_DATA,
+      value: renderHighlightedText(getEntityName(pipelineDetails)) || NO_DATA,
       url: sourceUrl,
       isLink: true,
       isExternal: true,
@@ -369,7 +368,7 @@ const getPipelineOverview = (pipelineDetails: Pipeline) => {
 };
 
 const getDashboardOverview = (dashboardDetails: Dashboard) => {
-  const { owners, tags, sourceUrl, service, displayName, project, domains } =
+  const { owners, tags, sourceUrl, service, project, domains } =
     dashboardDetails;
   const tier = getTierTags(tags ?? []);
   const serviceDisplayName = getEntityName(service);
@@ -378,7 +377,7 @@ const getDashboardOverview = (dashboardDetails: Dashboard) => {
     ...getCommonOverview({ owners, domains }),
     {
       name: `${i18n.t('label.dashboard')} ${i18n.t('label.url-uppercase')}`,
-      value: renderHighlightedText(displayName ?? '') || NO_DATA,
+      value: renderHighlightedText(getEntityName(dashboardDetails)) || NO_DATA,
       url: sourceUrl,
       isLink: true,
       isExternal: true,
@@ -542,22 +541,15 @@ const getContainerOverview = (containerDetails: Container) => {
 };
 
 const getChartOverview = (chartDetails: Chart) => {
-  const {
-    owners,
-    sourceUrl,
-    chartType,
-    service,
-    serviceType,
-    displayName,
-    domains,
-  } = chartDetails;
+  const { owners, sourceUrl, chartType, service, serviceType, domains } =
+    chartDetails;
   const serviceDisplayName = getEntityName(service);
 
   const overview: BasicEntityOverviewInfo[] = [
     ...getCommonOverview({ owners, domains }),
     {
       name: `${i18n.t('label.chart')} ${i18n.t('label.url-uppercase')}`,
-      value: renderHighlightedText(displayName ?? '') || NO_DATA,
+      value: renderHighlightedText(getEntityName(chartDetails)) || NO_DATA,
       url: sourceUrl,
       isLink: true,
       isExternal: true,
@@ -604,22 +596,15 @@ const getChartOverview = (chartDetails: Chart) => {
 };
 
 const getDataModelOverview = (dataModelDetails: DashboardDataModel) => {
-  const {
-    owners,
-    tags,
-    service,
-    domains,
-    displayName,
-    dataModelType,
-    fullyQualifiedName,
-  } = dataModelDetails;
+  const { owners, tags, service, domains, dataModelType, fullyQualifiedName } =
+    dataModelDetails;
   const tier = getTierTags(tags ?? []);
 
   const overview: BasicEntityOverviewInfo[] = [
     ...getCommonOverview({ owners, domains }),
     {
       name: `${i18n.t('label.data-model')} ${i18n.t('label.url-uppercase')}`,
-      value: renderHighlightedText(displayName ?? '') || NO_DATA,
+      value: renderHighlightedText(getEntityName(dataModelDetails)) || NO_DATA,
       url: getEntityDetailsPath(
         EntityType.DASHBOARD_DATA_MODEL,
         fullyQualifiedName ?? ''

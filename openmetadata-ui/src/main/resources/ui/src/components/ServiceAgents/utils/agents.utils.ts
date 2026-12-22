@@ -23,6 +23,7 @@ import {
   Zap,
 } from '@openmetadata/ui-core-components/icons';
 import { TFunction } from 'i18next';
+import { PIPELINE_SERVICE_PLATFORM } from '../../../constants/ServiceType.constant';
 import { convertSecondsToHumanReadableFormat } from '../../../utils/date-time/DateTimeUtils';
 import {
   Agent,
@@ -45,19 +46,39 @@ export const ALL_AGENT_PERMISSIONS: AgentActionPermissions = {
   delete: true,
 };
 
+/** A running or queued agent has a run in flight. */
+export const isAgentActive = (status?: AgentStatus): boolean =>
+  status === 'running' || status === 'queued';
+
 // Single source of truth for every run entry point. An agent that is already
 // running or queued must not be triggerable again — a second trigger would
 // queue a duplicate run behind the one still waiting. A paused agent is not
 // triggerable either; `enabled` defaults to true in the IngestionPipeline
-// schema, so only an explicit false means paused.
+// schema, so only an explicit false means paused. Nor is an agent that was
+// never deployed: Airflow has nothing to run until it is. `deployed` is left
+// unset on platforms that run without a deploy, so this applies to Airflow only.
 export const canRunAgent = (
   agent: Agent,
   permissions: AgentActionPermissions = NO_AGENT_PERMISSIONS
 ): boolean =>
   permissions.trigger &&
   agent.enabled !== false &&
-  agent.status !== 'running' &&
-  agent.status !== 'queued';
+  agent.deployed !== false &&
+  !isAgentActive(agent.status);
+
+// Only Airflow runs a pipeline from what deploy put there. Other platforms
+// (Kubernetes runs a Job with the saved config inline) can run an undeployed
+// agent, so their deploy state must not hide Run or show the badge. Until the
+// status request names the platform it is 'unknown', and Airflow's rule holds,
+// so Run never shows on an agent that might not be able to run.
+export const isDeployRequiredToRun = (platform?: string): boolean =>
+  !platform || platform === 'unknown' || platform === PIPELINE_SERVICE_PLATFORM;
+
+// Deploy takes Run's place on an agent that was never deployed.
+export const shouldShowDeployInsteadOfRun = (
+  agent: Agent,
+  permissions: AgentActionPermissions = NO_AGENT_PERMISSIONS
+): boolean => permissions.edit && agent.deployed === false;
 
 export const fmtNum = (n: number): string => n.toLocaleString();
 

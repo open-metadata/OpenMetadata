@@ -13,6 +13,11 @@
 
 export enum ResourceEntity {
   ALL = 'all',
+  AI_APPLICATION = 'aiApplication',
+  AI_SKILL = 'aiSkill',
+  LLM_MODEL = 'llmModel',
+  MCP_SERVER = 'mcpServer',
+  PROMPT_TEMPLATE = 'promptTemplate',
   BOT = 'bot',
   CHART = 'chart',
   DASHBOARD = 'dashboard',
@@ -78,6 +83,7 @@ export enum ResourceEntity {
   DATA_CONTRACT = 'dataContract',
   TASK = 'task',
   CONTEXT_MEMORY = 'contextMemory',
+  CONTEXT_FILE = 'contextFile',
   ONTOLOGY_CHANGE_SET = 'ontologyChangeSet',
   ONTOLOGY = 'ontology',
   ONTOLOGY_CONCEPT = 'ontologyConcept',

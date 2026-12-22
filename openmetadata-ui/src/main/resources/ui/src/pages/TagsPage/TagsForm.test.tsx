@@ -357,6 +357,24 @@ describe('TagForm component', () => {
     expect(mutuallyExclusiveButton).toBeInTheDocument();
   });
 
+  it('disables Mutually Exclusive when editing a classification, even with EditAll', async () => {
+    render(<TestWrapper isClassification showMutuallyExclusive />);
+
+    expect(
+      await screen.findByTestId('mutually-exclusive-button')
+    ).toBeDisabled();
+  });
+
+  it('enables Mutually Exclusive when creating a classification', async () => {
+    render(
+      <TestWrapper isClassification showMutuallyExclusive isEditing={false} />
+    );
+
+    expect(
+      await screen.findByTestId('mutually-exclusive-button')
+    ).toBeEnabled();
+  });
+
   it('Form component should not render Mutually Exclusive field when showMutuallyExclusive is false', async () => {
     render(<TestWrapper showMutuallyExclusive={false} />);
 

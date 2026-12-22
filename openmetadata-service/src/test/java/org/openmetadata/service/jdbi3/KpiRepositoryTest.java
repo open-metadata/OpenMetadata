@@ -39,6 +39,39 @@ class KpiRepositoryTest {
   }
 
   @Test
+  void resultsWithoutLabelsKeepEveryValueAndDropTheNames() {
+    DataInsightCustomChartResultList results =
+        new DataInsightCustomChartResultList()
+            .withResults(
+                List.of(
+                    new DataInsightCustomChartResult()
+                        .withDay(1.0)
+                        .withCount(3.0)
+                        .withGroup("orders")
+                        .withTerm("finance")
+                        .withMetric("total"),
+                    new DataInsightCustomChartResult()
+                        .withDay(1.0)
+                        .withCount(4.0)
+                        .withGroup("customers")
+                        .withMetric("total")));
+
+    List<DataInsightCustomChartResult> rows = KpiRepository.withoutLabels(results).getResults();
+
+    assertEquals(
+        List.of(3.0, 4.0), rows.stream().map(DataInsightCustomChartResult::getCount).toList());
+    assertEquals(
+        List.of("total", "total"),
+        rows.stream().map(DataInsightCustomChartResult::getMetric).toList());
+    rows.forEach(
+        row -> {
+          assertNull(row.getGroup());
+          assertNull(row.getTerm());
+        });
+    assertNull(KpiRepository.withoutLabels(null));
+  }
+
+  @Test
   void latestResultReturnsNullWhenNoBuckets() {
     assertNull(
         KpiRepository.getMostRecentResult(

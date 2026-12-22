@@ -440,9 +440,6 @@ jest.mock('../../../utils/EntityUtilClassBase', () => ({
     .mockImplementation((fqn) => ({ entityFqn: fqn, columnFqn: '' })),
 }));
 
-jest.mock('../../../utils/EntitySortUtils', () => ({
-  getColumnSorter: jest.fn(),
-}));
 jest.mock('../../../utils/EntityPureUtils', () => ({
   getEntityBulkEditPath: jest.fn(),
 }));
@@ -490,7 +487,7 @@ describe('Test EntityTable Component', () => {
       );
       expect(getTableColumnsByFQN).not.toHaveBeenCalledWith(
         MOCK_TABLE.fullyQualifiedName,
-        expect.objectContaining({ sortBy: 'name' })
+        expect.objectContaining({ sortBy: 'displayName' })
       );
     } finally {
       useApplicationStore
@@ -514,7 +511,7 @@ describe('Test EntityTable Component', () => {
         fields: 'tags,customMetrics,extension',
         limit: 15,
         offset: 0,
-        sortBy: 'name',
+        sortBy: 'displayName',
         sortOrder: 'asc',
       }
     );
@@ -541,7 +538,7 @@ describe('Test EntityTable Component', () => {
         fields: 'tags,customMetrics,extension',
         limit: 15,
         offset: 0,
-        sortBy: 'name',
+        sortBy: 'displayName',
         sortOrder: 'asc',
       }
     );

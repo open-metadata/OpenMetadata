@@ -62,7 +62,7 @@ java_affected:  ## List the Java unit tests and integration tests this branch im
 	python3 .github/scripts/plan_local_java_tests.py $(ARGS)
 
 .PHONY: java_affected_run
-java_affected_run:  ## Run the impacted Java unit + integration tests and write the PR results summary + details (ARGS="--update-pr")
+java_affected_run:  ## Run the impacted Java unit + integration tests and write the PR results summary, details and coverage list (ARGS="--update-pr")
 	python3 .github/scripts/plan_local_java_tests.py --run $(ARGS)
 
 .PHONY: py_antlr
@@ -292,7 +292,6 @@ export-snyk-pdf-report:  ## export json file from security-report/ to HTML
 	@echo "Reading all results"
 	npm install snyk-to-html -g
 	ls security-report | xargs -I % snyk-to-html -i security-report/% -o security-report/%.html
-	pip install pdfkit
 	pip install PyPDF2
 	python scripts/html_to_pdf.py
 

@@ -352,6 +352,203 @@ describe('LogViewerModal', () => {
     expect(onLoadMore).not.toHaveBeenCalled();
   });
 
+  it('calls onLoadOlder at the top, but not while searching or already loading', () => {
+    const onLoadOlder = jest.fn();
+    const top = { scrollTop: 0, scrollHeight: 1000, clientHeight: 100 };
+    const { rerender } = render(
+      <LogViewerModal {...defaultProps} hasOlder onLoadOlder={onLoadOlder} />
+    );
+
+    mockLazyLog.onScroll?.(top);
+
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <LogViewerModal
+        {...defaultProps}
+        hasOlder
+        loadingOlder
+        onLoadOlder={onLoadOlder}
+      />
+    );
+    mockLazyLog.onScroll?.(top);
+
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not call onLoadOlder while a search query is active', () => {
+    const onLoadOlder = jest.fn();
+    render(
+      <LogViewerModal {...defaultProps} hasOlder onLoadOlder={onLoadOlder} />
+    );
+
+    fireEvent.change(screen.getByTestId('log-viewer-search'), {
+      target: { value: 'INFO' },
+    });
+    mockLazyLog.onScroll?.({
+      scrollTop: 0,
+      scrollHeight: 1000,
+      clientHeight: 100,
+    });
+
+    expect(onLoadOlder).not.toHaveBeenCalled();
+  });
+
+  it('opens a static log that pages older lines at its end, once', () => {
+    jest.useFakeTimers();
+    const onLoadOlder = jest.fn();
+    const { rerender } = render(
+      <LogViewerModal
+        {...defaultProps}
+        loading
+        logs=""
+        onLoadOlder={onLoadOlder}
+      />
+    );
+    act(() => jest.runOnlyPendingTimers());
+
+    expect(mockLazyLog.scrollToIndex).not.toHaveBeenCalled();
+
+    rerender(<LogViewerModal {...defaultProps} onLoadOlder={onLoadOlder} />);
+    act(() => jest.runOnlyPendingTimers());
+
+    expect(mockLazyLog.scrollToIndex).toHaveBeenCalledWith(2);
+
+    mockLazyLog.scrollToIndex.mockClear();
+    rerender(
+      <LogViewerModal
+        {...defaultProps}
+        logs={`older\n${defaultProps.logs}`}
+        onLoadOlder={onLoadOlder}
+      />
+    );
+    act(() => jest.runOnlyPendingTimers());
+    jest.useRealTimers();
+
+    expect(mockLazyLog.scrollToIndex).not.toHaveBeenCalled();
+  });
+
+  it('keeps a static log without older pages at its top', () => {
+    jest.useFakeTimers();
+    render(<LogViewerModal {...defaultProps} />);
+    act(() => jest.runOnlyPendingTimers());
+    jest.useRealTimers();
+
+    expect(mockLazyLog.scrollToIndex).not.toHaveBeenCalled();
+  });
+
+  it('keeps the reading position when older lines are prepended', () => {
+    jest.useFakeTimers();
+    const onLoadOlder = jest.fn();
+    const { rerender } = render(
+      <LogViewerModal {...defaultProps} hasOlder onLoadOlder={onLoadOlder} />
+    );
+    act(() => jest.runOnlyPendingTimers());
+
+    mockLazyLog.onScroll?.({
+      scrollTop: 0,
+      scrollHeight: 1000,
+      clientHeight: 100,
+    });
+    rerender(
+      <LogViewerModal
+        {...defaultProps}
+        hasOlder
+        loadingOlder
+        onLoadOlder={onLoadOlder}
+      />
+    );
+    mockLazyLog.scrollToIndex.mockClear();
+    rerender(
+      <LogViewerModal
+        {...defaultProps}
+        hasOlder
+        logs={`older one\nolder two\n${defaultProps.logs}`}
+        onLoadOlder={onLoadOlder}
+      />
+    );
+    act(() => jest.runOnlyPendingTimers());
+    jest.useRealTimers();
+
+    expect(mockLazyLog.scrollToIndex).toHaveBeenCalledWith(2);
+  });
+
+  it('does not count live lines appended during the load as prepended', () => {
+    const onLoadOlder = jest.fn();
+    const live = `${defaultProps.logs}\nlive one\nlive two`;
+    jest.useFakeTimers();
+    const { rerender } = render(
+      <LogViewerModal {...defaultProps} hasOlder onLoadOlder={onLoadOlder} />
+    );
+    act(() => jest.runOnlyPendingTimers());
+
+    mockLazyLog.onScroll?.({
+      scrollTop: 0,
+      scrollHeight: 1000,
+      clientHeight: 100,
+    });
+    mockLazyLog.scrollToIndex.mockClear();
+    // A live chunk lands before the caller has even reported the load.
+    rerender(
+      <LogViewerModal
+        {...defaultProps}
+        hasOlder
+        logs={live}
+        onLoadOlder={onLoadOlder}
+      />
+    );
+    act(() => jest.runOnlyPendingTimers());
+
+    expect(mockLazyLog.scrollToIndex).not.toHaveBeenCalled();
+
+    rerender(
+      <LogViewerModal
+        {...defaultProps}
+        hasOlder
+        loadingOlder
+        logs={live}
+        onLoadOlder={onLoadOlder}
+      />
+    );
+    rerender(
+      <LogViewerModal
+        {...defaultProps}
+        hasOlder
+        logs={`older one\nolder two\n${live}\nlive three`}
+        onLoadOlder={onLoadOlder}
+      />
+    );
+    act(() => jest.runOnlyPendingTimers());
+    jest.useRealTimers();
+
+    expect(mockLazyLog.scrollToIndex).toHaveBeenCalledTimes(1);
+    expect(mockLazyLog.scrollToIndex).toHaveBeenCalledWith(2);
+  });
+
+  it('lets the next scroll load again after a load that added nothing', () => {
+    const onLoadOlder = jest.fn();
+    const top = { scrollTop: 0, scrollHeight: 1000, clientHeight: 100 };
+    const { rerender } = render(
+      <LogViewerModal {...defaultProps} hasOlder onLoadOlder={onLoadOlder} />
+    );
+
+    mockLazyLog.onScroll?.(top);
+    rerender(
+      <LogViewerModal
+        {...defaultProps}
+        hasOlder
+        loadingOlder
+        onLoadOlder={onLoadOlder}
+      />
+    );
+    rerender(
+      <LogViewerModal {...defaultProps} hasOlder onLoadOlder={onLoadOlder} />
+    );
+    mockLazyLog.onScroll?.(top);
+
+    expect(onLoadOlder).toHaveBeenCalledTimes(2);
+  });
+
   it('shows a loader in place of the download button while downloading', () => {
     const onDownload = jest.fn();
     render(

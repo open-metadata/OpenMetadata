@@ -190,7 +190,8 @@ connections use.
 - Every key under the configured `cache.redis.keyspace` (`CACHE_REDIS_KEYSPACE`), when
   `cache.provider` (`CACHE_PROVIDER`) is `redis`. With a blank keyspace, the servers write the
   entity cache under `:` and sessions under `om:`, and the command reads both. A rewritten key keeps
-  its time to live.
+  its time to live. A cache value the servers compressed (`cache.compressionThresholdBytes`) is read
+  decoded and written back compressed.
 
 By default, the command leaves out the large tables that cannot hold a secret, such as data assets,
 change events, relationships and data time series (`apps_extension_time_series` is read by default

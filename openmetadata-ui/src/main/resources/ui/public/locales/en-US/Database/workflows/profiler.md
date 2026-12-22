@@ -125,7 +125,23 @@ $$
 $$section
 ### Metrics $(id="metrics")
 
-Select which metrics the profiler should compute. By default, a standard set of metrics is selected. You can add expensive metrics such as `histogram` or `cardinalityDistribution` if needed, or remove metrics you don't require to speed up profiling.
+Select which metrics the profiler should compute. By default, a standard set of metrics is selected. You can add expensive metrics such as `histogram` or `cardinalityDistribution` if needed, or remove metrics you don't require to speed up profiling. Select `system` to collect table modification history using the settings under Scope & Behaviour.
+$$
+
+$$section
+### System Metrics Jobs Project IDs $(id="systemMetricsJobProjectIds")
+
+Only the `system` metric uses this list. Add BigQuery projects that run INSERT, UPDATE, DELETE or MERGE jobs against the tables in this pipeline. The billing project is always queried, or the table's project when no billing project is set. An empty list keeps this default. Duplicate projects are queried once. Jobs submitted in other regions are outside this scope.
+
+The profiler identity needs `bigquery.jobs.listAll` in every project it reads and `bigquery.jobs.create` in the project where it runs the query. The configured billing project and service account impersonation continue to control query execution. [BigQuery JOBS view permissions](https://cloud.google.com/bigquery/docs/information-schema-jobs#required_permissions)
+$$
+
+$$section
+### System Metrics Lookback Days $(id="systemMetricsLookbackDays")
+
+Only the `system` metric uses this setting. Choose 1 to 30 UTC calendar days, including the day the profiler starts. For example, choose 7 for a weekly run. Longer windows can increase query cost and are limited by the history the database retains.
+
+The default is 2 days. All supported databases use the current UTC date and the previous UTC date, based on when the profiler run starts.
 $$
 
 $$section

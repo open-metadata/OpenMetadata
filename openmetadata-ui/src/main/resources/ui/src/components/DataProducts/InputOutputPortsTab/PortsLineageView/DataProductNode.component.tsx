@@ -13,13 +13,22 @@
 
 import { Typography } from '@openmetadata/ui-core-components';
 import { DataProduct } from '@openmetadata/ui-core-components/icons';
+import classNames from 'classnames';
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Handle, Position } from 'reactflow';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { LINEAGE_NODE_DARK_CLASS } from '../../../Entity/EntityLineage/CustomNode.utils';
-import './PortsLineageView.style.less';
 import { DataProductNodeProps } from './PortsLineageView.types';
+
+const CENTER_NODE_CLASS = classNames(
+  'data-product-center-node tw:relative tw:max-w-75 tw:min-w-55 tw:rounded-xl tw:border-2 tw:border-fg-brand-primary',
+  'tw:bg-surface tw:px-6 tw:py-4 tw:shadow-[0_4px_12px_var(--tw-shadow-color)] tw:shadow-utility-brand-700/15'
+);
+const BADGE_CLASS = classNames(
+  'data-product-badge tw:absolute tw:-top-3 tw:left-1/2 tw:flex tw:-translate-x-1/2 tw:items-center tw:gap-1 tw:rounded-lg',
+  'tw:bg-brand-solid tw:px-3 tw:py-0.5 tw:text-(length:--tw-text-xs) tw:font-semibold tw:text-primary_on-brand'
+);
 
 const DataProductNode = memo(({ data }: DataProductNodeProps) => {
   const { t } = useTranslation();
@@ -27,7 +36,7 @@ const DataProductNode = memo(({ data }: DataProductNodeProps) => {
 
   return (
     <div
-      className={`data-product-center-node ${LINEAGE_NODE_DARK_CLASS}`}
+      className={classNames(CENTER_NODE_CLASS, LINEAGE_NODE_DARK_CLASS)}
       data-testid="data-product-center-node">
       <Handle
         className="lineage-node-handle"
@@ -42,13 +51,13 @@ const DataProductNode = memo(({ data }: DataProductNodeProps) => {
         type="source"
       />
 
-      <div className="data-product-badge">
+      <div className={BADGE_CLASS}>
         <DataProduct size={12} />
         {t('label.data-product')}
       </div>
 
-      <div className="data-product-content">
-        <div className="data-product-icon-container">
+      <div className="data-product-content tw:mt-2 tw:flex tw:flex-col tw:items-center tw:gap-2">
+        <div className="data-product-icon-container tw:flex tw:size-10 tw:items-center tw:justify-center tw:rounded-full tw:bg-utility-brand-100">
           <DataProduct size={24} />
         </div>
         <Typography

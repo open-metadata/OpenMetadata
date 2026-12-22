@@ -1,7 +1,7 @@
 # A suggestion task with no owner goes to the service owners, then the domain owners, then the admins
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-20 (initial) · v2 2026-11-23 (the server, not the migration, deploys the workflow)
+- **Revisions:** v1 2026-11-20 (initial) · v2 2026-11-23 (the server, not the migration, deploys the workflow) · v3 2026-12-14 (the fallback is stored as an empty-assignee strategy)
 - **Deciders:** Shreyansh Verma
 - **Guard:** `SetApprovalAssigneesImplTest`, `SuggestionTaskOwnerFallbackMigrationTest`, `MigrationArchitectureTest`, `WorkflowTaskAssigneesIT`
 - **Related:** ADR:2026-10-22-agent-glossary-proposals-are-decided-through-the-approval-workflow, ADR:2026-11-11-a-data-migration-carries-its-own-logic, ADR:2026-11-23-a-changed-workflow-is-deployed-when-the-server-starts, #38297, open-metadata/openmetadata-collate#8552
@@ -50,3 +50,10 @@ until a node turns `cascadeOwners` on.
 v2 2026-11-23. The 2.1.1 migration deployed the workflow itself, as a named exception in
 `MigrationArchitectureTest`. It now only changes the row, and the server deploys the changed
 workflow on its next start (ADR:2026-11-23-a-changed-workflow-is-deployed-when-the-server-starts).
+
+v3 2026-12-14. The owner fallback with the admin fallback after it is now the
+`serviceAndDomainOwners` empty-assignee strategy, and `cascadeOwners` is removed from the schema.
+The 2.1.2 migration moves `SuggestionTaskWorkflow`'s `TaskReview` node, and every other stored step
+with the flag, to it
+(ADR:2026-12-14-the-service-and-domain-owner-fallback-is-an-empty-assignee-strategy). Who receives
+a suggestion does not change.

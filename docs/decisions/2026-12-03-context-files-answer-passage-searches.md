@@ -1,7 +1,7 @@
 # Context files answer passage searches from their extracted text
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-03 (initial)
+- **Revisions:** v1 2026-12-03 (initial) · v2 2026-12-09 (unspaced text chunking)
 - **Deciders:** OpenMetadata and Collate maintainers
 - **Guard:** `ContextFileBodyTextContributorTest`, `EmbeddedEntityTypesConsistencyTest`,
   `VectorDocBuilderChunkTest`, `ContextFilePassageServiceTest`, `ContextFileResourceTest`,
@@ -38,7 +38,13 @@ Existing files get chunks on the next reindex with embeddings.
   chunk, unspaced text such as Chinese or Japanese can produce oversized chunks that Bedrock
   truncates to the first 2,048 to 16,384 characters, depending on the model. The chunker also
   drops runs of 600 or more characters without whitespace, and both issues should be fixed in
-  the chunker that files and pages share.
+  the chunker that files and pages share. See the [v2 amendment](#amendment-v2).
 - **KNN only.** Passage search has no lexical ranking, so an exact code or identifier can rank
   below a paraphrase.
 - **No line breaks.** The chunker joins words with single spaces, so passages lose their line breaks.
+
+## Amendment v2
+
+ADR:2026-12-09-unspaced-scripts-are-chunked-by-character fixes oversized chunks and dropped runs
+for Han, Hiragana, Katakana, Thai, Lao, Khmer, and Myanmar. The chunker still deliberately drops
+groups of 600 or more UTF-16 code units that contain none of those scripts, such as base64 runs.

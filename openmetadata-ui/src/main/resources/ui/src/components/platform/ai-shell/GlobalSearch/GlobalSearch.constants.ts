@@ -54,6 +54,18 @@ export const ASSET_FACETS: { field: string; labelKey: string }[] = [
 
 export const DEFAULT_ASSET_SORT = '_score';
 
+/**
+ * Large search fields no row or summary reads, e.g. the ~7KB vector
+ * `embedding` on every document. `columns` stays: the summary panel counts them.
+ */
+export const UNUSED_SOURCE_FIELDS = [
+  'embedding',
+  'testCaseResult',
+  'queries',
+  'columnNames',
+  'dataModel',
+];
+
 export const TASK_STATUS_OPTIONS = Object.values(TaskStatus);
 export const TASK_TYPE_OPTIONS = Object.values(TaskType);
 
@@ -68,6 +80,8 @@ export const KEY_HINT = {
   up: KeyboardArrowUp,
   down: KeyboardArrowDown,
 } as const;
+
+export const GLOBAL_SEARCH_INPUT_ID = 'searchBox';
 
 /** The handler accepts ⌘ or Ctrl; the label names the one this platform uses. */
 export const OPEN_SEARCH_SHORTCUT = IS_APPLE ? '⌘K' : 'Ctrl+K';

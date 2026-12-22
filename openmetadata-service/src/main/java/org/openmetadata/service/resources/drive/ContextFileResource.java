@@ -2,6 +2,7 @@ package org.openmetadata.service.resources.drive;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.jdbi3.ContextFileRepository.CONTEXT_FILE_ENTITY;
+import static org.openmetadata.service.jdbi3.ContextFileRepository.FIELD_RELATED_ENTITIES;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -82,6 +83,7 @@ import org.openmetadata.service.context.center.MemoryExtractionState;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.ContextFileRepository;
+import org.openmetadata.service.jdbi3.ContextFileRepository.ContextFileListFilter;
 import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO.OrderBy;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
@@ -92,6 +94,7 @@ import org.openmetadata.service.resources.context.MemoryExtractionAccess;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.security.listaccess.CallerScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.EntityUtil;
@@ -109,7 +112,15 @@ import org.openmetadata.service.util.RestUtil;
 @Slf4j
 public class ContextFileResource extends EntityResource<ContextFile, ContextFileRepository> {
   public static final String COLLECTION_PATH = "v1/contextCenter/drive/files/";
-  public static final String FIELDS = "owners,tags,folder,domains,followers,votes";
+
+  /**
+   * What a folder's contents return of each file: all but its linked assets, which that path does
+   * not filter by the caller's view rights (ADR:2026-12-07-documents-link-data-assets-through-related-entities).
+   */
+  public static final String FOLDER_CONTENT_FIELDS =
+      "owners,tags,folder,domains,dataProducts,followers,votes";
+
+  public static final String FIELDS = FOLDER_CONTENT_FIELDS + "," + FIELD_RELATED_ENTITIES;
 
   /**
    * What the Documents list reads of a file, so an Extract response can replace its row; the UI's
@@ -117,7 +128,10 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
    * (ADR:2026-11-09-a-documents-owner-or-an-admin-starts-or-retries-its-extraction).
    */
   private static final String EXTRACTION_RESPONSE_FIELDS =
-      "owners,folder,memoryCount," + MemoryExtractionState.NEVER_EXTRACTED;
+      "owners,tags,domains,dataProducts,"
+          + FIELD_RELATED_ENTITIES
+          + ",folder,memoryCount,"
+          + MemoryExtractionState.NEVER_EXTRACTED;
 
   private final ContextFileMapper mapper = new ContextFileMapper();
   private final ContextFileProcessingService extractionService;
@@ -163,14 +177,24 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
 
   @Override
   protected List<MetadataOperation> getEntitySpecificOperations() {
-    addViewOperation("folder", MetadataOperation.VIEW_BASIC);
+    addViewOperation("folder," + FIELD_RELATED_ENTITIES, MetadataOperation.VIEW_BASIC);
     return List.of();
+  }
+
+  @Override
+  protected List<ReferenceListField<ContextFile>> viewFilteredReferenceFields() {
+    return List.of(
+        new ReferenceListField<>(
+            FIELD_RELATED_ENTITIES,
+            ContextFile::getRelatedEntities,
+            ContextFile::setRelatedEntities));
   }
 
   @Override
   public ContextFile addHref(UriInfo uriInfo, ContextFile file) {
     super.addHref(uriInfo, file);
     Entity.withHref(uriInfo, file.getFolder());
+    Entity.withHref(uriInfo, file.getRelatedEntities());
     return file;
   }
 
@@ -211,13 +235,22 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
                   "Filter files by the stored asset they are a view of. A file uploaded to a chat "
                       + "keeps its asset id, which is how a link from that chat finds the document.")
           @QueryParam("assetId")
-          String assetId) {
-    ListFilter filter = new ListFilter(include);
+          String assetId,
+      @Parameter(
+              description =
+                  "Filter files by a data asset they are linked to through relatedEntities, so an "
+                      + "asset's page can list its documents.")
+          @QueryParam("relatedEntityId")
+          String relatedEntityId) {
+    ListFilter filter = new ContextFileListFilter(include);
     if (folderId != null && !folderId.isBlank()) {
       filter.addQueryParam("folderId", folderId);
     }
     if (assetId != null && !assetId.isBlank()) {
       filter.addQueryParam("assetId", assetId);
+    }
+    if (relatedEntityId != null && !relatedEntityId.isBlank()) {
+      filter.addQueryParam(ContextFileListFilter.RELATED_ENTITY_ID, relatedEntityId);
     }
     if (updatedBy != null && !updatedBy.isBlank()) {
       filter.addQueryParam("updatedBy", updatedBy);
@@ -241,17 +274,22 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     RestUtil.validateCursors(before, after);
     OperationContext operationContext = new OperationContext(entityType, getViewOperations(fields));
     ResourceContextInterface resourceContext = filter.getResourceContext(entityType);
-    authorizer.authorize(securityContext, operationContext, resourceContext);
+    // Scoped like an unordered listing: a check on the type alone refuses the whole list when a
+    // rule depends on the row, as "deny unless isOwner()" does
+    // (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read).
+    CallerScope scope = listScope(securityContext, fields);
+    authorizeListing(securityContext, operationContext, resourceContext, scope);
     EntityUtil.addDomainQueryParam(securityContext, filter, entityType);
     ResultList<ContextFile> resultList =
         repository.listByUpdatedAt(
             uriInfo,
             fields,
-            filter,
+            filter.withAccessScope(scope),
             limit,
             ListCursors.unseal(before),
             ListCursors.unseal(after),
             resolveOrderBy(orderBy));
+    retainViewableReferences(securityContext, fields, resultList.getData());
     return visibleOnly(
         securityContext,
         filter,
@@ -926,10 +964,100 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     MemoryExtractionAccess.requireOwnerOrAdmin(
         visibleFile(uriInfo, securityContext, id, Include.NON_DELETED), securityContext);
     extractionService.requestExtraction(id);
+    return listRow(uriInfo, securityContext, id);
+  }
+
+  /** The file as a Documents list row shows it, so a response can replace that row. */
+  private ContextFile listRow(UriInfo uriInfo, SecurityContext securityContext, UUID id) {
+    Fields fields = getFields(EXTRACTION_RESPONSE_FIELDS);
     return addHref(
         uriInfo,
-        repository.get(
-            uriInfo, id, getFields(EXTRACTION_RESPONSE_FIELDS), Include.NON_DELETED, false));
+        retainViewableReferences(
+            securityContext,
+            fields,
+            repository.get(uriInfo, id, fields, Include.NON_DELETED, false)));
+  }
+
+  @PUT
+  @Path("/{id}/relatedEntities")
+  @Operation(
+      operationId = "addDriveFileRelatedEntities",
+      summary = "Link data assets to a file",
+      description =
+          "Adds the given data assets to the file's relatedEntities, so the file is listed on their"
+              + " pages. An asset already linked is left as it is; an asset that does not exist"
+              + " or is deleted is a 404. Needs EditAll on the file.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The file with its links",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = ContextFile.class))),
+        @ApiResponse(responseCode = "400", description = "A reference is not a data asset"),
+        @ApiResponse(responseCode = "404", description = "File or asset not found")
+      })
+  public Response addRelatedEntities(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Id of the file", schema = @Schema(type = "UUID")) @PathParam("id")
+          UUID id,
+      List<EntityReference> assets) {
+    authorizeRelatedEntitiesChange(uriInfo, securityContext, id);
+    repository.linkRelatedEntities(securityContext.getUserPrincipal().getName(), id, assets);
+    return Response.ok(listRow(uriInfo, securityContext, id)).build();
+  }
+
+  @DELETE
+  @Path("/{id}/relatedEntities")
+  @Operation(
+      operationId = "removeDriveFileRelatedEntities",
+      summary = "Unlink data assets from a file",
+      description =
+          "Removes the given data assets from the file's relatedEntities. An asset that is not"
+              + " linked, including one that no longer exists, is ignored. Needs EditAll on the"
+              + " file.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "The file with its links",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = ContextFile.class))),
+        @ApiResponse(responseCode = "404", description = "File not found")
+      })
+  public Response removeRelatedEntities(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Id of the file", schema = @Schema(type = "UUID")) @PathParam("id")
+          UUID id,
+      List<EntityReference> assets) {
+    authorizeRelatedEntitiesChange(uriInfo, securityContext, id);
+    repository.unlinkRelatedEntities(securityContext.getUserPrincipal().getName(), id, assets);
+    return Response.ok(listRow(uriInfo, securityContext, id)).build();
+  }
+
+  /**
+   * EditAll on the file, as an article's usage endpoints ask of the article, and a file its sharing
+   * hides is refused as a read would be
+   * (ADR:2026-12-07-documents-link-data-assets-through-related-entities).
+   */
+  private void authorizeRelatedEntitiesChange(
+      UriInfo uriInfo, SecurityContext securityContext, UUID id) {
+    authorizer.authorize(
+        securityContext,
+        new OperationContext(entityType, MetadataOperation.EDIT_ALL),
+        getResourceContextById(id));
+    ContextFile file =
+        getInternal(
+            uriInfo,
+            securityContext,
+            id,
+            ContextFileVisibility.guardFields(""),
+            Include.NON_DELETED);
+    ContextFileVisibility.enforceVisibility(file, securityContext);
   }
 
   private Asset resolveAsset(ContextFile file) {

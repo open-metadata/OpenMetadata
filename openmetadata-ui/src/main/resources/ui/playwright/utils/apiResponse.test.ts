@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { expect, test } from '@playwright/test';
+import { APIRequestContext, expect, test } from '@playwright/test';
 import { createServer } from 'http';
 import { AddressInfo } from 'net';
 import { DataProduct } from '../support/domain/DataProduct';
@@ -197,3 +197,60 @@ for (const status of [404, 500, 503]) {
     }
   });
 }
+
+for (const { retryStatus, dropped } of [
+  { retryStatus: 200, dropped: 1 },
+  { retryStatus: 404, dropped: 1 },
+  { retryStatus: 200, dropped: 2 },
+]) {
+  test(`fixture cleanup after ${dropped} dropped socket(s) then HTTP ${retryStatus}`, async ({
+    playwright,
+  }) => {
+    let requests = 0;
+    const server = createServer((request, response) => {
+      requests++;
+      if (requests <= dropped) {
+        request.socket.destroy();
+      } else {
+        response.writeHead(retryStatus);
+        response.end();
+      }
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, '127.0.0.1', resolve)
+    );
+    const apiContext = await playwright.request.newContext({
+      baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    });
+    try {
+      const result = deleteFixtureEntity(apiContext, '/api/v1/tables/fixture');
+      if (dropped > 1) {
+        await expect(result).rejects.toThrow(/socket hang up|ECONNRESET/);
+      } else {
+        expect((await result).status()).toBe(retryStatus);
+      }
+      expect(requests).toBe(2);
+    } finally {
+      await apiContext.dispose();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve()))
+      );
+    }
+  });
+}
+
+test('fixture cleanup does not retry an error that is not a dropped socket', async () => {
+  let calls = 0;
+  const apiContext = {
+    delete: async () => {
+      calls++;
+
+      throw new Error('apiRequestContext.delete: Invalid URL');
+    },
+  } as unknown as APIRequestContext;
+
+  await expect(
+    deleteFixtureEntity(apiContext, '/api/v1/tables/fixture')
+  ).rejects.toThrow('Invalid URL');
+  expect(calls).toBe(1);
+});
