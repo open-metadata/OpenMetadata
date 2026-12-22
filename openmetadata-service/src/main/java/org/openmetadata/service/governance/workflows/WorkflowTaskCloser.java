@@ -3,11 +3,13 @@ package org.openmetadata.service.governance.workflows;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.engine.TaskService;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.TaskCategory;
+import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.util.EntityUtil;
 
@@ -102,7 +104,21 @@ public class WorkflowTaskCloser {
 
   /** Cancels each of {@code taskIds} that is not already resolved. */
   public void closeTasks(List<UUID> taskIds, String closedBy, String comment) {
-    taskIds.forEach(taskId -> closeOpenTask(taskId, closedBy, comment));
+    taskIds.forEach(
+        taskId ->
+            closeOpenTask(
+                taskId, closedBy, comment, status -> !TaskRepository.isTerminalStatus(status)));
+  }
+
+  /**
+   * Cancels each of {@code taskIds} that is still undecided, leaving a decided one as it is: an
+   * access request Granted, Approved or awaiting a manual revoke still holds access at its source,
+   * and cancelling it would hide that access.
+   */
+  public void closeUndecidedTasks(List<UUID> taskIds, String closedBy, String comment) {
+    taskIds.forEach(
+        taskId ->
+            closeOpenTask(taskId, closedBy, comment, TaskRepository.OPEN_TASK_STATUSES::contains));
   }
 
   private List<UUID> findTaskIds(String processInstanceId) {
@@ -131,21 +147,26 @@ public class WorkflowTaskCloser {
    * (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change). A task this
    * thread is still resolving is closed when that resolution ends, if it leaves the task undecided.
    */
-  private void closeOpenTask(UUID taskId, String closedBy, String comment) {
+  private void closeOpenTask(
+      UUID taskId, String closedBy, String comment, Predicate<TaskEntityStatus> isClosable) {
     try {
-      workflowUnit.task(taskId, null).locked(task -> closeUnlessDecided(task, closedBy, comment));
+      workflowUnit
+          .task(taskId, null)
+          .locked(task -> closeUnlessDecided(task, closedBy, comment, isClosable));
     } catch (RuntimeException e) {
       // Best effort by contract: one task that cannot be closed must not block the others.
       LOG.warn("[WorkflowTerminate] Could not close task {}", taskId, e);
     }
   }
 
-  private void closeUnlessDecided(Task task, String closedBy, String comment) {
+  private void closeUnlessDecided(
+      Task task, String closedBy, String comment, Predicate<TaskEntityStatus> isClosable) {
     if (task != null) {
       if (task.getCategory() == TaskCategory.Approval) {
         taskRepository.closeIfStillOpen(task.getId(), closedBy, comment);
-      } else if (!TaskRepository.isTerminalStatus(task.getStatus())) {
-        // Access granted in a terminated run is still waiting on fulfillment or revocation.
+      } else if (isClosable.test(task.getStatus())) {
+        // A terminated run closes access granted in it, which waits on no one else; a redeploy
+        // keeps it, because the access is still live at the source.
         taskRepository.closeTask(task, closedBy, comment);
       }
     }

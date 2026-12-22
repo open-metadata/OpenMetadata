@@ -112,21 +112,6 @@ public final class StatusUpdateTasks {
     return requested;
   }
 
-  /**
-   * Whether a status request's asset is not yet in the stage it requests, read from the database so
-   * a rolled-back write is not mistaken for a move. A failure after the move was saved (its change
-   * event, the lifecycle restart) leaves the asset moved: the request is then resolved, because
-   * approving it again is refused once the asset has left the stage it was raised from.
-   */
-  public static boolean isMoveStillPending(Task task) {
-    return task.getType() == TaskEntityType.StatusUpdate
-        && !requestedStage(task)
-            .equals(
-                stageOf(
-                    Entity.getEntityRepository(task.getAbout().getType())
-                        .find(task.getAbout().getId(), Include.ALL, false)));
-  }
-
   /** The status a request names is the one decided: a resolution cannot change it. */
   public static void requireUnchangedRequest(Task task, Object resolvedPayload) {
     if (task.getType() == TaskEntityType.StatusUpdate && resolvedPayload != null) {

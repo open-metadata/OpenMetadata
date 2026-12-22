@@ -1557,6 +1557,11 @@ public class TaskWorkflowHandler {
           task.getId(),
           e.getMessage(),
           e);
+      if (task.getType() == TaskEntityType.StatusUpdate) {
+        // The stage move is the entire resolution. Failing rolls the resolution back with the
+        // move, so the task stays open and can be approved again.
+        throw e;
+      }
     }
   }
 

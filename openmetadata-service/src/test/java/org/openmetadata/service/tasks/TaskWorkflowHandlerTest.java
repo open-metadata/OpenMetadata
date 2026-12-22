@@ -944,10 +944,10 @@ class TaskWorkflowHandlerTest {
     assertEquals("write failed", thrown.getCause().getMessage());
   }
 
-  // A failure after the move is saved leaves the asset moved, so the request resolves: approving
-  // it again would be refused once the asset has left the stage it was raised from.
+  // A failure after the move is written fails the resolution too, so its transaction rolls the move
+  // back with it: the task stays open and the asset in its stage, and approving it again works.
   @Test
-  void testStatusUpdateApprovalFailingAfterTheMoveIsSavedIsResolved() {
+  void testStatusUpdateApprovalFailingAfterTheMoveIsWrittenKeepsTheTaskOpen() {
     Table draft = orders(EntityStatus.DRAFT);
     Table deprecated = orders(EntityStatus.DEPRECATED).withId(draft.getId());
     EntityRepository<?> tableRepository = tableRepositoryStoring(deprecated);
@@ -959,8 +959,12 @@ class TaskWorkflowHandlerTest {
         .when(changeEventDAO)
         .insert(anyString());
 
-    assertDoesNotThrow(
-        () -> approveStatusMove(draft, tableRepository, collectionDAOWith(changeEventDAO)));
+    InvocationTargetException thrown =
+        assertThrows(
+            InvocationTargetException.class,
+            () -> approveStatusMove(draft, tableRepository, collectionDAOWith(changeEventDAO)));
+
+    assertEquals("event insert failed", thrown.getCause().getMessage());
   }
 
   private static Table orders(EntityStatus stage) {

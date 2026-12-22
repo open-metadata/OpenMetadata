@@ -1,7 +1,7 @@
 # A workflow redeploy closes the tasks of the runs it ends
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-18 (initial); v2 2026-12-22 (tasks closed after the deploy; decided tasks kept; held edits redelivered)
+- **Revisions:** v1 2026-12-18 (initial); v2 2026-12-22 (tasks closed after the deploy; decided tasks kept; held edits redelivered); v3 2026-12-22 (tasks closed once the delete commits)
 - **Deciders:** Governance workflows team
 - **Guard:** `WorkflowApprovalRunIT.redeployCancelsTheRunAndClosesItsOpenTask`, `WorkflowApprovalRunIT.redeployHandsAHeldEditToANewReview`, `WorkflowTaskCloserTest`
 - **Related:** #40982, #40983
@@ -36,3 +36,15 @@ scan, which only retries undelivered requests, never picked it up.
 No open task is left without a run behind it, and the run history says why it ended. The entity
 keeps the status the ended run gave it (a glossary term stays In Review); editing it starts a new
 run with a new task. A workflow delete closes its runs' tasks the same way.
+
+## Amendment
+
+v3 2026-12-22. The delete of the processes and the deploy of the new version commit in one
+transaction, with the definition's own change when there is one: a failure keeps the old
+deployment, its runs and their tasks, never part of them. The tasks are therefore closed once that
+transaction commits, on the same thread and before the redeploy request answers, rather than right
+after the deploy. Closing them inside it would lock each task while the delete holds the engine's
+rows, the reverse of the order a reviewer's resolution takes them in, and a delete that rolls back
+must leave its tasks open. A rolled-back delete discards the close, so the check that kept the
+tasks of processes a failed delete left running is gone. The held edits are still handed back after
+the closes, and closing is still best effort.
