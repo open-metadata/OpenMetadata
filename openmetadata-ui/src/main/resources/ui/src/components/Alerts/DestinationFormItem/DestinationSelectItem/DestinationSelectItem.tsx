@@ -230,6 +230,9 @@ function DestinationSelectItem({
             <div>
               <Select
                 isRequired
+                aria-label={t('label.entity-type-plural', {
+                  entity: t('label.destination'),
+                })}
                 data-testid={`destination-type-select-${id}`}
                 isDisabled={isViewMode}
                 placeholder={t('label.select-field', {
@@ -384,6 +387,7 @@ function DestinationSelectItem({
                 <div>
                   <Select.ComboBox
                     isRequired
+                    aria-label={t('label.destination')}
                     data-testid={`destination-category-select-${id}`}
                     fontSize="sm"
                     isDisabled={isViewMode}

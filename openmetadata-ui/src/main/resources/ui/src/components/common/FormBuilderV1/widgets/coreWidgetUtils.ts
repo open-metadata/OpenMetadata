@@ -38,9 +38,15 @@ export const getWidgetLabel = ({
   return looksLikeRawKey(label) ? getFormDisplayLabel(label) : label;
 };
 
-// A map entry's value has no visible label, so its key names it for assistive tech.
+// A map entry's value, or a field whose label the parent hides, has no visible
+// label, so its key or title names it for assistive tech.
 export const getWidgetAriaProps = ({
+  hideLabel,
   label,
   schema,
-}: Pick<WidgetProps, 'label' | 'schema'>): { 'aria-label'?: string } =>
-  schema && ADDITIONAL_PROPERTY_FLAG in schema ? { 'aria-label': label } : {};
+}: Pick<WidgetProps, 'label' | 'schema'> & {
+  hideLabel?: boolean;
+}): { 'aria-label'?: string } =>
+  hideLabel || (schema && ADDITIONAL_PROPERTY_FLAG in schema)
+    ? { 'aria-label': label }
+    : {};

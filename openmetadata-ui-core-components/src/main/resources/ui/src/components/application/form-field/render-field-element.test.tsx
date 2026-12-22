@@ -61,3 +61,46 @@ describe('renderFieldElement – async select filtering', () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe('renderFieldElement – accessible name', () => {
+  const renderField = (label: ReactNode, placeholder?: string) =>
+    render(
+      <FormWrapper>
+        <Field
+          field={{
+            id: 'owner',
+            name: 'owner',
+            label,
+            placeholder,
+            type: FieldTypes.TEXT,
+          }}
+        />
+      </FormWrapper>
+    );
+
+  it('names the field by a string label', () => {
+    renderField('Owner');
+
+    expect(screen.getByRole('textbox', { name: 'Owner' })).toBeInTheDocument();
+  });
+
+  it('names the field by its visible label when the label is not a string', () => {
+    renderField(
+      <>
+        Owner <span>Team</span>
+      </>
+    );
+
+    expect(
+      screen.getByRole('textbox', { name: 'Owner Team' })
+    ).toBeInTheDocument();
+  });
+
+  it('falls back to the placeholder when the label is empty', () => {
+    renderField('', 'Enter value');
+
+    expect(
+      screen.getByRole('textbox', { name: 'Enter value' })
+    ).toBeInTheDocument();
+  });
+});

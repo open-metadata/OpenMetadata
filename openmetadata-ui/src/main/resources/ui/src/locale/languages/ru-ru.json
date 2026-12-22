@@ -1890,6 +1890,7 @@
     "import-from-odps": "Импортировать из ODPS",
     "import-into": "Импортировать в",
     "import-into-ontology": "Import into ontology",
+    "import-mode": "Режим импорта",
     "import-more": "Импортировать ещё",
     "import-odcs": "Импорт из ODCS",
     "import-odcs-contract": "Импортировать контракт ODCS",

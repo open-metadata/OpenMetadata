@@ -1890,6 +1890,7 @@
     "import-from-odps": "ODPS에서 가져오기",
     "import-into": "가져올 위치",
     "import-into-ontology": "Import into ontology",
+    "import-mode": "가져오기 모드",
     "import-more": "Import more",
     "import-odcs": "ODCS에서 가져오기",
     "import-odcs-contract": "ODCS 계약 가져오기",

@@ -135,6 +135,7 @@ const ParamArrayField: React.FC<ParamArrayFieldProps> = ({
               placeholder: t('message.enter-a-field', { field: label }),
               id: `testCaseFormV1_params_${data.name}_${index}_value`,
               props: {
+                'aria-label': label,
                 'data-testid': `parameter-${data.name}-${index}`,
               },
             } as FieldProp)}

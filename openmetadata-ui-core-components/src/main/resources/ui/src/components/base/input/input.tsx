@@ -336,6 +336,7 @@ export const Input = forwardRef<HTMLInputElement, Omit<InputProps, 'ref'>>(
       fontSize = 'sm',
       'aria-valuemin': ariaValueMin,
       'aria-valuemax': ariaValueMax,
+      'aria-label': ariaLabel,
       placeholder,
       step,
       icon: Icon,
@@ -360,7 +361,7 @@ export const Input = forwardRef<HTMLInputElement, Omit<InputProps, 'ref'>>(
   ) {
     return (
       <TextField
-        aria-label={label ? undefined : placeholder}
+        aria-label={ariaLabel ?? (label ? undefined : placeholder)}
         {...props}
         className={className}>
         {({ isRequired, isInvalid, isDisabled }) => (

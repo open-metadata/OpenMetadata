@@ -1890,6 +1890,7 @@
     "import-from-odps": "Importer depuis ODPS",
     "import-into": "Importer dans",
     "import-into-ontology": "Import into ontology",
+    "import-mode": "Mode d'importation",
     "import-more": "Import more",
     "import-odcs": "Importer depuis ODCS",
     "import-odcs-contract": "Importer un contrat ODCS",

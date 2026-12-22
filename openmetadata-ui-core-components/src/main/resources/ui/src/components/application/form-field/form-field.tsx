@@ -12,7 +12,7 @@
  */
 
 import type { FC, ReactNode } from 'react';
-import { Fragment } from 'react';
+import { Fragment, useId } from 'react';
 import type { RegisterOptions } from 'react-hook-form';
 import { useFormContext } from 'react-hook-form';
 import { Alert } from '@/components/base/alert/alert';
@@ -38,6 +38,9 @@ export const Field: FC<{ field: FieldProp }> = ({ field }) => {
     hasSeparator = false,
   } = field;
 
+  const generatedId = useId();
+  const labelId = `${id ?? generatedId}-label`;
+
   const effectiveRules: RegisterOptions = { ...rules };
   if (required && !effectiveRules.required) {
     effectiveRules.required = true;
@@ -58,6 +61,7 @@ export const Field: FC<{ field: FieldProp }> = ({ field }) => {
           <Fragment key={id}>
             <Box className="tw:gap-[6px]" direction="col" {...fieldDocProps}>
               <FormItemLabel
+                id={labelId}
                 label={label}
                 required={required}
                 tooltip={
@@ -67,7 +71,7 @@ export const Field: FC<{ field: FieldProp }> = ({ field }) => {
                 }
               />
 
-              {renderFieldElement(controller, field)}
+              {renderFieldElement(controller, field, labelId)}
 
               {fieldState.error && (
                 <HintText isInvalid>{fieldState.error.message}</HintText>

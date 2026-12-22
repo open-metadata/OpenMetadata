@@ -405,6 +405,7 @@ const ColumnEditForm = forwardRef<ColumnEditFormHandle, ColumnEditFormProps>(
           </Typography>
           <Input
             isDisabled
+            aria-label={t('label.column-name')}
             data-testid="column-name-input"
             size="sm"
             value={

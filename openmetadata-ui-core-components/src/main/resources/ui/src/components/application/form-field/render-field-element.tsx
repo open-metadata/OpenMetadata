@@ -104,7 +104,8 @@ const acceptAllOptions = () => true;
 
 export const renderFieldElement = (
   controller: UseControllerReturn,
-  fieldConfig: FieldProp
+  fieldConfig: FieldProp,
+  labelId?: string
 ): ReactNode => {
   const { field, fieldState } = controller;
   const { type, id, label, placeholder, props = {} } = fieldConfig;
@@ -126,7 +127,10 @@ export const renderFieldElement = (
     ...rest
   } = props;
   const isInvalid = fieldState.invalid;
-  const ariaLabel = typeof label === 'string' ? label : undefined;
+  const ariaLabel = typeof label === 'string' && label ? label : undefined;
+  // A non-string label (e.g. text plus a badge) can only name the field by reference.
+  const ariaLabelledBy =
+    !ariaLabel && label && typeof label !== 'string' ? labelId : undefined;
   const selectItems = getItems(props);
 
   if (AUTOCOMPLETE_FIELD_TYPES.has(type)) {
@@ -165,6 +169,7 @@ export const renderFieldElement = (
     return (
       <Autocomplete
         aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
         id={id}
         isInvalid={isInvalid}
         items={selectItems}
@@ -198,6 +203,7 @@ export const renderFieldElement = (
       return (
         <Input
           aria-label={ariaLabel}
+          aria-labelledby={ariaLabelledBy}
           id={id}
           isInvalid={isInvalid}
           name={field.name}
@@ -228,6 +234,7 @@ export const renderFieldElement = (
       return (
         <Input
           aria-label={ariaLabel}
+          aria-labelledby={ariaLabelledBy}
           autoComplete="off"
           id={id}
           isInvalid={isInvalid}
@@ -260,6 +267,7 @@ export const renderFieldElement = (
       return (
         <Input
           aria-label={ariaLabel}
+          aria-labelledby={ariaLabelledBy}
           id={id}
           isInvalid={isInvalid}
           name={field.name}
@@ -292,6 +300,7 @@ export const renderFieldElement = (
       return (
         <TextArea
           aria-label={ariaLabel}
+          aria-labelledby={ariaLabelledBy}
           id={id}
           isInvalid={isInvalid}
           name={field.name}
@@ -324,6 +333,7 @@ export const renderFieldElement = (
       return (
         <TextArea
           aria-label={ariaLabel}
+          aria-labelledby={ariaLabelledBy}
           id={id}
           isInvalid={isInvalid}
           name={field.name}
@@ -348,6 +358,7 @@ export const renderFieldElement = (
       return (
         <Toggle
           aria-label={ariaLabel}
+          aria-labelledby={ariaLabelledBy}
           id={id}
           isSelected={field.value ?? false}
           name={field.name}
@@ -368,6 +379,7 @@ export const renderFieldElement = (
       return (
         <Checkbox
           aria-label={ariaLabel}
+          aria-labelledby={ariaLabelledBy}
           id={id}
           isInvalid={isInvalid}
           isSelected={field.value ?? false}
@@ -428,6 +440,7 @@ export const renderFieldElement = (
       return (
         <NativeSelect
           aria-label={ariaLabel}
+          aria-labelledby={ariaLabelledBy}
           id={id}
           name={field.name}
           options={selectItems.map((item) => ({
@@ -459,6 +472,7 @@ export const renderFieldElement = (
       return (
         <Select
           aria-label={ariaLabel}
+          aria-labelledby={ariaLabelledBy}
           id={id}
           isInvalid={isInvalid}
           items={selectItems}

@@ -1890,6 +1890,7 @@
     "import-from-odps": "從 ODPS 匯入",
     "import-into": "匯入至",
     "import-into-ontology": "Import into ontology",
+    "import-mode": "匯入模式",
     "import-more": "Import more",
     "import-odcs": "從 ODCS 匯入",
     "import-odcs-contract": "匯入 ODCS 合約",

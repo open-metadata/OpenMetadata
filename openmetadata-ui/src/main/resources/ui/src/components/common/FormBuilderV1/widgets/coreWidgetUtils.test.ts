@@ -96,6 +96,16 @@ describe('coreWidgetUtils', () => {
     ).toEqual({});
   });
 
+  it('names a field whose visible label is hidden by its parent', () => {
+    expect(
+      getWidgetAriaProps({
+        hideLabel: true,
+        label: 'Client Secret',
+        schema: { type: 'string' },
+      } as never)
+    ).toEqual({ 'aria-label': 'Client Secret' });
+  });
+
   it('formats raw camelCase labels and preserves display labels', () => {
     expect(
       getWidgetLabel({
