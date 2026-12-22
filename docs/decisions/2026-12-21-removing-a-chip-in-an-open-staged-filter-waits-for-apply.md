@@ -10,9 +10,11 @@
 ## Context
 A `FilterSelect` with `triggerDisplay="chips"` shows its values as chips the user can remove. Its
 types said two things: a staged filter commits on Apply, and removing a chip commits immediately.
-In a staged filter the second rule broke the first. Removing a chip called `onChange` with the
-committed values, the parent passed them back, and the open filter took that as an outside change
-and reset the staged set, so every tick made before the removal was lost.
+In a staged filter the second rule broke the first, and every tick made before the removal was lost
+in one of two ways. With focus in the menu, as after a tick, pressing the remove button moved focus
+out and React Aria closed the menu before the click landed. Otherwise the removal called `onChange`
+with the committed values, the parent passed them back, and the open filter took that as an outside
+change and reset the staged set.
 
 ## Decision
 - While a staged filter is open, its chips show the staged set. Removing one edits that set, Apply
@@ -29,6 +31,7 @@ and reset the staged set, so every tick made before the removal was lost.
 
 ## Consequences
 Every edit in an open staged filter follows one rule, the one `TreeSelect` already has. A form that
-hosts one drops a removal that was not applied, as it already drops a tick that was not applied.
-The Context Center memory modal is the one such form today. A form that wants its own Save to be the
-only commit uses the `immediate` mode instead.
+hosts one now drops a removal that was not applied, as it already drops a tick that was not applied;
+before, a removal made without touching the menu was saved. The Context Center memory modal is the
+one such form today. A form that wants its own Save to be the only commit uses the `immediate` mode
+instead.

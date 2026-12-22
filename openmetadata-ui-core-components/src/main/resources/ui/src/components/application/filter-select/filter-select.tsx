@@ -616,9 +616,9 @@ const FilterSelect = ({
     }));
   }, [isChips, nullOption, mergedOptions, chipValues, resolveMissingLabel]);
 
-  // A chip added or removed can make the field a line taller or shorter, which
-  // moves it when the dialog around it is scrolled to its end. That is no
-  // scroll to close on, so the field is compared with where it landed.
+  // Losing a chip can make the field a line shorter, which scrolls a dialog
+  // that is scrolled to its end and moves the field. That is no scroll to close
+  // on, so a scroll is judged from where the field landed.
   useLayoutEffect(() => {
     if (isOpen && isChips) {
       openAnchorRectRef.current = placementRef.current?.getBoundingClientRect();
