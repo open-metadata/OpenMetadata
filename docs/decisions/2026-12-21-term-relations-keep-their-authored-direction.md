@@ -48,10 +48,10 @@ from the wrong side.
     carrying a stored row's id towards the same other term under a compatible type (the stored
     type, or its inverse in either direction) keeps the stored value for each of status and
     provenance it omits, so defaulting cannot reset an approved relation before restore matching
-    sees it; a value carried explicitly wins. A relation with no id, a regenerated or non-matching id, a
-    different other term, or an incompatible type takes the prepare-time defaults for omitted
-    fields, even if it later restores a stored row by deleted-counterpart matching, so omission
-    without the stored id does not preserve stored status or provenance.
+    sees it; a value carried explicitly wins. A relation with no id, a regenerated or
+    non-matching id, a different other term, or an incompatible type takes the prepare-time
+    defaults for omitted fields, even if it later restores a stored row by deleted-counterpart
+    matching, so omission without the stored id does not preserve stored status or provenance.
   - Cardinality: a restored relation is an edit of a stored row, not a new addition, so it is
     skipped when counting additions against both `sourceMax` and `targetMax`; approving an
     incoming relation from its target does not count as a second outgoing relation of the
