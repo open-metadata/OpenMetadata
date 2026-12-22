@@ -37,7 +37,10 @@ import { getColumnByFQN, updateTableColumn } from '../../../rest/tableAPI';
 import { listTestCases } from '../../../rest/testAPI';
 import { calculateTestCaseStatusCounts } from '../../../utils/DataQuality/DataQualityPureUtils';
 import EntityLink from '../../../utils/EntityLink';
-import { getEntityName } from '../../../utils/EntityNameUtils';
+import {
+  getColumnDisplayName,
+  getReadableColumnName,
+} from '../../../utils/EntityNameUtils';
 import { toEntityData } from '../../../utils/EntitySummaryPanelPureUtils';
 import { getErrorText, stringToHTML } from '../../../utils/StringUtils';
 import {
@@ -794,13 +797,13 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
                       'tw:max-w-32 tw:cursor-pointer tw:font-normal tw:text-gray-400 hover:tw:underline':
                         !isLastItem,
                     })}
-                    title={getEntityName(breadcrumb)}
+                    title={getColumnDisplayName(breadcrumb)}
                     onClick={
                       isLastItem
                         ? undefined
                         : () => handleBreadcrumbClick(breadcrumb)
                     }>
-                    {getEntityName(breadcrumb)}
+                    {getColumnDisplayName(breadcrumb)}
                   </Typography.Text>
                   {index < breadcrumbPath.length - 1 && (
                     <ChevronRight
@@ -827,16 +830,16 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
                 <Tooltip
                   mouseEnterDelay={0.5}
                   placement="topLeft"
-                  title={getEntityName(activeColumn)}
+                  title={getColumnDisplayName(activeColumn)}
                   trigger="hover">
                   <Typography.Text
                     ellipsis
                     className="entity-title-link"
                     data-testid="entity-link">
                     {stringToHTML(
-                      (activeColumn as { displayName?: string }).displayName ||
-                        activeColumn.name ||
-                        ''
+                      getColumnDisplayName(
+                        activeColumn as { name?: string; displayName?: string }
+                      )
                     )}
                   </Typography.Text>
                 </Tooltip>
@@ -872,7 +875,7 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
                     className="tw:text-gray-400 tw:text-xs"
                     data-testid="entity-name"
                     ellipsis={{ tooltip: true }}>
-                    {stringToHTML(activeColumn.name || '')}
+                    {stringToHTML(getReadableColumnName(activeColumn.name))}
                   </Typography.Text>
                 )}
             </div>
