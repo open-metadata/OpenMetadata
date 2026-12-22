@@ -76,6 +76,11 @@ class WorkflowApprovalRunIT {
   private static final String WORKFLOW_DEFINITION = "workflowDefinition";
   private static final String TAG = "tag";
   private static final Duration RUN_TIMEOUT = Duration.ofMinutes(3);
+  private static final Duration DEPLOY_TIMEOUT = Duration.ofMinutes(2);
+  private static final Duration TASK_TIMEOUT = Duration.ofMinutes(2);
+  private static final Duration FAN_OUT_TIMEOUT = Duration.ofMinutes(2);
+  private static final Duration SINGLE_TASK_WINDOW = Duration.ofSeconds(5);
+  private static final Duration SINGLE_TASK_TIMEOUT = Duration.ofSeconds(30);
   private static final Duration POLL = Duration.ofSeconds(1);
 
   /** Owner approval on tag creation; takes the workflow name and its trigger filter JSON. */
@@ -365,8 +370,8 @@ class WorkflowApprovalRunIT {
     awaitOpenApprovalTask(client, term.getFullyQualifiedName());
     awaitFanOutCompletedAfter(jobsBeforeOwnerChange, glossary.getId());
     await("the term %s to keep exactly one task, open".formatted(term.getFullyQualifiedName()))
-        .during(Duration.ofSeconds(5))
-        .atMost(Duration.ofSeconds(30))
+        .during(SINGLE_TASK_WINDOW)
+        .atMost(SINGLE_TASK_TIMEOUT)
         .pollInterval(POLL)
         .until(
             () -> taskStatusesAbout(client, term.getFullyQualifiedName()),
@@ -401,7 +406,7 @@ class WorkflowApprovalRunIT {
     final JsonNode created = MAPPER.readTree(request(client, HttpMethod.POST, BASE_PATH, create));
     ns.trackRoot(WORKFLOW_DEFINITION, UUID.fromString(created.path("id").asText()));
     await("workflow %s to deploy".formatted(create.getName()))
-        .atMost(Duration.ofMinutes(2))
+        .atMost(DEPLOY_TIMEOUT)
         .pollInterval(POLL)
         .ignoreExceptions()
         .until(
@@ -493,7 +498,7 @@ class WorkflowApprovalRunIT {
 
   private static Task awaitOpenApprovalTask(OpenMetadataClient client, String entityFqn) {
     return await("an open approval task about %s".formatted(entityFqn))
-        .atMost(Duration.ofMinutes(2))
+        .atMost(TASK_TIMEOUT)
         .pollInterval(POLL)
         .ignoreExceptions()
         .until(() -> openApprovalTasks(client, entityFqn), tasks -> !tasks.isEmpty())
@@ -543,7 +548,7 @@ class WorkflowApprovalRunIT {
 
   private static void awaitFanOutCompletedAfter(long jobId, UUID parentId) {
     await("the inherited-change fan-out under %s to complete".formatted(parentId))
-        .atMost(Duration.ofMinutes(2))
+        .atMost(FAN_OUT_TIMEOUT)
         .pollInterval(POLL)
         .until(() -> completedFanOutJobsAfter(jobId, parentId) > 0);
   }
