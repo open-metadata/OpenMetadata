@@ -691,6 +691,23 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
           : Entity.getEntityReferenceByName(type, fqn, Include.ALL);
     }
 
+    // Found by id: a moved term is not stored under the path its row gives it yet, and the batch
+    // may have stored some of its rows before it failed.
+    @Override
+    protected EntityInterface<?> writeAlone(
+        EntityRepository<EntityInterface<?>> repository, EntityInterface<?> entity) {
+      GlossaryTermRepository terms =
+          (GlossaryTermRepository) Entity.getEntityRepository(GLOSSARY_TERM);
+      EntityInterface<?> written = entity;
+      if (terms.isStored(entity.getId())) {
+        terms.updateEachForImport(
+            List.of((GlossaryTerm) entity), importedBy, ImpersonationContext.getImpersonatedBy());
+      } else {
+        written = super.writeAlone(repository, entity);
+      }
+      return written;
+    }
+
     /**
      * A row that changes the values of a term that exists needs EditPropertyValues on it, on top
      * of what every row needs, so a deny of that operation holds in an import as it does in a patch.

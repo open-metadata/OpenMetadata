@@ -27,5 +27,6 @@ changed parent or name with the bulk write, which leaves descendants and tag usa
 - Each row that moves a term costs more than a bulk-written row.
 - A new term field without a column is kept, and `GlossaryCsvPreservationIT` fails until its fixture
   sets the field.
-- If a batch fails, the import writes its rows one by one as PUTs, as it did before, so an empty
-  style, extension or tags cell in such a batch keeps its stored value.
+- If a batch fails, the import writes its rows again one by one. It finds stored terms by id, since
+  the batch may have moved some of them, and writes them as PATCHes, so a row means the same as it
+  does in a batch and only the rows that cannot be written fail.

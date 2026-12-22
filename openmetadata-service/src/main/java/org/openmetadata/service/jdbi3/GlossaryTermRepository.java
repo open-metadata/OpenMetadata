@@ -4280,12 +4280,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
           renames.stream()
               .map(row -> originals.get(row).getFullyQualifiedName())
               .collect(Collectors.toSet());
-      checkModificationsAllowed(renamed);
-      authorizeImportedDomains(
-          renames.stream().map(originals::get).toList(),
-          renamed,
-          ChangeActor.recorded(updatedBy, impersonatedBy));
-      renamed.forEach(update -> updateOneForImport(update, updatedBy, impersonatedBy));
+      updateEachForImport(renamed, updatedBy, impersonatedBy);
       written = new ArrayList<>(renamed);
       final List<GlossaryTerm> stored =
           others.stream()
@@ -4327,6 +4322,19 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       current = FullyQualifiedName.getParentFQN(current);
     }
     return current != null;
+  }
+
+  boolean isStored(final UUID id) {
+    return dao.exists(dao.getTableName(), id);
+  }
+
+  /** Writes stored terms one by one, whether or not their rows move them. */
+  void updateEachForImport(
+      final List<GlossaryTerm> updates, final String updatedBy, final String impersonatedBy) {
+    checkModificationsAllowed(updates);
+    // The check reads the stored terms by id, so the updates stand for them.
+    authorizeImportedDomains(updates, updates, ChangeActor.recorded(updatedBy, impersonatedBy));
+    updates.forEach(update -> updateOneForImport(update, updatedBy, impersonatedBy));
   }
 
   /** Written as a PATCH, because a PUT keeps the stored value of a cell the file leaves empty. */

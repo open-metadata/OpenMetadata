@@ -2161,9 +2161,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         // Fallback to individual operations
         for (PendingEntityOperation op : ops) {
           try {
-            PutResponse<EntityInterface<?>> response =
-                repository.createOrUpdate(null, op.entity, importedBy);
-            pendingSearchIndexUpdates.add(response.getEntity());
+            pendingSearchIndexUpdates.add(writeAlone(repository, op.entity));
             // Count successful individual operations as passed
             importResult.withNumberOfRowsPassed(importResult.getNumberOfRowsPassed() + 1);
           } catch (Exception ex) {
@@ -2201,6 +2199,12 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         .filter(op -> entityType.equals(op.entityType))
         .<EntityInterface<?>>map(op -> op.entity)
         .toList();
+  }
+
+  /** Writes one row of a batch that failed. */
+  protected EntityInterface<?> writeAlone(
+      EntityRepository<EntityInterface<?>> repository, EntityInterface<?> entity) {
+    return repository.createOrUpdate(null, entity, importedBy).getEntity();
   }
 
   protected boolean hasPendingEntity(String entityType, String fqn) {

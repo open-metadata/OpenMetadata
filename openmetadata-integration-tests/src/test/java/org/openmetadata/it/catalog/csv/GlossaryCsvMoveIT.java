@@ -44,6 +44,7 @@ import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.exception.CatalogExceptionMessage;
 
 /** What a glossary CSV that moves a term does to the other rows of the file and to its assets. */
 @ExtendWith(TestNamespaceExtension.class)
@@ -201,6 +202,51 @@ class GlossaryCsvMoveIT {
     assertEquals(fqn("top"), fqnOf(top));
   }
 
+  // Only the write refuses to move a system term, after the rows before it are stored.
+  @Test
+  void moveThatTheWriteRefusesFailsOnlyItsOwnRow() throws IOException {
+    final String before = createTermUnder("oldParent", "before");
+    final String child = createTermUnder("oldParent.before", "child");
+    final String system =
+        id(
+            post(
+                "/v1/glossaryTerms",
+                "{'name':'system','description':'d','glossary':'%s','provider':'system'}",
+                glossary));
+    final String after = createTermUnder("oldParent", "after");
+    final String table = id(createTable(suffix, label(fqn("oldParent.after"), "Glossary")));
+    final String stays = createTermUnder("oldParent", "stays");
+    patch("/v1/glossaryTerms/" + stays, "style", "{'color':'#fff000'}");
+
+    final JsonNode result =
+        importRows(
+            row("newParent", "before")
+                + row("oldParent.before", "child").replace(",d,", ",edited,")
+                + row("oldParent.before", "added")
+                + row("newParent", "system")
+                + row("newParent", "after")
+                + row("oldParent", "stays"));
+
+    assertEquals(1, result.path("numberOfRowsFailed").asInt(), result.toString());
+    assertTrue(
+        result
+            .path("importResultsCsv")
+            .asText()
+            .contains(
+                CatalogExceptionMessage.systemEntityRenameNotAllowed("system", "glossaryTerm")),
+        result.toString());
+    assertEquals(fqn("system"), fqnOf(system));
+    assertEquals(fqn("newParent.before"), fqnOf(before));
+    assertEquals(fqn("newParent.before.child"), fqnOf(child));
+    assertEquals("edited", get("/v1/glossaryTerms/" + child).path("description").asText());
+    get("/v1/glossaryTerms/name/" + fqn("newParent.before.added"));
+    assertEquals(fqn("newParent.after"), fqnOf(after));
+    assertEquals(
+        fqn("newParent.after"),
+        get("/v1/tables/" + table + "?fields=tags").at("/tags/0/tagFQN").asText());
+    assertTrue(get("/v1/glossaryTerms/" + stays).path("style").isMissingNode());
+  }
+
   @Test
   void rejectedMoveDoesNotRedirectTheRowsOfItsChildren() throws IOException {
     createTermUnder("oldParent", "term");
@@ -278,6 +324,10 @@ class GlossaryCsvMoveIT {
       final JsonNode result = importCsv(scope, HEADER + rows, isDryRun);
       assertEquals("success", result.path("status").asText(), result.toString());
     }
+  }
+
+  private JsonNode importRows(final String rows) throws IOException {
+    return importCsv(scope, HEADER + rows, false);
   }
 
   private String row(final String parent, final String name) {
