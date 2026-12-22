@@ -11,7 +11,15 @@
  *  limitations under the License.
  */
 import { APIRequestContext, Page } from '@playwright/test';
+import {
+  EDIT_USER_FOR_TEAM_RULES,
+  OWNER_TEAM_RULES,
+} from '../../constant/permission';
 import { GlobalSettingOptions } from '../../constant/settings';
+import { PolicyClass } from '../../support/access-control/PoliciesClass';
+import { RolesClass } from '../../support/access-control/RolesClass';
+import { DataProduct } from '../../support/domain/DataProduct';
+import { Domain } from '../../support/domain/Domain';
 import { EntityTypeEndpoint } from '../../support/entity/Entity.interface';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test as base } from '../../support/fixtures/base';
@@ -27,35 +35,53 @@ import {
   redirectToHomePage,
   toastNotification,
   uuid,
+  visitOwnProfilePage,
 } from '../../utils/common';
+import { safeDelete } from '../../utils/domainIsolationUtils';
 import {
   addMultiOwner,
   waitForAllLoadersToDisappear,
 } from '../../utils/entity';
-import { getCellByName } from '../../utils/scopedLocators';
+import { getCellByName, getRowByName } from '../../utils/scopedLocators';
 import { settingClick } from '../../utils/sidebar';
 import {
   addEmailTeam,
+  addTeamHierarchy,
   addTeamOwnerToEntity,
+  addUserInTeam,
   addUserTeam,
   checkTeamTabCount,
   createTeam,
+  executionOnOwnerGroupTeam,
+  executionOnOwnerTeam,
+  getNewTeamDetails,
   hardDeleteTeam,
   openAddTeamModal,
   searchTeam,
   softDeleteTeam,
+  verifyAssetsInTeamsPage,
   verifyTeamListingAssetCount,
 } from '../../utils/team';
+import { selectTeamInPicker } from '../../utils/userDetails';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 
 base.describe.configure({ mode: 'serial' });
-
+const id = uuid();
 const dataConsumerUser = new UserClass();
 const editOnlyUser = new UserClass(); // this user will have only editUser permission in team
 const ownerUser = new UserClass();
 
+let team = new TeamClass();
+let team2 = new TeamClass();
+let team3 = new TeamClass();
+let team4 = new TeamClass();
+const policy = new PolicyClass();
+const role = new RolesClass();
 const user = new UserClass();
+const user2 = new UserClass();
 const userName = user.data.email.split('@')[0];
+const domain = new Domain();
+const dataProduct = new DataProduct([domain]);
 
 type CsvExportResponse = {
   jobId: string;
@@ -400,6 +426,157 @@ test.describe('Teams Page', () => {
     });
   });
 
+  test('Create a new public team', async ({ page }) => {
+    // Full UI create flow plus per-test admin login: nightly runs measured
+    // 66-84s under load against the 60s default budget (all three attempts of
+    // run 35066461002 timed out just past it).
+    test.slow();
+
+    await settingClick(page, GlobalSettingOptions.TEAMS);
+
+    await openAddTeamModal(page);
+    const { apiContext, afterAction } = await getApiContext(page);
+
+    try {
+      const publicTeam = await createTeam(page, true, {
+        name: `pw-public-team-${uuid()}`,
+        displayName: `PW Public ${uuid()}`,
+        email: `pwpublic${uuid()}@example.com`,
+      });
+      const publicTeamFqn =
+        publicTeam.fullyQualifiedName ?? `Organization.${publicTeam.name}`;
+      const createdTeamResponse = await apiContext.get(
+        `/api/v1/teams/name/${encodeURIComponent(publicTeamFqn)}?include=all`
+      );
+      const createdTeam = await createdTeamResponse.json();
+
+      expect(createdTeam.isJoinable).toBe(true);
+
+      await apiContext.delete(
+        `/api/v1/teams/${createdTeam.id}?hardDelete=true&recursive=true`
+      );
+    } finally {
+      await afterAction().catch(() => undefined);
+    }
+  });
+
+  test('Create a new private team and check if its visible to admin in teams selection dropdown on user profile', async ({
+    page,
+  }) => {
+    const { apiContext, afterAction } = await getApiContext(page);
+    const privateTeam = new TeamClass({
+      name: `pw-private-team-${uuid()}`,
+      displayName: `PW Private ${uuid()}`,
+      description: 'Private team for profile visibility validation',
+      teamType: 'Group',
+      isJoinable: false,
+      users: [],
+    });
+
+    try {
+      await privateTeam.create(apiContext);
+      const teamName = privateTeam.responseData.name ?? privateTeam.data.name;
+      const teamDisplayName =
+        privateTeam.responseData.displayName ?? privateTeam.data.displayName;
+      const privateTeamFqn =
+        privateTeam.responseData.fullyQualifiedName ??
+        `Organization.${teamName}`;
+      const createdTeamResponse = await apiContext.get(
+        `/api/v1/teams/name/${encodeURIComponent(privateTeamFqn)}?include=all`
+      );
+      const createdTeam = await createdTeamResponse.json();
+
+      expect(createdTeam.isJoinable).toBe(false);
+
+      await visitOwnProfilePage(page);
+
+      await page.getByTestId('edit-teams-button').click();
+
+      await expect(
+        page.getByTestId('profile-teams-edit-popover')
+      ).toBeVisible();
+
+      await selectTeamInPicker(page, teamDisplayName);
+
+      const patchUserPromise = page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/v1/users/') &&
+          !response.url().includes('/api/v1/users/name/') &&
+          response.request().method() === 'PATCH'
+      );
+      await page.getByTestId('teams-edit-save-btn').click();
+      const patchResponse = await patchUserPromise;
+      expect(patchResponse.status()).toBe(200);
+
+      await expect(
+        page.getByTestId('profile-teams-edit-popover')
+      ).not.toBeVisible();
+
+      await waitForAllLoadersToDisappear(page);
+
+      // The teams chip only renders the first USER_DATA_SIZE entries; the rest
+      // are not in the DOM until the "+N more" tag is expanded.
+      const teamsCard = page.getByTestId('user-profile-teams');
+      const showMoreTeams = teamsCard.getByTestId('plus-more-count');
+      if (await showMoreTeams.isVisible()) {
+        await showMoreTeams.click();
+      }
+
+      const teamChip = teamsCard.getByTestId(`${teamName}-link`);
+
+      await expect(teamChip).toBeVisible();
+
+      const teamPageResponse = page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/v1/teams/name/') &&
+          response.request().method() === 'GET'
+      );
+      await teamChip.click();
+      const teamPageResult = await teamPageResponse;
+
+      expect(teamPageResult.status()).toBe(200);
+
+      await waitForAllLoadersToDisappear(page);
+
+      await expect(page.getByTestId('team-heading')).toContainText(
+        teamDisplayName
+      );
+    } finally {
+      await privateTeam.delete(apiContext).catch(() => undefined);
+      await afterAction().catch(() => undefined);
+    }
+  });
+
+  test('Permanently deleting a team without soft deleting should work properly', async ({
+    page,
+  }) => {
+    // Per-test admin login, a settings navigation that reloads the whole
+    // Organization listing, and the two-step hard-delete flow: 20s on the
+    // release lane, but run 35144854437 (main, both databases) measured every
+    // attempt past the 60s default and timed out waiting for the team link.
+    test.slow();
+
+    const { apiContext, afterAction } = await getApiContext(page);
+    const team = new TeamClass();
+    await team.create(apiContext);
+    await settingClick(page, GlobalSettingOptions.TEAMS);
+    const getTeamResponse = page.waitForResponse(`/api/v1/teams/name/*?*`);
+    await page
+      .getByRole('link', { name: team.responseData?.['displayName'] })
+      .click();
+    await getTeamResponse;
+
+    await expect(page.locator('[data-testid="team-heading"]')).toContainText(
+      team.responseData?.['displayName']
+    );
+
+    await hardDeleteTeam(
+      page,
+      team.responseData?.['displayName'] ?? team.data.name
+    );
+    await afterAction();
+  });
+
   test('Export team', async ({ page }) => {
     const { apiContext, afterAction } = await getApiContext(page);
     const id = uuid();
@@ -508,5 +685,445 @@ test.describe('Teams Page', () => {
       await team4.delete(apiContext);
       await afterAction();
     }
+  });
+
+  test('Delete a user from the table', async ({ page }) => {
+    const { apiContext, afterAction } = await getApiContext(page);
+    const id = uuid();
+
+    const table1 = new TableClass();
+
+    const team1 = new TeamClass({
+      name: `pw%percent-${id}`,
+      displayName: `pw team percent ${id}`,
+      description: 'playwright team with percent description',
+      teamType: 'Group',
+    });
+
+    await table1.create(apiContext);
+    await team1.create(apiContext);
+
+    await addTeamOwnerToEntity(page, table1, team1);
+    await verifyAssetsInTeamsPage(page, table1, team1, 1);
+
+    // Navigate to users tab and add new user
+    await page.locator('[data-testid="users"]').click();
+
+    const fetchUsersResponse = waitForResponseWithStatus(
+      page,
+      (response) =>
+        response.url().includes('/api/v1/users') &&
+        response.url().includes('limit=25') &&
+        response.request().method() === 'GET',
+      200
+    );
+    await page.locator('[data-testid="add-new-user"]').click();
+    await fetchUsersResponse;
+
+    // Search and select the user
+    await page
+      .locator('[data-testid="selectable-list"] [data-testid="searchbar"]')
+      .fill(user.getUserDisplayName());
+
+    await page
+      .locator('[data-testid="selectable-list"]')
+      .locator('[data-testid="owner-option"]')
+      .filter({ hasText: user.getUserDisplayName() })
+      .click();
+
+    await expect(
+      page
+        .locator('[data-testid="selectable-list"]')
+        .locator('[data-testid="owner-option"]')
+        .filter({ hasText: user.getUserDisplayName() })
+    ).toHaveClass(/active/);
+
+    const updateTeamResponse = page.waitForResponse('/api/v1/users*');
+
+    // Update the team with the new user
+    await page.locator('[data-testid="selectable-list-update-btn"]').click();
+    await updateTeamResponse;
+
+    // Verify the user is added to the team
+    await expect(
+      page.locator(`[data-row-key="${userName.toLowerCase()}"]`)
+    ).toBeVisible();
+
+    await page
+      .locator(`[data-row-key="${userName.toLowerCase()}"]`)
+      .getByTestId('remove-user-btn')
+      .click();
+
+    const updatedTeamResponse = page.waitForResponse('api/v1/users*');
+
+    await page.getByRole('button', { name: 'confirm' }).click();
+    await updatedTeamResponse;
+
+    await expect(
+      page.locator(`[data-row-key="${userName.toLowerCase()}"]`)
+    ).not.toBeVisible();
+
+    await afterAction();
+  });
+
+  test('Verify breadcrumb navigation for a team with a dot in its name', async ({
+    page,
+  }) => {
+    const team1Details = getNewTeamDetails(`test.department-${uuid()}`);
+    const team2Details = getNewTeamDetails(`test.team-${uuid()}`);
+
+    await settingClick(page, GlobalSettingOptions.TEAMS);
+    await addTeamHierarchy(page, team1Details, 0);
+
+    await page.getByRole('link', { name: team1Details.displayName }).click();
+    await waitForAllLoadersToDisappear(page);
+    await addTeamHierarchy(page, team2Details, 1, true);
+
+    await page.getByRole('link', { name: team2Details.displayName }).click();
+    await waitForAllLoadersToDisappear(page);
+
+    await expect(page.getByTestId('team-heading')).toContainText(
+      team2Details.displayName
+    );
+
+    await page.getByRole('link', { name: team1Details.displayName }).click();
+    await waitForAllLoadersToDisappear(page);
+
+    await expect(page.getByTestId('team-heading')).toContainText(
+      team1Details.displayName
+    );
+    await expect(
+      page.getByTestId('team-hierarchy-table').getByRole('link')
+    ).toContainText(team2Details.displayName);
+
+    await hardDeleteTeam(page, team1Details.name);
+  });
+});
+
+test.describe('Teams Page with EditUser Permission', () => {
+  test.beforeAll('Setup pre-requests', async ({ browser }) => {
+    const { apiContext, afterAction } = await performAdminLogin(browser);
+    await editOnlyUser.create(apiContext);
+
+    const id = uuid();
+    await policy.create(apiContext, EDIT_USER_FOR_TEAM_RULES);
+    await role.create(apiContext, [policy.responseData.name]);
+
+    team = new TeamClass({
+      name: `PW%edit-user-team-${id}`,
+      displayName: `PW Edit User Team ${id}`,
+      description: 'playwright edit user team description',
+      teamType: 'Group',
+      users: [editOnlyUser.responseData.id],
+      defaultRoles: role.responseData.id ? [role.responseData.id] : [],
+    });
+    await team.create(apiContext);
+    await team2.create(apiContext);
+    await user.create(apiContext);
+    await user2.create(apiContext);
+    await afterAction();
+  });
+
+  test.afterAll('Cleanup', async ({ browser }) => {
+    const { apiContext, afterAction } = await getDefaultAdminAPIContext(
+      browser
+    );
+    await safeDelete(() => user.delete(apiContext));
+    await safeDelete(() => user2.delete(apiContext));
+    await safeDelete(() => team2.delete(apiContext));
+    await safeDelete(() => team.delete(apiContext));
+    await safeDelete(() => role.delete(apiContext));
+    await safeDelete(() => policy.delete(apiContext));
+    await safeDelete(() => editOnlyUser.delete(apiContext));
+    await afterAction();
+  });
+
+  test.beforeEach('Visit Home Page', async ({ editOnlyUserPage }) => {
+    await redirectToHomePage(editOnlyUserPage);
+    await team2.visitTeamPage(editOnlyUserPage);
+  });
+
+  test('Add and Remove User for Team', async ({ editOnlyUserPage }) => {
+    await test.step('Add user in Team from the placeholder', async () => {
+      await addUserInTeam(editOnlyUserPage, user);
+    });
+
+    await test.step('Add user in Team for the header manage area', async () => {
+      await addUserInTeam(editOnlyUserPage, user2);
+    });
+
+    await test.step('Remove user from Team', async () => {
+      await getRowByName(editOnlyUserPage, userName)
+        .getByTestId('remove-user-btn')
+        .click();
+
+      const userResponse = waitForResponseWithStatus(
+        editOnlyUserPage,
+        (response) =>
+          response.url().includes('/api/v1/users?fields=') &&
+          response.request().method() === 'GET',
+        200
+      );
+      await editOnlyUserPage.getByRole('button', { name: 'Confirm' }).click();
+      await userResponse;
+
+      await expect(
+        editOnlyUserPage.locator(`[data-testid="${userName.toLowerCase()}"]`)
+      ).not.toBeVisible();
+    });
+  });
+});
+
+test.describe('Teams Page with Data Consumer User', () => {
+  test.beforeAll('Setup pre-requests', async ({ browser }) => {
+    const { apiContext, afterAction } = await performAdminLogin(browser);
+    await dataConsumerUser.create(apiContext);
+    await user.create(apiContext);
+    await policy.create(apiContext, EDIT_USER_FOR_TEAM_RULES);
+    await role.create(apiContext, [policy.responseData.name]);
+
+    team = new TeamClass({
+      name: `PW%-data-consumer-team-${id}`,
+      displayName: `PW Data Consumer Team ${id}`,
+      description: 'playwright data consumer team description',
+      teamType: 'Group',
+      users: [user.responseData.id],
+      defaultRoles: role.responseData.id ? [role.responseData.id] : [],
+    });
+    await team.create(apiContext);
+    await team2.create(apiContext);
+    await afterAction();
+  });
+
+  test.beforeEach('Visit Home Page', async ({ dataConsumerPage }) => {
+    await redirectToHomePage(dataConsumerPage);
+  });
+
+  test('Should not have edit access on team page with no data available', async ({
+    dataConsumerPage,
+  }) => {
+    await team2.visitTeamPage(dataConsumerPage);
+
+    await expect(
+      dataConsumerPage.getByTestId('edit-team-name')
+    ).not.toBeVisible();
+    await expect(dataConsumerPage.getByTestId('add-domain')).not.toBeVisible();
+    // Only data assets can be claimed, so an unowned team offers no owner edit.
+    await expect(dataConsumerPage.getByTestId('edit-owner')).not.toBeVisible();
+    await expect(dataConsumerPage.getByTestId('edit-email')).not.toBeVisible();
+    await expect(
+      dataConsumerPage.getByTestId('edit-team-subscription')
+    ).not.toBeVisible();
+    await expect(
+      dataConsumerPage.getByTestId('manage-button')
+    ).not.toBeVisible();
+
+    await expect(dataConsumerPage.getByTestId('join-teams')).toBeVisible();
+
+    // User Tab
+    await expect(
+      dataConsumerPage.getByTestId('add-new-user')
+    ).not.toBeVisible();
+    await expect(
+      dataConsumerPage.getByTestId('permission-error-placeholder')
+    ).toBeVisible();
+
+    // Asset Tab
+    const assetResponse = dataConsumerPage.waitForResponse(
+      '/api/v1/search/query?**'
+    );
+    await dataConsumerPage.getByTestId('assets').click();
+    await assetResponse;
+
+    await expect(
+      dataConsumerPage.getByTestId('add-placeholder-button')
+    ).not.toBeVisible();
+    await expect(
+      dataConsumerPage.getByText('No assets linked yet')
+    ).toBeVisible();
+
+    // Role Tab
+    await dataConsumerPage.getByTestId('roles').click();
+
+    await expect(
+      dataConsumerPage.getByTestId('add-placeholder-button')
+    ).not.toBeVisible();
+    await expect(
+      dataConsumerPage.getByTestId('permission-error-placeholder')
+    ).toBeVisible();
+
+    // Policies Tab
+    await dataConsumerPage.getByTestId('policies').click();
+
+    await expect(
+      dataConsumerPage.getByTestId('add-placeholder-button')
+    ).not.toBeVisible();
+    await expect(
+      dataConsumerPage.getByTestId('permission-error-placeholder')
+    ).toBeVisible();
+  });
+
+  test('Should not have edit access on team page with data available', async ({
+    dataConsumerPage,
+  }) => {
+    await team.visitTeamPage(dataConsumerPage);
+
+    // User Tab
+    await expect(
+      dataConsumerPage.getByTestId('add-new-user')
+    ).not.toBeVisible();
+
+    // Role Tab
+    await dataConsumerPage.getByTestId('roles').click();
+
+    await expect(dataConsumerPage.getByTestId('add-role')).not.toBeVisible();
+
+    // Policies Tab
+    await dataConsumerPage.getByTestId('policies').click();
+
+    await expect(dataConsumerPage.getByTestId('add-policy')).not.toBeVisible();
+  });
+
+  test.afterAll('Cleanup', async ({ browser }) => {
+    const { apiContext, afterAction } = await getDefaultAdminAPIContext(
+      browser
+    );
+    await safeDelete(() => user.delete(apiContext));
+    await safeDelete(() => team2.delete(apiContext));
+    await safeDelete(() => team.delete(apiContext));
+    await safeDelete(() => role.delete(apiContext));
+    await safeDelete(() => policy.delete(apiContext));
+    await safeDelete(() => dataConsumerUser.delete(apiContext));
+    await afterAction();
+  });
+});
+
+test.describe('Teams Page action as Owner of Team', () => {
+  let teamNoOwner = new TeamClass();
+
+  test.beforeAll('Setup pre-requests', async ({ browser }) => {
+    const { apiContext, afterAction } = await performAdminLogin(browser);
+    await ownerUser.create(apiContext);
+    await user.create(apiContext);
+    await policy.create(apiContext, OWNER_TEAM_RULES);
+    await role.create(apiContext, [policy.responseData.name]);
+
+    const ownerDataEntityReference = {
+      displayName: ownerUser.responseData.displayName,
+      fullyQualifiedName: ownerUser.responseData.fullyQualifiedName,
+      id: ownerUser.responseData.id,
+      name: ownerUser.responseData.name,
+      type: 'user',
+    };
+
+    const teamID = uuid();
+    const team2ID = uuid();
+    const team3ID = uuid();
+    const team4ID = uuid();
+    const teamNoOwnerId = uuid();
+
+    team = new TeamClass({
+      name: `PW%-data-owner-team-${teamID}`,
+      displayName: `PW Data Owner Team ${teamID}`,
+      description: 'playwright data consumer team description',
+      teamType: 'BusinessUnit',
+      owners: [ownerDataEntityReference],
+      defaultRoles: role.responseData.id ? [role.responseData.id] : [],
+    });
+    team2 = new TeamClass({
+      name: `PW%-data-owner-team-${team2ID}`,
+      displayName: `PW Data Owner Team ${team2ID}`,
+      description: 'playwright data consumer team description',
+      teamType: 'Department',
+      owners: [ownerDataEntityReference],
+      defaultRoles: role.responseData.id ? [role.responseData.id] : [],
+    });
+    team3 = new TeamClass({
+      name: `PW%-data-owner-team-${team3ID}`,
+      displayName: `PW Data Owner Team ${team3ID}`,
+      description: 'playwright data consumer team description',
+      teamType: 'Division',
+      owners: [ownerDataEntityReference],
+      defaultRoles: role.responseData.id ? [role.responseData.id] : [],
+    });
+    team4 = new TeamClass({
+      name: `PW%-data-owner-team-${team4ID}`,
+      displayName: `PW Data Owner Team ${team4ID}`,
+      description: 'playwright data consumer team description',
+      teamType: 'Group',
+      owners: [ownerDataEntityReference],
+      defaultRoles: role.responseData.id ? [role.responseData.id] : [],
+    });
+    teamNoOwner = new TeamClass({
+      name: `PW%-data-owner-team-${teamNoOwnerId}`,
+      displayName: `PW Data Owner Team ${teamNoOwnerId}`,
+      description: 'playwright data consumer team description',
+      teamType: 'BusinessUnit',
+    });
+
+    await team.create(apiContext);
+    await team2.create(apiContext);
+    await team3.create(apiContext);
+    await team4.create(apiContext);
+    await teamNoOwner.create(apiContext);
+    await domain.create(apiContext);
+    await dataProduct.create(apiContext);
+    await afterAction();
+  });
+
+  test.beforeEach('Visit Home Page', async ({ ownerUserPage }) => {
+    await redirectToHomePage(ownerUserPage);
+  });
+
+  test(`Add New Team in BusinessUnit Team`, async ({ ownerUserPage }) => {
+    await executionOnOwnerTeam(ownerUserPage, team, {
+      domain: domain,
+      email: teamDetails.updatedEmail,
+      user: user.responseData.displayName,
+    });
+  });
+
+  test(`Add New Team in Department Team`, async ({ ownerUserPage }) => {
+    await executionOnOwnerTeam(ownerUserPage, team2, {
+      domain: domain,
+      email: teamDetails.updatedEmail,
+      user: user.responseData.displayName,
+    });
+  });
+
+  test(`Add New Team in Division Team`, async ({ ownerUserPage }) => {
+    await executionOnOwnerTeam(ownerUserPage, team3, {
+      domain: domain,
+      email: teamDetails.updatedEmail,
+      user: user.responseData.displayName,
+    });
+  });
+
+  test(`Add New User in Group Team`, async ({ ownerUserPage }) => {
+    await executionOnOwnerGroupTeam(ownerUserPage, team4, {
+      domain: domain,
+      email: teamDetails.updatedEmail,
+      user,
+      userName,
+    });
+  });
+
+  test.afterAll('Cleanup', async ({ browser }) => {
+    const { apiContext, afterAction } = await getDefaultAdminAPIContext(
+      browser
+    );
+    await safeDelete(() => user.delete(apiContext));
+    await safeDelete(() => dataProduct.delete(apiContext));
+    await safeDelete(() => domain.delete(apiContext));
+    await safeDelete(() => teamNoOwner.delete(apiContext));
+    await safeDelete(() => team4.delete(apiContext));
+    // The owner scenarios create child teams under these unique fixture roots.
+    await safeDelete(() => team3.delete(apiContext, { recursive: true }));
+    await safeDelete(() => team2.delete(apiContext, { recursive: true }));
+    await safeDelete(() => team.delete(apiContext, { recursive: true }));
+    await safeDelete(() => role.delete(apiContext));
+    await safeDelete(() => policy.delete(apiContext));
+    await safeDelete(() => ownerUser.delete(apiContext));
+    await afterAction();
   });
 });

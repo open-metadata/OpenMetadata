@@ -15,13 +15,18 @@ import { APIRequestContext, Page } from '@playwright/test';
 import { expect, test } from '../../support/fixtures/base';
 import { performAdminLogin } from '../../utils/admin';
 import { okJson } from '../../utils/apiResponse';
-import { redirectToHomePage, uuid } from '../../utils/common';
+import {
+  redirectToHomePage,
+  selectOptionWithRetry,
+  uuid,
+} from '../../utils/common';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 import { enableAiAppMode } from '../Utils/appMode';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
-
-// Assigned in beforeAll so a second beforeAll run in the same worker creates a fresh bot.
+// Assigned in beforeAll so a second beforeAll run in the same worker creates fresh bots.
+let BOT_NAME: string;
+let REVOKE_BOT_NAME: string;
 let RESTORE_BOT_NAME: string;
 
 const createBotWithUser = async (
@@ -91,10 +96,14 @@ const searchBot = async (page: Page, term: string) => {
 
 test.describe('Bots Panel in AI Profile Modal', { tag: '@basic' }, () => {
   test.beforeAll(async ({ browser }) => {
+    BOT_NAME = `pw-bot-${uuid()}`;
+    REVOKE_BOT_NAME = `pw-revoke-bot-${uuid()}`;
     RESTORE_BOT_NAME = `pw-restore-bot-${uuid()}`;
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     try {
+      await createBotWithUser(apiContext, BOT_NAME);
+      await createBotWithUser(apiContext, REVOKE_BOT_NAME);
       await createBotWithUser(apiContext, RESTORE_BOT_NAME);
       await okJson(
         await apiContext.delete(
@@ -111,14 +120,55 @@ test.describe('Bots Panel in AI Profile Modal', { tag: '@basic' }, () => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     try {
-      await apiContext.delete(
-        `/api/v1/bots/name/${RESTORE_BOT_NAME}?hardDelete=true`
-      );
+      for (const name of [BOT_NAME, REVOKE_BOT_NAME, RESTORE_BOT_NAME]) {
+        await apiContext.delete(`/api/v1/bots/name/${name}?hardDelete=true`);
+      }
     } catch {
       // best-effort cleanup
     } finally {
       await afterAction();
     }
+  });
+
+  test('should ask for confirmation before revoking a bot token', async ({
+    page,
+  }) => {
+    await goToBotsPanel(page);
+
+    await searchBot(page, REVOKE_BOT_NAME);
+    await page.getByTestId(`bot-link-${REVOKE_BOT_NAME}`).click();
+
+    const revokeButton = page.getByTestId('revoke-button');
+
+    await expect(revokeButton).toBeVisible();
+
+    await revokeButton.click();
+
+    const popover = page.getByTestId('revoke-token-popover');
+
+    await expect(popover).toBeVisible();
+    await expect(popover).toContainText(
+      'Are you sure you want to revoke access for JWT Token?'
+    );
+
+    await page.getByTestId('revoke-token-popover-cancel').click();
+
+    await expect(popover).not.toBeVisible();
+    await expect(revokeButton).toBeVisible();
+
+    await revokeButton.click();
+
+    const revokeResponse = waitForResponseWithStatus(
+      page,
+      (response) =>
+        response.url().includes('/api/v1/users/revokeToken') &&
+        response.request().method() === 'PUT',
+      200
+    );
+    await page.getByTestId('revoke-token-popover-confirm').click();
+    await revokeResponse;
+
+    await expect(page.getByTestId('auth-mechanism')).toBeVisible();
   });
 
   test('should restore a soft-deleted bot from the list', async ({
@@ -207,5 +257,48 @@ test.describe('Bots Panel in AI Profile Modal', { tag: '@basic' }, () => {
     await expect(
       page.getByTestId(`bot-restore-${RESTORE_BOT_NAME}`)
     ).toHaveCount(0);
+  });
+
+  test('should create bot via add form', async ({ page }) => {
+    await goToBotsPanel(page);
+
+    await page.getByTestId('add-bot').click();
+
+    await expect(page.getByTestId('bot-add-form')).toBeVisible();
+
+    const formBotName = `pw-form-bot-${uuid()}`;
+    const formBotEmail = `${formBotName}@test.com`;
+
+    await page.getByTestId('email').getByRole('textbox').fill(formBotEmail);
+    await page
+      .getByTestId('displayName')
+      .getByRole('textbox')
+      .fill(formBotName);
+
+    await selectOptionWithRetry(
+      page.getByTestId('token-expiry').getByRole('button'),
+      page.getByRole('option', { name: '1 hour' })
+    );
+
+    const userResponsePromise = waitForResponseWithStatus(
+      page,
+      (response) =>
+        new URL(response.url()).pathname === '/api/v1/users' &&
+        response.request().method() === 'PUT',
+      'ok'
+    );
+    const botResponsePromise = waitForResponseWithStatus(
+      page,
+      (response) =>
+        new URL(response.url()).pathname === '/api/v1/bots' &&
+        response.request().method() === 'POST',
+      'ok'
+    );
+
+    await page.getByTestId('submit-btn').click();
+    await userResponsePromise;
+    await botResponsePromise;
+
+    await expect(page.getByTestId('bots-list-panel')).toBeVisible();
   });
 });
