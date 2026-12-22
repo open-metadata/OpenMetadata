@@ -1071,13 +1071,23 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     return writer != null && Boolean.TRUE.equals(writer.getIsBot());
   }
 
+  /** For an importer that has not looked the term up: finds the stored one by its name. */
+  public void validateForDryRun(
+      GlossaryTerm entity, Map<String, GlossaryTerm> dryRunCreatedEntities) {
+    if (entity.getParent() != null) {
+      final GlossaryTerm stored = findByNameInGlossary(entity);
+      validateForDryRun(
+          entity, stored == null ? null : stored.getFullyQualifiedName(), dryRunCreatedEntities);
+    }
+  }
+
   /**
    * Performs validation during CSV import (both dry-run and actual import).
    * Checks for circular self-references and move-to-child scenarios to prevent import issues.
    * This validation runs before entity creation/update to catch logical errors early.
    */
   public void validateForDryRun(
-      GlossaryTerm entity, Map<String, GlossaryTerm> dryRunCreatedEntities) {
+      GlossaryTerm entity, String storedFqn, Map<String, GlossaryTerm> dryRunCreatedEntities) {
     if (entity.getParent() == null) {
       return;
     }
@@ -1100,26 +1110,11 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     // First, check in-memory dryRunCreatedEntities for terms created earlier in this batch
     // This avoids redundant DB calls for large batch imports
     GlossaryTerm existingTerm = findTermByNameInBatch(entity, dryRunCreatedEntities);
-
-    // If not found in batch, check DB for pre-existing terms
-    if (existingTerm == null) {
-      String existingTermString =
-          daoCollection
-              .glossaryTermDAO()
-              .getGlossaryTermByNameAndGlossaryIgnoreCase(
-                  entity.getGlossary().getFullyQualifiedName(), entity.getName());
-      if (existingTermString != null && !existingTermString.isEmpty()) {
-        existingTerm = JsonUtils.readValue(existingTermString, GlossaryTerm.class);
-      }
-    }
-
-    if (existingTerm != null && existingTerm.getFullyQualifiedName() != null) {
-      String existingFqn = existingTerm.getFullyQualifiedName();
-      // If the new parent's FQN starts with the existing term's FQN,
-      // then we're trying to move the term under its own descendant
-      if (FullyQualifiedName.isParent(newParentFqn, existingFqn)) {
-        throw new IllegalArgumentException(invalidGlossaryTermMove(existingFqn, newParentFqn));
-      }
+    String existingFqn = existingTerm == null ? storedFqn : existingTerm.getFullyQualifiedName();
+    // If the new parent's FQN starts with the existing term's FQN,
+    // then we're trying to move the term under its own descendant
+    if (existingFqn != null && FullyQualifiedName.isParent(newParentFqn, existingFqn)) {
+      throw new IllegalArgumentException(invalidGlossaryTermMove(existingFqn, newParentFqn));
     }
   }
 
@@ -4228,18 +4223,31 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
   /**
    * The term a CSV row edits: the stored term, so that fields without a column keep their value, or
-   * {@code row} itself when it creates one. A moved term still has its stored name.
+   * {@code row} itself when it creates one. A moved term still has its stored name, and is not in
+   * {@code dataProducts} when its row names the new path.
    */
-  GlossaryTerm startImportRow(final GlossaryTerm row) {
+  GlossaryTerm startImportRow(
+      final GlossaryTerm row, final Map<UUID, List<EntityReference>> dataProducts) {
     final GlossaryTerm stored = findMatchForImport(row);
     if (stored != null) {
       // The stored row holds no references, and importing a deleted term restores it.
+      final List<EntityReference> readAhead = dataProducts.get(stored.getId());
       stored
           .withGlossary(row.getGlossary())
-          .withDataProducts(getDataProducts(stored.getId(), GLOSSARY_TERM))
+          .withDataProducts(
+              readAhead == null ? getDataProducts(stored.getId(), GLOSSARY_TERM) : readAhead)
           .withDeleted(false);
     }
     return stored == null ? row : stored;
+  }
+
+  Map<UUID, List<EntityReference>> getDataProductsByTerm(final List<String> fqns) {
+    final List<GlossaryTerm> terms = dao.findEntityByNames(fqns, Include.ALL);
+    final Map<UUID, List<EntityReference>> dataProducts =
+        batchFetchToIdsOneToMany(
+            terms, Relationship.HAS, Entity.DATA_PRODUCT, Include.NON_DELETED, Include.NON_DELETED);
+    terms.forEach(term -> dataProducts.putIfAbsent(term.getId(), new ArrayList<>()));
+    return dataProducts;
   }
 
   /**
@@ -4362,15 +4370,16 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
     // A glossary term may have been moved to a different parent causing its FQN to change. So check
     // with name field
-    String existingTermJson =
+    return findByNameInGlossary(entity);
+  }
+
+  private GlossaryTerm findByNameInGlossary(final GlossaryTerm term) {
+    final String json =
         daoCollection
             .glossaryTermDAO()
             .getGlossaryTermByNameAndGlossaryIgnoreCase(
-                entity.getGlossary().getFullyQualifiedName(), entity.getName());
-    if (existingTermJson != null && !existingTermJson.isEmpty()) {
-      return JsonUtils.readValue(existingTermJson, GlossaryTerm.class);
-    }
-    return null;
+                term.getGlossary().getFullyQualifiedName(), term.getName());
+    return nullOrEmpty(json) ? null : JsonUtils.readValue(json, GlossaryTerm.class);
   }
 
   @Override

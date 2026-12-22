@@ -437,6 +437,9 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     // Ids by each path a term had when the file first moved one, or was given by a row since.
     // A row may name a parent by any of these.
     private final Map<String, UUID> termIdsByOldFqn = new HashMap<>();
+    // The data products of the stored terms in the next rows, read together.
+    private Map<UUID, List<EntityReference>> dataProducts = Map.of();
+    private int rowsReadAhead = 0;
     // True while no row of this import can have anything to keep or check; computed on the first
     // row and dropped as soon as a row names a property.
     private Boolean withoutProperties;
@@ -462,6 +465,9 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     protected void createEntity(CSVPrinter printer, List<CSVRecord> csvRecords) throws IOException {
       GlossaryTermRepository repository =
           (GlossaryTermRepository) Entity.getEntityRepository(GLOSSARY_TERM);
+      if (recordIndex >= rowsReadAhead) {
+        readDataProductsAhead(repository, csvRecords);
+      }
       CSVRecord csvRecord = getNextRecord(printer, csvRecords);
       if (csvRecord == null) return;
 
@@ -480,16 +486,14 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
         }
       }
 
-      String glossaryTermFqn =
-          nullOrEmpty(parentFqn)
-              ? FullyQualifiedName.build(glossary.getFullyQualifiedName(), csvRecord.get(1))
-              : FullyQualifiedName.add(parentFqn, csvRecord.get(1));
+      String glossaryTermFqn = termFqn(parentFqn, csvRecord.get(1));
       GlossaryTerm glossaryTerm =
           repository.startImportRow(
               new GlossaryTerm()
                   .withGlossary(glossary.getEntityReference())
                   .withName(csvRecord.get(1))
-                  .withFullyQualifiedName(glossaryTermFqn));
+                  .withFullyQualifiedName(glossaryTermFqn),
+              dataProducts);
       String storedFqn = glossaryTerm.getFullyQualifiedName();
 
       glossaryTerm
@@ -514,7 +518,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       // Validate to catch logical errors for both dry run and actual import
       if (processRecord) {
         try {
-          repository.validateForDryRun(glossaryTerm, dryRunCreatedEntities);
+          repository.validateForDryRun(glossaryTerm, storedFqn, dryRunCreatedEntities);
         } catch (Exception ex) {
           importFailure(printer, ex.getMessage(), csvRecord);
           processRecord = false;
@@ -549,6 +553,23 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
           recordMove(storedFqn, glossaryTerm);
         }
       }
+    }
+
+    private String termFqn(String parentFqn, String name) {
+      return nullOrEmpty(parentFqn)
+          ? FullyQualifiedName.build(glossary.getFullyQualifiedName(), name)
+          : FullyQualifiedName.add(parentFqn, name);
+    }
+
+    private void readDataProductsAhead(
+        GlossaryTermRepository repository, List<CSVRecord> csvRecords) {
+      rowsReadAhead = Math.min(recordIndex + DEFAULT_BATCH_SIZE, csvRecords.size());
+      List<String> fqns =
+          csvRecords.subList(recordIndex, rowsReadAhead).stream()
+              .filter(row -> row.size() == HEADERS.size() && !nullOrEmpty(row.get(1)))
+              .map(row -> termFqn(row.get(0), row.get(1)))
+              .toList();
+      dataProducts = repository.getDataProductsByTerm(fqns);
     }
 
     private void recordMove(String storedFqn, GlossaryTerm term) {

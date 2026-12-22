@@ -40,6 +40,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -131,6 +132,22 @@ class GlossaryCsvMoveIT {
 
     assertEquals(fqn("oldParent.child"), fqnOf(child));
     assertEquals(fqn("oldParent.child.leaf"), fqnOf(leaf));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "SELECT fromId, fromEntity, json FROM entity_relationship WHERE toId = :toId",
+        "SELECT json FROM glossary_term_entity WHERE fqnHash LIKE :glossaryHash"
+      })
+  void rowsOfStoredTermsDoNotEachRunTheQuery(final String query) throws IOException {
+    final String rows = rowsUnder("newParent");
+    importFile(rows);
+
+    try (SqlQueryCounter queries = SqlQueryCounter.forRequests(query)) {
+      importCsv(scope, HEADER + rows, true);
+      assertTrue(queries.count() < ROWS_IN_A_BATCH, "queries: " + queries.count());
+    }
   }
 
   @Test
@@ -268,8 +285,12 @@ class GlossaryCsvMoveIT {
   }
 
   private String batchOfNewTerms() {
+    return rowsUnder("");
+  }
+
+  private String rowsUnder(final String parent) {
     return IntStream.range(0, ROWS_IN_A_BATCH)
-        .mapToObj(i -> row("", "filler" + i))
+        .mapToObj(i -> row(parent, "filler" + i))
         .collect(Collectors.joining());
   }
 
