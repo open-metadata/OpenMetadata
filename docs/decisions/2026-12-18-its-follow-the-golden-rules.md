@@ -2,7 +2,8 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-18 (initial) · v2 2026-12-22 (R2c: an IT may count its own requests'
-  statements; R2 is enforced on a frozen baseline)
+  statements; R2 is enforced on a frozen baseline) · v3 2026-12-22 (U1 replaces our own I/O
+  adapters, not third-party types)
 - **Deciders:** Adrià Manero
 - **Guard:** `scripts/harness/check_rule_alignment.py` (check 12 of `make harness-check`), reviewer
 - **Related:** #39679, ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane,
@@ -40,6 +41,7 @@ have to live in the repository. A rule stated in two places drifts, so each is s
 - I1 to I22 are repository rules. None changes an RFC rule; each says how to meet one until its
   kit, check or report exists, or how one applies here.
 - E12 and E13 are added rules.
+- U1 is reworded (v3): the RFC's version reversed its own sources.
 - R2 has three exceptions: R2a (a row no API can produce), R2b (store tests) and R2c (what a
   request costs).
 - I17: a seam not on the RFC 3.6 list needs a decision record here, where U5 asks for a change to
@@ -192,3 +194,15 @@ v2 (2026-12-22): R2 gains a third exception, R2c (what a request costs).
   reach into the server today, and fails any new one. `Entity`'s constants stay allowed until the
   kit has its own, because they are type and field names, not internals. The record said 564
   files were frozen before any check froze them; the count is now the guardrail's.
+
+v3 (2026-12-22): U1 replaces our own I/O adapters, not third-party types.
+
+- Why: U1 read "Mockito only at boundaries we do not own", copied from the RFC. Its sources say
+  the reverse: Freeman and Pryce, "Only mock types that you own"; Google Testing on the Toilet,
+  "Don't Mock Types You Don't Own". A mock of a third-party type encodes guesses about code we do
+  not control.
+- What U1 asks now: a third-party system sits behind an adapter we own; unit tests replace that
+  adapter (a fake, else a mock), and the adapter is tested once against the real system (R2b). Our
+  own in-memory logic still runs real, and a fake still beats a mock.
+- Found on #41023, whose tests replace `SearchRepository` and `SearchGateway`, our adapter to the
+  search engine. The RFC page is corrected to match.
