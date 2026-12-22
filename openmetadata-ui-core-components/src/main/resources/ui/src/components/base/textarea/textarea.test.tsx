@@ -19,7 +19,7 @@ describe('TextAreaBase theme semantics', () => {
   it('draws the resize grip from the semantic border token', () => {
     render(<TextAreaBase aria-label="Description" />);
 
-    const textArea = screen.getByRole('textbox', { name: /^Description/ });
+    const textArea = screen.getByRole('textbox', { name: 'Description' });
 
     expect(textArea).toHaveClass('tw:[&::-webkit-resizer]:text-border-primary');
     expect(textArea.className).toContain(
@@ -34,7 +34,7 @@ describe('TextAreaBase theme semantics', () => {
   it('does not rely on a mask for the resize grip', () => {
     render(<TextAreaBase aria-label="Description" />);
 
-    const textArea = screen.getByRole('textbox', { name: /^Description/ });
+    const textArea = screen.getByRole('textbox', { name: 'Description' });
 
     expect(textArea.className).not.toContain('webkit-resizer]:mask');
     expect(textArea.getAttribute('style') ?? '').not.toContain('--resize');

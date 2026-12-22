@@ -440,7 +440,6 @@ export const renderFieldElement = (
       return (
         <NativeSelect
           aria-label={ariaLabel}
-          aria-labelledby={ariaLabelledBy}
           id={id}
           name={field.name}
           options={selectItems.map((item) => ({

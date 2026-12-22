@@ -104,6 +104,14 @@ describe('coreWidgetUtils', () => {
         schema: { type: 'string' },
       } as never)
     ).toEqual({ 'aria-label': 'Client Secret' });
+
+    expect(
+      getWidgetAriaProps({
+        hideLabel: true,
+        label: 'clientSecret',
+        schema: { type: 'string' },
+      } as never)
+    ).toEqual({ 'aria-label': 'Client Secret' });
   });
 
   it('formats raw camelCase labels and preserves display labels', () => {
