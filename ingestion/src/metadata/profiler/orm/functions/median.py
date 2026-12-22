@@ -21,9 +21,6 @@ from sqlalchemy.sql.sqltypes import DECIMAL, Numeric
 
 from metadata.profiler.metrics.core import CACHE
 from metadata.profiler.orm.registry import Dialects
-from metadata.utils.logger import profiler_logger
-
-logger = profiler_logger()
 
 
 class DimensionalMedianNotSupportedError(ValueError):
