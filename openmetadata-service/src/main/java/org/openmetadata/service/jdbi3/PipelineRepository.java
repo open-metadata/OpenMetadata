@@ -31,7 +31,6 @@ import static org.openmetadata.service.util.EntityUtil.taskMatch;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.google.common.collect.Lists;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
@@ -101,8 +100,6 @@ import org.openmetadata.service.util.RestUtil;
 
 @Slf4j
 public class PipelineRepository extends EntityRepository<Pipeline> {
-  private static final int PIPELINE_BATCH_SIZE = 100;
-  private static final int EXTENSION_PAGE_SIZE = 1000;
   private static final String TASKS_FIELD = "tasks";
   private static final String PIPELINE_UPDATE_FIELDS = "tasks";
   private static final String PIPELINE_PATCH_FIELDS = "tasks";
@@ -1909,7 +1906,8 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
       }
     }
 
-    Lists.partition(summaries, PIPELINE_BATCH_SIZE).forEach(this::populateImpactedAssets);
+    new PipelineImpactLoader(daoCollection.entityExtensionDAO(), daoCollection.tableDAO())
+        .populate(summaries);
 
     // Calculate pagination cursors
     // Note: ResultList constructor handles Base64 encoding, so pass raw offset strings
@@ -2655,67 +2653,10 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
    */
   private List<CollectionDAO.ExtensionWithIdAndSchemaObject> getObservabilityRecords(
       final String pipelineFqn) {
-    final String extension = observabilityKey(pipelineFqn);
+    final String extension = PipelineImpactLoader.observabilityKey(pipelineFqn);
     return daoCollection.entityExtensionDAO().getAllWithExtension(extension).stream()
         .filter(record -> extension.equals(record.getExtension()))
         .toList();
-  }
-
-  private static String observabilityKey(final String pipelineFqn) {
-    return TableRepository.TABLE_PIPELINE_OBSERVABILITY_EXTENSION + "." + pipelineFqn;
-  }
-
-  private void populateImpactedAssets(final List<PipelineSummary> summaries) {
-    final Map<String, PipelineSummary> byExtension = new HashMap<>();
-    for (final PipelineSummary summary : summaries) {
-      byExtension.put(observabilityKey(summary.getPipelineFqn()), summary);
-    }
-    try {
-      loadImpactedAssets(byExtension);
-    } catch (RuntimeException e) {
-      // Preserve the summary endpoint's empty fallback without exposing a partial page of assets.
-      LOG.error("Failed to load impacted assets for {} pipelines", summaries.size(), e);
-      summaries.forEach(summary -> summary.setImpactedAssets(Collections.emptyList()));
-    }
-    summaries.forEach(
-        summary -> summary.setImpactedAssetsCount(summary.getImpactedAssets().size()));
-  }
-
-  private void loadImpactedAssets(final Map<String, PipelineSummary> byExtension) {
-    final List<String> keys = List.copyOf(byExtension.keySet());
-    String afterExtension = "";
-    String afterId = "";
-    List<CollectionDAO.ExtensionKey> page;
-    // A single pipeline can observe more tables than fit in one page.
-    do {
-      page =
-          daoCollection
-              .entityExtensionDAO()
-              .listExtensionKeys(keys, afterExtension, afterId, EXTENSION_PAGE_SIZE);
-      if (!nullOrEmpty(page)) {
-        appendImpactedAssets(page, byExtension);
-        afterExtension = page.getLast().extension();
-        afterId = page.getLast().id().toString();
-      }
-    } while (page.size() == EXTENSION_PAGE_SIZE);
-  }
-
-  private static void appendImpactedAssets(
-      final List<CollectionDAO.ExtensionKey> page, final Map<String, PipelineSummary> byExtension) {
-    final List<UUID> ids = page.stream().map(CollectionDAO.ExtensionKey::id).distinct().toList();
-    final Map<UUID, String> tableFqns = new HashMap<>();
-    for (final EntityReference table :
-        Entity.getEntityReferencesByIds(Entity.TABLE, ids, NON_DELETED)) {
-      tableFqns.put(table.getId(), table.getFullyQualifiedName());
-    }
-    for (final CollectionDAO.ExtensionKey key : page) {
-      // MySQL can return case variants for an IN predicate. Match the stored key exactly.
-      final PipelineSummary summary = byExtension.get(key.extension());
-      final String fqn = tableFqns.get(key.id());
-      if (summary != null && fqn != null) {
-        summary.getImpactedAssets().add(fqn);
-      }
-    }
   }
 
   // The approved-glossary-term guard reads the tags of these inline fields.
