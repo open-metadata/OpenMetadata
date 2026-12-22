@@ -43,6 +43,7 @@ import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
+import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.classification.Tag;
@@ -54,6 +55,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance.WorkflowStatus;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
+import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
@@ -201,9 +203,56 @@ class WorkflowApprovalRunIT {
       }
       """;
 
+  // Enforce mode holds a description edit of the glossary until a reviewer approves it.
+  private static final String HELD_EDIT_REVIEW_WORKFLOW =
+      """
+      {
+        "name": "%s",
+        "displayName": "Held edit review",
+        "description": "Holds description edits until a reviewer approves them",
+        "config": {"storeStageStatus": true},
+        "trigger": {
+          "type": "eventBasedEntity",
+          "config": {
+            "approvalMode": "Enforce",
+            "entityTypes": ["glossary"],
+            "events": ["Updated"],
+            "exclude": [],
+            "include": ["description"],
+            "filter": %s
+          },
+          "output": ["relatedEntity", "updatedBy"]
+        },
+        "nodes": [
+          {"type": "startEvent", "subType": "startEvent", "name": "Start"},
+          {"type": "userTask", "subType": "userApprovalTask", "name": "Approve",
+           "config": {"assignees": {"addReviewers": true, "addOwners": false, "candidates": []},
+                      "approvalThreshold": 1, "rejectionThreshold": 1, "stageId": "review",
+                      "stageDisplayName": "Review", "taskStatus": "Open",
+                      "assigneeStrategy": "reviewers-and-assignees",
+                      "transitionMetadata": [
+                        {"id": "approve", "label": "Approve", "targetStageId": "approved",
+                         "targetTaskStatus": "Approved", "resolutionType": "Approved",
+                         "formRef": "approve", "requiresComment": false},
+                        {"id": "reject", "label": "Reject", "targetStageId": "rejected",
+                         "targetTaskStatus": "Rejected", "resolutionType": "Rejected",
+                         "formRef": "reject", "requiresComment": true}]},
+           "inputNamespaceMap": {"relatedEntity": "global"}},
+          {"type": "endEvent", "subType": "endEvent", "name": "ApprovedEnd"},
+          {"type": "endEvent", "subType": "endEvent", "name": "RejectedEnd"}
+        ],
+        "edges": [
+          {"from": "Start", "to": "Approve"},
+          {"from": "Approve", "to": "ApprovedEnd", "condition": "approve"},
+          {"from": "Approve", "to": "RejectedEnd", "condition": "reject"}
+        ]
+      }
+      """;
+
   /**
    * A redeploy ends the workflow's running runs; the tasks they had open are closed with the reason
-   * and the runs are recorded as CANCELLED (#40983,
+   * and the runs are recorded as CANCELLED, so approving the old task is refused instead of
+   * returning 200 and changing nothing (#40983,
    * ADR:2026-12-18-a-workflow-redeploy-closes-the-tasks-of-the-runs-it-ends).
    */
   @Test
@@ -239,6 +288,64 @@ class WorkflowApprovalRunIT {
             .findFirst()
             .orElseThrow();
     assertEquals(WorkflowStatus.CANCELLED.value(), run.path("status").asText(), run.toString());
+    final OpenMetadataClient assignee =
+        SdkClients.createClient(tagOwner.getName(), tagOwner.getEmail(), new String[] {});
+    final OpenMetadataException approveAfterRedeploy =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                request(
+                    assignee,
+                    HttpMethod.POST,
+                    "/v1/tasks/%s/resolve".formatted(task.getId()),
+                    new ResolveTask().withResolutionType(TaskResolutionType.Approved)),
+            "approving the task the redeploy closed");
+    assertEquals(400, approveAfterRedeploy.getStatusCode(), approveAfterRedeploy.getMessage());
+  }
+
+  /**
+   * A redeploy that ends the review of a held edit hands the edit back to the workflow, so a new run
+   * reviews it, instead of leaving the request pending with no open task (#40983,
+   * ADR:2026-12-18-a-workflow-redeploy-closes-the-tasks-of-the-runs-it-ends).
+   */
+  @Test
+  void redeployHandsAHeldEditToANewReview(TestNamespace ns) throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final User reviewer = createUser(client, "heldreviewer");
+    final User editor = createUser(client, "heldeditor");
+    final Glossary glossary =
+        client
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix("heldEdit"))
+                    .withDescription("Published description")
+                    .withOwners(List.of(editor.getEntityReference()))
+                    .withReviewers(List.of(reviewer.getEntityReference())));
+    final String glossaryFqn = glossary.getFullyQualifiedName();
+    final JsonNode workflow = deploy(client, ns, heldEditReviewWorkflow(glossaryFqn));
+    SdkClients.createClient(editor.getName(), editor.getEmail(), new String[] {})
+        .glossaries()
+        .patch(
+            glossary.getId().toString(),
+            JsonUtils.readTree(
+                """
+                [{"op": "replace", "path": "/description", "value": "Held description"}]
+                """));
+    final UUID endedReview = awaitOpenTasksAbout(client, glossaryFqn).getFirst().getId();
+
+    request(
+        client,
+        HttpMethod.POST,
+        "%s/%s/redeploy".formatted(BASE_PATH, workflow.path("id").asText()));
+
+    await("a new review of the held edit to %s after the redeploy".formatted(glossaryFqn))
+        .atMost(TASK_TIMEOUT)
+        .pollInterval(POLL)
+        .ignoreExceptions()
+        .until(
+            () -> openTasksAbout(client, glossaryFqn).stream().map(Task::getId).toList(),
+            open -> open.size() == 1 && !open.contains(endedReview));
   }
 
   /**
@@ -494,6 +601,32 @@ class WorkflowApprovalRunIT {
                         .value()
                         .equals(own.getFirst().path("status").asText()))
         .getFirst();
+  }
+
+  private static String heldEditReviewWorkflow(String glossaryFqn) {
+    final String otherGlossaries =
+        JsonUtils.pojoToJson(
+            Map.of(
+                "glossary",
+                JsonUtils.pojoToJson(
+                    Map.of("!=", List.of(Map.of("var", "fullyQualifiedName"), glossaryFqn)))));
+    return HELD_EDIT_REVIEW_WORKFLOW.formatted(workflowName("heldEditReview"), otherGlossaries);
+  }
+
+  private static List<Task> awaitOpenTasksAbout(OpenMetadataClient client, String entityFqn) {
+    return await("an open task about %s".formatted(entityFqn))
+        .atMost(TASK_TIMEOUT)
+        .pollInterval(POLL)
+        .ignoreExceptions()
+        .until(() -> openTasksAbout(client, entityFqn), tasks -> !tasks.isEmpty());
+  }
+
+  private static List<Task> openTasksAbout(OpenMetadataClient client, String entityFqn)
+      throws Exception {
+    return client
+        .tasks()
+        .listWithFilters(Map.of("status", TaskEntityStatus.Open.value(), "aboutEntity", entityFqn))
+        .getData();
   }
 
   private static Task awaitOpenApprovalTask(OpenMetadataClient client, String entityFqn) {

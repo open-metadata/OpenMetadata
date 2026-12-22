@@ -54,6 +54,17 @@ class PeriodicBatchFiltersTest {
   }
 
   @Test
+  void anEntityTypeSetToAnEmptyObjectRunsUnfilteredDespiteTheDefault() {
+    assertNull(
+        PeriodicBatchFilters.filterFor(Map.of("table", "{}", "default", QUERY), "table"),
+        "\"{}\" for the type means no filter, not the default");
+    assertEquals(
+        QUERY,
+        PeriodicBatchFilters.filterFor(Map.of("table", "", "default", QUERY), "table"),
+        "an empty value for the type falls back to the default");
+  }
+
+  @Test
   void anEntityTypeMapStoredAsAStringIsReadAsTheMapNotSentAsAQuery() {
     String stored = "{\"table\":\"%s\"}".formatted(QUERY.replace("\"", "\\\""));
 

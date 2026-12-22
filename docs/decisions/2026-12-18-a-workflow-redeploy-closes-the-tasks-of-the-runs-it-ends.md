@@ -1,9 +1,9 @@
 # A workflow redeploy closes the tasks of the runs it ends
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-18 (initial)
+- **Revisions:** v1 2026-12-18 (initial); v2 2026-12-22 (tasks closed after the deploy; decided tasks kept; held edits redelivered)
 - **Deciders:** Governance workflows team
-- **Guard:** `WorkflowApprovalRunIT.redeployCancelsTheRunAndClosesItsOpenTask`
+- **Guard:** `WorkflowApprovalRunIT.redeployCancelsTheRunAndClosesItsOpenTask`, `WorkflowApprovalRunIT.redeployHandsAHeldEditToANewReview`, `WorkflowTaskCloserTest`
 - **Related:** #40982, #40983
 
 ## Context
@@ -20,10 +20,17 @@ A redeploy still ends every running process of the workflow; it is the reset an 
 for. Before the delete, the runs of those processes are recorded as CANCELLED with the reason
 ("Workflow 'X' was redeployed, which ended this run", or "... was deleted ..."), and the ids of the
 tasks they have open are read. The trigger processes are deleted first, so Flowable cascades the
-delete into their main processes and no trigger carries on. Once the processes are gone, the tasks
-are closed as the governance bot with the same reason, through `WorkflowTaskCloser`: a task a
-reviewer is resolving right now is closed when that resolution ends, if it leaves the task
-undecided.
+delete into their main processes and no trigger carries on. Once the processes are gone, and for a
+redeploy once the new version is deployed (so closing tasks never lengthens the time the workflow
+has no live trigger), the tasks are closed as the governance bot with the same reason, through
+`WorkflowTaskCloser`. Only undecided tasks (Open, In Progress, Pending) are closed: an access
+request already Approved, Granted or awaiting a manual revoke keeps its status, because the access
+is still live at its source. A task a reviewer is resolving right now is closed when that
+resolution ends, if it leaves the task undecided. Closing is best effort: a failure is logged and
+never undoes the deploy. A held edit whose review task a redeploy cancelled is handed back to the
+workflow right away (its change request is marked due and delivered), so a new run opens a new
+review; without that, the request stayed Pending and Delivered with no open task, and the recovery
+scan, which only retries undelivered requests, never picked it up.
 
 ## Consequences
 No open task is left without a run behind it, and the run history says why it ended. The entity

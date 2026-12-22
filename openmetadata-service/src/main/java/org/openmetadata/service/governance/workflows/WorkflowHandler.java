@@ -601,13 +601,17 @@ public class WorkflowHandler {
   /**
    * Removes every deployment and running instance of the workflow, then deploys it again. The BPMN is
    * built first, so a definition that cannot be built leaves the current deployment in place.
+   * Returns the ids of the tasks the ended runs had open, so the caller can hand the requests they
+   * reviewed back to the workflow.
    */
-  public void redeploy(WorkflowDefinition workflowDefinition) {
+  public List<UUID> redeploy(WorkflowDefinition workflowDefinition) {
     Workflow workflow = new Workflow(workflowDefinition);
     WorkflowBpmn bpmn = toBpmn(workflow);
-    deleteWorkflowDefinition(
-        workflowDefinition, RUN_ENDED_BY_REDEPLOY.formatted(workflowDefinition.getName()));
+    String reason = RUN_ENDED_BY_REDEPLOY.formatted(workflowDefinition.getName());
+    EndedRuns endedRuns = deleteDeployments(workflowDefinition, reason);
     deploy(workflow, bpmn, !isMigrationContext);
+    // After the deploy, so closing the tasks does not widen the window with no live trigger.
+    return closeTasksOfEndedRuns(endedRuns, reason);
   }
 
   private void deploy(Workflow workflow, WorkflowBpmn bpmn, boolean drainOldVersions) {
@@ -770,17 +774,22 @@ public class WorkflowHandler {
     return !processDefinitions.isEmpty();
   }
 
+  /**
+   * Deletes every deployment and running process of the workflow. The runs those processes belong
+   * to are recorded as CANCELLED, and the tasks they had open and still undecided are closed, so no
+   * open task is left waiting on a process that no longer exists
+   * (ADR:2026-12-18-a-workflow-redeploy-closes-the-tasks-of-the-runs-it-ends).
+   */
   public void deleteWorkflowDefinition(WorkflowDefinition wf) {
-    deleteWorkflowDefinition(wf, RUN_ENDED_BY_DELETE.formatted(wf.getName()));
+    String reason = RUN_ENDED_BY_DELETE.formatted(wf.getName());
+    closeTasksOfEndedRuns(deleteDeployments(wf, reason), reason);
   }
 
   /**
-   * Deletes every deployment and running process of the workflow. The runs those processes belong
-   * to are recorded as CANCELLED with {@code reason}, and the tasks they had open are closed with it,
-   * so no open task is left waiting on a process that no longer exists
-   * (ADR:2026-12-18-a-workflow-redeploy-closes-the-tasks-of-the-runs-it-ends).
+   * Deletes every deployment and running process of the workflow, recording the runs those processes
+   * belong to as CANCELLED with {@code reason}. Returns the ended runs, whose tasks the caller closes.
    */
-  private void deleteWorkflowDefinition(WorkflowDefinition wf, String reason) {
+  private EndedRuns deleteDeployments(WorkflowDefinition wf, String reason) {
     RepositoryService repositoryService = processEngine.getRepositoryService();
     ManagementService managementService = processEngine.getManagementService();
 
@@ -856,7 +865,7 @@ public class WorkflowHandler {
             e.getMessage());
       }
     }
-    closeTasksOfEndedRuns(endedRuns, reason);
+    return endedRuns;
   }
 
   /**
@@ -893,9 +902,21 @@ public class WorkflowHandler {
   }
 
   // Closed only once the processes are gone, so a process a failed delete left running keeps its
-  // tasks open and approvable. A task a reviewer is resolving right now is closed when that
-  // resolution ends, if it leaves the task undecided.
-  private void closeTasksOfEndedRuns(EndedRuns endedRuns, String reason) {
+  // tasks open and approvable. Best effort: the workflow is already deleted or deployed by now, and
+  // a failure here must not undo that.
+  private List<UUID> closeTasksOfEndedRuns(EndedRuns endedRuns, String reason) {
+    List<UUID> endedTaskIds = List.of();
+    try {
+      endedTaskIds = closeUndecidedTasksOfRemovedProcesses(endedRuns, reason);
+    } catch (RuntimeException e) {
+      LOG.warn("Could not close the open tasks of the workflow runs ended: {}", reason, e);
+    }
+    return endedTaskIds;
+  }
+
+  // A task a reviewer is resolving right now is closed when that resolution ends, if it leaves the
+  // task undecided. A decided task (an access request Granted at its source) keeps its status.
+  private List<UUID> closeUndecidedTasksOfRemovedProcesses(EndedRuns endedRuns, String reason) {
     Set<String> survivors = processesStillRunning(endedRuns.openTaskIdsByProcess().keySet());
     if (!survivors.isEmpty()) {
       LOG.warn(
@@ -911,8 +932,10 @@ public class WorkflowHandler {
             .toList();
     if (!openTaskIds.isEmpty()) {
       LOG.info("Closing {} open tasks of the workflow runs ended: {}", openTaskIds.size(), reason);
-      workflowTaskCloser().closeTasks(openTaskIds, WorkflowEventConsumer.GOVERNANCE_BOT, reason);
+      workflowTaskCloser()
+          .closeUndecidedTasks(openTaskIds, WorkflowEventConsumer.GOVERNANCE_BOT, reason);
     }
+    return openTaskIds;
   }
 
   private Set<String> processesStillRunning(Set<String> processInstanceIds) {

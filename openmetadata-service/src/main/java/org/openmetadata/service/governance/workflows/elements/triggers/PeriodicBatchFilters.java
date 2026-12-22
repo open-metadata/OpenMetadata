@@ -13,6 +13,8 @@
  */
 package org.openmetadata.service.governance.workflows.elements.triggers;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -91,11 +93,11 @@ public final class PeriodicBatchFilters {
     return byEntityType;
   }
 
+  // An entity type with no value falls back to the default; one set to "{}" runs unfiltered.
   private static String forEntityType(Map<String, String> byEntityType, String entityType) {
-    String specific = WorkflowTriggerFilters.sanitizeFilterValue(byEntityType.get(entityType));
-    return specific != null
-        ? specific
-        : WorkflowTriggerFilters.sanitizeFilterValue(byEntityType.get(DEFAULT_KEY));
+    String specific = byEntityType.get(entityType);
+    return WorkflowTriggerFilters.sanitizeFilterValue(
+        nullOrEmpty(specific) ? byEntityType.get(DEFAULT_KEY) : specific);
   }
 
   private static boolean isStringifiedQueryOrBlank(Object filters) {
