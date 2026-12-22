@@ -75,7 +75,11 @@ const CreateFolderModal: FC<CreateFolderModalProps> = ({
       isOpen={isOpen}
       onOpenChange={(open) => !open && !isCreating && handleClose()}>
       <Modal>
-        <Dialog showCloseButton width={440} onClose={handleClose}>
+        <Dialog
+          showCloseButton
+          aria-label={t('label.create-new-folder')}
+          width={440}
+          onClose={handleClose}>
           <Dialog.Content className="tw:flex tw:flex-col tw:gap-4 tw:pb-6">
             <div className="tw:bg-brand-primary tw:p-2 tw:mb-2 tw:w-max tw:leading-0 tw:rounded-xl">
               <FolderPlus className="tw:text-fg-brand-primary" size={32} />

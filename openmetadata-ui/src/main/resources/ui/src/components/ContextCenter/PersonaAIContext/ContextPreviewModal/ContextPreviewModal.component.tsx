@@ -514,7 +514,12 @@ export const ContextPreviewModal = ({
         }
       }}>
       <Modal>
-        <Dialog data-testid="persona-context-preview-modal" width={1150}>
+        <Dialog
+          aria-label={t('label.ai-context-for-entity', {
+            entity: personaDisplayName,
+          })}
+          data-testid="persona-context-preview-modal"
+          width={1150}>
           <Box className="tw:max-h-[85vh]" direction="col">
             <Dialog.Header className="tw:flex tw:flex-col tw:gap-3 tw:border-b tw:border-secondary tw:pb-4">
               <Box align="center" gap={4} justify="between">

@@ -51,6 +51,7 @@ const IntakeFormDesignerModal = ({
   return (
     <SlideoutMenu
       isDismissable
+      aria-label={title}
       className="tw:z-9999"
       dialogClassName="tw:overflow-hidden!"
       isOpen={open}

@@ -311,7 +311,11 @@ const TaskActionCommentModal: React.FC<TaskActionCommentModalProps> = ({
       isOpen={open}
       onOpenChange={(isOpen) => !isOpen && handleClose()}>
       <Modal>
-        <Dialog showCloseButton width={512} onClose={handleClose}>
+        <Dialog
+          showCloseButton
+          aria-label={title}
+          width={512}
+          onClose={handleClose}>
           <div ref={dialogRef} onPointerDownCapture={dismissOpenPicker}>
             <Dialog.Header>
               {/* min-w-0 all the way down, so a long subtitle truncates inside

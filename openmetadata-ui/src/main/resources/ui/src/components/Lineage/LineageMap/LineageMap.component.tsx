@@ -774,6 +774,7 @@ const LineageMapOnboardingDialog = ({
       }}>
       <Modal>
         <Dialog
+          aria-label={t('label.lineage-map-onboarding-title')}
           className="lineage-map-onboarding-dialog"
           data-testid="lineage-map-onboarding-dialog"
           width={560}

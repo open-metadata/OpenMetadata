@@ -49,6 +49,7 @@ const TagFormDrawer: FC<TagFormDrawerProps> = ({
 
   return (
     <SlideoutMenu
+      aria-label={tagsFormHeader}
       className="tw:z-999"
       data-testid="tag-form-drawer"
       isOpen={open}

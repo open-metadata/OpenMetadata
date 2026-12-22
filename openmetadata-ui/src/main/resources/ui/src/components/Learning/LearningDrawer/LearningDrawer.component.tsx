@@ -151,6 +151,7 @@ export const LearningDrawer: React.FC<LearningDrawerProps> = ({
     <>
       <SlideoutMenu
         isDismissable
+        aria-label={t('label.entity-resource', { entity: getPageTitle() })}
         data-testid="learning-drawer"
         dialogClassName="tw:gap-0"
         isOpen={open}

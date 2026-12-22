@@ -47,8 +47,13 @@ const ClassificationFormDrawer: FC<ClassificationFormDrawerProps> = ({
     [onClose]
   );
 
+  const title = isEditing
+    ? t('label.edit-entity', { entity: t('label.classification') })
+    : t('label.adding-new-classification');
+
   return (
     <SlideoutMenu
+      aria-label={title}
       className="tw:z-999"
       data-testid="classification-form-drawer"
       isOpen={open}
@@ -58,11 +63,7 @@ const ClassificationFormDrawer: FC<ClassificationFormDrawerProps> = ({
         <>
           <SlideoutMenu.Header data-testid="drawer-header" onClose={close}>
             <Typography as="h4" data-testid="drawer-heading">
-              {isEditing
-                ? t('label.edit-entity', {
-                    entity: t('label.classification'),
-                  })
-                : t('label.adding-new-classification')}
+              {title}
             </Typography>
           </SlideoutMenu.Header>
 

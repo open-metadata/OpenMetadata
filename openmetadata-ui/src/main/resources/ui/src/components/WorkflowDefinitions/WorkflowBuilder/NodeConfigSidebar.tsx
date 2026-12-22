@@ -542,6 +542,7 @@ export const NodeConfigSidebar: React.FC<NodeConfigSidebarProps> = ({
 
   return (
     <SlideoutMenu
+      aria-label={getNodeTitle(node)}
       className="tw:z-9999"
       data-testid="node-config-sidebar"
       isOpen={isOpen}

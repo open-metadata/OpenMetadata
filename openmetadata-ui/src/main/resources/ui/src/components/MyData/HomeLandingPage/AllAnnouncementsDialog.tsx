@@ -183,7 +183,14 @@ const AllAnnouncementsDialog: React.FC<AllAnnouncementsDialogProps> = ({
         }
       }}>
       <Modal>
-        <Dialog showCloseButton dividers="scroll" width={720} onClose={onClose}>
+        <Dialog
+          showCloseButton
+          aria-label={t('label.all-entity', {
+            entity: t('label.announcement-plural'),
+          })}
+          dividers="scroll"
+          width={720}
+          onClose={onClose}>
           {/* Bottom padding keeps a gap under the heading while the list
             scrolls beneath it; the content's own bottom padding keeps the
             last card off the dialog's edge, since there is no footer. */}

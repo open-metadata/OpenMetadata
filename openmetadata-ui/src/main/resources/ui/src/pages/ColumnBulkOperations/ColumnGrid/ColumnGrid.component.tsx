@@ -2555,6 +2555,7 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
   );
 
   const { formDrawer, openDrawer, closeDrawer } = useFormDrawerWithRef({
+    ariaLabel: t('label.edit-entity', { entity: t('label.column') }),
     title: drawerTitle,
     width: '40%',
     closeOnEscape: true,

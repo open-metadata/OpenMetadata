@@ -369,6 +369,7 @@ const RunHistoryDrawer: FC<RunHistoryDrawerProps> = ({
   return (
     <SlideoutMenu
       isDismissable
+      aria-label={agent.name}
       className="tw:z-50"
       data-testid="run-history-drawer"
       dialogClassName="tw:gap-0"

@@ -182,6 +182,7 @@ const TestDefinitionForm: FC<TestDefinitionFormProps> = ({
   );
 
   const { formDrawer } = useFormDrawerWithHook<TestDefinitionFormValues>({
+    ariaLabel: typeof resolvedTitle === 'string' ? resolvedTitle : undefined,
     className: 'test-definition-form-drawer',
     title: drawerTitle,
     hookForm: form,

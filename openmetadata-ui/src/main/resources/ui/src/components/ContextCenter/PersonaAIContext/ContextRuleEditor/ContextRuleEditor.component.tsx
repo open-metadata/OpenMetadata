@@ -845,11 +845,14 @@ export const ContextRuleEditor = ({
     </HookForm>
   );
 
+  const ruleTitle = rule ? t('label.edit-rule') : t('label.add-rule');
+
   const { formDrawer, openDrawer, closeDrawer, isOpen } =
     useFormDrawerWithHook<ContextRule>({
       form: formBody,
       hookForm: form,
       submitLabel: t('label.save-rule'),
+      ariaLabel: ruleTitle,
       title: (
         <Box className="tw:gap-0.5" direction="col">
           <Typography
@@ -857,7 +860,7 @@ export const ContextRuleEditor = ({
             data-testid="form-heading"
             size="text-md"
             weight="medium">
-            {rule ? t('label.edit-rule') : t('label.add-rule')}
+            {ruleTitle}
           </Typography>
           <Typography className="tw:text-tertiary" size="text-sm">
             {t('message.persona-context-rule-subtitle')}

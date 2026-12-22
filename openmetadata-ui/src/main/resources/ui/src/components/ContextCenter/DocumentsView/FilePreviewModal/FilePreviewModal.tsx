@@ -74,7 +74,11 @@ const FilePreviewModal = ({ file, isOpen, onClose }: FilePreviewModalProps) => {
   return (
     <ModalOverlay isOpen={isOpen} onOpenChange={(open) => !open && onClose()}>
       <Modal>
-        <Dialog showCloseButton width={900} onClose={onClose}>
+        <Dialog
+          showCloseButton
+          aria-label={dialogTitle}
+          width={900}
+          onClose={onClose}>
           <Dialog.Header className="tw:border-b tw:border-subtle tw:pb-4 tw:pr-12">
             <Typography
               ellipsis

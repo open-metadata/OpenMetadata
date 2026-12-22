@@ -257,6 +257,7 @@ const ReindexFailures = ({
   return (
     <SlideoutMenu
       isDismissable
+      aria-label={t('label.reindex-failure-plural')}
       data-testid="reindex-failures-drawer"
       isOpen={visible}
       width={900}
