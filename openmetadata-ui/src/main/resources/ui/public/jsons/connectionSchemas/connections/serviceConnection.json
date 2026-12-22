@@ -44,7 +44,7 @@
                     },
                     "openAPISchemaConnection": {
                       "title": "OpenAPI Schema Connection",
-                      "description": "OpenAPI Schema source config. Either a URL or a file path must be provided.",
+                      "description": "OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with awsCredentials).",
                       "oneOf": [
                         {
                           "title": "OpenAPISchemaURL",
@@ -6927,7 +6927,7 @@
                     },
                     "usageLocation": {
                       "title": "Usage Location",
-                      "description": "Location used to query INFORMATION_SCHEMA.JOBS_BY_PROJECT to fetch usage data. You can pass multi-regions, such as `us` or `eu`, or you specific region. Australia and Asia multi-regions are not yet in GA.",
+                      "description": "BigQuery location used for usage and profiler system metrics. Enter a multi-region such as `us` or `eu`, or the name of a single region.",
                       "type": "string",
                       "default": "us"
                     },
@@ -18485,6 +18485,148 @@
                   "additionalProperties": false,
                   "required": [
                     "connection"
+                  ]
+                },
+                {
+                  "title": "SapS4HanaApplicationConnection",
+                  "description": "Logical business entities exposed by SAP S/4HANA OData services over HTTPS.",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.database.SapS4HanaApplicationConnection",
+                  "definitions": {
+                    "sapS4HanaApplicationType": {
+                      "description": "SAP S/4HANA service type",
+                      "type": "string",
+                      "enum": [
+                        "SapS4HanaApplication"
+                      ],
+                      "default": "SapS4HanaApplication"
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "title": "Service Type",
+                      "description": "Service Type",
+                      "default": "SapS4HanaApplication",
+                      "type": "string",
+                      "enum": [
+                        "SapS4HanaApplication"
+                      ]
+                    },
+                    "hostPort": {
+                      "expose": true,
+                      "title": "Host and Port",
+                      "description": "Base URL of the SAP S/4HANA instance (e.g. https://s4hana.example.com).",
+                      "type": "string",
+                      "format": "uri",
+                      "pattern": "^https://"
+                    },
+                    "authType": {
+                      "title": "Authentication Type",
+                      "description": "Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for SAP S/4HANA Cloud.",
+                      "oneOf": [
+                        {
+                          "title": "Basic Auth",
+                          "description": "Username and password credentials for SAP S/4HANA.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaBasicAuth",
+                          "properties": {
+                            "authType": {
+                              "title": "Auth Type",
+                              "description": "Authentication type identifier.",
+                              "type": "string",
+                              "enum": [
+                                "basic"
+                              ],
+                              "default": "basic"
+                            },
+                            "username": {
+                              "title": "Username",
+                              "description": "Username to authenticate with SAP S/4HANA.",
+                              "type": "string"
+                            },
+                            "password": {
+                              "title": "Password",
+                              "description": "Password to authenticate with SAP S/4HANA.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "required": [
+                            "username",
+                            "password"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "title": "OAuth 2.0 Client Credentials",
+                          "description": "OAuth 2.0 client credentials for SAP S/4HANA Cloud.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaOAuthCredentials",
+                          "properties": {
+                            "authType": {
+                              "title": "Auth Type",
+                              "description": "Authentication type identifier.",
+                              "type": "string",
+                              "enum": [
+                                "oauth2"
+                              ],
+                              "default": "oauth2"
+                            },
+                            "clientId": {
+                              "title": "Client ID",
+                              "description": "OAuth 2.0 client ID registered in SAP.",
+                              "type": "string"
+                            },
+                            "clientSecret": {
+                              "title": "Client Secret",
+                              "description": "OAuth 2.0 client secret.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "tokenEndpoint": {
+                              "title": "Token Endpoint",
+                              "description": "OAuth 2.0 token endpoint URL (e.g. /sap/bc/security/oauth2/token).",
+                              "type": "string",
+                              "format": "uri"
+                            }
+                          },
+                          "required": [
+                            "clientId",
+                            "clientSecret",
+                            "tokenEndpoint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "clientNumber": {
+                      "title": "Client Number",
+                      "description": "SAP client number (Mandant), typically a 3-digit string (e.g. '100').",
+                      "type": "string",
+                      "default": "100",
+                      "pattern": "^[0-9]{3}$"
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Metadata Extraction"
+                    },
+                    "services": {
+                      "title": "OData Services",
+                      "description": "Approved service names or absolute paths on the SAP host. Omit to discover services through the SAP Gateway catalog.",
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "uniqueItems": true
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "hostPort",
+                    "authType"
                   ]
                 },
                 {
@@ -35398,7 +35540,7 @@
                 },
                 {
                   "title": "LobsterConnection",
-                  "description": "Lobster Connection Config. Reads the profile exports (QuickReport and per-profile XML exports) that Lobster_data writes, from a local folder, an S3 bucket or an Azure Blob container.",
+                  "description": "Lobster Connection Config. Reads the Lobster_data profiles either from the exports Lobster writes (QuickReport and per-profile XML exports) in a local folder, an S3 bucket or an Azure Blob container, or from a Lobster database, which also holds the run history.",
                   "type": "object",
                   "javaType": "org.openmetadata.schema.services.connections.pipeline.LobsterConnection",
                   "definitions": {
@@ -35426,9 +35568,9 @@
                         "Lobster"
                       ]
                     },
-                    "exportConnection": {
-                      "title": "Lobster Exports Location (Local Path, S3 Bucket or Azure Blob Container)",
-                      "description": "Where the Lobster QuickReport and ExportProfiles XML files are stored.",
+                    "connection": {
+                      "title": "Lobster Connection (Local Path, S3 Bucket, Azure Blob Container or Lobster Database)",
+                      "description": "Where to read the Lobster profiles from: the location of the QuickReport and ExportProfiles XML files, or a Lobster database. Every .xml file in an export location is read, so it must hold only Lobster exports. The database is only read, so a login with read access is enough. Run history is ingested only from the database.",
                       "oneOf": [
                         {
                           "title": "S3 Connection",
@@ -35740,12 +35882,355 @@
                           "title": "Local Export Path",
                           "description": "Folder on the ingestion host that holds the Lobster XML exports. Subfolders are read too.",
                           "type": "string"
+                        },
+                        {
+                          "title": "MssqlConnection",
+                          "description": "Mssql Database Connection Config",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.database.MssqlConnection",
+                          "definitions": {
+                            "mssqlType": {
+                              "description": "Service type.",
+                              "type": "string",
+                              "enum": [
+                                "Mssql"
+                              ],
+                              "default": "Mssql"
+                            },
+                            "mssqlScheme": {
+                              "description": "SQLAlchemy driver scheme options.",
+                              "type": "string",
+                              "enum": [
+                                "mssql+pyodbc",
+                                "mssql+pytds",
+                                "mssql+pymssql"
+                              ],
+                              "default": "mssql+pytds"
+                            }
+                          },
+                          "properties": {
+                            "type": {
+                              "title": "Service Type",
+                              "description": "Service Type",
+                              "default": "Mssql",
+                              "type": "string",
+                              "enum": [
+                                "Mssql"
+                              ]
+                            },
+                            "scheme": {
+                              "title": "Connection Scheme",
+                              "description": "SQLAlchemy driver scheme options.",
+                              "default": "mssql+pytds",
+                              "type": "string",
+                              "enum": [
+                                "mssql+pyodbc",
+                                "mssql+pytds",
+                                "mssql+pymssql"
+                              ]
+                            },
+                            "username": {
+                              "title": "Username",
+                              "description": "Username to connect to MSSQL. This user should have privileges to read all the metadata in MsSQL.",
+                              "type": "string"
+                            },
+                            "password": {
+                              "title": "Password",
+                              "description": "Password to connect to MSSQL.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "hostPort": {
+                              "title": "Host and Port",
+                              "description": "Host and port of the MSSQL service.",
+                              "type": "string"
+                            },
+                            "database": {
+                              "title": "Database",
+                              "description": "Initial database to connect to. Metadata reading is restricted to this database unless Ingest All Databases is enabled, in which case this database is used as the entry point to discover and scan all databases.",
+                              "type": "string"
+                            },
+                            "driver": {
+                              "title": "Driver",
+                              "description": "ODBC driver version in case of pyodbc connection.",
+                              "type": "string",
+                              "default": "ODBC Driver 18 for SQL Server"
+                            },
+                            "encrypt": {
+                              "title": "Encrypt Connection",
+                              "description": "Request SSL/TLS encryption for the MSSQL connection. Honoured directly by mssql+pyodbc. mssql+pytds encrypts only when a CA certificate is supplied in SSL Configuration, and logs a warning otherwise. mssql+pymssql takes no TLS settings at all - encryption is decided by FreeTDS configuration.",
+                              "type": "boolean",
+                              "default": false
+                            },
+                            "trustServerCertificate": {
+                              "title": "Trust Server Certificate",
+                              "description": "Trust the server certificate without validation. Set to false in production to validate server certificates against the certificate authority. On mssql+pytds the certificate chain is always validated against the supplied CA certificate and only the host name check is dropped.",
+                              "type": "boolean",
+                              "default": false
+                            },
+                            "sslConfig": {
+                              "title": "SSL Config",
+                              "description": "Client SSL configuration",
+                              "javaType": "org.openmetadata.schema.security.ssl.SSLConfig",
+                              "mask": true,
+                              "oneOf": [
+                                {
+                                  "title": "Validate SSL Client Config",
+                                  "description": "OpenMetadata Client configured to validate SSL certificates.",
+                                  "type": "object",
+                                  "javaType": "org.openmetadata.schema.security.ssl.ValidateSSLClientConfig",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "caCertificate": {
+                                      "title": "CA Certificate",
+                                      "description": "The CA certificate used for SSL validation.",
+                                      "type": "string",
+                                      "format": "password",
+                                      "accept": [
+                                        ".pem",
+                                        ".crt",
+                                        ".cer"
+                                      ],
+                                      "uiFieldType": "fileOrInput"
+                                    },
+                                    "sslCertificate": {
+                                      "title": "SSL Certificate",
+                                      "description": "The SSL certificate used for client authentication.",
+                                      "type": "string",
+                                      "format": "password",
+                                      "accept": [
+                                        ".pem",
+                                        ".crt",
+                                        ".cer"
+                                      ],
+                                      "uiFieldType": "fileOrInput"
+                                    },
+                                    "sslKey": {
+                                      "title": "SSL Key",
+                                      "description": "The private key associated with the SSL certificate.",
+                                      "type": "string",
+                                      "format": "password",
+                                      "accept": [
+                                        ".pem",
+                                        ".crt",
+                                        ".cer"
+                                      ],
+                                      "uiFieldType": "fileOrInput"
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            "ingestAllDatabases": {
+                              "title": "Ingest All Databases",
+                              "description": "Ingest data from all databases in Mssql. You can use databaseFilterPattern on top of this.",
+                              "type": "boolean",
+                              "default": false
+                            },
+                            "includeSynonyms": {
+                              "title": "Include Synonyms",
+                              "description": "Discover SQL Server synonyms and record them as alternate names (aliases) on the table they resolve to. Also enables alias resolution when building lineage.",
+                              "type": "boolean",
+                              "default": false
+                            },
+                            "schemaFilterPattern": {
+                              "title": "Default Schema Filter Pattern",
+                              "description": "Regex to only include/exclude schemas that matches the pattern.",
+                              "default": {
+                                "includes": [],
+                                "excludes": [
+                                  "^db_.*",
+                                  "^guest$",
+                                  "^information_schema$",
+                                  "^sys$"
+                                ]
+                              },
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                              "properties": {
+                                "includes": {
+                                  "description": "List of strings/regex patterns to match and include only database entities that match.",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "excludes": {
+                                  "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "tableFilterPattern": {
+                              "title": "Default Table Filter Pattern",
+                              "description": "Regex to only include/exclude tables that matches the pattern.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                              "properties": {
+                                "includes": {
+                                  "description": "List of strings/regex patterns to match and include only database entities that match.",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "excludes": {
+                                  "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "databaseFilterPattern": {
+                              "title": "Default Database Filter Pattern",
+                              "description": "Regex to only include/exclude databases that matches the pattern.",
+                              "default": {
+                                "includes": [],
+                                "excludes": [
+                                  "^msdb$",
+                                  "^model$",
+                                  "^tempdb$"
+                                ]
+                              },
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                              "properties": {
+                                "includes": {
+                                  "description": "List of strings/regex patterns to match and include only database entities that match.",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "excludes": {
+                                  "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "storedProcedureFilterPattern": {
+                              "title": "Default Stored Procedure Filter Pattern",
+                              "description": "Regex to only include/exclude stored procedures that matches the pattern.",
+                              "default": {
+                                "includes": [],
+                                "excludes": [
+                                  "^sp_",
+                                  "^xp_",
+                                  "^ms_"
+                                ]
+                              },
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                              "properties": {
+                                "includes": {
+                                  "description": "List of strings/regex patterns to match and include only database entities that match.",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "excludes": {
+                                  "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "connectionOptions": {
+                              "title": "Connection Options",
+                              "javaType": "org.openmetadata.schema.services.connections.database.ConnectionOptions",
+                              "description": "Additional connection options to build the URL that can be sent to service during the connection.",
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "connectionArguments": {
+                              "title": "Connection Arguments",
+                              "javaType": "org.openmetadata.schema.services.connections.database.ConnectionArguments",
+                              "description": "Additional connection arguments such as security or protocol configs that can be sent to service during connection.",
+                              "type": "object",
+                              "additionalProperties": {
+                                ".{1,}": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "supportsMetadataExtraction": {
+                              "description": "Supports Metadata Extraction.",
+                              "type": "boolean",
+                              "default": true,
+                              "title": "Supports Metadata Extraction"
+                            },
+                            "supportsDBTExtraction": {
+                              "description": "Supports DBT Extraction.",
+                              "type": "boolean",
+                              "default": true
+                            },
+                            "supportsProfiler": {
+                              "title": "Supports Profiler",
+                              "description": "Supports Profiler",
+                              "type": "boolean",
+                              "default": true
+                            },
+                            "supportsDatabase": {
+                              "title": "Supports Database",
+                              "description": "The source service supports the database concept in its hierarchy",
+                              "type": "boolean",
+                              "default": true
+                            },
+                            "supportsUsageExtraction": {
+                              "description": "Supports Usage Extraction.",
+                              "type": "boolean",
+                              "default": true
+                            },
+                            "supportsLineageExtraction": {
+                              "description": "Supports Lineage Extraction.",
+                              "type": "boolean",
+                              "default": true
+                            },
+                            "supportsQueryComment": {
+                              "title": "Supports Query Comment",
+                              "description": "For Database Services using SQLAlchemy, True to enable running a comment for all queries run from OpenMetadata.",
+                              "type": "boolean",
+                              "default": true
+                            },
+                            "supportsDataDiff": {
+                              "title": "Supports Data Diff Extraction.",
+                              "description": "Supports the data diff data qualty specification.",
+                              "type": "boolean",
+                              "default": true
+                            },
+                            "queryHistoryTable": {
+                              "title": "Query History Table",
+                              "description": "Table or view to read lineage and usage query history from, instead of Query Store or the plan-cache DMVs. It must expose the columns database_name, query_text, start_time, end_time, duration, schema_name, query_type, user_name and aborted.",
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "database"
+                          ]
                         }
                       ]
                     },
-                    "exportFileFilterPattern": {
-                      "title": "Export File Filter Pattern",
-                      "description": "Regex to include or exclude export files by their path relative to the location root. Only files ending in .xml are read.",
+                    "pipelineFilterPattern": {
+                      "description": "Regex exclude pipelines.",
+                      "title": "Default Pipeline Filter Pattern",
                       "type": "object",
                       "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
                       "properties": {
@@ -35766,6 +36251,12 @@
                       },
                       "additionalProperties": false
                     },
+                    "databaseAliasMap": {
+                      "title": "Database Alias Map",
+                      "description": "JSON object mapping a Lobster database alias to the OpenMetadata database service, or service.database, that holds its tables. A profile's input SQL is then looked up there; an alias that is not listed, or not found, is searched in every lineageInformation.dbServiceNames service. Alias names match in any case. Example: {\"erp_alias\": \"erp_mssql.ERP\"}",
+                      "type": "string",
+                      "default": "{}"
+                    },
                     "hostPort": {
                       "expose": true,
                       "title": "Lobster Web UI URL",
@@ -35782,7 +36273,7 @@
                   },
                   "additionalProperties": false,
                   "required": [
-                    "exportConnection"
+                    "connection"
                   ]
                 }
               ]
@@ -38672,7 +39163,7 @@
                     },
                     "driveId": {
                       "title": "Drive ID",
-                      "description": "SharePoint drive ID. If not provided, default document library will be used",
+                      "description": "SharePoint drive (document library) ID. If not provided, every document library of the site is ingested.",
                       "type": "string"
                     },
                     "connectionOptions": {
@@ -39519,7 +40010,7 @@
                     },
                     "openAPISchemaConnection": {
                       "title": "OpenAPI Schema Connection",
-                      "description": "OpenAPI Schema source config. Either a URL or a file path must be provided.",
+                      "description": "OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with awsCredentials).",
                       "oneOf": [
                         {
                           "title": "OpenAPISchemaURL",
@@ -46402,7 +46893,7 @@
                     },
                     "usageLocation": {
                       "title": "Usage Location",
-                      "description": "Location used to query INFORMATION_SCHEMA.JOBS_BY_PROJECT to fetch usage data. You can pass multi-regions, such as `us` or `eu`, or you specific region. Australia and Asia multi-regions are not yet in GA.",
+                      "description": "BigQuery location used for usage and profiler system metrics. Enter a multi-region such as `us` or `eu`, or the name of a single region.",
                       "type": "string",
                       "default": "us"
                     },
@@ -57960,6 +58451,148 @@
                   "additionalProperties": false,
                   "required": [
                     "connection"
+                  ]
+                },
+                {
+                  "title": "SapS4HanaApplicationConnection",
+                  "description": "Logical business entities exposed by SAP S/4HANA OData services over HTTPS.",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.database.SapS4HanaApplicationConnection",
+                  "definitions": {
+                    "sapS4HanaApplicationType": {
+                      "description": "SAP S/4HANA service type",
+                      "type": "string",
+                      "enum": [
+                        "SapS4HanaApplication"
+                      ],
+                      "default": "SapS4HanaApplication"
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "title": "Service Type",
+                      "description": "Service Type",
+                      "default": "SapS4HanaApplication",
+                      "type": "string",
+                      "enum": [
+                        "SapS4HanaApplication"
+                      ]
+                    },
+                    "hostPort": {
+                      "expose": true,
+                      "title": "Host and Port",
+                      "description": "Base URL of the SAP S/4HANA instance (e.g. https://s4hana.example.com).",
+                      "type": "string",
+                      "format": "uri",
+                      "pattern": "^https://"
+                    },
+                    "authType": {
+                      "title": "Authentication Type",
+                      "description": "Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for SAP S/4HANA Cloud.",
+                      "oneOf": [
+                        {
+                          "title": "Basic Auth",
+                          "description": "Username and password credentials for SAP S/4HANA.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaBasicAuth",
+                          "properties": {
+                            "authType": {
+                              "title": "Auth Type",
+                              "description": "Authentication type identifier.",
+                              "type": "string",
+                              "enum": [
+                                "basic"
+                              ],
+                              "default": "basic"
+                            },
+                            "username": {
+                              "title": "Username",
+                              "description": "Username to authenticate with SAP S/4HANA.",
+                              "type": "string"
+                            },
+                            "password": {
+                              "title": "Password",
+                              "description": "Password to authenticate with SAP S/4HANA.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "required": [
+                            "username",
+                            "password"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "title": "OAuth 2.0 Client Credentials",
+                          "description": "OAuth 2.0 client credentials for SAP S/4HANA Cloud.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaOAuthCredentials",
+                          "properties": {
+                            "authType": {
+                              "title": "Auth Type",
+                              "description": "Authentication type identifier.",
+                              "type": "string",
+                              "enum": [
+                                "oauth2"
+                              ],
+                              "default": "oauth2"
+                            },
+                            "clientId": {
+                              "title": "Client ID",
+                              "description": "OAuth 2.0 client ID registered in SAP.",
+                              "type": "string"
+                            },
+                            "clientSecret": {
+                              "title": "Client Secret",
+                              "description": "OAuth 2.0 client secret.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "tokenEndpoint": {
+                              "title": "Token Endpoint",
+                              "description": "OAuth 2.0 token endpoint URL (e.g. /sap/bc/security/oauth2/token).",
+                              "type": "string",
+                              "format": "uri"
+                            }
+                          },
+                          "required": [
+                            "clientId",
+                            "clientSecret",
+                            "tokenEndpoint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "clientNumber": {
+                      "title": "Client Number",
+                      "description": "SAP client number (Mandant), typically a 3-digit string (e.g. '100').",
+                      "type": "string",
+                      "default": "100",
+                      "pattern": "^[0-9]{3}$"
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Metadata Extraction"
+                    },
+                    "services": {
+                      "title": "OData Services",
+                      "description": "Approved service names or absolute paths on the SAP host. Omit to discover services through the SAP Gateway catalog.",
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "uniqueItems": true
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "hostPort",
+                    "authType"
                   ]
                 },
                 {
@@ -74873,7 +75506,7 @@
                 },
                 {
                   "title": "LobsterConnection",
-                  "description": "Lobster Connection Config. Reads the profile exports (QuickReport and per-profile XML exports) that Lobster_data writes, from a local folder, an S3 bucket or an Azure Blob container.",
+                  "description": "Lobster Connection Config. Reads the Lobster_data profiles either from the exports Lobster writes (QuickReport and per-profile XML exports) in a local folder, an S3 bucket or an Azure Blob container, or from a Lobster database, which also holds the run history.",
                   "type": "object",
                   "javaType": "org.openmetadata.schema.services.connections.pipeline.LobsterConnection",
                   "definitions": {
@@ -74901,9 +75534,9 @@
                         "Lobster"
                       ]
                     },
-                    "exportConnection": {
-                      "title": "Lobster Exports Location (Local Path, S3 Bucket or Azure Blob Container)",
-                      "description": "Where the Lobster QuickReport and ExportProfiles XML files are stored.",
+                    "connection": {
+                      "title": "Lobster Connection (Local Path, S3 Bucket, Azure Blob Container or Lobster Database)",
+                      "description": "Where to read the Lobster profiles from: the location of the QuickReport and ExportProfiles XML files, or a Lobster database. Every .xml file in an export location is read, so it must hold only Lobster exports. The database is only read, so a login with read access is enough. Run history is ingested only from the database.",
                       "oneOf": [
                         {
                           "title": "S3 Connection",
@@ -75215,12 +75848,355 @@
                           "title": "Local Export Path",
                           "description": "Folder on the ingestion host that holds the Lobster XML exports. Subfolders are read too.",
                           "type": "string"
+                        },
+                        {
+                          "title": "MssqlConnection",
+                          "description": "Mssql Database Connection Config",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.database.MssqlConnection",
+                          "definitions": {
+                            "mssqlType": {
+                              "description": "Service type.",
+                              "type": "string",
+                              "enum": [
+                                "Mssql"
+                              ],
+                              "default": "Mssql"
+                            },
+                            "mssqlScheme": {
+                              "description": "SQLAlchemy driver scheme options.",
+                              "type": "string",
+                              "enum": [
+                                "mssql+pyodbc",
+                                "mssql+pytds",
+                                "mssql+pymssql"
+                              ],
+                              "default": "mssql+pytds"
+                            }
+                          },
+                          "properties": {
+                            "type": {
+                              "title": "Service Type",
+                              "description": "Service Type",
+                              "default": "Mssql",
+                              "type": "string",
+                              "enum": [
+                                "Mssql"
+                              ]
+                            },
+                            "scheme": {
+                              "title": "Connection Scheme",
+                              "description": "SQLAlchemy driver scheme options.",
+                              "default": "mssql+pytds",
+                              "type": "string",
+                              "enum": [
+                                "mssql+pyodbc",
+                                "mssql+pytds",
+                                "mssql+pymssql"
+                              ]
+                            },
+                            "username": {
+                              "title": "Username",
+                              "description": "Username to connect to MSSQL. This user should have privileges to read all the metadata in MsSQL.",
+                              "type": "string"
+                            },
+                            "password": {
+                              "title": "Password",
+                              "description": "Password to connect to MSSQL.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "hostPort": {
+                              "title": "Host and Port",
+                              "description": "Host and port of the MSSQL service.",
+                              "type": "string"
+                            },
+                            "database": {
+                              "title": "Database",
+                              "description": "Initial database to connect to. Metadata reading is restricted to this database unless Ingest All Databases is enabled, in which case this database is used as the entry point to discover and scan all databases.",
+                              "type": "string"
+                            },
+                            "driver": {
+                              "title": "Driver",
+                              "description": "ODBC driver version in case of pyodbc connection.",
+                              "type": "string",
+                              "default": "ODBC Driver 18 for SQL Server"
+                            },
+                            "encrypt": {
+                              "title": "Encrypt Connection",
+                              "description": "Request SSL/TLS encryption for the MSSQL connection. Honoured directly by mssql+pyodbc. mssql+pytds encrypts only when a CA certificate is supplied in SSL Configuration, and logs a warning otherwise. mssql+pymssql takes no TLS settings at all - encryption is decided by FreeTDS configuration.",
+                              "type": "boolean",
+                              "default": false
+                            },
+                            "trustServerCertificate": {
+                              "title": "Trust Server Certificate",
+                              "description": "Trust the server certificate without validation. Set to false in production to validate server certificates against the certificate authority. On mssql+pytds the certificate chain is always validated against the supplied CA certificate and only the host name check is dropped.",
+                              "type": "boolean",
+                              "default": false
+                            },
+                            "sslConfig": {
+                              "title": "SSL Config",
+                              "description": "Client SSL configuration",
+                              "javaType": "org.openmetadata.schema.security.ssl.SSLConfig",
+                              "mask": true,
+                              "oneOf": [
+                                {
+                                  "title": "Validate SSL Client Config",
+                                  "description": "OpenMetadata Client configured to validate SSL certificates.",
+                                  "type": "object",
+                                  "javaType": "org.openmetadata.schema.security.ssl.ValidateSSLClientConfig",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "caCertificate": {
+                                      "title": "CA Certificate",
+                                      "description": "The CA certificate used for SSL validation.",
+                                      "type": "string",
+                                      "format": "password",
+                                      "accept": [
+                                        ".pem",
+                                        ".crt",
+                                        ".cer"
+                                      ],
+                                      "uiFieldType": "fileOrInput"
+                                    },
+                                    "sslCertificate": {
+                                      "title": "SSL Certificate",
+                                      "description": "The SSL certificate used for client authentication.",
+                                      "type": "string",
+                                      "format": "password",
+                                      "accept": [
+                                        ".pem",
+                                        ".crt",
+                                        ".cer"
+                                      ],
+                                      "uiFieldType": "fileOrInput"
+                                    },
+                                    "sslKey": {
+                                      "title": "SSL Key",
+                                      "description": "The private key associated with the SSL certificate.",
+                                      "type": "string",
+                                      "format": "password",
+                                      "accept": [
+                                        ".pem",
+                                        ".crt",
+                                        ".cer"
+                                      ],
+                                      "uiFieldType": "fileOrInput"
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            "ingestAllDatabases": {
+                              "title": "Ingest All Databases",
+                              "description": "Ingest data from all databases in Mssql. You can use databaseFilterPattern on top of this.",
+                              "type": "boolean",
+                              "default": false
+                            },
+                            "includeSynonyms": {
+                              "title": "Include Synonyms",
+                              "description": "Discover SQL Server synonyms and record them as alternate names (aliases) on the table they resolve to. Also enables alias resolution when building lineage.",
+                              "type": "boolean",
+                              "default": false
+                            },
+                            "schemaFilterPattern": {
+                              "title": "Default Schema Filter Pattern",
+                              "description": "Regex to only include/exclude schemas that matches the pattern.",
+                              "default": {
+                                "includes": [],
+                                "excludes": [
+                                  "^db_.*",
+                                  "^guest$",
+                                  "^information_schema$",
+                                  "^sys$"
+                                ]
+                              },
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                              "properties": {
+                                "includes": {
+                                  "description": "List of strings/regex patterns to match and include only database entities that match.",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "excludes": {
+                                  "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "tableFilterPattern": {
+                              "title": "Default Table Filter Pattern",
+                              "description": "Regex to only include/exclude tables that matches the pattern.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                              "properties": {
+                                "includes": {
+                                  "description": "List of strings/regex patterns to match and include only database entities that match.",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "excludes": {
+                                  "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "databaseFilterPattern": {
+                              "title": "Default Database Filter Pattern",
+                              "description": "Regex to only include/exclude databases that matches the pattern.",
+                              "default": {
+                                "includes": [],
+                                "excludes": [
+                                  "^msdb$",
+                                  "^model$",
+                                  "^tempdb$"
+                                ]
+                              },
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                              "properties": {
+                                "includes": {
+                                  "description": "List of strings/regex patterns to match and include only database entities that match.",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "excludes": {
+                                  "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "storedProcedureFilterPattern": {
+                              "title": "Default Stored Procedure Filter Pattern",
+                              "description": "Regex to only include/exclude stored procedures that matches the pattern.",
+                              "default": {
+                                "includes": [],
+                                "excludes": [
+                                  "^sp_",
+                                  "^xp_",
+                                  "^ms_"
+                                ]
+                              },
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                              "properties": {
+                                "includes": {
+                                  "description": "List of strings/regex patterns to match and include only database entities that match.",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "excludes": {
+                                  "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "connectionOptions": {
+                              "title": "Connection Options",
+                              "javaType": "org.openmetadata.schema.services.connections.database.ConnectionOptions",
+                              "description": "Additional connection options to build the URL that can be sent to service during the connection.",
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "connectionArguments": {
+                              "title": "Connection Arguments",
+                              "javaType": "org.openmetadata.schema.services.connections.database.ConnectionArguments",
+                              "description": "Additional connection arguments such as security or protocol configs that can be sent to service during connection.",
+                              "type": "object",
+                              "additionalProperties": {
+                                ".{1,}": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "supportsMetadataExtraction": {
+                              "description": "Supports Metadata Extraction.",
+                              "type": "boolean",
+                              "default": true,
+                              "title": "Supports Metadata Extraction"
+                            },
+                            "supportsDBTExtraction": {
+                              "description": "Supports DBT Extraction.",
+                              "type": "boolean",
+                              "default": true
+                            },
+                            "supportsProfiler": {
+                              "title": "Supports Profiler",
+                              "description": "Supports Profiler",
+                              "type": "boolean",
+                              "default": true
+                            },
+                            "supportsDatabase": {
+                              "title": "Supports Database",
+                              "description": "The source service supports the database concept in its hierarchy",
+                              "type": "boolean",
+                              "default": true
+                            },
+                            "supportsUsageExtraction": {
+                              "description": "Supports Usage Extraction.",
+                              "type": "boolean",
+                              "default": true
+                            },
+                            "supportsLineageExtraction": {
+                              "description": "Supports Lineage Extraction.",
+                              "type": "boolean",
+                              "default": true
+                            },
+                            "supportsQueryComment": {
+                              "title": "Supports Query Comment",
+                              "description": "For Database Services using SQLAlchemy, True to enable running a comment for all queries run from OpenMetadata.",
+                              "type": "boolean",
+                              "default": true
+                            },
+                            "supportsDataDiff": {
+                              "title": "Supports Data Diff Extraction.",
+                              "description": "Supports the data diff data qualty specification.",
+                              "type": "boolean",
+                              "default": true
+                            },
+                            "queryHistoryTable": {
+                              "title": "Query History Table",
+                              "description": "Table or view to read lineage and usage query history from, instead of Query Store or the plan-cache DMVs. It must expose the columns database_name, query_text, start_time, end_time, duration, schema_name, query_type, user_name and aborted.",
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "database"
+                          ]
                         }
                       ]
                     },
-                    "exportFileFilterPattern": {
-                      "title": "Export File Filter Pattern",
-                      "description": "Regex to include or exclude export files by their path relative to the location root. Only files ending in .xml are read.",
+                    "pipelineFilterPattern": {
+                      "description": "Regex exclude pipelines.",
+                      "title": "Default Pipeline Filter Pattern",
                       "type": "object",
                       "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
                       "properties": {
@@ -75241,6 +76217,12 @@
                       },
                       "additionalProperties": false
                     },
+                    "databaseAliasMap": {
+                      "title": "Database Alias Map",
+                      "description": "JSON object mapping a Lobster database alias to the OpenMetadata database service, or service.database, that holds its tables. A profile's input SQL is then looked up there; an alias that is not listed, or not found, is searched in every lineageInformation.dbServiceNames service. Alias names match in any case. Example: {\"erp_alias\": \"erp_mssql.ERP\"}",
+                      "type": "string",
+                      "default": "{}"
+                    },
                     "hostPort": {
                       "expose": true,
                       "title": "Lobster Web UI URL",
@@ -75257,7 +76239,7 @@
                   },
                   "additionalProperties": false,
                   "required": [
-                    "exportConnection"
+                    "connection"
                   ]
                 }
               ]
@@ -78147,7 +79129,7 @@
                     },
                     "driveId": {
                       "title": "Drive ID",
-                      "description": "SharePoint drive ID. If not provided, default document library will be used",
+                      "description": "SharePoint drive (document library) ID. If not provided, every document library of the site is ingested.",
                       "type": "string"
                     },
                     "connectionOptions": {

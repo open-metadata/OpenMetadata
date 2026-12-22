@@ -24,6 +24,7 @@
     "next": "下一個",
     "next-page": "前往下一頁",
     "no-data-found": "未找到資料",
+    "no-entity-found": "未找到{{entity}}",
     "none-selected": "未選擇",
     "ok": "確定",
     "open-menu": "開啟選單",

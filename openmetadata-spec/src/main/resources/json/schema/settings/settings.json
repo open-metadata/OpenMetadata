@@ -46,7 +46,8 @@
         "sparqlQuerySettings",
         "appConfiguration",
         "startupChecksums",
-        "rbacPreferences"
+        "rbacPreferences",
+        "contextHealthSettings"
       ]
     }
   },
@@ -137,6 +138,9 @@
         },
         {
           "$ref": "../configuration/rbacPreferences.json"
+        },
+        {
+          "$ref": "../configuration/contextHealthSettings.json"
         }
       ]
     }

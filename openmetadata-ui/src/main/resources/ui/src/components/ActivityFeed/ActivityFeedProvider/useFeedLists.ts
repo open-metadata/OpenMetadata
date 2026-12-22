@@ -236,17 +236,27 @@ const useFeedList = <T extends FeedListItem>({
   }, [refetch]);
 
   const prepend = useCallback(
-    (item: T) =>
-      queryClient.setQueryData<FeedListData<T>>(queryKey, (current) =>
-        current
-          ? {
-              ...current,
-              pages: current.pages.map((page, index) =>
-                index === 0 ? { ...page, data: [item, ...page.data] } : page
-              ),
-            }
-          : current
-      ),
+    (item: T) => {
+      if (queryClient.getQueryData(queryKey)) {
+        queryClient.setQueryData<FeedListData<T>>(queryKey, (current) =>
+          current
+            ? {
+                ...current,
+                pages: current.pages.map((page, index) =>
+                  index === 0 ? { ...page, data: [item, ...page.data] } : page
+                ),
+              }
+            : current
+        );
+      } else {
+        // The first page is still loading, and that read may predate the
+        // item. React Query would hand a refetch that same read, so drop it
+        // and read again.
+        void queryClient
+          .cancelQueries({ queryKey, exact: true })
+          .then(() => queryClient.invalidateQueries({ queryKey, exact: true }));
+      }
+    },
     [queryClient, queryKey]
   );
 

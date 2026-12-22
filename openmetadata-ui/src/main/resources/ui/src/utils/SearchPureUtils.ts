@@ -11,12 +11,19 @@
  *  limitations under the License.
  */
 import type { Bucket } from 'Models';
+import { AI_REGISTRY_ASSETS } from '../constants/aiRegistry.constants';
 import { EntityType } from '../enums/entity.enum';
 import { SearchIndex } from '../enums/search.enum';
 import type { ElasticsearchQuery } from './QueryBuilderPureUtils';
 
 export const getEntityTypeFromSearchIndex = (searchIndex: string) => {
   const commonAssets: Record<string, EntityType> = {
+    ...Object.fromEntries(
+      AI_REGISTRY_ASSETS.map(({ searchIndex, entityType }) => [
+        searchIndex,
+        entityType,
+      ])
+    ),
     [SearchIndex.TABLE]: EntityType.TABLE,
     [SearchIndex.PIPELINE]: EntityType.PIPELINE,
     [SearchIndex.DASHBOARD]: EntityType.DASHBOARD,
@@ -283,6 +290,17 @@ export const getTermQuery = (
     },
   };
 };
+
+/**
+ * The assets a user follows. A column cannot be followed on its own, but
+ * column documents written before columns stopped copying their table's
+ * followers keep them until a reindex: without the exclusion a followed table
+ * brings those columns along (ADR:2026-12-16-column-search-documents-carry-no-followers).
+ */
+export const getFollowedAssetsQuery = (userId: string) =>
+  getTermQuery({ followers: userId }, 'should', 1, {
+    mustNotTerms: { entityType: EntityType.TABLE_COLUMN },
+  });
 
 // One option shape for tag-like entities (tiers, tags, certifications).
 export const toTagSelectOptions = (

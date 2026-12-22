@@ -66,6 +66,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.csv.CsvAsyncJobManager;
 import org.openmetadata.service.jobs.BackgroundJobTypes;
 import org.openmetadata.service.jobs.JobDAO;
+import org.openmetadata.service.ontology.OntologyBulkJobManager;
 
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
@@ -178,13 +179,35 @@ public class OntologyBulkIT {
     final JobOwner jobOwner = jobOwner(namespace, "cancel");
     final OpenMetadataClient client = jobOwner.client();
     final Glossary glossary = ownedGlossary(namespace, "BulkOntology", jobOwner);
-    final OntologyBulkJob submitted = createBackgroundJob(client, glossary, namespace);
-    assertFalse(Boolean.TRUE.equals(submitted.getCancelRequested()));
+    // Seed a PENDING job with a future runAt so immediate worker wake-up cannot complete a fast
+    // dry-run before cancelJob arrives.
+    final OntologyBulkJobArguments arguments =
+        new OntologyBulkJobArguments()
+            .withRequest(request(glossary, namespace, largeCsv(namespace), true))
+            .withGlossary(glossary.getEntityReference());
+    final long jobId =
+        Entity.getJobDAO()
+            .insertTrackedJobInternal(
+                BackgroundJobTypes.ONTOLOGY_BULK,
+                OntologyBulkJobManager.HANDLER_NAME,
+                JsonUtils.pojoToJson(arguments),
+                jobOwner.user().getName(),
+                System.currentTimeMillis() + Duration.ofHours(1).toMillis(),
+                0,
+                BACKGROUND_ROW_COUNT,
+                "Queued for cancel test");
+    try {
+      final OntologyBulkJob submitted = client.ontologyBulk().getJob(jobId);
+      assertFalse(Boolean.TRUE.equals(submitted.getCancelRequested()));
 
-    final OntologyBulkJob cancelled = client.ontologyBulk().cancelJob(submitted.getId());
+      final OntologyBulkJob cancelled = client.ontologyBulk().cancelJob(jobId);
 
-    assertEquals(submitted.getId(), cancelled.getId());
-    assertTrue(Boolean.TRUE.equals(cancelled.getCancelRequested()));
+      assertEquals(jobId, cancelled.getId());
+      assertTrue(Boolean.TRUE.equals(cancelled.getCancelRequested()));
+      assertEquals(OntologyBulkJobStatus.CANCELLED, cancelled.getStatus());
+    } finally {
+      BackgroundJobRows.delete(jobId);
+    }
   }
 
   @Test

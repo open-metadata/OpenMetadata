@@ -265,6 +265,8 @@ export interface ServiceConnection {
  *
  * Sap Hana Database Connection Config
  *
+ * Logical business entities exposed by SAP S/4HANA OData services over HTTPS.
+ *
  * MongoDB Connection Config
  *
  * Cassandra Connection Config
@@ -401,9 +403,10 @@ export interface ServiceConnection {
  *
  * Tableau Pipeline Connection Config
  *
- * Lobster Connection Config. Reads the profile exports (QuickReport and per-profile XML
- * exports) that Lobster_data writes, from a local folder, an S3 bucket or an Azure Blob
- * container.
+ * Lobster Connection Config. Reads the Lobster_data profiles either from the exports
+ * Lobster writes (QuickReport and per-profile XML exports) in a local folder, an S3 bucket
+ * or an Azure Blob container, or from a Lobster database, which also holds the run
+ * history.
  *
  * MlFlow Connection Config
  *
@@ -461,7 +464,9 @@ export interface AirflowConnectionObject {
      */
     docURL?: string;
     /**
-     * OpenAPI Schema source config. Either a URL or a file path must be provided.
+     * OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a
+     * local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with
+     * awsCredentials).
      */
     openAPISchemaConnection?: OpenAPISchemaConnection;
     /**
@@ -1107,8 +1112,13 @@ export interface AirflowConnectionObject {
      * Airflow.
      *
      * Matillion Auth Configuration
+     *
+     * Where to read the Lobster profiles from: the location of the QuickReport and
+     * ExportProfiles XML files, or a Lobster database. Every .xml file in an export location is
+     * read, so it must hold only Lobster exports. The database is only read, so a login with
+     * read access is enough. Run history is ingested only from the database.
      */
-    connection?: ConnectionClass;
+    connection?: SupersetConnectionClass | string;
     /**
      * Tableau API version. If not provided, the version will be used from the tableau server.
      *
@@ -1438,9 +1448,8 @@ export interface AirflowConnectionObject {
      */
     taxonomyProjectID?: string[];
     /**
-     * Location used to query INFORMATION_SCHEMA.JOBS_BY_PROJECT to fetch usage data. You can
-     * pass multi-regions, such as `us` or `eu`, or you specific region. Australia and Asia
-     * multi-regions are not yet in GA.
+     * BigQuery location used for usage and profiler system metrics. Enter a multi-region such
+     * as `us` or `eu`, or the name of a single region.
      */
     usageLocation?: string;
     /**
@@ -1994,6 +2003,11 @@ export interface AirflowConnectionObject {
      */
     skipColdStorage?: boolean;
     /**
+     * Approved service names or absolute paths on the SAP host. Omit to discover services
+     * through the SAP Gateway catalog.
+     */
+    services?: string[];
+    /**
      * Couchbase connection Bucket options.
      */
     bucket?: string;
@@ -2517,11 +2531,11 @@ export interface AirflowConnectionObject {
      * Optional. Underlying SSISDB connection. When omitted, the connector runs in file-only
      * mode and run history is not extracted.
      */
-    databaseConnection?: DatabaseConnectionClass;
+    databaseConnection?: Connection;
     /**
      * Underlying storage connection
      */
-    packageConnection?: S3ConnectionClass | string;
+    packageConnection?: SSISProjectsLocationLocalPathS3BucketOrAzureBlobContainerS3Connection | string;
     /**
      * Fivetran API Secret.
      */
@@ -2678,14 +2692,13 @@ export interface AirflowConnectionObject {
      */
     includeExtractRefreshes?: boolean;
     /**
-     * Where the Lobster QuickReport and ExportProfiles XML files are stored.
+     * JSON object mapping a Lobster database alias to the OpenMetadata database service, or
+     * service.database, that holds its tables. A profile's input SQL is then looked up there;
+     * an alias that is not listed, or not found, is searched in every
+     * lineageInformation.dbServiceNames service. Alias names match in any case. Example:
+     * {"erp_alias": "erp_mssql.ERP"}
      */
-    exportConnection?: S3ConnectionClass | string;
-    /**
-     * Regex to include or exclude export files by their path relative to the location root.
-     * Only files ending in .xml are read.
-     */
-    exportFileFilterPattern?: FilterPattern;
+    databaseAliasMap?: string;
     /**
      * Regex to only fetch MlModels with names matching the pattern.
      */
@@ -2744,7 +2757,8 @@ export interface AirflowConnectionObject {
     /**
      * Specific shared drive ID to connect to
      *
-     * SharePoint drive ID. If not provided, default document library will be used
+     * SharePoint drive (document library) ID. If not provided, every document library of the
+     * site is ingested.
      */
     driveId?: string;
     /**
@@ -2935,9 +2949,6 @@ export interface UsernamePasswordAuthentication {
  * Regex to only include/exclude Process Chains that match the pattern.
  *
  * Regex exclude or include pipelines that match the pattern.
- *
- * Regex to include or exclude export files by their path relative to the location root.
- * Only files ending in .xml are read.
  *
  * Regex to only fetch MlModels with names matching the pattern.
  *
@@ -4325,8 +4336,15 @@ export interface DbtSecurityConfigClass {
  * Matillion ETL Auth Config.
  *
  * Matillion Data Productivity Cloud Auth Config.
+ *
+ * ADLS Connection.
+ *
+ * Mssql Database Connection Config
+ *
+ * Optional. Underlying SSISDB connection. When omitted, the connector runs in file-only
+ * mode and run history is not extracted.
  */
-export interface ConnectionClass {
+export interface SupersetConnectionClass {
     /**
      * Password for Superset.
      *
@@ -4335,6 +4353,8 @@ export interface ConnectionClass {
      * Password to connect to SQLite. Blank for in-memory database.
      *
      * Password to connect to the Matillion.
+     *
+     * Password to connect to MSSQL.
      */
     password?: string;
     /**
@@ -4345,8 +4365,11 @@ export interface ConnectionClass {
     provider?: Provider;
     /**
      * SSL Configuration details.
+     *
+     * SSL/TLS certificate configuration for client authentication. Provide CA certificate,
+     * client certificate, and private key for mutual TLS authentication.
      */
-    sslConfig?: ConnectionSSLConfig;
+    sslConfig?: SupersetConnectionSSLConfig;
     /**
      * Username for Superset.
      *
@@ -4362,6 +4385,9 @@ export interface ConnectionClass {
      *
      * Username to connect to the Matillion. This user should have privileges to read all the
      * metadata in Matillion.
+     *
+     * Username to connect to MSSQL. This user should have privileges to read all the metadata
+     * in MsSQL.
      */
     username?: string;
     /**
@@ -4405,11 +4431,15 @@ export interface ConnectionClass {
      * Host and port of the SQLite service. Blank for in-memory database.
      *
      * Matillion Host
+     *
+     * Host and port of the MSSQL service.
      */
     hostPort?: string;
     /**
      * Ingest data from all databases in Postgres. You can use databaseFilterPattern on top of
      * this.
+     *
+     * Ingest data from all databases in Mssql. You can use databaseFilterPattern on top of this.
      */
     ingestAllDatabases?: boolean;
     /**
@@ -4426,7 +4456,7 @@ export interface ConnectionClass {
     /**
      * SQLAlchemy driver scheme options.
      */
-    scheme?:  ConnectionScheme;
+    scheme?:  SupersetConnectionScheme;
     sslMode?: SSLMode;
     /**
      * Regex to only include/exclude stored procedures that matches the pattern.
@@ -4468,6 +4498,10 @@ export interface ConnectionClass {
      * Table name to fetch the query history. When set, this overrides the default
      * 'mysql.general_log' (or 'mysql.slow_log' when 'useSlowLogs' is enabled). The custom table
      * must expose columns compatible with the selected log path.
+     *
+     * Table or view to read lineage and usage query history from, instead of Query Store or the
+     * plan-cache DMVs. It must expose the columns database_name, query_text, start_time,
+     * end_time, duration, schema_name, query_type, user_name and aborted.
      */
     queryHistoryTable?: string;
     /**
@@ -4532,6 +4566,37 @@ export interface ConnectionClass {
      * Matillion DPC region. Determines the API base URL.
      */
     region?: Region;
+    /**
+     * Container Name of the data source.
+     */
+    containerName?: string;
+    /**
+     * Azure Credentials
+     */
+    credentials?: AzureCredentials;
+    /**
+     * ODBC driver version in case of pyodbc connection.
+     */
+    driver?: string;
+    /**
+     * Request SSL/TLS encryption for the MSSQL connection. Honoured directly by mssql+pyodbc.
+     * mssql+pytds encrypts only when a CA certificate is supplied in SSL Configuration, and
+     * logs a warning otherwise. mssql+pymssql takes no TLS settings at all - encryption is
+     * decided by FreeTDS configuration.
+     */
+    encrypt?: boolean;
+    /**
+     * Discover SQL Server synonyms and record them as alternate names (aliases) on the table
+     * they resolve to. Also enables alias resolution when building lineage.
+     */
+    includeSynonyms?: boolean;
+    /**
+     * Trust the server certificate without validation. Set to false in production to validate
+     * server certificates against the certificate authority. On mssql+pytds the certificate
+     * chain is always validated against the supplied CA certificate and only the host name
+     * check is dropped.
+     */
+    trustServerCertificate?: boolean;
 }
 
 /**
@@ -4650,7 +4715,10 @@ export enum Region {
 /**
  * SQLAlchemy driver scheme options.
  */
-export enum ConnectionScheme {
+export enum SupersetConnectionScheme {
+    MssqlPymssql = "mssql+pymssql",
+    MssqlPyodbc = "mssql+pyodbc",
+    MssqlPytds = "mssql+pytds",
     MysqlPymysql = "mysql+pymysql",
     PgspiderPsycopg2 = "pgspider+psycopg2",
     PostgresqlPsycopg2 = "postgresql+psycopg2",
@@ -4694,7 +4762,7 @@ export enum ConnectionScheme {
  * SSL certificate configuration for validating the server certificate when fetching dbt
  * artifacts.
  */
-export interface ConnectionSSLConfig {
+export interface SupersetConnectionSSLConfig {
     /**
      * The CA certificate used for SSL validation.
      */
@@ -4731,11 +4799,15 @@ export enum SSLMode {
  * Service type.
  *
  * S3 service type
+ *
+ * ADLS service type
  */
 export enum S3Type {
+    Adls = "ADLS",
     Backend = "Backend",
     MatillionDPC = "MatillionDPC",
     MatillionETL = "MatillionETL",
+    Mssql = "Mssql",
     Mysql = "Mysql",
     Postgres = "Postgres",
     RESTAPI = "RestAPI",
@@ -4852,7 +4924,7 @@ export interface PurpleGCPCredentials {
  * Optional. Underlying SSISDB connection. When omitted, the connector runs in file-only
  * mode and run history is not extracted.
  */
-export interface DatabaseConnectionClass {
+export interface Connection {
     connectionArguments?: { [key: string]: any };
     connectionOptions?:   { [key: string]: string };
     /**
@@ -4994,55 +5066,6 @@ export interface AirflowConnectionElasticsSearch {
      * Type of sink component ex: metadata
      */
     type: string;
-}
-
-/**
- * S3 Connection.
- *
- * ADLS Connection.
- */
-export interface S3ConnectionClass {
-    awsConfig?: AWSCredentials;
-    /**
-     * Bucket Names of the data source.
-     */
-    bucketNames?:         string[];
-    connectionArguments?: { [key: string]: any };
-    connectionOptions?:   { [key: string]: string };
-    /**
-     * Console EndPoint URL for S3-compatible services
-     */
-    consoleEndpointURL?: string;
-    /**
-     * Regex to only fetch containers that matches the pattern.
-     */
-    containerFilterPattern?:     FilterPattern;
-    supportsMetadataExtraction?: boolean;
-    supportsProfiler?:           boolean;
-    /**
-     * Service Type
-     */
-    type?: S3ConnectionType;
-    /**
-     * Container Name of the data source.
-     */
-    containerName?: string;
-    /**
-     * Azure Credentials
-     */
-    credentials?: AzureCredentials;
-}
-
-/**
- * Service Type
- *
- * S3 service type
- *
- * ADLS service type
- */
-export enum S3ConnectionType {
-    Adls = "ADLS",
-    S3 = "S3",
 }
 
 /**
@@ -5289,7 +5312,9 @@ export interface NifiCredentialsConfiguration {
 }
 
 /**
- * OpenAPI Schema source config. Either a URL or a file path must be provided.
+ * OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a
+ * local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with
+ * awsCredentials).
  *
  * Open API Schema URL Connection Config
  *
@@ -5338,6 +5363,55 @@ export interface OracleConnectionType {
      */
     oracleTNSConnection?: string;
     [property: string]: any;
+}
+
+/**
+ * S3 Connection.
+ *
+ * ADLS Connection.
+ */
+export interface SSISProjectsLocationLocalPathS3BucketOrAzureBlobContainerS3Connection {
+    awsConfig?: AWSCredentials;
+    /**
+     * Bucket Names of the data source.
+     */
+    bucketNames?:         string[];
+    connectionArguments?: { [key: string]: any };
+    connectionOptions?:   { [key: string]: string };
+    /**
+     * Console EndPoint URL for S3-compatible services
+     */
+    consoleEndpointURL?: string;
+    /**
+     * Regex to only fetch containers that matches the pattern.
+     */
+    containerFilterPattern?:     FilterPattern;
+    supportsMetadataExtraction?: boolean;
+    supportsProfiler?:           boolean;
+    /**
+     * Service Type
+     */
+    type?: S3ConnectionType;
+    /**
+     * Container Name of the data source.
+     */
+    containerName?: string;
+    /**
+     * Azure Credentials
+     */
+    credentials?: AzureCredentials;
+}
+
+/**
+ * Service Type
+ *
+ * S3 service type
+ *
+ * ADLS service type
+ */
+export enum S3ConnectionType {
+    Adls = "ADLS",
+    S3 = "S3",
 }
 
 /**
@@ -5982,6 +6056,7 @@ export enum AirflowConnectionType {
     SapERP = "SapErp",
     SapHana = "SapHana",
     SapS4Hana = "SapS4Hana",
+    SapS4HanaApplication = "SapS4HanaApplication",
     SapSuccessFactors = "SapSuccessFactors",
     ServiceNow = "ServiceNow",
     SharePoint = "SharePoint",
@@ -6409,11 +6484,15 @@ export interface Pipeline {
      */
     classificationFilterPattern?: FilterPattern;
     /**
-     * Language used for classification. Supported languages include: en (English).
+     * Language used for auto classification recognizers. Use 'any' to run all recognizers
+     * regardless of their configured language, using each language's default model. For
+     * specific languages, only recognizers that support that language will be used, and an
+     * optional spaCy model override may be configured.
      *
      * Language to use for auto classification recognizers. Use 'any' to run all recognizers
-     * regardless of their configured language. For specific languages, only recognizers that
-     * support that language will be used.
+     * regardless of their configured language, using each language's default model. For
+     * specific languages, only recognizers that support that language will be used, and an
+     * optional spaCy model override may be configured.
      */
     classificationLanguage?: ClassificationLanguage;
     /**
@@ -6434,6 +6513,13 @@ export interface Pipeline {
      * information
      */
     enableAutoClassification?: boolean;
+    /**
+     * Optional installed spaCy model package name to use instead of the default model for the
+     * selected classification language (for example, en_core_web_trf). Leave blank to use the
+     * language default. The model must already be installed in the ingestion environment. Not
+     * supported when classificationLanguage is 'any'.
+     */
+    spacyModel?: string;
     /**
      * Option to turn on/off storing sample data. If enabled, we will ingest sample data for
      * each topic.
@@ -6472,6 +6558,18 @@ export interface Pipeline {
      * Whether to randomize the sample data or not.
      */
     randomizedSample?: boolean;
+    /**
+     * Only the system metric uses this list of additional BigQuery projects that run jobs
+     * against these tables. The billing project (or the table project if unset) is always
+     * included. The profiler needs bigquery.jobs.listAll in each project.
+     */
+    systemMetricsJobProjectIds?: string[];
+    /**
+     * Number of UTC calendar days of activity to collect for the system metric (1–30),
+     * including the day the run starts. The default of 2 covers today and yesterday in UTC.
+     * Available history depends on database retention.
+     */
+    systemMetricsLookbackDays?: number;
     /**
      * Number of threads to use during metric computations
      */
@@ -8078,14 +8176,18 @@ export interface AppLimitsConfig {
 }
 
 /**
- * Language used for classification. Supported languages include: en (English).
+ * Language used for auto classification recognizers. Use 'any' to run all recognizers
+ * regardless of their configured language, using each language's default model. For
+ * specific languages, only recognizers that support that language will be used, and an
+ * optional spaCy model override may be configured.
  *
  * Supported languages for auto classification recognizers (ISO 639-1 codes). Use 'any' to
  * apply all recognizers regardless of their configured language.
  *
  * Language to use for auto classification recognizers. Use 'any' to run all recognizers
- * regardless of their configured language. For specific languages, only recognizers that
- * support that language will be used.
+ * regardless of their configured language, using each language's default model. For
+ * specific languages, only recognizers that support that language will be used, and an
+ * optional spaCy model override may be configured.
  */
 export enum ClassificationLanguage {
     AF = "af",

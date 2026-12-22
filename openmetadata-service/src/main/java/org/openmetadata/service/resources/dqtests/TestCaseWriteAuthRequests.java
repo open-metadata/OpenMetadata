@@ -128,21 +128,35 @@ public final class TestCaseWriteAuthRequests {
     TestCaseRepository repository =
         (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE);
     ResourceContextInterface testCaseContext = snapshotContext(repository, stored);
-    List<MetadataOperation> editOperations = new ArrayList<>();
-    editOperations.add(MetadataOperation.EDIT_ALL);
-    boolean preserveOwners =
-        !replaceFields && repository.preservesOwnersOnPut(stored, testCase.getUpdatedBy());
-    editOperations.addAll(fieldOperations(stored, testCase, replaceFields, preserveOwners));
     return List.of(
         new AuthRequest(
             new OperationContext(Entity.TABLE, MetadataOperation.EDIT_TESTS),
             tableContext(testCase)),
         new AuthRequest(
             new OperationContext(Entity.TEST_CASE, MetadataOperation.CREATE), testCaseContext),
-        new AuthRequest(
-            new OperationContext(
-                Entity.TEST_CASE, editOperations.toArray(new MetadataOperation[0])),
-            testCaseContext));
+        caseEditRequest(repository, stored, testCase, testCaseContext, replaceFields));
+  }
+
+  /** The test-case edit authorization for a caller that already required create access. */
+  public static AuthRequest caseEditRequest(
+      TestCaseRepository repository, TestCase stored, TestCase update) {
+    return caseEditRequest(repository, stored, update, snapshotContext(repository, stored), false);
+  }
+
+  private static AuthRequest caseEditRequest(
+      TestCaseRepository repository,
+      TestCase stored,
+      TestCase update,
+      ResourceContextInterface context,
+      boolean replaceFields) {
+    List<MetadataOperation> editOperations = new ArrayList<>();
+    editOperations.add(MetadataOperation.EDIT_ALL);
+    boolean preserveOwners =
+        !replaceFields && repository.preservesOwnersOnPut(stored, update.getUpdatedBy());
+    editOperations.addAll(fieldOperations(stored, update, replaceFields, preserveOwners));
+    return new AuthRequest(
+        new OperationContext(Entity.TEST_CASE, editOperations.toArray(new MetadataOperation[0])),
+        context);
   }
 
   static ResourceContextInterface snapshotContext(TestCaseRepository repository, TestCase stored) {

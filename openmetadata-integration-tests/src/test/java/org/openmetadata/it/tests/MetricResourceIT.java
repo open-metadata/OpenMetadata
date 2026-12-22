@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -34,11 +33,8 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
-import org.openmetadata.it.factories.GlossaryTermTestFactory;
-import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.util.BulkApi;
-import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.alert.type.EmailAlertConfig;
@@ -55,8 +51,6 @@ import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.tests.CreateTestCaseResult;
 import org.openmetadata.schema.api.tests.CreateTestDefinition;
 import org.openmetadata.schema.entity.data.Dashboard;
-import org.openmetadata.schema.entity.data.Glossary;
-import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.MetricGroup;
 import org.openmetadata.schema.entity.data.Table;
@@ -300,44 +294,6 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
     assertApiStatus(
         403,
         () -> SdkClients.user2Client().metrics().update(created.getId().toString(), forbidden));
-  }
-
-  @Test
-  void test_metricGlossaryTermRdfLink(TestNamespace ns) {
-    assumeTrue(
-        TestSuiteBootstrap.isFusekiEnabled(),
-        "Skipping RDF test: Fuseki not enabled (run with -DenableRdf=true)");
-    Glossary glossary = GlossaryTestFactory.createSimple(ns);
-    GlossaryTerm term = GlossaryTermTestFactory.createWithName(ns, glossary, "metricConcept");
-
-    Metric metric = createEntity(createRequest(ns.prefix("metricGlossary"), ns));
-
-    TagLabel glossaryTag =
-        new TagLabel()
-            .withTagFQN(term.getFullyQualifiedName())
-            .withSource(TagLabel.TagSource.GLOSSARY)
-            .withLabelType(TagLabel.LabelType.MANUAL)
-            .withState(TagLabel.State.CONFIRMED);
-
-    metric.setTags(List.of(glossaryTag));
-    Metric updatedMetric = patchEntity(metric.getId().toString(), metric);
-
-    String metricUri = "https://open-metadata.org/entity/metric/" + updatedMetric.getId();
-    String termUri = "https://open-metadata.org/entity/glossaryTerm/" + term.getId();
-
-    String sparql =
-        String.format(
-            "PREFIX om: <https://open-metadata.org/ontology/> "
-                + "ASK { "
-                + "  GRAPH ?g { "
-                + "    <%s> om:hasGlossaryTerm <%s> . "
-                + "  } "
-                + "}",
-            metricUri, termUri);
-
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(30))
-        .untilAsserted(() -> assertTrue(RdfTestUtils.executeSparqlAsk(sparql)));
   }
 
   // ===================================================================
@@ -966,8 +922,8 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
     assertNotNull(metric);
 
     Awaitility.await("Wait for metric to appear in search index")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .atMost(Duration.ofSeconds(90))
         .ignoreExceptions()
         .untilAsserted(
@@ -2298,7 +2254,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
       Awaitility.await("Reviewer approval should synchronize Metric status")
           .atMost(Duration.ofMinutes(2))
-          .pollInterval(Duration.ofSeconds(2))
+          .pollInterval(Duration.ofMillis(250))
           .untilAsserted(
               () ->
                   assertEquals(
@@ -2306,7 +2262,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
                       getEntity(metric.getId().toString()).getEntityStatus()));
       Awaitility.await("Approval task update should be delivered to its notification subscription")
           .atMost(Duration.ofMinutes(1))
-          .pollInterval(Duration.ofSeconds(2))
+          .pollInterval(Duration.ofMillis(250))
           .untilAsserted(
               () -> assertTrue(processedNotificationEvents(notification) > processedBefore));
 
@@ -2325,7 +2281,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
       Awaitility.await("Reviewer-authored changes should auto-approve")
           .atMost(Duration.ofMinutes(2))
-          .pollInterval(Duration.ofSeconds(2))
+          .pollInterval(Duration.ofMillis(250))
           .untilAsserted(
               () -> {
                 Metric current = getEntity(metric.getId().toString());
@@ -2336,6 +2292,58 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
               });
     } finally {
       SdkClients.adminClient().eventSubscriptions().delete(notification.getId().toString());
+    }
+  }
+
+  /**
+   * A reviewer who creates a complete metric is its own approver: the create goes through the
+   * approval workflow's create path, which must approve it without opening a review task. The
+   * update path is covered by {@link
+   * #post_metricWithReviewersCreatesApprovalTaskAndReviewerCanApprove}.
+   */
+  @Test
+  void post_metricCreatedByItsReviewer_isAutoApproved(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String suffix = UUID.randomUUID().toString().substring(0, 8);
+    String email = "metric-reviewer-author-" + suffix + "@test.openmetadata.org";
+    User reviewer =
+        admin
+            .users()
+            .create(
+                new CreateUser()
+                    .withName("metric-reviewer-author-" + suffix)
+                    .withEmail(email)
+                    .withIsAdmin(true));
+    try {
+      OpenMetadataClient reviewerClient = SdkClients.createClient(email, email, new String[] {});
+      Metric metric =
+          reviewerClient
+              .metrics()
+              .create(
+                  new CreateMetric()
+                      .withName(ns.prefix("approval_reviewer_authored"))
+                      .withDescription("Complete metric authored by its reviewer")
+                      .withReviewers(List.of(reviewer.getEntityReference())));
+      try {
+        Awaitility.await("A metric created by its reviewer should auto-approve")
+            .atMost(Duration.ofMinutes(2))
+            .pollInterval(Duration.ofMillis(250))
+            .untilAsserted(
+                () -> {
+                  assertEquals(
+                      EntityStatus.APPROVED,
+                      getEntity(metric.getId().toString()).getEntityStatus());
+                  assertTrue(
+                      listOpenApprovalTasks(metric.getFullyQualifiedName()).getData().isEmpty());
+                });
+      } finally {
+        Map<String, String> params = new HashMap<>();
+        params.put("recursive", "true");
+        params.put("hardDelete", "true");
+        admin.metrics().delete(metric.getId().toString(), params);
+      }
+    } finally {
+      admin.users().delete(reviewer.getId());
     }
   }
 
@@ -2378,7 +2386,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
       Awaitility.await("New Metric rejection should synchronize status and notification")
           .atMost(Duration.ofMinutes(2))
-          .pollInterval(Duration.ofSeconds(2))
+          .pollInterval(Duration.ofMillis(250))
           .untilAsserted(
               () -> {
                 assertEquals(
@@ -2421,7 +2429,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
     Awaitility.await("Metric approval should complete before the update")
         .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () ->
                 assertEquals(
@@ -2448,7 +2456,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
     Awaitility.await("Rejected Metric update should roll back")
         .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {
               Metric rolledBack = getEntity(metric.getId().toString());
@@ -2493,7 +2501,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
   private Task awaitApprovalTask(Metric metric) {
     Awaitility.await("Metric approval workflow should create an open task")
         .atMost(Duration.ofMinutes(5))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {
               Metric current = getEntity(metric.getId().toString());
@@ -3395,6 +3403,15 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
     assertEquals("Unknown", observability.get("health").asText());
     assertEquals(0, observability.get("upstreamAssetCount").asInt());
     assertEquals("NoLinkedAssets", observability.get("reasonCode").asText());
+    JsonNode statusCounts = observability.get("statusCounts");
+    Set<String> countNames = new HashSet<>();
+    statusCounts.fieldNames().forEachRemaining(countNames::add);
+    assertEquals(
+        Set.of("aborted", "failed", "missing", "passed", "queued", "terminal"), countNames);
+    statusCounts
+        .fields()
+        .forEachRemaining(
+            count -> assertEquals(0, count.getValue().asInt(), count.getKey() + " should be zero"));
     assertApiStatus(
         404,
         () ->

@@ -273,7 +273,7 @@ class PolicyPushdownTest {
     when(admin.isAdmin()).thenReturn(true);
 
     PushdownPlan<String> adminPlan =
-        ListAccess.forFuseki(admin, List.of(MetadataOperation.VIEW_BASIC));
+        ListAccess.forFuseki(admin, List.of(MetadataOperation.VIEW_BASIC), true);
     assertTrue(adminPlan.exact());
     assertEquals("{\"op\":\"TRUE\"}", adminPlan.query());
 
@@ -286,9 +286,18 @@ class PolicyPushdownTest {
         new RowFilterCompiler(stubCaller(List.of()), emptyTree(), List.of())
             .compileForAllResources(List.of(MetadataOperation.VIEW_BASIC));
 
-    assertEquals("{\"op\":\"TRUE\"}", ListAccess.renderFuseki(RowFilter.ALL_ROWS).query());
-    assertEquals("{\"op\":\"FALSE\"}", ListAccess.renderFuseki(noRowsFilter).query());
-    assertTrue(ListAccess.renderFuseki(whereFilter).query().contains(USER_ID.toString()));
+    assertEquals("{\"op\":\"TRUE\"}", ListAccess.renderFuseki(RowFilter.ALL_ROWS, false).query());
+    assertEquals("{\"op\":\"FALSE\"}", ListAccess.renderFuseki(noRowsFilter, false).query());
+    assertTrue(ListAccess.renderFuseki(whereFilter, false).query().contains(USER_ID.toString()));
+  }
+
+  /** A plan that refers to teams by id must never reach a Fuseki that only knows version 1. */
+  @Test
+  void fusekiPlansForEachProtocolVersionAreCachedApart() {
+    List<MetadataOperation> operations = List.of(MetadataOperation.VIEW_BASIC);
+
+    assertEquals("fuseki:ViewBasic", ListAccess.fusekiCacheScope(operations, false));
+    assertEquals("fuseki:v2:ViewBasic", ListAccess.fusekiCacheScope(operations, true));
   }
 
   private static CompiledRule allow(String condition) {

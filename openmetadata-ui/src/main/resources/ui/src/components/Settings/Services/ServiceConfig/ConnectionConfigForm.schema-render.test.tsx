@@ -77,7 +77,8 @@ const customFields: RegistryFieldsType = {
 
 const renderConnectionSchema = async (
   connectorType: string,
-  serviceCategory = ServiceCategory.DATABASE_SERVICES
+  serviceCategory = ServiceCategory.DATABASE_SERVICES,
+  formData: Record<string, unknown> = {}
 ) => {
   const connSch = await loadConnectionSchema(serviceCategory, connectorType);
   const connectionSchema = getSchemaWithSynthesizedAuthType(
@@ -103,7 +104,7 @@ const renderConnectionSchema = async (
       noHtml5Validate
       fields={customFields}
       formContext={{ handleFocus: jest.fn() }}
-      formData={{}}
+      formData={formData}
       idSeparator="/"
       schema={schemaWithoutDefaultFilterPatternFields}
       showErrorList={false}
@@ -189,6 +190,22 @@ const expectAwsCredentialLayout = (
 };
 
 describe('ConnectionConfigForm schema rendering', () => {
+  it('keeps profiler settings out of the BigQuery connection', async () => {
+    const { container } = await renderConnectionSchema('BigQuery');
+    fireEvent.click(
+      screen.getByRole('button', { name: /label.scope-and-option-plural/ })
+    );
+
+    expect(
+      container.querySelector('[id="root/systemMetricsLookbackDays"]')
+    ).toBeNull();
+    expect(
+      screen.queryByTestId(
+        'workflow-array-field-root/systemMetricsJobProjectIds'
+      )
+    ).toBeNull();
+  });
+
   it('preserves an empty CSV escape character when the Datalake field is cleared', async () => {
     const { container, onChange } = await renderConnectionSchema('Datalake');
 

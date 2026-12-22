@@ -11,8 +11,18 @@
  *  limitations under the License.
  */
 
+import { parse } from 'papaparse';
 import { FileType } from '../../../generated/entity/data/contextFile';
-import { PreviewRendererId, ResolveRendererArgs } from './FilePreviewer.types';
+import {
+  MAX_PREVIEW_CSV_CELLS,
+  MAX_PREVIEW_CSV_ROWS,
+  MAX_PREVIEW_TEXT_CHARS,
+} from './FilePreviewer.constants';
+import {
+  CsvPreview,
+  PreviewRendererId,
+  ResolveRendererArgs,
+} from './FilePreviewer.types';
 
 const isMarkdown = (ext?: string, mime?: string): boolean =>
   ext === 'md' || ext === 'markdown' || mime === 'text/markdown';
@@ -71,8 +81,48 @@ export const resolveRenderer = ({
         ? PreviewRendererId.Markdown
         : PreviewRendererId.Text;
     case FileType.CSV:
-      return PreviewRendererId.Text;
+      return PreviewRendererId.Csv;
     default:
       return PreviewRendererId.Unsupported;
   }
+};
+
+// Caps both characters (one huge cell must not blow up the DOM) and rows. The
+// row a character cut lands in may be partial, so it is dropped. papaparse's
+// `preview` option is not used: it counts skipped blank lines, which would hide
+// truncation; the character cap already bounds the parse.
+export const parseCsvPreview = (text: string): CsvPreview => {
+  const isCut = text.length > MAX_PREVIEW_TEXT_CHARS;
+  const { data } = parse<string[]>(
+    isCut ? text.slice(0, MAX_PREVIEW_TEXT_CHARS) : text,
+    { skipEmptyLines: true }
+  );
+  const [headers = [], ...parsedRows] = data;
+  const rows = isCut ? parsedRows.slice(0, -1) : parsedRows;
+  // Columns span the widest row so cells past the header are still shown.
+  // Every row is padded to that width, so rows are then limited by a cell
+  // budget: one very wide row must not multiply across hundreds of short ones.
+  const widest = Math.max(
+    headers.length,
+    ...rows.slice(0, MAX_PREVIEW_CSV_ROWS).map((cells) => cells.length)
+  );
+  const columnCount = Math.min(widest, MAX_PREVIEW_CSV_CELLS);
+  const shownRows = rows.slice(
+    0,
+    Math.min(
+      MAX_PREVIEW_CSV_ROWS,
+      Math.floor(MAX_PREVIEW_CSV_CELLS / Math.max(columnCount, 1))
+    )
+  );
+
+  // A CSV row's position is its only identity, so ids are positional.
+  return {
+    columns: Array.from({ length: columnCount }, (_, index) => ({
+      id: `col-${index}`,
+      label: headers[index] ?? '',
+    })),
+    rows: shownRows.map((cells, index) => ({ id: `row-${index}`, cells })),
+    isTruncated:
+      isCut || rows.length > shownRows.length || widest > columnCount,
+  };
 };

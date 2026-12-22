@@ -11,10 +11,11 @@
  *  limitations under the License.
  */
 /**
- * The Topic schema fields tests of playwright/e2e/Features/Pagination.spec.ts:
- * the topic page pages its 60 schema fields from the server 15 at a time,
- * keeps the page (and a search) in the URL across a reload, and changes the
- * page size. The server's paging is ChildFieldPaginationIT's.
+ * The Topic schema fields tests of playwright/e2e/Features/Pagination.spec.ts
+ * and Features/Topic.spec.ts: the topic page pages its 60 schema fields from
+ * the server 15 at a time, counts them on the Schema tab, keeps the page (and
+ * a search) in the URL across a reload, changes the page size, and keeps an
+ * edit made on a later page. The server's paging is ChildFieldPaginationIT's.
  */
 import { http } from 'msw';
 import { describe, expect, test } from 'vitest';
@@ -27,7 +28,7 @@ import { worker } from '../msw';
 import { networkIdle } from '../network';
 import { currentUrl, renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
-import { entityConfig, mountEntityPage } from './entityMatrix';
+import { entityConfig, mountEntityPage, saveDescription } from './entityMatrix';
 
 const base = makeTopic();
 const TOPIC_FQN = base.fullyQualifiedName ?? '';
@@ -161,5 +162,37 @@ describe('Topic schema fields pagination', suiteTimeout(90_000), () => {
     await expect.element(page.getByTestId('searchbar')).toHaveValue('pw');
     await expect.element(indicator()).toHaveTextContent(/2\s*of\s*4/);
     await expect.element(field(16)).toBeVisible();
+  });
+
+  test('the Schema tab counts every field, not one page of them', async () => {
+    await open();
+
+    await expect
+      .element(page.getByRole('tab', { name: /Schema/ }))
+      .toHaveTextContent('60');
+  });
+
+  test('a field edited on page 2 keeps its description after a reload', async () => {
+    const requests = await open();
+    const row = () =>
+      table().getByCSS(`[data-row-key="${TOPIC_FQN}.${fieldName(17)}"]`);
+    await userEvent.click(page.getByTestId('next'));
+
+    await expect.element(field(17)).toBeVisible();
+
+    await saveDescription(
+      row().getByTestId('description').first().getByTestId('edit-button'),
+      'Paged field description'
+    );
+
+    await expect.element(row()).toHaveTextContent('Paged field description');
+
+    await networkIdle();
+    await reload();
+
+    await expect
+      .element(row(), { timeout: scaled(30_000) })
+      .toHaveTextContent('Paged field description');
+    expect(last(requests).searchParams.get('offset')).toBe('15');
   });
 });

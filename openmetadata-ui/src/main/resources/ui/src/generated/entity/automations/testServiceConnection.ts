@@ -17,7 +17,7 @@ export interface TestServiceConnection {
     /**
      * Connection object.
      */
-    connection?: TestServiceConnectionConnection;
+    connection?: ConnectionClass;
     /**
      * Type of the connection to test such as Snowflake, MySQL, Looker, etc.
      */
@@ -63,7 +63,7 @@ export interface TestServiceConnection {
  *
  * Drive Connection.
  */
-export interface TestServiceConnectionConnection {
+export interface ConnectionClass {
     config?: any[] | boolean | number | null | AirflowConnectionObject | string;
 }
 
@@ -142,6 +142,8 @@ export interface TestServiceConnectionConnection {
  * OpenMetadata yet.
  *
  * Sap Hana Database Connection Config
+ *
+ * Logical business entities exposed by SAP S/4HANA OData services over HTTPS.
  *
  * MongoDB Connection Config
  *
@@ -310,9 +312,10 @@ export interface TestServiceConnectionConnection {
  *
  * Tableau Pipeline Connection Config
  *
- * Lobster Connection Config. Reads the profile exports (QuickReport and per-profile XML
- * exports) that Lobster_data writes, from a local folder, an S3 bucket or an Azure Blob
- * container.
+ * Lobster Connection Config. Reads the Lobster_data profiles either from the exports
+ * Lobster writes (QuickReport and per-profile XML exports) in a local folder, an S3 bucket
+ * or an Azure Blob container, or from a Lobster database, which also holds the run
+ * history.
  *
  * MlFlow Connection Config
  *
@@ -384,7 +387,9 @@ export interface AirflowConnectionObject {
      */
     docURL?: string;
     /**
-     * OpenAPI Schema source config. Either a URL or a file path must be provided.
+     * OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a
+     * local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with
+     * awsCredentials).
      */
     openAPISchemaConnection?: OpenAPISchemaConnection;
     /**
@@ -559,6 +564,8 @@ export interface AirflowConnectionObject {
      *
      * Host and port of the PinotDB Broker service.
      *
+     * Base URL of the SAP S/4HANA instance (e.g. https://s4hana.example.com).
+     *
      * Host and port of the MongoDB service when using the `mongodb` connection scheme. Only
      * host when using the `mongodb+srv` scheme.
      *
@@ -631,8 +638,6 @@ export interface AirflowConnectionObject {
      * Host and Port of the Ssrs instance.
      *
      * URL of a Rill Developer runtime or Rill Cloud project endpoint.
-     *
-     * Base URL of the SAP S/4HANA instance (e.g. https://s4hana.example.com).
      *
      * URL of the Omni instance, e.g. `https://your-org.omniapp.co`. The `/api` path is added
      * automatically.
@@ -763,9 +768,8 @@ export interface AirflowConnectionObject {
      */
     taxonomyProjectID?: string[];
     /**
-     * Location used to query INFORMATION_SCHEMA.JOBS_BY_PROJECT to fetch usage data. You can
-     * pass multi-regions, such as `us` or `eu`, or you specific region. Australia and Asia
-     * multi-regions are not yet in GA.
+     * BigQuery location used for usage and profiler system metrics. Enter a multi-region such
+     * as `us` or `eu`, or the name of a single region.
      */
     usageLocation?: string;
     awsConfig?:     AWSCredentials;
@@ -1166,6 +1170,9 @@ export interface AirflowConnectionObject {
      *
      * Choose how to authenticate with SAP SuccessFactors OData API.
      *
+     * Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for
+     * SAP S/4HANA Cloud.
+     *
      * Choose between Dremio Cloud (SaaS) or Dremio Software (self-hosted) authentication.
      *
      * Credential the service principal uses to obtain Microsoft Entra ID access tokens for the
@@ -1174,9 +1181,6 @@ export interface AirflowConnectionObject {
      * Password authentication for Cloudberry.
      *
      * Types of methods used to authenticate to the tableau instance
-     *
-     * Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for
-     * SAP S/4HANA Cloud.
      *
      * NATS authentication method. Leave empty for anonymous authentication.
      *
@@ -1335,9 +1339,14 @@ export interface AirflowConnectionObject {
      *
      * Matillion Auth Configuration
      *
+     * Where to read the Lobster profiles from: the location of the QuickReport and
+     * ExportProfiles XML files, or a Lobster database. Every .xml file in an export location is
+     * read, so it must hold only Lobster exports. The database is only read, so a login with
+     * read access is enough. Run history is ingested only from the database.
+     *
      * Choose between mysql and postgres connection for alation database
      */
-    connection?: AirflowConnectionConnection;
+    connection?: SupersetConnectionClass | string;
     /**
      * Use slow logs to extract lineage.
      */
@@ -1657,6 +1666,15 @@ export interface AirflowConnectionObject {
      * Source Python Class Name to instantiated by the ingestion workflow
      */
     sourcePythonClass?: string;
+    /**
+     * SAP client number (Mandant), typically a 3-digit string (e.g. '100').
+     */
+    clientNumber?: string;
+    /**
+     * Approved service names or absolute paths on the SAP host. Omit to discover services
+     * through the SAP Gateway catalog.
+     */
+    services?: string[];
     /**
      * Couchbase connection Bucket options.
      */
@@ -2039,10 +2057,6 @@ export interface AirflowConnectionObject {
      */
     tokenType?: TokenType;
     /**
-     * SAP client number (Mandant), typically a 3-digit string (e.g. '100').
-     */
-    clientNumber?: string;
-    /**
      * basic.auth.user.info schema registry config property, Client HTTP credentials in the form
      * of username:password.
      */
@@ -2182,7 +2196,7 @@ export interface AirflowConnectionObject {
     /**
      * Underlying storage connection
      */
-    packageConnection?: S3ConnectionClass | string;
+    packageConnection?: SSISProjectsLocationLocalPathS3BucketOrAzureBlobContainerS3Connection | string;
     /**
      * Name of the Kafka Messaging Service associated with this Firehose Pipeline Service. e.g.
      * local_kafka
@@ -2353,14 +2367,13 @@ export interface AirflowConnectionObject {
      */
     includeExtractRefreshes?: boolean;
     /**
-     * Where the Lobster QuickReport and ExportProfiles XML files are stored.
+     * JSON object mapping a Lobster database alias to the OpenMetadata database service, or
+     * service.database, that holds its tables. A profile's input SQL is then looked up there;
+     * an alias that is not listed, or not found, is searched in every
+     * lineageInformation.dbServiceNames service. Alias names match in any case. Example:
+     * {"erp_alias": "erp_mssql.ERP"}
      */
-    exportConnection?: S3ConnectionClass | string;
-    /**
-     * Regex to include or exclude export files by their path relative to the location root.
-     * Only files ending in .xml are read.
-     */
-    exportFileFilterPattern?: FilterPattern;
+    databaseAliasMap?: string;
     /**
      * Regex to only fetch MlModels with names matching the pattern.
      */
@@ -2665,7 +2678,8 @@ export interface AirflowConnectionObject {
     /**
      * Specific shared drive ID to connect to
      *
-     * SharePoint drive ID. If not provided, default document library will be used
+     * SharePoint drive (document library) ID. If not provided, every document library of the
+     * site is ingested.
      */
     driveId?: string;
     /**
@@ -2815,9 +2829,6 @@ export interface UsernamePasswordAuthentication {
  * Regex to only include/exclude Process Chains that match the pattern.
  *
  * Regex exclude or include pipelines that match the pattern.
- *
- * Regex to include or exclude export files by their path relative to the location root.
- * Only files ending in .xml are read.
  *
  * Regex to only fetch MlModels with names matching the pattern.
  *
@@ -2997,6 +3008,13 @@ export enum AuthProvider {
  *
  * Choose Auth Configuration Type.
  *
+ * Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for
+ * SAP S/4HANA Cloud.
+ *
+ * Username and password credentials for SAP S/4HANA.
+ *
+ * OAuth 2.0 client credentials for SAP S/4HANA Cloud.
+ *
  * Configuration for connecting to DataStax Astra DB in the cloud.
  *
  * Choose between Dremio Cloud (SaaS) or Dremio Software (self-hosted) authentication.
@@ -3024,13 +3042,6 @@ export enum AuthProvider {
  *
  * Tableau connected app (direct trust) credentials. OpenMetadata signs a short-lived JWT
  * with the secret and signs in as the given Tableau user.
- *
- * Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for
- * SAP S/4HANA Cloud.
- *
- * Username and password credentials for SAP S/4HANA.
- *
- * OAuth 2.0 client credentials for SAP S/4HANA Cloud.
  *
  * NATS authentication method. Leave empty for anonymous authentication.
  *
@@ -3081,11 +3092,11 @@ export interface AuthenticationType {
      *
      * Database user password. Leave empty if using IAM database authentication.
      *
+     * Password to authenticate with SAP S/4HANA.
+     *
      * Password for the Dremio Software user account.
      *
      * Password to access the service.
-     *
-     * Password to authenticate with SAP S/4HANA.
      *
      * Password for NATS authentication.
      *
@@ -3107,19 +3118,19 @@ export interface AuthenticationType {
      * Service Principal Application ID created in your Databricks Account Console for OAuth
      * Machine-to-Machine authentication.
      *
-     * Client ID of the Tableau connected app.
-     *
      * OAuth 2.0 client ID registered in SAP.
+     *
+     * Client ID of the Tableau connected app.
      */
     clientId?: string;
     /**
      * OAuth Secret generated for the Service Principal in Databricks Account Console. Used for
      * secure OAuth2 authentication.
      *
+     * OAuth 2.0 client secret.
+     *
      * Client secret value (not the secret ID) from the application's Certificates & secrets
      * page in Microsoft Entra ID.
-     *
-     * OAuth 2.0 client secret.
      */
     clientSecret?: string;
     /**
@@ -3149,6 +3160,34 @@ export interface AuthenticationType {
      */
     jwt?: string;
     /**
+     * Authentication type identifier.
+     */
+    authType?: AuthType;
+    /**
+     * Username to authenticate with SAP S/4HANA.
+     *
+     * Username for authenticating with Dremio Software. This user should have appropriate
+     * permissions to access metadata.
+     *
+     * Username to access the service.
+     *
+     * Tableau user to sign in as; ingestion runs with this user's permissions. On Tableau Cloud
+     * this is the user's email address.
+     *
+     * Username for NATS authentication.
+     *
+     * Elastic Search Username for Login
+     *
+     * Ranger user to authenticate to the API.
+     *
+     * SFTP username
+     */
+    username?: string;
+    /**
+     * OAuth 2.0 token endpoint URL (e.g. /sap/bc/security/oauth2/token).
+     */
+    tokenEndpoint?: string;
+    /**
      * Configuration for connecting to DataStax Astra DB in the cloud.
      */
     cloudConfig?: DataStaxAstraDBConfiguration;
@@ -3177,26 +3216,6 @@ export interface AuthenticationType {
      * is 'validate'.
      */
     sslConfig?: ConsumerConfigSSLClass;
-    /**
-     * Username for authenticating with Dremio Software. This user should have appropriate
-     * permissions to access metadata.
-     *
-     * Username to access the service.
-     *
-     * Tableau user to sign in as; ingestion runs with this user's permissions. On Tableau Cloud
-     * this is the user's email address.
-     *
-     * Username to authenticate with SAP S/4HANA.
-     *
-     * Username for NATS authentication.
-     *
-     * Elastic Search Username for Login
-     *
-     * Ranger user to authenticate to the API.
-     *
-     * SFTP username
-     */
-    username?: string;
     /**
      * How the certificate of the Dremio server is checked when Host and Port is an https URL.
      * 'no-ssl' checks it against the trusted authorities of the system, 'ignore' does not check
@@ -3240,14 +3259,6 @@ export interface AuthenticationType {
      * Value of the connected app secret.
      */
     secretValue?: string;
-    /**
-     * Authentication type identifier.
-     */
-    authType?: AuthType;
-    /**
-     * OAuth 2.0 token endpoint URL (e.g. /sap/bc/security/oauth2/token).
-     */
-    tokenEndpoint?: string;
     /**
      * NKey seed for NATS authentication.
      */
@@ -4179,9 +4190,16 @@ export interface SecurityConfigClass {
  *
  * Matillion Data Productivity Cloud Auth Config.
  *
+ * ADLS Connection.
+ *
+ * Mssql Database Connection Config
+ *
+ * Optional. Underlying SSISDB connection. When omitted, the connector runs in file-only
+ * mode and run history is not extracted.
+ *
  * Choose between mysql and postgres connection for alation database
  */
-export interface AirflowConnectionConnection {
+export interface SupersetConnectionClass {
     /**
      * Absolute path to the .accdb or .mdb file, or a directory. Supports ~ expansion (e.g.
      * ~/data/sales.accdb). All .accdb and .mdb files found recursively in a directory will be
@@ -4242,6 +4260,8 @@ export interface AirflowConnectionConnection {
      * Host and port of the SQLite service. Blank for in-memory database.
      *
      * Matillion Host
+     *
+     * Host and port of the MSSQL service.
      */
     hostPort?: string;
     /**
@@ -4252,6 +4272,8 @@ export interface AirflowConnectionConnection {
      * Password to connect to SQLite. Blank for in-memory database.
      *
      * Password to connect to the Matillion.
+     *
+     * Password to connect to MSSQL.
      */
     password?: string;
     /**
@@ -4269,6 +4291,9 @@ export interface AirflowConnectionConnection {
      *
      * Username to connect to the Matillion. This user should have privileges to read all the
      * metadata in Matillion.
+     *
+     * Username to connect to MSSQL. This user should have privileges to read all the metadata
+     * in MsSQL.
      */
     username?: string;
     /**
@@ -4284,8 +4309,11 @@ export interface AirflowConnectionConnection {
     provider?: Provider;
     /**
      * SSL Configuration details.
+     *
+     * SSL/TLS certificate configuration for client authentication. Provide CA certificate,
+     * client certificate, and private key for mutual TLS authentication.
      */
-    sslConfig?: ConnectionSSLConfig;
+    sslConfig?: SupersetConnectionSSLConfig;
     /**
      * Whether to verify SSL certificates when connecting to the Airflow API.
      */
@@ -4305,6 +4333,8 @@ export interface AirflowConnectionConnection {
     /**
      * Ingest data from all databases in Postgres. You can use databaseFilterPattern on top of
      * this.
+     *
+     * Ingest data from all databases in Mssql. You can use databaseFilterPattern on top of this.
      */
     ingestAllDatabases?: boolean;
     /**
@@ -4321,7 +4351,7 @@ export interface AirflowConnectionConnection {
     /**
      * SQLAlchemy driver scheme options.
      */
-    scheme?:  ConnectionScheme;
+    scheme?:  SupersetConnectionScheme;
     sslMode?: SSLMode;
     /**
      * Regex to only include/exclude stored procedures that matches the pattern.
@@ -4347,6 +4377,10 @@ export interface AirflowConnectionConnection {
      * Table name to fetch the query history. When set, this overrides the default
      * 'mysql.general_log' (or 'mysql.slow_log' when 'useSlowLogs' is enabled). The custom table
      * must expose columns compatible with the selected log path.
+     *
+     * Table or view to read lineage and usage query history from, instead of Query Store or the
+     * plan-cache DMVs. It must expose the columns database_name, query_text, start_time,
+     * end_time, duration, schema_name, query_type, user_name and aborted.
      */
     queryHistoryTable?: string;
     /**
@@ -4387,6 +4421,37 @@ export interface AirflowConnectionConnection {
      * Matillion DPC region. Determines the API base URL.
      */
     region?: Region;
+    /**
+     * Container Name of the data source.
+     */
+    containerName?: string;
+    /**
+     * Azure Credentials
+     */
+    credentials?: AzureCredentials;
+    /**
+     * ODBC driver version in case of pyodbc connection.
+     */
+    driver?: string;
+    /**
+     * Request SSL/TLS encryption for the MSSQL connection. Honoured directly by mssql+pyodbc.
+     * mssql+pytds encrypts only when a CA certificate is supplied in SSL Configuration, and
+     * logs a warning otherwise. mssql+pymssql takes no TLS settings at all - encryption is
+     * decided by FreeTDS configuration.
+     */
+    encrypt?: boolean;
+    /**
+     * Discover SQL Server synonyms and record them as alternate names (aliases) on the table
+     * they resolve to. Also enables alias resolution when building lineage.
+     */
+    includeSynonyms?: boolean;
+    /**
+     * Trust the server certificate without validation. Set to false in production to validate
+     * server certificates against the certificate authority. On mssql+pytds the certificate
+     * chain is always validated against the supplied CA certificate and only the host name
+     * check is dropped.
+     */
+    trustServerCertificate?: boolean;
 }
 
 /**
@@ -4505,7 +4570,10 @@ export enum Region {
 /**
  * SQLAlchemy driver scheme options.
  */
-export enum ConnectionScheme {
+export enum SupersetConnectionScheme {
+    MssqlPymssql = "mssql+pymssql",
+    MssqlPyodbc = "mssql+pyodbc",
+    MssqlPytds = "mssql+pytds",
     MysqlPymysql = "mysql+pymysql",
     PgspiderPsycopg2 = "pgspider+psycopg2",
     PostgresqlPsycopg2 = "postgresql+psycopg2",
@@ -4546,7 +4614,7 @@ export enum ConnectionScheme {
  *
  * SSL Configuration for OpenMetadata Server
  */
-export interface ConnectionSSLConfig {
+export interface SupersetConnectionSSLConfig {
     /**
      * The CA certificate used for SSL validation.
      */
@@ -4583,11 +4651,15 @@ export enum SSLMode {
  * S3 service type
  *
  * Service type.
+ *
+ * ADLS service type
  */
 export enum S3Type {
+    Adls = "ADLS",
     Backend = "Backend",
     MatillionDPC = "MatillionDPC",
     MatillionETL = "MatillionETL",
+    Mssql = "Mssql",
     Mysql = "Mysql",
     Postgres = "Postgres",
     RESTAPI = "RestAPI",
@@ -4838,55 +4910,6 @@ export interface ElasticsSearch {
 }
 
 /**
- * S3 Connection.
- *
- * ADLS Connection.
- */
-export interface S3ConnectionClass {
-    awsConfig?: AWSCredentials;
-    /**
-     * Bucket Names of the data source.
-     */
-    bucketNames?:         string[];
-    connectionArguments?: { [key: string]: any };
-    connectionOptions?:   { [key: string]: string };
-    /**
-     * Console EndPoint URL for S3-compatible services
-     */
-    consoleEndpointURL?: string;
-    /**
-     * Regex to only fetch containers that matches the pattern.
-     */
-    containerFilterPattern?:     FilterPattern;
-    supportsMetadataExtraction?: boolean;
-    supportsProfiler?:           boolean;
-    /**
-     * Service Type
-     */
-    type?: S3ConnectionType;
-    /**
-     * Container Name of the data source.
-     */
-    containerName?: string;
-    /**
-     * Azure Credentials
-     */
-    credentials?: AzureCredentials;
-}
-
-/**
- * Service Type
- *
- * S3 service type
- *
- * ADLS service type
- */
-export enum S3ConnectionType {
-    Adls = "ADLS",
-    S3 = "S3",
-}
-
-/**
  * FHIR specification version (R4, STU3, DSTU2)
  */
 export enum FHIRVersion {
@@ -5130,7 +5153,9 @@ export interface NifiCredentialsConfiguration {
 }
 
 /**
- * OpenAPI Schema source config. Either a URL or a file path must be provided.
+ * OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a
+ * local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with
+ * awsCredentials).
  *
  * Open API Schema URL Connection Config
  *
@@ -5179,6 +5204,55 @@ export interface OracleConnectionType {
      */
     oracleTNSConnection?: string;
     [property: string]: any;
+}
+
+/**
+ * S3 Connection.
+ *
+ * ADLS Connection.
+ */
+export interface SSISProjectsLocationLocalPathS3BucketOrAzureBlobContainerS3Connection {
+    awsConfig?: AWSCredentials;
+    /**
+     * Bucket Names of the data source.
+     */
+    bucketNames?:         string[];
+    connectionArguments?: { [key: string]: any };
+    connectionOptions?:   { [key: string]: string };
+    /**
+     * Console EndPoint URL for S3-compatible services
+     */
+    consoleEndpointURL?: string;
+    /**
+     * Regex to only fetch containers that matches the pattern.
+     */
+    containerFilterPattern?:     FilterPattern;
+    supportsMetadataExtraction?: boolean;
+    supportsProfiler?:           boolean;
+    /**
+     * Service Type
+     */
+    type?: S3ConnectionType;
+    /**
+     * Container Name of the data source.
+     */
+    containerName?: string;
+    /**
+     * Azure Credentials
+     */
+    credentials?: AzureCredentials;
+}
+
+/**
+ * Service Type
+ *
+ * S3 service type
+ *
+ * ADLS service type
+ */
+export enum S3ConnectionType {
+    Adls = "ADLS",
+    S3 = "S3",
 }
 
 /**
@@ -5565,6 +5639,8 @@ export enum TokenType {
  *
  * Custom database service type
  *
+ * SAP S/4HANA service type
+ *
  * Looker service type
  *
  * Metabase service type
@@ -5598,8 +5674,6 @@ export enum TokenType {
  * ThoughtSpot service type
  *
  * Grafana service type
- *
- * SAP S/4HANA service type
  *
  * Kafka service type
  *
@@ -5773,6 +5847,7 @@ export enum AirflowConnectionType {
     SapERP = "SapErp",
     SapHana = "SapHana",
     SapS4Hana = "SapS4Hana",
+    SapS4HanaApplication = "SapS4HanaApplication",
     SapSuccessFactors = "SapSuccessFactors",
     ServiceNow = "ServiceNow",
     SharePoint = "SharePoint",

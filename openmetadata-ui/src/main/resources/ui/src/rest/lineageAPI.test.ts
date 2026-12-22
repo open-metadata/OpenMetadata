@@ -23,6 +23,7 @@ import {
   exportColumnImpactAsync,
   exportLineageAsync,
   exportLineageByEntityCountAsync,
+  getDataQualityLineage,
   getLineageByEntityCount,
   getLineageDataByFQN,
   getLineageEdgeDetails,
@@ -158,11 +159,30 @@ describe('lineageAPI', () => {
     expect(mockGet).toHaveBeenCalledWith('lineage/getPaginationInfo', {
       params: {
         fqn: 'service.db.schema.table',
-        type: undefined,
-        entityType: EntityType.TABLE,
+        type: EntityType.TABLE,
+        entityType: undefined,
         upstreamDepth: 2,
         downstreamDepth: 5,
         query_filter: 'deleted:false',
+      },
+    });
+  });
+
+  it('getDataQualityLineage sends the root entity type', async () => {
+    await getDataQualityLineage('svc.dashboard', {
+      upstreamDepth: 2,
+      type: EntityType.DASHBOARD,
+    });
+
+    expect(mockGet).toHaveBeenCalledWith('lineage/getDataQualityLineage', {
+      params: {
+        fqn: 'svc.dashboard',
+        type: EntityType.DASHBOARD,
+        upstreamDepth: 2,
+        includeDeleted: false,
+        query_filter: undefined,
+        startTime: undefined,
+        endTime: undefined,
       },
     });
   });
@@ -295,5 +315,19 @@ describe('lineageAPI', () => {
         topHits: { size: 1 },
       }),
     });
+  });
+
+  it('searchLineageNodes forwards an AbortSignal when provided', async () => {
+    mockPost.mockResolvedValue({ data: { aggregations: {} } });
+    const controller = new AbortController();
+    const scope = { fqn: 'svc.root', upstreamDepth: 1, downstreamDepth: 2 };
+
+    await searchLineageNodes(scope, 'view', undefined, controller.signal);
+
+    expect(mockPost).toHaveBeenCalledWith(
+      '/lineage/aggregate',
+      expect.any(Object),
+      { signal: controller.signal }
+    );
   });
 });

@@ -53,6 +53,7 @@
         "CustomDatabase",
         "Dbt",
         "SapHana",
+        "SapS4HanaApplication",
         "SapSuccessFactors",
         "MongoDB",
         "Cassandra",
@@ -148,6 +149,9 @@
           "name": "Clickhouse"
         },
         {
+          "name": "Clickzetta"
+        },
+        {
           "name": "Databricks"
         },
         {
@@ -191,6 +195,9 @@
         },
         {
           "name": "SapHana"
+        },
+        {
+          "name": "SapS4HanaApplication"
         },
         {
           "name": "SapSuccessFactors"
@@ -389,6 +396,9 @@
             },
             {
               "$ref": "./connections/database/sapHanaConnection.json"
+            },
+            {
+              "$ref": "./connections/database/sapS4HanaApplicationConnection.json"
             },
             {
               "$ref": "./connections/database/mongoDBConnection.json"

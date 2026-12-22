@@ -158,9 +158,7 @@ const CsvCellPreview = ({ column, itemStyles, value }: CsvCellPreviewProps) => {
     .map((item) => removeOuterEscapes(item.trim()))
     .filter(Boolean);
 
-  let content = (
-    <span className="csv-cell-empty tw:text-utility-gray-400">—</span>
-  );
+  let content = <span className="tw:text-utility-gray-400">—</span>;
 
   if (column === 'extension') {
     const customPropertyItems = parseCustomPropertyItems(value);
@@ -177,9 +175,9 @@ const CsvCellPreview = ({ column, itemStyles, value }: CsvCellPreviewProps) => {
               excludeTriggerFromTabOrder
               key={item.key}
               title={`${item.label}: ${item.value}`}>
-              <span className={classNames(CHIP_CLASS, 'csv-chip-prop')}>
+              <span className={CHIP_CLASS}>
                 {item.label}:{' '}
-                <span className="csv-chip-value tw:font-semibold tw:text-utility-gray-900">
+                <span className="tw:font-semibold tw:text-utility-gray-900">
                   {item.value}
                 </span>
               </span>
@@ -199,15 +197,15 @@ const CsvCellPreview = ({ column, itemStyles, value }: CsvCellPreviewProps) => {
 
           return (
             <Tooltip excludeTriggerFromTabOrder key={item} title={label}>
-              <span className="csv-owner-chip tw:inline-flex tw:max-w-45 tw:shrink-0 tw:items-center tw:gap-1.5">
+              <span className="tw:inline-flex tw:max-w-45 tw:shrink-0 tw:items-center tw:gap-1.5">
                 <span
                   className={classNames(
-                    'csv-owner-avatar tw:inline-flex tw:size-6 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:text-[11px] tw:font-semibold tw:text-white',
+                    'csv-owner-avatar tw:inline-flex tw:size-6 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:text-[length:var(--tw-text-xs)] tw:font-semibold tw:text-white',
                     getAvatarClass(label)
                   )}>
                   {getInitials(label)}
                 </span>
-                <span className="csv-owner-name tw:truncate tw:text-[13px] tw:text-utility-gray-800">
+                <span className="tw:truncate tw:text-[length:var(--tw-text-sm)] tw:text-utility-gray-800">
                   {label}
                 </span>
               </span>

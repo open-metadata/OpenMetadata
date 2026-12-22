@@ -33,6 +33,7 @@ import {
   showErrorToast,
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import type { PlatformSettingsFormProps } from './PlatformSettings.types';
 import SettingsFormLayout, {
   SettingsFormSection,
@@ -54,7 +55,12 @@ const TableSchemaSettingsForm = ({
   const setAppPreferences = useApplicationStore(
     (state) => state.setAppPreferences
   );
-  const { data: config, isLoading } = useSettingsFetch(getAppConfiguration);
+  const {
+    data: config,
+    isLoading,
+    isFetchFailed,
+    reload,
+  } = useSettingsFetch(getAppConfiguration);
   const [isSaving, setIsSaving] = useState(false);
   const form = useForm<TableSchemaFormValues>({
     defaultValues: { defaultColumnOrder: DefaultColumnOrder.Alphabetical },
@@ -89,6 +95,14 @@ const TableSchemaSettingsForm = ({
       setIsSaving(false);
     }
   };
+
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
 
   if (isLoading) {
     return (

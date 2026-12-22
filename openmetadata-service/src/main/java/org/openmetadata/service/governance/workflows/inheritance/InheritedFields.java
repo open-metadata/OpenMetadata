@@ -163,6 +163,17 @@ public final class InheritedFields {
     return follows;
   }
 
+  /**
+   * Whether two parents pass down the same value of {@code field}: the same references for an
+   * owner-like field or reviewers, whatever marks them inherited; an equal value for any other
+   * field, tag labels included, so a difference only in how they are marked counts as a change.
+   */
+  public static boolean sameValue(final String field, final JsonNode left, final JsonNode right) {
+    return FILLED_WHEN_EMPTY.contains(field) || Entity.FIELD_REVIEWERS.equals(field)
+        ? ids(left).equals(ids(right))
+        : Objects.equals(present(left), present(right));
+  }
+
   private static boolean allInherited(final JsonNode references) {
     boolean inherited = true;
     if (references != null && references.isArray()) {

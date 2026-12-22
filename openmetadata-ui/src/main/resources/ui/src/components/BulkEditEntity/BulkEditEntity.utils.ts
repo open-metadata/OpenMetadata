@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import type { Column } from 'react-data-grid';
+import { BULK_ENTITY_LABEL_KEYS } from '../../constants/BulkImport.constant';
 import { EntityType } from '../../enums/entity.enum';
 
 export const BULK_EDIT_OPERATION_KEY = '__bulkEditOperation';
@@ -48,7 +49,8 @@ const BULK_EDIT_ROWS_LABEL_KEY: Partial<Record<string, string>> = {
 };
 
 export const getBulkEditRowsLabelKey = (entityType: string) =>
-  BULK_EDIT_ROWS_LABEL_KEY[entityType] ?? `label.${entityType}-plural`;
+  BULK_EDIT_ROWS_LABEL_KEY[entityType] ??
+  BULK_ENTITY_LABEL_KEYS[entityType]?.plural;
 
 // Keys are bare (`name*`) or prefixed by the row type (`column.name*`).
 const BULK_EDIT_SEARCHABLE_FIELDS = new Set([

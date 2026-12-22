@@ -4,7 +4,7 @@ FROM mysql:8.4.13 AS mysql
 # Rebuilds the Go library bundled in adbc-driver-flightsql against patched modules;
 # see ingestion/scripts/rebuild_adbc_flightsql.sh. Cross-compiled on the build host,
 # and on bookworm so the library needs no newer glibc than any of these images ship.
-FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm AS adbc-flightsql
+FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm AS adbc-flightsql
 ARG TARGETARCH
 RUN --mount=type=bind,source=ingestion/scripts/rebuild_adbc_flightsql.sh,target=/rebuild.sh \
     bash /rebuild.sh build /out
@@ -14,14 +14,12 @@ FROM ${BASE_IMAGE}
 # gRPC ships a separate CA bundle that can lag behind OS distrust updates.
 ENV GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=/etc/ssl/certs/ca-certificates.crt
 USER root
-# The Airflow base adds MariaDB's apt repo from archive.mariadb.org, which now redirects to
-# mirror.mariadb.org. Some mirrors it picks redirect https to http, which apt refuses, so
-# `apt-get update` fails depending on the mirror. dlm.mariadb.com serves the same signed repo.
+# The Airflow base adds MariaDB's apt repo. Each MariaDB mirror fails on its own now and then, so
+# apt_update_mariadb_fallback.sh runs `apt-get update` against one mirror after another.
 # Keep the MariaDB repo rather than switching to Debian's MariaDB packages: the base pins
 # o=MariaDB at 999, so that switch would need forced purges and a downgrade.
-RUN find /etc/apt/sources.list.d -type f -exec sed -i -E \
-      's#https://archive\.mariadb\.org/mariadb-([0-9.]+)/repo/debian/?#https://dlm.mariadb.com/repo/mariadb-server/\1/repo/debian#' {} + \
-  && apt-get -qq update \
+RUN --mount=type=bind,source=ingestion/scripts/apt_update_mariadb_fallback.sh,target=/tmp/apt_update_mariadb_fallback.sh \
+    bash /tmp/apt_update_mariadb_fallback.sh \
   && apt-get -qq install -y --no-install-recommends ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 COPY ingestion/airflow-constraints-3.4.0.txt /opt/openmetadata/python-tls/airflow-constraints.txt
@@ -50,7 +48,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 # once dhi.io catches up: libssl3t64 matches the old-suffix pattern above (its version has
 # ~deb13uN) and would follow dhi.io, while libssl-dev, which needs the exact same version,
 # stayed on Debian.
-RUN apt-get -qq update \
+RUN --mount=type=bind,source=ingestion/scripts/apt_update_mariadb_fallback.sh,target=/tmp/apt_update_mariadb_fallback.sh \
+    bash /tmp/apt_update_mariadb_fallback.sh \
   && dhi_old="$(dpkg-query -W -f '${Package} ${Version}\n' | awk '$2 ~ /[+]dhi[0-9]+$/ && $2 !~ /[+]deb[0-9]+u[0-9]+[+]dhi[0-9]+$/ {print $1}' | xargs)" \
   && printf 'Package: src:openssl\nPin: release o=Debian\nPin-Priority: 1001\n\nPackage: src:openssl\nPin: origin "dhi.io"\nPin-Priority: 1001\n\n' > /etc/apt/preferences.d/zz-dhi-resync \
   && if [ -n "$dhi_old" ]; then printf 'Package: %s\nPin: origin "dhi.io"\nPin-Priority: 1001\n' "$dhi_old" >> /etc/apt/preferences.d/zz-dhi-resync; fi \

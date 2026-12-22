@@ -26,7 +26,7 @@ import { getRoleByName } from '../../../rest/rolesAPIV1';
 import { getTeamByName } from '../../../rest/teamsAPI';
 import { getUserByName } from '../../../rest/userAPI';
 import { getEntityName } from '../../EntityNameUtils';
-import { getTermQuery } from '../../SearchPureUtils';
+import { getFollowedAssetsQuery, getTermQuery } from '../../SearchPureUtils';
 import {
   getGovernanceHoverCardView,
   getPeopleRow,
@@ -111,8 +111,7 @@ export const USER_HOVER_CARD_CONFIG: HoverCardConfig<User> = {
       id: 'follows',
       labelKey: 'label.follows',
       searchIndex: SearchIndex.ALL,
-      getQueryFilter: (_fqn, user) =>
-        getTermQuery({ followers: user.id }, 'should', 1),
+      getQueryFilter: (_fqn, user) => getFollowedAssetsQuery(user.id),
     }),
   ],
 };

@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { escapeRegExp } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import { worker } from '../msw';
 
@@ -25,7 +26,11 @@ type Doc = {
 export type SearchCorpus = Partial<Record<string, Doc[]>>;
 
 const matches = (doc: Doc, q: string) => {
-  const term = q.replace(/\*/g, '').toLowerCase();
+  // The UI wraps the text in `*` and backslash-escapes Elasticsearch's
+  // reserved characters (`-`, `/`, ...); the index reads those literally.
+  const term = q
+    .replace(/\\([\s\S])|\*/g, (_, escaped?: string) => escaped ?? '')
+    .toLowerCase();
 
   return (
     !term ||
@@ -60,6 +65,29 @@ export const valuesAt = (doc: unknown, field: string): string[] =>
 
 type BoolClause = { must?: unknown; should?: unknown; must_not?: unknown };
 
+/**
+ * A `wildcard` pattern as a regular expression: `*` any run, `?` one
+ * character, and a backslash makes the next character literal (a trailing
+ * one is itself literal), as Elasticsearch reads it.
+ */
+const wildcardPattern = (pattern: string) =>
+  new RegExp(
+    `^${pattern.replace(
+      /\\([\s\S])|[*?]|[^\\*?]+|\\/g,
+      (token, escaped?: string) => {
+        if (escaped !== undefined) {
+          return escapeRegExp(escaped);
+        }
+        if (token === '*') {
+          return '.*';
+        }
+
+        return token === '?' ? '.' : escapeRegExp(token);
+      }
+    )}$`,
+    'i'
+  );
+
 /** `bool` semantics over `matches`, the clause matcher it recurses into. */
 const matchesBool = (
   bool: BoolClause,
@@ -76,14 +104,16 @@ const matchesBool = (
 
 /**
  * Whether `doc` matches a query clause of the shapes Explore sends: `bool`
- * (must / should / must_not), `term`, `exists` and `ids`. Terms compare
- * case-insensitively, as the index's lowercase keyword normalizer does. No
+ * (must / should / must_not), `term`, `wildcard`, `exists` and `ids`. Terms
+ * and wildcards compare case-insensitively, as the index's lowercase keyword
+ * normalizer does. No
  * clause matches everything; any other shape throws, so a test never passes
  * on a filter this matcher cannot read.
  */
 export const matchesClause = (doc: unknown, clause: unknown): boolean => {
-  const { term, exists, ids, bool } = (clause ?? {}) as {
+  const { term, wildcard, exists, ids, bool } = (clause ?? {}) as {
     term?: Record<string, unknown>;
+    wildcard?: Record<string, string | { value: string }>;
     exists?: { field: string };
     ids?: { values: string[] };
     bool?: BoolClause;
@@ -94,6 +124,15 @@ export const matchesClause = (doc: unknown, clause: unknown): boolean => {
         (held) => held.toLowerCase() === String(value).toLowerCase()
       )
     );
+  }
+  if (wildcard) {
+    return Object.entries(wildcard).every(([field, pattern]) => {
+      const regex = wildcardPattern(
+        typeof pattern === 'string' ? pattern : pattern.value
+      );
+
+      return valuesAt(doc, field).some((held) => regex.test(held));
+    });
   }
   if (exists) {
     return valuesAt(doc, exists.field).length > 0;
@@ -200,9 +239,10 @@ export const queryFilterWildcards = (url: URL): Record<string, string> => {
  * GET /search/query answered the way the index answers a page's name search:
  * each `*term*` wildcard in `query_filter` matches a document's name or
  * display name in any case, as the keyword fields' lowercase normalizer
- * does. Returns every request, so a test can check the query the page sent.
+ * does. Given a corpus, each request searches only its `index`'s documents.
+ * Returns every request, so a test can check the query the page sent.
  */
-export const serveWildcardSearch = (docs: Doc[]) => {
+export const serveWildcardSearch = (docs: Doc[] | SearchCorpus) => {
   const calls: URL[] = [];
   worker.use(
     http.get('/api/v1/search/query', ({ request }) => {
@@ -211,7 +251,10 @@ export const serveWildcardSearch = (docs: Doc[]) => {
       const terms = Object.values(queryFilterWildcards(url)).map((value) =>
         value.replaceAll('*', '').toLowerCase()
       );
-      const hits = docs.filter((doc) =>
+      const indexDocs = Array.isArray(docs)
+        ? docs
+        : docs[url.searchParams.get('index') ?? ''] ?? [];
+      const hits = indexDocs.filter((doc) =>
         terms.some((term) =>
           [doc.name, doc.displayName ?? ''].some((value) =>
             value.toLowerCase().includes(term)

@@ -35,7 +35,7 @@ from testcontainers.core.waiting_utils import wait_for_logs
 from testcontainers.oracle import OracleDbContainer
 
 from ..runtime.ci import mask_secrets
-from .baseline import build_oracle_baseline
+from .baseline import STAR_VIEW, SUMMARY_VIEW, build_oracle_baseline
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -205,7 +205,8 @@ def _seed_source(source: OracleSource, user: str) -> None:
             connection.execute(text(statement))
     for seed in source.baseline.seeds:
         _grant_select(source.admin_engine, source.schema, seed.table_name, user)
-    _grant_select(source.admin_engine, source.schema, "customer_txn_summary", user)
+    for view in (SUMMARY_VIEW, STAR_VIEW):
+        _grant_select(source.admin_engine, source.schema, view, user)
     _execute(source.admin_engine, f"GRANT EXECUTE ON {source.schema}.sp_active_customer_count TO {user}")
     _execute(source.admin_engine, f"GRANT EXECUTE ON {source.schema}.sp_update_customer_status TO {user}")
 
