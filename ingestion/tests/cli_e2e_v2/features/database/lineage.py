@@ -66,14 +66,21 @@ def lineage_has_columns(source_columns: tuple[str, ...], target_columns: tuple[s
         raise ValueError("column lineage requires full FQNs")
     wanted = set(zip(source_columns, target_columns, strict=True))
 
+    targets = {target for _, target in wanted}
+
     def check(graph):
-        actual = set()
+        found = set()
         for start, end, edge in _edges(graph):
             for column_edge in (edge.get("lineageDetails") or {}).get("columnsLineage") or []:
                 target = column_edge.get("toColumn") or ""
                 for source in column_edge.get("fromColumns") or []:
                     if source.startswith(f"{start}.") and target.startswith(f"{end}."):
-                        actual.add((source, target))
-        assert wanted <= actual, f"column lineage missing {sorted(wanted - actual)}; actual={sorted(actual)}"
+                        found.add((source, target, end))
+        # Exact for every entity a wanted column lands in: a missing or an extra column edge fails.
+        ends = {end for _, target, end in found if target in targets}
+        actual = {(source, target) for source, target, end in found if end in ends}
+        assert wanted == actual, (
+            f"column lineage missing {sorted(wanted - actual)}, unexpected {sorted(actual - wanted)}"
+        )
 
     return check

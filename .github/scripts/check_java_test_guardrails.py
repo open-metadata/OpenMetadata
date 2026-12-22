@@ -61,7 +61,9 @@ REMEDIATIONS = {
     "no_mock_static": "Prefer constructor injection or fakes over Mockito.mockStatic.",
     "no_isolated_lock": (
         "Isolate data with TestNamespace or stateless unit fixtures instead of adding "
-        "@Isolated, @ResourceLock, or @Execution(SAME_THREAD)."
+        "@Isolated, @ResourceLock, or @Execution(SAME_THREAD). An IT that must run alone "
+        "carries its TestLane tag; a resource a few ITs share takes a SharedResourceLocks "
+        "constant, never another @ResourceLock key."
     ),
     "no_test_ordering": (
         "Each test method must create its own data and run independently without "
@@ -82,9 +84,27 @@ REMEDIATIONS = {
         "Place new integration tests under org.openmetadata.it.., not "
         "org.openmetadata.service.., and test through the public API."
     ),
+    "no_service_internals": (
+        "Act and assert through the public API (R2). Read your own stored rows through "
+        "TestSuiteBootstrap.getJdbi(); count your own requests' statements through "
+        "SqlQueryCounter and evict your own entities through ServerCaches (R2a, R2c). A class "
+        "that truly needs the server's internals is added to the baseline, which code owners "
+        "review."
+    ),
+    "shared_resource_locks": (
+        "A new SharedResourceLocks constant lets more classes block each other. Isolate the "
+        "data with TestNamespace instead; if a resource truly cannot be scoped, add its name "
+        "to the baseline, which code owners review."
+    ),
+    "serial_lane": (
+        "A SERIAL class runs alone and holds its shard while it does. Isolate its data with "
+        "TestNamespace so it runs concurrently; if it truly changes server-wide state, name "
+        "that state in its Javadoc and add it to the baseline, which code owners review."
+    ),
     "rdf_agent_sparql_requires_isolation": (
         "ITs querying /v1/rdf/sparql/agent read global RdfProjectionStateResolver "
-        "readiness and must be annotated with @Isolated on the top-level class."
+        "readiness, so they run alone: tag the top-level class @Tag(TestLane.RDF) and "
+        "@Tag(TestLane.SERIAL)."
     ),
 }
 
@@ -114,16 +134,42 @@ RE_METRICS_USAGE = re.compile(
 RE_METRICS_STATIC_IMPORT = re.compile(
     r"^\s*import\s+static\s+io\.micrometer\.core\.instrument\.Metrics\.", re.MULTILINE
 )
+# Read from the source, not the bytecode: javac copies a constant such as Entity.TABLE into the
+# class that uses it, so the compiled class no longer names Entity. Entity's constants are type and
+# field names and are allowed, by import or by full name; any other reference to the server, or a
+# call or method reference on Entity, is not. Matched on code with comments and strings removed.
+RE_SERVICE_REF = re.compile(r"\borg\.openmetadata\.service\b(?!\.Entity\s*(?:;|\.[A-Z]))")
+RE_ENTITY_IMPORT = re.compile(
+    r"^\s*import\s+org\.openmetadata\.service\.Entity\s*;", re.MULTILINE
+)
+RE_ENTITY_CALL = re.compile(r"\bEntity\s*(?:\.\s*[a-z]\w*\s*\(|::)")
 RE_MOCK_STATIC = re.compile(r"\bmockStatic\s*\(")
 RE_ISOLATED_LOCK = re.compile(
     r"@(?:org\.junit\.jupiter\.api\.parallel\.)?(?:Isolated|ResourceLock|ResourceLocks)\b"
     r"|@(?:org\.junit\.jupiter\.api\.parallel\.)?Execution\s*\(\s*"
     r"(?:(?:org\.junit\.jupiter\.api\.parallel\.)?ExecutionMode\s*\.\s*)?SAME_THREAD\s*\)"
 )
-RE_ISOLATED_ONLY = re.compile(r"@(?:org\.junit\.jupiter\.api\.parallel\.)?Isolated\b")
+RE_RUNS_ALONE = re.compile(
+    r"@(?:org\.junit\.jupiter\.api\.parallel\.)?Isolated\b"
+    r"|@(?:org\.junit\.jupiter\.api\.parallel\.)?Execution\s*\(\s*"
+    r"(?:(?:org\.junit\.jupiter\.api\.parallel\.)?ExecutionMode\s*\.\s*)?SAME_THREAD\s*\)"
+)
+RE_RESOURCE_LOCK_KEY = re.compile(
+    r"@(?:org\.junit\.jupiter\.api\.parallel\.)?ResourceLock\s*\(\s*(?:value\s*=\s*)?"
+    r"(?P<key>[\w.]*)"
+)
+RE_SHARED_LOCK_KEY = re.compile(r"^(?:[\w.]*\.)?SharedResourceLocks\.(?P<name>\w+)$")
+RE_SHARED_LOCK_CONSTANT = re.compile(r"\bstatic\s+final\s+String\s+(\w+)\s*=")
+SHARED_LOCKS_FILE = "org/openmetadata/it/util/SharedResourceLocks.java"
+RE_LANE_TAG = re.compile(r"@(?:org\.junit\.jupiter\.api\.)?Tag\(\s*TestLane\.([A-Z_]+)\s*\)")
+RUNS_ALONE_WITH_RDF = frozenset({"RDF", "SERIAL"})
 RE_ORDERING = re.compile(r"@(?:org\.junit\.jupiter\.api\.)?(?:TestMethodOrder|Order)\b")
 RE_SHARED_ENTITIES = re.compile(r"\bSharedEntities\b")
-RE_EXTENDS = re.compile(r"\bclass\s+(\w+)(?:<[^>{]*>)?\s+extends\s+([\w.]+)")
+# A method that hands out SharedEntities: its callers depend on SharedEntities without naming it.
+RE_SHARED_ENTITIES_ACCESSOR = re.compile(r"\bSharedEntities\s+(\w+)\s*\(\s*\)")
+RE_CLASS_NAME = re.compile(r"\bclass\s+(\w+)")
+RE_GENERIC_ARGS = re.compile(r"<[^<>]*>")
+RE_HEADER_EXTENDS = re.compile(r"^\s*extends\s+([\w.]+)")
 # Linear-time modifier prefix matcher: leading whitespace sits outside the repeating group,
 # and each modifier is followed by horizontal whitespace before the next letter.
 RE_STATIC_MODIFIER_LINE = re.compile(
@@ -258,41 +304,133 @@ def has_global_metrics(stripped: str) -> bool:
     )
 
 
-def has_top_level_isolated_annotation(stripped: str, simple_name: str) -> bool:
-    """Require @Isolated on the owning top-level class header, not on a @Nested class."""
+def uses_service_internals(stripped: str) -> bool:
+    """Names the server beyond Entity's constants (R2): see RE_SERVICE_REF."""
+    calls_entity = RE_ENTITY_IMPORT.search(stripped) and RE_ENTITY_CALL.search(stripped)
+    return bool(RE_SERVICE_REF.search(stripped) or calls_entity)
+
+
+def shared_lock_names(it_root: Path) -> frozenset[str]:
+    """The constants of SharedResourceLocks: the named resources an IT may lock."""
+    path = it_root / SHARED_LOCKS_FILE
+    source = path.read_text(encoding="utf-8") if path.is_file() else ""
+    return frozenset(RE_SHARED_LOCK_CONSTANT.findall(source))
+
+
+def has_unnamed_lock(stripped: str, named: frozenset[str]) -> bool:
+    """@Isolated, SAME_THREAD, or a @ResourceLock whose key is not a SharedResourceLocks constant.
+
+    A lock on a named shared resource blocks only the classes that share it, so it is allowed.
+    """
+    if RE_RUNS_ALONE.search(stripped):
+        return True
+    for match in RE_RESOURCE_LOCK_KEY.finditer(stripped):
+        shared = RE_SHARED_LOCK_KEY.match(match.group("key"))
+        if not shared or shared.group("name") not in named:
+            return True
+    return False
+
+
+def has_top_level_lane_tags(stripped: str, simple_name: str, lanes: frozenset[str]) -> bool:
+    """Require the TestLane tags on the owning top-level class header, not on a @Nested class."""
     class_decl = re.search(rf"\bclass\s+{re.escape(simple_name)}\b", stripped)
     if not class_decl:
         return False
     header = stripped[: class_decl.start()]
-    return bool(RE_ISOLATED_ONLY.search(header))
+    return lanes <= set(RE_LANE_TAG.findall(header))
+
+
+def declared_parents(stripped: str) -> list[tuple[str, str]]:
+    """(class, superclass) for each class declared in the source.
+
+    Generic parameters are erased innermost first, so a nested bound such as
+    `<T extends EntityInterface<?>, K>` cannot hide the extends clause after it.
+    """
+    parents: list[tuple[str, str]] = []
+    for match in RE_CLASS_NAME.finditer(stripped):
+        header = stripped[match.end() : stripped.find("{", match.end())]
+        erased = None
+        while erased != header:
+            erased, header = header, RE_GENERIC_ARGS.sub("", header)
+        extends = RE_HEADER_EXTENDS.match(header)
+        if extends:
+            parents.append((match.group(1), extends.group(1).split(".")[-1]))
+    return parents
+
+
+def shared_entities_accessors(it_root: Path) -> frozenset[str]:
+    """Names of the no-argument methods in IT sources that return SharedEntities.
+
+    SharedEntities' own factory methods are left out: callers name the class to reach them.
+    """
+    names: set[str] = set()
+    for java_file in it_root.rglob("*.java"):
+        if java_file.stem == "SharedEntities":
+            continue
+        stripped = strip_comments_and_strings(java_file.read_text(encoding="utf-8"))
+        names.update(RE_SHARED_ENTITIES_ACCESSOR.findall(stripped))
+    return frozenset(names)
+
+
+def uses_shared_entities(stripped: str, accessors: frozenset[str]) -> bool:
+    """Names SharedEntities, or calls a method that returns it (such as an inherited shared())."""
+    if RE_SHARED_ENTITIES.search(stripped):
+        return True
+    return any(
+        re.search(rf"(?:(?<![\w.])|\bthis\.){re.escape(name)}\s*\(\s*\)", stripped)
+        for name in accessors
+    )
+
+
+def _class_hierarchy(it_root: Path) -> tuple[dict[str, str], dict[str, set[str]], set[str]]:
+    """Each top-level class's superclass, its FQCNs, and the classes tagged TestLane.SERIAL."""
+    parent_by_simple: dict[str, str] = {}
+    fqcn_by_simple: dict[str, set[str]] = {}
+    serial: set[str] = set()
+    for java_file in it_root.rglob("*.java"):
+        stripped = strip_comments_and_strings(java_file.read_text(encoding="utf-8"))
+        simple = java_file.stem
+        fqcn_by_simple.setdefault(simple, set()).add(fqcn_from_path(it_root, java_file))
+        for cls_name, super_name in declared_parents(stripped):
+            if cls_name == simple:
+                parent_by_simple[simple] = super_name
+        if has_top_level_lane_tags(stripped, simple, frozenset({"SERIAL"})):
+            serial.add(simple)
+    return parent_by_simple, fqcn_by_simple, serial
+
+
+def _ancestors(simple: str, parent_by_simple: dict[str, str]) -> list[str]:
+    chain: list[str] = []
+    curr = parent_by_simple.get(simple)
+    while curr and curr not in chain:
+        chain.append(curr)
+        curr = parent_by_simple.get(curr)
+    return chain
 
 
 def collect_base_entity_subclasses(it_root: Path) -> set[str]:
     """Resolve direct and transitive subclasses of BaseEntityIT across IT sources."""
-    parent_by_simple: dict[str, str] = {}
-    fqcn_by_simple: dict[str, set[str]] = {}
-    for java_file in it_root.rglob("*.java"):
-        stripped = strip_comments_and_strings(java_file.read_text(encoding="utf-8"))
-        fqcn = fqcn_from_path(it_root, java_file)
-        simple = java_file.stem
-        fqcn_by_simple.setdefault(simple, set()).add(fqcn)
-        for match in RE_EXTENDS.finditer(stripped):
-            cls_name, super_name = match.group(1), match.group(2).split(".")[-1]
-            if cls_name == simple:
-                parent_by_simple[simple] = super_name
-    result: set[str] = set()
-    for simple, fqcns in fqcn_by_simple.items():
-        if not is_it_test_name(simple) or simple == "BaseEntityIT":
-            continue
-        seen: set[str] = set()
-        curr = parent_by_simple.get(simple)
-        while curr and curr not in seen:
-            if curr == "BaseEntityIT":
-                result.update(fqcns)
-                break
-            seen.add(curr)
-            curr = parent_by_simple.get(curr)
-    return result
+    parent_by_simple, fqcn_by_simple, _ = _class_hierarchy(it_root)
+    return {
+        fqcn
+        for simple, fqcns in fqcn_by_simple.items()
+        if is_it_test_name(simple)
+        and simple != "BaseEntityIT"
+        and "BaseEntityIT" in _ancestors(simple, parent_by_simple)
+        for fqcn in fqcns
+    }
+
+
+def collect_serial_lane_classes(it_root: Path) -> set[str]:
+    """IT classes tagged TestLane.SERIAL, or extending one that is (JUnit's @Tag is inherited)."""
+    parent_by_simple, fqcn_by_simple, serial = _class_hierarchy(it_root)
+    return {
+        fqcn
+        for simple, fqcns in fqcn_by_simple.items()
+        if is_it_test_name(simple)
+        and (simple in serial or serial.intersection(_ancestors(simple, parent_by_simple)))
+        for fqcn in fqcns
+    }
 
 
 def scan_service_tests(
@@ -345,12 +483,18 @@ def scan_it_tests(
         "no_mutable_static_fields": set(),
         "no_shared_entities": set(),
         "no_new_base_entity_it": collect_base_entity_subclasses(it_root) - skip,
+        "serial_lane": collect_serial_lane_classes(it_root) - skip,
         "no_it_in_service_package": set(),
+        "no_service_internals": set(),
         "rdf_agent_sparql_requires_isolation": set(),
     }
     paths: dict[str, Path] = {}
     if not it_root.is_dir():
         return findings, paths
+    named_locks = shared_lock_names(it_root)
+    findings["shared_resource_locks"] = set(named_locks)
+    paths.update({name: it_root / SHARED_LOCKS_FILE for name in named_locks})
+    accessors = shared_entities_accessors(it_root)
     for java_file in sorted(it_root.rglob("*.java")):
         if not is_it_test_name(java_file.stem):
             continue
@@ -362,18 +506,20 @@ def scan_it_tests(
         stripped = strip_comments_and_strings(raw)
         if has_sleep(stripped):
             findings["no_thread_sleep"].add(fqcn)
-        if RE_ISOLATED_LOCK.search(stripped):
+        if has_unnamed_lock(stripped, named_locks):
             findings["no_isolated_lock"].add(fqcn)
         if RE_ORDERING.search(stripped):
             findings["no_test_ordering"].add(fqcn)
         if has_mutable_static_field(stripped):
             findings["no_mutable_static_fields"].add(fqcn)
-        if RE_SHARED_ENTITIES.search(stripped):
+        if uses_shared_entities(stripped, accessors):
             findings["no_shared_entities"].add(fqcn)
         if fqcn.startswith("org.openmetadata.service."):
             findings["no_it_in_service_package"].add(fqcn)
-        if '"/v1/rdf/sparql/agent"' in raw and not has_top_level_isolated_annotation(
-            stripped, java_file.stem
+        if uses_service_internals(stripped):
+            findings["no_service_internals"].add(fqcn)
+        if '"/v1/rdf/sparql/agent"' in raw and not has_top_level_lane_tags(
+            stripped, java_file.stem, RUNS_ALONE_WITH_RDF
         ):
             findings["rdf_agent_sparql_requires_isolation"].add(fqcn)
     return findings, paths
@@ -404,8 +550,12 @@ def compare_against_baseline(
             else baseline.get(rule, set())
         )
         added = sorted(actual - allowed)
-        if not added:
-            continue
+        # A fixed class left in the baseline would let the violation come back unnoticed.
+        errors.extend(
+            f"[{module_label}] Rule '{rule}' baseline lists {entry}, which no longer violates "
+            "it. Remove it from the baseline."
+            for entry in sorted(allowed - actual)
+        )
         remediation = REMEDIATIONS.get(rule, "")
         for fqcn in added:
             rel_path = (
@@ -451,7 +601,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if errors:
         print(
-            f"Java test guardrails failed with {len(errors)} new violation(s):",
+            f"Java test guardrails failed with {len(errors)} new violation(s) or stale entries:",
             file=sys.stderr,
         )
         for err in errors:
@@ -461,7 +611,7 @@ def main(argv: list[str] | None = None) -> int:
             lines = [
                 "### Java Test Guardrails Failed",
                 "",
-                f"Found **{len(errors)}** new test guardrail violation(s):",
+                f"Found **{len(errors)}** new test guardrail violation(s) or stale baseline entries:",
                 "",
                 *[f"- {err}" for err in errors],
                 "",
@@ -470,7 +620,7 @@ def main(argv: list[str] | None = None) -> int:
                 handle.write("\n".join(lines))
         return 1
 
-    print("Java test guardrails clean (0 new violations).")
+    print("Java test guardrails clean (0 new violations, 0 stale entries).")
     return 0
 
 

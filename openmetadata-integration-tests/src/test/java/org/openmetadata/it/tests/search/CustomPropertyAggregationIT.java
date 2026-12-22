@@ -4,11 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.it.search.IndexAliasInspector;
 import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.service.Entity;
 
 /**
@@ -33,6 +35,7 @@ import org.openmetadata.service.Entity;
  * We exercise the table index as the representative; the mapping is shared, so a regression there
  * is a regression everywhere.
  */
+@Tag(TestLane.SEARCH_CLUSTER)
 class CustomPropertyAggregationIT {
 
   @Test

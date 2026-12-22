@@ -507,8 +507,11 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     cleanupOrphanTestSuiteRelationships(testSuiteRecords, liveSuiteIds);
 
     if (setAllSuites) {
+      // As getTestSuites reads them for one test case: the reviewers too, which its test cases
+      // inherit from the suites listed here.
       testSuiteRepo.setFieldsInBulk(
-          new Fields(Set.of(FIELD_OWNERS, "domains"), "owners,domains"), allSuites);
+          new Fields(Set.of(FIELD_OWNERS, "domains", FIELD_REVIEWERS), "owners,domains,reviewers"),
+          allSuites);
     }
 
     Map<UUID, TestSuite> suiteMap =
@@ -726,8 +729,12 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     }
 
     if (fields.contains(FIELD_REVIEWERS)) {
+      // The suites are read here unless they were requested too: an unrequested testSuites is an
+      // empty list, not null, and reading it would drop the reviewers the suites pass down.
       List<TestSuite> testSuites =
-          testCase.getTestSuites() != null ? testCase.getTestSuites() : getTestSuites(testCase);
+          fields.contains(Entity.FIELD_TEST_SUITES) && testCase.getTestSuites() != null
+              ? testCase.getTestSuites()
+              : getTestSuites(testCase);
       for (TestSuite testSuite : testSuites) {
         inheritReviewers(testCase, fields, testSuite);
       }
@@ -745,14 +752,17 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     Map<UUID, List<TestSuite>> testCaseToSuites = null;
     if (fields.contains(FIELD_REVIEWERS)) {
       testCaseToSuites = new HashMap<>();
+      // An unrequested testSuites is an empty list, not null: read the suites unless requested.
+      boolean suitesLoaded = fields.contains(Entity.FIELD_TEST_SUITES);
+      List<TestCase> missingTestSuites = new ArrayList<>();
       for (TestCase tc : testCases) {
-        if (tc.getTestSuites() != null) {
+        if (suitesLoaded && tc.getTestSuites() != null) {
           testCaseToSuites.put(tc.getId(), tc.getTestSuites());
+        } else {
+          missingTestSuites.add(tc);
         }
       }
 
-      List<TestCase> missingTestSuites =
-          testCases.stream().filter(tc -> tc.getTestSuites() == null).toList();
       if (!missingTestSuites.isEmpty()) {
         List<String> missingIds =
             missingTestSuites.stream().map(TestCase::getId).map(UUID::toString).distinct().toList();
