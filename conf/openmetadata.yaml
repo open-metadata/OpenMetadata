@@ -822,6 +822,8 @@ pipelineServiceClientConfiguration:
     # or '{"type":"Localhost","localhostProfile":"profiles/ingestion.json"}' for a local profile.
     seccomp: ${K8S_SECCOMP:-null}
     extraEnvVars: ${K8S_EXTRA_ENV_VARS:-[]}
+    extraVolumes: ${K8S_EXTRA_VOLUMES:-[]}
+    extraVolumeMounts: ${K8S_EXTRA_VOLUME_MOUNTS:-[]}
     podAnnotations: ${K8S_POD_ANNOTATIONS:-""}
     podLabels: ${K8S_POD_LABELS:-""}
     tolerations: ${K8S_TOLERATIONS:-[]}

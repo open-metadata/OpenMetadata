@@ -3350,6 +3350,13 @@ om:completedAt a rdf:Property ;
     rdfs:comment "When job execution finished (success or failure). Set on om:AuditReport." ;
     rdfs:domain om:AuditReport .
 
+om:complianceFramework a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "complianceFramework" ;
+    rdfs:comment "Links this framework entity to the closed ComplianceFramework enum stored on each aiCompliance.complianceRecords[] entry of an AI asset. The coverage and readiness joins match asset records back to this framework by this enum rather than by the free-form entity name. Set on om:AiGovernanceFramework." ;
+    rdfs:domain om:AiGovernanceFramework ;
+    rdfs:range xsd:string .
+
 om:complianceRequirements a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "complianceRequirements" ;
@@ -4644,6 +4651,13 @@ om:index a rdf:Property ;
     rdfs:label "index" ;
     rdfs:comment "Position/index of the worksheet in the spreadsheet. Set on om:Worksheet." ;
     rdfs:domain om:Worksheet .
+
+om:inferredCardinality a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "inferredCardinality" ;
+    rdfs:comment "For a foreign key without a declared relationshipType, the join cardinality inferred from the child table's unique keys: ONE_TO_ONE when the foreign-key columns cover a unique key of the child table, or MANY_TO_ONE otherwise. Never emitted when om:relationshipType is declared." ;
+    rdfs:domain om:TableConstraint ;
+    rdfs:range xsd:string .
 
 om:ingestedAt a rdf:Property ;
     om:projectionStatus om:Stored ;

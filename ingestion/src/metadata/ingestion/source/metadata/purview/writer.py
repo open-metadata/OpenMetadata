@@ -47,6 +47,7 @@ from metadata.ingestion.source.metadata.purview.asset_mapper import (
 from metadata.ingestion.source.metadata.purview.client import PurviewApiError
 from metadata.ingestion.source.metadata.purview.identity import IdentityResolver
 from metadata.ingestion.source.metadata.purview.models import (
+    ClassicAttributes,
     Contact,
 )
 from metadata.ingestion.source.metadata.purview.utils import (
@@ -589,7 +590,10 @@ class PurviewWriter:
 
     @staticmethod
     def _classic_contacts(entity: Any) -> dict[str, list[Contact]]:
+        # A glossary term's `attributes` holds its term-template values, not Atlas attributes.
         attributes = getattr(entity, "attributes", None)
+        if not isinstance(attributes, ClassicAttributes):
+            attributes = None
         contacts = {**(attributes.contacts if attributes else {}), **entity.contacts}
         for contact in [*(attributes.contact if attributes else []), *entity.contact]:
             role = (contact.contact_type or "owner").casefold()

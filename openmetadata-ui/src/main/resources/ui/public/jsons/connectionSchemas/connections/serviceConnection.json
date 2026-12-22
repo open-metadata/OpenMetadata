@@ -6931,23 +6931,6 @@
                       "type": "string",
                       "default": "us"
                     },
-                    "systemMetricsJobProjectIds": {
-                      "title": "System Metrics Jobs Project IDs",
-                      "description": "Additional projects to query for BigQuery DML job history when collecting profiler system metrics. The billing project, or the profiled table's project when no billing project is configured, is always included.",
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "maxItems": 10
-                    },
-                    "systemMetricsLookbackDays": {
-                      "title": "System Metrics Lookback Days",
-                      "description": "Number of UTC calendar dates of BigQuery DML job history to collect for profiler system metrics, including the date the profiler run starts.",
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 30,
-                      "default": 2
-                    },
                     "connectionOptions": {
                       "title": "Connection Options",
                       "javaType": "org.openmetadata.schema.services.connections.database.ConnectionOptions",
@@ -18502,6 +18485,148 @@
                   "additionalProperties": false,
                   "required": [
                     "connection"
+                  ]
+                },
+                {
+                  "title": "SapS4HanaApplicationConnection",
+                  "description": "Logical business entities exposed by SAP S/4HANA OData services over HTTPS.",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.database.SapS4HanaApplicationConnection",
+                  "definitions": {
+                    "sapS4HanaApplicationType": {
+                      "description": "SAP S/4HANA service type",
+                      "type": "string",
+                      "enum": [
+                        "SapS4HanaApplication"
+                      ],
+                      "default": "SapS4HanaApplication"
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "title": "Service Type",
+                      "description": "Service Type",
+                      "default": "SapS4HanaApplication",
+                      "type": "string",
+                      "enum": [
+                        "SapS4HanaApplication"
+                      ]
+                    },
+                    "hostPort": {
+                      "expose": true,
+                      "title": "Host and Port",
+                      "description": "Base URL of the SAP S/4HANA instance (e.g. https://s4hana.example.com).",
+                      "type": "string",
+                      "format": "uri",
+                      "pattern": "^https://"
+                    },
+                    "authType": {
+                      "title": "Authentication Type",
+                      "description": "Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for SAP S/4HANA Cloud.",
+                      "oneOf": [
+                        {
+                          "title": "Basic Auth",
+                          "description": "Username and password credentials for SAP S/4HANA.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaBasicAuth",
+                          "properties": {
+                            "authType": {
+                              "title": "Auth Type",
+                              "description": "Authentication type identifier.",
+                              "type": "string",
+                              "enum": [
+                                "basic"
+                              ],
+                              "default": "basic"
+                            },
+                            "username": {
+                              "title": "Username",
+                              "description": "Username to authenticate with SAP S/4HANA.",
+                              "type": "string"
+                            },
+                            "password": {
+                              "title": "Password",
+                              "description": "Password to authenticate with SAP S/4HANA.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "required": [
+                            "username",
+                            "password"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "title": "OAuth 2.0 Client Credentials",
+                          "description": "OAuth 2.0 client credentials for SAP S/4HANA Cloud.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaOAuthCredentials",
+                          "properties": {
+                            "authType": {
+                              "title": "Auth Type",
+                              "description": "Authentication type identifier.",
+                              "type": "string",
+                              "enum": [
+                                "oauth2"
+                              ],
+                              "default": "oauth2"
+                            },
+                            "clientId": {
+                              "title": "Client ID",
+                              "description": "OAuth 2.0 client ID registered in SAP.",
+                              "type": "string"
+                            },
+                            "clientSecret": {
+                              "title": "Client Secret",
+                              "description": "OAuth 2.0 client secret.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "tokenEndpoint": {
+                              "title": "Token Endpoint",
+                              "description": "OAuth 2.0 token endpoint URL (e.g. /sap/bc/security/oauth2/token).",
+                              "type": "string",
+                              "format": "uri"
+                            }
+                          },
+                          "required": [
+                            "clientId",
+                            "clientSecret",
+                            "tokenEndpoint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "clientNumber": {
+                      "title": "Client Number",
+                      "description": "SAP client number (Mandant), typically a 3-digit string (e.g. '100').",
+                      "type": "string",
+                      "default": "100",
+                      "pattern": "^[0-9]{3}$"
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Metadata Extraction"
+                    },
+                    "services": {
+                      "title": "OData Services",
+                      "description": "Approved service names or absolute paths on the SAP host. Omit to discover services through the SAP Gateway catalog.",
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "uniqueItems": true
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "hostPort",
+                    "authType"
                   ]
                 },
                 {
@@ -38402,7 +38527,7 @@
                     },
                     "driveId": {
                       "title": "Drive ID",
-                      "description": "SharePoint drive ID. If not provided, default document library will be used",
+                      "description": "SharePoint drive (document library) ID. If not provided, every document library of the site is ingested.",
                       "type": "string"
                     },
                     "connectionOptions": {
@@ -46136,23 +46261,6 @@
                       "type": "string",
                       "default": "us"
                     },
-                    "systemMetricsJobProjectIds": {
-                      "title": "System Metrics Jobs Project IDs",
-                      "description": "Additional projects to query for BigQuery DML job history when collecting profiler system metrics. The billing project, or the profiled table's project when no billing project is configured, is always included.",
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "maxItems": 10
-                    },
-                    "systemMetricsLookbackDays": {
-                      "title": "System Metrics Lookback Days",
-                      "description": "Number of UTC calendar dates of BigQuery DML job history to collect for profiler system metrics, including the date the profiler run starts.",
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 30,
-                      "default": 2
-                    },
                     "connectionOptions": {
                       "title": "Connection Options",
                       "javaType": "org.openmetadata.schema.services.connections.database.ConnectionOptions",
@@ -57707,6 +57815,148 @@
                   "additionalProperties": false,
                   "required": [
                     "connection"
+                  ]
+                },
+                {
+                  "title": "SapS4HanaApplicationConnection",
+                  "description": "Logical business entities exposed by SAP S/4HANA OData services over HTTPS.",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.database.SapS4HanaApplicationConnection",
+                  "definitions": {
+                    "sapS4HanaApplicationType": {
+                      "description": "SAP S/4HANA service type",
+                      "type": "string",
+                      "enum": [
+                        "SapS4HanaApplication"
+                      ],
+                      "default": "SapS4HanaApplication"
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "title": "Service Type",
+                      "description": "Service Type",
+                      "default": "SapS4HanaApplication",
+                      "type": "string",
+                      "enum": [
+                        "SapS4HanaApplication"
+                      ]
+                    },
+                    "hostPort": {
+                      "expose": true,
+                      "title": "Host and Port",
+                      "description": "Base URL of the SAP S/4HANA instance (e.g. https://s4hana.example.com).",
+                      "type": "string",
+                      "format": "uri",
+                      "pattern": "^https://"
+                    },
+                    "authType": {
+                      "title": "Authentication Type",
+                      "description": "Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for SAP S/4HANA Cloud.",
+                      "oneOf": [
+                        {
+                          "title": "Basic Auth",
+                          "description": "Username and password credentials for SAP S/4HANA.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaBasicAuth",
+                          "properties": {
+                            "authType": {
+                              "title": "Auth Type",
+                              "description": "Authentication type identifier.",
+                              "type": "string",
+                              "enum": [
+                                "basic"
+                              ],
+                              "default": "basic"
+                            },
+                            "username": {
+                              "title": "Username",
+                              "description": "Username to authenticate with SAP S/4HANA.",
+                              "type": "string"
+                            },
+                            "password": {
+                              "title": "Password",
+                              "description": "Password to authenticate with SAP S/4HANA.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "required": [
+                            "username",
+                            "password"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "title": "OAuth 2.0 Client Credentials",
+                          "description": "OAuth 2.0 client credentials for SAP S/4HANA Cloud.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaOAuthCredentials",
+                          "properties": {
+                            "authType": {
+                              "title": "Auth Type",
+                              "description": "Authentication type identifier.",
+                              "type": "string",
+                              "enum": [
+                                "oauth2"
+                              ],
+                              "default": "oauth2"
+                            },
+                            "clientId": {
+                              "title": "Client ID",
+                              "description": "OAuth 2.0 client ID registered in SAP.",
+                              "type": "string"
+                            },
+                            "clientSecret": {
+                              "title": "Client Secret",
+                              "description": "OAuth 2.0 client secret.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "tokenEndpoint": {
+                              "title": "Token Endpoint",
+                              "description": "OAuth 2.0 token endpoint URL (e.g. /sap/bc/security/oauth2/token).",
+                              "type": "string",
+                              "format": "uri"
+                            }
+                          },
+                          "required": [
+                            "clientId",
+                            "clientSecret",
+                            "tokenEndpoint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "clientNumber": {
+                      "title": "Client Number",
+                      "description": "SAP client number (Mandant), typically a 3-digit string (e.g. '100').",
+                      "type": "string",
+                      "default": "100",
+                      "pattern": "^[0-9]{3}$"
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Metadata Extraction"
+                    },
+                    "services": {
+                      "title": "OData Services",
+                      "description": "Approved service names or absolute paths on the SAP host. Omit to discover services through the SAP Gateway catalog.",
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "uniqueItems": true
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "hostPort",
+                    "authType"
                   ]
                 },
                 {
@@ -77607,7 +77857,7 @@
                     },
                     "driveId": {
                       "title": "Drive ID",
-                      "description": "SharePoint drive ID. If not provided, default document library will be used",
+                      "description": "SharePoint drive (document library) ID. If not provided, every document library of the site is ingested.",
                       "type": "string"
                     },
                     "connectionOptions": {

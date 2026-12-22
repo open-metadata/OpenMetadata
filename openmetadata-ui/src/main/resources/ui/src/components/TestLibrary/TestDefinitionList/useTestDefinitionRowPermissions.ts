@@ -14,9 +14,10 @@ import { useCallback, useMemo, useState } from 'react';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../../enums/permissions.enum';
+import { ResourcePermission } from '../../../generated/entity/policies/accessControl/resourcePermission';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { TestDefinition } from '../../../generated/tests/testDefinition';
-import { useBulkEntityPermissions } from '../../../hooks/useEntityPermissions/useBulkEntityPermissions';
+import { cacheInlinePermissions } from '../../../hooks/useEntityPermissions/cacheInlinePermissions.utils';
 import {
   checkPermission,
   DEFAULT_ENTITY_PERMISSION,
@@ -24,29 +25,19 @@ import {
 
 /**
  * Owns the PERMISSION concern: the resource-level create/view permissions
- * (still a direct {@link checkPermission} read off the provider's cached
- * `permissions` object — those never had a per-row identifier to key a
- * {@link useBulkEntityPermissions} query on) and the per-row permission map
- * keyed by definition name. The row map is driven by
- * {@link useBulkEntityPermissions}, one cached query per FQN, re-keyed here
- * from FQN to `name` — {@link fetchTestDefinitionPermissions} is an
- * imperative callback only in the sense that it stores the definitions the
- * data concern just loaded; the actual fetch (and its caching/dedup) is owned
- * by the shared hook. A row missing a `fullyQualifiedName` has no identifier
- * to query and degrades straight to {@link DEFAULT_ENTITY_PERMISSION} without
- * a network call (useBulkEntityPermissions filters falsy FQNs out of its
- * query list).
+ * (a direct {@link checkPermission} read off the provider's cached
+ * `permissions` object) and the per-row permission map keyed by definition
+ * name. The row permissions come back with the rows (`includePermissions=true`
+ * on the listing) and are handed over through
+ * {@link fetchTestDefinitionPermissions}, so a page costs no permission
+ * request. A row with no entry gets {@link DEFAULT_ENTITY_PERMISSION}.
  */
 export const useTestDefinitionRowPermissions = () => {
   const { permissions } = usePermissionProvider();
 
-  const [definitionsForPermissions, setDefinitionsForPermissions] = useState<
-    TestDefinition[]
-  >([]);
-  // useBulkEntityPermissions reports isLoading:false for an empty fqn list —
-  // correct once a fetch has actually run, but wrong before the first
-  // fetchTestDefinitionPermissions call (old code started permissionLoading
-  // true). hasFetched preserves that initial-loading semantic.
+  const [testDefinitionPermissions, setTestDefinitionPermissions] = useState<
+    Record<string, OperationPermission>
+  >({});
   const [hasFetched, setHasFetched] = useState(false);
 
   const createPermission = useMemo(
@@ -74,49 +65,25 @@ export const useTestDefinitionRowPermissions = () => {
     [permissions]
   );
 
-  const fqns = useMemo(
-    () => definitionsForPermissions.map((def) => def.fullyQualifiedName ?? ''),
-    [definitionsForPermissions]
-  );
-
-  const { permissionsByFqn, isLoading: isBulkLoading } =
-    useBulkEntityPermissions(ResourceEntity.TEST_DEFINITION, fqns);
-
-  const testDefinitionPermissions = useMemo(
-    () =>
-      definitionsForPermissions.reduce<Record<string, OperationPermission>>(
-        (acc, def) => {
-          const fqn = def.fullyQualifiedName ?? '';
-          acc[def.name] = permissionsByFqn[fqn] ?? DEFAULT_ENTITY_PERMISSION;
-
-          return acc;
-        },
-        {}
-      ),
-    [definitionsForPermissions, permissionsByFqn]
-  );
-
-  const permissionLoading = !hasFetched || isBulkLoading;
-
-  /**
-   * CONTRACT CHANGE from the pre-fold implementation: the returned promise
-   * now resolves once `definitions` have been STORED (synchronously, on the
-   * next tick), NOT once permissions have actually been fetched. The real
-   * fetch — and its resolution — is owned by {@link useBulkEntityPermissions}
-   * and happens asynchronously afterward, driven by the `fqns` derived from
-   * this stored state; `testDefinitionPermissions`/`permissionLoading` are
-   * what observe that fetch completing, not this promise. The pre-fold
-   * version awaited the actual Promise.allSettled fetch here, so a caller
-   * that `await`s this call expecting fresh `testDefinitionPermissions`
-   * immediately afterward will NOT get them — the current sole caller
-   * (`useTestDefinitionData.ts`'s `fetchTestDefinitions`) is fire-and-forget
-   * (`fetchTestDefinitionPermissions(data)`, not awaited) and is therefore
-   * unaffected, but a future caller that awaits this must not assume the
-   * fetch has completed when it resolves.
-   */
   const fetchTestDefinitionPermissions = useCallback(
-    async (definitions: TestDefinition[]) => {
-      setDefinitionsForPermissions(definitions);
+    (
+      definitions: TestDefinition[],
+      entityPermissions?: Record<string, ResourcePermission>
+    ) => {
+      const permissionsByFqn = cacheInlinePermissions(
+        ResourceEntity.TEST_DEFINITION,
+        definitions,
+        entityPermissions
+      );
+      setTestDefinitionPermissions(
+        Object.fromEntries(
+          definitions.map((definition) => [
+            definition.name,
+            permissionsByFqn[definition.fullyQualifiedName ?? ''] ??
+              DEFAULT_ENTITY_PERMISSION,
+          ])
+        )
+      );
       setHasFetched(true);
     },
     []
@@ -126,7 +93,7 @@ export const useTestDefinitionRowPermissions = () => {
     createPermission,
     viewPermission,
     testDefinitionPermissions,
-    permissionLoading,
+    permissionLoading: !hasFetched,
     fetchTestDefinitionPermissions,
   };
 };
