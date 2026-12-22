@@ -597,7 +597,11 @@ const ClassificationDetails = forwardRef(
         if (skipNextPagingFetchRef.current) {
           skipNextPagingFetchRef.current = false;
 
-          return;
+          // Only page 1 was fetched directly. A flag whose reset never reached this effect (it
+          // returns early while a tag is being added) must not swallow a later page's fetch.
+          if (!isPagedPastFirstPage) {
+            return;
+          }
         }
 
         fetchCurrentPageTags(currentClassification.fullyQualifiedName);

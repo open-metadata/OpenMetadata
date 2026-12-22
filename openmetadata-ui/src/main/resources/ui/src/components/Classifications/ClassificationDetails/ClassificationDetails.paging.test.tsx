@@ -510,4 +510,52 @@ describe('ClassificationDetails paging', () => {
     expect(screen.getByTestId('current-page')).toHaveTextContent('1');
     expect(mockGetTags).not.toHaveBeenCalled();
   });
+
+  it('still fetches the next page after an emptied page reset while a tag was being added', async () => {
+    let isPageTwoEmpty = false;
+    mockGetTags.mockImplementation(async ({ after }) =>
+      after === 'cursor-2'
+        ? {
+            data: isPageTwoEmpty
+              ? []
+              : [{ ...mockTags[0], id: 'tag-16', name: 'Tag16' }],
+            paging: { total: 3, before: 'cursor-1' },
+          }
+        : { data: mockTags, paging: { total: 3, after: 'cursor-2' } }
+    );
+    const ref = createRef<ClassificationDetailsRef>();
+    const renderDetails = (isAddingTag: boolean) => (
+      <MemoryRouter>
+        <ClassificationDetails
+          {...defaultProps}
+          isAddingTag={isAddingTag}
+          ref={ref}
+        />
+      </MemoryRouter>
+    );
+
+    const { rerender } = render(renderDetails(false));
+
+    // Next only carries a cursor once page 1 has loaded its paging
+    expect(await screen.findByTestId('tag-row-Tag1')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('next'));
+
+    expect(await screen.findByTestId('tag-row-Tag16')).toBeInTheDocument();
+
+    // The paging effect does nothing while a tag is being added, so the reset to page 1 below
+    // never reaches it
+    rerender(renderDetails(true));
+    isPageTwoEmpty = true;
+    act(() => ref.current?.refreshClassificationTags());
+
+    expect(await screen.findByTestId('tag-row-Tag1')).toBeInTheDocument();
+
+    rerender(renderDetails(false));
+    isPageTwoEmpty = false;
+    fireEvent.click(screen.getByTestId('next'));
+
+    expect(await screen.findByTestId('tag-row-Tag16')).toBeInTheDocument();
+    expect(screen.getByTestId('current-page')).toHaveTextContent('2');
+  });
 });
