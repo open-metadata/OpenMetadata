@@ -26,10 +26,10 @@ import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.ScratchDatabase;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -51,69 +51,56 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.fluent.DatabaseSchemas;
 import org.openmetadata.sdk.fluent.Databases;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.MigrationDAO;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
+import org.openmetadata.service.migration.utils.DataMigrationStep;
 import org.openmetadata.service.migration.utils.v210.ConversationMigration;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
- * Exercises the shipped 2.1.0 conversation DDL against the live database, so it adds and then drops
- * a generated column on the shared {@code conversation_entity} table. MySQL can only do that by
- * rebuilding the table, and a transaction another test already had open on it then fails with
- * {@code "Table definition has changed, please retry transaction"} — which is how {@code
- * ChartResourceIT} died in CI, on the {@code ConversationDAO.deleteByEntity} delete that cascades
- * when a test tears its tags down. {@code DbTuneIT} sidesteps the same shared-table hazard by only
- * ever tuning a throwaway table; this suite cannot, because the point is to run the real migration
- * against the real table. So it takes the global lock instead: nothing else may be mid-transaction
- * while the definition moves.
+ * The 2.1.0 conversation migration. The DDL runs in a scratch database: the script creates all four
+ * conversation tables itself, and adding and dropping a generated column on the live {@code
+ * conversation_entity} would make MySQL rebuild the table under transactions other tests hold open
+ * on it. The data migration runs on the live database, reading a session-temporary legacy thread
+ * table and writing only its own conversation ids.
  */
-@Isolated("rebuilds the shared conversation_entity table")
 @ExtendWith(TestNamespaceExtension.class)
 class ConversationSchemaMigrationIT {
   @Test
   void conversationV2DdlIsIdempotentAndIndexedChildrenCascade() throws Exception {
-    ConnectionType connectionType = currentConnectionType();
-    Jdbi jdbi = TestSuiteBootstrap.getJdbi();
+    ConnectionType connectionType = ScratchDatabase.dialect();
     String schemaSql = conversationSchemaSql(connectionType);
     UUID conversationId = UUID.randomUUID();
 
-    try {
-      jdbi.useHandle(
-          handle -> {
-            handle.createScript(schemaSql).execute();
-            assertFalse(columnExists(handle, connectionType, "activityTimestamp"));
-            addLegacyActivityTimestampColumn(handle, connectionType);
-            assertTrue(columnExists(handle, connectionType, "activityTimestamp"));
-            handle.createScript(schemaSql).execute();
-            assertFalse(columnExists(handle, connectionType, "activityTimestamp"));
-            handle.createScript(schemaSql).execute();
-            insertConversationGraph(handle, connectionType, conversationId);
+    ScratchDatabase.withDatabase(
+        handle -> {
+          handle.createScript(schemaSql).execute();
+          assertFalse(columnExists(handle, connectionType, "activityTimestamp"));
+          addLegacyActivityTimestampColumn(handle, connectionType);
+          assertTrue(columnExists(handle, connectionType, "activityTimestamp"));
+          handle.createScript(schemaSql).execute();
+          assertFalse(columnExists(handle, connectionType, "activityTimestamp"));
+          handle.createScript(schemaSql).execute();
+          insertConversationGraph(handle, connectionType, conversationId);
 
-            assertEquals(
-                ConversationSource.User.value(),
-                scalar(handle, "source", "conversation_entity", conversationId));
-            assertEquals(
-                Entity.TABLE, scalar(handle, "entityType", "conversation_entity", conversationId));
-            assertEquals(1, count(handle, "conversation_reply", conversationId));
-            assertEquals(1, storedReply(handle, conversationId).getReactions().size());
-            assertEquals(1, count(handle, "conversation_mention", conversationId));
-            assertEquals(1, count(handle, "conversation_domain", conversationId));
+          assertEquals(
+              ConversationSource.User.value(),
+              scalar(handle, "source", "conversation_entity", conversationId));
+          assertEquals(
+              Entity.TABLE, scalar(handle, "entityType", "conversation_entity", conversationId));
+          assertEquals(1, count(handle, "conversation_reply", conversationId));
+          assertEquals(1, storedReply(handle, conversationId).getReactions().size());
+          assertEquals(1, count(handle, "conversation_mention", conversationId));
+          assertEquals(1, count(handle, "conversation_domain", conversationId));
 
-            handle
-                .createUpdate("DELETE FROM conversation_entity WHERE id = :id")
-                .bind("id", conversationId.toString())
-                .execute();
-            assertEquals(0, count(handle, "conversation_reply", conversationId));
-            assertEquals(0, count(handle, "conversation_mention", conversationId));
-            assertEquals(0, count(handle, "conversation_domain", conversationId));
-          });
-    } finally {
-      jdbi.useHandle(
-          handle ->
-              handle
-                  .createUpdate("DELETE FROM conversation_entity WHERE id = :id")
-                  .bind("id", conversationId.toString())
-                  .execute());
-    }
+          handle
+              .createUpdate("DELETE FROM conversation_entity WHERE id = :id")
+              .bind("id", conversationId.toString())
+              .execute();
+          assertEquals(0, count(handle, "conversation_reply", conversationId));
+          assertEquals(0, count(handle, "conversation_mention", conversationId));
+          assertEquals(0, count(handle, "conversation_domain", conversationId));
+        });
   }
 
   @Test
@@ -192,6 +179,102 @@ class ConversationSchemaMigrationIT {
                 dropTemporaryLegacyThreadTable(handle, connectionType);
               }
             });
+  }
+
+  @Test
+  void conversationCutoverMarkerPreventsResurrectingHardDeletedContent(TestNamespace ns)
+      throws Exception {
+    ConnectionType connectionType = currentConnectionType();
+    Table table = createTestTable(ns);
+    User admin = SdkClients.adminClient().users().getByName("admin");
+    UUID conversationId = UUID.randomUUID();
+    UUID replyId = UUID.randomUUID();
+    long createdAt = System.currentTimeMillis() - 1_000;
+    String deletedAuthor = "deleted-author-" + conversationId;
+    String adminMention = "<#E::user::" + admin.getFullyQualifiedName() + ">";
+    Thread legacy =
+        new Thread()
+            .withId(conversationId)
+            .withType(ThreadType.Conversation)
+            .withGeneratedBy(Thread.GeneratedBy.USER)
+            .withAbout("<#E::table::" + table.getFullyQualifiedName() + ">")
+            .withEntityRef(table.getEntityReference())
+            .withMessage("Legacy root " + adminMention)
+            .withCreatedBy(deletedAuthor)
+            .withUpdatedBy(deletedAuthor)
+            .withThreadTs(createdAt)
+            .withUpdatedAt(createdAt + 100)
+            .withResolved(true)
+            .withReactions(
+                List.of(
+                    new Reaction()
+                        .withReactionType(ReactionType.HEART)
+                        .withUser(admin.getEntityReference())))
+            .withPosts(
+                List.of(
+                    new Post()
+                        .withId(replyId)
+                        .withFrom(deletedAuthor)
+                        .withMessage("Legacy reply " + adminMention)
+                        .withPostTs(createdAt + 100)));
+
+    // A test-only version keeps this marker out of the real v210 migration's namespace.
+    String testVersion = "2.1.0-conversation-cutover-it";
+    String marker = DataMigrationStep.markerFor(testVersion, ConversationMigration.STEP_NAME);
+    Jdbi jdbi = TestSuiteBootstrap.getJdbi();
+    try {
+      jdbi.useHandle(
+          handle -> {
+            MigrationDAO migrationDAO = jdbi.onDemand(MigrationDAO.class);
+            createTemporaryLegacyThreadTable(handle, connectionType);
+            insertLegacyThread(handle, connectionType, legacy);
+            try {
+              // First cutover: migrate the legacy thread, then record the runOnce marker.
+              DataMigrationStep.runOnce(
+                  migrationDAO,
+                  testVersion,
+                  ConversationMigration.STEP_NAME,
+                  () -> ConversationMigration.migrate(handle, connectionType));
+              assertEquals(1, conversationCount(handle, conversationId));
+              assertEquals(1, count(handle, "conversation_reply", conversationId));
+              assertEquals(2, count(handle, "conversation_mention", conversationId));
+
+              // A hard delete through the V2 storage cascades to replies, mentions and domains.
+              handle
+                  .createUpdate("DELETE FROM conversation_entity WHERE id = :id")
+                  .bind("id", conversationId.toString())
+                  .execute();
+              assertEquals(0, conversationCount(handle, conversationId));
+              assertEquals(0, count(handle, "conversation_reply", conversationId));
+              assertEquals(0, count(handle, "conversation_mention", conversationId));
+
+              // Re-run: the marker is already recorded, so runOnce skips the cutover and the
+              // hard-deleted conversation is not resurrected from the legacy snapshot.
+              DataMigrationStep.runOnce(
+                  migrationDAO,
+                  testVersion,
+                  ConversationMigration.STEP_NAME,
+                  () -> ConversationMigration.migrate(handle, connectionType));
+              assertEquals(0, conversationCount(handle, conversationId));
+              assertEquals(0, count(handle, "conversation_reply", conversationId));
+              assertEquals(0, count(handle, "conversation_mention", conversationId));
+            } finally {
+              handle
+                  .createUpdate("DELETE FROM conversation_entity WHERE id = :id")
+                  .bind("id", conversationId.toString())
+                  .execute();
+              dropTemporaryLegacyThreadTable(handle, connectionType);
+            }
+          });
+    } finally {
+      // Remove the test marker so it cannot leak into other tests or the real migration state.
+      jdbi.useHandle(
+          handle ->
+              handle
+                  .createUpdate("DELETE FROM SERVER_MIGRATION_SQL_LOGS WHERE checksum = :marker")
+                  .bind("marker", marker)
+                  .execute());
+    }
   }
 
   private void insertConversationGraph(
@@ -399,6 +482,14 @@ class ConversationSchemaMigrationIT {
     return handle
         .createQuery("SELECT COUNT(*) FROM " + table + " WHERE conversationId = :conversationId")
         .bind("conversationId", conversationId.toString())
+        .mapTo(Integer.class)
+        .one();
+  }
+
+  private int conversationCount(Handle handle, UUID conversationId) {
+    return handle
+        .createQuery("SELECT COUNT(*) FROM conversation_entity WHERE id = :id")
+        .bind("id", conversationId.toString())
         .mapTo(Integer.class)
         .one();
   }

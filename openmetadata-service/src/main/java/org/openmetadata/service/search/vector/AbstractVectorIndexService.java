@@ -43,6 +43,7 @@ import org.openmetadata.service.search.OntologyTermSearch;
 import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.indexes.ContextMemoryIndex;
+import org.openmetadata.service.search.security.ContextMemorySearchEvidence;
 import org.openmetadata.service.search.vector.ChunkSetStore.ChunkHeader;
 import org.openmetadata.service.search.vector.ChunkSetStore.DocVersion;
 import org.openmetadata.service.search.vector.ChunkSetStore.MemoryKind;
@@ -84,6 +85,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   private final Function<VectorSearchParameters, Set<String>> readableAnchors;
   private final Function<VectorSearchParameters, String> rbacFilter;
   private final VectorMemoryAdmission memoryAdmission = new VectorMemoryAdmission();
+  private final ContextMemorySearchEvidence memoryEvidence;
   private final Clock clock;
   private final ChunkIndexCleanup cleanup;
   private final AtomicBoolean cleanupWatched = new AtomicBoolean();
@@ -123,6 +125,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     this.embeddingClient = embeddingClient;
     this.readableAnchors = readableAnchors;
     this.rbacFilter = rbacFilter;
+    this.memoryEvidence = new ContextMemorySearchEvidence(Entity::getAuthorizer);
     this.clock = clock;
     this.cleanup = cleanup;
   }
@@ -2118,6 +2121,8 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         LinkedHashMap<String, List<Map<String, Object>>> byParent = new LinkedHashMap<>();
         int rawOffset = 0;
         long totalHits = -1L;
+        long failedShards = 0;
+        boolean partial = false;
         boolean rejectedMemoryCandidates = false;
         boolean exhausted = false;
         int requestedParents = from + size + 1; // Fetch one extra parent so hasMore is accurate.
@@ -2150,6 +2155,9 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
           String responseBody = executeGenericRequest("POST", endpoint, queryJson);
 
           JsonNode root = MAPPER.readTree(responseBody);
+          int pageFailedShards = root.path("_shards").path("failed").asInt();
+          failedShards += pageFailedShards;
+          partial |= VectorSearchCompleteness.isPartial(root);
           JsonNode hitsNode = root.path("hits").path("hits");
           totalHits = extractTotalHits(root);
 
@@ -2191,10 +2199,18 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         }
 
         boolean hasMore = byParent.size() > (from + parentCount);
+        memoryEvidence.redactVectorHits(results, parameters.subjectContext(), fileMemories);
         long tookMillis = System.currentTimeMillis() - start;
         // A filled page can leave unchecked candidates behind, so the exact total is unknown.
         Long currentTotal = totalHits >= 0 && !rejectedMemoryCandidates ? totalHits : null;
         searchResponse = new VectorSearchResponse(tookMillis, results, currentTotal, hasMore);
+        if (partial) {
+          searchResponse.setPartial(true);
+          LOG.warn(
+              "Vector search on {} returned partial results (failed shards across pages: {})",
+              aliasName,
+              failedShards);
+        }
       }
       return searchResponse;
     } catch (Exception e) {

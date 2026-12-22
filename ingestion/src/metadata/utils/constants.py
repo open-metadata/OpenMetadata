@@ -73,6 +73,9 @@ from metadata.generated.schema.entity.services.connections.database.salesforceCo
 from metadata.generated.schema.entity.services.connections.database.sapErpConnection import (
     SapErpType,
 )
+from metadata.generated.schema.entity.services.connections.database.sapS4HanaApplicationConnection import (
+    SapS4HanaApplicationType,
+)
 from metadata.generated.schema.entity.services.connections.database.sasConnection import (
     SasType,
 )
@@ -193,6 +196,7 @@ NON_SQA_DATABASE_CONNECTIONS = (
     Neo4jType.Neo4j.value,
     SalesforceType.Salesforce.value,
     SapErpType.SapErp.value,
+    SapS4HanaApplicationType.SapS4HanaApplication.value,
     SasType.SAS.value,
 )
 
