@@ -31,6 +31,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
 
 /**
  * The bulk "all" mode adds every test case in the database to a logical suite, rewriting each one's
@@ -48,7 +49,7 @@ class TestCaseBulkAddAllIT {
     Table table = createTable(ns);
     TestCase testCase1 = createTestCase(client, table, ns.prefix("bulk_all_1"));
     TestCase testCase2 = createTestCase(client, table, ns.prefix("bulk_all_2"));
-    TestSuite logicalSuite = createLogicalSuite(client, ns.shortPrefix("logical_bulk_all"));
+    TestSuite logicalSuite = createLogicalSuite(client, ns, ns.shortPrefix("logical_bulk_all"));
 
     addAllToSuite(client, logicalSuite, Map.of());
 
@@ -79,7 +80,7 @@ class TestCaseBulkAddAllIT {
     Table table = createTable(ns);
     TestCase included = createTestCase(client, table, ns.prefix("bulk_exclude_inc"));
     TestCase excluded = createTestCase(client, table, ns.prefix("bulk_exclude_exc"));
-    TestSuite logicalSuite = createLogicalSuite(client, ns.shortPrefix("logical_bulk_exclude"));
+    TestSuite logicalSuite = createLogicalSuite(client, ns, ns.shortPrefix("logical_bulk_exclude"));
 
     addAllToSuite(
         client,
@@ -126,10 +127,12 @@ class TestCaseBulkAddAllIT {
         .create();
   }
 
-  private static TestSuite createLogicalSuite(OpenMetadataClient client, String name) {
+  private static TestSuite createLogicalSuite(
+      OpenMetadataClient client, TestNamespace ns, String name) {
     CreateTestSuite suiteReq = new CreateTestSuite();
     suiteReq.setName(name);
-    return client.testSuites().create(suiteReq);
+    // Deleting the table does not delete a logical suite, so the namespace must.
+    return ns.trackRoot(Entity.TEST_SUITE, client.testSuites().create(suiteReq));
   }
 
   private static void addAllToSuite(

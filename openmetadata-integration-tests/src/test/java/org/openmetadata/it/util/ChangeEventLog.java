@@ -70,11 +70,18 @@ public final class ChangeEventLog {
         .pollInterval(Duration.ofMillis(500))
         .until(
             () ->
-                events(UPDATED, entityType, since).stream()
-                    .filter(event -> entityId.toString().equals(event.path("entityId").asText()))
+                updatesFor(entityType, entityId, since).stream()
                     .filter(event -> changes(event, field))
                     .toList(),
             updates -> updates.size() >= count);
+  }
+
+  /** All updates for this entity, including events without a field change. */
+  public static List<JsonNode> updatesFor(
+      final String entityType, final UUID entityId, final long since) {
+    return events(UPDATED, entityType, since).stream()
+        .filter(event -> entityId.toString().equals(event.path("entityId").asText()))
+        .toList();
   }
 
   /** The author of the hard delete of {@code entityId} since {@code since}, once it is recorded. */

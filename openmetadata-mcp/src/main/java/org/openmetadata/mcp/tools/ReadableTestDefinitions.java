@@ -15,6 +15,7 @@ import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.listaccess.CallerScope;
+import org.openmetadata.service.util.FilteredListScan;
 import org.openmetadata.service.util.ListCursors;
 import org.openmetadata.service.util.RestUtil;
 
@@ -34,7 +35,7 @@ final class ReadableTestDefinitions {
   private static final int ROWS_PER_READ = 100;
 
   /** Rows scanned for one page before the call is refused rather than answered short. */
-  static final int MAX_ROWS_SCANNED = 10_000;
+  static final int MAX_ROWS_SCANNED = FilteredListScan.MAX_ROWS_SCANNED_FOR_A_FIRST_ROW;
 
   static final String INVALID_CURSOR = "Invalid paging cursor";
 

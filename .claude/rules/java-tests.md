@@ -62,7 +62,7 @@ an IT (`*IT`) drives the product through its public API. There is no third kind;
 ## Unit tests and the whole suite
 
 - U1. Real, then fake, then mock: no `mockStatic`, `mockConstruction`, `setAccessible` or
-  `lenient()`; Mockito only at boundaries we do not own
+  `lenient()`; replace only our own I/O adapters (a fake, else a mock), and wrap third-party types
 - U2. Unit tests use no containers, write no static state, never sleep, and finish in under 100 ms
 - U3. Legacy is frozen: no new file under `org.openmetadata.it.tests` or under
   `org.openmetadata.service..` in a test module, no legacy file grows by 100 lines or more in one

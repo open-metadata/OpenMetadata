@@ -52,6 +52,11 @@ import org.openmetadata.service.rdf.OntologyReleaseProjection;
  * The two largest bundled packs, installed through the job, captured as a release and activated
  * into the serving dataset. A {@code PACK_ACTIVATION} JSON line records the member count, capture
  * and activation times and the size of the projection written to the triple store.
+ *
+ * <p>Tagged {@code scale}, so CI never runs it. To run it, use the rdf lane without its {@code
+ * scale} exclusion: {@code mvn -pl openmetadata-integration-tests verify -Pmysql-elasticsearch
+ * -DintegrationTests.lane=rdf -DintegrationTests.parallelExcludedGroups=serial
+ * -Dit.test=RdfLibraryPackActivationIT}.
  */
 @Tag(TestLane.RDF)
 @Tag(TestLane.SCALE)
