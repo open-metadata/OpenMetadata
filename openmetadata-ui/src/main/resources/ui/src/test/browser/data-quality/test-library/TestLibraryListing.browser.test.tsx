@@ -94,7 +94,7 @@ const mount = async (
   { persona = ADMIN, definitions = DEFINITIONS } = {}
 ) => {
   servePersona(persona);
-  const server = serveTestDefinitions(definitions);
+  const server = serveTestDefinitions(definitions, persona);
   const screen = await renderApp(url, persona.user);
 
   await expect
