@@ -19,10 +19,12 @@ them. Its only reader was the ODPS export, which filled the required ODPS `statu
 ## Decision
 
 1. `lifecycleStage` is removed from the data product schema, the search mapping, the RDF ontology
-   and the workflow trigger fields. The 2.1.3 migration deletes the key from stored data products
-   and their version snapshots, because the schema rejects unknown fields on read. It copies the
-   value nowhere: no feature ever set it on purpose, so it is not a stage to carry into
-   `entityStatus`.
+   and the workflow trigger fields. The 2.1.3 data migration step
+   (`DataProductLifecycleStageRemoval`) deletes the key from stored data products and their version
+   snapshots, because the schema rejects unknown fields on read. It walks data product ids in pages
+   and reaches each page's snapshots through the `entity_extension` primary key, so its cost follows
+   the number of data products, not the size of `entity_extension`. It copies the value nowhere: no
+   feature ever set it on purpose, so it is not a stage to carry into `entityStatus`.
 2. The ODPS export derives `status` from `entityStatus`:
 
    | entityStatus | ODPS status |

@@ -20,8 +20,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 import org.jdbi.v3.core.Handle;
@@ -38,7 +36,7 @@ import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
-import org.openmetadata.service.migration.utils.MigrationFile;
+import org.openmetadata.service.migration.utils.v213.DataProductLifecycleStageRemoval;
 
 /**
  * The 2.1.3 upgrade path for the removed data product {@code lifecycleStage} (issue #38967).
@@ -48,9 +46,9 @@ import org.openmetadata.service.migration.utils.MigrationFile;
  * field, {@code entityStatus} included, stays exactly as stored, and version rows of other entity
  * types are not touched.
  *
- * <p>The shipped statements run on a scratch database holding the server's own table definitions
- * and copies of a real data product's live row and version snapshot, with the key put back the way
- * a pre-2.1.3 server stored it. No API can write the key any more, which is why the rows are edited
+ * <p>The 2.1.3 data migration step runs on a scratch database holding the server's own table
+ * definitions and copies of a real data product's live row and version snapshot, with the key put
+ * back the way a pre-2.1.3 server stored it. No API can write the key any more, which is why the rows are edited
  * in SQL; the test ends with the removal of this migration.
  */
 @ExtendWith(TestNamespaceExtension.class)
@@ -82,15 +80,20 @@ class DataProductLifecycleStageMigrationIT {
               () -> JsonUtils.readValue(readEntity(handle, id), DataProduct.class),
               "precondition: a row still carrying lifecycleStage does not load");
 
-          runLifecycleStageStatements(handle);
+          assertEquals(
+              2,
+              DataProductLifecycleStageRemoval.removeAll(handle, ScratchDatabase.dialect()),
+              "the key is deleted from the live row and its one version snapshot");
 
           assertRestoredToStoredForm(handle, id, versionKey, storedEntity, storedVersion);
           assertTrue(
               hasStage(readExtension(handle, id, OTHER_TYPE_VERSION)),
               "a version row of another entity type keeps its lifecycleStage");
 
-          runLifecycleStageStatements(handle);
-
+          assertEquals(
+              0,
+              DataProductLifecycleStageRemoval.removeAll(handle, ScratchDatabase.dialect()),
+              "a second run finds nothing left to delete");
           assertRestoredToStoredForm(handle, id, versionKey, storedEntity, storedVersion);
         });
   }
@@ -133,16 +136,6 @@ class DataProductLifecycleStageMigrationIT {
                     .withDomains(List.of(domain.getFullyQualifiedName())));
     product.setDescription("after");
     return SdkClients.adminClient().dataProducts().update(product.getId().toString(), product);
-  }
-
-  private static void runLifecycleStageStatements(Handle handle) {
-    ConnectionType connectionType = ScratchDatabase.dialect();
-    List<String> statements =
-        MigrationFile.parseSQLFile(migrationFile(connectionType).toFile(), connectionType).stream()
-            .filter(sql -> sql.contains(FIELD))
-            .toList();
-    assertEquals(2, statements.size(), "one statement for live rows, one for version snapshots");
-    statements.forEach(handle::execute);
   }
 
   private static String onlyVersionKey(Handle handle, String id) {
@@ -226,20 +219,5 @@ class DataProductLifecycleStageMigrationIT {
 
   private static String shortId() {
     return UUID.randomUUID().toString().substring(0, 8);
-  }
-
-  private static Path migrationFile(ConnectionType connectionType) {
-    String dialect = connectionType == ConnectionType.POSTGRES ? "postgres" : "mysql";
-    Path file =
-        Path.of(
-            "bootstrap",
-            "sql",
-            "migrations",
-            "native",
-            "2.1.3",
-            dialect,
-            "postDataMigrationSQLScript.sql");
-
-    return Files.exists(file) ? file : Path.of("..").resolve(file);
   }
 }
