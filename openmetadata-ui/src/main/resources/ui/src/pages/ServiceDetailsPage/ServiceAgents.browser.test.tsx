@@ -25,8 +25,12 @@ import {
   serveShellChrome,
 } from '../../test/browser/app-mode/appMode';
 import { many, uid } from '../../test/browser/fixtures/entities';
+import {
+  agentCard,
+  servePipelinePages,
+} from '../../test/browser/fixtures/serviceAgents';
 import { makeDatabaseService } from '../../test/browser/fixtures/services';
-import { EMPTY_LIST, worker } from '../../test/browser/msw';
+import { worker } from '../../test/browser/msw';
 import { networkIdle } from '../../test/browser/network';
 import { renderApp } from '../../test/browser/renderWithApp';
 import { scaled } from '../../test/browser/timeouts';
@@ -61,50 +65,6 @@ const PIPELINES = many(
 );
 
 const firstRender = { timeout: scaled(60_000) };
-
-const agentCard = (pipeline: IngestionPipeline) =>
-  page.getByTestId(`agent-card-${pipeline.fullyQualifiedName}`);
-
-/**
- * The pipeline list pages by the requested `limit` and hands back an `after` cursor while rows
- * remain, the way `/services/ingestionPipelines` does. Records each request it serves.
- */
-const servePipelinePages = (pipelines: IngestionPipeline[] = PIPELINES) => {
-  const requests: URL[] = [];
-  worker.use(
-    http.get('/api/v1/services/ingestionPipelines', ({ request }) => {
-      const url = new URL(request.url);
-      requests.push(url);
-      const limit = Number(url.searchParams.get('limit') ?? 10);
-      const start = Number(url.searchParams.get('after') ?? 0);
-      const end = Math.min(start + limit, pipelines.length);
-
-      return HttpResponse.json({
-        data: pipelines.slice(start, end),
-        paging: {
-          total: pipelines.length,
-          ...(end < pipelines.length && { after: String(end) }),
-        },
-      });
-    }),
-    http.get('/api/v1/services/ingestionPipelines/status', () =>
-      HttpResponse.json({ code: 200, platform: 'airflow' })
-    ),
-    http.get(
-      '/api/v1/services/ingestionPipelines/progress/service/:type/:fqn/stream',
-      () => new HttpResponse(null, { status: 204 })
-    ),
-    http.get('/api/v1/governance/workflowInstances', () =>
-      HttpResponse.json(EMPTY_LIST)
-    ),
-    http.get('/api/v1/services/databaseServices/name/:fqn', () =>
-      HttpResponse.json(SERVICE)
-    ),
-    http.get('/api/v1/databases', () => HttpResponse.json(EMPTY_LIST))
-  );
-
-  return requests;
-};
 
 /**
  * The badge counts every agent, the list was read in two requests (the second picks up from the
@@ -160,7 +120,7 @@ const expectEveryAgentPaged = async (requests: URL[], agentsBadge: Locator) => {
 
 describe('Service Agents tab reads every agent and pages them on screen', () => {
   it('classic service page', async () => {
-    const requests = servePipelinePages();
+    const requests = servePipelinePages(SERVICE, PIPELINES);
 
     await renderApp(`/service/databaseServices/${SERVICE.name}/agents`);
 
@@ -174,7 +134,7 @@ describe('Service Agents tab reads every agent and pages them on screen', () => 
     beforeEach(serveShellChrome);
 
     it('pages every agent', async () => {
-      const requests = servePipelinePages();
+      const requests = servePipelinePages(SERVICE, PIPELINES);
 
       await mountApp(
         `/connections/databaseServices/${SERVICE.name}/agents`,
@@ -205,7 +165,7 @@ describe('Service Agents tab when the pipeline-service status degrades', () => {
   const card = () => agentCard(AGENT);
 
   const serveAgent = () => {
-    servePipelinePages([AGENT]);
+    servePipelinePages(SERVICE, [AGENT]);
     const runReads: URL[] = [];
     worker.use(
       http.get(

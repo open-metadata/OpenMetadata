@@ -18,20 +18,34 @@
  * followed assets. Replies, reactions and comment edits are UI writes and stay
  * in Playwright; what the feeds return per filter is ActivityResourceIT's and
  * ConversationResourceIT's job.
+ *
+ * Also the Triage queue's controls (playwright/e2e/Features/AIMode/InboxTasks.spec.ts):
+ * status, grouping, type filter, search, and a non-admin's queue. Which tasks
+ * the server lists for whom is TaskResourceIT's job.
  */
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
+import { Operation } from '../../../generated/entity/policies/policy';
+import {
+  Task,
+  TaskCategory,
+  TaskStatus,
+  TaskType,
+} from '../../../generated/entity/tasks/task';
 import { usePersonalSpaceStore } from '../../../hooks/usePersonalSpaceStore';
 import { mountApp, serveShellChrome } from '../app-mode/appMode';
-import { openPicker } from '../entity-matrix/entityMatrix';
-import { ADMIN } from '../fixtures/personas';
+import { openPicker, setSelected } from '../entity-matrix/entityMatrix';
+import { uid } from '../fixtures/entities';
+import { ADMIN, Persona, servePersona } from '../fixtures/personas';
 import { makeTable } from '../fixtures/table';
+import { ADMIN_USER } from '../fixtures/user';
 import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { currentUrl, renderAiApp } from '../renderWithApp';
 import {
+  INCIDENT_TRANSITIONS,
   serveTaskAboutTable,
   serveTasks,
   tableRef,
@@ -205,6 +219,212 @@ describe('The AI-mode Inbox', suiteTimeout(300_000), () => {
 
     await expect.element(page.getByTestId('inbox-tasks-tab')).toBeVisible();
     await expect.element(dateFilter()).not.toBeInTheDocument();
+  });
+});
+
+describe('The AI-mode Inbox Triage queue', suiteTimeout(300_000), () => {
+  const OPEN_TASK = taskOf(21, TABLE, {
+    name: 'Describe the orders',
+    assignees: [ME],
+  });
+  const SEARCHED_TASK = taskOf(22, TABLE, {
+    name: 'Needle task to search for',
+    assignees: [ME],
+  });
+  const CLOSED_TASK = taskOf(23, TABLE, {
+    name: 'Approved description',
+    status: TaskStatus.Approved,
+    assignees: [ME],
+  });
+  const INCIDENT = taskOf(24, TABLE, {
+    name: 'Orders went stale',
+    category: TaskCategory.Incident,
+    type: TaskType.IncidentResolution,
+    assignees: [ME],
+    workflowStageId: 'new',
+    availableTransitions: INCIDENT_TRANSITIONS,
+    payload: { incidentType: 'Freshness', severity: 'High' },
+  });
+  const QUEUE = [OPEN_TASK, SEARCHED_TASK, CLOSED_TASK, INCIDENT];
+
+  const row = (task: Task) => page.getByTestId(`inbox-task-${task.id}`);
+  const groups = () => page.getByTestId('inbox-task-group');
+  const statusTab = (name: 'All' | 'Open' | 'Closed') =>
+    page
+      .getByTestId('inbox-tasks-tab')
+      .getByRole('tablist')
+      .getByRole('tab', { name: new RegExp(`^${name}`) });
+
+  /** Opens Triage as `user` on `tasks`; returns the task server. */
+  const openTriage = async (tasks: Task[] = QUEUE, user = ADMIN.user) => {
+    serveFeed([], [], userRef(user));
+    serveActivityViews([]);
+    const server = serveTasks(tasks, userRef(user));
+    serveTaskAboutTable(ORDERS);
+    await renderAiApp('/inbox/tasks', user);
+
+    await expect
+      .element(page.getByTestId('inbox-tasks-tab'), {
+        timeout: scaled(60_000),
+      })
+      .toBeVisible();
+
+    await networkIdle();
+
+    return server;
+  };
+
+  // The queue's own page reads: not the badges' limit=1 counts, nor the
+  // other task lists the shell reads.
+  const queueReads = (server: ReturnType<typeof serveTasks>) =>
+    server.lists.filter(
+      (query, i) =>
+        server.listPaths[i] === '/api/v1/tasks/visible' &&
+        query.get('limit') === '25'
+    );
+
+  test('filters the queue across the Open, All and Closed statuses', async () => {
+    const server = await openTriage();
+
+    await expect.element(row(OPEN_TASK)).toBeVisible();
+    await expect.element(row(CLOSED_TASK)).not.toBeInTheDocument();
+    expect(queueReads(server).at(-1)?.get('statusGroup')).toBe('open');
+
+    await switchTo(statusTab('All'));
+
+    await expect.element(row(CLOSED_TASK)).toBeVisible();
+    await expect.element(row(OPEN_TASK)).toBeVisible();
+    // All asks for every status: no group at all.
+    expect(queueReads(server).at(-1)?.has('statusGroup')).toBe(false);
+
+    await switchTo(statusTab('Closed'));
+
+    await expect.element(row(OPEN_TASK)).not.toBeInTheDocument();
+    await expect.element(row(CLOSED_TASK)).toBeVisible();
+    expect(queueReads(server).at(-1)?.get('statusGroup')).toBe('closed');
+  });
+
+  test('groups the queue by task type and lists it flat on demand', async () => {
+    await openTriage();
+    const groupBy = page.getByTestId('inbox-tasks-group-by');
+
+    await expect.element(groupBy).toHaveTextContent('Group: Type');
+    await expect
+      .element(groups().filter({ hasText: 'Description' }))
+      .toBeVisible();
+    await expect
+      .element(groups().filter({ hasText: 'Incident' }))
+      .toBeVisible();
+
+    const none = page.getByRole('menuitemradio', { name: 'None' });
+    await openPicker(groupBy, none);
+    await userEvent.click(none);
+
+    await expect.element(groupBy).toHaveTextContent('Group: None');
+    await expect.element(row(OPEN_TASK)).toBeVisible();
+    await expect.element(row(INCIDENT)).toBeVisible();
+    expect(groups().elements()).toHaveLength(0);
+  });
+
+  test('narrows the queue to the chosen task types', async () => {
+    const server = await openTriage();
+    const typeFilter = page.getByTestId('inbox-tasks-type-filter');
+    const menu = page.getByTestId('drop-down-menu');
+    const description = menu.getByTestId('label.description');
+    const readsBefore = queueReads(server).length;
+
+    await openPicker(typeFilter, description);
+    await setSelected(description, true);
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(menu).not.toBeInTheDocument();
+    await expect.poll(() => groups().elements()).toHaveLength(1);
+    await expect.element(groups()).toHaveTextContent('Description');
+    await expect.element(row(OPEN_TASK)).toBeVisible();
+    await expect.element(row(INCIDENT)).not.toBeInTheDocument();
+
+    const clear = menu.getByTestId('clear-filter-btn');
+    await openPicker(typeFilter, clear);
+    await userEvent.click(clear);
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(menu).not.toBeInTheDocument();
+    await expect
+      .element(groups().filter({ hasText: 'Description' }))
+      .toBeVisible();
+    await expect
+      .element(groups().filter({ hasText: 'Incident' }))
+      .toBeVisible();
+
+    await networkIdle();
+
+    // The server has no type filter on the visible list: the type narrows the
+    // loaded page, so it sends no request of its own.
+    expect(queueReads(server)).toHaveLength(readsBefore);
+    expect(server.lists.some((query) => query.has('type'))).toBe(false);
+  });
+
+  test('searches the queue on the server without losing focus', async () => {
+    const server = await openTriage();
+    const search = page.getByTestId('inbox-tasks-search');
+    const query = SEARCHED_TASK.name;
+
+    await userEvent.click(search);
+    await userEvent.keyboard(query);
+
+    await expect
+      .poll(() => queueReads(server).map((read) => read.get('q')))
+      .toContain(query);
+    await expect.element(row(SEARCHED_TASK)).toBeVisible();
+    await expect.element(row(OPEN_TASK)).not.toBeInTheDocument();
+    // The detail pane opens the first match with a comment composer; it must
+    // not pull focus out of the search box.
+    await expect
+      .element(page.getByTestId('task-detail-panel'))
+      .toHaveTextContent(SEARCHED_TASK.taskId ?? '');
+    await expect.element(search).toHaveFocus();
+
+    await userEvent.clear(search);
+
+    await expect.element(row(OPEN_TASK)).toBeVisible();
+  });
+
+  test('scopes a non-admin’s queue to their own tasks', async () => {
+    // A non-admin who can open the Inbox, by one ViewAll rule.
+    const viewer: Persona = {
+      user: {
+        ...ADMIN_USER,
+        id: uid('0a8f0c1e', 31),
+        name: 'inbox_viewer',
+        displayName: 'Inbox Viewer',
+        fullyQualifiedName: 'inbox_viewer',
+        email: 'inbox_viewer@open-metadata.org',
+        isAdmin: false,
+        roles: [],
+      },
+      allowed: [Operation.ViewAll],
+    };
+    const own = taskOf(32, TABLE, {
+      name: 'The viewer’s own task',
+      assignees: [userRef(viewer.user)],
+    });
+    servePersona(viewer);
+    const server = await openTriage([own], viewer.user);
+
+    await expect.element(row(own)).toBeVisible();
+
+    await switchTo(statusTab('Closed'));
+
+    await expect
+      .element(page.getByTestId('inbox-tasks-closed-empty'))
+      .toBeVisible();
+
+    // The queue is the viewer's visible set, not every task: the server
+    // scopes it (TaskResourceIT), so the page must ask the visible endpoint.
+    expect(queueReads(server).map((read) => read.get('statusGroup'))).toEqual([
+      'open',
+      'closed',
+    ]);
   });
 });
 

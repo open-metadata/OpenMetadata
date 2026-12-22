@@ -17,7 +17,9 @@ import { ResolveTask } from '../../../generated/api/tasks/resolveTask';
 import { Table } from '../../../generated/entity/data/table';
 import { TaskFormSchema } from '../../../generated/entity/feed/taskFormSchema';
 import {
+  ResolutionType,
   Task,
+  TaskAvailableTransition,
   TaskCategory,
   TaskComment,
   TaskStatus,
@@ -81,6 +83,59 @@ const aboutRef = (about: string | undefined, i: number): EntityReference => {
   };
 };
 
+/**
+ * The transitions the server attaches to an open description task, from the
+ * seeded DescriptionUpdateTaskWorkflow's review stage: Reject asks for a comment.
+ */
+export const DESCRIPTION_TRANSITIONS: TaskAvailableTransition[] = [
+  {
+    id: 'approve',
+    label: 'Approve',
+    targetStageId: 'approved',
+    targetTaskStatus: TaskStatus.Approved,
+    resolutionType: ResolutionType.Approved,
+    formRef: 'approve',
+    requiresComment: false,
+  },
+  {
+    id: 'reject',
+    label: 'Reject',
+    targetStageId: 'rejected',
+    targetTaskStatus: TaskStatus.Rejected,
+    resolutionType: ResolutionType.Rejected,
+    formRef: 'reject',
+    requiresComment: true,
+  },
+];
+
+/**
+ * The transitions of a new incident, from the seeded
+ * IncidentResolutionTaskWorkflow's `new` stage: no approve or reject.
+ */
+export const INCIDENT_TRANSITIONS: TaskAvailableTransition[] = [
+  {
+    id: 'ack',
+    label: 'Acknowledge',
+    targetStageId: 'ack',
+    targetTaskStatus: TaskStatus.InProgress,
+  },
+  {
+    id: 'assign',
+    label: 'Assign',
+    targetStageId: 'assigned',
+    targetTaskStatus: TaskStatus.InProgress,
+  },
+  {
+    id: 'resolve',
+    label: 'Resolve',
+    targetStageId: 'resolved',
+    targetTaskStatus: TaskStatus.Completed,
+    resolutionType: ResolutionType.Completed,
+    formRef: 'resolve',
+    requiresComment: true,
+  },
+];
+
 /** A task as the server returns it, filed by `createdBy` about `about`. */
 export const taskOf = (
   i: number,
@@ -116,6 +171,8 @@ export interface TaskServer {
   patches: { id: string; ops: Operation[] }[];
   /** The query of every list read, in order. */
   lists: URLSearchParams[];
+  /** The path of every list read, in order, matching `lists`. */
+  listPaths: string[];
 }
 
 /**
@@ -144,6 +201,7 @@ export const serveTasks = (
     deletedComments: [],
     patches: [],
     lists: [],
+    listPaths: [],
   };
   // An absent filter matches every task.
   const is = (wanted: string | null, actual?: string) =>
@@ -183,8 +241,9 @@ export const serveTasks = (
   const list =
     (scope: (t: Task) => boolean = () => true) =>
     ({ request }: { request: Request }) => {
-      const params = new URL(request.url).searchParams;
+      const { pathname, searchParams: params } = new URL(request.url);
       server.lists.push(params);
+      server.listPaths.push(pathname);
 
       return page(
         [...store.values()]

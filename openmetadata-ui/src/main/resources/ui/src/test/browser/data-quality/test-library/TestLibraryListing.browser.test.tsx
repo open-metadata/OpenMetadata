@@ -650,4 +650,37 @@ describe('Test Library in AI mode', suiteTimeout(120_000), () => {
 
     await expect.element(panel).not.toBeInTheDocument();
   });
+
+  test('the Test Platforms filter keeps an All option once it has a value, and All clears it', async () => {
+    servePersona(ADMIN);
+    const server = serveTestDefinitions(DEFINITIONS);
+    worker.use(
+      http.get('/api/v1/tasks/visible', () => HttpResponse.json(EMPTY_LIST))
+    );
+    await renderAiApp('/observability/test-library', ADMIN.user);
+
+    await expect.element(table(), { timeout: scaled(60_000) }).toBeVisible();
+
+    const platforms = page.getByRole('button', { name: 'Test Platforms' });
+    const option = (name: string) =>
+      page.getByRole('option', { name, exact: true });
+
+    await userEvent.click(platforms);
+
+    await expect.element(option('All')).toBeVisible();
+
+    await userEvent.click(option(TestPlatform.Deequ));
+
+    await expect.poll(() => urlParam('testPlatforms')).toBe('Deequ');
+    await expect.poll(sent(server.calls, 'testPlatform')).toBe('Deequ');
+    await expect.element(platforms).toHaveTextContent('Deequ');
+
+    await userEvent.click(platforms);
+    // All is a real option, not the placeholder that vanishes once picked.
+    await userEvent.click(option('All'));
+
+    await expect.poll(() => urlParam('testPlatforms')).toBeNull();
+    await expect.poll(sent(server.calls, 'testPlatform')).toBeNull();
+    await expect.element(platforms).toHaveTextContent('All');
+  });
 });
