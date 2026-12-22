@@ -34,6 +34,7 @@ import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.ServerCaches;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.ContractSLA;
 import org.openmetadata.schema.api.data.CreateContainer;
@@ -65,7 +66,6 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
-import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.resources.data.DataContractResource;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -977,8 +977,8 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
    * Stores {@code contract} with {@code expectations}, pointing at {@code owner}'s suite, with the
    * suite linked back to it. No API can produce this any more: create clears a borrowed suite. So
    * it rewrites the contract's row and adds the link with SQL. Interim (java-it.md, a seeded row):
-   * the contract's row was served by the API, so it is evicted with
-   * EntityRepository.invalidateCacheForEntity until the kit's Seed can do that.
+   * the contract's row was served by the API, so it is evicted with ServerCaches.evict until the
+   * kit's Seed can do that.
    */
   private static void pointAtTestSuiteOf(
       DataContract contract, DataContract owner, List<TestCase> expectations) {
@@ -1020,8 +1020,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                   .bind("contains", Relationship.CONTAINS.ordinal())
                   .execute();
             });
-    EntityRepository.invalidateCacheForEntity(
-        "dataContract", contract.getId(), contract.getFullyQualifiedName());
+    ServerCaches.evict("dataContract", contract.getId(), contract.getFullyQualifiedName());
   }
 
   /** The SQL that stores the {@code :json} parameter in a JSON column of the running database. */
