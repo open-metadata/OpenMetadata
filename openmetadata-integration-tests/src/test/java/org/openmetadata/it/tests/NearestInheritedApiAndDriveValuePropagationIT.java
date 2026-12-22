@@ -359,7 +359,7 @@ public class NearestInheritedApiAndDriveValuePropagationIT {
         "the reconcile of the service finished without being sent to the retry queue");
   }
 
-  /** The search retry rows of one entity; no API shows them. */
+  /** The search retry rows of one entity; the queue API cannot filter by entity. */
   private static int queuedRetries(final String entityId, final String entityFqn) {
     return TestSuiteBootstrap.getJdbi()
         .withHandle(
