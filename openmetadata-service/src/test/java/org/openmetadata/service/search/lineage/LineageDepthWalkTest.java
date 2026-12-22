@@ -89,6 +89,34 @@ class LineageDepthWalkTest {
   }
 
   @Test
+  void aWalkRunningWhenLineageChangesIsNotServedAfterTheChange() throws Exception {
+    builder.edge(ROOT, "a").edge("a", "b");
+    builder.duringNextHop = () -> builder.invalidateLineageCacheForFqn(fqn("a"));
+
+    builder.entityCountPage(emptyResult(), downstream(3, 0, 50));
+    int hopsOfTheInterruptedWalk = builder.hops;
+    builder.entityCountPage(emptyResult(), downstream(3, 0, 50));
+
+    assertTrue(
+        builder.hops > hopsOfTheInterruptedWalk, "a walk the write overtook must not be reused");
+  }
+
+  @Test
+  void aPipelineConnectedPageAndItsCountsShareOneWalk() throws Exception {
+    builder.edge(ROOT, "a").edge("a", "b");
+
+    builder.entityCountPage(emptyResult(), downstream(3, 0, 50).withIsConnectedVia(true));
+    int hopsOfThePage = builder.hops;
+    Map<Integer, Integer> counts =
+        builder.walkedDepthCounts(
+            new LineageWalkKey(ROOT, LineageDirection.DOWNSTREAM, 3, null, false, true, null, null),
+            null);
+
+    assertEquals(Map.of(1, 1, 2, 1), counts);
+    assertEquals(hopsOfThePage, builder.hops);
+  }
+
+  @Test
   void upstreamCountsDirectParentsAtDepthOne() throws Exception {
     builder.edge("parent", ROOT).edge("grandparent", "parent");
 
@@ -234,6 +262,7 @@ class LineageDepthWalkTest {
     private final Set<String> lookerFqns = new HashSet<>();
     private final Set<String> hydrated = new HashSet<>();
     private int hops;
+    private Runnable duringNextHop;
 
     GraphBuilder() {
       super();
@@ -291,6 +320,11 @@ class LineageDepthWalkTest {
         boolean includeDeleted,
         List<String> fields) {
       hops++;
+      if (duringNextHop != null) {
+        Runnable action = duringNextHop;
+        duringNextHop = null;
+        action.run();
+      }
       return documents.values().stream()
           .filter(document -> matchesAny(document, terms))
           .map(document -> (Map<String, Object>) new HashMap<>(document))
