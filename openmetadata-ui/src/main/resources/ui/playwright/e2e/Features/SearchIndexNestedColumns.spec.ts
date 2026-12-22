@@ -12,6 +12,7 @@
  */
 import test, { expect } from '@playwright/test';
 import { Column, DataType } from '../../../src/generated/entity/data/table';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { createNewPage, redirectToHomePage, uuid } from '../../utils/common';
 
@@ -117,39 +118,43 @@ test.describe('Search index - deeply nested oversized columns', () => {
     await redirectToHomePage(page);
   });
 
-  test('oversized deeply nested column indexes and an in-limit column name is searchable', async ({
-    page,
-  }) => {
-    const searchInput = page.getByTestId('searchBox');
-    const suggestions = page.locator(
-      '[data-testid="global-search-suggestion-box"]'
-    );
+  test(
+    'oversized deeply nested column indexes and an in-limit column name is searchable',
+    migratedTo.javaIT(
+      'SearchIndexImmenseTermIT#immenseTermDeepTableIndexesAndInLimitColumnNameFindsIt'
+    ),
+    async ({ page }) => {
+      const searchInput = page.getByTestId('searchBox');
+      const suggestions = page.locator(
+        '[data-testid="global-search-suggestion-box"]'
+      );
 
-    // Indexing: the table indexed despite the >32 KB nested leaf, so it is found by name.
-    await searchInput.click();
+      // Indexing: the table indexed despite the >32 KB nested leaf, so it is found by name.
+      await searchInput.click();
 
-    await searchInput.fill(table.entity.name);
+      await searchInput.fill(table.entity.name);
 
-    await page
-      .getByTestId(table.service.name + '-' + table.entity.name)
-      .waitFor({ timeout: 15000 });
+      await page
+        .getByTestId(table.service.name + '-' + table.entity.name)
+        .waitFor({ timeout: 15000 });
 
-    await expect(suggestions).toBeVisible();
-    await expect(suggestions).toContainText(table.entity.name);
+      await expect(suggestions).toBeVisible();
+      await expect(suggestions).toContainText(table.entity.name);
 
-    // Searching: an in-depth-limit column name surfaces the table via columnNamesFuzzy - the
-    // mechanism that replaced the dropped flattened columns.children.name search field. The
-    // 25-level-deep leaf is past the default depth limit and is intentionally not indexed here.
-    await searchInput.clear();
-    const byColumnResponse = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/search/query') &&
-        response.url().includes(encodeURIComponent(searchableColumnName))
-    );
-    await searchInput.fill(searchableColumnName);
-    await byColumnResponse;
+      // Searching: an in-depth-limit column name surfaces the table via columnNamesFuzzy - the
+      // mechanism that replaced the dropped flattened columns.children.name search field. The
+      // 25-level-deep leaf is past the default depth limit and is intentionally not indexed here.
+      await searchInput.clear();
+      const byColumnResponse = page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/v1/search/query') &&
+          response.url().includes(encodeURIComponent(searchableColumnName))
+      );
+      await searchInput.fill(searchableColumnName);
+      await byColumnResponse;
 
-    await expect(suggestions).toBeVisible();
-    await expect(suggestions).toContainText(table.entity.name);
-  });
+      await expect(suggestions).toBeVisible();
+      await expect(suggestions).toContainText(table.entity.name);
+    }
+  );
 });

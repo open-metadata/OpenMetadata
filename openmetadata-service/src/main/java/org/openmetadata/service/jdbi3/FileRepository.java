@@ -68,6 +68,11 @@ import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 public class FileRepository extends EntityRepository<File> {
+  private static final List<StoredParentReference<File>> STORED_PARENT_REFERENCES =
+      List.of(
+          new StoredParentReference<>(File::getDirectory, File::setDirectory),
+          new StoredParentReference<>(File::getService, File::setService));
+
   public static final String COLUMN_FIELD = "columns";
   public static final String FILE_SAMPLE_DATA_EXTENSION = "file.sampleData";
   static final String PATCH_FIELDS = "columns";
@@ -395,7 +400,12 @@ public class FileRepository extends EntityRepository<File> {
 
       File newFile;
       try {
-        newFile = Entity.getEntityByName(FILE, fileFqn, "*", Include.NON_DELETED);
+        newFile =
+            Entity.getEntityByName(
+                FILE,
+                fileFqn,
+                fieldsForWriteBack(FILE, "service", "directory"),
+                Include.NON_DELETED);
       } catch (EntityNotFoundException ex) {
         LOG.warn("File not found: {}, it will be created with Import.", fileFqn);
 
@@ -541,5 +551,10 @@ public class FileRepository extends EntityRepository<File> {
                   updated.getColumns(),
                   EntityUtil.columnMatch));
     }
+  }
+
+  @Override
+  protected List<StoredParentReference<File>> getStoredParentReferences() {
+    return STORED_PARENT_REFERENCES;
   }
 }

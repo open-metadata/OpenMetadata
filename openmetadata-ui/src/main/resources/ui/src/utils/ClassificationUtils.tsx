@@ -96,7 +96,7 @@ export const getCommonColumns = (options?: {
           <Link
             className="m-b-0"
             data-testid={record.name}
-            style={{ color: record.style?.color }}
+            style={{ color: record.style?.color }} // style-guard-allow: user-picked tag colour
             to={getClassificationTagPath(record.fullyQualifiedName ?? '')}>
             {record.name}
           </Link>

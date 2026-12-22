@@ -78,6 +78,8 @@ export const UserTeamSelectableList = ({
   options,
 }: UserSelectDropdownProps) => {
   const { t } = useTranslation();
+  // What the picker selects: the preview header, its tags and the dialog name.
+  const getEntityLabel = () => label ?? t('label.owner-plural');
   const triggerRef = useRef<HTMLSpanElement>(null);
   // react-aria's Popover cannot position (and therefore keeps hidden) an
   // overlay whose isOpen is already true on the very first render, because
@@ -109,6 +111,13 @@ export const UserTeamSelectableList = ({
   } | null>(null);
 
   const [selectedUsers, setSelectedUsers] = useState<EntityReference[]>([]);
+  // Latest list for onRemove, so removals batched before a re-render each see the
+  // previous one. Written wherever the list is set, never in render.
+  const selectedUsersRef = useRef(selectedUsers);
+  const updateSelectedUsers = (users: EntityReference[]) => {
+    selectedUsersRef.current = users;
+    setSelectedUsers(users);
+  };
 
   const ownerType = useMemo(() => {
     if (owner) {
@@ -315,19 +324,17 @@ export const UserTeamSelectableList = ({
   };
 
   const onRemove = (id: string) => {
-    setSelectedUsers((prevUsers) => {
-      const removedUser = prevUsers.find((user) => user.id === id);
-      const isTeamId = removedUser && removedUser.type === 'team';
-      const isUserId = removedUser && removedUser.type === 'user';
+    const currentUsers = selectedUsersRef.current;
+    const removedUser = currentUsers.find((user) => user.id === id);
+    const isTeamId = removedUser && removedUser.type === 'team';
+    const isUserId = removedUser && removedUser.type === 'user';
+    const updatedUsers = currentUsers.filter((user) => user.id !== id);
 
-      const updatedUsers = prevUsers.filter((user) => user.id !== id);
-
-      if ((isTeamId && !isMultiTeam) || (isUserId && !isMultiUser)) {
-        handleUpdate(updatedUsers);
-      }
-
-      return updatedUsers;
-    });
+    updateSelectedUsers(updatedUsers);
+    // Called outside the state updater so the parent's onUpdate never runs during render.
+    if ((isTeamId && !isMultiTeam) || (isUserId && !isMultiUser)) {
+      handleUpdate(updatedUsers);
+    }
   };
 
   const handleChange = (selectedItems: EntityReference[]) => {
@@ -335,9 +342,9 @@ export const UserTeamSelectableList = ({
       const { itemsFromOtherTab, itemsFromCurrentTab } =
         getOwnerItemBasedOnTab(selectedItems);
 
-      setSelectedUsers([...itemsFromOtherTab, ...itemsFromCurrentTab]);
+      updateSelectedUsers([...itemsFromOtherTab, ...itemsFromCurrentTab]);
     } else {
-      setSelectedUsers(selectedItems);
+      updateSelectedUsers(selectedItems);
     }
   };
 
@@ -348,7 +355,7 @@ export const UserTeamSelectableList = ({
     } else if (owner) {
       activeOwners = [owner];
     }
-    setSelectedUsers(activeOwners);
+    updateSelectedUsers(activeOwners);
   }, [owner]);
 
   useEffect(() => {
@@ -444,13 +451,17 @@ export const UserTeamSelectableList = ({
       <div className="tw:flex tw:flex-col tw:gap-2 tw:px-3 tw:py-3 tw:bg-secondary tw:border-b tw:border-primary">
         <Typography color="secondary" size="text-sm">
           {t('label.selected-entity', {
-            entity: label ?? t('label.owner-plural'),
+            entity: getEntityLabel(),
           })}
         </Typography>
-        <TagGroup label={label ?? t('label.owner-plural')} size="sm">
+        <TagGroup label={getEntityLabel()} size="sm">
           <TagList className="tw:flex tw:max-h-24 tw:flex-wrap tw:gap-1 tw:overflow-y-auto">
             {selectedUsers.map((user) => (
-              <Tag id={user.id} key={user.id} onClose={() => onRemove(user.id)}>
+              <Tag
+                id={user.id}
+                key={user.id}
+                textValue={getEntityName(user)}
+                onClose={() => onRemove(user.id)}>
                 <Avatar
                   initials={
                     user.type === EntityType.TEAM
@@ -500,7 +511,7 @@ export const UserTeamSelectableList = ({
           data-testid="select-owner-tabs"
           selectedKey={activeTab}
           onSelectionChange={(key) => setActiveTab(key as 'teams' | 'users')}>
-          <Tabs.List className="tw:px-2 tw:pt-2" size="sm" type="underline">
+          <Tabs.List className="tw:px-3 tw:pt-3" size="sm" type="underline">
             <Tabs.Item badge={tabCounts.team} id="teams">
               {t('label.team-plural')}
             </Tabs.Item>
@@ -530,7 +541,7 @@ export const UserTeamSelectableList = ({
           </Tabs.Panel>
         </Tabs>
       ) : (
-        <div className="tw:p-2" data-testid="owner-select-users-panel">
+        <div className="tw:pt-1" data-testid="owner-select-users-panel">
           {usersList}
         </div>
       )}
@@ -541,6 +552,9 @@ export const UserTeamSelectableList = ({
     <>
       {triggerElement}
       <Popover
+        aria-label={t('label.select-entity', {
+          entity: getEntityLabel(),
+        })}
         containerClassName={classNames(
           'tw:max-h-[inherit] tw:overflow-y-auto tw:p-0',
           overlayClassName

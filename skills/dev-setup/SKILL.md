@@ -1,6 +1,6 @@
 ---
 name: dev-setup
-description: Set up, verify, or repair a local OpenMetadata development environment on macOS or Linux. Installs the toolchain (Java 21, Maven, Node 22, Yarn 1.x, Python 3.10+, ANTLR 4.9.2, Docker), creates the Python venv, generates models, installs UI dependencies and pre-commit hooks. Use for a fresh clone, a new worktree, onboarding, or when a build fails with a missing/wrong tool.
+description: Set up, verify, or repair a local OpenMetadata development environment on macOS or Linux. Installs the toolchain (Java 21, Maven, Node 26, Yarn 1.x, Python 3.10+, ANTLR 4.9.2, Docker), creates the Python venv, generates models, installs UI dependencies and pre-commit hooks. Use for a fresh clone, a new worktree, onboarding, or when a build fails with a missing/wrong tool.
 user-invocable: true
 argument-hint: "[--check] [--slim] [--with-build] [--with-docker] [-y]"
 allowed-tools:
@@ -90,7 +90,7 @@ cd openmetadata-ui/src/main/resources/ui && yarn tsc --noEmit --version  # UI de
 1. Detects platform → `brew` / `apt` / `dnf` / `yum` / `pacman` / `zypper`.
 2. Installs the build toolchain plus the headers the ingestion wheels compile against
    (libffi, openssl, sasl/gssapi, krb5, libpq, librdkafka, unixodbc, libxml2/xslt).
-3. Ensures Java 21, Maven ≥ 3.6, Node 22, Yarn 1.x, Python ≥ 3.10, ANTLR 4.9.2, Docker.
+3. Ensures Java 21, Maven ≥ 3.6, Node 26, Yarn 1.x, Python ≥ 3.10, ANTLR 4.9.2, Docker.
 4. Creates `env/`, then runs the CLAUDE.md bootstrap sequence:
    `make install_dev_env` → `make generate` → `make yarn_install_cache` →
    `make install_test precommit_install` → `make prerequisites`.
@@ -129,8 +129,8 @@ rather than hand-patching.
 
 **Node is not version 22**
 Some distro releases provide Node 18/20 while rolling installations may already have Node 24/26.
-The UI `.nvmrc` pins Node 22 (`engines.node: ">=22.23.5"`). The script uses `mise` when it is
-already installed, otherwise it falls back to a user-local `nvm` install of Node 22 — neither
+The UI `.nvmrc` pins Node 26 (`engines.node: ">=26.15.1"`). The script uses `mise` when it is
+already installed, otherwise it falls back to a user-local `nvm` install of Node 26 — neither
 path needs root. Re-source `.dev-env.local.sh` afterwards.
 
 **`yarn --version` is not 4.18.1 inside the repo**
@@ -158,6 +158,21 @@ worktree, or symlink the main repo's: `ln -s /path/to/main-repo/env env`.
 **`--skip-tools` and still failing**
 The user may not have sudo. Report exactly which packages are missing and the one-line
 install command for their manager; do not attempt privileged installs they did not approve.
+
+**Docker dev database is empty after a reboot (Docker Desktop on WSL2)**
+Services, tables and users are gone and login bounces back to the sign-in screen — the schema was
+recreated from scratch. Docker Desktop resolves bind mounts inside its own VM. A container with
+`restart: always` that starts at boot, before the WSL filesystem share is ready, gets a bind that
+silently resolves to an auto-created directory on the VM's tmpfs root, so the database is
+initialised in RAM and lost on the next restart. Nothing errors, and the UI still looks populated
+because search reads Elasticsearch, which is on a named volume and survives. Confirm with
+`docker exec openmetadata_mysql grep ' /var/lib/mysql ' /proc/mounts`: `tmpfs` means RAM, a real
+device (`/dev/sdX ... ext4`) is healthy. Same exposure in the Postgres composes
+(`docker-volume/db-data-postgres`) and `docker-compose-quickstart`. Fix locally with a
+`docker-compose.override.yml` beside the compose file swapping the bind for a named volume, using
+`volumes: !override` — Compose appends volume lists otherwise and you get two mounts on one target.
+Note `docker compose -f <file>` disables override auto-discovery: run from `docker/development/`,
+or pass both files with two `-f` flags.
 
 ## Guardrails
 

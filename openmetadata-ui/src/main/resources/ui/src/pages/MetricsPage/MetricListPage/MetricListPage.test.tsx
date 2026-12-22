@@ -19,6 +19,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { PAGE_SIZE_BASE } from '../../../constants/constants';
 import { EntityType } from '../../../enums/entity.enum';
@@ -33,6 +34,7 @@ import { useMetricHierarchy } from '../../../hooks/useMetricHierarchy';
 import {
   deleteMetricAsync,
   exportMetricDetailsInCSV,
+  getMetricObservabilitySummaries,
   getMetricParentIds,
 } from '../../../rest/metricsAPI';
 import { searchQuery } from '../../../rest/searchAPI';
@@ -446,6 +448,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
     }) => (isOpen ? <>{children}</> : null),
     Skeleton: () => <div data-testid="skeleton" />,
     Dot: () => <span data-testid="dot" />,
+    Divider: () => <div role="separator" />,
     Table,
     FeaturedIcon: ({
       children,
@@ -472,6 +475,36 @@ jest.mock('@openmetadata/ui-core-components', () => {
     ),
   };
 });
+
+jest.mock('../../../components/Explore/ExploreQuickFilters', () => ({
+  __esModule: true,
+  default: ({
+    additionalActions,
+    fields,
+    onFieldValueSelect,
+  }: {
+    additionalActions?: ReactNode;
+    fields: Array<{ key: string; label: string }>;
+    onFieldValueSelect: (field: unknown) => void;
+  }) => (
+    <>
+      {fields.map((field) => (
+        <button
+          data-testid={`quick-filter-${field.key}`}
+          key={field.key}
+          onClick={() =>
+            onFieldValueSelect({
+              ...field,
+              value: [{ key: 'Tier.Tier1', label: 'Tier.Tier1' }],
+            })
+          }>
+          {field.label}
+        </button>
+      ))}
+      {additionalActions}
+    </>
+  ),
+}));
 
 jest.mock('react-router-dom', () => ({
   ...jest.requireActual('react-router-dom'),
@@ -501,6 +534,7 @@ jest.mock('../../../rest/searchAPI');
 jest.mock('../../../rest/metricsAPI', () => ({
   deleteMetricAsync: jest.fn(),
   exportMetricDetailsInCSV: jest.fn(),
+  getMetricObservabilitySummaries: jest.fn(),
   getMetricParentIds: jest.fn(),
 }));
 jest.mock('../../../utils/ToastUtils', () => ({
@@ -515,8 +549,16 @@ jest.mock(
   '../../../components/Metric/MetricListHealth/MetricListHealth',
   () => ({
     __esModule: true,
-    default: ({ metricId }: { metricId: string }) => (
-      <span data-testid={`metric-health-${metricId}`}>Healthy</span>
+    default: ({
+      metricId,
+      healthState,
+    }: {
+      metricId: string;
+      healthState?: { observability?: { health: string } };
+    }) => (
+      <span data-testid={`metric-health-${metricId}`}>
+        {healthState?.observability?.health}
+      </span>
     ),
   })
 );
@@ -525,6 +567,8 @@ const mockUseMetricHierarchy = useMetricHierarchy as jest.Mock;
 const mockSearchQuery = searchQuery as jest.Mock;
 const mockDeleteMetric = deleteMetricAsync as jest.Mock;
 const mockExportMetrics = exportMetricDetailsInCSV as jest.Mock;
+const mockGetMetricObservabilitySummaries =
+  getMetricObservabilitySummaries as jest.Mock;
 
 const rootMetric: Metric = {
   id: 'metric-1',
@@ -625,6 +669,9 @@ describe('MetricListPage', () => {
     mockSearchQuery.mockResolvedValue(buildSearchResponse([]));
     mockDeleteMetric.mockResolvedValue({});
     mockExportMetrics.mockResolvedValue({});
+    mockGetMetricObservabilitySummaries.mockResolvedValue([
+      { metric: { id: 'metric-1', type: 'metric' }, health: 'Healthy' },
+    ]);
     setHierarchy();
   });
 
@@ -635,7 +682,15 @@ describe('MetricListPage', () => {
       await screen.findByRole('table', { name: 'label.metric-plural' })
     ).toBeInTheDocument();
     expect(screen.getByText('net_sales')).toBeInTheDocument();
-    expect(screen.getByTestId('metric-health-metric-1')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Healthy', {
+        selector: '[data-testid="metric-health-metric-1"]',
+      })
+    ).toBeInTheDocument();
+    expect(mockGetMetricObservabilitySummaries).toHaveBeenCalledTimes(1);
+    expect(mockGetMetricObservabilitySummaries).toHaveBeenCalledWith([
+      'metric-1',
+    ]);
     expect(
       screen.getByRole('status', { name: 'label.approved' })
     ).toBeInTheDocument();
@@ -1005,6 +1060,56 @@ describe('MetricListPage', () => {
       expect.objectContaining({
         queryFilter: getTermQuery({ entityStatus: EntityStatus.Rejected }),
       })
+    );
+  });
+
+  it('filters through the quick filters in the flat view and lists the applied filter', async () => {
+    mockSearchQuery.mockResolvedValue(
+      buildSearchResponse([
+        {
+          id: 'tier-1',
+          name: 'tier_metric',
+          fullyQualifiedName: 'tier_metric',
+        },
+      ])
+    );
+    renderPage();
+    await screen.findByText('net_sales');
+
+    expect(screen.getByTestId('bulk-edit-metric')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('quick-filter-tier.tagFQN'));
+
+    expect(await screen.findByText('tier_metric')).toBeInTheDocument();
+    expect(mockSearchQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        queryFilter: {
+          query: {
+            bool: { must: [{ term: { 'tier.tagFQN': 'Tier.Tier1' } }] },
+          },
+        },
+      })
+    );
+    expect(screen.getByTestId('filter-chip-tier.tagFQN')).toBeInTheDocument();
+    expect(screen.queryByTestId('bulk-edit-metric')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId(`menu-item-${EntityStatus.Rejected}`));
+
+    await waitFor(() =>
+      expect(mockSearchQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          queryFilter: {
+            query: {
+              bool: {
+                must: [
+                  { term: { entityStatus: EntityStatus.Rejected } },
+                  { term: { 'tier.tagFQN': 'Tier.Tier1' } },
+                ],
+              },
+            },
+          },
+        })
+      )
     );
   });
 

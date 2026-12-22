@@ -24,6 +24,9 @@
     }
   ],
   "name": "OWL-Time",
+  "namespaces": [
+    "http://www.w3.org/2006/time#"
+  ],
   "publisher": "W3C and OGC",
   "sourceUrl": "https://www.w3.org/TR/owl-time/",
   "standard": "Time Ontology in OWL",

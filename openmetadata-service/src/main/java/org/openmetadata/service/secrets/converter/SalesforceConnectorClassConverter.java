@@ -35,7 +35,7 @@ public class SalesforceConnectorClassConverter extends ClassConverter {
         (SalesforceConnection) JsonUtils.convertValue(object, this.clazz);
 
     // Convert the `sslConfig` field to the appropriate class
-    tryToConvert(salesforceConnection.getSslConfig(), SSL_SOURCE_CLASS)
+    tryToConvert("sslConfig", salesforceConnection.getSslConfig(), SSL_SOURCE_CLASS)
         .ifPresent(salesforceConnection::setSslConfig);
 
     return salesforceConnection;

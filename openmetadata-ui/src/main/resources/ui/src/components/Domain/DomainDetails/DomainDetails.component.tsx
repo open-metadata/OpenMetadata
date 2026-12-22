@@ -38,12 +38,12 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ManageButtonItemLabel } from '../../../components/common/ManageButtonContentItem/ManageButtonContentItem.component';
 import { EntityHeader } from '../../../components/Entity/EntityHeader/EntityHeader.component';
 import { EntityStatusBadge } from '../../../components/Entity/EntityStatusBadge/EntityStatusBadge.component';
+import { useLifecycleManageMenu } from '../../../components/Entity/EntityStatusBadge/useLifecycleManageMenu';
 import Voting from '../../../components/Entity/Voting/Voting.component';
 import { AssetsTabRef } from '../../../components/Glossary/GlossaryTerms/tabs/AssetsTabs.component';
 import EntityNameModal from '../../../components/Modals/EntityNameModal/EntityNameModal.component';
 import { FQN_SEPARATOR_CHAR } from '../../../constants/char.constants';
 import { ERROR_MESSAGE, ROUTES } from '../../../constants/constants';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityField } from '../../../constants/Feeds.constants';
 import { LEARNING_PAGE_IDS } from '../../../constants/Learning.constants';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
@@ -53,20 +53,22 @@ import { ResourceEntity } from '../../../enums/permissions.enum';
 import { SearchIndex } from '../../../enums/search.enum';
 import { CreateDataProduct } from '../../../generated/api/domains/createDataProduct';
 import { CreateDomain } from '../../../generated/api/domains/createDomain';
-import { Domain } from '../../../generated/entity/domains/domain';
+import { Domain, EntityStatus } from '../../../generated/entity/domains/domain';
+import { Operation } from '../../../generated/entity/policies/policy';
 import { ChangeDescription } from '../../../generated/entity/type';
 import { PageType } from '../../../generated/system/ui/page';
 import { Style } from '../../../generated/type/tagLabel';
+import { useActiveAnnouncements } from '../../../hooks/useActiveAnnouncements';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
+import {
+  hasLifecycleRequests,
+  useLifecycleRequests,
+} from '../../../hooks/useLifecycleRequests';
 import { useMarketplaceStore } from '../../../hooks/useMarketplaceStore';
 import { VotingDataProps } from '../../../interface/entity/vote.interface';
-import { FeedCounts } from '../../../interface/feed.interface';
-import {
-  AnnouncementEntity,
-  getActiveAnnouncements,
-} from '../../../rest/announcementsAPI';
 import {
   addDataProducts,
   patchDataProduct,
@@ -89,15 +91,9 @@ import {
   getQueryFilterToExcludeDomainTerms,
 } from '../../../utils/DomainFilterUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import { getEntityFeedLink } from '../../../utils/EntityPureUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getEntityVersionByField } from '../../../utils/EntityVersionUtilsPure';
 import { getEntityVoteStatus } from '../../../utils/EntityVoteUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import {
   setCreateEntityFieldError,
   submitAndClose,
@@ -120,6 +116,7 @@ import { withActivityFeed } from '../../AppRouter/withActivityFeed';
 import AnnouncementsWidgetV3Body from '../../common/AnnouncementsWidget/AnnouncementsWidgetV3Body.component';
 import { useFormDrawerWithHook } from '../../common/atoms/drawer/useFormDrawer';
 import { CoverImage } from '../../common/CoverImage/CoverImage.component';
+import { useEditCoverImage } from '../../common/CoverImage/useEditCoverImage';
 import DeleteModal from '../../common/DeleteModal/DeleteModal';
 import AnnouncementDrawer from '../../common/EntityPageInfos/AnnouncementDrawer/AnnouncementDrawer';
 import {
@@ -216,6 +213,7 @@ const DomainDetails = ({
   const {
     permissions: domainPermission,
     error: domainPermissionError,
+    can,
     canEditAll: editAllPermission,
     canEditDisplayName: editDisplayNamePermission,
     canCreate: createPermission,
@@ -254,14 +252,14 @@ const DomainDetails = ({
   const [assetCount, setAssetCount] = useState<number>(0);
   const [dataProductsCount, setDataProductsCount] = useState<number>(0);
   const [subDomainsCount, setSubDomainsCount] = useState<number>(0);
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.DOMAIN, domain.fullyQualifiedName);
   const [isAnnouncementDrawerOpen, setIsAnnouncementDrawerOpen] =
     useState<boolean>(false);
-  const [activeAnnouncements, setActiveAnnouncements] = useState<
-    AnnouncementEntity[]
-  >([]);
+  const {
+    announcements: activeAnnouncements,
+    refetch: refetchActiveAnnouncements,
+  } = useActiveAnnouncements(EntityType.DOMAIN, domain.fullyQualifiedName);
   const encodedFqn = getEncodedFqn(
     escapeESReservedCharacters(domain.fullyQualifiedName)
   );
@@ -396,32 +394,6 @@ const DomainDetails = ({
     setIsDeleting(false);
   }, [domain, onDelete]);
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () => {
-    getFeedCounts(
-      EntityType.DOMAIN,
-      domain.fullyQualifiedName ?? '',
-      handleFeedCount
-    );
-  };
-
-  const fetchTaskCounts = useCallback(() => {
-    const fqn = domain.fullyQualifiedName ?? '';
-    if (fqn) {
-      fetchEntityTaskCountsInto(fqn, setFeedCount);
-    }
-  }, [domain.fullyQualifiedName]);
-
-  const fetchActivityCount = useCallback(() => {
-    const fqn = domain.fullyQualifiedName ?? '';
-    if (fqn) {
-      fetchEntityActivityCountInto(EntityType.DOMAIN, fqn, setFeedCount);
-    }
-  }, [domain.fullyQualifiedName]);
-
   const handleDataProductSubmit = useCallback(
     async (data: DomainFormValues) => {
       const formData = transformDomainFormData(
@@ -554,24 +526,13 @@ const DomainDetails = ({
     setIsAssetDrawerOpen(false);
   }, []);
 
-  const fetchActiveAnnouncement = async () => {
-    try {
-      const announcements = await getActiveAnnouncements(
-        getEntityFeedLink(EntityType.DOMAIN, domain.fullyQualifiedName ?? '')
-      );
-      setActiveAnnouncements(announcements.data ?? []);
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    }
-  };
-
   const handleOpenAnnouncementDrawer = () => {
     setIsAnnouncementDrawerOpen(true);
   };
 
   const handleCloseAnnouncementDrawer = () => {
     setIsAnnouncementDrawerOpen(false);
-    fetchActiveAnnouncement();
+    void refetchActiveAnnouncements();
   };
 
   const [name, displayName] = useMemo(() => {
@@ -796,6 +757,7 @@ const DomainDetails = ({
 
   const onStyleSave = async (data: Style) => {
     const style: Style = {
+      ...domain.style,
       // if color/iconURL is empty or undefined send undefined
       color: data.color ?? undefined,
       iconURL: data.iconURL ?? undefined,
@@ -809,11 +771,32 @@ const DomainDetails = ({
     setIsStyleEditing(false);
   };
 
+  const { coverAction, coverModal } = useEditCoverImage({
+    entity: domain,
+    entityType: EntityType.DOMAIN,
+    canEdit: editAllPermission && !isVersionsView,
+    onUpdate,
+  });
+
   const handleAssetClick = useCallback(
     (asset?: EntityDetailsObjectInterface) => {
       setPreviewAsset(asset);
     },
     []
+  );
+
+  const lifecycleRequests = useLifecycleRequests({
+    entityType: EntityType.DOMAIN,
+    entityId: domain.id,
+    entityFqn: domain.fullyQualifiedName,
+    entityStatus: domain.entityStatus,
+    canRequest: can(Operation.CreateTask) && !isVersionsView,
+  });
+  const lifecycleMenu = useLifecycleManageMenu(
+    domain.entityStatus,
+    lifecycleRequests,
+    () => setShowActions(false),
+    getEntityName(domain)
   );
 
   // Wrapped in an IIFE so the permission-driven ternaries are scoped to
@@ -908,6 +891,7 @@ const DomainDetails = ({
           },
         ] as ManageMenuItem[])
       : []),
+    ...lifecycleMenu.items,
   ])();
 
   const tabs = useMemo(() => {
@@ -943,6 +927,7 @@ const DomainDetails = ({
       feedCount,
       onFeedUpdate: getEntityFeedCount,
       onUpdateEntityDetails: onRefresh,
+      onUpdateFeedCount: handleFeedCount,
     });
 
     return getDetailsTabWithNewLabel(
@@ -962,6 +947,7 @@ const DomainDetails = ({
     queryFilter,
     customizedPage?.tabs,
     feedCount,
+    handleFeedCount,
     openAssetDrawer,
     fetchDomainAssets,
     handleTabChange,
@@ -978,9 +964,6 @@ const DomainDetails = ({
   useEffect(() => {
     fetchDomainAssets();
     fetchDataProducts();
-    fetchTaskCounts();
-    fetchActivityCount();
-    fetchActiveAnnouncement();
   }, [domain.fullyQualifiedName]);
 
   useEffect(() => {
@@ -1005,21 +988,33 @@ const DomainDetails = ({
     [tabs[0], activeTab]
   );
 
-  // A domain's lifecycle stage reads next to its name, as a data product's does.
-  const statusBadge =
-    entityUtilClassBase.shouldShowEntityStatus(EntityType.DOMAIN) &&
-    domain.entityStatus ? (
-      // ml-2 restores the 12px gap after the copy/learning group's 4px.
-      <Box className="tw:ml-2">
-        <EntityStatusBadge
-          entityId={domain.id}
-          entityType={EntityType.DOMAIN}
-          fqn={domain.fullyQualifiedName}
-          showDivider={false}
-          status={domain.entityStatus}
-        />
-      </Box>
-    ) : null;
+  // A domain's lifecycle stage reads next to its name, as a data product's does; a lifecycle
+  // playbook that takes requests shows it even where the domain runs no approval workflow.
+  // A domain stored before the lifecycle feature carries no `entityStatus` (the API omits
+  // null via @JsonInclude(NON_NULL), and there is no backfill migration), so fall back to
+  // `Unprocessed` — mirroring DataProductsDetailsPage — otherwise the `hasLifecycleRequests`
+  // branch is defeated and the pending-request pill never renders for a stageless domain.
+  // `EntityStatusBadge` renders the pending pill alone when the stage is `Unprocessed`, so
+  // the resolved value is always truthy and needs no extra `&&` guard.
+  const entityStatus = domain.entityStatus ?? EntityStatus.Unprocessed;
+  const shouldShowStatus =
+    entityUtilClassBase.shouldShowEntityStatus(EntityType.DOMAIN) ||
+    hasLifecycleRequests(lifecycleRequests);
+
+  const statusBadge = shouldShowStatus ? (
+    // ml-2 restores the 12px gap after the copy/learning group's 4px.
+    <Box className="tw:ml-2">
+      <EntityStatusBadge
+        entityId={domain.id}
+        entityType={EntityType.DOMAIN}
+        fqn={domain.fullyQualifiedName}
+        requestTaskId={lifecycleRequests.pending?.taskId}
+        requestedStage={lifecycleRequests.pending?.stage}
+        showDivider={false}
+        status={entityStatus}
+      />
+    </Box>
+  ) : null;
 
   if (isLoading) {
     return <Loader />;
@@ -1035,6 +1030,7 @@ const DomainDetails = ({
         direction="col">
         {!isTreeView && (
           <CoverImage
+            action={coverAction}
             imageUrl={domain.style?.coverImage?.url}
             position={{ y: domain.style?.coverImage?.position }}
           />
@@ -1257,6 +1253,7 @@ const DomainDetails = ({
         onCancel={() => setIsStyleEditing(false)}
         onSubmit={onStyleSave}
       />
+      {coverModal}
       {subDomainDrawer}
 
       <AnnouncementDrawer
@@ -1271,6 +1268,7 @@ const DomainDetails = ({
 
   return (
     <>
+      {lifecycleMenu.modals}
       <HeaderBreadcrumb items={breadcrumbItems} />
       <div
         className={classNames('domain-page-container', {

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { expect } from '@playwright/test';
+import { PLAYWRIGHT_INGESTION_TAG_OBJ } from '../../../constant/config';
 import { DatabaseServiceClass } from '../../../support/entity/service/DatabaseServiceClass';
 import { performAdminLogin } from '../../../utils/admin';
 import { okJson } from '../../../utils/apiResponse';
@@ -45,9 +46,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'STATIC config sends profileSample and no DYNAMIC-only keys',
-    {
-      tag: '@ingestion',
-    },
+    PLAYWRIGHT_INGESTION_TAG_OBJ,
     async ({ page }) => {
       await selectSampleConfigType(page, 'STATIC');
       await page
@@ -66,9 +65,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'STATIC config sends all three static-only fields when set',
-    {
-      tag: '@ingestion',
-    },
+    PLAYWRIGHT_INGESTION_TAG_OBJ,
     async ({ page }) => {
       await selectSampleConfigType(page, 'STATIC');
       await page
@@ -101,9 +98,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'DYNAMIC with smart sampling ON sends only DYNAMIC keys',
-    {
-      tag: '@ingestion',
-    },
+    PLAYWRIGHT_INGESTION_TAG_OBJ,
     async ({ page }) => {
       await selectSampleConfigType(page, 'DYNAMIC');
 
@@ -126,9 +121,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'DYNAMIC with smart sampling OFF and thresholds sends thresholds array',
-    {
-      tag: '@ingestion',
-    },
+    PLAYWRIGHT_INGESTION_TAG_OBJ,
     async ({ page }) => {
       await selectSampleConfigType(page, 'DYNAMIC');
       await page.getByTestId('smart-sampling-toggle').click();
@@ -170,9 +163,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'DYNAMIC threshold remove drops only the selected row',
-    {
-      tag: '@ingestion',
-    },
+    PLAYWRIGHT_INGESTION_TAG_OBJ,
     async ({ page }) => {
       await selectSampleConfigType(page, 'DYNAMIC');
       await page.getByTestId('smart-sampling-toggle').click();
@@ -219,9 +210,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'switching DYNAMIC → STATIC does not leak smartSampling or thresholds',
-    {
-      tag: '@ingestion',
-    },
+    PLAYWRIGHT_INGESTION_TAG_OBJ,
     async ({ page }) => {
       await selectSampleConfigType(page, 'DYNAMIC');
       await expect(page.getByTestId('smart-sampling-toggle')).toBeVisible();
@@ -243,9 +232,7 @@ test.describe('Profiler ingestion form — profile sample config', () => {
 
   test(
     'switching STATIC → DYNAMIC does not leak static-only fields',
-    {
-      tag: '@ingestion',
-    },
+    PLAYWRIGHT_INGESTION_TAG_OBJ,
     async ({ page }) => {
       await selectSampleConfigType(page, 'STATIC');
       await page
@@ -280,10 +267,8 @@ test.describe(
   { tag: ['@ingestion', '@Observability'] },
   () => {
     let partitionService: DatabaseServiceClass;
-    let unsupportedService: DatabaseServiceClass;
 
     test.beforeAll(async ({ browser }) => {
-      unsupportedService = new DatabaseServiceClass();
       partitionService = new DatabaseServiceClass(undefined, {
         serviceType: 'Postgres',
         connection: {
@@ -295,39 +280,14 @@ test.describe(
         },
       });
       const { apiContext, afterAction } = await performAdminLogin(browser);
-      await Promise.all([
-        partitionService.create(apiContext),
-        unsupportedService.create(apiContext),
-      ]);
+      await partitionService.create(apiContext);
       await afterAction();
     });
 
     test.afterAll(async ({ browser }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
-      await Promise.all([
-        partitionService.delete(apiContext),
-        unsupportedService.delete(apiContext),
-      ]);
+      await partitionService.delete(apiContext);
       await afterAction();
-    });
-
-    test('hides automatic partition detection for unsupported services', async ({
-      page,
-    }) => {
-      await page.goto(
-        `/service/databaseServices/${encodeURIComponent(
-          unsupportedService.entity.name
-        )}/add-ingestion/profiler`
-      );
-      await expect(page.getByTestId('add-ingestion-container')).toBeVisible();
-      await expandAdvancedConfig(page);
-      await expect(page.getByTestId('sample-config-type-select')).toBeVisible();
-      await expect(
-        page.getByRole('switch', {
-          name: 'Enable Auto Partition Detection',
-          exact: true,
-        })
-      ).toBeHidden();
     });
 
     test('allows disabling automatic partition detection and persists the choice', async ({

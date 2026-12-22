@@ -29,6 +29,7 @@ import { useTranslation } from 'react-i18next';
 import {
   AuthenticationConfiguration,
   AuthorizerConfiguration,
+  getPublicClientUISchema,
   getSSOUISchema,
   GOOGLE_SSO_DEFAULTS,
   MAX_XML_SIZE,
@@ -83,6 +84,7 @@ import {
   FormData,
   SecurityManagedPaths,
   SSOConfigurationFormProps,
+  UISchemaField,
   UISchemaObject,
 } from './SSOConfigurationForm/SSOConfigurationForm.interface';
 import { ConfigurationCheckOutcome } from './SsoTestLogin/SsoTestLogin.interface';
@@ -617,16 +619,22 @@ export const useSsoConfiguration = ({
       'ui:hideError': true,
     };
 
-    // Make clientType non-editable for existing SSO configurations
-    // Hide clientType for SAML/LDAP since they're always public
+    // SAML and LDAP are always public clients, so there is no choice to show.
     if (
-      (hasExistingConfig && savedData) ||
       currentProvider === AuthProvider.Saml ||
       currentProvider === AuthProvider.LDAP
     ) {
       authConfig.clientType = {
         'ui:widget': 'hidden',
         'ui:hideError': true,
+      };
+    } else if (hasExistingConfig && savedData) {
+      // A saved configuration cannot switch between the public and confidential flows, but
+      // admins still need to see which one is in use.
+      authConfig.clientType = {
+        ...(authConfig.clientType as UISchemaField),
+        'ui:disabled': true,
+        'ui:help': t('message.sso-client-type-locked'),
       };
     }
 
@@ -641,17 +649,8 @@ export const useSsoConfiguration = ({
         'ui:title': 'Callback URL',
         'ui:placeholder': 'e.g. https://myapp.com/callback',
       } as UISchemaObject;
-      // Ensure publicKeyUrls is visible for public clients (not auto-populated)
-      authConfig.publicKeyUrls = {
-        'ui:title': 'Public Key URLs',
-        'ui:placeholder':
-          'Enter value (e.g. https://www.googleapis.com/oauth2/v3/certs) and press ENTER',
-      } as UISchemaObject;
-      // Ensure authority is visible for public clients
-      authConfig.authority = {
-        'ui:title': 'Authority',
-        'ui:placeholder': 'e.g. https://accounts.google.com',
-      } as UISchemaObject;
+      // Ensure publicKeyUrls and authority are visible for public clients (not auto-populated)
+      Object.assign(authConfig, getPublicClientUISchema(currentProvider));
     } else if (currentClientType === ClientType.Confidential) {
       // The schema will be shown with OIDC prefixed labels from the constants
       authConfig['oidcConfiguration'] ??= {
@@ -704,6 +703,7 @@ export const useSsoConfiguration = ({
     hasExistingConfig,
     savedData,
     isSamlStrictMode,
+    t,
   ]);
 
   // Fields the deployment configuration owns are shown but cannot be edited: a change to one

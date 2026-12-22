@@ -42,6 +42,29 @@ class OntologyPropertyRulesTest {
     }
   }
 
+  @Test
+  void onlyADataPropertyMayBeADisplayName() {
+    final OntologyProperty property =
+        new OntologyProperty()
+            .withIri(PROPERTY)
+            .withKind(OntologyPropertyKind.DATA)
+            .withIsDisplayName(true);
+    assertNull(OntologyPropertyRules.firstViolation(property, () -> false));
+    for (final OntologyPropertyKind kind :
+        List.of(OntologyPropertyKind.OBJECT, OntologyPropertyKind.ANNOTATION)) {
+      assertEquals(
+          new OntologyPropertyRules.Violation(
+              "isDisplayName",
+              "Only data properties can define enum values, units, identifier intent or"
+                  + " display-name intent"),
+          OntologyPropertyRules.firstViolation(property.withKind(kind), () -> false),
+          kind.toString());
+    }
+    assertNull(
+        OntologyPropertyRules.firstViolation(
+            property.withKind(OntologyPropertyKind.OBJECT).withIsDisplayName(null), () -> false));
+  }
+
   private static OntologyPropertyRules.Violation violation(final List<URI> superProperties) {
     return OntologyPropertyRules.firstViolation(
         new OntologyProperty()

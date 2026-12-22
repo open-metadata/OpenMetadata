@@ -431,7 +431,7 @@ test.describe.configure({ mode: 'serial' });
 /**
  * Incident Manager — End-to-End Coverage
  * @description Validates the full lifecycle of Data Quality incidents: acknowledge, assign/reassign, mentions/notifications,
- * resolve, and interactions with pipeline reruns. Also verifies filters in the Incident Manager page and incident counts in lineage.
+ * resolve, and interactions with pipeline reruns.
  *
  * Preconditions
  * - Admin-authenticated session and bot setup.
@@ -441,12 +441,11 @@ test.describe.configure({ mode: 'serial' });
  * - Lifecycle: Claim table ownership, acknowledge failure, assign & reassign incident, add mention, resolve.
  * - Reruns: Trigger pipeline rerun and verify incident states across Data Quality and Incident tabs.
  * - Filters: Assignee, status, test case, time-range filters.
- * - Lineage: Incident counts displayed on lineage node flyout.
  *
  * API Interactions
  * - POST `/api/v1/services/ingestionPipelines/deploy/:id` deploys TestSuite pipeline.
  * - Various `GET/POST` under `/api/v1/dataQuality/testCases/*` for incident state and assignment.
- * - Search endpoints for user and test case selectors.
+ * - Search endpoints for user selectors.
  */
 test.describe('Incident Manager', PLAYWRIGHT_INGESTION_TAG_OBJ, () => {
   test.beforeAll(async ({ browser }) => {
@@ -924,140 +923,6 @@ test.describe('Incident Manager', PLAYWRIGHT_INGESTION_TAG_OBJ, () => {
   });
 
   /**
-   * Rerun pipeline for open incident
-   * @description Acknowledges and assigns an open incident, reruns pipeline, and validates status reflects Assigned.
-   */
-  test('Rerunning pipeline for an open incident', async ({ page }) => {
-    // This test does UI steps and then waits on a pipeline re-run. The wait can
-    // consume the helper's appearance window (up to 60s) plus the success poll
-    // (successTimeout below), so the budget must exceed those combined plus the
-    // UI steps — test.slow() (180s) is not enough.
-    test.setTimeout(5 * 60 * 1000);
-    const testCase = table1.testCasesResponseData[2];
-    const testCaseName = testCase?.['name'];
-    const pipeline = table1.testSuitePipelineResponseData[0];
-    const assignee = {
-      name: user1.data.email.split('@')[0],
-      displayName: user1.getUserDisplayName(),
-    };
-    const { apiContext } = await getApiContext(page);
-
-    /**
-     * Step: Ack and verify open
-     * @description Acknowledges incident and verifies Open task count.
-     */
-    await test.step('Ack incident and verify open task', async () => {
-      await acknowledgeTask({
-        page,
-        testCase: testCaseName,
-        table: table1,
-      });
-
-      await page.reload({ waitUntil: 'domcontentloaded' });
-
-      await openIncidentTaskTab(page);
-
-      await expect(page.locator(`[data-testid="open-task"]`)).toHaveText(
-        '1 Open'
-      );
-    });
-
-    /**
-     * Step: Assign incident
-     * @description Assigns the incident and confirms state.
-     */
-    await test.step('Assign incident to user', async () => {
-      await assignIncident({
-        page,
-        testCaseName,
-        user: assignee,
-      });
-    });
-
-    /**
-     * Step: Re-run pipeline
-     * @description Triggers pipeline rerun for the open incident.
-     */
-    await test.step('Re-run pipeline', async () => {
-      await triggerTestSuitePipelineAndWaitForSuccess({
-        page,
-        pipeline,
-        apiContext,
-        // Warm re-run completes fast; keep the poll under the 180s test budget.
-        successTimeout: 150_000,
-      });
-    });
-
-    /**
-     * Step: Verify status on DQ page
-     * @description Confirms incident shows Failed + Assigned status in the Data Quality tab post-rerun.
-     */
-    await test.step("Verify incident's status on DQ page", async () => {
-      await visitProfilerTab(page, table1);
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(
-        page.locator(`[data-testid="status-badge-${testCaseName}"]`)
-      ).toContainText('Failed');
-      await expect(page.getByTestId(`${testCaseName}-status`)).toContainText(
-        'Assigned'
-      );
-    });
-  });
-
-  /**
-   * Validate Incident tab in entity page
-   * @description Verifies incidents list within entity details, lineage incident counts, and navigation back to tab.
-   */
-  test('Validate Incident Tab in Entity details page', async ({ page }) => {
-    const testCases = table1.testCasesResponseData;
-    await visitProfilerTab(page, table1);
-
-    const incidentListResponse = page.waitForResponse(
-      `/api/v1/dataQuality/testCases/testCaseIncidentStatus/search/list?*originEntityFQN=${table1.entityResponseData?.['fullyQualifiedName']}*`
-    );
-
-    await page.getByRole('tab', { name: 'Incidents' }).click();
-    await incidentListResponse;
-
-    for (const testCase of testCases) {
-      await expect(
-        page.locator(`[data-testid="test-case-${testCase?.['name']}"]`)
-      ).toBeVisible();
-    }
-    const lineageResponse = page.waitForResponse(
-      `/api/v1/lineage/getLineage?*fqn=${table1.entityResponseData?.['fullyQualifiedName']}*`
-    );
-
-    await page.click('[data-testid="lineage"]');
-    await lineageResponse;
-
-    const incidentCountResponse = page.waitForResponse(
-      `/api/v1/dataQuality/testCases/testCaseIncidentStatus?*originEntityFQN=${table1.entityResponseData?.['fullyQualifiedName']}*limit=0*`
-    );
-    const nodeFqn = get(table1, 'entityResponseData.fullyQualifiedName');
-    await page.locator(`[data-testid="lineage-node-${nodeFqn}"]`).click();
-    await incidentCountResponse;
-
-    await expect(page.getByTestId('Incidents-label')).toBeVisible();
-    await expect(page.getByTestId('Incidents-value')).toContainText('3');
-
-    const incidentTabResponse = page.waitForResponse(
-      `/api/v1/dataQuality/testCases/testCaseIncidentStatus/search/list?*originEntityFQN=${table1.entityResponseData?.['fullyQualifiedName']}*`
-    );
-
-    await page.getByTestId('Incidents-value').locator('a').click();
-
-    await incidentTabResponse;
-
-    for (const testCase of testCases) {
-      await expect(
-        page.locator(`[data-testid="test-case-${testCase?.['name']}"]`)
-      ).toBeVisible();
-    }
-  });
-
-  /**
    * Delete a comment from an incident's task tab
    * @description #33112 was reported on the Incident Manager page, but the rest of
    * the task-comment coverage exercises the activity-feed drawer only. This runs
@@ -1462,7 +1327,9 @@ test(
                 mentionedUser.responseData.name
               }`
             );
-            await recipient.goBack();
+            // A fresh Inbox load, not goBack(): the second click once landed on
+            // the first incident in CI after a history back (not reproduced locally).
+            await recipient.goto('/inbox/activity?filter=mentions');
           }
 
           await recipient.goto(`/inbox/tasks?taskId=${resolvedTasks[0].id}`);

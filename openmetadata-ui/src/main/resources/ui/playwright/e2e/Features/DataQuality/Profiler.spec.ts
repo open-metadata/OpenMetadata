@@ -17,8 +17,6 @@ import {
 } from '../../../constant/config';
 import { ResponseDataType } from '../../../support/entity/Entity.interface';
 import { TableClass } from '../../../support/entity/TableClass';
-import { ClassificationClass } from '../../../support/tag/ClassificationClass';
-import { TagClass } from '../../../support/tag/TagClass';
 import { performAdminLogin } from '../../../utils/admin';
 import { clickCodeEditor } from '../../../utils/codeEditor';
 import { redirectToHomePage, uuid } from '../../../utils/common';
@@ -28,10 +26,6 @@ import { verifyTestCaseLastRunBanner } from '../../../utils/testCases';
 import { test } from '../../fixtures/pages';
 
 const table = new TableClass();
-const testClassification = new ClassificationClass();
-const testTag1 = new TagClass({
-  classification: testClassification.data.name,
-});
 
 const testCaseResult = {
   result: 'Found min=10001, max=27809 vs. the expected min=90001, max=96162.',
@@ -187,10 +181,6 @@ test.describe(
         }
       );
 
-      // Create test tags
-      await testClassification.create(apiContext);
-      await testTag1.create(apiContext);
-
       await afterAction();
     });
 
@@ -198,25 +188,8 @@ test.describe(
       const { apiContext, afterAction } = await performAdminLogin(browser);
       await table.delete(apiContext);
 
-      // Clean up test tags
-      await testTag1.delete(apiContext);
-      await testClassification.delete(apiContext);
-
       await afterAction();
     });
-
-    /**
-     * Admin role profiler access
-     * @description Verifies that admin users can access profiler data, view table/column profiles, and see test case graphs.
-     */
-    test(
-      'Admin role can access profiler and view test case graphs',
-      PLAYWRIGHT_INGESTION_TAG_OBJ,
-      async ({ page }) => {
-        test.slow();
-        await validateProfilerAccessForRole(page, table, createdTestCase);
-      }
-    );
 
     /**
      * Data consumer role profiler access

@@ -1,12 +1,12 @@
 package org.openmetadata.service.search.vector.client;
 
-/**
- * Thrown by {@link EmbeddingClient#embed} while the provider circuit breaker is open, so callers can
- * skip embedding as a soft, recoverable condition instead of treating it as a hard error worth a
- * per-entity stack trace.
- */
+/** Signals a recoverable embedding provider outage, including an open circuit. */
 public class EmbeddingUnavailableException extends RuntimeException {
   public EmbeddingUnavailableException(String message) {
     super(message);
+  }
+
+  public EmbeddingUnavailableException(String message, Throwable cause) {
+    super(message, cause);
   }
 }

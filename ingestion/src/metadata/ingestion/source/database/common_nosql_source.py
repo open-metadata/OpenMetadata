@@ -165,6 +165,10 @@ class CommonNoSQLSource(DatabaseServiceSource, ABC):
         need to be overridden by sources
         """
 
+    def get_raw_database_schema_names(self) -> Iterable[str]:
+        """List schemas without filtering or reporting; mark-deleted filters them itself."""
+        yield from self.get_schema_name_list()
+
     def get_database_schema_names(self) -> Iterable[str]:
         for schema in self.get_schema_name_list():
             schema_fqn = fqn.build(
@@ -251,6 +255,7 @@ class CommonNoSQLSource(DatabaseServiceSource, ABC):
                         database_name=self.context.get().database,
                         schema_name=self.context.get().database_schema,
                         table_name=table_name,
+                        skip_es_search=True,
                     )
                     if filter_by_table(
                         self.source_config.tableFilterPattern,

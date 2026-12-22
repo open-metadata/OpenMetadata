@@ -28,6 +28,7 @@ from typing import Any
 from sqlalchemy import Column, inspect, text
 from sqlalchemy import column as sa_column
 from sqlalchemy.exc import DBAPIError, ProgrammingError, ResourceClosedError
+from sqlalchemy.orm import Session as SQLAlchemySession
 from sqlalchemy.orm import scoped_session
 from sqlalchemy.sql.elements import Label
 
@@ -104,7 +105,7 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
     ):
         """Instantiate SQA Interface object"""
         self.session_factory = None
-        self.session = None
+        self.session: SQLAlchemySession
 
         super().__init__(
             service_connection_config=service_connection_config,
@@ -270,12 +271,12 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
         *args,
         **kwargs,
     ):
-        """Given a list of metrics, compute the given results
-        and returns the values
+        """Given a single metric, compute the result
+        and return the value
 
         Args:
-            column: the column to compute the metrics against
-            metrics: list of metrics to compute
+            column: the column to compute the metric against
+            metric: the metric to compute
         Returns:
             dictionnary of results
         """
@@ -552,14 +553,15 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
         return profile_results
 
     def get_composed_metrics(self, column: Column, metric: Metrics, column_results: dict):
-        """Given a list of metrics, compute the given results
-        and returns the values
+        """Given a composed metric, compute its value from
+        the already computed column results
 
         Args:
-            column: the column to compute the metrics against
-            metrics: list of metrics to compute
+            column: the column to compute the metric against
+            metric: composed metric to compute
+            column_results: computed values for the column
         Returns:
-            dictionnary of results
+            the computed metric value, or None on failure
         """
         try:
             return metric(column).fn(column_results)

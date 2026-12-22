@@ -27,9 +27,11 @@ export const useDrawerBody = (config: DrawerBodyConfig = {}) => {
   const drawerBody = useMemo(
     () => (
       <>
-        {/* Outside Content (a positioned scroll box) so the overlay covers the whole drawer. */}
+        {/* Outside Content (a positioned scroll box) so the overlay covers the
+            whole drawer. z-20 sits above the guide's z-10 header and footer, so
+            Cancel can't be pressed while a save is in flight. */}
         {loading && (
-          <div className="tw:absolute tw:inset-0 tw:z-10 tw:flex tw:items-center tw:justify-center tw:bg-primary/80">
+          <div className="tw:absolute tw:inset-0 tw:z-20 tw:flex tw:items-center tw:justify-center tw:bg-primary/80">
             <Loader />
           </div>
         )}

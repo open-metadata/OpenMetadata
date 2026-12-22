@@ -13,8 +13,10 @@
 
 /**
  * The page-level flows of playwright/e2e/Features/AdvancedSearch.spec.ts: a
- * value nobody has, the Status options, and the results count Explore shows
- * for advanced and quick filters. Real page; only the network is mocked.
+ * value nobody has, the Status and Description Status conditions, and the
+ * results count Explore shows for advanced and quick filters. Real page; only
+ * the network is mocked. Which entities a status matches is the search
+ * server's concern (AdvancedSearchQueryFilterIT).
  */
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
@@ -26,10 +28,12 @@ import {
   applyAdvancedSearch,
   clearAdvancedSearch,
   fillRule,
+  isResultsSearch,
   openAdvancedSearch,
   openExplore,
   pickField,
   pickOperator,
+  pickOption,
   rule,
   serveExplore,
 } from './queryBuilder';
@@ -44,6 +48,7 @@ const TABLES = [1, 2, 3].map((n) => ({
 }));
 
 const count = () => page.getByTestId('search-results-count');
+const summary = () => page.getByTestId('advance-search-filter-container');
 
 describe('Explore advanced search', suiteTimeout(60_000), () => {
   test('a value nobody has shows "No data" and stops searching', async () => {
@@ -152,5 +157,83 @@ describe('Explore advanced search', suiteTimeout(60_000), () => {
       .element(page.getByTestId('clear-filters'))
       .not.toBeInTheDocument();
     await expect.element(page.getByTestId('clear-all-chips')).toBeVisible();
+  });
+
+  test.each([
+    [
+      '==',
+      EntityStatus.Approved,
+      { term: { entityStatus: EntityStatus.Approved } },
+    ],
+    ['==', EntityStatus.Draft, { term: { entityStatus: EntityStatus.Draft } }],
+    [
+      '==',
+      EntityStatus.InReview,
+      { term: { entityStatus: EntityStatus.InReview } },
+    ],
+    [
+      '!=',
+      EntityStatus.Approved,
+      {
+        bool: {
+          must_not: { term: { entityStatus: EntityStatus.Approved } },
+        },
+      },
+    ],
+  ])(
+    'Status %s %s with a Display Name sends both conditions',
+    async (operator, status, clause) => {
+      const name = 'pw-status-asset';
+      const explore = serveExplore({ values: [name] });
+      await openExplore();
+      await openAdvancedSearch();
+      await fillRule(0, { field: 'Status', operator, value: status });
+      await userEvent.click(page.getByTestId('advanced-search-add-rule'));
+      await fillRule(1, { field: 'Display Name', operator: '==', value: name });
+
+      expect(await applyAdvancedSearch(explore)).toEqual({
+        query: {
+          bool: {
+            must: [
+              {
+                bool: {
+                  must: [clause, { term: { 'displayName.keyword': name } }],
+                },
+              },
+            ],
+          },
+        },
+      });
+      expect(
+        explore.searches.filter(isResultsSearch).at(-1)?.get('index')
+      ).toBe('dataAsset');
+      await expect.element(summary()).toHaveTextContent(`'${status}'`);
+      await expect.element(summary()).toHaveTextContent(name);
+    }
+  );
+
+  test.each([
+    ['Complete', 'COMPLETE'],
+    ['Incomplete', 'INCOMPLETE'],
+  ])('Description Status == %s sends its value', async (label, value) => {
+    const explore = serveExplore();
+    await openExplore();
+    await openAdvancedSearch();
+    await pickField(0, ['Description Status']);
+    await pickOperator(0, '==');
+    await pickOption(rule(0).getByTestId('advanced-search-value'), label, {
+      filter: false,
+    });
+
+    expect(await applyAdvancedSearch(explore)).toEqual({
+      query: {
+        bool: {
+          must: [{ bool: { must: [{ term: { descriptionStatus: value } }] } }],
+        },
+      },
+    });
+    await expect.element(summary()).toHaveTextContent('descriptionStatus');
+    // Quoted, so 'COMPLETE' does not also match 'INCOMPLETE'.
+    await expect.element(summary()).toHaveTextContent(`'${value}'`);
   });
 });

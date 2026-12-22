@@ -120,6 +120,12 @@ const FailedTestCaseSampleData = ({
     [sampleData]
   );
 
+  // react-aria needs one row header column; the diff marker column cannot name a row.
+  const rowHeaderColumnId = useMemo(
+    () => sampleData?.columns.find((col) => col.name !== DIFF_TYPE)?.id,
+    [sampleData]
+  );
+
   const hasViewSampleDataPermission = useMemo(() => {
     return checkPermission(
       Operation.ViewSampleData,
@@ -349,6 +355,7 @@ const FailedTestCaseSampleData = ({
                   'tw:min-w-52.5': col.name !== DIFF_TYPE,
                 })}
                 id={col.id}
+                isRowHeader={col.id === rowHeaderColumnId}
                 key={col.id}
                 label={col.label}
               />

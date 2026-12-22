@@ -332,6 +332,12 @@
     }
   ],
   "name": "Industrial Ontologies Foundry (IOF)",
+  "namespaces": [
+    "http://purl.obolibrary.org/obo/",
+    "http://purl.org/dc/terms/",
+    "http://www.w3.org/2004/02/skos/core#",
+    "https://spec.industrialontologies.org/ontology/"
+  ],
   "publisher": "Industrial Ontologies Foundry",
   "sourceUrl": "https://github.com/iofoundry/ontology/tree/Release_202603",
   "standard": "Industrial Ontologies Foundry (IOF) production ontologies: Core, Supply Chain, Maintenance, Certification and Biopharma",

@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -62,9 +63,19 @@ public class LineageUtil {
   // landing, and its own sync writes the newer row.
   private static final int MAX_EDGE_SYNC_WRITES = 3;
 
-  /** Source fields a lineage root lookup reads: the root's identity and the FQN keying the hits. */
+  /** Source fields a lineage root lookup reads: the root's identity and whether it is deleted. */
   public static final List<String> ROOT_SOURCE_FIELDS =
-      List.of(ROOT_ID_FIELD, Entity.FIELD_ENTITY_TYPE, Entity.FIELD_FULLY_QUALIFIED_NAME);
+      List.of(
+          ROOT_ID_FIELD,
+          Entity.FIELD_ENTITY_TYPE,
+          Entity.FIELD_FULLY_QUALIFIED_NAME,
+          Entity.FIELD_DELETED);
+
+  /**
+   * How many indexed documents a lineage root lookup reads for one FQN: two are enough to tell a
+   * single root from an FQN that two entity types share.
+   */
+  public static final int ROOT_CANDIDATES = 2;
 
   /**
    * A captured lineage-ES write plus the entity whose search document carries the edge. The {@code
@@ -234,19 +245,17 @@ public class LineageUtil {
     }
   }
 
-  // The synchronous form of doDeleteLineageFromSearch, on the index the add writes to: that one
-  // starts a background task over every index, which a later add on the same document could
-  // precede.
+  // Reconcile the stored edge on the same index that receives its writes.
   private static void removeLineageFromSearchNow(EntityReference from, EntityReference to) {
     String uniqueValue = getDocumentUniqueId(from, to);
     SearchRepository searchRepository = Entity.getSearchRepository();
-    String indexName =
-        searchRepository.getWriteIndexName(searchRepository.getIndexMapping(to.getType()));
+    List<String> indexNames =
+        searchRepository.getWriteIndexNames(searchRepository.getIndexMapping(to.getType()));
     try {
       searchRepository
           .getSearchClient()
           .updateChildren(
-              List.of(indexName),
+              indexNames,
               UPSTREAM_LINEAGE_DOC_UNIQUE_ID,
               List.of(uniqueValue),
               new ImmutablePair<>(
@@ -369,14 +378,23 @@ public class LineageUtil {
 
   private static void doDeleteLineageFromSearch(
       EntityReference fromEntity, EntityReference toEntity) {
-    String uniqueValue = getDocumentUniqueId(fromEntity, toEntity);
-    Entity.getSearchRepository()
-        .getSearchClient()
-        .updateChildren(
-            GLOBAL_SEARCH_ALIAS,
-            new ImmutablePair<>("upstreamLineage.docUniqueId", uniqueValue),
-            new ImmutablePair<>(
-                REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
+    final String uniqueValue = getDocumentUniqueId(fromEntity, toEntity);
+    try {
+      Entity.getSearchRepository()
+          .getSearchClient()
+          .updateChildren(
+              List.of(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)),
+              "upstreamLineage.docUniqueId",
+              List.of(uniqueValue),
+              new ImmutablePair<>(
+                  REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
+    } catch (IOException | RuntimeException e) {
+      SearchIndexRetryQueue.enqueue(
+          toEntity.getId() != null ? toEntity.getId().toString() : null,
+          toEntity.getFullyQualifiedName(),
+          SearchIndexRetryQueue.failureReason("deleteDerivedLineageFromSearch", e));
+      LOG.error("Failed to remove derived lineage edge {}: {}", uniqueValue, e.getMessage());
+    }
   }
 
   private static void insertDomainLineage(EntityReference fromDomain, EntityReference toDomain) {
@@ -441,17 +459,19 @@ public class LineageUtil {
       EntityReference fromEntity, EntityReference toEntity, LineageDetails lineageDetails) {
     IndexMapping destinationIndexMapping =
         Entity.getSearchRepository().getIndexMapping(toEntity.getType());
-    // Route to the staged rebuild index when a reindex is in flight so lineage edges written
-    // mid-reindex survive the final alias swap instead of being dropped with the old index.
-    String destinationIndexName =
-        Entity.getSearchRepository().getWriteIndexName(destinationIndexMapping);
+    // Written to the staged rebuild index too when a reindex is in flight, so the edge survives the
+    // alias swap and stays searchable meanwhile.
+    List<String> destinationIndexNames =
+        Entity.getSearchRepository().getWriteIndexNames(destinationIndexMapping);
     // For lineage from -> to (not stored) since the doc itself is the toEntity
     EsLineageData lineageData =
         buildEntityLineageData(fromEntity, toEntity, lineageDetails).withToEntity(null);
     Pair<String, String> to = new ImmutablePair<>("_id", toEntity.getId().toString());
-    Entity.getSearchRepository()
-        .getSearchClient()
-        .updateLineage(destinationIndexName, to, lineageData);
+    for (String destinationIndexName : destinationIndexNames) {
+      Entity.getSearchRepository()
+          .getSearchClient()
+          .updateLineage(destinationIndexName, to, lineageData);
+    }
   }
 
   /**
@@ -598,16 +618,41 @@ public class LineageUtil {
     }
   }
 
+  /** A query filter keeping the documents of one entity type, or none when no type is given. */
+  public static String entityTypeFilter(String entityType) {
+    return nullOrEmpty(entityType)
+        ? null
+        : JsonUtils.pojoToJson(Map.of("term", Map.of(Entity.FIELD_ENTITY_TYPE, entityType)));
+  }
+
+  /** The entity behind {@link #selectLineageRoot}, or empty when nothing is indexed under the FQN. */
+  public static Optional<EntityReference> lineageRoot(List<Map<String, Object>> candidates) {
+    return selectLineageRoot(candidates).map(LineageUtil::rootReference);
+  }
+
   /**
-   * The entity behind the single document a lineage root lookup returns, or empty when nothing is
-   * indexed under the FQN. The hits are keyed by FQN, which is why {@link #ROOT_SOURCE_FIELDS}
-   * carries it.
+   * The lineage root among the indexed documents sharing one FQN: a live one, or a deleted one when
+   * none is live (ADR:2026-12-07-search-lineage-roots-resolve-by-type-and-id). Candidates of two
+   * entity types mean the caller has to name the type; copies of one type (e.g. a document a failed
+   * delete left behind) resolve to the lowest id, so the pick does not depend on hit order.
    */
-  @SuppressWarnings("unchecked")
-  public static Optional<EntityReference> lineageRoot(Map<String, Object> hitsByFqn) {
-    return hitsByFqn.values().stream()
-        .findFirst()
-        .map(doc -> rootReference((Map<String, Object>) doc));
+  public static Optional<Map<String, Object>> selectLineageRoot(
+      List<Map<String, Object>> candidates) {
+    List<Map<String, Object>> live =
+        candidates.stream()
+            .filter(doc -> !Boolean.TRUE.equals(doc.get(Entity.FIELD_DELETED)))
+            .toList();
+    List<Map<String, Object>> roots = live.isEmpty() ? candidates : live;
+    List<Object> types =
+        roots.stream().map(doc -> doc.get(Entity.FIELD_ENTITY_TYPE)).distinct().toList();
+    if (types.size() > 1) {
+      throw new IllegalArgumentException(
+          String.format(
+              "Lineage root '%s' matches entity types %s; specify its entity type",
+              roots.getFirst().get(Entity.FIELD_FULLY_QUALIFIED_NAME), types));
+    }
+    return roots.stream()
+        .min(Comparator.comparing(doc -> Objects.toString(doc.get(ROOT_ID_FIELD), "")));
   }
 
   private static EntityReference rootReference(Map<String, Object> doc) {

@@ -17,6 +17,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -29,11 +31,15 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import java.io.StringReader;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVRecord;
+import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,16 +51,23 @@ import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
+import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.*;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.csv.CsvAsyncJobArgs.ColumnImpactExportArgs;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.LineageVisibility;
+import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.slf4j.LoggerFactory;
 
 /**
@@ -65,6 +78,7 @@ class LineageRepositoryTest {
 
   private static MockedStatic<Entity> mockedEntity;
   private static SearchRepository searchRepository;
+  private static EntityRepository<?> storedTables;
 
   @BeforeAll
   static void initMocks() {
@@ -79,6 +93,7 @@ class LineageRepositoryTest {
     mockedEntity = mockStatic(Entity.class);
     mockedEntity.when(Entity::getSearchRepository).thenReturn(searchRepository);
     mockedEntity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+    storedTables = mock(EntityRepository.class);
   }
 
   @AfterAll
@@ -166,6 +181,98 @@ class LineageRepositoryTest {
     }
 
     return JsonUtils.pojoToJson(details);
+  }
+
+  @Test
+  void aCompletedLineageDeletionCannotRemoveAReplacementEdge() throws Exception {
+    final AtomicBoolean indexed = new AtomicBoolean(true);
+    final List<Runnable> backgroundTasks = new ArrayList<>();
+    simulateSearchRemoval(indexed, backgroundTasks);
+    deleteFromSearch();
+    assertFalse(
+        indexed.get(), "The deletion must be visible before its caller can add a replacement");
+    indexed.set(true);
+    backgroundTasks.forEach(Runnable::run);
+    assertTrue(indexed.get(), "A completed delete must not later erase the replacement");
+  }
+
+  @Test
+  void columnImpactExportStartsAtTheResolvedRoot() throws Exception {
+    UUID rootId = UUID.randomUUID();
+    ArgumentCaptor<SearchLineageRequest> request =
+        ArgumentCaptor.forClass(SearchLineageRequest.class);
+    when(searchRepository.searchLineageWithDirection(request.capture(), any()))
+        .thenThrow(new IllegalStateException("request captured"));
+    ColumnImpactExportArgs args =
+        new ColumnImpactExportArgs()
+            .setFqn("service.db.schema.shared_name")
+            .setEntityType(Entity.TABLE)
+            .setDirection(LineageDirection.DOWNSTREAM)
+            .setDepth(1);
+
+    assertThrows(
+        IllegalStateException.class,
+        () -> new LineageRepository().exportColumnImpactCsvAsync(args, rootId, null));
+    assertEquals(Entity.TABLE, request.getValue().getEntityType());
+    assertEquals(rootId, request.getValue().getRootId());
+    assertEquals(AbstractLineageGraphBuilder.MAX_SEARCH_HITS, request.getValue().getLayerSize());
+    assertEquals(1, request.getValue().getDownstreamDepth());
+    assertEquals(0, request.getValue().getUpstreamDepth());
+  }
+
+  @Test
+  void graphExportsAskForEveryNodeOfALayerThatOneSearchCanReturn() throws Exception {
+    ArgumentCaptor<SearchLineageRequest> request =
+        ArgumentCaptor.forClass(SearchLineageRequest.class);
+    when(searchRepository.searchLineage(request.capture(), any()))
+        .thenReturn(pipelineEdgeWithFormulas());
+    LineageRepository repository = new LineageRepository();
+
+    repository.exportCsvAsync("db.schema.from", 1, 2, null, Entity.TABLE, false);
+    repository.exportCsv("db.schema.from", 1, 2, null, false, Entity.TABLE, null, null);
+
+    assertEquals(2, request.getAllValues().size());
+    request
+        .getAllValues()
+        .forEach(
+            exported ->
+                assertEquals(AbstractLineageGraphBuilder.MAX_SEARCH_HITS, exported.getLayerSize()));
+  }
+
+  private static SearchClient lineageSearchClient() {
+    return searchRepository.getSearchClient();
+  }
+
+  private static void simulateSearchRemoval(
+      final AtomicBoolean indexed, final List<Runnable> backgroundTasks) throws Exception {
+    final SearchClient client = lineageSearchClient();
+    doAnswer(
+            call -> {
+              backgroundTasks.add(() -> indexed.set(false));
+              return null;
+            })
+        .when(client)
+        .updateChildren(any(String.class), any(Pair.class), any(Pair.class));
+    doAnswer(
+            call -> {
+              indexed.set(false);
+              return null;
+            })
+        .when(client)
+        .updateChildren(any(List.class), any(String.class), any(List.class), any(Pair.class));
+    when(searchRepository.getIndexOrAliasName(SearchClient.GLOBAL_SEARCH_ALIAS)).thenReturn("all");
+  }
+
+  private void deleteFromSearch() throws Exception {
+    final Method delete =
+        LineageRepository.class.getDeclaredMethod(
+            "deleteLineageFromSearch",
+            EntityReference.class,
+            EntityReference.class,
+            LineageDetails.class);
+    delete.setAccessible(true);
+
+    delete.invoke(new LineageRepository(), fromEntity, toEntity, null);
   }
 
   @Test
@@ -290,9 +397,18 @@ class LineageRepositoryTest {
                         .withName("amount")
                         .withDataType(ColumnDataType.BIGINT)
                         .withFullyQualifiedName(table.getFullyQualifiedName() + ".amount")));
+    stubStoredTable(salesTable);
+  }
+
+  /**
+   * Column lineage reads an end's child names from the stored table, whose JSON carries the
+   * columns, so the validation needs neither a field read nor a tag lookup.
+   */
+  private static void stubStoredTable(final Table table) {
+    doReturn(table).when(storedTables).find(table.getId(), Include.NON_DELETED);
     mockedEntity
-        .when(() -> Entity.getEntity(Entity.TABLE, table.getId(), "columns", Include.NON_DELETED))
-        .thenReturn(salesTable);
+        .when(() -> Entity.getEntityRepository(Entity.TABLE))
+        .thenAnswer(invocation -> storedTables);
   }
 
   private static LineageDetails columnLineageDetails(
@@ -1285,6 +1401,288 @@ class LineageRepositoryTest {
   }
 
   @Test
+  void testGetStoredEdge_ReadsTheEndsAndDetailsFromOneRecord() {
+    CollectionDAO.EntityRelationshipDAO relationshipDAO = stubRelationshipDAO();
+    UUID fromId = UUID.randomUUID();
+    UUID toId = UUID.randomUUID();
+    when(relationshipDAO.getRecord(fromId, toId, Relationship.UPSTREAM.ordinal()))
+        .thenReturn(edgeRecord(fromId, toId, JsonUtils.pojoToJson(sqlDetails())));
+
+    EntitiesEdge stored = new LineageRepository().getStoredEdge(fromId, toId);
+
+    assertEquals(fromId, stored.getFromEntity().getId());
+    assertEquals("table", stored.getFromEntity().getType());
+    assertEquals("dashboard", stored.getToEntity().getType());
+    assertEquals("select 1", stored.getLineageDetails().getSqlQuery());
+    verify(relationshipDAO, never()).getRelation(any(), any(), anyInt());
+  }
+
+  @Test
+  void testGetLineageEdge_StoredEdgeWithoutDetails_IsNotFound() {
+    CollectionDAO.EntityRelationshipDAO relationshipDAO = stubRelationshipDAO();
+    UUID fromId = UUID.randomUUID();
+    UUID toId = UUID.randomUUID();
+    when(relationshipDAO.getRecord(fromId, toId, Relationship.UPSTREAM.ordinal()))
+        .thenReturn(edgeRecord(fromId, toId, null));
+    LineageRepository repository = new LineageRepository();
+
+    EntitiesEdge stored = repository.getStoredEdge(fromId, toId);
+
+    assertNull(stored.getLineageDetails());
+    assertThrows(EntityNotFoundException.class, () -> repository.getLineageEdge(stored));
+  }
+
+  @Test
+  void testGetLineageEdge_StoredEdge_AnswersWithTheStoredDetails() {
+    EntitiesEdge stored =
+        new EntitiesEdge()
+            .withFromEntity(fromEntity)
+            .withToEntity(toEntity)
+            .withLineageDetails(sqlDetails());
+
+    Object body = new LineageRepository().getLineageEdge(stored).getEntity();
+
+    assertEquals(Map.of("edge", stored.getLineageDetails()), body);
+  }
+
+  /**
+   * The decision table for the pipeline a PATCH carries, against the row it replaces. The check is
+   * offered null when nothing needs it.
+   */
+  @Test
+  void testLinkEdgePipeline_NoPipeline_OffersNothingToCheck() throws Exception {
+    LineageDetails incoming = new LineageDetails();
+
+    assertEquals(Collections.singletonList(null), linkEdgePipeline(incoming, null));
+    assertNull(incoming.getPipeline());
+  }
+
+  @Test
+  void testLinkEdgePipeline_NewlyLinkedPipeline_IsResolvedThenChecked() throws Exception {
+    EntityReference requested = pipelineReference();
+    EntityReference resolved =
+        pipelineReference().withId(requested.getId()).withName("resolved_pipeline");
+    mockedEntity
+        .when(
+            () ->
+                Entity.getEntityReferenceById(
+                    Entity.PIPELINE, requested.getId(), Include.NON_DELETED))
+        .thenReturn(resolved);
+    LineageDetails incoming = new LineageDetails().withPipeline(requested);
+    LineageDetails prior = new LineageDetails().withPipeline(pipelineReference());
+
+    assertEquals(List.of(resolved), linkEdgePipeline(incoming, prior));
+    assertSame(resolved, incoming.getPipeline());
+  }
+
+  @Test
+  void testLinkEdgePipeline_PipelineAlreadyOnTheEdge_IsNotChecked() throws Exception {
+    EntityReference stored = pipelineReference();
+    mockedEntity
+        .when(() -> Entity.getEntityReferenceById(Entity.PIPELINE, stored.getId(), Include.ALL))
+        .thenReturn(stored);
+    LineageDetails incoming = new LineageDetails().withPipeline(stored);
+
+    assertEquals(
+        Collections.singletonList(null),
+        linkEdgePipeline(incoming, new LineageDetails().withPipeline(stored)));
+    assertSame(stored, incoming.getPipeline());
+  }
+
+  @Test
+  void testLinkEdgePipeline_UnsupportedTypeNewlyLinked_IsRejectedBeforeAnyCheck() {
+    EntityReference service =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.DATABASE_SERVICE);
+    List<EntityReference> offered = new ArrayList<>();
+
+    InvocationTargetException rejected =
+        assertThrows(
+            InvocationTargetException.class,
+            () -> linkEdgePipeline(new LineageDetails().withPipeline(service), null, offered));
+
+    assertInstanceOf(IllegalArgumentException.class, rejected.getCause());
+    assertTrue(offered.isEmpty());
+  }
+
+  @Test
+  void testLinkEdgePipeline_UnsupportedTypeAlreadyOnTheEdge_IsDropped() throws Exception {
+    EntityReference service =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.DATABASE_SERVICE);
+    LineageDetails incoming = new LineageDetails().withPipeline(service);
+
+    assertEquals(
+        Collections.singletonList(null),
+        linkEdgePipeline(incoming, new LineageDetails().withPipeline(service)));
+    assertNull(incoming.getPipeline());
+  }
+
+  /** A denied pipeline stops a PUT before the edge is stored, as it does a PATCH. */
+  @Test
+  void testAddLineage_DeniedPipeline_StoresNothing() {
+    CollectionDAO.EntityRelationshipDAO relationshipDAO = stubRelationshipDAO();
+    when(relationshipDAO.getRecord(fromEntityId, toEntityId, Relationship.UPSTREAM.ordinal()))
+        .thenReturn(null);
+    mockedEntity
+        .when(() -> Entity.getEntityReferenceById(eq("table"), eq(fromEntityId), any()))
+        .thenReturn(fromEntity);
+    mockedEntity
+        .when(() -> Entity.getEntityReferenceById(eq("table"), eq(toEntityId), any()))
+        .thenReturn(toEntity);
+    EntityReference hidden = pipelineReference();
+    mockedEntity
+        .when(
+            () ->
+                Entity.getEntityReferenceById(Entity.PIPELINE, hidden.getId(), Include.NON_DELETED))
+        .thenReturn(hidden);
+    AddLineage addLineage =
+        new AddLineage()
+            .withEdge(
+                new EntitiesEdge()
+                    .withFromEntity(fromEntity)
+                    .withToEntity(toEntity)
+                    .withLineageDetails(new LineageDetails().withPipeline(hidden)));
+    List<EntityReference> offered = new ArrayList<>();
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            new LineageRepository()
+                .addLineage(
+                    addLineage,
+                    "user",
+                    pipeline -> {
+                      offered.add(pipeline);
+                      throw new IllegalStateException("denied");
+                    }));
+
+    assertEquals(List.of(hidden), offered);
+    verify(relationshipDAO, never()).insert(any(), any(), any(), any(), anyInt(), any());
+  }
+
+  /**
+   * A PUT checks the pipeline it newly links before it looks up the ends or the pipeline, so a
+   * caller the check refuses gets that denial even when none of them exist.
+   */
+  @Test
+  void testAddLineage_DeniedPipeline_IsRefusedBeforeAnythingIsLookedUp() {
+    CollectionDAO.EntityRelationshipDAO relationshipDAO = stubRelationshipDAO();
+    EntityReference missingFrom =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.TABLE);
+    EntityReference missingTo =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.TABLE);
+    EntityReference missingPipeline = pipelineReference();
+    List.of(missingFrom, missingTo, missingPipeline).forEach(LineageRepositoryTest::stubMissing);
+    List<EntityReference> offered = new ArrayList<>();
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            new LineageRepository()
+                .addLineage(
+                    edgeWithPipeline(missingFrom, missingTo, missingPipeline),
+                    "user",
+                    pipeline -> {
+                      offered.add(pipeline);
+                      throw new IllegalStateException("denied");
+                    }));
+
+    assertEquals(List.of(missingPipeline), offered);
+    verify(relationshipDAO, never()).insert(any(), any(), any(), any(), anyInt(), any());
+  }
+
+  /** A pipeline the check lets through is then resolved, so one that is not there is a 404. */
+  @Test
+  void testAddLineage_AllowedPipelineThatIsMissing_IsNotFound() {
+    CollectionDAO.EntityRelationshipDAO relationshipDAO = stubRelationshipDAO();
+    mockedEntity
+        .when(() -> Entity.getEntityReferenceById(eq("table"), eq(fromEntityId), any()))
+        .thenReturn(fromEntity);
+    mockedEntity
+        .when(() -> Entity.getEntityReferenceById(eq("table"), eq(toEntityId), any()))
+        .thenReturn(toEntity);
+    EntityReference missingPipeline = pipelineReference();
+    stubMissing(missingPipeline);
+    List<EntityReference> offered = new ArrayList<>();
+
+    assertThrows(
+        EntityNotFoundException.class,
+        () ->
+            new LineageRepository()
+                .addLineage(
+                    edgeWithPipeline(fromEntity, toEntity, missingPipeline), "user", offered::add));
+
+    assertEquals(List.of(missingPipeline), offered);
+    verify(relationshipDAO, never()).insert(any(), any(), any(), any(), anyInt(), any());
+  }
+
+  private static void stubMissing(EntityReference reference) {
+    mockedEntity
+        .when(
+            () ->
+                Entity.getEntityReferenceById(
+                    reference.getType(), reference.getId(), Include.NON_DELETED))
+        .thenThrow(EntityNotFoundException.byMessage("missing " + reference.getId()));
+  }
+
+  private static AddLineage edgeWithPipeline(
+      EntityReference from, EntityReference to, EntityReference pipeline) {
+    return new AddLineage()
+        .withEdge(
+            new EntitiesEdge()
+                .withFromEntity(from)
+                .withToEntity(to)
+                .withLineageDetails(new LineageDetails().withPipeline(pipeline)));
+  }
+
+  private static CollectionDAO.EntityRelationshipDAO stubRelationshipDAO() {
+    CollectionDAO dao = mock(CollectionDAO.class);
+    CollectionDAO.EntityRelationshipDAO relationshipDAO =
+        mock(CollectionDAO.EntityRelationshipDAO.class);
+    when(dao.relationshipDAO()).thenReturn(relationshipDAO);
+    mockedEntity.when(Entity::getCollectionDAO).thenReturn(dao);
+    return relationshipDAO;
+  }
+
+  private static CollectionDAO.EntityRelationshipObject edgeRecord(
+      UUID fromId, UUID toId, String json) {
+    return CollectionDAO.EntityRelationshipObject.builder()
+        .fromId(fromId.toString())
+        .toId(toId.toString())
+        .fromEntity("table")
+        .toEntity("dashboard")
+        .relation(Relationship.UPSTREAM.ordinal())
+        .json(json)
+        .build();
+  }
+
+  private static LineageDetails sqlDetails() {
+    return new LineageDetails().withSqlQuery("select 1");
+  }
+
+  private static EntityReference pipelineReference() {
+    return new EntityReference().withId(UUID.randomUUID()).withType(Entity.PIPELINE);
+  }
+
+  /** Runs the private rule and returns every value it offered the pipeline check. */
+  private static List<EntityReference> linkEdgePipeline(
+      LineageDetails incoming, LineageDetails prior) throws Exception {
+    List<EntityReference> offered = new ArrayList<>();
+    linkEdgePipeline(incoming, prior, offered);
+    return offered;
+  }
+
+  private static void linkEdgePipeline(
+      LineageDetails incoming, LineageDetails prior, List<EntityReference> offered)
+      throws Exception {
+    Method linkEdgePipeline =
+        LineageRepository.class.getDeclaredMethod(
+            "linkEdgePipeline", LineageDetails.class, LineageDetails.class, Consumer.class);
+    linkEdgePipeline.setAccessible(true);
+    Consumer<EntityReference> check = offered::add;
+    linkEdgePipeline.invoke(null, incoming, prior, check);
+  }
+
+  @Test
   void testNewlyLinkedEdgePipeline_NullOrNonPipeline_NeedsNoViewCheck() {
     EntityReference service =
         new EntityReference().withId(UUID.randomUUID()).withType(Entity.DATABASE_SERVICE);
@@ -1353,6 +1751,207 @@ class LineageRepositoryTest {
     assertFormulaCellsNeutralized(csv);
   }
 
+  @Test
+  void testExportCsvAsync_IncludesEntityDisplayNames() throws Exception {
+    when(searchRepository.searchLineage(any(), any())).thenReturn(pipelineEdgeWithFormulas());
+
+    String csv =
+        new LineageRepository().exportCsvAsync("db.schema.from", 1, 1, null, "table", false);
+
+    assertEntityDisplayNames(csv);
+  }
+
+  @Test
+  void testExportByEntityCountCsvAsync_IncludesEntityDisplayNames() throws Exception {
+    when(searchRepository.searchLineageByEntityCount(any(), any()))
+        .thenReturn(pipelineEdgeWithFormulas());
+
+    String csv =
+        new LineageRepository()
+            .exportByEntityCountCsvAsync(
+                "db.schema.from",
+                LineageDirection.DOWNSTREAM,
+                0,
+                10,
+                1,
+                1,
+                null,
+                false,
+                "table",
+                "*");
+
+    assertEntityDisplayNames(csv);
+  }
+
+  /**
+   * An entity-count export of a page is cut from what the caller may view, as the entity-count page
+   * is: from the visibility decided for the caller, not cut from every asset and filtered after.
+   */
+  @Test
+  void testExportByEntityCountCsvAsync_CutsItsPageFromWhatTheCallerMayView() throws Exception {
+    UUID rootId = UUID.randomUUID();
+    UUID hiddenId = UUID.randomUUID();
+    UUID visibleId = UUID.randomUUID();
+    String rootFqn = "msg.topic.export_vis_root";
+    String hiddenFqn = "msg.topic.a_hidden";
+    String visibleFqn = "msg.topic.b_visible";
+    // A page of one cut from every asset holds the hidden one, which sorts first; cut from what the
+    // caller may view, it holds the visible one.
+    SearchLineageResult pageOfEverything = entityCountPage(rootId, rootFqn, hiddenId, hiddenFqn);
+    SearchLineageResult visibleOnlyPage = entityCountPage(rootId, rootFqn, visibleId, visibleFqn);
+    LineageVisibility visibility =
+        LineageVisibility.EVERYTHING.with(
+            LineageDirection.UPSTREAM, Set.of(rootFqn, visibleFqn), true);
+    when(searchRepository.searchLineageByEntityCount(any(), any(), eq(visibility)))
+        .thenReturn(visibleOnlyPage);
+    when(searchRepository.searchLineageByEntityCount(any(), any())).thenReturn(pageOfEverything);
+    SubjectContext caller =
+        new SubjectContext(new User().withId(UUID.randomUUID()).withName("restricted"), null);
+
+    String csv;
+    try (MockedStatic<SearchLineagePermissionFilter> permissions =
+        mockStatic(SearchLineagePermissionFilter.class)) {
+      permissions
+          .when(() -> SearchLineagePermissionFilter.visibilityFor(eq(caller), any()))
+          .thenReturn(visibility);
+      permissions
+          .when(
+              () ->
+                  SearchLineagePermissionFilter.filterPageFor(
+                      eq(caller), any(), any(), eq(visibility)))
+          .thenAnswer(call -> call.getArgument(1));
+      csv =
+          new LineageRepository()
+              .exportByEntityCountCsvAsync(
+                  rootFqn,
+                  LineageDirection.UPSTREAM,
+                  0,
+                  1,
+                  1,
+                  1,
+                  null,
+                  false,
+                  Entity.TOPIC,
+                  rootId,
+                  "*",
+                  null,
+                  null,
+                  caller);
+    }
+
+    assertTrue(csv.contains(visibleFqn), "the viewable edge is on the first page: " + csv);
+    assertFalse(csv.contains(hiddenFqn), csv);
+  }
+
+  private static SearchLineageResult entityCountPage(
+      UUID rootId, String rootFqn, UUID neighbourId, String neighbourFqn) {
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    nodes.put(rootFqn, nodeInfo(rootId, rootFqn));
+    nodes.put(neighbourFqn, nodeInfo(neighbourId, neighbourFqn));
+    Map<String, EsLineageData> edges = new HashMap<>();
+    edges.put("e1", lineageEdge(neighbourId, neighbourFqn, rootId, rootFqn));
+    return new SearchLineageResult()
+        .withNodes(nodes)
+        .withUpstreamEdges(edges)
+        .withDownstreamEdges(new HashMap<>());
+  }
+
+  private static NodeInformation nodeInfo(UUID id, String fqn) {
+    return new NodeInformation()
+        .withEntity(
+            new HashMap<>(
+                Map.of(
+                    "id",
+                    id.toString(),
+                    "entityType",
+                    Entity.TOPIC,
+                    "fullyQualifiedName",
+                    fqn,
+                    "name",
+                    fqn)));
+  }
+
+  private static EsLineageData lineageEdge(UUID fromId, String fromFqn, UUID toId, String toFqn) {
+    return new EsLineageData()
+        .withFromEntity(
+            new RelationshipRef()
+                .withId(fromId)
+                .withType(Entity.TOPIC)
+                .withFullyQualifiedName(fromFqn))
+        .withToEntity(
+            new RelationshipRef()
+                .withId(toId)
+                .withType(Entity.TOPIC)
+                .withFullyQualifiedName(toFqn));
+  }
+
+  /** Guards ADR:2026-12-09-lineage-csv-export-columns-are-append-only. */
+  @Test
+  void testLineageCsvExports_KeepColumnOrder() throws Exception {
+    when(searchRepository.searchLineage(any(), any())).thenReturn(pipelineEdgeWithFormulas());
+    when(searchRepository.searchLineageByEntityCount(any(), any()))
+        .thenReturn(pipelineEdgeWithFormulas());
+    LineageRepository repository = new LineageRepository();
+
+    List<String> expected =
+        List.of(
+            "fromEntityFQN",
+            "fromServiceName",
+            "fromServiceType",
+            "fromOwners",
+            "fromDomain",
+            "toEntityFQN",
+            "toServiceName",
+            "toServiceType",
+            "toOwners",
+            "toDomain",
+            "fromChildEntityFQN",
+            "toChildEntityFQN",
+            "pipelineName",
+            "pipelineDisplayName",
+            "pipelineType",
+            "pipelineDescription",
+            "pipelineOwners",
+            "pipelineDomain",
+            "pipelineServiceName",
+            "pipelineServiceType",
+            "fromEntityDisplayName",
+            "toEntityDisplayName");
+
+    assertEquals(
+        expected,
+        headerOf(repository.exportCsvAsync("db.schema.from", 1, 1, null, "table", false)));
+    assertEquals(
+        expected,
+        headerOf(
+            repository.exportByEntityCountCsvAsync(
+                "db.schema.from",
+                LineageDirection.DOWNSTREAM,
+                0,
+                10,
+                1,
+                1,
+                null,
+                false,
+                "table",
+                "*")));
+  }
+
+  private static List<String> headerOf(String csv) throws Exception {
+    return CSVFormat.DEFAULT
+        .builder()
+        .setHeader()
+        .build()
+        .parse(new StringReader(csv))
+        .getHeaderNames();
+  }
+
+  private static void assertEntityDisplayNames(String csv) throws Exception {
+    CSVRecord row = parseSingleRecord(csv);
+    assertEquals("Orders", row.get("fromEntityDisplayName"));
+    assertEquals("'+Revenue", row.get("toEntityDisplayName"));
+  }
+
   private static SearchLineageResult pipelineEdgeWithFormulas() {
     UUID fromId = UUID.randomUUID();
     UUID toId = UUID.randomUUID();
@@ -1369,17 +1968,27 @@ class LineageRepositoryTest {
     return new SearchLineageResult()
         .withNodes(
             Map.of(
-                "from", lineageNode(fromId, "db.schema.from"),
-                "to", lineageNode(toId, "db.schema.to")))
+                "from", lineageNode(fromId, "db.schema.from", "Orders"),
+                "to", lineageNode(toId, "db.schema.to", "+Revenue")))
         .withUpstreamEdges(Map.of("edge", edge))
         .withDownstreamEdges(Map.of());
   }
 
-  private static NodeInformation lineageNode(UUID id, String fqn) {
-    return new NodeInformation().withEntity(Map.of("id", id.toString(), "fullyQualifiedName", fqn));
+  private static NodeInformation lineageNode(UUID id, String fqn, String displayName) {
+    return new NodeInformation()
+        .withEntity(
+            Map.of("id", id.toString(), "fullyQualifiedName", fqn, "displayName", displayName));
   }
 
   private static void assertFormulaCellsNeutralized(String csv) throws Exception {
+    CSVRecord row = parseSingleRecord(csv);
+    assertEquals("db.schema.from", row.get("fromEntityFQN"));
+    assertEquals("etl", row.get("pipelineName"));
+    assertEquals("'+SUM(1,1)", row.get("pipelineDisplayName"));
+    assertEquals("'=HYPERLINK(\"http://example.com\")", row.get("pipelineDescription"));
+  }
+
+  private static CSVRecord parseSingleRecord(String csv) throws Exception {
     List<CSVRecord> records =
         CSVFormat.DEFAULT
             .builder()
@@ -1389,11 +1998,7 @@ class LineageRepositoryTest {
             .parse(new StringReader(csv))
             .getRecords();
     assertEquals(1, records.size());
-    CSVRecord row = records.getFirst();
-    assertEquals("db.schema.from", row.get("fromEntityFQN"));
-    assertEquals("etl", row.get("pipelineName"));
-    assertEquals("'+SUM(1,1)", row.get("pipelineDisplayName"));
-    assertEquals("'=HYPERLINK(\"http://example.com\")", row.get("pipelineDescription"));
+    return records.getFirst();
   }
 
   /**
@@ -1861,9 +2466,9 @@ class LineageRepositoryTest {
   }
 
   /**
-   * Stubs {@link Entity#getEntity} for the given table with a column-bearing {@link Table} entity
-   * serving both getChildrenNames (fields=columns + Include.NON_DELETED) and buildExtendedLineage
-   * (fields="" + Include.ALL), so addLineage can complete without touching real repositories.
+   * Stubs a column-bearing {@link Table} as both the stored table getChildrenNames reads and the
+   * entity buildExtendedLineage loads (fields="" + Include.ALL), so addLineage can complete
+   * without touching real repositories.
    */
   private static void mockTableForLineage(EntityReference tableRef, String columnName) {
     String fqn = tableRef.getFullyQualifiedName();
@@ -1881,5 +2486,6 @@ class LineageRepositoryTest {
     mockedEntity
         .when(() -> Entity.getEntity(eq(Entity.TABLE), eq(tableRef.getId()), any(), any()))
         .thenReturn(table);
+    stubStoredTable(table);
   }
 }

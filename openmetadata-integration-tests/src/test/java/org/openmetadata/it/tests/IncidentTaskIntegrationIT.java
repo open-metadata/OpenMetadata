@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests;
 
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -25,6 +26,7 @@ import static org.openmetadata.service.tasks.IncidentWorkflowStages.RESOLVED_STA
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
@@ -45,6 +47,7 @@ import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.tasks.CreateTask;
 import org.openmetadata.schema.api.tasks.Payload;
 import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -69,6 +72,7 @@ import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskComment;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskEntityType;
+import org.openmetadata.schema.type.TaskPriority;
 import org.openmetadata.schema.type.TaskResolution;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.type.TestCaseResolutionPayload;
@@ -361,6 +365,66 @@ public class IncidentTaskIntegrationIT {
         List.of(shared.USER1.getName(), shared.USER2.getName()),
         assignedAssigneeNames(client, task.getId()),
         "every assignment appends its own record");
+  }
+
+  @Test
+  void testPriorityRaisedOnTheTaskSurvivesAssignment(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    TestCase testCase = createTestCase(client, ns, "incident-priority");
+    createFailedTestResult(client, testCase);
+    Task task = awaitIncidentTaskForTestCase(client, testCase);
+    assertEquals(TaskPriority.Medium, task.getPriority());
+
+    client
+        .tasks()
+        .patch(
+            task.getId().toString(),
+            JsonUtils.readTree("[{\"op\":\"replace\",\"path\":\"/priority\",\"value\":\"High\"}]"));
+    client
+        .tasks()
+        .resolve(
+            task.getId().toString(),
+            new ResolveTask()
+                .withTransitionId("assign")
+                .withPayload(assigneePayload(shared.USER1_REF)));
+
+    Task assigned =
+        awaitIncidentTask(
+            client, task.getId(), TaskEntityStatus.InProgress, "assigned", shared.USER1.getName());
+    assertEquals(TaskPriority.High, assigned.getPriority());
+  }
+
+  @Test
+  void testDescriptionAndDisplayNameEditedOnTheTaskSurviveAssignment(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    TestCase testCase = createTestCase(client, ns, "incident-edited-text");
+    createFailedTestResult(client, testCase);
+    Task task = awaitIncidentTaskForTestCase(client, testCase);
+
+    client
+        .tasks()
+        .patch(
+            task.getId().toString(),
+            JsonUtils.valueToTree(
+                List.of(
+                    Map.of("op", "replace", "path", "/description", "value", "investigating"),
+                    Map.of("op", "add", "path", "/displayName", "value", "Renamed incident"))));
+    client
+        .tasks()
+        .resolve(
+            task.getId().toString(),
+            new ResolveTask()
+                .withTransitionId("assign")
+                .withPayload(assigneePayload(shared.USER1_REF)));
+
+    Task assigned =
+        awaitIncidentTask(
+            client, task.getId(), TaskEntityStatus.InProgress, "assigned", shared.USER1.getName());
+    assertAll(
+        () -> assertEquals("investigating", assigned.getDescription()),
+        () -> assertEquals("Renamed incident", assigned.getDisplayName()));
   }
 
   @Test
@@ -998,6 +1062,45 @@ public class IncidentTaskIntegrationIT {
         client, secondStateId[0], TestCaseResolutionStatusTypes.Resolved, null);
     awaitIncidentTask(client, firstStateId, TaskEntityStatus.Completed, "resolved", null);
     assertEquals(resolvedHistory, tcrsTimeline(client, firstStateId));
+    assertEquals(
+        2,
+        countIncidentTasksForTestCase(client, testCase),
+        "the resolved incident stays final beside the new one");
+  }
+
+  /**
+   * "New" on a resolved incident in the Test Case page sends {@code POST /v1/tasks}
+   * (reopenResolvedIncident in IncidentManagerUtils.ts), not a resolution status, which
+   * testResolvedIncident_NewIsRejectedWithoutAnIncidentRecord shows is rejected. The task opens a
+   * second incident beside the resolved one, which stays final.
+   */
+  @Test
+  void testResolvedIncident_NewTaskOpensDistinctIncidentAndKeepsResolvedCompleted(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    TestCase testCase = createTestCase(client, ns, "incident-new-task");
+    createFailedTestResult(client, testCase);
+    UUID resolvedStateId = awaitIncidentTaskForTestCase(client, testCase).getId();
+    resolveIncidentTask(client, resolvedStateId);
+    awaitIncidentTask(client, resolvedStateId, TaskEntityStatus.Completed, "resolved", null);
+    List<TestCaseResolutionStatus> resolvedHistory = tcrsTimeline(client, resolvedStateId);
+
+    CreateTask newIncident =
+        new CreateTask()
+            .withName("Incident: " + testCase.getName())
+            .withCategory(TaskCategory.Incident)
+            .withType(TaskEntityType.TestCaseResolution)
+            .withAbout("<#E::testCase::" + testCase.getFullyQualifiedName() + ">");
+    HttpResponse<String> response =
+        ChangeRequestITSupport.sendAsAdmin(
+            "POST", "/v1/tasks", "application/json", JsonUtils.pojoToJson(newIncident));
+
+    assertEquals(201, response.statusCode(), response.body());
+    UUID newStateId = JsonUtils.readValue(response.body(), Task.class).getId();
+    assertNotEquals(resolvedStateId, newStateId, "New must open a distinct incident");
+    awaitTestCaseIncidentId(client, testCase, newStateId);
+    awaitIncidentTask(client, resolvedStateId, TaskEntityStatus.Completed, "resolved", null);
+    assertEquals(resolvedHistory, tcrsTimeline(client, resolvedStateId));
     assertEquals(
         2,
         countIncidentTasksForTestCase(client, testCase),

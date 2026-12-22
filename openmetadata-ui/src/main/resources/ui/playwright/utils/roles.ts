@@ -10,23 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { expect, Locator, Page } from '@playwright/test';
+import { Locator, Page } from '@playwright/test';
 import { waitForAllLoadersToDisappear } from './entity';
-
-export const removePolicyFromRole = async (
-  page: Page,
-  policyName: string,
-  roleName: string
-) => {
-  // Clicking on remove action for added policy
-  await page.locator(`[data-testid="remove-action-${policyName}"]`).click();
-
-  await expect(page.getByRole('dialog')).toContainText(
-    `Are you sure you want to remove the ${policyName} from ${roleName}?`
-  );
-
-  await page.locator('[type="button"]:has-text("Confirm")').click();
-};
 
 // TODO: Remove this function once we have a better way to get locator using SearchBar
 export const getElementWithPagination = async (
@@ -51,15 +36,16 @@ export const getElementWithPagination = async (
   for (let currentPage = 0; currentPage < maxPages; currentPage++) {
     // Use waitFor with a short timeout so transient render delays after
     // a page-turn don't cause isVisible() to return false prematurely.
-    try {
-      await locator.waitFor({ state: 'visible', timeout: 2_000 });
+    const isVisible = await locator
+      .waitFor({ state: 'visible', timeout: 2_000 })
+      .then(() => true)
+      .catch(() => false);
+    if (isVisible) {
       if (click) {
         await locator.click();
       }
 
       return;
-    } catch {
-      // Element not visible on this page — paginate forward.
     }
 
     const nextBtn = scope.getByTestId('next').filter({ visible: true });

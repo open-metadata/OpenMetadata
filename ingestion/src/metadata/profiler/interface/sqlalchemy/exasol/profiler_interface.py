@@ -2,17 +2,16 @@
 Interfaces with Exasol database for profiler support.
 """
 
-from collections.abc import Callable
-from typing import cast
-
-from sqlalchemy.orm import Session
+from typing import TYPE_CHECKING, cast
 
 from metadata.generated.schema.entity.data.table import SystemProfile, TableType
 from metadata.profiler.interface.sqlalchemy.profiler_interface import SQAProfilerInterface
-from metadata.profiler.metrics.system.exasol.system import ExasolSystemMetricsComputer
 from metadata.profiler.metrics.system.system import System
 from metadata.profiler.processor.runner import QueryRunner
 from metadata.utils.logger import profiler_interface_registry_logger
+
+if TYPE_CHECKING:
+    from metadata.profiler.metrics.system.exasol.system import ExasolSystemMetricsComputer
 
 logger = profiler_interface_registry_logger()
 
@@ -32,9 +31,6 @@ class ExasolProfilerInterface(SQAProfilerInterface):
             return []
 
         logger.debug(f"Computing {metrics.name()} metric for {runner.table_name}")
-        exasol_system_metrics_constructor = cast(
-            Callable[[Session, QueryRunner], ExasolSystemMetricsComputer],  # noqa: TC006
-            self.system_metrics_class,
-        )
-        instance = exasol_system_metrics_constructor(self.session, runner)  # pyright: ignore[reportArgumentType]
+        computer = cast("type[ExasolSystemMetricsComputer]", self.system_metrics_class)
+        instance = computer(self.session, runner, self.system_metrics_window)
         return instance.get_system_metrics()

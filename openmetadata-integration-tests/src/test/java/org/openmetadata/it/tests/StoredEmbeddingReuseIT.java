@@ -29,7 +29,7 @@ import org.openmetadata.service.search.vector.OpenSearchVectorService;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
-import org.opensearch.testcontainers.OpensearchContainer;
+import org.opensearch.testcontainers.OpenSearchContainer;
 import org.testcontainers.elasticsearch.ElasticsearchContainer;
 import org.testcontainers.utility.DockerImageName;
 import os.org.opensearch.client.opensearch.OpenSearchClient;
@@ -68,8 +68,8 @@ class StoredEmbeddingReuseIT {
   @Nested
   @TestInstance(TestInstance.Lifecycle.PER_CLASS)
   class OnOpenSearch {
-    private final OpensearchContainer<?> container =
-        new OpensearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.4.0"))
+    private final OpenSearchContainer<?> container =
+        new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.10.1"))
             .withStartupTimeout(Duration.ofMinutes(5))
             .withEnv("DISABLE_SECURITY_PLUGIN", "true")
             .withEnv("DISABLE_INSTALL_DEMO_CONFIG", "true")

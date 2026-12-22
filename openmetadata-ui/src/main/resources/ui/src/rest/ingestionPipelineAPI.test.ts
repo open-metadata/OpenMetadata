@@ -11,7 +11,10 @@
  *  limitations under the License.
  */
 import APIClient from './axiosClient';
-import { getIngestionPipelineLogById } from './ingestionPipelineAPI';
+import {
+  getAllIngestionPipelines,
+  getIngestionPipelineLogById,
+} from './ingestionPipelineAPI';
 
 jest.mock('./axiosClient', () => ({
   __esModule: true,
@@ -36,6 +39,37 @@ describe('getIngestionPipelineLogById', () => {
     expect(APIClient.get).toHaveBeenCalledWith(
       '/services/ingestionPipelines/logs/svc.agent/last',
       { params: { after: undefined } }
+    );
+  });
+});
+
+describe('getAllIngestionPipelines', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('follows the after cursor until the last page and returns every pipeline', async () => {
+    (APIClient.get as jest.Mock)
+      .mockResolvedValueOnce({
+        data: { data: [{ id: 'p1' }], paging: { after: 'c1', total: 3 } },
+      })
+      .mockResolvedValueOnce({
+        data: { data: [{ id: 'p2' }, { id: 'p3' }], paging: { total: 3 } },
+      });
+
+    const pipelines = await getAllIngestionPipelines({
+      arrQueryFields: ['owners'],
+      serviceFilter: 'svc',
+    });
+
+    expect(pipelines).toEqual([{ id: 'p1' }, { id: 'p2' }, { id: 'p3' }]);
+    expect(APIClient.get).toHaveBeenCalledTimes(2);
+    expect((APIClient.get as jest.Mock).mock.calls[0][1].params).toEqual(
+      expect.objectContaining({ service: 'svc', limit: 100 })
+    );
+    expect(
+      (APIClient.get as jest.Mock).mock.calls[0][1].params
+    ).not.toHaveProperty('after');
+    expect((APIClient.get as jest.Mock).mock.calls[1][1].params).toEqual(
+      expect.objectContaining({ after: 'c1', limit: 100 })
     );
   });
 });

@@ -18,22 +18,13 @@ export interface FeedPanelBodyPropV1 {
   feed?: Conversation;
   activity?: ActivityEvent;
   className?: string;
-  FeedContainerClassName?: string;
   showThread?: boolean;
   isOpenInDrawer?: boolean;
   onFeedClick?: (feed: Conversation) => void;
   onActivityClick?: (activity: ActivityEvent) => void;
   isActive?: boolean;
   isForFeedTab?: boolean;
-  hidePopover?: boolean;
   showActivityFeedEditor?: boolean;
-  onAfterClose?: () => void;
-  onUpdateEntityDetails?: () => void;
-  handlePanelResize?: (isFullWidth: boolean) => void;
-  isFullWidth?: boolean;
-  hideCardBorder?: boolean;
-  isFeedWidget?: boolean;
-  isFullSizeWidget?: boolean;
   /** Rendered in the activity thread panel; see ActivityFeedCardNew. */
   isThreadPanel?: boolean;
 }

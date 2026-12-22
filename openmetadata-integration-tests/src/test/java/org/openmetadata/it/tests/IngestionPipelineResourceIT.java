@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
@@ -29,7 +30,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.joda.time.DateTime;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -43,10 +46,15 @@ import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.schema.api.services.DatabaseConnection;
 import org.openmetadata.schema.api.services.ingestionPipelines.CreateIngestionPipeline;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.api.tests.CreateTestSuite;
 import org.openmetadata.schema.entity.services.DashboardService;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.MessagingService;
@@ -63,6 +71,7 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.StepSummary;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.metadataIngestion.ApplicationPipeline;
 import org.openmetadata.schema.metadataIngestion.DashboardServiceMetadataPipeline;
+import org.openmetadata.schema.metadataIngestion.DatabaseServiceAutoClassificationPipeline;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceMetadataPipeline;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceQueryUsagePipeline;
 import org.openmetadata.schema.metadataIngestion.DbtPipeline;
@@ -70,13 +79,22 @@ import org.openmetadata.schema.metadataIngestion.FilterPattern;
 import org.openmetadata.schema.metadataIngestion.LogLevels;
 import org.openmetadata.schema.metadataIngestion.MessagingServiceMetadataPipeline;
 import org.openmetadata.schema.metadataIngestion.OpenMetadataWorkflowConfig;
+import org.openmetadata.schema.metadataIngestion.ServiceConnections;
 import org.openmetadata.schema.metadataIngestion.SourceConfig;
 import org.openmetadata.schema.metadataIngestion.StorageServiceMetadataPipeline;
+import org.openmetadata.schema.metadataIngestion.TestSuitePipeline;
 import org.openmetadata.schema.metadataIngestion.dbtconfig.DbtCloudConfig;
+import org.openmetadata.schema.metadataIngestion.dbtconfig.DbtHttpConfig;
 import org.openmetadata.schema.metadataIngestion.dbtconfig.DbtS3Config;
 import org.openmetadata.schema.metadataIngestion.storage.StorageMetadataBucketDetails;
 import org.openmetadata.schema.metadataIngestion.storage.StorageMetadataS3Config;
 import org.openmetadata.schema.security.credentials.AWSCredentials;
+import org.openmetadata.schema.security.ssl.ValidateSSLClientConfig;
+import org.openmetadata.schema.security.ssl.VerifySSL;
+import org.openmetadata.schema.services.connections.database.MysqlConnection;
+import org.openmetadata.schema.services.connections.database.common.basicAuth;
+import org.openmetadata.schema.tests.TestSuite;
+import org.openmetadata.schema.type.ClassificationLanguage;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.ProviderType;
@@ -91,7 +109,9 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.clients.pipeline.config.YAMLUtils;
 import org.openmetadata.service.fernet.Fernet;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.v210.IngestionPipelineMigrationUtil;
 import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineResource;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
@@ -119,8 +139,12 @@ public class IngestionPipelineResourceIT
     extends BaseEntityIT<IngestionPipeline, CreateIngestionPipeline> {
 
   private static final Logger LOG = LoggerFactory.getLogger(IngestionPipelineResourceIT.class);
+  private static final TestNamespace CLASS_NAMESPACE =
+      new TestNamespace("IngestionPipelineResourceIT");
   private static final Date START_DATE = new DateTime("2022-06-10T15:06:47+00:00").toDate();
   private static final String INGESTION_PIPELINES_PATH = "/v1/services/ingestionPipelines";
+  private static final String PUT_BACK_DESCRIPTION = "Edited through a PUT of the masked body";
+  private static volatile DatabaseService sharedService;
 
   // IngestionPipeline only supports owners,followers fields - no tags, no domain
   {
@@ -140,6 +164,20 @@ public class IngestionPipelineResourceIT
   void setupK8s() {
     // IngestionPipelineResourceIT requires K8s for delete/deploy operations
     TestSuiteBootstrap.setupK8s();
+    sharedService = DatabaseServiceTestFactory.createPostgres(CLASS_NAMESPACE);
+  }
+
+  @AfterAll
+  void deleteSharedService() {
+    sharedService = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DatabaseService resolveService(final TestNamespace ns) {
+    final DatabaseService service = sharedService;
+    return service != null && ns.belongsTo(IngestionPipelineResourceIT.class)
+        ? service
+        : DatabaseServiceTestFactory.createPostgres(ns);
   }
 
   // ===================================================================
@@ -147,37 +185,33 @@ public class IngestionPipelineResourceIT
   // ===================================================================
 
   @Override
-  protected CreateIngestionPipeline createMinimalRequest(TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-
-    DatabaseServiceMetadataPipeline metadataPipeline =
+  protected CreateIngestionPipeline createMinimalRequest(final TestNamespace ns) {
+    final DatabaseServiceMetadataPipeline metadataPipeline =
         new DatabaseServiceMetadataPipeline().withMarkDeletedTables(true).withIncludeViews(true);
 
-    SourceConfig sourceConfig = new SourceConfig().withConfig(metadataPipeline);
+    final SourceConfig sourceConfig = new SourceConfig().withConfig(metadataPipeline);
 
     return new CreateIngestionPipeline()
         .withName(ns.prefix("ingestion"))
         .withDescription("Test ingestion pipeline created by integration test")
         .withPipelineType(PipelineType.METADATA)
-        .withService(service.getEntityReference())
+        .withService(resolveService(ns).getEntityReference())
         .withSourceConfig(sourceConfig)
         .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE));
   }
 
   @Override
-  protected CreateIngestionPipeline createRequest(String name, TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-
-    DatabaseServiceMetadataPipeline metadataPipeline =
+  protected CreateIngestionPipeline createRequest(final String name, final TestNamespace ns) {
+    final DatabaseServiceMetadataPipeline metadataPipeline =
         new DatabaseServiceMetadataPipeline().withMarkDeletedTables(true).withIncludeViews(true);
 
-    SourceConfig sourceConfig = new SourceConfig().withConfig(metadataPipeline);
+    final SourceConfig sourceConfig = new SourceConfig().withConfig(metadataPipeline);
 
     return new CreateIngestionPipeline()
         .withName(name)
         .withDescription("Test ingestion pipeline")
         .withPipelineType(PipelineType.METADATA)
-        .withService(service.getEntityReference())
+        .withService(resolveService(ns).getEntityReference())
         .withSourceConfig(sourceConfig)
         .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE));
   }
@@ -265,6 +299,305 @@ public class IngestionPipelineResourceIT
     assertEquals(400, response.statusCode());
     assertTrue(response.body().contains("sourceConfig.config.type is required"));
     assertStoredSourceConfigType(pipeline.getId(), "DatabaseMetadata");
+  }
+
+  @Test
+  void createRejectsInvalidAutoClassificationSpacyModelAndDoesNotPersist(TestNamespace ns)
+      throws Exception {
+    CreateIngestionPipeline request =
+        createAutoClassificationRequest(ns, ns.prefix("invalidSpacyCreate"), "../etc/passwd");
+
+    HttpResponse<String> response =
+        sendRawRequest(
+            "POST", IngestionPipelineResource.COLLECTION_PATH, request, "application/json");
+
+    assertEquals(400, response.statusCode());
+    assertTrue(response.body().contains("sourceConfig.config.spacyModel"));
+    OpenMetadataException notFound =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                getEntityByName(
+                    request.getService().getFullyQualifiedName() + "." + request.getName()));
+    assertEquals(404, notFound.getStatusCode());
+  }
+
+  @Test
+  void autoClassificationRejectsSpacyModelForAnyLanguageAndAllowsClearingOnPatch(TestNamespace ns)
+      throws Exception {
+    CreateIngestionPipeline anyWithModel =
+        createAutoClassificationRequest(
+            ns, ns.prefix("anySpacyCreate"), ClassificationLanguage.ANY, "en_core_web_trf");
+
+    HttpResponse<String> anyCreateResponse =
+        sendRawRequest(
+            "POST", IngestionPipelineResource.COLLECTION_PATH, anyWithModel, "application/json");
+
+    assertEquals(400, anyCreateResponse.statusCode());
+    assertTrue(anyCreateResponse.body().contains("sourceConfig.config.spacyModel"));
+    assertTrue(anyCreateResponse.body().contains("classificationLanguage"));
+    OpenMetadataException notFound =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                getEntityByName(
+                    anyWithModel.getService().getFullyQualifiedName()
+                        + "."
+                        + anyWithModel.getName()));
+    assertEquals(404, notFound.getStatusCode());
+
+    CreateIngestionPipeline anyWithoutModel =
+        createAutoClassificationRequest(
+            ns, ns.prefix("anyWithoutSpacy"), ClassificationLanguage.ANY, null);
+    IngestionPipeline anyCreated = createEntity(anyWithoutModel);
+    assertEquals(
+        "any", storedSourceConfigNode(anyCreated.getId()).get("classificationLanguage").asText());
+    assertFalse(storedSourceConfigNode(anyCreated.getId()).has("spacyModel"));
+
+    List<Map<String, Object>> addOnAnyPatch =
+        List.of(
+            Map.of(
+                "op",
+                "add",
+                "path",
+                "/sourceConfig/config/spacyModel",
+                "value",
+                "en_core_web_trf"));
+    HttpResponse<String> addOnAnyResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + anyCreated.getId(),
+            addOnAnyPatch,
+            "application/json-patch+json");
+
+    assertEquals(400, addOnAnyResponse.statusCode());
+    assertTrue(addOnAnyResponse.body().contains("classificationLanguage"));
+    assertFalse(storedSourceConfigNode(anyCreated.getId()).has("spacyModel"));
+
+    CreateIngestionPipeline frRequest =
+        createAutoClassificationRequest(
+            ns, ns.prefix("frToAnySpacy"), ClassificationLanguage.FR, "en_core_web_trf");
+    IngestionPipeline frCreated = createEntity(frRequest);
+    CreateIngestionPipeline invalidPutRequest =
+        createAutoClassificationRequest(
+            frRequest.getService(),
+            frRequest.getName(),
+            ClassificationLanguage.ANY,
+            "en_core_web_trf");
+
+    HttpResponse<String> invalidPutResponse =
+        sendRawRequest(
+            "PUT",
+            IngestionPipelineResource.COLLECTION_PATH,
+            invalidPutRequest,
+            "application/json");
+
+    assertEquals(400, invalidPutResponse.statusCode());
+    assertTrue(invalidPutResponse.body().contains("classificationLanguage"));
+    assertEquals(
+        "fr", storedSourceConfigNode(frCreated.getId()).get("classificationLanguage").asText());
+    assertEquals(
+        "en_core_web_trf", storedSourceConfigNode(frCreated.getId()).get("spacyModel").asText());
+
+    List<Map<String, Object>> switchToAnyWithoutClear =
+        List.of(
+            Map.of(
+                "op",
+                "replace",
+                "path",
+                "/sourceConfig/config/classificationLanguage",
+                "value",
+                "any"));
+    HttpResponse<String> patchWithoutClearResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + frCreated.getId(),
+            switchToAnyWithoutClear,
+            "application/json-patch+json");
+
+    assertEquals(400, patchWithoutClearResponse.statusCode());
+    assertTrue(patchWithoutClearResponse.body().contains("classificationLanguage"));
+    assertEquals(
+        "fr", storedSourceConfigNode(frCreated.getId()).get("classificationLanguage").asText());
+    assertEquals(
+        "en_core_web_trf", storedSourceConfigNode(frCreated.getId()).get("spacyModel").asText());
+
+    List<Map<String, Object>> switchToAnyAndRemove =
+        List.of(
+            Map.of(
+                "op",
+                "replace",
+                "path",
+                "/sourceConfig/config/classificationLanguage",
+                "value",
+                "any"),
+            Map.of("op", "remove", "path", "/sourceConfig/config/spacyModel"));
+    HttpResponse<String> patchAndClearResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + frCreated.getId(),
+            switchToAnyAndRemove,
+            "application/json-patch+json");
+
+    assertEquals(200, patchAndClearResponse.statusCode());
+    JsonNode patchedConfig = sourceConfigNodeFromBody(patchAndClearResponse.body());
+    assertEquals("any", patchedConfig.get("classificationLanguage").asText());
+    assertFalse(patchedConfig.has("spacyModel"));
+    assertEquals(
+        "any", storedSourceConfigNode(frCreated.getId()).get("classificationLanguage").asText());
+    assertFalse(storedSourceConfigNode(frCreated.getId()).has("spacyModel"));
+  }
+
+  @Test
+  void updateAndPatchRejectInvalidAutoClassificationSpacyModelAndPreserveStoredConfig(
+      TestNamespace ns) throws Exception {
+    CreateIngestionPipeline request =
+        createAutoClassificationRequest(ns, ns.prefix("invalidSpacyUpdate"), "en_core_web_trf");
+    IngestionPipeline pipeline = createEntity(request);
+
+    HttpResponse<String> putResponse =
+        sendRawRequest(
+            "PUT",
+            IngestionPipelineResource.COLLECTION_PATH,
+            requestWithSourceConfigSpacyModel(request, "blank:en"),
+            "application/json");
+
+    assertEquals(400, putResponse.statusCode());
+    assertTrue(putResponse.body().contains("sourceConfig.config.spacyModel"));
+    assertEquals(
+        "en_core_web_trf", storedSourceConfigNode(pipeline.getId()).get("spacyModel").asText());
+
+    List<Map<String, Object>> invalidPatch =
+        List.of(
+            Map.of(
+                "op",
+                "replace",
+                "path",
+                "/sourceConfig/config/spacyModel",
+                "value",
+                "en core trf"));
+    HttpResponse<String> patchResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + pipeline.getId(),
+            invalidPatch,
+            "application/json-patch+json");
+
+    assertEquals(400, patchResponse.statusCode());
+    assertTrue(patchResponse.body().contains("sourceConfig.config.spacyModel"));
+    assertEquals(
+        "en_core_web_trf", storedSourceConfigNode(pipeline.getId()).get("spacyModel").asText());
+
+    List<Map<String, Object>> emptyPatch =
+        List.of(Map.of("op", "replace", "path", "/sourceConfig/config/spacyModel", "value", ""));
+    HttpResponse<String> emptyPatchResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + pipeline.getId(),
+            emptyPatch,
+            "application/json-patch+json");
+
+    assertEquals(400, emptyPatchResponse.statusCode());
+    assertTrue(emptyPatchResponse.body().contains("sourceConfig.config.spacyModel"));
+    assertEquals(
+        "en_core_web_trf", storedSourceConfigNode(pipeline.getId()).get("spacyModel").asText());
+  }
+
+  @Test
+  void autoClassificationSpacyModelSetClearAndReadbackNormalizesNullToOmission(TestNamespace ns)
+      throws Exception {
+    CreateIngestionPipeline request =
+        createAutoClassificationRequest(ns, ns.prefix("validSpacyLifecycle"), "en_core_web_trf");
+    IngestionPipeline created = createEntity(request);
+
+    assertEquals(
+        "en_core_web_trf", storedSourceConfigNode(created.getId()).get("spacyModel").asText());
+
+    List<Map<String, Object>> replacePatch =
+        List.of(
+            Map.of(
+                "op",
+                "replace",
+                "path",
+                "/sourceConfig/config/spacyModel",
+                "value",
+                "fr_core_news_lg"));
+    HttpResponse<String> replaceResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + created.getId(),
+            replacePatch,
+            "application/json-patch+json");
+
+    assertEquals(200, replaceResponse.statusCode());
+    assertEquals(
+        "fr_core_news_lg",
+        sourceConfigNodeFromBody(replaceResponse.body()).get("spacyModel").asText());
+    assertEquals(
+        "fr_core_news_lg", storedSourceConfigNode(created.getId()).get("spacyModel").asText());
+
+    Map<String, Object> nullOp = new LinkedHashMap<>();
+    nullOp.put("op", "replace");
+    nullOp.put("path", "/sourceConfig/config/spacyModel");
+    nullOp.put("value", null);
+    HttpResponse<String> nullPatchResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + created.getId(),
+            List.of(nullOp),
+            "application/json-patch+json");
+
+    assertEquals(200, nullPatchResponse.statusCode());
+    assertFalse(sourceConfigNodeFromBody(nullPatchResponse.body()).has("spacyModel"));
+    assertFalse(storedSourceConfigNode(created.getId()).has("spacyModel"));
+
+    List<Map<String, Object>> addPatch =
+        List.of(
+            Map.of(
+                "op",
+                "add",
+                "path",
+                "/sourceConfig/config/spacyModel",
+                "value",
+                "en_core_web_trf"));
+    HttpResponse<String> addResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + created.getId(),
+            addPatch,
+            "application/json-patch+json");
+
+    assertEquals(200, addResponse.statusCode());
+    assertEquals(
+        "en_core_web_trf", storedSourceConfigNode(created.getId()).get("spacyModel").asText());
+
+    List<Map<String, Object>> removePatch =
+        List.of(Map.of("op", "remove", "path", "/sourceConfig/config/spacyModel"));
+    HttpResponse<String> removeResponse =
+        sendRawRequest(
+            "PATCH",
+            IngestionPipelineResource.COLLECTION_PATH + created.getId(),
+            removePatch,
+            "application/json-patch+json");
+
+    assertEquals(200, removeResponse.statusCode());
+    assertFalse(sourceConfigNodeFromBody(removeResponse.body()).has("spacyModel"));
+    assertFalse(storedSourceConfigNode(created.getId()).has("spacyModel"));
+
+    CreateIngestionPipeline nullCreateRequest =
+        createAutoClassificationRequest(ns, ns.prefix("nullSpacyCreate"), null);
+    HttpResponse<String> nullCreateResponse =
+        sendRawRequest(
+            "POST",
+            IngestionPipelineResource.COLLECTION_PATH,
+            requestWithSourceConfigSpacyModel(nullCreateRequest, null),
+            "application/json");
+
+    assertEquals(201, nullCreateResponse.statusCode());
+    JsonNode createdBody = JsonUtils.readTree(nullCreateResponse.body());
+    assertFalse(createdBody.path("sourceConfig").path("config").has("spacyModel"));
+    UUID nullCreatedId = UUID.fromString(createdBody.get("id").asText());
+    assertFalse(storedSourceConfigNode(nullCreatedId).has("spacyModel"));
   }
 
   @ParameterizedTest(name = "PATCH by name: {0}")
@@ -369,28 +702,25 @@ public class IngestionPipelineResourceIT
   private record ServiceBindingScenario(
       OpenMetadataClient client, IngestionPipeline pipeline, EntityReference foreignService) {}
 
+  /**
+   * The 2.1.0 backfill runs on a scratch database holding only this pipeline's row and its
+   * relationships; the repaired row then goes back to the server, which deploys from it.
+   */
   @Test
   void migrationRepairsLegacySourceConfigTypeBeforeDeployment(TestNamespace ns) {
     IngestionPipeline pipeline =
         createEntity(createMinimalRequest(ns).withName(ns.prefix("legacyMissingType")));
-    Map<String, Object> legacyConfig =
-        new LinkedHashMap<>(JsonUtils.getMap(pipeline.getSourceConfig().getConfig()));
-    legacyConfig.remove("type");
-    pipeline.getSourceConfig().setConfig(legacyConfig);
-    Entity.getCollectionDAO().ingestionPipelineDAO().update(pipeline);
-    EntityRepository.invalidateCacheForEntity(
-        Entity.INGESTION_PIPELINE, pipeline.getId(), pipeline.getFullyQualifiedName());
+    ObjectNode legacy = (ObjectNode) JsonUtils.readTree(storedPipelineJson(pipeline.getId()));
+    ((ObjectNode) legacy.at("/sourceConfig/config")).remove("type");
+    // R2a: the API rejects a source config without its type, so the legacy row is written as SQL.
+    writeStoredPipelineJson(pipeline, legacy.toString());
 
     assertNull(
         JsonUtils.getMap(getEntity(pipeline.getId().toString()).getSourceConfig().getConfig())
             .get("type"));
 
-    IngestionPipelineMigrationUtil.MigrationResult migrationResult =
-        IngestionPipelineMigrationUtil.backfillSourceConfigTypes(Entity.getCollectionDAO());
-    EntityRepository.invalidateCacheForEntity(
-        Entity.INGESTION_PIPELINE, pipeline.getId(), pipeline.getFullyQualifiedName());
-
-    assertTrue(migrationResult.repaired() >= 1);
+    // R2a interim: the repaired row of this pipeline alone is written back, then evicted.
+    writeStoredPipelineJson(pipeline, backfilledOnScratch(pipeline.getId()));
     assertStoredSourceConfigType(pipeline.getId(), "DatabaseMetadata");
 
     PipelineServiceClientResponse response =
@@ -404,6 +734,51 @@ public class IngestionPipelineResourceIT
 
     assertEquals(200, response.getCode());
     assertStoredSourceConfigType(pipeline.getId(), "DatabaseMetadata");
+  }
+
+  /** Runs the backfill on a scratch copy of the pipeline's rows and returns its repaired json. */
+  private static String backfilledOnScratch(UUID pipelineId) {
+    List<String> ids = List.of(pipelineId.toString());
+    AtomicReference<String> repaired = new AtomicReference<>();
+    ScratchDatabase.withDatabase(
+        handle -> {
+          ScratchTables.create(handle, "ingestion_pipeline_entity", "entity_relationship");
+          ScratchTables.copyRows(handle, "ingestion_pipeline_entity", "id", ids);
+          ScratchTables.copyRows(handle, "entity_relationship", "toId", ids);
+
+          IngestionPipelineMigrationUtil.MigrationResult migrationResult =
+              IngestionPipelineMigrationUtil.backfillSourceConfigTypes(
+                  handle.attach(CollectionDAO.class));
+
+          assertEquals(1, migrationResult.repaired());
+          repaired.set(
+              handle
+                  .createQuery("SELECT json FROM ingestion_pipeline_entity WHERE id = :id")
+                  .bind("id", pipelineId.toString())
+                  .mapTo(String.class)
+                  .one());
+        });
+    return repaired.get();
+  }
+
+  private static void writeStoredPipelineJson(IngestionPipeline pipeline, String json) {
+    String jsonBind =
+        TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES
+            ? "CAST(:json AS JSONB)"
+            : ":json";
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                handle
+                    .createUpdate(
+                        "UPDATE ingestion_pipeline_entity SET json = "
+                            + jsonBind
+                            + " WHERE id = :id")
+                    .bind("json", json)
+                    .bind("id", pipeline.getId().toString())
+                    .execute());
+    EntityRepository.invalidateCacheForEntity(
+        Entity.INGESTION_PIPELINE, pipeline.getId(), pipeline.getFullyQualifiedName());
   }
 
   @Override
@@ -1793,6 +2168,201 @@ public class IngestionPipelineResourceIT
     assertEquals(400, refused.getStatusCode(), refused.getMessage());
   }
 
+  /** The connections a test suite pipeline carries are masked for readers, as a service's are. */
+  @Test
+  void test_testSuiteConnectionSecretsAreMaskedForReaders(final TestNamespace ns) {
+    final String password = "suite-password-" + ns.uniqueShortId();
+    final IngestionPipeline pipeline =
+        createEntity(testSuitePipelineRequest(ns, mysqlTestSuiteConfig(password)));
+    final String path = getResourcePath() + pipeline.getId();
+    final String asAdmin =
+        SdkClients.adminClient().getHttpClient().executeForString(HttpMethod.GET, path, null);
+    final String asBot =
+        SdkClients.ingestionBotClient()
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, path, null);
+
+    assertFalse(asAdmin.contains(password), asAdmin);
+    assertTrue(asAdmin.contains(PasswordEntityMasker.PASSWORD_MASK), asAdmin);
+    assertTrue(asBot.contains(password), "the ingestion bot runs the suite with the stored secret");
+  }
+
+  /**
+   * An owner who sees a test suite connection's password masked must re-enter it when pointing the
+   * connection at another host.
+   */
+  @Test
+  void test_testSuiteConnectionSecretsMustBeReenteredWhenRetargeted(final TestNamespace ns)
+      throws Exception {
+    final User owner = createSuiteOwner(ns);
+    final OpenMetadataClient asOwner =
+        SdkClients.createClient(owner.getName(), owner.getEmail(), new String[] {});
+    final IngestionPipeline pipeline =
+        createEntity(
+            testSuitePipelineRequest(
+                    ns, mysqlTestSuiteConfig("suite-password-" + ns.uniqueShortId()))
+                .withOwners(List.of(owner.getEntityReference())));
+
+    assertTestSuiteRetargetPatchRefused(asOwner, pipeline);
+    assertTestSuiteRetargetPutRefused(asOwner, pipeline);
+    asOwner
+        .ingestionPipelines()
+        .patch(pipeline.getId(), replace("/sourceConfig/config/testCases", List.of("tc1")));
+    asOwner
+        .ingestionPipelines()
+        .patch(
+            pipeline.getId(),
+            JsonUtils.getObjectMapper()
+                .createArrayNode()
+                .add(
+                    replaceOp(
+                        "/sourceConfig/config/serviceConnections/0/serviceConnection/config/hostPort",
+                        "retargeted.example:3306"))
+                .add(
+                    replaceOp(
+                        "/sourceConfig/config/serviceConnections/0/serviceConnection/config/authType/password",
+                        "entered-again")));
+  }
+
+  private static User createSuiteOwner(final TestNamespace ns) {
+    final String ownerName = "suiteowner" + ns.shortPrefix();
+    return SdkClients.adminClient()
+        .users()
+        .create(new CreateUser().withName(ownerName).withEmail(ownerName + "@test.com"));
+  }
+
+  private static void assertTestSuiteRetargetPatchRefused(
+      final OpenMetadataClient asOwner, final IngestionPipeline pipeline) {
+    final OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                asOwner
+                    .ingestionPipelines()
+                    .patch(
+                        pipeline.getId(),
+                        replace(
+                            "/sourceConfig/config/serviceConnections/0/serviceConnection/config/hostPort",
+                            "elsewhere.example:3306")));
+    assertEquals(400, refused.getStatusCode(), refused.getMessage());
+  }
+
+  private static void assertTestSuiteRetargetPutRefused(
+      final OpenMetadataClient asOwner, final IngestionPipeline pipeline) {
+    final IngestionPipeline masked = asOwner.ingestionPipelines().get(pipeline.getId().toString());
+    final TestSuitePipeline maskedSuite =
+        JsonUtils.convertValue(masked.getSourceConfig().getConfig(), TestSuitePipeline.class);
+    final DatabaseConnection conn =
+        JsonUtils.convertValue(
+            maskedSuite.getServiceConnections().getFirst().getServiceConnection(),
+            DatabaseConnection.class);
+    final MysqlConnection mysql = JsonUtils.convertValue(conn.getConfig(), MysqlConnection.class);
+    conn.setConfig(mysql.withHostPort("elsewhere.example:3306"));
+    maskedSuite.getServiceConnections().getFirst().setServiceConnection(conn);
+    final CreateIngestionPipeline putRequest =
+        new CreateIngestionPipeline()
+            .withName(pipeline.getName())
+            .withPipelineType(PipelineType.TEST_SUITE)
+            .withService(pipeline.getService())
+            .withSourceConfig(new SourceConfig().withConfig(maskedSuite))
+            .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE));
+    final OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                asOwner
+                    .getHttpClient()
+                    .execute(
+                        HttpMethod.PUT,
+                        INGESTION_PIPELINES_PATH,
+                        putRequest,
+                        IngestionPipeline.class));
+    assertEquals(400, refused.getStatusCode(), refused.getMessage());
+  }
+
+  private static TestSuitePipeline mysqlTestSuiteConfig(final String password) {
+    return new TestSuitePipeline()
+        .withServiceConnections(
+            List.of(
+                new ServiceConnections()
+                    .withServiceName("suite_mysql")
+                    .withServiceConnection(
+                        new DatabaseConnection()
+                            .withConfig(
+                                new MysqlConnection()
+                                    .withHostPort("localhost:3306")
+                                    .withUsername("suite_user")
+                                    .withAuthType(new basicAuth().withPassword(password))))));
+  }
+
+  /** A test suite connection that cannot be typed would keep its secrets out of reach. */
+  @Test
+  void test_testSuiteConnectionOfNoKnownTypeIsRefused(TestNamespace ns) {
+    Map<String, Object> connection =
+        Map.of(
+            "serviceName",
+            "suite_unknown",
+            "serviceConnection",
+            Map.of(
+                "config",
+                Map.of(
+                    "type",
+                    "NotAConnectionType",
+                    "password",
+                    "suite-password-" + ns.uniqueShortId())));
+    CreateIngestionPipeline create =
+        testSuitePipelineRequest(
+            ns, Map.of("type", "TestSuite", "serviceConnections", List.of(connection)));
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.adminClient()
+                    .getHttpClient()
+                    .execute(HttpMethod.POST, getResourcePath(), create, IngestionPipeline.class));
+    assertEquals(400, refused.getStatusCode(), refused.getMessage());
+  }
+
+  /** Editing a test suite pipeline's test case selection replaces the stored selection. */
+  @Test
+  void test_updateTestSuitePipelineTestCasesPersistsSelection(final TestNamespace ns) {
+    final String kept = ns.shortPrefix("tc_kept");
+    final CreateIngestionPipeline request =
+        testSuitePipelineRequest(
+            ns, new TestSuitePipeline().withTestCases(List.of(kept, ns.shortPrefix("tc_dropped"))));
+    final IngestionPipeline pipeline = createEntity(request);
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            INGESTION_PIPELINES_PATH,
+            request.withSourceConfig(
+                new SourceConfig()
+                    .withConfig(new TestSuitePipeline().withTestCases(List.of(kept)))),
+            IngestionPipeline.class);
+
+    final TestSuitePipeline stored =
+        JsonUtils.convertValue(
+            readMasked(pipeline.getId()).getSourceConfig().getConfig(), TestSuitePipeline.class);
+    assertEquals(List.of(kept), stored.getTestCases());
+  }
+
+  private static CreateIngestionPipeline testSuitePipelineRequest(
+      TestNamespace ns, Object testSuiteConfig) {
+    TestSuite logicalSuite =
+        SdkClients.adminClient()
+            .testSuites()
+            .create(new CreateTestSuite().withName(ns.prefix("suite_connections")));
+    return new CreateIngestionPipeline()
+        .withName(ns.prefix("suite_connections"))
+        .withPipelineType(PipelineType.TEST_SUITE)
+        .withService(logicalSuite.getEntityReference())
+        .withSourceConfig(new SourceConfig().withConfig(testSuiteConfig))
+        .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE));
+  }
+
   /**
    * An owner who sees the dbt Cloud token masked may change the pipeline's other settings, but
    * pointing the source at another host means entering the token again: restoring the stored one
@@ -1953,6 +2523,215 @@ public class IngestionPipelineResourceIT
     assertEquals(412, failure.getStatusCode());
     assertEquals(stored, storedPipelineJson(pipeline.getId()));
     assertEquals(history, storedPipelineVersionJson(pipeline.getId(), pipeline.getVersion()));
+  }
+
+  @Test
+  void pipelineAcceptsAnEncryptedSecretOnlyAsItsOwnStoredValue(TestNamespace ns) {
+    IngestionPipeline source = createDbtPipelineWithSecret(ns, "dbt-source-secret");
+    EntityReference service = source.getService();
+    String sourceToken = dbtSecret(storedPipelineJson(source.getId()));
+
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> createEntity(dbtRequest(ns.prefix("dbt_cipher_copy"), service, sourceToken)))
+            .getStatusCode());
+
+    putPipeline(dbtRequest(source.getName(), service, sourceToken));
+    assertDbtSecretEncrypted(storedPipelineJson(source.getId()), "dbt-source-secret");
+
+    IngestionPipeline target =
+        createEntity(dbtRequest(ns.prefix("dbt_cipher_target"), service, "dbt-target-secret"));
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> putPipeline(dbtRequest(target.getName(), service, sourceToken)))
+            .getStatusCode());
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch.add(
+        replaceOp(
+            "/sourceConfig/config/dbtConfigSource/dbtSecurityConfig/awsSecretAccessKey",
+            sourceToken));
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> SdkClients.adminClient().ingestionPipelines().patch(target.getId(), patch))
+            .getStatusCode());
+    assertDbtSecretEncrypted(storedPipelineJson(target.getId()), "dbt-target-secret");
+  }
+
+  private static void putPipeline(CreateIngestionPipeline request) {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT, "/v1/services/ingestionPipelines", request, IngestionPipeline.class);
+  }
+
+  private CreateIngestionPipeline dbtRequest(String name, EntityReference service, String secret) {
+    AWSCredentials credentials =
+        new AWSCredentials()
+            .withAwsAccessKeyId("dbt-conditional-access-key")
+            .withAwsSecretAccessKey(secret)
+            .withAwsRegion("us-east-1");
+    DbtPipeline dbt =
+        new DbtPipeline().withDbtConfigSource(new DbtS3Config().withDbtSecurityConfig(credentials));
+    return new CreateIngestionPipeline()
+        .withName(name)
+        .withPipelineType(PipelineType.DBT)
+        .withService(service)
+        .withSourceConfig(new SourceConfig().withConfig(dbt))
+        .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE));
+  }
+
+  /**
+   * The certificates and key used to fetch dbt artifacts over HTTPS are stored encrypted, masked for
+   * readers, and kept when an edit sends the masks back.
+   */
+  @Test
+  void test_dbtHttpSslSecretsAreEncryptedAndMasked(final TestNamespace ns) {
+    final ValidateSSLClientConfig sslConfig = dbtSslConfig(ns.uniqueShortId());
+    final IngestionPipeline pipeline = createDbtHttpSslPipeline(ns, sslConfig);
+
+    assertDbtSslEncryptedAndMasked(pipeline.getId(), sslConfig);
+    patchDbtPipelineWithMaskedSsl(pipeline.getId());
+    assertEquals(sslConfig, botDbtSslConfig(pipeline.getId()));
+    assertHoldsNoDbtSslSecret(storedPipelineJson(pipeline.getId()), sslConfig);
+  }
+
+  private static ValidateSSLClientConfig dbtSslConfig(final String unique) {
+    return new ValidateSSLClientConfig()
+        .withCaCertificate("dbt-ca-" + unique)
+        .withSslCertificate("dbt-cert-" + unique)
+        .withSslKey("dbt-key-" + unique);
+  }
+
+  private IngestionPipeline createDbtHttpSslPipeline(
+      final TestNamespace ns, final ValidateSSLClientConfig sslConfig) {
+    final DbtPipeline dbt =
+        new DbtPipeline()
+            .withDbtConfigSource(
+                new DbtHttpConfig()
+                    .withDbtManifestHttpPath("https://dbt.example.com/manifest.json")
+                    .withDbtVerifySSL(VerifySSL.VALIDATE)
+                    .withDbtSSLConfig(sslConfig));
+    return createEntity(
+        createMinimalRequest(ns)
+            .withName(ns.prefix("dbt_http_ssl"))
+            .withPipelineType(PipelineType.DBT)
+            .withSourceConfig(new SourceConfig().withConfig(dbt)));
+  }
+
+  private void assertDbtSslEncryptedAndMasked(
+      final UUID pipelineId, final ValidateSSLClientConfig sslConfig) {
+    final String stored = storedPipelineJson(pipelineId);
+    assertHoldsNoDbtSslSecret(stored, sslConfig);
+    assertTrue(stored.contains(Fernet.FERNET_PREFIX), "Stored certificates must be encrypted");
+    final IngestionPipeline asAdmin = SdkClients.adminClient().ingestionPipelines().get(pipelineId);
+    final String asAdminJson = JsonUtils.pojoToJson(asAdmin);
+    assertHoldsNoDbtSslSecret(asAdminJson, sslConfig);
+    assertTrue(asAdminJson.contains(PasswordEntityMasker.PASSWORD_MASK), asAdminJson);
+    assertEquals(sslConfig, botDbtSslConfig(pipelineId));
+  }
+
+  private static void patchDbtPipelineWithMaskedSsl(final UUID pipelineId) {
+    final IngestionPipeline asAdmin = SdkClients.adminClient().ingestionPipelines().get(pipelineId);
+    final DbtPipeline maskedDbt =
+        JsonUtils.convertValue(asAdmin.getSourceConfig().getConfig(), DbtPipeline.class)
+            .withDbtUpdateDescriptions(true);
+    final ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch.add(replaceOp("/sourceConfig", new SourceConfig().withConfig(maskedDbt)));
+    SdkClients.adminClient().ingestionPipelines().patch(pipelineId, patch);
+  }
+
+  private static void assertHoldsNoDbtSslSecret(String json, ValidateSSLClientConfig sslConfig) {
+    assertFalse(json.contains(sslConfig.getCaCertificate()), json);
+    assertFalse(json.contains(sslConfig.getSslCertificate()), json);
+    assertFalse(json.contains(sslConfig.getSslKey()), json);
+  }
+
+  private static ValidateSSLClientConfig botDbtSslConfig(UUID pipelineId) {
+    IngestionPipeline asBot = SdkClients.ingestionBotClient().ingestionPipelines().get(pipelineId);
+    DbtPipeline dbt =
+        JsonUtils.convertValue(asBot.getSourceConfig().getConfig(), DbtPipeline.class);
+    DbtHttpConfig source = JsonUtils.convertValue(dbt.getDbtConfigSource(), DbtHttpConfig.class);
+    return JsonUtils.convertValue(source.getDbtSSLConfig(), ValidateSSLClientConfig.class);
+  }
+
+  /**
+   * A client that reads a pipeline and PUTs the same body back, naming the service by id alone as
+   * SDK clients do, keeps every stored source secret, as a PATCH does.
+   */
+  @Test
+  void test_putOfAPipelineReadMaskedKeepsItsStoredSecrets(final TestNamespace ns) {
+    final String password = "suite-password-" + ns.uniqueShortId();
+    final IngestionPipeline suite =
+        createEntity(testSuitePipelineRequest(ns, mysqlTestSuiteConfig(password)));
+    final ValidateSSLClientConfig sslConfig = dbtSslConfig(ns.uniqueShortId());
+    final IngestionPipeline dbtHttp = createDbtHttpSslPipeline(ns, sslConfig);
+    final String s3Secret = "dbt-s3-secret-" + ns.uniqueShortId();
+    final IngestionPipeline dbtS3 = createDbtPipelineWithSecret(ns, s3Secret);
+
+    for (IngestionPipeline pipeline : List.of(suite, dbtHttp, dbtS3)) {
+      putBackAsRead(pipeline.getId(), readMasked(pipeline.getId()).getSourceConfig());
+    }
+
+    assertTrue(botPipelineJson(suite.getId()).contains(password), "test suite password kept");
+    assertEquals(sslConfig, botDbtSslConfig(dbtHttp.getId()));
+    assertTrue(botPipelineJson(dbtS3.getId()).contains(s3Secret), "dbt S3 secret kept");
+    assertEquals(PUT_BACK_DESCRIPTION, readMasked(dbtS3.getId()).getDescription());
+  }
+
+  /** A PUT sending a mask where nothing is stored is refused rather than storing the mask. */
+  @Test
+  void test_putOfAMaskWithNoStoredSecretIsRefused(final TestNamespace ns) {
+    final IngestionPipeline suite =
+        createEntity(
+            testSuitePipelineRequest(
+                ns, mysqlTestSuiteConfig("suite-password-" + ns.uniqueShortId())));
+    final TestSuitePipeline renamed =
+        JsonUtils.convertValue(
+            readMasked(suite.getId()).getSourceConfig().getConfig(), TestSuitePipeline.class);
+    renamed.getServiceConnections().getFirst().setServiceName("suite_mysql_renamed");
+
+    final OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> putBackAsRead(suite.getId(), new SourceConfig().withConfig(renamed)));
+    assertEquals(400, refused.getStatusCode(), refused.getMessage());
+    assertTrue(
+        refused.getMessage().contains("is masked but has no stored value to keep"),
+        refused.getMessage());
+  }
+
+  private static IngestionPipeline readMasked(final UUID pipelineId) {
+    return SdkClients.adminClient().ingestionPipelines().get(pipelineId);
+  }
+
+  private static void putBackAsRead(final UUID pipelineId, final SourceConfig sourceConfig) {
+    final IngestionPipeline masked = readMasked(pipelineId);
+    final CreateIngestionPipeline putRequest =
+        new CreateIngestionPipeline()
+            .withName(masked.getName())
+            .withPipelineType(masked.getPipelineType())
+            .withDescription(PUT_BACK_DESCRIPTION)
+            .withService(
+                new EntityReference()
+                    .withId(masked.getService().getId())
+                    .withType(masked.getService().getType()))
+            .withSourceConfig(sourceConfig)
+            .withAirflowConfig(masked.getAirflowConfig());
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(HttpMethod.PUT, INGESTION_PIPELINES_PATH, putRequest, IngestionPipeline.class);
+  }
+
+  private static String botPipelineJson(final UUID pipelineId) {
+    return SdkClients.ingestionBotClient()
+        .getHttpClient()
+        .executeForString(HttpMethod.GET, INGESTION_PIPELINES_PATH + "/" + pipelineId, null);
   }
 
   private IngestionPipeline createDbtPipelineWithSecret(TestNamespace ns, String secret) {
@@ -2610,6 +3389,77 @@ public class IngestionPipelineResourceIT
     return payload;
   }
 
+  private CreateIngestionPipeline createAutoClassificationRequest(
+      TestNamespace ns, String name, String spacyModel) {
+    return createAutoClassificationRequest(ns, name, null, spacyModel);
+  }
+
+  private CreateIngestionPipeline createAutoClassificationRequest(
+      TestNamespace ns,
+      String name,
+      ClassificationLanguage classificationLanguage,
+      String spacyModel) {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    return createAutoClassificationRequest(
+        service.getEntityReference(), name, classificationLanguage, spacyModel);
+  }
+
+  private CreateIngestionPipeline createAutoClassificationRequest(
+      EntityReference serviceRef,
+      String name,
+      ClassificationLanguage classificationLanguage,
+      String spacyModel) {
+    DatabaseServiceAutoClassificationPipeline config =
+        new DatabaseServiceAutoClassificationPipeline();
+    if (classificationLanguage != null) {
+      config.withClassificationLanguage(classificationLanguage);
+    }
+    if (spacyModel != null) {
+      config.withSpacyModel(spacyModel);
+    }
+    return new CreateIngestionPipeline()
+        .withName(name)
+        .withDescription("Auto classification pipeline for spacyModel IT")
+        .withPipelineType(PipelineType.AUTO_CLASSIFICATION)
+        .withService(serviceRef)
+        .withSourceConfig(new SourceConfig().withConfig(config))
+        .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE));
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> requestWithSourceConfigSpacyModel(
+      CreateIngestionPipeline request, Object spacyModel) {
+    Map<String, Object> payload = JsonUtils.getMap(request);
+    Map<String, Object> sourceConfig = (Map<String, Object>) payload.get("sourceConfig");
+    Map<String, Object> config =
+        new LinkedHashMap<>((Map<String, Object>) sourceConfig.get("config"));
+    config.put("spacyModel", spacyModel);
+    sourceConfig.put("config", config);
+    return payload;
+  }
+
+  private static JsonNode sourceConfigNodeFromBody(String body) {
+    return JsonUtils.readTree(body).path("sourceConfig").path("config");
+  }
+
+  private JsonNode storedSourceConfigNode(UUID pipelineId) throws Exception {
+    HttpRequest request =
+        HttpRequest.newBuilder()
+            .uri(
+                URI.create(
+                    SdkClients.getServerUrl()
+                        + IngestionPipelineResource.COLLECTION_PATH
+                        + pipelineId))
+            .header("Authorization", "Bearer " + SdkClients.getAdminToken())
+            .timeout(Duration.ofSeconds(30))
+            .GET()
+            .build();
+    HttpResponse<String> response =
+        HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+    assertEquals(200, response.statusCode());
+    return sourceConfigNodeFromBody(response.body());
+  }
+
   private void assertStoredSourceConfigType(UUID pipelineId, String expectedType) {
     IngestionPipeline stored = getEntity(pipelineId.toString());
     assertEquals(expectedType, JsonUtils.getMap(stored.getSourceConfig().getConfig()).get("type"));
@@ -2626,8 +3476,12 @@ public class IngestionPipelineResourceIT
    * the Agents page reads the field, and shows the newest entry as the pipeline's current state.
    */
   @Test
-  void test_staleQueuedStatusIsHiddenFromThePipelineStatusesField(TestNamespace ns) {
-    IngestionPipeline pipeline = createEntity(createRequest(ns.prefix("staleQueued"), ns));
+  void test_staleQueuedStatusIsHiddenFromThePipelineStatusesField(final TestNamespace ns) {
+    // Dedicated service keeps the service-scoped limit=100 list query isolated from sibling tests.
+    final DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    final IngestionPipeline pipeline =
+        createEntity(
+            createRequest(ns.prefix("staleQueued"), ns).withService(service.getEntityReference()));
     String fqn = pipeline.getFullyQualifiedName();
     String serviceFqn = pipeline.getService().getFullyQualifiedName();
     long twoHoursAgo = System.currentTimeMillis() - Duration.ofHours(2).toMillis();

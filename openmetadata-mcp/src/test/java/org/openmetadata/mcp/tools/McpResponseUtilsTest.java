@@ -6,10 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -21,9 +25,12 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.api.services.DatabaseConnection;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
+import org.openmetadata.schema.entity.ai.AISkill;
+import org.openmetadata.schema.entity.ai.AISkillFile;
 import org.openmetadata.schema.entity.ai.Env;
 import org.openmetadata.schema.entity.ai.McpConnectionConfig;
 import org.openmetadata.schema.entity.ai.McpServer;
+import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.automations.TestServiceConnectionRequest;
 import org.openmetadata.schema.entity.automations.Workflow;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -52,6 +59,10 @@ import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.Permission;
+import org.openmetadata.schema.type.Permission.Access;
+import org.openmetadata.schema.type.ResourcePermission;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableJoins;
 import org.openmetadata.schema.type.TagLabel;
@@ -59,10 +70,56 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.DatabaseServiceRepository;
 import org.openmetadata.service.jdbi3.TestSuiteRepository;
+import org.openmetadata.service.resources.ai.AISkillVisibility;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
+import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.ViewPermissionFilter;
+import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class McpResponseUtilsTest {
+
+  @Test
+  void anEntityTypeWithoutItsOwnMaskerHasItsStoredSecretValuesMasked() {
+    App app =
+        new App()
+            .withName("probe-app")
+            .withDescription("Calls an external service")
+            .withPrivateConfiguration(
+                Map.of(
+                    "token",
+                    "fernet:gAAAAABstoredCiphertext",
+                    "nested",
+                    Map.of("reference", "secret:/cluster/app/probe-app/key"),
+                    "headers",
+                    List.of("fernet:gAAAAABheader", "secret:cluster-app-probe-key"),
+                    "plain",
+                    "visible",
+                    "note",
+                    "secret: see the policy page",
+                    "label",
+                    "fernet: not a token"));
+
+    Map<String, Object> masked = JsonUtils.getMap(McpResponseUtils.maskSecrets(app));
+
+    Map<?, ?> config = (Map<?, ?>) masked.get("privateConfiguration");
+    assertEquals("*********", config.get("token"));
+    assertEquals("*********", ((Map<?, ?>) config.get("nested")).get("reference"));
+    assertEquals(List.of("*********", "*********"), config.get("headers"));
+    assertEquals("visible", config.get("plain"));
+    assertEquals("secret: see the policy page", config.get("note"));
+    assertEquals("fernet: not a token", config.get("label"));
+    assertEquals("Calls an external service", masked.get("description"));
+  }
+
+  @Test
+  void anEntityWithNoStoredSecretValueIsReturnedAsIs() {
+    Glossary glossary = new Glossary().withName("finance").withDescription("Plain text");
+
+    assertSame(glossary, McpResponseUtils.maskSecrets(glossary));
+  }
 
   private static final String STORED_SECRET = "fernet:stored-ciphertext";
   private static final String MUST_NOT_MUTATE =
@@ -112,6 +169,64 @@ class McpResponseUtilsTest {
             .withFieldsUpdated(List.of(new FieldChange().withName("description")))
             .withFieldsAdded(List.of(new FieldChange().withName("tags"))));
     return glossary;
+  }
+
+  @Test
+  void skillPatchConfirmationReportsOnlySchemaFieldNamesAndVisibleValues() {
+    final var caller = mock(SecurityContext.class);
+    final var admin = new SubjectContext(new User().withName("admin").withIsAdmin(true), null);
+    final var history =
+        new ChangeDescription()
+            .withFieldsAdded(
+                List.of(new FieldChange().withName("files.private-path").withNewValue("file-body")))
+            .withFieldsUpdated(
+                List.of(
+                    new FieldChange().withName("description").withOldValue("old-description"),
+                    new FieldChange().withName("instructions").withOldValue("former-body")))
+            .withFieldsDeleted(List.of(new FieldChange().withName("unrecognized-private-field")));
+    final var skill =
+        new AISkill()
+            .withName("review")
+            .withId(UUID.randomUUID())
+            .withDescription("Revised metadata")
+            .withInstructions("working-body")
+            .withFiles(List.of(new AISkillFile().withPath("private-path").withContent("file-body")))
+            .withChangeDescription(history)
+            .withIncrementalChangeDescription(history);
+    try (var auth = mockStatic(DefaultAuthorizer.class)) {
+      auth.when(() -> DefaultAuthorizer.getSubjectContext(caller)).thenReturn(admin);
+      final var visible = CommonUtils.withVisibleEvidence(skill, mock(Authorizer.class), caller);
+      final var confirmation =
+          McpResponseUtils.compactPatch(visible, Entity.AI_SKILL, EventType.ENTITY_UPDATED);
+      assertEquals(List.of("files", "description", "instructions"), confirmation.get("changed"));
+      assertEquals("Revised metadata", confirmation.get("description"));
+      assertFalse(confirmation.containsKey("instructions"));
+      assertFalse(confirmation.containsKey("files"));
+      final var serialized = JsonUtils.pojoToJson(visible);
+      for (final String value :
+          List.of(
+              "former-body",
+              "working-body",
+              "old-description",
+              "private-path",
+              "file-body",
+              "unrecognized-private-field")) {
+        assertFalse(serialized.contains(value), serialized);
+      }
+      assertFalse(
+          McpResponseUtils.compactPatch(visible, Entity.AI_SKILL, EventType.ENTITY_NO_CHANGE)
+              .containsKey("changed"));
+      final var editor = new SubjectContext(new User().withName("editor").withIsAdmin(false), null);
+      auth.when(() -> DefaultAuthorizer.getSubjectContext(caller)).thenReturn(editor);
+      final var restricted =
+          AISkillVisibility.metadataCopy(skill, mock(ViewPermissionFilter.class), caller);
+      assertEquals(
+          List.of("description"),
+          McpResponseUtils.compactPatch(restricted, Entity.AI_SKILL, EventType.ENTITY_UPDATED)
+              .get("changed"));
+      assertSame(history, skill.getChangeDescription());
+      assertEquals("working-body", skill.getInstructions());
+    }
   }
 
   @Test
@@ -463,5 +578,116 @@ class McpResponseUtilsTest {
                     .withId(UUID.randomUUID())
                     .withType(Entity.USER)
                     .withName("owner1")));
+  }
+
+  @Test
+  void maskSecretsForCallerDropsTheConnectionForAViewer() {
+    Map<String, Object> doc = hideConnectionAs(Access.NOT_ALLOW);
+
+    assertFalse(doc.containsKey("connection"));
+    assertEquals("mysqlService", doc.get("name"));
+  }
+
+  @Test
+  void maskSecretsForCallerKeepsTheConnectionForAnEditor() {
+    Map<String, Object> doc = hideConnectionAs(Access.ALLOW);
+
+    assertTrue(doc.containsKey("connection"));
+  }
+
+  @Test
+  void maskSecretsForCallerLeavesATestSuitePlaceholderAlone() {
+    TestSuite suite = new TestSuite().withName("suite").withConnection(new TestSuiteConnection());
+    Authorizer authorizer = mock(Authorizer.class);
+    Map<String, Object> doc = JsonUtils.getMap(suite);
+
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class)) {
+      entities.when(() -> Entity.getEntityTypeFromObject(suite)).thenReturn(Entity.TEST_SUITE);
+      entities
+          .when(() -> Entity.getEntityRepository(Entity.TEST_SUITE))
+          .thenReturn(mock(TestSuiteRepository.class));
+      doc =
+          JsonUtils.getMap(
+              McpResponseUtils.maskSecretsForCaller(
+                  suite,
+                  authorizer,
+                  mock(SecurityContext.class),
+                  mock(ResourceContextInterface.class)));
+    }
+
+    assertEquals(JsonUtils.getMap(suite), doc);
+    verifyNoInteractions(authorizer);
+  }
+
+  @Test
+  void connectionlessServiceDoesNotEvaluateEditPermission() {
+    final DatabaseService service = mysqlService().withConnection(null);
+    final Authorizer authorizer = mock(Authorizer.class);
+    final EntityInterface<?> result =
+        McpResponseUtils.maskSecretsForCaller(
+            service, authorizer, mock(SecurityContext.class), mock(ResourceContextInterface.class));
+
+    assertEquals("mysqlService", result.getName());
+    assertNull(((DatabaseService) result).getConnection());
+    verifyNoInteractions(authorizer);
+  }
+
+  private static Map<String, Object> hideConnectionAs(Access editAll) {
+    DatabaseService service = mysqlService();
+    EntityMaskerFactory.createEntityMasker();
+    Map<String, Object> result;
+    try (MockedStatic<Entity> entities = mockServiceLookups(databaseServiceRepository())) {
+      result =
+          JsonUtils.getMap(
+              McpResponseUtils.maskSecretsForCaller(
+                  service,
+                  authorizerWithEditAll(editAll),
+                  mock(SecurityContext.class),
+                  mock(ResourceContextInterface.class)));
+    }
+    return result;
+  }
+
+  static DatabaseService mysqlService() {
+    return new DatabaseService()
+        .withId(UUID.randomUUID())
+        .withName("mysqlService")
+        .withFullyQualifiedName("mysqlService")
+        .withServiceType(CreateDatabaseService.DatabaseServiceType.Mysql)
+        .withConnection(
+            new DatabaseConnection()
+                .withConfig(
+                    new MysqlConnection()
+                        .withHostPort("localhost:3306")
+                        .withUsername("test")
+                        .withAuthType(new basicAuth().withPassword(STORED_SECRET))));
+  }
+
+  static DatabaseServiceRepository databaseServiceRepository() {
+    DatabaseServiceRepository repository = mock(DatabaseServiceRepository.class);
+    when(repository.getServiceType()).thenReturn(ServiceType.DATABASE);
+    return repository;
+  }
+
+  /** The lookups maskSecrets and maskSecretsForCaller make for a database service. */
+  static MockedStatic<Entity> mockServiceLookups(DatabaseServiceRepository repository) {
+    MockedStatic<Entity> entities = mockStatic(Entity.class);
+    entities.when(() -> Entity.getEntityTypeFromObject(any())).thenReturn(Entity.DATABASE_SERVICE);
+    entities.when(() -> Entity.getEntityRepository(Entity.DATABASE_SERVICE)).thenReturn(repository);
+    return entities;
+  }
+
+  /** An authorizer whose answer to "may the caller EditAll this resource" is {@code editAll}. */
+  static Authorizer authorizerWithEditAll(Access editAll) {
+    Authorizer authorizer = mock(Authorizer.class);
+    when(authorizer.getPermission(any(), isNull(), any(ResourceContextInterface.class)))
+        .thenReturn(
+            new ResourcePermission()
+                .withPermissions(
+                    List.of(
+                        new Permission()
+                            .withOperation(MetadataOperation.EDIT_ALL)
+                            .withAccess(editAll))));
+    return authorizer;
   }
 }

@@ -62,7 +62,7 @@ java_affected:  ## List the Java unit tests and integration tests this branch im
 	python3 .github/scripts/plan_local_java_tests.py $(ARGS)
 
 .PHONY: java_affected_run
-java_affected_run:  ## Run the impacted Java unit + integration tests and write the PR results summary + details (ARGS="--update-pr")
+java_affected_run:  ## Run the impacted Java unit + integration tests and write the PR results summary, details and coverage list (ARGS="--update-pr")
 	python3 .github/scripts/plan_local_java_tests.py --run $(ARGS)
 
 .PHONY: py_antlr
@@ -292,7 +292,6 @@ export-snyk-pdf-report:  ## export json file from security-report/ to HTML
 	@echo "Reading all results"
 	npm install snyk-to-html -g
 	ls security-report | xargs -I % snyk-to-html -i security-report/% -o security-report/%.html
-	pip install pdfkit
 	pip install PyPDF2
 	python scripts/html_to_pdf.py
 
@@ -306,6 +305,16 @@ build-ingestion-base-local:  ## Builds the ingestion DEV docker operator with th
 build-ingestion-slim-local:  ## Builds the SLIM ingestion DEV docker operator with the local ingestion files
 	$(MAKE) install_dev generate
 	docker build -f ingestion/operators/docker/Dockerfile.ci . -t openmetadata/ingestion-base-slim:local --build-arg INGESTION_DEPENDENCY=slim
+
+.PHONY: release_python_packages
+release_python_packages:  ## Build and check both Python release distributions
+	UV_NO_BUILD=1 $(MAKE) generate ARGS=--python-only
+	$(PYTHON) scripts/python_release.py build ingestion --out-dir ingestion/dist
+	$(PYTHON) scripts/python_release.py build openmetadata-airflow-apis --out-dir openmetadata-airflow-apis/dist
+	versions=$$("$(NOX_BOOTSTRAP)/bin/python" scripts/python_ci.py versions --csv) && \
+		$(PYTHON) scripts/python_release.py check --sdk-versions "$$versions"
+	$(PYTHON) scripts/python_release.py check --sdist
+	$(PYTHON) scripts/python_release.py check-metadata
 
 #Upgrade release automation scripts below
 .PHONY: update_all

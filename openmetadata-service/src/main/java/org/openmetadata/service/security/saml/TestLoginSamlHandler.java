@@ -16,6 +16,9 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.onelogin.saml2.Auth;
 import com.onelogin.saml2.authn.AuthnRequestParams;
+import com.onelogin.saml2.authn.SamlResponse;
+import com.onelogin.saml2.factory.SamlMessageFactory;
+import com.onelogin.saml2.http.HttpRequest;
 import com.onelogin.saml2.settings.Saml2Settings;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -104,6 +107,7 @@ public final class TestLoginSamlHandler {
               candidate.getAuthenticationConfiguration().getSamlConfiguration());
       HttpServletRequestWrapper wrappedRequest = new HttpServletRequestWrapper(request);
       Auth auth = new Auth(settings, wrappedRequest, new HttpServletResponseWrapper(response));
+      auth.setSamlMessageFactory(new ConfiguredAcsResponses());
       auth.processResponse();
       if (SamlResponseValidator.isAccepted(auth)) {
         SamlResponseValidator.validate(settings, wrappedRequest);
@@ -122,6 +126,15 @@ public final class TestLoginSamlHandler {
           "The SAML response was not accepted: " + TestLoginService.rootMessage(e));
     }
     return validated;
+  }
+
+  /** Checks the response against the candidate's ACS URL, as the live login does. */
+  private static final class ConfiguredAcsResponses implements SamlMessageFactory {
+    @Override
+    public SamlResponse createSamlResponse(Saml2Settings settings, HttpRequest request)
+        throws Exception {
+      return SamlResponseValidator.atConfiguredAcs(new SamlResponse(settings, request), settings);
+    }
   }
 
   private static SamlIdentityResolver.SamlAssertionAccessor assertionOf(Auth auth) {

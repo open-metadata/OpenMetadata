@@ -15,8 +15,9 @@ import { useEffect, useState } from 'react';
 import { PROFILER_FILTER_RANGE } from '../../../../constants/profiler.constant';
 import { EntityType } from '../../../../enums/entity.enum';
 import { SearchSourceAlias } from '../../../../interface/search.interface';
+import { queryClient } from '../../../../queryClient';
 import { getListTestCaseIncidentStatus } from '../../../../rest/incidentManagerAPI';
-import { getLineagePagingData } from '../../../../rest/lineageAPI';
+import { lineagePagingQuery } from '../../../../rest/queries/lineageQuery';
 import {
   getCurrentMillis,
   getEpochMillisForPastDays,
@@ -50,7 +51,7 @@ export const useAssetSummaryStats = (
     let isCurrent = true;
 
     Promise.allSettled([
-      getLineagePagingData({ fqn, type: entityType }),
+      queryClient.fetchQuery(lineagePagingQuery({ fqn, type: entityType })),
       hasColumns
         ? getListTestCaseIncidentStatus({
             originEntityFQN: fqn,

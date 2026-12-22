@@ -29,6 +29,7 @@ import {
   formatMonth,
   formatTimeDurationFromSeconds,
   getActiveTimeFormat,
+  getCronDescription,
   getElapsedTime,
   getMappedTimeFormat,
   getRelativeCalendar,
@@ -77,7 +78,7 @@ describe('DateTimeUtils tests', () => {
 
   it(`formatMonth should handle null/undefined values`, () => {
     expect(formatMonth(undefined)).toBe('');
-    expect(formatMonth(NaN)).toBe('');
+    expect(formatMonth(Number.NaN)).toBe('');
   });
 
   it(`formatDateShort should formate date and time both`, () => {
@@ -172,8 +173,8 @@ describe('calculateInterval', () => {
   });
 
   it('should handle invalid timestamps gracefully', () => {
-    const startTime = NaN;
-    const endTime = NaN;
+    const startTime = Number.NaN;
+    const endTime = Number.NaN;
     const result = calculateInterval(startTime, endTime);
 
     expect(result).toBe('Invalid interval');
@@ -488,7 +489,7 @@ describe('convertSecondsToHumanReadableFormat', () => {
 
           const dayMatch = result.match(/(\d+)d/);
           if (dayMatch) {
-            const days = parseInt(dayMatch[1]);
+            const days = Number.parseInt(dayMatch[1]);
 
             expect(days).toBeLessThanOrEqual(30);
           }
@@ -516,13 +517,13 @@ describe('convertSecondsToHumanReadableFormat', () => {
         );
         const monthMatch = result.match(/(\d+)M/);
         if (monthMatch) {
-          const months = parseInt(monthMatch[1]);
+          const months = Number.parseInt(monthMatch[1]);
 
           expect(months).toBeLessThan(12);
         }
         const dayMatch = result.match(/(\d+)d/);
         if (dayMatch) {
-          const daysValue = parseInt(dayMatch[1]);
+          const daysValue = Number.parseInt(dayMatch[1]);
 
           expect(daysValue).toBeLessThanOrEqual(30);
         }
@@ -701,6 +702,21 @@ describe('convertSecondsToHumanReadableFormat', () => {
       expect(day361.formatted).toContain('1Y');
       expect(day361.formatted).toContain('1d');
     });
+  });
+});
+
+describe('getCronDescription', () => {
+  it('reads a cron expression as one phrase', async () => {
+    await ensureCronstrueLoaded();
+
+    expect(getCronDescription('0 0 * * 1')).toBe('At 12:00 AM, only on Monday');
+    expect(getCronDescription('*/15 * * * *')).toBe('Every 15 minutes');
+  });
+
+  it('keeps a value that is not a cron expression as it is', async () => {
+    await ensureCronstrueLoaded();
+
+    expect(getCronDescription('every weekday')).toBe('every weekday');
   });
 });
 

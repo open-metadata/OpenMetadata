@@ -52,11 +52,11 @@ const TEST_LOGIN_POPUP_FEATURES = 'width=520,height=680';
 // These providers' live logins run through their vendor SDKs, which always use the authorization
 // code flow with PKCE. The test popup must do the same — not the implicit flow — or it would fail
 // (or pass) for a different reason than the real login would.
-const CODE_FLOW_PROVIDERS: readonly string[] = [
+const CODE_FLOW_PROVIDERS: ReadonlySet<string> = new Set([
   AuthProvider.Okta,
   AuthProvider.Auth0,
   AuthProvider.Azure,
-];
+]);
 
 // E2E seam: a real IdP popup cannot run in headless CI, so Playwright injects an
 // id_token under this global key. It is honoured only in Playwright builds, so the
@@ -71,7 +71,7 @@ const popupCandidateFor = (
   securityConfiguration: SecurityConfiguration
 ): AuthenticationConfigurationWithScope => {
   const authConfig = securityConfiguration.authenticationConfiguration;
-  const responseType = CODE_FLOW_PROVIDERS.includes(authConfig.provider)
+  const responseType = CODE_FLOW_PROVIDERS.has(authConfig.provider)
     ? 'code'
     : authConfig.responseType ?? 'id_token';
 

@@ -19,7 +19,7 @@ public class RangerConnectionClassConverter extends ClassConverter {
     RangerConnection rangerConnection =
         (RangerConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(rangerConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
+    tryToConvert("authType", rangerConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
         .ifPresent(rangerConnection::setAuthType);
 
     return rangerConnection;

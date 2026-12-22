@@ -10,20 +10,35 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import type { EdgeData } from '../components/Entity/EntityLineage/EntityLineage.interface';
 import { EntityLineageNodeType, EntityType } from '../enums/entity.enum';
+import type { AddLineage } from '../generated/api/lineage/addLineage';
 import type {
   EdgeDetails,
   LineageData,
   NodeData,
 } from '../interface/lineage.interface';
+import { queryClient } from '../queryClient';
+import { addLineage, deleteLineageEdge } from '../rest/miscAPI';
 import {
+  addLineageHandler,
   parseLineageData,
+  removeLineageHandler,
   withoutLineageEdges,
 } from './EntityLineagePureUtils';
 
 jest.mock('../rest/miscAPI', () => ({
   addLineage: jest.fn(),
   deleteLineageEdge: jest.fn(),
+}));
+
+jest.mock('./ToastUtils', () => ({
+  showErrorToast: jest.fn(),
+}));
+
+jest.mock('./i18next/LocalUtil', () => ({
+  t: (key: string, options?: { count?: number }) =>
+    options?.count === undefined ? key : `${key}:${options.count}`,
 }));
 
 const ROOT = 'svc.db.schema.root';
@@ -144,6 +159,68 @@ describe('parseLineageData', () => {
     ]);
   });
 
+  it('does not count an edge a search revealed as a loaded child', () => {
+    const { nodes } = parseLineageData(
+      lineage(
+        [
+          tableNode(ROOT, 0, { entityDownstreamCount: 3 }),
+          tableNode('svc.a', 1),
+          tableNode('svc.far', 1),
+        ],
+        [
+          lineageEdge(ROOT, 'svc.a'),
+          lineageEdge(ROOT, 'svc.far', { revealed: true }),
+        ]
+      ),
+      ROOT,
+      ROOT
+    );
+
+    const loadMore = nodes.find(
+      (node) => node.type === EntityLineageNodeType.LOAD_MORE
+    );
+
+    expect(loadMore?.pagination_data).toEqual({
+      index: 1,
+      parentId: `id-${ROOT}`,
+      childrenLength: 2,
+    });
+  });
+
+  it('draws a cross edge once both its ends are loaded, without counting it as a child', () => {
+    // a has one child not loaded yet; a -> b is a cross edge, which must not
+    // stand in for that child and hide a's Load more.
+    const { nodes, edges } = parseLineageData(
+      {
+        ...lineage(
+          [
+            tableNode(ROOT, 0, { entityDownstreamCount: 2 }),
+            tableNode('svc.a', 1, { entityDownstreamCount: 1 }),
+            tableNode('svc.b', 1),
+          ],
+          [lineageEdge(ROOT, 'svc.a'), lineageEdge(ROOT, 'svc.b')]
+        ),
+        crossEdges: {
+          ab: lineageEdge('svc.a', 'svc.b'),
+          fromOtherPage: lineageEdge('svc.notLoaded', 'svc.b'),
+        },
+      },
+      ROOT,
+      ROOT
+    );
+
+    expect(
+      edges
+        .filter((e) => e.toEntity.fullyQualifiedName === 'svc.b')
+        .map((e) => e.fromEntity.fullyQualifiedName)
+    ).toEqual([ROOT, 'svc.a']);
+    expect(
+      nodes
+        .filter((node) => node.type === EntityLineageNodeType.LOAD_MORE)
+        .map((node) => node.pagination_data)
+    ).toEqual([{ index: 0, parentId: 'id-svc.a', childrenLength: 1 }]);
+  });
+
   it('adds a load-more node for each side that has fewer edges than its paging count', () => {
     const { nodes, edges } = parseLineageData(
       lineage(
@@ -172,6 +249,7 @@ describe('parseLineageData', () => {
       parentId: `id-${ROOT}`,
       childrenLength: 2,
     });
+    expect(loadMoreNodes[0].displayName).toBe('label.load-more-count:2');
     expect(
       edges.some(
         (e) =>
@@ -247,5 +325,53 @@ describe('withoutLineageEdges', () => {
     const edges = [edge('a', 'x')];
 
     expect(withoutLineageEdges(edges, [])).toEqual(edges);
+  });
+});
+
+describe('lineage writes and the lineage cache', () => {
+  const cachedGraphKey = ['lineage', 'graph', { fqn: ROOT }];
+  const isCachedGraphInvalidated = () =>
+    queryClient.getQueryState(cachedGraphKey)?.isInvalidated;
+  const edgeData: EdgeData = {
+    fromEntity: 'table',
+    fromId: 'id-a',
+    toEntity: 'table',
+    toId: 'id-b',
+  };
+  const newEdge = {
+    edge: {
+      fromEntity: { id: 'id-a', type: 'table' },
+      toEntity: { id: 'id-b', type: 'table' },
+    },
+  } as AddLineage;
+
+  beforeEach(() => {
+    queryClient.setQueryData(cachedGraphKey, { nodes: {} });
+  });
+
+  it('invalidates cached lineage after an edge is added', async () => {
+    (addLineage as jest.Mock).mockResolvedValueOnce({});
+
+    await addLineageHandler(newEdge);
+
+    expect(isCachedGraphInvalidated()).toBe(true);
+  });
+
+  it('invalidates cached lineage after an edge is removed', async () => {
+    (deleteLineageEdge as jest.Mock).mockResolvedValueOnce({});
+
+    await removeLineageHandler(edgeData);
+
+    expect(isCachedGraphInvalidated()).toBe(true);
+  });
+
+  it('keeps cached lineage when the write fails', async () => {
+    (addLineage as jest.Mock).mockRejectedValueOnce(new Error('denied'));
+    (deleteLineageEdge as jest.Mock).mockRejectedValueOnce(new Error('denied'));
+
+    await expect(addLineageHandler(newEdge)).rejects.toThrow('denied');
+    await expect(removeLineageHandler(edgeData)).rejects.toThrow('denied');
+
+    expect(isCachedGraphInvalidated()).toBe(false);
   });
 });

@@ -386,7 +386,7 @@ public class IndependentOntologyReleaseIT extends BaseOntologyApprovalIT {
     Ontology ontology = createOntology(ns);
     OntologyRelease release = capture(ontology, state(ontology).getWorkingRevision());
     Task task = submit(ns, "ontologyRelease", release.getFullyQualifiedName());
-    OpenMetadataException wrapped =
+    OpenMetadataException refused =
         assertThrows(
             OpenMetadataException.class,
             () ->
@@ -396,8 +396,6 @@ public class IndependentOntologyReleaseIT extends BaseOntologyApprovalIT {
                         ontology.getId(),
                         ontology.withReviewers(
                             List.of(SharedEntities.get().USER2.getEntityReference()))));
-    OpenMetadataException refused =
-        wrapped.getCause() instanceof OpenMetadataException cause ? cause : wrapped;
     assertEquals(409, refused.getStatusCode());
     assertTrue(
         refused
@@ -481,24 +479,21 @@ public class IndependentOntologyReleaseIT extends BaseOntologyApprovalIT {
 
   private static void assertMemberReadDenied(
       OpenMetadataClient denied, OntologyRelease release, OntologyConcept concept) {
-    for (String suffix : List.of("", "/" + concept.getId())) {
-      assertEquals(
-          403,
-          assertThrows(
-                  OpenMetadataException.class,
-                  () ->
-                      denied
-                          .getHttpClient()
-                          .execute(
-                              HttpMethod.GET,
-                              "/v1/ontologyReleases/"
-                                  + release.getId()
-                                  + "/members/CONCEPT"
-                                  + suffix,
-                              null,
-                              JsonNode.class))
-              .getStatusCode());
-    }
+    final String members = "/v1/ontologyReleases/" + release.getId() + "/members/CONCEPT";
+    final JsonNode listed =
+        denied.getHttpClient().execute(HttpMethod.GET, members, null, JsonNode.class);
+    assertEquals(0, listed.path("data").size());
+    assertEquals(0, listed.path("paging").path("total").asInt());
+    assertEquals(
+        403,
+        assertThrows(
+                OpenMetadataException.class,
+                () ->
+                    denied
+                        .getHttpClient()
+                        .execute(
+                            HttpMethod.GET, members + "/" + concept.getId(), null, JsonNode.class))
+            .getStatusCode());
   }
 
   private static OntologyReleaseMember member(OntologyRelease release, UUID conceptId) {

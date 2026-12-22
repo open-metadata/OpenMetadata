@@ -19,11 +19,12 @@ import { ArticleSortOption } from '../../../constants/ContextCenter.constants';
 
 export interface ArticlesListToolbarProps {
   quickFilters: ReactNode;
-  sortOptions: ArticleSortOption[];
-  selectedSortId: string;
   hasActiveFilters: boolean;
-  onSortChange: (sortId: string) => void;
   onClearFilters: () => void;
+  // Without sortOptions the toolbar renders no sort dropdown (the Documents list has a fixed order).
+  sortOptions?: ArticleSortOption[];
+  selectedSortId?: string;
+  onSortChange?: (sortId: string) => void;
 }
 
 const ArticlesListToolbar = ({
@@ -36,7 +37,7 @@ const ArticlesListToolbar = ({
 }: ArticlesListToolbarProps) => {
   const { t } = useTranslation();
   const selectedSortLabel =
-    sortOptions.find((option) => option.id === selectedSortId)?.label ?? '';
+    sortOptions?.find((option) => option.id === selectedSortId)?.label ?? '';
 
   return (
     <Box
@@ -57,30 +58,32 @@ const ArticlesListToolbar = ({
             {t('label.clear-entity', { entity: t('label.all') })}
           </Button>
         )}
-        <Dropdown.Root>
-          <Button
-            color="secondary"
-            data-testid="articles-sort-button"
-            iconLeading={Sort}
-            iconTrailing={ChevronDown}
-            size="md">
-            {t(selectedSortLabel)}
-          </Button>
-          <Dropdown.Popover className="tw:w-56">
-            <Dropdown.Menu
-              selectedKeys={[selectedSortId]}
-              selectionMode="single"
-              onAction={(key) => onSortChange(String(key))}>
-              {sortOptions.map((option) => (
-                <Dropdown.Item
-                  id={option.id}
-                  key={option.id}
-                  label={t(option.label)}
-                />
-              ))}
-            </Dropdown.Menu>
-          </Dropdown.Popover>
-        </Dropdown.Root>
+        {sortOptions && (
+          <Dropdown.Root>
+            <Button
+              color="secondary"
+              data-testid="articles-sort-button"
+              iconLeading={Sort}
+              iconTrailing={ChevronDown}
+              size="md">
+              {t(selectedSortLabel)}
+            </Button>
+            <Dropdown.Popover className="tw:w-56">
+              <Dropdown.Menu
+                selectedKeys={selectedSortId ? [selectedSortId] : []}
+                selectionMode="single"
+                onAction={(key) => onSortChange?.(String(key))}>
+                {sortOptions.map((option) => (
+                  <Dropdown.Item
+                    id={option.id}
+                    key={option.id}
+                    label={t(option.label)}
+                  />
+                ))}
+              </Dropdown.Menu>
+            </Dropdown.Popover>
+          </Dropdown.Root>
+        )}
       </Box>
     </Box>
   );

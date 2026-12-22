@@ -8,7 +8,7 @@
 | **Category** | Data display |
 | **Status** | Stable |
 | **Styles** | [`src/styles/components/table.less`](../../src/styles/components/table.less) |
-| **Component** | `@openmetadata/ui-core-components` → `Table` (new work); Ant Design `Table` (legacy) |
+| **Component** | `@openmetadata/ui-core-components` → `Table` (replaced the removed Ant Design `Table`) |
 
 ## Overview
 

@@ -26,12 +26,12 @@ import {
 } from '../../../../../generated/entity/tasks/task';
 import { TaskFormSchema } from '../../../../../rest/taskFormSchemasAPI';
 import { TaskPayload } from '../../../../../rest/tasksAPI';
-import { isDescriptionContentEmpty } from '../../../../../utils/BlockEditorPureUtils';
 import {
   applyTaskFormSchemaDefaults,
   getEditableTaskPayload,
   getTaskTransitionFormSchema,
   getTaskTransitionUiSchema,
+  isTransitionCommentMissing,
 } from '../../../../../utils/TaskFormSchemaUtils';
 import Loader from '../../../../common/Loader/Loader';
 
@@ -124,16 +124,11 @@ const TaskTransitionFormModal: React.FC<TaskTransitionFormModalProps> = ({
 
         return value === undefined || value === null || value === '';
       });
-    // `requiresComment` adds an optional `comment` field; the server still
-    // rejects the transition without one.
-    const isCommentMissing =
-      Boolean(transition?.requiresComment) &&
-      isDescriptionContentEmpty(
-        typeof payload?.comment === 'string' ? payload.comment : ''
-      );
 
-    return isFieldMissing || isCommentMissing;
-  }, [transitionFormSchema, transition, payload]);
+    return (
+      isFieldMissing || isTransitionCommentMissing(schema, transition, payload)
+    );
+  }, [transitionFormSchema, schema, transition, payload]);
 
   const handleConfirm = () => {
     if (isLoading || isMissingRequired) {

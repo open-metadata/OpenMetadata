@@ -1,5 +1,6 @@
 package org.openmetadata.it.tests;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -15,34 +16,43 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.csv.CSVRecord;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.util.ApiAssertions;
 import org.openmetadata.it.util.BulkApi;
 import org.openmetadata.it.util.CustomPropertyValueContract;
 import org.openmetadata.it.util.EntityValidation;
+import org.openmetadata.it.util.LineageCsvExport;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.it.util.UpdateType;
 import org.openmetadata.schema.CreationAudited;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.api.data.CreatePipeline;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.governance.EntityLifecycleStages;
 import org.openmetadata.schema.api.governance.EntityTypeLifecycle;
@@ -52,6 +62,7 @@ import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.auth.JWTTokenExpiry;
+import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
@@ -65,6 +76,8 @@ import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityLineage;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.api.BulkOperationResult;
@@ -76,6 +89,7 @@ import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.Users;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.sdk.services.policies.PolicyService;
 import org.openmetadata.sdk.services.teams.RoleService;
 import org.openmetadata.sdk.services.teams.UserService;
@@ -808,6 +822,169 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
     return JsonUtils.readTree(json);
   }
 
+  /** Where an asset inherits its domain from in the UI's flows: its database, collection or service. */
+  private static final List<String> INHERITANCE_PARENTS =
+      List.of("database", "apiCollection", "service");
+
+  /**
+   * An asset whose domain is inherited from its parent (which also holds a data product) is soft
+   * deleted and restored. The restore succeeds and the asset still inherits the domain, without
+   * having written it as its own: clearing the parent's domain clears the asset's.
+   */
+  @Test
+  void delete_restore_keepsDomainInheritedFromParent(final TestNamespace ns) {
+    if (!supportsSoftDelete || !supportsRestore || !inheritsDomainFromParent()) return;
+    final T created = createEntity(createMinimalRequest(ns));
+    final String id = created.getId().toString();
+    // A service-less type (e.g. Folder) has no parent reference and skips below.
+    final JsonNode parentRef = JsonUtils.valueToTree(created);
+    final JsonNode parent =
+        INHERITANCE_PARENTS.stream()
+            .map(parentRef::path)
+            .filter(JsonNode::isObject)
+            .findFirst()
+            .orElse(null);
+    if (parent == null) return;
+    final DataProduct dataProduct =
+        ns.trackRoot(
+            Entity.DATA_PRODUCT,
+            SdkClients.adminClient()
+                .dataProducts()
+                .create(
+                    new CreateDataProduct()
+                        .withName(ns.prefix("inherited_restore_dp"))
+                        .withDescription("Data product on the restored asset's parent")
+                        .withDomains(List.of(testDomain().getFullyQualifiedName()))));
+    patchParent(
+        parent,
+        String.format(
+            "[{\"op\":\"add\",\"path\":\"/domains\",\"value\":[{\"id\":\"%s\",\"type\":\"domain\"}]},"
+                + "{\"op\":\"add\",\"path\":\"/dataProducts\",\"value\":[{\"id\":\"%s\",\"type\":\"dataProduct\"}]}]",
+            testDomain().getId(), dataProduct.getId()));
+    assertInheritsTestDomain(id);
+
+    deleteEntity(id);
+    restoreEntity(id);
+
+    assertFalse(Boolean.TRUE.equals(getEntity(id).getDeleted()), "Restored entity is live again");
+    assertInheritsTestDomain(id);
+    patchParent(
+        parent,
+        "[{\"op\":\"remove\",\"path\":\"/dataProducts\"},{\"op\":\"remove\",\"path\":\"/domains\"}]");
+    final List<EntityReference> domains = getEntityWithFields(id, "domains").getDomains();
+    assertTrue(
+        domains == null || domains.isEmpty(),
+        "The restore wrote the inherited domain as the asset's own: " + domains);
+  }
+
+  /** Whether the asset takes its parent's domain; a type can inherit without supporting PATCH tests. */
+  protected boolean inheritsDomainFromParent() {
+    return supportsDomains;
+  }
+
+  private void assertInheritsTestDomain(final String id) {
+    final List<EntityReference> domains = getEntityWithFields(id, "domains").getDomains();
+    assertNotNull(domains, "The asset inherits its parent's domain");
+    assertEquals(1, domains.size(), "The asset inherits its parent's domain: " + domains);
+    assertEquals(testDomain().getId(), domains.get(0).getId());
+    assertTrue(Boolean.TRUE.equals(domains.get(0).getInherited()), "The domain is inherited");
+  }
+
+  /** JSON-patches a parent (a database, API collection or service) by its reference. */
+  private void patchParent(final JsonNode parent, final String jsonPatch) {
+    final String type = parent.path("type").asText();
+    final String collection =
+        type.endsWith("Service") ? "services/" + type + "s" : TestUtils.plurializeEntityType(type);
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            "/v1/" + collection + "/" + parent.path("id").asText(),
+            jsonPatch,
+            RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
+  }
+
+  /**
+   * Each change the version page shows is recorded in the changeDescription the server returns for
+   * it: description, tags and domain in one PATCH, then an owner, then a tier, then a soft delete.
+   * The owner and tier PATCHes come from the same admin within the session window, so
+   * EntityRepository.consolidateChanges folds them into the first PATCH's version: this checks
+   * that each change is recorded, not that each gets its own version. The soft delete is a new
+   * version.
+   */
+  @Test
+  void get_versionHistoryRecordsEachChange(final TestNamespace ns) {
+    if (!supportsPatch
+        || !supportsGetByVersion
+        || !supportsTags
+        || !supportsOwners
+        || !supportsSoftDelete) return;
+    final T entity = createEntity(createMinimalRequest(ns));
+    final String id = entity.getId().toString();
+
+    entity.setDescription("Description for newly added service");
+    entity.setTags(List.of(personalDataTagLabel()));
+    final boolean withDomain = supportsDomains && supportsPatchDomains;
+    if (withDomain) {
+      entity.setDomains(List.of(testDomain().getEntityReference()));
+    }
+    final T tagged = patchEntity(id, entity);
+    assertVersionRecords(tagged, "description", "tags");
+    if (withDomain) {
+      assertVersionRecords(tagged, "domains");
+    }
+
+    tagged.setOwners(List.of(testUser1Ref()));
+    final T owned = patchEntity(id, tagged);
+    assertVersionRecords(owned, "owners");
+
+    final TagLabel tier =
+        new TagLabel()
+            .withTagFQN(TIER1)
+            .withSource(TagLabel.TagSource.CLASSIFICATION)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    owned.setTags(List.of(tier, personalDataTagLabel()));
+    final T tiered = patchEntity(id, owned);
+    final ChangeDescription tierChange = assertVersionRecords(tiered, "tags");
+    assertTrue(
+        changedFields(tierChange).stream()
+            .filter(field -> "tags".equals(field.getName()))
+            .anyMatch(field -> String.valueOf(field.getNewValue()).contains(TIER1)),
+        "The tags change names the tier: " + tierChange);
+
+    deleteEntity(id);
+    final T deleted = getEntityIncludeDeleted(id);
+    assertTrue(deleted.getVersion() > tiered.getVersion(), "The soft delete is a new version");
+    final ChangeDescription deleteChange = assertVersionRecords(deleted, "deleted");
+    assertTrue(
+        deleteChange.getFieldsUpdated().stream()
+            .anyMatch(
+                field ->
+                    "deleted".equals(field.getName())
+                        && Boolean.parseBoolean(String.valueOf(field.getNewValue()))),
+        "The version records deleted=true: " + deleteChange);
+  }
+
+  private static List<FieldChange> changedFields(final ChangeDescription change) {
+    return Stream.of(change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
+        .flatMap(fields -> Optional.ofNullable(fields).orElse(List.of()).stream())
+        .toList();
+  }
+
+  /** Reads `entity`'s current version from the history and checks its changeDescription names `fields`. */
+  private ChangeDescription assertVersionRecords(final T entity, final String... fields) {
+    final ChangeDescription change =
+        getVersion(entity.getId(), entity.getVersion()).getChangeDescription();
+    assertNotNull(change, "Version " + entity.getVersion() + " has a changeDescription");
+    final List<String> names = changedFields(change).stream().map(FieldChange::getName).toList();
+    for (final String field : fields) {
+      assertTrue(
+          names.contains(field),
+          "Version " + entity.getVersion() + " records " + field + ": " + names);
+    }
+    return change;
+  }
+
   // ===================================================================
   // OWNER VALIDATION TESTS
   // ===================================================================
@@ -1123,8 +1300,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
     }
 
     Awaitility.await("Wait for entities to be listable")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .atMost(Duration.ofSeconds(15))
         .untilAsserted(
             () -> {
@@ -1156,27 +1333,60 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
   }
 
   @Test
-  void get_entityListWithInvalidPaginationCursors_4xx(TestNamespace ns) {
+  void get_entityListWithNonBase64Cursor_400() {
+    assertListCursorRejected("invalid-cursor-string");
+  }
 
-    // Test with invalid after cursor
+  /** A base64 cursor the server did not issue (not a JSON object of strings) is a client error. */
+  @ParameterizedTest
+  @ValueSource(strings = {"abc", "[1,2]", "null", "{\"name\":1}"})
+  void get_entityListWithInvalidPaginationCursors_400(String decodedCursor) {
+    assertListCursorRejected(encodeCursor(decodedCursor));
+  }
+
+  /** A history cursor is {@code <updatedAt>:<id>}; anything else the server did not issue. */
+  @ParameterizedTest
+  @ValueSource(strings = {"abc", "123:"})
+  void get_entityHistoryWithInvalidCursor_400(String decodedCursor) {
+    Assumptions.assumeTrue(
+        supportsListHistoryByTimestamp,
+        "Entity does not support listEntityHistoryByTimestamp endpoint");
+    OpenMetadataClient client = SdkClients.adminClient();
+    for (String direction : List.of("after", "before")) {
+      String path =
+          "%shistory?startTs=0&endTs=%d&limit=2&%s=%s"
+              .formatted(
+                  getResourcePath(),
+                  System.currentTimeMillis(),
+                  direction,
+                  encodeCursor(decodedCursor));
+      ApiAssertions.assertBadRequest(
+          () -> client.getHttpClient().executeForString(HttpMethod.GET, path, null),
+          "History of %s with %s cursor %s should be a bad request"
+              .formatted(getEntityType(), direction, decodedCursor));
+    }
+  }
+
+  private void assertListCursorRejected(String cursor) {
     org.openmetadata.sdk.models.ListParams paramsAfter =
         new org.openmetadata.sdk.models.ListParams();
-    paramsAfter.setAfter("invalid-cursor-string");
-
-    assertThrows(
-        Exception.class,
+    paramsAfter.setAfter(cursor);
+    ApiAssertions.assertBadRequest(
         () -> listEntities(paramsAfter),
-        "Listing with invalid after cursor should fail");
+        "Listing %s with after cursor %s should be a bad request"
+            .formatted(getEntityType(), cursor));
 
-    // Test with invalid before cursor
     org.openmetadata.sdk.models.ListParams paramsBefore =
         new org.openmetadata.sdk.models.ListParams();
-    paramsBefore.setBefore("invalid-cursor-string");
-
-    assertThrows(
-        Exception.class,
+    paramsBefore.setBefore(cursor);
+    ApiAssertions.assertBadRequest(
         () -> listEntities(paramsBefore),
-        "Listing with invalid before cursor should fail");
+        "Listing %s with before cursor %s should be a bad request"
+            .formatted(getEntityType(), cursor));
+  }
+
+  private static String encodeCursor(String decodedCursor) {
+    return Base64.getUrlEncoder().encodeToString(decodedCursor.getBytes(StandardCharsets.UTF_8));
   }
 
   @Test
@@ -2477,8 +2687,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
 
     Awaitility.await("Wait for minimal data product PATCH to update search-backed assets")
         .atMost(Duration.ofSeconds(60))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -3048,7 +3258,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
     assertAsyncDeleteAccepted(entity, true);
     Awaitility.await("async hard delete of " + entity.getName())
         .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofMillis(500))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .untilAsserted(
             () -> {
               final OpenMetadataException gone =
@@ -3068,7 +3279,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
     assertAsyncDeleteAccepted(entity, false);
     Awaitility.await("async soft delete of " + entity.getName())
         .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofMillis(500))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .until(() -> readIncludingDeleted(entityId).path("deleted").asBoolean());
 
     restoreEntity(entityId);
@@ -3966,7 +4178,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
       String entityId = entity.getId().toString();
       Awaitility.await("Description should be bulk updated")
           .atMost(Duration.ofSeconds(60))
-          .pollInterval(Duration.ofMillis(500))
+          .pollDelay(Duration.ZERO)
+          .pollInterval(Duration.ofMillis(200))
           .untilAsserted(
               () -> {
                 T refetched = getEntity(entityId);
@@ -4092,12 +4305,100 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
             new AddLineage().withEdge(new EntitiesEdge().withFromEntity(from).withToEntity(to)));
 
     assertLineageEdgeVisibleFromBothEnds(from, to);
-    SdkClients.adminClient()
-        .lineage()
-        .deleteLineage(from.getType() + ":" + from.getId(), to.getType() + ":" + to.getId());
+    deleteLineageEdge(from, to);
     assertFalse(
         hasLineageEdge(fetchEntityLineage(from, "0", "1").getDownstreamEdges(), from, to),
         "Deleted lineage edge must not be returned");
+  }
+
+  /**
+   * Test: an edge between two entities of this type carries a pipeline, the lineage CSV export
+   * (the async export the lineage page runs) lists it with the pipeline and both ends' services,
+   * and deleting the edge removes it.
+   */
+  @Test
+  void testLineagePipelineExportAndRemoval(TestNamespace ns) {
+    Assumptions.assumeTrue(supportsLineage, getEntityType() + " does not run lineage tests");
+    T upstream = createEntity(createRequest(ns.prefix("pipelineEdgeUpstream"), ns));
+    T downstream = createEntity(createMinimalRequest(ns));
+    EntityReference from = lineageReference(upstream);
+    EntityReference to = lineageReference(downstream);
+    Pipeline pipeline = createLineagePipeline(ns);
+
+    SdkClients.adminClient()
+        .lineage()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(from)
+                        .withToEntity(to)
+                        .withLineageDetails(
+                            new LineageDetails().withPipeline(pipeline.getEntityReference()))));
+
+    assertEquals(pipeline.getId(), storedEdgePipelineId(from, to));
+    assertExportedPipelineRow(upstream, downstream, pipeline);
+    deleteLineageEdge(from, to);
+    assertFalse(
+        hasLineageEdge(fetchEntityLineage(from, "0", "1").getDownstreamEdges(), from, to),
+        "Deleted lineage edge must not be returned");
+  }
+
+  private Pipeline createLineagePipeline(TestNamespace ns) {
+    return SdkClients.adminClient()
+        .pipelines()
+        .create(
+            new CreatePipeline()
+                .withName(ns.prefix("lineageEdgePipeline"))
+                .withService(PipelineServiceTestFactory.createAirflow(ns).getFullyQualifiedName()));
+  }
+
+  private UUID storedEdgePipelineId(EntityReference from, EntityReference to) {
+    return fetchEntityLineage(from, "0", "1").getDownstreamEdges().stream()
+        .filter(edge -> to.getId().equals(edge.getToEntity()))
+        .findFirst()
+        .map(edge -> edge.getLineageDetails().getPipeline().getId())
+        .orElse(null);
+  }
+
+  private void assertExportedPipelineRow(T upstream, T downstream, Pipeline pipeline) {
+    CSVRecord row =
+        // Polls until search has indexed the edge, so the export lists it. Longer than one
+        // LineageCsvExport call, which re-runs only an export whose result the server released
+        // (404); a failed job or any other status fails the test instead of being retried here.
+        Awaitility.await("lineage export lists the " + getEntityType() + " edge")
+            .atMost(Duration.ofMinutes(5))
+            .pollDelay(Duration.ZERO)
+            .pollInterval(Duration.ofMillis(500))
+            .until(
+                () ->
+                    LineageCsvExport.edgeRows(
+                        getEntityType(),
+                        upstream.getFullyQualifiedName(),
+                        downstream.getFullyQualifiedName()),
+                rows -> !rows.isEmpty())
+            .getFirst();
+    assertAll(
+        () -> assertEquals(pipeline.getName(), row.get("pipelineName")),
+        () -> assertEquals(lineageServiceName(upstream), row.get("fromServiceName")),
+        () -> assertEquals(lineageServiceType(upstream), row.get("fromServiceType")),
+        () -> assertEquals(lineageServiceName(downstream), row.get("toServiceName")),
+        () -> assertEquals(lineageServiceType(downstream), row.get("toServiceType")));
+  }
+
+  /** The export writes an empty cell for an entity without a service, such as a metric. */
+  private static String lineageServiceName(EntityInterface<?> entity) {
+    return Optional.ofNullable(entity.getService()).map(EntityReference::getName).orElse("");
+  }
+
+  private static String lineageServiceType(EntityInterface<?> entity) {
+    return JsonUtils.valueToTree(entity).path("serviceType").asText("");
+  }
+
+  private static void deleteLineageEdge(EntityReference from, EntityReference to) {
+    SdkClients.adminClient()
+        .lineage()
+        .deleteLineage(from.getType() + ":" + from.getId(), to.getType() + ":" + to.getId());
   }
 
   private EntityReference lineageReference(T entity) {
@@ -4793,8 +5094,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
 
     Awaitility.await()
         .atMost(Duration.ofSeconds(180))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -4855,8 +5156,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
 
     Awaitility.await()
         .atMost(Duration.ofSeconds(180))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(3))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -5082,8 +5383,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
         continue;
       }
       Awaitility.await("Async bulk-created entity " + fqn + " visible by name")
-          .pollDelay(Duration.ofMillis(200))
-          .pollInterval(Duration.ofMillis(500))
+          .pollDelay(Duration.ZERO)
+          .pollInterval(Duration.ofMillis(200))
           .atMost(Duration.ofSeconds(60))
           .ignoreExceptions()
           .until(
@@ -5895,12 +6196,18 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
   // ===================================================================
 
   private boolean hasField(String setter, Class<?> paramType) {
+    boolean found = false;
     try {
-      createMinimalRequest(new TestNamespace("__probe__")).getClass().getMethod(setter, paramType);
-      return true;
-    } catch (NoSuchMethodException e) {
-      return false;
+      // Tag the probe namespace with the test class name so subclasses with shared class-level
+      // fixtures reuse their shared parent instead of creating and leaking a fresh root entity.
+      createMinimalRequest(new TestNamespace(getClass().getSimpleName()))
+          .getClass()
+          .getMethod(setter, paramType);
+      found = true;
+    } catch (NoSuchMethodException ignored) {
+      found = false;
     }
+    return found;
   }
 
   private <V> void invoke(K request, String setter, Class<V> paramType, V value) {
@@ -6318,8 +6625,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
 
     // Poll until entity appears in search index (async indexing may take time)
     Awaitility.await("Wait for entity to appear in search index")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .atMost(Duration.ofSeconds(180))
         .ignoreExceptions()
         .untilAsserted(
@@ -6346,8 +6653,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
 
     // Poll until entity appears in search index before delete
     Awaitility.await("Wait for entity to appear in search index")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .atMost(Duration.ofSeconds(180))
         .ignoreExceptions()
         .untilAsserted(
@@ -6382,8 +6689,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
 
     // Poll until entity appears in search index
     Awaitility.await("Wait for entity to appear in search index")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .atMost(Duration.ofSeconds(180))
         .ignoreExceptions()
         .untilAsserted(
@@ -6410,8 +6717,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
 
     // First wait for entity to appear in search index
     Awaitility.await("Wait for entity to appear in search index")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .atMost(Duration.ofSeconds(180))
         .ignoreExceptions()
         .untilAsserted(
@@ -6429,8 +6736,8 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
 
     // Wait for updated entity to be reflected in search
     Awaitility.await("Wait for search to reflect update")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
         .atMost(Duration.ofSeconds(180))
         .ignoreExceptions()
         .untilAsserted(
@@ -6541,6 +6848,26 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
   protected String searchEntities() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     return client.search().query("*").index(getSearchIndexName()).execute();
+  }
+
+  /**
+   * Hard deletes an indexed entity and waits for its search document to go: the pickers that
+   * search this index (owners, tags, glossary terms) must stop offering it.
+   */
+  protected void assertHardDeleteRemovesSearchDocument(TestNamespace ns) {
+    final String entityId = createEntity(createSearchRequest(ns)).getId().toString();
+    awaitSearchDocument(entityId, true);
+    hardDeleteEntity(entityId);
+    awaitSearchDocument(entityId, false);
+  }
+
+  private void awaitSearchDocument(String entityId, boolean isIndexed) {
+    Awaitility.await("search document " + entityId + (isIndexed ? " indexed" : " removed"))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(200))
+        .atMost(Duration.ofSeconds(120))
+        .ignoreExceptions()
+        .untilAsserted(() -> assertEquals(isIndexed, searchForEntity(entityId).contains(entityId)));
   }
 
   // ===================================================================

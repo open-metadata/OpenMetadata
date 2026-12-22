@@ -135,6 +135,8 @@ def instantiate(sqa_type):
         Time(),
         CustomTimestamp(),
         CustomTime(),
+        mysql.BIT(),
+        mysql.YEAR(),
         Boolean(),
         UUIDString(),
         Interval(),

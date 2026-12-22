@@ -258,12 +258,10 @@ public class SearchListFilterTest {
     JsonNode actual = parse(searchListFilter.getCondition(Entity.CONTEXT_MEMORY));
 
     assertTrue(actual.at("/query/bool/filter/0/term/pinned").asBoolean());
-    assertEquals(
-        "asset-1",
-        actual.at("/query/bool/filter/1/bool/should/0/terms/primaryEntity.id/0").asText());
-    assertEquals(
-        "asset-2",
-        actual.at("/query/bool/filter/1/bool/should/0/terms/primaryEntity.id/1").asText());
+    JsonNode primaryMatch = actual.at("/query/bool/filter/1/bool/should/0/bool");
+    assertEquals("asset-1", primaryMatch.at("/filter/terms/primaryEntity.id/0").asText());
+    assertEquals("asset-2", primaryMatch.at("/filter/terms/primaryEntity.id/1").asText());
+    assertTrue(primaryMatch.at("/must_not/term/primaryEntity.deleted").asBoolean());
     assertEquals(
         "relatedEntities", actual.at("/query/bool/filter/1/bool/should/1/nested/path").asText());
     assertEquals(
@@ -289,7 +287,7 @@ public class SearchListFilterTest {
     searchListFilter.addQueryParam("tier", "Tier.Tier1");
     searchListFilter.addQueryParam("serviceName", "sample-service");
     searchListFilter.addQueryParam("dataQualityDimension", "Accuracy");
-    searchListFilter.addQueryParam("followedBy", "follower-id");
+    searchListFilter.addQueryParam("followedTableIds", "table-1,table-2");
 
     String actual = searchListFilter.getCondition(Entity.TEST_CASE);
 
@@ -309,7 +307,17 @@ public class SearchListFilterTest {
     assertTrue(actual.contains("{\"term\":{\"tier.tagFQN\":\"tier.tier1\"}}"));
     assertTrue(actual.contains("{\"term\": {\"service.name\": \"sample-service\"}}"));
     assertTrue(actual.contains("{\"term\": {\"dataQualityDimensionName\": \"Accuracy\"}}"));
-    assertTrue(actual.contains("{\"term\": {\"followers.keyword\": \"follower-id\"}}"));
+    assertTrue(actual.contains("{\"terms\": {\"table.id\": [\"table-1\",\"table-2\"]}}"));
+  }
+
+  @Test
+  void testTestCaseConditionMatchesNoTestWhenTheFollowerFollowsNoTable() {
+    SearchListFilter searchListFilter = new SearchListFilter();
+    searchListFilter.addQueryParam("followedTableIds", "");
+
+    String actual = searchListFilter.getCondition(Entity.TEST_CASE);
+
+    assertTrue(actual.contains("{\"terms\": {\"table.id\": []}}"));
   }
 
   @Test

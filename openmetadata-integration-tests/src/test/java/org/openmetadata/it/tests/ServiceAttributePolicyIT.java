@@ -39,6 +39,7 @@ import org.openmetadata.it.factories.MlModelServiceTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.factories.SearchServiceTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
+import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
@@ -55,7 +56,6 @@ import org.openmetadata.schema.api.data.CreateSearchIndex;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.data.CreateTopic;
 import org.openmetadata.schema.api.policies.CreatePolicy;
-import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.api.services.DatabaseConnection;
 import org.openmetadata.schema.api.teams.CreateRole;
@@ -70,8 +70,6 @@ import org.openmetadata.schema.entity.services.ServiceAttributes;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.services.connections.database.PostgresConnection;
-import org.openmetadata.schema.settings.Settings;
-import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
@@ -85,7 +83,6 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
-import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.sdk.services.EntityServiceBase;
 
 /**
@@ -1219,47 +1216,12 @@ public class ServiceAttributePolicyIT {
     return fqns;
   }
 
-  private boolean enableSearchAccessControl(OpenMetadataClient admin) throws Exception {
-    String settingsJson =
-        admin
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.GET,
-                "/v1/system/settings/" + SettingsType.SEARCH_SETTINGS.value(),
-                null,
-                RequestOptions.builder().build());
-    Settings settings = MAPPER.readValue(settingsJson, Settings.class);
-    SearchSettings searchConfig =
-        MAPPER.convertValue(settings.getConfigValue(), SearchSettings.class);
-    boolean original =
-        Boolean.TRUE.equals(searchConfig.getGlobalSettings().getEnableAccessControl());
-    searchConfig.getGlobalSettings().setEnableAccessControl(true);
-    Settings updated =
-        new Settings().withConfigType(SettingsType.SEARCH_SETTINGS).withConfigValue(searchConfig);
-    admin
-        .getHttpClient()
-        .executeForString(
-            HttpMethod.PUT,
-            "/v1/system/settings",
-            MAPPER.writeValueAsString(updated),
-            RequestOptions.builder().build());
-    return original;
+  private boolean enableSearchAccessControl(OpenMetadataClient admin) {
+    return RbacPreferencesFixture.enforce(admin, RbacPreferencesFixture.Surface.SEARCH, true);
   }
 
   private void restoreSearchAccessControl(OpenMetadataClient admin, boolean original) {
-    if (!original) {
-      try {
-        admin
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.PUT,
-                "/v1/system/settings/reset/" + SettingsType.SEARCH_SETTINGS.value(),
-                null,
-                RequestOptions.builder().build());
-      } catch (OpenMetadataException ignored) {
-        // Best-effort restore: the next test re-reads the setting rather than trusting this.
-      }
-    }
+    RbacPreferencesFixture.enforce(admin, RbacPreferencesFixture.Surface.SEARCH, original);
   }
 
   private void drain(Deque<Runnable> cleanup) {

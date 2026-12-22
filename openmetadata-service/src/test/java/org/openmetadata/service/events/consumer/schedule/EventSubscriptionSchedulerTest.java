@@ -171,8 +171,8 @@ class EventSubscriptionSchedulerTest {
   @DisplayName("An alert whose tick ended past its next slot runs one interval after that tick")
   void testLateAlertTriggerRestartsOneIntervalAfterTheTick() {
     EventSubscription subscription = subscription(60);
-    OperableTrigger stored = (OperableTrigger) AlertJobs.trigger(subscription);
-    stored.setNextFireTime(new Date(NOW - Duration.ofMinutes(3).toMillis()));
+    OperableTrigger stored =
+        firedAlertTrigger(subscription, NOW - Duration.ofMinutes(3).toMillis());
 
     SimpleTrigger restarted =
         (SimpleTrigger) AlertJobs.restarted(stored, subscription, NOW).orElseThrow();
@@ -189,18 +189,26 @@ class EventSubscriptionSchedulerTest {
   @DisplayName("An alert whose next slot is still ahead keeps its timetable")
   void testOnTimeAlertTriggerIsLeftAlone() {
     EventSubscription subscription = subscription(60);
-    OperableTrigger stored = (OperableTrigger) AlertJobs.trigger(subscription);
-    stored.setNextFireTime(new Date(NOW + 30_000L));
+    OperableTrigger stored = firedAlertTrigger(subscription, NOW + 30_000L);
 
     assertTrue(AlertJobs.restarted(stored, subscription, NOW).isEmpty());
+  }
+
+  @Test
+  @DisplayName("A save during the tick writes a trigger that is due at once, not behind")
+  void testTriggerSavedDuringTheTickStaysDueAtOnce() {
+    EventSubscription subscription = subscription(60);
+    OperableTrigger savedDuringTheTick = (OperableTrigger) AlertJobs.trigger(subscription);
+    savedDuringTheTick.setNextFireTime(new Date(NOW - 5_000L));
+
+    assertTrue(AlertJobs.restarted(savedDuringTheTick, subscription, NOW).isEmpty());
   }
 
   @Test
   @DisplayName("A switched-off or deleted alert is not restarted")
   void testAlertWithNothingToScheduleIsNotRestarted() {
     EventSubscription subscription = subscription(60);
-    OperableTrigger stored = (OperableTrigger) AlertJobs.trigger(subscription);
-    stored.setNextFireTime(new Date(NOW - 60_000L));
+    OperableTrigger stored = firedAlertTrigger(subscription, NOW - 60_000L);
 
     assertTrue(AlertJobs.restarted(stored, subscription.withEnabled(false), NOW).isEmpty());
     assertTrue(AlertJobs.restarted(stored, null, NOW).isEmpty());
@@ -217,6 +225,15 @@ class EventSubscriptionSchedulerTest {
     assertEquals(new Date(NOW + 5_000L), stored.getStartTime());
     assertEquals(auditTriggerKey(), stored.getKey());
     assertTrue(AuditLogSchedule.restarted(aheadBy(Duration.ofSeconds(3)), NOW).isEmpty());
+  }
+
+  @Test
+  @DisplayName("The audit log trigger a starting server re-armed during a run stays due at once")
+  void testAuditLogTriggerReArmedDuringTheRunStaysDueAtOnce() {
+    OperableTrigger reArmed = auditTrigger();
+    reArmed.setNextFireTime(new Date(NOW - 1_000L));
+
+    assertTrue(AuditLogSchedule.restarted(reArmed, NOW).isEmpty());
   }
 
   @Test
@@ -365,13 +382,26 @@ class EventSubscriptionSchedulerTest {
     return auditTriggerNextFiringAt(NOW + ahead.toMillis());
   }
 
+  // A trigger that has fired, as the one a run was started from.
   private static Trigger auditTriggerNextFiringAt(long at) {
-    OperableTrigger trigger =
-        (OperableTrigger)
-            TriggerBuilder.newTrigger()
-                .withIdentity(auditTriggerKey())
-                .withSchedule(SimpleScheduleBuilder.repeatSecondlyForever(5))
-                .build();
+    OperableTrigger trigger = auditTrigger();
+    trigger.setPreviousFireTime(new Date(at - 5_000L));
+    trigger.setNextFireTime(new Date(at));
+    return trigger;
+  }
+
+  private static OperableTrigger auditTrigger() {
+    return (OperableTrigger)
+        TriggerBuilder.newTrigger()
+            .withIdentity(auditTriggerKey())
+            .withSchedule(SimpleScheduleBuilder.repeatSecondlyForever(5))
+            .build();
+  }
+
+  private static OperableTrigger firedAlertTrigger(EventSubscription subscription, long at) {
+    OperableTrigger trigger = (OperableTrigger) AlertJobs.trigger(subscription);
+    trigger.setPreviousFireTime(
+        new Date(at - Duration.ofSeconds(subscription.getPollInterval()).toMillis()));
     trigger.setNextFireTime(new Date(at));
     return trigger;
   }

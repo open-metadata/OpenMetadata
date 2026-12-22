@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.common.utils.CommonUtil;
@@ -51,6 +52,8 @@ import org.openmetadata.service.util.LineageUtil;
 
 @Slf4j
 public class EsUtils {
+  private static final List<String> LINEAGE_HIT_SORT_FIELDS =
+      List.of("name.keyword", FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD);
 
   private static final ObjectMapper mapper;
   private static final JacksonJsonpMapper jsonpMapper;
@@ -116,13 +119,19 @@ public class EsUtils {
         : DOWNSTREAM_ENTITY_RELATIONSHIP_KEY;
   }
 
+  /**
+   * One page of {@code index}, sorted by name. {@code callerAccess} wraps the whole query, the
+   * query filter included, so the offset, the page and the total count the same documents, and a
+   * query filter that cannot be parsed never drops it.
+   */
   public static SearchResponse<JsonData> searchEntitiesWithLimitOffset(
       ElasticsearchClient client,
       String index,
       String queryFilter,
       int offset,
       int limit,
-      boolean deleted)
+      boolean deleted,
+      UnaryOperator<Query> callerAccess)
       throws IOException {
     Query baseQuery =
         Query.of(q -> q.term(t -> t.field("deleted").value(!nullOrEmpty(deleted) && deleted)));
@@ -132,7 +141,7 @@ public class EsUtils {
             .index(index)
             .from(offset)
             .size(limit)
-            .query(baseQuery)
+            .query(callerAccess.apply(withQueryFilter(baseQuery, queryFilter)))
             .sort(
                 s ->
                     s.field(
@@ -140,22 +149,6 @@ public class EsUtils {
                             f.field("name.keyword")
                                 .order(SortOrder.Asc)
                                 .unmappedType(FieldType.Keyword)));
-
-    // Apply query filter if present
-    if (!nullOrEmpty(queryFilter) && !queryFilter.equals("{}")) {
-      try {
-        Query filterQuery;
-        if (queryFilter.trim().startsWith("{")) {
-          String queryToProcess = parseJsonQuery(queryFilter);
-          filterQuery = Query.of(q -> q.withJson(new StringReader(queryToProcess)));
-        } else {
-          filterQuery = Query.of(q -> q.queryString(qs -> qs.query(queryFilter)));
-        }
-        searchRequestBuilder.query(q -> q.bool(b -> b.must(baseQuery).filter(filterQuery)));
-      } catch (Exception ex) {
-        LOG.error("Error parsing query_filter from query parameters, ignoring filter", ex);
-      }
-    }
 
     Timer.Sample searchTimerSample = RequestLatencyContext.startSearchOperation();
     try {
@@ -165,6 +158,25 @@ public class EsUtils {
         RequestLatencyContext.endSearchOperation(searchTimerSample);
       }
     }
+  }
+
+  private static Query withQueryFilter(Query baseQuery, String queryFilter) {
+    Query query = baseQuery;
+    if (!nullOrEmpty(queryFilter) && !queryFilter.equals("{}")) {
+      try {
+        Query filterQuery;
+        if (queryFilter.trim().startsWith("{")) {
+          String queryToProcess = parseJsonQuery(queryFilter);
+          filterQuery = Query.of(q -> q.withJson(new StringReader(queryToProcess)));
+        } else {
+          filterQuery = Query.of(q -> q.queryString(qs -> qs.query(queryFilter)));
+        }
+        query = Query.of(q -> q.bool(b -> b.must(baseQuery).filter(filterQuery)));
+      } catch (Exception ex) {
+        LOG.error("Error parsing query_filter from query parameters, ignoring filter", ex);
+      }
+    }
+    return query;
   }
 
   public static Map<String, Object> searchEREntityByKey(
@@ -487,6 +499,14 @@ public class EsUtils {
     searchRequestBuilder.query(restrictToOrgWideMemories(baseQuery));
     searchRequestBuilder.from(from);
     searchRequestBuilder.size(size);
+    // A node's children page by name, then fqnHash, matching the upstream slice and the UI
+    // layout (ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order).
+    for (String sortField : LINEAGE_HIT_SORT_FIELDS) {
+      searchRequestBuilder.sort(
+          sort ->
+              sort.field(
+                  f -> f.field(sortField).order(SortOrder.Asc).unmappedType(FieldType.Keyword)));
+    }
 
     // Add aggregation if needed
     if (!nullOrEmpty(aggName)) {

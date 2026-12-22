@@ -181,6 +181,22 @@ describe('ServiceInsightsTabUtils', () => {
       expect(result.currentPercentage).toBe(20);
       expect(result.numberOfDays).toBe(1);
     });
+
+    it('should report no change when there is only one day of data', () => {
+      const formatter = getPlatformInsightsChartDataFormattingMethod({
+        [SystemChartType.DescriptionCoverage]: {
+          results: [
+            { day: 1734480000000, count: 66.66, group: 'g', term: 't' },
+          ],
+        },
+      } as unknown as Record<SystemChartType, DataInsightCustomChartResult>);
+
+      const result = formatter(SystemChartType.DescriptionCoverage);
+
+      expect(result.currentPercentage).toBe(66.7);
+      expect(result.percentageChange).toBeUndefined();
+      expect(result.numberOfDays).toBe(0);
+    });
   });
 
   describe('getFormattedTotalAssetsDataFromSocketData', () => {

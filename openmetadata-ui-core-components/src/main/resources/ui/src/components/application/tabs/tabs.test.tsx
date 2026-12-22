@@ -224,3 +224,24 @@ describe('useTabItemState', () => {
     });
   });
 });
+
+describe('Tabs.List xs size', () => {
+  it('renders compact button-border tabs with a tighter list', () => {
+    render(
+      <Tabs defaultSelectedKey="AND">
+        <Tabs.List aria-label="Conjunction" size="xs" type="button-border">
+          <Tabs.Item id="AND">AND</Tabs.Item>
+          <Tabs.Item id="OR">OR</Tabs.Item>
+        </Tabs.List>
+      </Tabs>
+    );
+
+    expect(screen.getByRole('tab', { name: 'AND' })).toHaveClass(
+      'tw:text-xs',
+      'tw:py-1',
+      'tw:px-2'
+    );
+    expect(screen.getByRole('tablist')).toHaveClass('tw:p-0.5');
+    expect(screen.getByRole('tablist')).not.toHaveClass('tw:p-1');
+  });
+});

@@ -50,6 +50,38 @@ class OwlProfileGuardTest {
   private static final URI HAS_CATEGORY = URI.create("https://example.org/hasCategory");
 
   @Test
+  void functionalEditorValidatesOneAxiomAndUsesTheDeclaredPropertyKind() {
+    final var ontology =
+        new OwlProfileGuard(iri -> new OntologyProperty().withKind(OntologyPropertyKind.DATA));
+    final var axiom =
+        new OntologyAxiom().withAxiomType(OntologyAxiomType.OWL_AXIOM).withSubjectIri(PRODUCT);
+    assertFalse(
+        ontology
+            .validate(
+                axiom.withFunctionalSyntax(
+                    "ObjectPropertyAssertion(<"
+                        + HAS_CATEGORY
+                        + "> <"
+                        + PRODUCT
+                        + "> <"
+                        + CATEGORY
+                        + ">)"))
+            .getValid());
+    assertFalse(
+        ontology
+            .validate(
+                axiom.withFunctionalSyntax(
+                    "Declaration(Class(<" + PRODUCT + ">)) Declaration(Class(<" + CATEGORY + ">))"))
+            .getValid());
+    assertTrue(
+        ontology
+            .validate(
+                axiom.withFunctionalSyntax(
+                    "AnnotationAssertion(rdfs:label <" + PRODUCT + "> \"Produit\"@fr)"))
+            .getValid());
+  }
+
+  @Test
   void everyAxiomRequiresASubject() {
     assertFalse(
         new OwlProfileGuard(iri -> null)
@@ -155,6 +187,11 @@ class OwlProfileGuardTest {
   @EnumSource(OntologyAxiomType.class)
   void acceptsEverySupportedAxiomShape(OntologyAxiomType type) {
     OntologyAxiom axiom = classAxiom(namedClass(CATEGORY)).withAxiomType(type);
+    if (type == OntologyAxiomType.OWL_AXIOM) {
+      axiom
+          .withExpressions(List.of())
+          .withFunctionalSyntax("DisjointClasses(<" + PRODUCT + "> <" + CATEGORY + ">)");
+    }
     if (type == OntologyAxiomType.OBJECT_PROPERTY_ASSERTION) {
       axiom.withExpressions(List.of()).withPropertyIri(HAS_CATEGORY).withTargetIri(CATEGORY);
     } else if (type == OntologyAxiomType.DATA_PROPERTY_ASSERTION) {

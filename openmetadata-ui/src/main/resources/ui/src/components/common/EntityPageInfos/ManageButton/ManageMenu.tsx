@@ -19,7 +19,7 @@ import { isValidElement, Key, ReactNode, useCallback, useMemo } from 'react';
 import { useIsLimitReached } from '../../../../context/LimitsProvider/useLimitsStore';
 
 /**
- * Click payload handed to an item's `onClick`. Mirrors the antd menu info the
+ * Click payload handed to an item's `onClick`. Keeps the `{ key, keyPath, domEvent }` shape the
  * existing item builders were written against (several call
  * `e.domEvent.stopPropagation()`); core menu items already stop propagation,
  * so the DOM-event half is a no-op.
@@ -70,7 +70,7 @@ const isLegacyMenuItem = (item: unknown): item is LegacyMenuItem =>
   typeof item === 'object' && item !== null && 'key' in item && 'label' in item;
 
 /**
- * Adapts antd-shaped menu items (`{ key, label, onClick, disabled }`), which
+ * Adapts plain menu-item objects (`{ key, label, onClick, disabled }`), which
  * entity pages still build for `extraDropdownContent`; dividers and other
  * non-item entries are dropped.
  */

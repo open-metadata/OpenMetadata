@@ -1,21 +1,36 @@
 package org.openmetadata.service.jdbi3;
 
+import static java.util.stream.Collectors.joining;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.openmetadata.service.Entity.TEST_CASE;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.tests.ResultSummary;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestSuite;
@@ -25,7 +40,10 @@ import org.openmetadata.schema.tests.type.TestSummary;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
+import org.openmetadata.service.events.lifecycle.EntityLifecycleEventHandler;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.util.EntityUtil;
 
 class TestSuiteRepositoryTest {
 
@@ -200,6 +218,125 @@ class TestSuiteRepositoryTest {
           summary.getColumnTestSummary().stream()
               .map(ColumnTestSummaryDefinition::getEntityLink)
               .toList());
+    }
+  }
+
+  /**
+   * A logical suite, a data contract's among them, is hard deleted outside the generic delete
+   * path, so it prepares the lifecycle handlers itself: before its rows are removed, with the
+   * cleanup run once they are gone. The vector handler deletes the suite's chunks there.
+   */
+  @Test
+  void aLogicalSuiteHardDeletePreparesTheHandlersBeforeItsRowsAreRemoved() {
+    List<String> steps = new ArrayList<>();
+    EntityLifecycleEventDispatcher dispatcher = EntityLifecycleEventDispatcher.getInstance();
+    CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    when(collectionDAO.relationshipDAO())
+        .thenReturn(mock(CollectionDAO.EntityRelationshipDAO.class));
+    Entity.setCollectionDAO(collectionDAO);
+    TestSuite suite =
+        new TestSuite()
+            .withId(UUID.randomUUID())
+            .withName("orders_contract_suite")
+            .withFullyQualifiedName("orders_contract_suite")
+            .withBasic(false);
+    try {
+      TestSuiteRepository suites = spy(new TestSuiteRepository());
+      doNothing().when(suites).preDelete(any(), anyString(), anyBoolean());
+      doReturn(suite).when(suites).setFieldsInternal(any(), any());
+      doAnswer(call -> steps.add("rows removed")).when(suites).cleanup(anyString(), any());
+      dispatcher.registerHandler(new RecordingHandler(steps));
+
+      suites.deleteLogicalTestSuite("admin", suite, true);
+
+      String deleted = suite.getId().toString();
+      assertEquals(List.of("prepare " + deleted, "rows removed", "clean up " + deleted), steps);
+    } finally {
+      dispatcher.unregisterHandler(RecordingHandler.NAME);
+      dispatcher.unregisterHandler("TestSuitePipelineStatusHandler");
+      Entity.setCollectionDAO(null);
+      Entity.cleanup();
+    }
+  }
+
+  /**
+   * A reconcile page reads suites for their owners and domains. The test cases of a suite, which
+   * can number thousands, are loaded only for a caller that asks for them.
+   */
+  @Test
+  void aBulkReadOfOwnersAndDomainsDoesNotLoadTheTestCases() {
+    final CollectionDAO.EntityRelationshipDAO relationships =
+        mock(CollectionDAO.EntityRelationshipDAO.class);
+
+    final List<TestSuite> read = bulkRead(relationships, Set.of("owners", "domains"));
+
+    verify(relationships, never()).findToBatch(anyList(), anyInt(), anyString(), anyString());
+    assertNull(read.getFirst().getTests());
+  }
+
+  @Test
+  void aBulkReadThatAsksForTestsLoadsThemAndNeverLeavesThemNull() {
+    final CollectionDAO.EntityRelationshipDAO relationships =
+        mock(CollectionDAO.EntityRelationshipDAO.class);
+
+    final List<TestSuite> read = bulkRead(relationships, Set.of("tests"));
+
+    verify(relationships).findToBatch(anyList(), anyInt(), eq(Entity.TEST_SUITE), eq(TEST_CASE));
+    assertEquals(List.of(), read.getFirst().getTests());
+  }
+
+  private static List<TestSuite> bulkRead(
+      final CollectionDAO.EntityRelationshipDAO relationships, final Set<String> fieldNames) {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    when(collectionDAO.relationshipDAO()).thenReturn(relationships);
+    Entity.setCollectionDAO(collectionDAO);
+    final List<TestSuite> suites =
+        List.of(
+            new TestSuite()
+                .withId(UUID.randomUUID())
+                .withName("suite")
+                .withFullyQualifiedName("suite")
+                .withBasic(false));
+    try {
+      final TestSuiteRepository repository = spy(new TestSuiteRepository());
+      doNothing().when(repository).fetchAndSetFields(anyList(), any());
+      repository.setFieldsInBulk(new EntityUtil.Fields(fieldNames), suites);
+    } finally {
+      Entity.setCollectionDAO(null);
+      Entity.cleanup();
+    }
+    return suites;
+  }
+
+  private static final class RecordingHandler implements EntityLifecycleEventHandler {
+    private static final String NAME = "TestSuiteRepositoryTest-recording";
+    private final List<String> steps;
+
+    private RecordingHandler(List<String> steps) {
+      this.steps = steps;
+    }
+
+    @Override
+    public Runnable prepareHardDelete(List<? extends EntityInterface<?>> entities) {
+      String deleted =
+          entities.stream().map(entity -> entity.getId().toString()).collect(joining(","));
+      steps.add("prepare " + deleted);
+      return () -> steps.add("clean up " + deleted);
+    }
+
+    @Override
+    public String getHandlerName() {
+      return NAME;
+    }
+
+    @Override
+    public boolean isAsync() {
+      return false;
+    }
+
+    @Override
+    public Set<String> getSupportedEntityTypes() {
+      return Set.of(Entity.TEST_SUITE);
     }
   }
 }

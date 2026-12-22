@@ -16,9 +16,13 @@ instead of the per-test-case node name (e.g. "unique_dim_customers_customer_id")
 Regression tests for https://github.com/open-metadata/OpenMetadata/issues/28710
 """
 
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
-from metadata.generated.schema.tests.testDefinition import EntityType
+import pytest
+
+from metadata.generated.schema.entity.data.table import Column, DataType, Table
+from metadata.generated.schema.tests.testDefinition import EntityType, TestDefinition
 from metadata.ingestion.source.database.dbt.constants import DbtCommonEnum
 from metadata.ingestion.source.database.dbt.dbt_utils import get_dbt_test_definition_name
 from metadata.ingestion.source.database.dbt.metadata import DbtSource
@@ -56,10 +60,8 @@ def _make_dbt_test(manifest_node):
     }
 
 
-def _make_dbt_source(bound_method_name, existing_test_definition=None):
-    source = MagicMock(spec=DbtSource)
-    for method_name in (bound_method_name, "_missing_test_column"):
-        setattr(source, method_name, getattr(DbtSource, method_name).__get__(source, DbtSource))
+def _make_dbt_source(existing_test_definition=None):
+    source = object.__new__(DbtSource)
     source.metadata = MagicMock()
     source.metadata.get_by_name.return_value = existing_test_definition
     return source
@@ -79,12 +81,9 @@ class TestGetDbtTestDefinitionName:
 
 class TestDbtTestDefinitionFromTestType:
     def test_test_case_uses_dbt_test_type_as_test_definition(self):
-        source = _make_dbt_source("create_dbt_test_case")
+        source = _make_dbt_source()
 
-        with patch("metadata.ingestion.source.database.dbt.metadata.fqn") as mock_fqn:
-            mock_fqn.split.return_value = UPSTREAM_TABLE_FQN.split(".")
-            mock_fqn.build.return_value = f"{UPSTREAM_TABLE_FQN}.customer_id.{DBT_TEST_CASE_NAME}"
-            results = list(source.create_dbt_test_case(_make_dbt_test(_make_generic_test_node())))
+        results = list(source.create_dbt_test_case(_make_dbt_test(_make_generic_test_node())))
 
         assert len(results) == 1
         assert results[0].left is None, results[0].left
@@ -94,12 +93,9 @@ class TestDbtTestDefinitionFromTestType:
         assert request.testDefinition.root == DBT_TEST_TYPE
 
     def test_test_case_for_singular_test_falls_back_to_node_name(self):
-        source = _make_dbt_source("create_dbt_test_case")
+        source = _make_dbt_source()
 
-        with patch("metadata.ingestion.source.database.dbt.metadata.fqn") as mock_fqn:
-            mock_fqn.split.return_value = UPSTREAM_TABLE_FQN.split(".")
-            mock_fqn.build.return_value = f"{UPSTREAM_TABLE_FQN}.{SINGULAR_TEST_NAME}"
-            results = list(source.create_dbt_test_case(_make_dbt_test(_make_singular_test_node())))
+        results = list(source.create_dbt_test_case(_make_dbt_test(_make_singular_test_node())))
 
         assert len(results) == 1
         assert results[0].left is None, results[0].left
@@ -110,7 +106,7 @@ class TestDbtTestDefinitionFromTestType:
         assert request.testDefinition.root == f"{SINGULAR_TEST_NAME}_table"
 
     def test_test_definition_entity_is_named_after_dbt_test_type(self):
-        source = _make_dbt_source("create_dbt_tests_definition")
+        source = _make_dbt_source()
 
         results = list(source.create_dbt_tests_definition(_make_dbt_test(_make_generic_test_node())))
 
@@ -123,8 +119,65 @@ class TestDbtTestDefinitionFromTestType:
         assert source.metadata.get_by_name.call_args.kwargs["fqn"] == DBT_TEST_TYPE
 
     def test_test_definition_not_recreated_when_test_type_exists(self):
-        source = _make_dbt_source("create_dbt_tests_definition", existing_test_definition=MagicMock())
+        source = _make_dbt_source(existing_test_definition=MagicMock())
 
         results = list(source.create_dbt_tests_definition(_make_dbt_test(_make_generic_test_node())))
 
         assert results == []
+
+
+@pytest.fixture(
+    params=[
+        ("quality.coverage", None, None, "quality.coverage_table", '"quality.coverage_table"'),
+        ("quality_coverage", None, None, "quality_coverage_table", "quality_coverage_table"),
+        ("unique.dim_customers", "unique", "customer_id", "unique", "unique"),
+        ("unique.dim_customers", "unique", None, "unique_table", "unique_table"),
+    ],
+    ids=["dotted-singular-table", "undotted-singular-table", "generic-column", "generic-table"],
+)
+def definition_reference(request):
+    name, test_type, column, definition_name, reference = request.param
+    node = SimpleNamespace(name=name, description=None, column_name=column)
+    if test_type:
+        node.test_metadata = SimpleNamespace(name=test_type, kwargs={"column_name": column})
+    return node, definition_name, reference
+
+
+def test_definition_lookup_preserves_literal_creation_name(definition_reference):
+    node, definition_name, reference = definition_reference
+    source = _make_dbt_source()
+
+    results = list(source.create_dbt_tests_definition(_make_dbt_test(node)))
+
+    assert len(results) == 1
+    assert results[0].left is None, results[0].left
+    assert results[0].right.name.root == definition_name
+    assert results[0].right.entityType == (EntityType.COLUMN if node.column_name else EntityType.TABLE)
+    assert source.metadata.get_by_name.call_args.kwargs["fqn"] == reference
+
+
+def test_case_reference_preserves_literal_case_name(definition_reference):
+    node, _, reference = definition_reference
+    source = _make_dbt_source()
+    source.metadata.get_by_name.side_effect = lambda entity, fqn, **kwargs: (
+        SimpleNamespace(columns=[Column(name="customer_id", dataType=DataType.INT)]) if entity is Table else None
+    )
+
+    results = list(source.create_dbt_test_case(_make_dbt_test(node)))
+
+    assert len(results) == 1
+    assert results[0].left is None, results[0].left
+    assert results[0].right.name.root == node.name
+    assert results[0].right.testDefinition.root == reference
+
+
+def test_existing_definition_is_found_by_canonical_reference(definition_reference):
+    node, _, reference = definition_reference
+    source = _make_dbt_source()
+    source.metadata.get_by_name.side_effect = lambda entity, fqn: (
+        SimpleNamespace(fullyQualifiedName=reference) if entity is TestDefinition and fqn == reference else None
+    )
+
+    results = list(source.create_dbt_tests_definition(_make_dbt_test(node)))
+
+    assert results == []

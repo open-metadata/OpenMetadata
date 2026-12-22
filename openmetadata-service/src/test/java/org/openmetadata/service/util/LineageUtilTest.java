@@ -1,10 +1,13 @@
 package org.openmetadata.service.util;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -13,12 +16,16 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.lineage.EsLineageData;
@@ -36,6 +43,50 @@ import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
 
 class LineageUtilTest {
+
+  @ParameterizedTest
+  @CsvSource({"false,true", "false,false", "true,true", "true,false"})
+  void failedDerivedLineageRemovalDoesNotInterruptItsCaller(
+      final boolean deferred, final boolean checkedFailure) throws Exception {
+    final EntityReference from = entityRef(Entity.DOMAIN, UUID.randomUUID(), "domain.from");
+    final EntityReference to = entityRef(Entity.DOMAIN, UUID.randomUUID(), "domain.to");
+    final Exception failure =
+        checkedFailure
+            ? new IOException("search timeout")
+            : new IllegalStateException("search unavailable");
+    final SearchRepository repository = failingRemoval(failure);
+    try (final MockedStatic<Entity> entities = mockStatic(Entity.class)) {
+      entities.when(Entity::getSearchRepository).thenReturn(repository);
+      removeDerivedEdge(from, to, deferred);
+    } finally {
+      LineageUtil.clearLineageDeferred();
+    }
+  }
+
+  private static SearchRepository failingRemoval(final Exception failure) throws IOException {
+    final SearchRepository repository = mock(SearchRepository.class);
+    final SearchClient client = mock(SearchClient.class);
+    when(repository.getSearchClient()).thenReturn(client);
+    when(repository.getIndexOrAliasName(SearchClient.GLOBAL_SEARCH_ALIAS)).thenReturn("all");
+    doThrow(failure)
+        .when(client)
+        .updateChildren(any(List.class), any(String.class), any(List.class), any(Pair.class));
+    return repository;
+  }
+
+  private static void removeDerivedEdge(
+      final EntityReference from, final EntityReference to, final boolean deferred)
+      throws Exception {
+    if (deferred) {
+      assertTrue(LineageUtil.beginLineageDeferral());
+    }
+    LineageUtil.deleteLineageFromSearch(from, to, null);
+    if (deferred) {
+      final var writes = LineageUtil.drainLineageDeferred();
+      assertEquals(1, writes.size());
+      assertDoesNotThrow(writes.getFirst()::run);
+    }
+  }
 
   @Test
   void addDomainLineageCreatesSearchableRelationshipsForUpstreamAndDownstreamDomains() {
@@ -63,9 +114,10 @@ class LineageUtilTest {
     when(searchRepository.getIndexMapping(Entity.DOMAIN))
         .thenReturn(IndexMapping.builder().indexName("domain_search").build());
     when(searchRepository.getClusterAlias()).thenReturn("cluster");
-    when(searchRepository.getWriteIndexName(any(IndexMapping.class)))
+    when(searchRepository.getWriteIndexNames(any(IndexMapping.class)))
         .thenAnswer(
-            invocation -> invocation.getArgument(0, IndexMapping.class).getIndexName("cluster"));
+            invocation ->
+                List.of(invocation.getArgument(0, IndexMapping.class).getIndexName("cluster")));
 
     try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
       mockedEntity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
@@ -139,9 +191,10 @@ class LineageUtilTest {
     when(searchRepository.getIndexMapping(Entity.DOMAIN))
         .thenReturn(IndexMapping.builder().indexName("domain_search").build());
     when(searchRepository.getClusterAlias()).thenReturn("cluster");
-    when(searchRepository.getWriteIndexName(any(IndexMapping.class)))
+    when(searchRepository.getWriteIndexNames(any(IndexMapping.class)))
         .thenAnswer(
-            invocation -> invocation.getArgument(0, IndexMapping.class).getIndexName("cluster"));
+            invocation ->
+                List.of(invocation.getArgument(0, IndexMapping.class).getIndexName("cluster")));
 
     try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
       mockedEntity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
@@ -217,7 +270,7 @@ class LineageUtilTest {
   }
 
   @Test
-  void recountDeletesTheRollupWhenNoAssetEdgeIsLeft() {
+  void recountDeletesTheRollupWhenNoAssetEdgeIsLeft() throws IOException {
     DataProductPair pair =
         new DataProductPair(
             0,
@@ -233,10 +286,13 @@ class LineageUtilTest {
               pair.to.getId(),
               Entity.DATA_PRODUCT,
               Relationship.UPSTREAM.ordinal());
-      ArgumentCaptor<Pair<String, String>> fieldCaptor = ArgumentCaptor.forClass(Pair.class);
+      final String edgeId = pair.from.getId() + "--->" + pair.to.getId();
       verify(pair.searchClient)
-          .updateChildren(eq(SearchClient.GLOBAL_SEARCH_ALIAS), fieldCaptor.capture(), any());
-      assertEquals(pair.from.getId() + "--->" + pair.to.getId(), fieldCaptor.getValue().getRight());
+          .updateChildren(
+              eq(List.of("all")),
+              eq("upstreamLineage.docUniqueId"),
+              eq(List.of(edgeId)),
+              eq(Pair.of(SearchClient.REMOVE_LINEAGE_SCRIPT, Map.of("docUniqueId", edgeId))));
     }
   }
 
@@ -496,13 +552,16 @@ class LineageUtilTest {
                   : CollectionDAO.EntityRelationshipObject.builder()
                       .json(JsonUtils.pojoToJson(stored))
                       .build());
+      when(searchRepository.getIndexOrAliasName(SearchClient.GLOBAL_SEARCH_ALIAS))
+          .thenReturn("all");
       when(searchRepository.getSearchClient()).thenReturn(searchClient);
       when(searchRepository.getIndexMapping(Entity.DATA_PRODUCT))
           .thenReturn(IndexMapping.builder().indexName("data_product_search").build());
       when(searchRepository.getClusterAlias()).thenReturn("cluster");
-      when(searchRepository.getWriteIndexName(any(IndexMapping.class)))
+      when(searchRepository.getWriteIndexNames(any(IndexMapping.class)))
           .thenAnswer(
-              invocation -> invocation.getArgument(0, IndexMapping.class).getIndexName("cluster"));
+              invocation ->
+                  List.of(invocation.getArgument(0, IndexMapping.class).getIndexName("cluster")));
     }
 
     private void adjust(int delta) {
@@ -663,7 +722,8 @@ class LineageUtilTest {
     when(searchRepository.getSearchClient()).thenReturn(searchClient);
     when(searchRepository.getIndexMapping(Entity.DOMAIN))
         .thenReturn(IndexMapping.builder().indexName("domain_search").build());
-    when(searchRepository.getWriteIndexName(any(IndexMapping.class))).thenReturn("domain_search");
+    when(searchRepository.getWriteIndexNames(any(IndexMapping.class)))
+        .thenReturn(List.of("domain_search"));
 
     try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
       mockedEntity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
@@ -897,5 +957,61 @@ class LineageUtilTest {
         .fromId(ref.getId().toString())
         .fromEntity(ref.getType())
         .build();
+  }
+
+  @Test
+  void lineageRootPrefersTheLiveEntityAmongThoseSharingAnFqn() {
+    Map<String, Object> deletedChart = rootDoc("chart", true);
+    Map<String, Object> dashboard = rootDoc("dashboard", false);
+
+    assertEquals(
+        Optional.of(dashboard), LineageUtil.selectLineageRoot(List.of(deletedChart, dashboard)));
+    assertEquals(Optional.of(deletedChart), LineageUtil.selectLineageRoot(List.of(deletedChart)));
+    assertEquals(Optional.empty(), LineageUtil.selectLineageRoot(List.of()));
+  }
+
+  @Test
+  void lineageRootRejectsTwoLiveEntityTypesSharingAnFqn() {
+    List<Map<String, Object>> candidates =
+        List.of(rootDoc("chart", false), rootDoc("dashboard", false));
+
+    IllegalArgumentException error =
+        assertThrows(
+            IllegalArgumentException.class, () -> LineageUtil.selectLineageRoot(candidates));
+
+    assertTrue(error.getMessage().contains("[chart, dashboard]"));
+  }
+
+  @Test
+  void lineageRootPicksOneOfTwoLiveDocumentsOfTheSameTypeWhateverTheirOrder() {
+    Map<String, Object> table = rootDoc("table", false);
+    Map<String, Object> orphanCopy = rootDoc("table", false);
+    Map<String, Object> expected =
+        table.get("id").toString().compareTo(orphanCopy.get("id").toString()) < 0
+            ? table
+            : orphanCopy;
+
+    assertEquals(Optional.of(expected), LineageUtil.selectLineageRoot(List.of(table, orphanCopy)));
+    assertEquals(Optional.of(expected), LineageUtil.selectLineageRoot(List.of(orphanCopy, table)));
+  }
+
+  @Test
+  void entityTypeFilterTermsOnTheEntityType() {
+    assertNull(LineageUtil.entityTypeFilter(null));
+    assertEquals(
+        Map.of("term", Map.of("entityType", "chart")),
+        JsonUtils.readValue(LineageUtil.entityTypeFilter("chart"), Map.class));
+  }
+
+  private static Map<String, Object> rootDoc(String entityType, boolean deleted) {
+    return Map.of(
+        "id",
+        UUID.randomUUID().toString(),
+        "entityType",
+        entityType,
+        "fullyQualifiedName",
+        "metabase.1",
+        "deleted",
+        deleted);
   }
 }

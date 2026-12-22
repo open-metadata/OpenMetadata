@@ -39,6 +39,7 @@ from metadata.generated.schema.type.tagLabel import LabelType, State, TagLabel, 
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.pii.base_processor import AutoClassificationProcessor
 from metadata.sampler.models import SampleData, SamplerResponse
+from metadata.utils.auto_classification_logging import auto_classification_logging
 from metadata.utils.logger import profiler_logger
 
 PROCESSOR_LOGGER = profiler_logger().name
@@ -87,6 +88,18 @@ def _table(columns: list[Column]) -> Table:
         fullyQualifiedName=FullyQualifiedEntityName(root="service.database.schema.table"),
         columns=columns,
     )
+
+
+def test_classification_stage_is_one_pair_per_asset(workflow_config, caplog):
+    processor = RecordingClassificationProcessor(workflow_config)
+    table = _table([_column("first"), _column("second")])
+    with caplog.at_level(logging.DEBUG, logger="metadata.Diagnostics"), auto_classification_logging():
+        result = processor.run(SamplerResponse(entity=table))
+    assert result is not None
+    assert len(processor.classifier_inputs) == 2
+    emitted = [r.getMessage() for r in caplog.records if r.getMessage().startswith("auto_classification.stage")]
+    assert len(emitted) == 2
+    assert all("stage=asset_classification" in message for message in emitted)
 
 
 def _container(columns: list[Column]) -> Container:

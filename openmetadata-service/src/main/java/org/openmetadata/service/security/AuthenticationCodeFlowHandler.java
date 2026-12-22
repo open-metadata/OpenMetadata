@@ -83,7 +83,6 @@ import lombok.Getter;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
-import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -98,7 +97,6 @@ import org.openmetadata.service.audit.AuditLogRepository;
 import org.openmetadata.service.auth.JwtResponse;
 import org.openmetadata.service.exception.AuthenticationException;
 import org.openmetadata.service.exception.EntityNotFoundException;
-import org.openmetadata.service.security.auth.SecurityConfigurationManager;
 import org.openmetadata.service.security.jwt.JWTTokenGenerator;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 import org.openmetadata.service.security.session.SessionRefreshInProgressException;
@@ -161,6 +159,12 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
 
   /** The browser renews a minute before its token expires; a shorter-lived one would loop. */
   private static final long BROWSER_RENEWAL_MARGIN_MILLIS = TimeUnit.SECONDS.toMillis(60);
+
+  /**
+   * pac4j's 500 ms connect default is tight for a provider behind a proxy or in another region;
+   * reads keep pac4j's 5 s (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts).
+   */
+  static final int PROVIDER_CONNECT_TIMEOUT_MILLIS = (int) TimeUnit.SECONDS.toMillis(5);
 
   public static final String OIDC_CREDENTIAL_PROFILE = "oidcCredentialProfile";
   public static final String SIGN_IN_FAILURE_ATTRIBUTE = "signInFailure";
@@ -377,9 +381,22 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
     return nullOrEmpty(maxAge) || forcesReauthentication ? null : maxAge;
   }
 
+  /**
+   * A configured prompt=none makes every sign-in silent: a user without a live provider session
+   * gets login_required, is sent back to the sign-in page, and auto-redirect starts the same request
+   * again, so they can never reach the provider's login form. Silent re-authentication is already
+   * requested per login when it can succeed, so treat it as unset.
+   * ADR:2026-12-07-sign-in-ignores-a-configured-oidc-prompt-none-and-max-age-0
+   */
   static String normalizePrompt(String configuredPrompt) {
     String prompt = configuredPrompt == null ? null : configuredPrompt.trim();
-    return nullOrEmpty(prompt) ? null : prompt;
+    boolean forcesSilentLogin = SILENT_PROMPT.equalsIgnoreCase(prompt);
+    if (forcesSilentLogin) {
+      LOG.warn(
+          "Ignoring OIDC prompt=none: users without an identity provider session could never sign "
+              + "in. Leave the prompt empty; OpenMetadata asks for silent sign-in when it can work.");
+    }
+    return nullOrEmpty(prompt) || forcesSilentLogin ? null : prompt;
   }
 
   static OidcClient buildOidcClient(OidcClientConfig clientConfig) {
@@ -395,6 +412,7 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
       OidcConfiguration configuration =
           publicMcpClient ? new PublicOidcConfiguration(publicProvider) : new OidcConfiguration();
       configuration.setClientId(id);
+      configuration.setConnectTimeout(PROVIDER_CONNECT_TIMEOUT_MILLIS);
 
       configuration.setResponseMode("query");
 
@@ -445,21 +463,6 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
 
       // Disable PKCE
       configuration.setDisablePkce(clientConfig.getDisablePkce());
-
-      try {
-        MCPConfiguration mcpConfig = SecurityConfigurationManager.getCurrentMcpConfig();
-        if (mcpConfig != null) {
-          if (mcpConfig.getConnectTimeout() != null) {
-            configuration.setConnectTimeout(mcpConfig.getConnectTimeout());
-          }
-          if (mcpConfig.getReadTimeout() != null) {
-            configuration.setReadTimeout(mcpConfig.getReadTimeout());
-          }
-        }
-      } catch (Exception e) {
-        LOG.warn(
-            "Failed to configure OIDC client HTTP timeouts from MCP config: {}", e.getMessage());
-      }
 
       // Add Custom Params
       if (clientConfig.getCustomParams() != null) {
@@ -572,15 +575,13 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
    * prompt=none asks the IdP to authenticate only if it can do so with no user interaction. The
    * browser requests it for a single login when it re-authenticates a user whose OpenMetadata
    * session ended while the IdP session may still be alive, unless the admin configured
-   * prompt=login. It is self-defeating on the MCP path: an
-   * MCP client has just opened a fresh browser context precisely so the user can log in, so forcing
-   * silent auth there can only come back as login_required (#32671). Every other prompt value
-   * (login, consent, select_account) is deliberate admin policy and still applies to MCP.
+   * prompt=login. An MCP client never gets it: it has just opened a fresh browser context precisely
+   * so the user can log in, so silent auth there can only come back as login_required (#32671). The
+   * configured prompt (login, consent, select_account) is deliberate admin policy and applies to
+   * both; a configured prompt=none never reaches here, see {@link #normalizePrompt}.
    */
   private String resolvePrompt(String requestedPrompt, boolean isMcpFlow) {
-    String prompt = isMcpFlow ? promptType : requestedPromptOrConfigured(requestedPrompt);
-    boolean dropsSilentPrompt = isMcpFlow && SILENT_PROMPT.equalsIgnoreCase(prompt);
-    return dropsSilentPrompt ? null : prompt;
+    return isMcpFlow ? promptType : requestedPromptOrConfigured(requestedPrompt);
   }
 
   private String requestedPromptOrConfigured(String requestedPrompt) {
@@ -608,6 +609,20 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
 
   private boolean isMcpRedirectUri(String redirectUri) {
     return getMcpCallbackUrl().equals(redirectUri);
+  }
+
+  /**
+   * Whether this request's cookie names the pending login that sent {@code state} to the provider.
+   * Unlike {@link SessionService#getPendingSession}, it leaves the browser's cookie alone.
+   */
+  public boolean hasPendingLoginFor(HttpServletRequest req, String state) {
+    return sessionService
+        .getSession(req)
+        .filter(session -> session.getStatus() == SessionStatus.PENDING)
+        .filter(session -> !session.isExpired(System.currentTimeMillis()))
+        .map(UserSession::getState)
+        .filter(pendingState -> pendingState.equals(state))
+        .isPresent();
   }
 
   /**
