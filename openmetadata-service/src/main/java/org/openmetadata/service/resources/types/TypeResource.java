@@ -66,6 +66,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
+import org.openmetadata.service.TypeRegistry;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.EntityLifecycle;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
@@ -116,7 +117,7 @@ public class TypeResource extends EntityResource<Type, TypeRepository> {
   @Override
   public void initialize(OpenMetadataApplicationConfig config) {
     if (!SeedDataGate.getInstance().shouldSeed()) {
-      repository.populateRegistryFromDatabase();
+      TypeRegistry.instance().initialize(repository);
       return;
     }
     // Load types defined in OpenMetadata schemas

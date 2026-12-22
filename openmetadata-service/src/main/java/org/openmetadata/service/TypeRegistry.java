@@ -121,7 +121,7 @@ public class TypeRegistry {
     TYPES.put(type.getName(), type);
 
     // Store custom properties added to a type
-    for (CustomProperty property : listOrEmpty(type.getCustomProperties())) {
+    for (CustomProperty property : type.getCustomProperties()) {
       TypeRegistry.instance().addCustomProperty(type.getName(), property.getName(), property);
     }
   }

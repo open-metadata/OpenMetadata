@@ -269,7 +269,7 @@ public final class CollectionRegistry {
       environment.jersey().register(resource);
       LOG.info("Registering {} with order {}", resourceClass, details.order);
     } catch (NoSuchMethodException ex) {
-      // The application registers this resource itself. Counting it as a seed failure would reload
+      // Not a seed failure: reloading cannot add a constructor, so counting it would only reload
       // all seed data on every start.
       LOG.warn("{} is skipped, the application has to register it", ex.getMessage());
     } catch (Exception ex) {
