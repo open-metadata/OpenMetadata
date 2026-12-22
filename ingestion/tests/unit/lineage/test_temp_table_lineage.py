@@ -30,6 +30,7 @@ from metadata.ingestion.lineage.sql_lineage import (
     _build_table_lineage,
     _build_temp_table_lineage,
     _get_lineage_for_path,
+    _stitchable_targets,
     get_lineage_by_graph,
     get_lineage_by_procedure_graph,
 )
@@ -257,6 +258,26 @@ class TestGetLineageByGraphWalk:
                 ("T2", "svc.db.s.B"),
             ]
         }
+
+    def test_a_source_tables_edges_are_emitted_before_the_next_source_is_walked(self):
+        """Routes are held per source table, not for the whole graph, so memory stays bounded."""
+        graph = nx.DiGraph()
+        for node in ("A", "T1", "B", "C", "T2"):
+            graph.add_node(node, fqns=[f"svc.db.s.{node}"] if node in {"A", "B", "C"} else [])
+        graph.add_edges_from([("A", "T1"), ("T1", "B"), ("C", "T2"), ("T2", "B")])
+        walked = []
+        real = _stitchable_targets
+
+        def _spy(graph, source):
+            walked.append(source)
+            return real(graph, source)
+
+        with patch("metadata.ingestion.lineage.sql_lineage._stitchable_targets", side_effect=_spy):
+            lineage = get_lineage_by_graph(graph, _resolving_metadata(graph))
+            first = next(lineage)
+            assert (first.right.from_entity_fqn, first.right.to_entity_fqn) == ("svc.db.s.A", "svc.db.s.B")
+            assert walked == ["A"]
+            assert [(r.right.from_entity_fqn, r.right.to_entity_fqn) for r in lineage] == [("svc.db.s.C", "svc.db.s.B")]
 
     def test_one_failing_edge_does_not_stop_the_rest(self):
         graph = _graph({"A", "B", "C"}, [("A", "T1"), ("T1", "B"), ("C", "T2"), ("T2", "B")])
