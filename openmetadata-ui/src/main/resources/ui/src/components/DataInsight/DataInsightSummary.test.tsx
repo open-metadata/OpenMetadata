@@ -43,6 +43,10 @@ jest.mock('../../rest/DataInsightAPI', () => ({
   getAggregateChartData: jest.fn().mockImplementation(() => Promise.resolve()),
 }));
 
+jest.mock('../../rest/teamsAPI', () => ({
+  getTeamByName: jest.fn().mockResolvedValue({}),
+}));
+
 jest.mock('../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
 }));
@@ -69,6 +73,10 @@ const renderAppAnalytics = async () => {
 };
 
 describe('Test DataInsightSummary Component', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
   it('Should render the overview data', async () => {
     await act(async () => {
       render(
@@ -135,7 +143,12 @@ describe('Test DataInsightSummary Component', () => {
 
     await renderAppAnalytics();
 
-    expect(showErrorToast).not.toHaveBeenCalledWith(refusal);
+    expect(getAggregateChartData).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dataInsightChartName: DataInsightChartType.MostActiveUsers,
+      })
+    );
+    expect(showErrorToast).not.toHaveBeenCalled();
   });
 
   it('still toasts other most active users failures', async () => {
