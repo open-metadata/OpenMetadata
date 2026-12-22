@@ -1761,6 +1761,7 @@
     "grid": "グリッド",
     "group": "グループ",
     "group-by": "グループ化の基準",
+    "group-by-layer": "レイヤーでグループ化",
     "group-count_few": "<0>{{count}}</0> グループ",
     "group-count_many": "<0>{{count}}</0> グループ",
     "group-count_one": "<0>{{count}}</0> グループ",
