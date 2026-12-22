@@ -10,11 +10,14 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ROUTES } from '../../constants/constants';
+import { useLimitStore } from '../../context/LimitsProvider/useLimitsStore';
 import { AuthProvider } from '../../generated/settings/settings';
+import type { LimitConfig } from '../../interface/platform/limits.interface';
 import connectionsRouterClassBase from '../../utils/ConnectionsRouterClassBase';
+import globalSettingsClassBase from '../../utils/GlobalSettingsClassBase';
 import SettingsRouter from './SettingsRouter';
 
 jest.mock('../../pages/AddObservabilityPage/AddObservabilityPage', () => ({
@@ -556,6 +559,53 @@ describe('SettingsRouter login configuration routes', () => {
       expect(screen.queryByText('NotFound')).not.toBeInTheDocument();
     }
   );
+});
+
+// SaaS SMTP is managed centrally; an admin editing it there breaks email delivery.
+describe('SettingsRouter email routes', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    useLimitStore.setState({ config: null });
+  });
+
+  it.each([
+    ['details', '/settings/preferences/email', 'EmailConfigSettingsPage'],
+    ['edit', ROUTES.SETTINGS_EDIT_EMAIL_CONFIG, 'EditEmailConfigPage'],
+  ])(
+    'treats the email %s route as not found when email settings are hidden',
+    async (_, entry, pageText) => {
+      jest
+        .spyOn(globalSettingsClassBase, 'isEmailSettingsHidden')
+        .mockReturnValue(true);
+
+      renderAt(entry);
+
+      expect(await screen.findByText('NotFound')).toBeInTheDocument();
+      expect(screen.queryByText(pageText)).not.toBeInTheDocument();
+    }
+  );
+
+  // Collate decides from the limits config, which loads after the routes first render.
+  it('re-checks the guard once the limits config loads', async () => {
+    jest
+      .spyOn(globalSettingsClassBase, 'isEmailSettingsHidden')
+      .mockImplementation(() => Boolean(useLimitStore.getState().config));
+
+    renderAt('/settings/preferences/email');
+
+    expect(
+      await screen.findByText('EmailConfigSettingsPage')
+    ).toBeInTheDocument();
+
+    act(() => {
+      useLimitStore.getState().setConfig({ enable: true } as LimitConfig);
+    });
+
+    expect(await screen.findByText('NotFound')).toBeInTheDocument();
+    expect(
+      screen.queryByText('EmailConfigSettingsPage')
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe('SettingsRouter unknown routes', () => {

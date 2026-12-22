@@ -11,9 +11,12 @@
  *  limitations under the License.
  */
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { useLimitStore } from '../../../../../../context/LimitsProvider/useLimitsStore';
 import { AuthProvider } from '../../../../../../generated/settings/settings';
+import type { LimitConfig } from '../../../../../../interface/platform/limits.interface';
+import globalSettingsClassBase from '../../../../../../utils/GlobalSettingsClassBase';
 import PlatformSettingsPanel from './PlatformSettingsPanel';
 
 jest.mock('react-i18next', () => ({
@@ -216,6 +219,32 @@ describe('PlatformSettingsPanel', () => {
     expect(
       screen.queryByTestId('platform-settings-card-login-configuration')
     ).not.toBeInTheDocument();
+  });
+
+  // Collate SaaS manages SMTP centrally and decides from the limits config, which loads after mount.
+  it('hides email, deep links included, once the limits config marks it centrally managed', () => {
+    const spy = jest
+      .spyOn(globalSettingsClassBase, 'isEmailSettingsHidden')
+      .mockImplementation(() => Boolean(useLimitStore.getState().config));
+    mockSubPath = 'email/edit';
+    renderPanel();
+
+    expect(screen.getByTestId('email-form')).toBeInTheDocument();
+
+    act(() => {
+      useLimitStore.getState().setConfig({ enable: true } as LimitConfig);
+    });
+
+    expect(screen.queryByTestId('email-form')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('platform-settings-card-email')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId('platform-settings-card-theme')
+    ).toBeInTheDocument();
+
+    spy.mockRestore();
+    useLimitStore.setState({ config: null });
   });
 
   it('navigates to a page from its landing card', () => {

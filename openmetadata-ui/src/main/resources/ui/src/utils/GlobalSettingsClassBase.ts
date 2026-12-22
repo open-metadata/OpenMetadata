@@ -126,6 +126,11 @@ class GlobalSettingsClassBase {
     this.settingCategories = categories;
   }
 
+  /** Overridden where SMTP is managed centrally (Collate SaaS), so admins cannot reach the email pages. */
+  public isEmailSettingsHidden(): boolean {
+    return false;
+  }
+
   public getServiceIcon(): SvgComponent {
     return Services;
   }
