@@ -114,6 +114,18 @@ class ODCSNativeCustomPropertiesTest {
     assertEquals(Set.of(), ODCSPreservedFields.nativeCustomPropertyNames(reimported));
   }
 
+  @Test
+  void aMergeReimportOfARegisteredPropertyTakesOwnershipOfIt() throws Exception {
+    DataContract reimport = imported();
+    handler().apply(reimport, JSON.readTree(SOURCE), new ODCSImportIssues());
+
+    JsonNode merged =
+        ODCSPreservedFields.merge(
+            imported().getOdcsPreservedFields(), reimport.getOdcsPreservedFields());
+
+    assertEquals(Set.of("costCenter"), ODCSPreservedFields.nativeCustomPropertyNames(merged));
+  }
+
   private static DataContract imported() throws Exception {
     JsonNode source = JSON.readTree(SOURCE);
     return ODCSConverter.fromODCS(

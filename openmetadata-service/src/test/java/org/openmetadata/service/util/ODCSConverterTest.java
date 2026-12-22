@@ -1228,6 +1228,27 @@ class ODCSConverterTest {
   }
 
   @Test
+  void testSmartMerge_SlaKeepsExistingRetentionAndAddsImportedMaxLatency() {
+    DataContract existing =
+        new DataContract()
+            .withSla(
+                new ContractSLA()
+                    .withRetention(new Retention().withPeriod(90).withUnit(Retention.Unit.DAY)));
+    DataContract imported =
+        new DataContract()
+            .withSla(
+                new ContractSLA()
+                    .withMaxLatency(new MaxLatency().withValue(2).withUnit(MaxLatency.Unit.HOUR)));
+
+    ContractSLA merged = ODCSConverter.smartMerge(existing, imported).getSla();
+
+    assertEquals(
+        new Retention().withPeriod(90).withUnit(Retention.Unit.DAY), merged.getRetention());
+    assertEquals(
+        new MaxLatency().withValue(2).withUnit(MaxLatency.Unit.HOUR), merged.getMaxLatency());
+  }
+
+  @Test
   void testSmartMerge_OverridesWithImportedFields() {
     DataContract existing = new DataContract();
     existing.setId(UUID.randomUUID());
@@ -1413,13 +1434,27 @@ class ODCSConverterTest {
     assertNotNull(contract.getSecurity().getPolicies());
     assertEquals(1, contract.getSecurity().getPolicies().size());
     assertEquals("data-consumer", contract.getSecurity().getPolicies().get(0).getAccessPolicy());
-    assertTrue(
-        contract
-            .getSecurity()
-            .getPolicies()
-            .get(0)
-            .getIdentities()
-            .contains("approver1@example.com"));
+    assertEquals(
+        List.of("approver1@example.com", "approver2@example.com"),
+        contract.getSecurity().getPolicies().get(0).getIdentities());
+  }
+
+  @Test
+  void testClassificationOnlySecurity_RoundTripsWithoutPolicies() {
+    EntityReference table = new EntityReference().withId(UUID.randomUUID()).withType("table");
+    DataContract contract =
+        new DataContract()
+            .withId(UUID.randomUUID())
+            .withName("classification_only")
+            .withEntityStatus(EntityStatus.APPROVED)
+            .withEntity(table)
+            .withSecurity(new ContractSecurity().withDataClassification("internal"));
+
+    DataContract reimported = ODCSConverter.fromODCS(ODCSConverter.toODCS(contract), table);
+
+    assertEquals(
+        new ContractSecurity().withDataClassification("internal").withPolicies(List.of()),
+        reimported.getSecurity());
   }
 
   @Test
@@ -1770,6 +1805,7 @@ class ODCSConverterTest {
     rule3.setType(ODCSQualityRule.Type.SQL);
     rule3.setQuery("SELECT COUNT(*) FROM table WHERE status = 'active'");
     rule3.setName("active_records_check");
+    rule3.setDimension(ODCSQualityRule.Dimension.ACCURACY);
     qualityRules.add(rule3);
 
     odcs.setQuality(qualityRules);
@@ -1788,6 +1824,9 @@ class ODCSConverterTest {
         ODCSQualityRule.OdcsQualityMetric.NULL_VALUES,
         contract.getOdcsQualityRules().get(0).getMetric());
     assertEquals("email", contract.getOdcsQualityRules().get(0).getColumn());
+    ODCSQualityRule sqlRule = contract.getOdcsQualityRules().get(2);
+    assertEquals("SELECT COUNT(*) FROM table WHERE status = 'active'", sqlRule.getQuery());
+    assertEquals(ODCSQualityRule.Dimension.ACCURACY, sqlRule.getDimension());
   }
 
   @Test
@@ -1858,6 +1897,13 @@ class ODCSConverterTest {
     rule.setSchedule("0 0 * * *");
     qualityRules.add(rule);
 
+    ODCSQualityRule sqlRule = new ODCSQualityRule();
+    sqlRule.setType(ODCSQualityRule.Type.SQL);
+    sqlRule.setName("recent_rows");
+    sqlRule.setQuery("SELECT COUNT(*) FROM orders WHERE created_at > now() - interval '1 day'");
+    sqlRule.setDimension(ODCSQualityRule.Dimension.TIMELINESS);
+    qualityRules.add(sqlRule);
+
     original.setQuality(qualityRules);
 
     EntityReference entityRef = new EntityReference();
@@ -1879,6 +1925,12 @@ class ODCSConverterTest {
     assertEquals(ODCSQualityRule.Dimension.UNIQUENESS, exportedRule.getDimension());
     assertEquals("cron", exportedRule.getScheduler());
     assertEquals("0 0 * * *", exportedRule.getSchedule());
+
+    ODCSQualityRule exportedSqlRule = exported.getSchema().getFirst().getQuality().getFirst();
+    assertEquals(
+        "SELECT COUNT(*) FROM orders WHERE created_at > now() - interval '1 day'",
+        exportedSqlRule.getQuery());
+    assertEquals(ODCSQualityRule.Dimension.TIMELINESS, exportedSqlRule.getDimension());
   }
 
   @Test

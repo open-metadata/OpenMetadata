@@ -667,6 +667,24 @@ class ODCSVersionedImportTest {
   }
 
   @Test
+  void stringMaxLengthWithoutTimezoneSurvivesARoundTrip() {
+    DataContract fixture =
+        contract()
+            .withOdcsQualityRules(null)
+            .withSchema(
+                List.of(
+                    new Column()
+                        .withName("email")
+                        .withDataType(ColumnDataType.VARCHAR)
+                        .withDataLength(255)));
+    JsonNode source = exporter.export(fixture, "v3.1.0", ODCSExportContext.EMPTY).requireValid();
+
+    DataContract imported = read(source, fixture.getEntity());
+
+    assertEquals(255, imported.getSchema().getFirst().getDataLength());
+  }
+
+  @Test
   void legacyRulesWithoutSchemaRetainTheirScopeWithoutInventingNativeColumns() {
     ObjectNode source =
         (ObjectNode)

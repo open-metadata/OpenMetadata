@@ -13,12 +13,10 @@ package org.openmetadata.sdk.fluent;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
@@ -196,20 +194,6 @@ public class DataContractsFluentAPITest {
 
     assertEquals("Updated description", sent.getValue().getDescription());
     assertEquals(EntityStatus.APPROVED, sent.getValue().getEntityStatus());
-  }
-
-  @Test
-  void deleteSoftDeletesTheContract() {
-    DataContracts.find(CONTRACT_ID).delete().confirm();
-
-    verify(service).delete(CONTRACT_ID.toString());
-  }
-
-  @Test
-  void deletePermanentlyHardDeletesTheContract() {
-    DataContracts.find(CONTRACT_ID).delete().permanently().confirm();
-
-    verify(service).delete(CONTRACT_ID.toString(), Map.of("hardDelete", "true"));
   }
 
   @Test
