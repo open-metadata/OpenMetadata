@@ -213,23 +213,6 @@ export function buildCompleteTree(
   return node;
 }
 
-const getBadgeKeys = (statuses: ViewDataInterface[]) => {
-  const used = new Set<string>();
-
-  return statuses.map((status) => {
-    const baseKey = `${status.key}-${status.executionStatus}`;
-    let badgeKey = baseKey;
-    let count = 1;
-    while (used.has(badgeKey)) {
-      badgeKey = `${baseKey}-${count}`;
-      count++;
-    }
-    used.add(badgeKey);
-
-    return { status, badgeKey };
-  });
-};
-
 export const getTreeData = (
   tasks: Task[],
   viewData: Record<string, ViewDataInterface[]>
@@ -249,11 +232,11 @@ export const getTreeData = (
           wrap="wrap">
           <Box className="layout-column tw:block">
             <div className="execution-node-container">
-              {getBadgeKeys(value).map(({ status, badgeKey }) => (
+              {value.map((status: ViewDataInterface) => (
                 <Tooltip
                   arrow
                   excludeTriggerFromTabOrder
-                  key={badgeKey}
+                  key={`${status.key}-${status.executionStatus}`}
                   placement="top"
                   title={
                     <Box

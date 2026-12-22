@@ -526,47 +526,6 @@ describe('executionUtils', () => {
       assertNoDuplicateKeyWarning(consoleError);
     });
 
-    it('disambiguates same-run retries of a task that share status.key', () => {
-      // One execution retries task `load` twice with the same status. Every
-      // retry shares `status.key` (the run's logical date) and, since the
-      // execution has a single startTime, also shares `status.timestamp`. Only
-      // a repeat suffix can tell the badges apart.
-      const executions = [
-        {
-          timestamp: 1765843200000,
-          startTime: 1765843200000,
-          executionStatus: StatusType.Failed,
-          taskStatus: [
-            { name: 'load', executionStatus: StatusType.Failed },
-            { name: 'load', executionStatus: StatusType.Failed },
-            { name: 'load', executionStatus: StatusType.Successful },
-          ],
-        },
-      ];
-      const consoleError = jest.spyOn(console, 'error').mockImplementation();
-      const viewData = getTreeViewData(executions, MenuOptions.all);
-      const { treeDataList } = getTreeData(makeTasks({ load: [] }), viewData);
-
-      render(
-        <div>
-          {treeDataList.map((node) => (
-            <Fragment key={node.key}>{node.title}</Fragment>
-          ))}
-        </div>
-      );
-
-      expect(screen.getAllByLabelText('result')).toHaveLength(3);
-
-      assertNoDuplicateKeyWarning(consoleError);
-
-      const tooltipKeys = treeDataList.flatMap((node) =>
-        collectTooltipKeys(node.title)
-      );
-
-      expect(tooltipKeys).toHaveLength(3);
-      expect(new Set(tooltipKeys).size).toBe(tooltipKeys.length);
-    });
-
     it('keeps existing badge keys when a newer run is prepended', () => {
       const getKeys = (executions: typeof sameMinuteExecutions) =>
         getTreeData(
