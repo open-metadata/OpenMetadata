@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 
-import { fireEvent, screen, waitFor } from '@testing-library/react';
-import React from 'react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import React, { createRef } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { ProviderType } from '../../../generated/entity/bot';
 import { Classification } from '../../../generated/entity/classification/classification';
@@ -21,6 +21,7 @@ import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
 import { getTags } from '../../../rest/tagAPI';
 import { renderWithQueryClient as render } from '../../../test/unit/test-utils';
 import ClassificationDetails from './ClassificationDetails';
+import { ClassificationDetailsRef } from './ClassificationDetails.interface';
 
 jest.mock('@openmetadata/ui-core-components', () => ({
   // Spread the real module: TableV2 pulls Table/Button/Dropdown/Typography
@@ -223,6 +224,9 @@ jest.mock('../../common/Table/TableV2', () =>
         }>
         Next
       </button>
+      <span data-testid="current-page">
+        {customPaginationProps?.currentPage}
+      </span>
     </div>
   ))
 );
@@ -361,5 +365,37 @@ describe('ClassificationDetails paging', () => {
         expect.objectContaining({ parent: 'Other', after: 'cursor-2' })
       )
     );
+  });
+
+  it('stays on the current page when the tags are refreshed after a tag change', async () => {
+    const pageTwoTag: Tag = {
+      id: 'tag-16',
+      name: 'Tag16',
+      description: 'Tag on the second page',
+      fullyQualifiedName: 'TestClassification.Tag16',
+      provider: ProviderType.User,
+    };
+    mockGetTags.mockImplementation(async ({ after }) =>
+      after === 'cursor-2'
+        ? { data: [pageTwoTag], paging: { total: 30, before: 'cursor-1' } }
+        : { data: mockTags, paging: { total: 30, after: 'cursor-2' } }
+    );
+    const ref = createRef<ClassificationDetailsRef>();
+
+    render(
+      <MemoryRouter>
+        <ClassificationDetails {...defaultProps} ref={ref} />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(await screen.findByTestId('next'));
+
+    expect(await screen.findByTestId('tag-row-Tag16')).toBeInTheDocument();
+
+    act(() => ref.current?.refreshClassificationTags());
+
+    expect(await screen.findByTestId('tag-row-Tag16')).toBeInTheDocument();
+    expect(screen.queryByTestId('tag-row-Tag1')).not.toBeInTheDocument();
+    expect(screen.getByTestId('current-page')).toHaveTextContent('2');
   });
 });

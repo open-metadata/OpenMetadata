@@ -247,6 +247,15 @@ const ClassificationDetails = forwardRef(
       }
     };
 
+    const fetchCurrentPageTags = (currentClassificationName: string) => {
+      const { cursorType, cursorValue } = pagingCursor ?? {};
+
+      fetchClassificationChildren(
+        currentClassificationName,
+        cursorType && cursorValue ? { [cursorType]: cursorValue } : undefined
+      );
+    };
+
     const handleTagsPageChange: NextPreviousProps['pagingHandler'] = ({
       currentPage,
       cursorType,
@@ -566,25 +575,14 @@ const ClassificationDetails = forwardRef(
           return;
         }
 
-        const { cursorType, cursorValue } = pagingCursor ?? {};
-
-        if (cursorType && cursorValue) {
-          fetchClassificationChildren(
-            currentClassification.fullyQualifiedName,
-            {
-              [cursorType]: cursorValue,
-            }
-          );
-        } else {
-          fetchClassificationChildren(currentClassification.fullyQualifiedName);
-        }
+        fetchCurrentPageTags(currentClassification.fullyQualifiedName);
       }
     }, [currentClassification?.fullyQualifiedName, pageSize, pagingCursor]);
 
     useImperativeHandle(ref, () => ({
       refreshClassificationTags() {
         if (currentClassification?.fullyQualifiedName) {
-          fetchClassificationChildren(currentClassification.fullyQualifiedName);
+          fetchCurrentPageTags(currentClassification.fullyQualifiedName);
         }
       },
     }));
