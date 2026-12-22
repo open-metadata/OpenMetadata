@@ -180,16 +180,23 @@ const KPIChart: FC<Props> = ({
 
   const rows = useMemo(() => buildKpiChartRows(kpiResults), [kpiResults]);
 
-  const series = useMemo<ChartSeries[]>(
-    () =>
-      kpiNames.map((key, index) => ({
-        key,
-        name: getEntityName(kpiList.find((kpi) => kpi.name === key)) || key,
-        color: chartColor(palette, index),
-        seriesOption: { connectNulls: true, emphasis: { focus: 'series' } },
-      })),
-    [kpiNames, kpiList, palette]
-  );
+  const series = useMemo<ChartSeries[]>(() => {
+    const labels = kpiNames.map(
+      (key) => getEntityName(kpiList.find((kpi) => kpi.name === key)) || key
+    );
+
+    return kpiNames.map((key, index) => ({
+      key,
+      // The legend toggles lines by label, so a display name two KPIs share
+      // gets the KPI's unique name added to keep their lines apart.
+      name:
+        labels.indexOf(labels[index]) === labels.lastIndexOf(labels[index])
+          ? labels[index]
+          : `${labels[index]} (${key})`,
+      color: chartColor(palette, index),
+      seriesOption: { connectNulls: true, emphasis: { focus: 'series' } },
+    }));
+  }, [kpiNames, kpiList, palette]);
 
   const tooltip = useMemo(
     () =>

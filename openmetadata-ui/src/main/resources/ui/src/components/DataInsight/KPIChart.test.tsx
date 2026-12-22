@@ -158,6 +158,36 @@ describe('Test KPIChart Component', () => {
     ]);
   });
 
+  it('keeps the lines of KPIs that share a display name apart in the legend', async () => {
+    const OWNER_KPI = {
+      ...NUMBER_KPI,
+      id: 'owner-kpi-id',
+      name: 'owner-kpi',
+      fullyQualifiedName: 'owner-kpi',
+      displayName: 'Coverage',
+    };
+
+    await act(async () => {
+      render(
+        <KPIChart
+          {...mockProps}
+          kpiList={[
+            ...KPI_LIST,
+            { ...NUMBER_KPI, displayName: 'Coverage' },
+            OWNER_KPI,
+          ]}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(lastLineProps().series.map((s: ChartSeries) => s.name)).toEqual([
+      KPI_LIST[0].displayName,
+      `Coverage (${NUMBER_KPI.name})`,
+      `Coverage (${OWNER_KPI.name})`,
+    ]);
+  });
+
   it('formats percentage KPIs with % and number KPIs without', async () => {
     await act(async () => {
       render(<KPIChart {...mockProps} kpiList={[...KPI_LIST, NUMBER_KPI]} />, {
