@@ -7643,10 +7643,11 @@ public class SearchRepository {
           int limit,
           int from,
           int size,
-          boolean deleted)
+          boolean deleted,
+          AccessScope scope)
           throws IOException {
     return searchClient.getSchemaEntityRelationship(
-        schemaFqn, queryFilter, includeSourceFields, offset, limit, from, size, deleted);
+        schemaFqn, queryFilter, includeSourceFields, offset, limit, from, size, deleted, scope);
   }
 
   private static List<EntityReference> copyWithInheritedFlag(List<EntityReference> references) {

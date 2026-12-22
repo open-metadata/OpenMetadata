@@ -1237,7 +1237,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
                 """
                 {"type": "periodicBatchEntity",
                  "config": {"entityTypes": ["table"], "batchSize": 100,
-                            "filters": {"table": "{\\"and\\":[{\\"!!\\":{\\"var\\":\\"description\\"}}]}"},
+                            "filters": {"table": "{\\"query\\":{\\"exists\\":{\\"field\\":\\"description\\"}}}"},
                             "schedule": {"scheduleTimeline": "None"}}}""",
                 List.of(START_NODE, END_NODE),
                 List.of(edgeJson("start", "end")))),
