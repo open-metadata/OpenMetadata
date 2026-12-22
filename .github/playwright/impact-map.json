@@ -984,7 +984,7 @@
         "openmetadata-ui/src/main/resources/ui/src/rest/dataQualityReportBatcher.ts",
         "openmetadata-ui/src/main/resources/ui/src/rest/dataQualityReportBatcher.test.ts"
       ],
-      "projects": ["chromium", "Basic", "Ingestion", "Reindex", "ImportExport"],
+      "projects": ["chromium", "Basic", "Ingestion", "Reindex", "GlobalSettings", "ImportExport"],
       "specs": [
         "playwright/e2e/Features/DataQuality/**/*.spec.ts",
         "playwright/e2e/Features/Table.spec.ts",
@@ -2103,9 +2103,10 @@
         "openmetadata-ui/src/main/resources/ui/src/components/TestLibrary/**",
         "openmetadata-ui/src/main/resources/ui/src/components/observability/TestLibrary/**"
       ],
-      "projects": ["chromium"],
+      "projects": ["chromium", "GlobalSettings"],
       "specs": [
         "playwright/e2e/Features/AIMode/Observability.spec.ts",
+        "playwright/e2e/Features/DataQuality/SystemTestDefinitionToggle.spec.ts",
         "playwright/e2e/Features/DataQuality/TestDefinitionPermissions.spec.ts",
         "playwright/e2e/Features/DataQuality/TestLibrary.spec.ts"
       ]

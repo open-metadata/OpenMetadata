@@ -20,7 +20,6 @@ import {
 } from '../../../utils/common';
 import { expectFormHint } from '../../../utils/dataQuality';
 import { fillDeleteConfirmationIfPresent } from '../../../utils/entity';
-import { findSystemTestDefinition } from '../../../utils/testCases';
 import { waitForAriaOverlayToSettle } from '../../../utils/waitHelpers';
 
 const TEST_DEFINITION_NAME = `AaroCustomTestDefinition${uuid()}`;
@@ -279,44 +278,6 @@ test.describe(
         // Verify test definition is removed from table
         await expect(page.getByText(TEST_DEFINITION_NAME)).not.toBeVisible();
       });
-    });
-
-    test('should allow enabling/disabling system test definitions', async ({
-      page,
-    }) => {
-      const systemTestDef = await findSystemTestDefinition(page);
-
-      const enabledSwitch = page.getByTestId(
-        `enable-switch-${systemTestDef.name}`
-      );
-
-      // Wait for API call and verify success
-      const patchResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-          response.request().method() === 'PATCH'
-      );
-      // Toggle the switch
-      await enabledSwitch.click();
-
-      const disableResponse = await patchResponse;
-
-      expect(disableResponse.status()).toBe(200);
-
-      // Verify switch state changed
-      await expect(enabledSwitch.getByRole('switch')).not.toBeChecked();
-
-      const patchResponse2 = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-          response.request().method() === 'PATCH'
-      );
-
-      // Toggle back to original state
-      await enabledSwitch.click();
-      const enableResponse = await patchResponse2;
-
-      expect(enableResponse.status()).toBe(200);
     });
 
     test('should handle external test definitions with read-only fields', async ({
