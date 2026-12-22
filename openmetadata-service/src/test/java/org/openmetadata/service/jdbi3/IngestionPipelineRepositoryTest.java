@@ -550,6 +550,44 @@ class IngestionPipelineRepositoryTest {
   }
 
   @Test
+  void theFirstPauseLandingLastDoesNotHideAConcurrentPauseThatFoundItRunning() {
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final AtomicReference<IngestionPipeline> stored = storedPipeline(scheduleRepository, true);
+    final AtomicBoolean scheduleRunning = new AtomicBoolean(true);
+    final UUID id = stored.get().getId();
+    // While the first pause is at the runner, a cascade's pause of the same delete lands first.
+    stubStatefulRunnerReportingState(
+        runner, scheduleRunning, () -> scheduleRepository.syncSchedule(id, false));
+    scheduleRepository.syncSchedule(id, false);
+    stored.set(JsonUtils.deepCopy(stored.get(), IngestionPipeline.class).withDeleted(false));
+
+    scheduleRepository.syncSchedule(id, true);
+
+    assertTrue(scheduleRunning.get(), "the cascade found it running, so the restore resumes it");
+  }
+
+  /** Like {@link #stubRunnerReportingState}, running {@code whileFirstPauseIsInFlight} first. */
+  private static void stubStatefulRunnerReportingState(
+      final PipelineServiceClientInterface runner,
+      final AtomicBoolean scheduleRunning,
+      final Runnable whileFirstPauseIsInFlight) {
+    final AtomicBoolean firstCall = new AtomicBoolean(true);
+    doAnswer(
+            invocation -> {
+              if (firstCall.getAndSet(false)) {
+                whileFirstPauseIsInFlight.run();
+              }
+              final boolean wasRunning = scheduleRunning.get();
+              scheduleRunning.set(
+                  !Boolean.TRUE.equals(invocation.<IngestionPipeline>getArgument(0).getEnabled()));
+              return new PipelineServiceClientResponse().withCode(200).withWasRunning(wasRunning);
+            })
+        .when(runner)
+        .toggleIngestion(any());
+  }
+
+  @Test
   void aLaterDeleteReplacesWhatAnEarlierOneFound() {
     final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
     final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
@@ -764,6 +802,14 @@ class IngestionPipelineRepositoryTest {
                 Optional.ofNullable(byDelete.lastEntry()).map(Map.Entry::getValue).orElse(null))
         .when(repository)
         .latestScheduleBeforeDelete(any());
+    doAnswer(
+            invocation ->
+                byDelete.replace(
+                    invocation.getArgument(1),
+                    IngestionPipelineRepository.ScheduleState.UNKNOWN,
+                    IngestionPipelineRepository.ScheduleState.PAUSED))
+        .when(repository)
+        .recordPausedIfUnknown(any(), anyDouble());
   }
 
   private static final String DEPLOYED_PIPELINE_FQN = "warehouse.Warehouse Metadata";

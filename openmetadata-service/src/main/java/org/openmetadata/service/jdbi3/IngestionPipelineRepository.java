@@ -1218,9 +1218,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
       try {
         final IngestionPipeline pipeline =
             get(null, id, new Fields(Set.of(Entity.FIELD_SERVICE)), Include.ALL, false);
-        if (running != Boolean.TRUE.equals(pipeline.getDeleted())
-            && (running ? resumeUnlessPausedBefore(pipeline) : pauseAndRemember(pipeline))
-            && passesLeft > 1) {
+        if (applySchedule(pipeline, running) && passesLeft > 1) {
           syncSchedule(id, !running, passesLeft - 1);
         }
       } catch (RuntimeException e) {
@@ -1235,11 +1233,17 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     }
   }
 
+  /** Applies the requested state if the pipeline is still in it; returns whether it called. */
+  private boolean applySchedule(final IngestionPipeline pipeline, final boolean running) {
+    return running != Boolean.TRUE.equals(pipeline.getDeleted())
+        && (running ? resumeUnlessPausedBefore(pipeline) : pauseAndRemember(pipeline));
+  }
+
   /**
-   * Pauses the schedule and records what the runner found, once per delete: only the caller that
-   * reserved the delete's row records PAUSED, so a cascade's repeat pause or a concurrent one never
-   * records the pause the first one made. Any pause of the delete that finds the schedule running
-   * records RUNNING, since a schedule found running was not paused before this delete.
+   * Pauses the schedule and records what the runner found, once per delete. RUNNING always wins,
+   * since a schedule found running was not paused before this delete. Only the caller that
+   * reserved the row records PAUSED, and only while the row is still unknown, in one statement, so
+   * it never replaces a concurrent pause's RUNNING or records a pause another caller made.
    * ADR:2026-12-18-a-soft-deleted-pipeline-pauses-its-schedule
    */
   private boolean pauseAndRemember(final IngestionPipeline pipeline) {
@@ -1249,8 +1253,11 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     final ScheduleCall call = callRunner(pipeline, false);
     final ScheduleState found =
         call.accepted() == null ? null : ScheduleState.of(call.accepted().getWasRunning());
-    if (found != null && (first || found == ScheduleState.RUNNING)) {
+    if (version != null && found == ScheduleState.RUNNING) {
       recordScheduleBeforeDelete(id, version, found);
+    }
+    if (first && found == ScheduleState.PAUSED) {
+      recordPausedIfUnknown(id, version);
     }
     return call.called();
   }
@@ -1306,15 +1313,36 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
           rows.stream().anyMatch(row -> versionOf(row.extensionName()) > version);
       reserved = !newerExists && insertUnknown(id, version);
       if (reserved) {
-        rows.stream()
-            .filter(row -> versionOf(row.extensionName()) < version)
-            .forEach(row -> daoCollection.entityExtensionDAO().delete(id, row.extensionName()));
+        dropEarlierRows(id, rows, version);
       }
     } catch (RuntimeException e) {
       LOG.warn(
           "Could not reserve the schedule state of ingestion pipeline {}: {}", id, e.toString());
     }
     return reserved;
+  }
+
+  private void dropEarlierRows(
+      final UUID id, final List<CoreRelationshipDAOs.ExtensionRecord> rows, final double version) {
+    rows.stream()
+        .filter(row -> versionOf(row.extensionName()) < version)
+        .forEach(row -> daoCollection.entityExtensionDAO().delete(id, row.extensionName()));
+  }
+
+  @VisibleForTesting
+  void recordPausedIfUnknown(final UUID id, final double version) {
+    try {
+      daoCollection
+          .entityExtensionDAO()
+          .replaceIfEquals(
+              id,
+              scheduleBeforeDeleteKey(version),
+              JsonUtils.pojoToJson(ScheduleState.UNKNOWN),
+              JsonUtils.pojoToJson(ScheduleState.PAUSED));
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not record the schedule state of ingestion pipeline {}: {}", id, e.toString());
+    }
   }
 
   private boolean insertUnknown(final UUID id, final double version) {
@@ -1367,8 +1395,15 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     return SCHEDULE_BEFORE_DELETE_EXTENSION + "." + version;
   }
 
+  /** The version a row's key names; a key without one sorts before every real version. */
   private static double versionOf(final String key) {
-    return Double.parseDouble(key.substring(SCHEDULE_BEFORE_DELETE_EXTENSION.length() + 1));
+    double version;
+    try {
+      version = Double.parseDouble(key.substring(SCHEDULE_BEFORE_DELETE_EXTENSION.length() + 1));
+    } catch (NumberFormatException | IndexOutOfBoundsException e) {
+      version = Double.NEGATIVE_INFINITY;
+    }
+    return version;
   }
 
   private boolean hasRunner() {

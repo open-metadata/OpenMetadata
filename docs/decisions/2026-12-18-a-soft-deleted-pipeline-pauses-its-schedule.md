@@ -31,14 +31,14 @@ CronWorkflow in a companion change). Each delete keeps one
 `ingestionPipeline.scheduleBeforeDelete.<version>` extension row, keyed by the entity version, which
 only goes up. Its pause reserves its own row as unknown, insert if absent and only when no later
 delete's row exists, then drops the rows of earlier deletes. Only the caller that reserved the row
-records PAUSED: a cascade's repeat pause, which finds the schedule paused by the first, or a pause
-running at the same time never records it, and a failed first attempt, which may still have been
-applied, stays unknown. Any pause of the delete that finds the schedule running records RUNNING. The
-restore reads the latest delete's row and skips the resume when it says the schedule was already
-paused, as for a DAG created with `pausePipeline` or paused by hand in Airflow; the row stays, so a
-repeated restore decides the same way. A runner that cannot tell (an older Airflow plugin or hybrid
-runner), or a row that cannot be read, leaves no evidence, and the restore resumes, as before this
-was recorded.
+records PAUSED, and only while the row is still unknown, in one conditional update: a cascade's
+repeat pause, which finds the schedule paused by the first, or a pause running at the same time
+never records it, and a failed first attempt, which may still have been applied, stays unknown. Any
+pause of the delete that finds the schedule running records RUNNING. The restore reads the latest
+delete's row and skips the resume when it says the schedule was already paused, as for a DAG created
+with `pausePipeline` or paused by hand in Airflow; the row stays, so a repeated restore decides the
+same way. A runner that cannot tell (an older Airflow plugin or hybrid runner), or a row that cannot
+be read, leaves no evidence, and the restore resumes, as before this was recorded.
 
 A cascade runs the hooks again for pipelines already deleted or restored, so every runner must set
 the schedule from the flag it is given. Airflow and Argo already did; the Kubernetes client flipped

@@ -128,6 +128,23 @@ public interface CoreRelationshipDAOs {
         @Bind("jsonSchema") String jsonSchema,
         @BindJson("json") String json);
 
+    /** Replaces the row's json only while it still equals {@code expected}; returns rows changed. */
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE entity_extension SET json = :json "
+                + "WHERE id = :id AND extension = :extension AND json = CAST(:expected AS JSON)",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE entity_extension SET json = (:json :: jsonb) "
+                + "WHERE id = :id AND extension = :extension AND json = (:expected :: jsonb)",
+        connectionType = POSTGRES)
+    int replaceIfEquals(
+        @BindUUID("id") UUID id,
+        @Bind("extension") String extension,
+        @Bind("expected") String expected,
+        @BindJson("json") String json);
+
     @Transaction
     @ConnectionAwareSqlBatch(
         value =
