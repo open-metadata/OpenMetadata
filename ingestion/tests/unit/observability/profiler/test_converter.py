@@ -22,12 +22,14 @@ from pytest import mark
 from snowflake.sqlalchemy import dialect as snowflake_dialect
 from sqlalchemy.dialects.mysql.pymysql import MySQLDialect_pymysql
 
+from metadata.generated.schema.configuration.profilerConfiguration import ProfilerConfiguration
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.entity.services.databaseService import (
     DatabaseServiceType,
 )
 from metadata.ingestion.source import sqa_types
 from metadata.profiler.metrics.core import add_props
+from metadata.profiler.metrics.registry import Metrics
 from metadata.profiler.metrics.static.column_names import ColumnNames
 from metadata.profiler.metrics.static.max import Max
 from metadata.profiler.metrics.static.mean import Mean
@@ -38,12 +40,13 @@ from metadata.profiler.metrics.window.first_quartile import FirstQuartile
 from metadata.profiler.metrics.window.median import Median
 from metadata.profiler.metrics.window.third_quartile import ThirdQuartile
 from metadata.profiler.orm.converter.azuresql.converter import AzureSqlMapTypes
-from metadata.profiler.orm.converter.base import _safe_orm_attr, ometa_to_sqa_orm
+from metadata.profiler.orm.converter.base import _safe_orm_attr, build_orm_col, ometa_to_sqa_orm
 from metadata.profiler.orm.converter.common import CommonMapTypes
 from metadata.profiler.orm.converter.converter_registry import converter_registry
 from metadata.profiler.orm.converter.mssql.converter import MssqlMapTypes
 from metadata.profiler.orm.registry import NOT_COMPUTE, CustomTypes, is_quantifiable
 from metadata.profiler.orm.types import custom_xml
+from metadata.profiler.processor.metric_filter import MetricFilter
 
 
 @patch("metadata.profiler.orm.converter.base.get_orm_schema", return_value="schema")
@@ -236,13 +239,46 @@ def test_money_and_bit_types_are_mapped(mock_schema, mock_database, service_type
 
 @mark.parametrize("mapper", [MssqlMapTypes, AzureSqlMapTypes])
 def test_money_and_bit_reverse_map(mapper):
-    """The reverse map drives metric_filter's decision on which metrics to run, so
-    MONEY and BIT must be added to the existing entries rather than replacing them.
-    """
     reverse_map = mapper.map_sqa_to_om_types()
+    money_type = mapper().map_types(Column(name="amount", dataType=DataType.MONEY), None)
+    bit_type = mapper().map_types(Column(name="flag", dataType=DataType.BIT), None)
 
-    assert reverse_map[sqlalchemy.NUMERIC] == {DataType.NUMBER, DataType.NUMERIC, DataType.MONEY}
-    assert reverse_map[sqlalchemy.BOOLEAN] == {DataType.BOOLEAN, DataType.BIT}
+    assert reverse_map[money_type] == {DataType.MONEY}
+    assert reverse_map[bit_type] == {DataType.BIT}
+    assert reverse_map[sqlalchemy.NUMERIC] == {DataType.NUMBER, DataType.NUMERIC}
+    assert reverse_map[sqlalchemy.BOOLEAN] == {DataType.BOOLEAN}
+
+
+@mark.parametrize("service_type", [DatabaseServiceType.Mssql, DatabaseServiceType.AzureSQL])
+@mark.parametrize(
+    "configured_type,other_type",
+    [
+        (DataType.MONEY, DataType.NUMBER),
+        (DataType.MONEY, DataType.NUMERIC),
+        (DataType.NUMBER, DataType.MONEY),
+        (DataType.NUMERIC, DataType.MONEY),
+        (DataType.BIT, DataType.BOOLEAN),
+        (DataType.BOOLEAN, DataType.BIT),
+    ],
+)
+@mark.parametrize("rule,expected", [({"disabled": True}, []), ({"metrics": ["nullCount"]}, [Metrics.nullCount.value])])
+def test_money_and_bit_metric_rules_are_independent(service_type, configured_type, other_type, rule, expected):
+    metrics = (Metrics.nullCount.value, Metrics.distinctCount.value)
+    metric_filter = MetricFilter(
+        metrics=metrics,
+        global_profiler_config=ProfilerConfiguration(metricConfiguration=[{"dataType": configured_type, **rule}]),
+        metrics_registry=Metrics,
+    )
+    configured_column = build_orm_col(0, Column(name="configured", dataType=configured_type), service_type)
+    other_column = build_orm_col(1, Column(name="other", dataType=other_type), service_type)
+
+    assert (
+        metric_filter.filter_column_metrics_from_global_config(list(metrics), configured_column, service_type)
+        == expected
+    )
+    assert metric_filter.filter_column_metrics_from_global_config(list(metrics), other_column, service_type) == list(
+        metrics
+    )
 
 
 def test_money_and_bit_stay_out_of_the_common_mapper():
