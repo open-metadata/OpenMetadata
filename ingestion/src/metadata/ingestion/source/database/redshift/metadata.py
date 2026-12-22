@@ -293,7 +293,7 @@ class RedshiftSource(ExternalTableLineageMixin, LifeCycleQueryMixin, CommonDbSou
         try:
             rows = self.connection.execute(text(REDSHIFT_GET_ALL_SCHEMAS)).fetchall()
         except Exception as exc:  # pylint: disable=broad-except
-            logger.warning(
+            logger.info(
                 "SVV_ALL_SCHEMAS unavailable (%s); progress schema total will reconcile during the walk.",
                 exc,
             )
