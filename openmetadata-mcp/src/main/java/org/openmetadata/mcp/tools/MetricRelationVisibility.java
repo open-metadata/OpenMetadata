@@ -2,9 +2,12 @@ package org.openmetadata.mcp.tools;
 
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.Arrays;
+import java.util.List;
+import java.util.function.Predicate;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.MetricGroup;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.MetricGroupRepository;
 import org.openmetadata.service.jdbi3.MetricRepository;
@@ -45,6 +48,16 @@ final class MetricRelationVisibility {
                   group, MetricResource.viewBasicDecisions(authorizer, securityContext));
     }
     return visible;
+  }
+
+  /** The metrics as the caller may read them, recounting their variants in one batch. */
+  static List<Metric> visibleTo(
+      List<Metric> metrics, Authorizer authorizer, SecurityContext securityContext) {
+    Predicate<EntityReference> canView =
+        MetricResource.viewBasicDecisions(authorizer, securityContext);
+    return hasUnconditionalView(authorizer, securityContext, Entity.METRIC, Entity.METRIC_GROUP)
+        ? metrics
+        : metricRepository().sanitizeMetricRelations(metrics, canView, canView);
   }
 
   private static boolean hasUnconditionalView(

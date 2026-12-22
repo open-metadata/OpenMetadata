@@ -289,6 +289,47 @@ export const suppressWelcomeScreen = async (page: Page, userName: string) => {
   }
 };
 
+const USER_PREFERENCES_STORE_KEY = 'user-preferences-store';
+
+/**
+ * Mark the AI-mode intro video as already seen for this user.
+ *
+ * The AI shell opens that video in a modal on a user's first AI-mode visit
+ * (AiModeIntroVideo.tsx), and the modal makes the rest of the page inert, so
+ * every AI-mode click would time out behind it. The flag is seeded into the
+ * persisted `user-preferences-store` slice keyed by `currentUser.name` before
+ * the first navigation, the same way as `suppressWelcomeScreen`; at sign-in
+ * the app uploads it as the user's `aiModeIntroVideo` server preference.
+ */
+export const suppressAiModeIntroVideo = async (
+  page: Page,
+  userName: string
+) => {
+  const name = userName.includes('@') ? userName.split('@')[0] : userName;
+  const seed = ({ key, user }: { key: string; user: string }) => {
+    const stored = JSON.parse(localStorage.getItem(key) ?? 'null') ?? {
+      state: {},
+      version: 0,
+    };
+    const preferences = stored.state?.preferences ?? {};
+    stored.state = {
+      ...stored.state,
+      preferences: {
+        ...preferences,
+        [user]: { ...preferences[user], hasSeenAiModeIntroVideo: true },
+      },
+    };
+    localStorage.setItem(key, JSON.stringify(stored));
+  };
+  const arg = { key: USER_PREFERENCES_STORE_KEY, user: name };
+
+  await page.addInitScript(seed, arg);
+
+  if (/^https?:/.test(page.url())) {
+    await page.evaluate(seed, arg);
+  }
+};
+
 export const redirectToHomePage = async (
   page: Page,
   _waitForLoaders = true
@@ -1449,23 +1490,20 @@ export const testTableSorting = async (
     return (await firstCell.textContent())?.trim();
   };
 
-  const initialValue = await getFirstCellValue();
+  // Compare the two sort directions with each other, not with the default order: a server-sorted
+  // Name column orders by display name while the default follows name, so the same row can lead
+  // both. The list refetches after a click, so wait for the header to take the new order first.
+  const initialSort = await header.getAttribute('aria-sort');
+  await header.click();
+  await expect
+    .poll(() => header.getAttribute('aria-sort'))
+    .not.toBe(initialSort);
+  await waitForAllLoadersToDisappear(page);
+  const firstDirectionValue = await getFirstCellValue();
 
   await header.click();
-  await waitForAllLoadersToDisappear(page);
-  await header.click();
-  await waitForAllLoadersToDisappear(page);
 
-  const afterFirstClickValue = await getFirstCellValue();
-
-  expect(afterFirstClickValue).not.toBe(initialValue);
-
-  await header.click();
-  await waitForAllLoadersToDisappear(page);
-
-  const afterSecondClickValue = await getFirstCellValue();
-
-  expect(afterSecondClickValue).not.toBe(afterFirstClickValue);
+  await expect.poll(getFirstCellValue).not.toBe(firstDirectionValue);
 };
 
 export const testTableSearch = async (
@@ -1601,10 +1639,6 @@ export const pickSelectOption = async (
     await option.press('Enter', { timeout: 2_000 });
     await expect(selected).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 15_000 });
-};
-
-export const dismissHoverPopovers = async (page: Page) => {
-  await page.mouse.move(0, 0);
 };
 
 export const dismissToasts = async (page: Page) => {

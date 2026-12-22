@@ -135,6 +135,8 @@ const AsyncSelectList: FC<AsyncSelectListProps> = ({
     [loadOptions, debounceTimeout]
   );
 
+  useEffect(() => () => debounceFetcher.cancel(), [debounceFetcher]);
+
   const tagOptions = useMemo(() => {
     const newTags = options.map((tag) => {
       const displayName = tag.data?.displayName;
@@ -351,7 +353,16 @@ const AsyncSelectList: FC<AsyncSelectListProps> = ({
         {(item) => {
           if (item.id === EMPTY_OPTION_ID) {
             return (
-              <Autocomplete.Item isDisabled id={EMPTY_OPTION_ID}>
+              <Autocomplete.Item
+                isDisabled
+                id={EMPTY_OPTION_ID}
+                textValue={
+                  isLoading
+                    ? t('label.loading')
+                    : t('label.no-entity-available', {
+                        entity: t('label.tag-plural'),
+                      })
+                }>
                 {isLoading ? (
                   <Loader size="small" />
                 ) : (
@@ -367,7 +378,10 @@ const AsyncSelectList: FC<AsyncSelectListProps> = ({
 
           if (item.id === CONTENT_LOADING_OPTION_ID) {
             return (
-              <Autocomplete.Item isDisabled id={CONTENT_LOADING_OPTION_ID}>
+              <Autocomplete.Item
+                isDisabled
+                id={CONTENT_LOADING_OPTION_ID}
+                textValue={t('label.loading')}>
                 <Loader size="small" />
               </Autocomplete.Item>
             );

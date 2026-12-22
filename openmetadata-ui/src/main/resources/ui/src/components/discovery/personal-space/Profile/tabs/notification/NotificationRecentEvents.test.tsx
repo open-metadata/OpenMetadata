@@ -11,14 +11,21 @@
  *  limitations under the License.
  */
 
-import { act, render, screen, waitFor } from '@testing-library/react';
-import { Status } from '../../../../../../generated/events/api/typedEvent';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { AxiosError } from 'axios';
+import { AlertRecentEventFilters } from '../../../../../../enums/Alerts.enum';
+import {
+  Status,
+  TypedEvent,
+} from '../../../../../../generated/events/api/typedEvent';
 import { EventSubscription } from '../../../../../../generated/events/eventSubscription';
 import NotificationRecentEvents from './NotificationRecentEvents';
-
-jest.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
-}));
 
 jest.mock('@openmetadata/ui-core-components', () => ({
   ...jest.requireActual('@openmetadata/ui-core-components'),
@@ -51,22 +58,41 @@ jest.mock('@openmetadata/ui-core-components', () => ({
     Popover: jest
       .fn()
       .mockImplementation(({ children }) => <div>{children}</div>),
-    Menu: jest
-      .fn()
-      .mockImplementation(({ children }) => (
-        <div data-testid="filter-menu">{children}</div>
-      )),
+    Menu: jest.fn().mockImplementation(({ children, onAction }) => (
+      <div data-testid="filter-menu">
+        {(
+          children as Array<{
+            props: { id: string; children: React.ReactNode };
+          }>
+        ).map(({ props }) => (
+          <button
+            data-testid={`filter-option-${props.id}`}
+            key={props.id}
+            onClick={() => onAction(props.id)}>
+            {props.children}
+          </button>
+        ))}
+      </div>
+    )),
     Item: jest.fn().mockImplementation(({ children }) => <div>{children}</div>),
   },
   EmptyPlaceholder: jest.fn(() => <div data-testid="empty-placeholder" />),
-  PaginationCardWithControls: jest.fn(() => null),
+  PaginationCardWithControls: jest
+    .fn()
+    .mockImplementation(({ onPageChange }) => (
+      <button data-testid="goto-page-3" onClick={() => onPageChange(3)}>
+        Page 3
+      </button>
+    )),
   Skeleton: jest.fn(() => <div data-testid="skeleton" />),
   Tooltip: jest
     .fn()
     .mockImplementation(({ children }) => <div>{children}</div>),
   Typography: jest
     .fn()
-    .mockImplementation(({ children }) => <span>{children}</span>),
+    .mockImplementation(({ children, ...props }) => (
+      <span {...props}>{children}</span>
+    )),
 }));
 
 jest.mock('@openmetadata/ui-core-components/icons', () => ({
@@ -98,10 +124,6 @@ jest.mock('../../../../../../hooks/useSettingsHash', () => ({
 
 jest.mock('../../../../../../utils/EntityNameUtils', () => ({
   getEntityName: jest.fn((entity) => entity.name ?? ''),
-}));
-
-jest.mock('../../../../../../utils/ToastUtils', () => ({
-  showErrorToast: jest.fn(),
 }));
 
 jest.mock('../../../../../../utils/Alerts/AlertsUtil', () => ({
@@ -248,5 +270,142 @@ describe('NotificationRecentEvents', () => {
       changeEventDataToDisplay: {},
     });
     getAlertEventsFromId.mockResolvedValue({ data: [], paging: { total: 0 } });
+  });
+
+  describe('out-of-order responses (#41038)', () => {
+    type EventsResponse = { data: TypedEvent[]; paging: { total: number } };
+    type Deferred = {
+      resolve: (value: EventsResponse) => void;
+      reject: (error: unknown) => void;
+    };
+
+    const mkResponse = (id: string, status: Status): EventsResponse => ({
+      data: [
+        { status, timestamp: 1, data: [{ id, timestamp: 1 }] },
+      ] as unknown as TypedEvent[],
+      paging: { total: 45 },
+    });
+
+    const { getAlertEventsFromId } = jest.requireMock(
+      '../../../../../../rest/alertsAPI'
+    );
+    const alertsUtilPureMock = jest.requireMock(
+      '../../../../../../utils/Alerts/AlertsUtilPure'
+    );
+    const { showErrorToast } = jest.requireMock(
+      '../../../../../../utils/ToastUtils'
+    );
+    let pending: Deferred[];
+
+    const settle = async (settleFn: () => void) => {
+      await act(async () => settleFn());
+    };
+
+    const click = async (testId: string) => {
+      await act(async () => fireEvent.click(screen.getByTestId(testId)));
+    };
+
+    beforeEach(async () => {
+      pending = [];
+      getAlertEventsFromId.mockImplementation(
+        () =>
+          new Promise((resolve, reject) => pending.push({ resolve, reject }))
+      );
+      // The real helper derives each row's test id from the event's data id.
+      const { getChangeEventDataFromTypedEvent } = jest.requireActual(
+        '../../../../../../utils/Alerts/AlertsUtilPure'
+      );
+      alertsUtilPureMock.getChangeEventDataFromTypedEvent.mockImplementation(
+        getChangeEventDataFromTypedEvent
+      );
+
+      await act(async () => {
+        render(<NotificationRecentEvents alertDetails={mockAlert} />);
+      });
+      await settle(() =>
+        pending[0].resolve(mkResponse('all-p1', Status.Successful))
+      );
+    });
+
+    afterEach(() => {
+      pending.forEach(({ resolve }) =>
+        resolve({ data: [], paging: { total: 0 } })
+      );
+      getAlertEventsFromId.mockResolvedValue({
+        data: [],
+        paging: { total: 0 },
+      });
+      alertsUtilPureMock.getChangeEventDataFromTypedEvent.mockReturnValue({
+        changeEventData: {
+          id: 'event-1',
+          timestamp: 1234567890,
+          entityType: 'table',
+        },
+        changeEventDataToDisplay: {},
+      });
+    });
+
+    const expectFailedFilterRows = () => {
+      expect(screen.getByTestId('applied-filter-text')).toHaveTextContent(
+        AlertRecentEventFilters.FAILED
+      );
+      expect(
+        screen.getByTestId('event-collapse-failed-p1')
+      ).toBeInTheDocument();
+    };
+
+    it('ignores a page response that resolves after a later filter change', async () => {
+      await click('goto-page-3');
+      await click(`filter-option-${AlertRecentEventFilters.FAILED}`);
+
+      await settle(() =>
+        pending[2].resolve(mkResponse('failed-p1', Status.Failed))
+      );
+      await settle(() =>
+        pending[1].resolve(mkResponse('all-p3', Status.Successful))
+      );
+
+      expectFailedFilterRows();
+
+      expect(
+        screen.queryByTestId('event-collapse-all-p3')
+      ).not.toBeInTheDocument();
+    });
+
+    it('ignores a filter response that resolves after a newer filter change', async () => {
+      await click(`filter-option-${AlertRecentEventFilters.SUCCESSFUL}`);
+      await click(`filter-option-${AlertRecentEventFilters.FAILED}`);
+
+      await settle(() =>
+        pending[2].resolve(mkResponse('failed-p1', Status.Failed))
+      );
+      await settle(() =>
+        pending[1].resolve(mkResponse('successful-p1', Status.Successful))
+      );
+
+      expectFailedFilterRows();
+
+      expect(
+        screen.queryByTestId('event-collapse-successful-p1')
+      ).not.toBeInTheDocument();
+    });
+
+    it('neither toasts nor ends loading when a superseded request fails', async () => {
+      await click('goto-page-3');
+      await click(`filter-option-${AlertRecentEventFilters.FAILED}`);
+
+      await settle(() => pending[1].reject(new AxiosError('stale failure')));
+
+      expect(showErrorToast).not.toHaveBeenCalled();
+      expect(screen.getAllByTestId('skeleton').length).toBeGreaterThan(0);
+
+      await settle(() =>
+        pending[2].resolve(mkResponse('failed-p1', Status.Failed))
+      );
+
+      expectFailedFilterRows();
+
+      expect(screen.queryAllByTestId('skeleton')).toHaveLength(0);
+    });
   });
 });

@@ -1,7 +1,7 @@
 # UI Jest runs sharded without coverage on pull requests and in the merge queue
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-26 (initial); v2 2026-11-26 (Jest runs from the `ui-unit` composite, gated by `ui-tests-status`)
+- **Revisions:** v1 2026-11-26 (initial); v2 2026-11-26 (Jest runs from the `ui-unit` composite, gated by `ui-tests-status`); v3 2026-12-03 (Jest coverage moves to the daily coverage trend)
 - **Deciders:** Chirag Madlani
 - **Guard:** reviewer; `.github/actions/ui-unit` (a failed shard fails the `ui` job, so `ui-tests-status` fails; see the v2 amendment)
 - **Related:** ADR:2026-11-11-python-ci-selects-workloads-by-event,
@@ -42,3 +42,10 @@ and `ci-merge-queue.yml`, runs the same four shards through the `.github/actions
 ADR:2026-11-26-ui-ci-runs-from-the-event-entrypoints-behind-one-required-check, and its result
 feeds `ui-tests-status` instead of `ui-coverage`. The checkstyle steps, including the i18n rule,
 moved to `.github/actions/ui-checkstyle`. Coverage, `--silent` and the nightly are unchanged.
+
+## Amendment v3 (2026-12-03)
+`ui-sonarcloud-nightly.yml` and `sonar-project.properties` are gone
+(ADR:2026-12-03-ui-quality-runs-in-eslint-not-sonarcloud). Jest coverage is collected once a day on
+main by `ui-coverage-trend.yml`, with the `json` reporter, and is reported as a trend, not gated.
+Pull requests and the merge queue still run Jest without coverage: instrumenting the shards roughly
+doubled Jest's run time in a local measurement and pushed a test past Jest's 5 s timeout.

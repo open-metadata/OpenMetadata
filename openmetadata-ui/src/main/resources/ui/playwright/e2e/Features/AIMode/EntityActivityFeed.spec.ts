@@ -12,6 +12,7 @@
  */
 import { APIRequestContext, Locator, Page, Response } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { DataProduct } from '../../../support/domain/DataProduct';
 import { Domain } from '../../../support/domain/Domain';
 import { ApiCollectionClass } from '../../../support/entity/ApiCollectionClass';
@@ -290,246 +291,244 @@ test.describe(
     // The seed files tasks; one worker keeps the workflow engine's load low.
     test.describe.configure({ mode: 'default' });
 
-    test("lists the table's activity and its columns' conversations, and no other table's", async ({
-      isolatedUserPage: page,
-      feed,
-    }) => {
-      await visitEntityFeed(page, tablePath(feed.table));
+    test(
+      "lists the table's activity and its columns' conversations, and no other table's",
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiEntityActivityFeed.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, feed }) => {
+        await visitEntityFeed(page, tablePath(feed.table));
 
-      await expect(viewTab(page, 'Activity')).toHaveAttribute(
-        'aria-selected',
-        'true'
-      );
-      await expect(feedItem(page, feed.messages.event)).toBeVisible();
-      await expect(feedItem(page, feed.messages.conversation)).toBeVisible();
-      await expect(
-        feedItem(page, feed.messages.columnConversation)
-      ).toBeVisible();
-      await expect(feedItem(page, feed.messages.otherEvent)).toHaveCount(0);
-      await expect(feedItem(page, feed.messages.otherConversation)).toHaveCount(
-        0
-      );
-    });
-
-    test('Mentions lists only the mentions about the table', async ({
-      isolatedUserPage: page,
-      feed,
-    }) => {
-      // The Show menu counts Mentions on load, so the scoped fetch is made
-      // before the menu is opened.
-      const mentions = waitForResponseWithStatus(
-        page,
-        (r) => {
-          const url = new URL(r.url());
-
-          return (
-            url.pathname === '/api/v1/activity/mentions' &&
-            url.searchParams.get('entityLink') === getTableLink(feed.table)
-          );
-        },
-        200
-      );
-      await visitEntityFeed(page, tablePath(feed.table));
-      await mentions;
-
-      await pickMenuItem(
-        page,
-        page.getByTestId('activity-show-filter'),
-        /^Mentions/
-      );
-
-      await expect(feedItem(page, feed.messages.event)).toBeVisible();
-      await expect(feedItem(page, feed.messages.conversation)).toHaveCount(0);
-      await expect(feedItem(page, feed.messages.otherEvent)).toHaveCount(0);
-    });
-
-    test("a Tasks link opens the table's tasks, its columns' included", async ({
-      isolatedUserPage: page,
-      feed,
-    }) => {
-      await visitEntityFeed(page, tablePath(feed.table), 'tasks');
-
-      await expect(viewTab(page, 'Tasks')).toHaveAttribute(
-        'aria-selected',
-        'true'
-      );
-      await expect(
-        page.getByTestId(`inbox-task-${feed.tasks.table.id}`)
-      ).toBeVisible();
-      await expect(
-        page.getByTestId(`inbox-task-${feed.tasks.column.id}`)
-      ).toBeVisible();
-      await expect(
-        page.getByTestId(`inbox-task-${feed.tasks.other.id}`)
-      ).toHaveCount(0);
-
-      await test.step('Switching to Activity updates the URL', async () => {
-        await viewTab(page, 'Activity').click();
-        await expect(page).toHaveURL(/\/activity_feed\/all$/);
-        await expect(feedItem(page, feed.messages.event)).toBeVisible();
-      });
-    });
-
-    test("searches within the table's tasks", async ({
-      isolatedUserPage: page,
-      feed,
-    }) => {
-      await visitEntityFeed(page, tablePath(feed.table), 'tasks');
-      await expect(
-        page.getByTestId(`inbox-task-${feed.tasks.column.id}`)
-      ).toBeVisible();
-
-      const searched = isEntityTaskFetch(
-        page,
-        (params) =>
-          params.get('q') === feed.tasks.table.name &&
-          params.get('aboutEntity') !== null
-      );
-      await page
-        .getByTestId('activity-feed-task-search')
-        .fill(feed.tasks.table.name);
-      await searched;
-
-      await expect(
-        page.getByTestId(`inbox-task-${feed.tasks.table.id}`)
-      ).toBeVisible();
-      await expect(
-        page.getByTestId(`inbox-task-${feed.tasks.column.id}`)
-      ).toHaveCount(0);
-    });
-
-    test("keeps the task Status in the URL, and the page's count follows it", async ({
-      isolatedUserPage: page,
-      feed,
-    }) => {
-      await visitEntityFeed(page, tablePath(feed.table), 'tasks');
-      const status = page.getByTestId('activity-feed-task-status');
-
-      await test.step('Open, the default, counts both open tasks', async () => {
-        await expect(viewTab(page, 'Tasks')).toHaveText(/2$/);
-        await expectPageCountToMatchFeed(page);
-      });
-
-      await test.step('Closed is written to the URL and drops the tasks from the count', async () => {
-        const closedFetch = isEntityTaskFetch(
-          page,
-          (params) => params.get('statusGroup') === 'closed'
+        await expect(viewTab(page, 'Activity')).toHaveAttribute(
+          'aria-selected',
+          'true'
         );
-        await pickMenuItem(page, status, /^Closed/);
-        await closedFetch;
+        await expect(feedItem(page, feed.messages.event)).toBeVisible();
+        await expect(feedItem(page, feed.messages.conversation)).toBeVisible();
+        await expect(
+          feedItem(page, feed.messages.columnConversation)
+        ).toBeVisible();
+        await expect(feedItem(page, feed.messages.otherEvent)).toHaveCount(0);
+        await expect(
+          feedItem(page, feed.messages.otherConversation)
+        ).toHaveCount(0);
+      }
+    );
 
-        await expect(page).toHaveURL(/[?&]taskStatus=closed/);
-        await expect(viewTab(page, 'Tasks')).toHaveText(/^Tasks$/);
-        await expectPageCountToMatchFeed(page);
-      });
+    test(
+      'Mentions lists only the mentions about the table',
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiEntityActivityFeed.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, feed }) => {
+        // The Show menu counts Mentions on load, so the scoped fetch is made
+        // before the menu is opened.
+        const mentions = waitForResponseWithStatus(
+          page,
+          (r) => {
+            const url = new URL(r.url());
 
-      await test.step('The Status survives a reload and a switch to Activity', async () => {
-        await page.reload({ waitUntil: 'domcontentloaded' });
-        await expect(status).toContainText('Closed', {
-          timeout: AI_SHELL_TIMEOUT,
+            return (
+              url.pathname === '/api/v1/activity/mentions' &&
+              url.searchParams.get('entityLink') === getTableLink(feed.table)
+            );
+          },
+          200
+        );
+        await visitEntityFeed(page, tablePath(feed.table));
+        await mentions;
+
+        await pickMenuItem(
+          page,
+          page.getByTestId('activity-show-filter'),
+          /^Mentions/
+        );
+
+        await expect(feedItem(page, feed.messages.event)).toBeVisible();
+        await expect(feedItem(page, feed.messages.conversation)).toHaveCount(0);
+        await expect(feedItem(page, feed.messages.otherEvent)).toHaveCount(0);
+      }
+    );
+
+    test(
+      "a Tasks link opens the table's tasks, its columns' included",
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiEntityActivityFeed.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, feed }) => {
+        await visitEntityFeed(page, tablePath(feed.table), 'tasks');
+
+        await expect(viewTab(page, 'Tasks')).toHaveAttribute(
+          'aria-selected',
+          'true'
+        );
+        await expect(
+          page.getByTestId(`inbox-task-${feed.tasks.table.id}`)
+        ).toBeVisible();
+        await expect(
+          page.getByTestId(`inbox-task-${feed.tasks.column.id}`)
+        ).toBeVisible();
+        await expect(
+          page.getByTestId(`inbox-task-${feed.tasks.other.id}`)
+        ).toHaveCount(0);
+
+        await test.step('Switching to Activity updates the URL', async () => {
+          await viewTab(page, 'Activity').click();
+          await expect(page).toHaveURL(/\/activity_feed\/all$/);
+          await expect(feedItem(page, feed.messages.event)).toBeVisible();
+        });
+      }
+    );
+
+    test(
+      "searches within the table's tasks",
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiEntityActivityFeed.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, feed }) => {
+        await visitEntityFeed(page, tablePath(feed.table), 'tasks');
+        await expect(
+          page.getByTestId(`inbox-task-${feed.tasks.column.id}`)
+        ).toBeVisible();
+
+        const searched = isEntityTaskFetch(
+          page,
+          (params) =>
+            params.get('q') === feed.tasks.table.name &&
+            params.get('aboutEntity') !== null
+        );
+        await page
+          .getByTestId('activity-feed-task-search')
+          .fill(feed.tasks.table.name);
+        await searched;
+
+        await expect(
+          page.getByTestId(`inbox-task-${feed.tasks.table.id}`)
+        ).toBeVisible();
+        await expect(
+          page.getByTestId(`inbox-task-${feed.tasks.column.id}`)
+        ).toHaveCount(0);
+      }
+    );
+
+    test(
+      "keeps the task Status in the URL, and the page's count follows it",
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiEntityActivityFeed.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, feed }) => {
+        await visitEntityFeed(page, tablePath(feed.table), 'tasks');
+        const status = page.getByTestId('activity-feed-task-status');
+
+        await test.step('Open, the default, counts both open tasks', async () => {
+          await expect(viewTab(page, 'Tasks')).toHaveText(/2$/);
+          await expectPageCountToMatchFeed(page);
         });
 
-        await viewTab(page, 'Activity').click();
-        await expect(page).toHaveURL(/\/activity_feed\/all\?taskStatus=closed/);
-        await expectPageCountToMatchFeed(page);
-      });
-    });
+        await test.step('Closed is written to the URL and drops the tasks from the count', async () => {
+          const closedFetch = isEntityTaskFetch(
+            page,
+            (params) => params.get('statusGroup') === 'closed'
+          );
+          await pickMenuItem(page, status, /^Closed/);
+          await closedFetch;
+
+          await expect(page).toHaveURL(/[?&]taskStatus=closed/);
+          await expect(viewTab(page, 'Tasks')).toHaveText(/^Tasks$/);
+          await expectPageCountToMatchFeed(page);
+        });
+
+        await test.step('The Status survives a reload and a switch to Activity', async () => {
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await expect(status).toContainText('Closed', {
+            timeout: AI_SHELL_TIMEOUT,
+          });
+
+          await viewTab(page, 'Activity').click();
+          await expect(page).toHaveURL(
+            /\/activity_feed\/all\?taskStatus=closed/
+          );
+          await expectPageCountToMatchFeed(page);
+        });
+      }
+    );
 
     // A column link opens the table page; the tab counts the table, not a
     // column the feed knows nothing about.
-    test("a column link counts the table's feed", async ({
-      isolatedUserPage: page,
-      feed,
-    }) => {
-      await enableAiAppMode(page);
-      const columnFqn = `${feed.table.entityResponseData.fullyQualifiedName}.${feed.column}`;
-      // The tab's task count asks about the table's own FQN.
-      const tableTaskCount = waitForResponseWithStatus(
-        page,
-        (r) => {
-          const url = new URL(r.url());
+    test(
+      "a column link counts the table's feed",
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiEntityActivityFeed.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, feed }) => {
+        await enableAiAppMode(page);
+        const columnFqn = `${feed.table.entityResponseData.fullyQualifiedName}.${feed.column}`;
+        // The tab's task count asks about the table's own FQN.
+        const tableTaskCount = waitForResponseWithStatus(
+          page,
+          (r) => {
+            const url = new URL(r.url());
 
-          return (
-            url.pathname === '/api/v1/tasks' &&
-            url.searchParams.get('aboutEntity') ===
-              feed.table.entityResponseData.fullyQualifiedName
-          );
-        },
-        200
-      );
-      // Straight on the tab: the label counts the feed once it is open.
-      await page.goto(`/table/${getEncodedFqn(columnFqn)}/activity_feed/all`, {
-        waitUntil: 'domcontentloaded',
-      });
+            return (
+              url.pathname === '/api/v1/tasks' &&
+              url.searchParams.get('aboutEntity') ===
+                feed.table.entityResponseData.fullyQualifiedName
+            );
+          },
+          200
+        );
+        // Straight on the tab: the label counts the feed once it is open.
+        await page.goto(
+          `/table/${getEncodedFqn(columnFqn)}/activity_feed/all`,
+          {
+            waitUntil: 'domcontentloaded',
+          }
+        );
 
-      await expect(pageTabCount(page)).toHaveText(/^[1-9]\d*\+?$/, {
-        timeout: AI_SHELL_TIMEOUT,
-      });
-      await tableTaskCount;
-    });
+        await expect(pageTabCount(page)).toHaveText(/^[1-9]\d*\+?$/, {
+          timeout: AI_SHELL_TIMEOUT,
+        });
+        await tableTaskCount;
+      }
+    );
 
     // Most page views never open the tab, so the label reads no feed until then.
-    test("reads the table's feed only once its tab is opened", async ({
-      isolatedUserPage: page,
-      feed,
-    }) => {
-      await enableAiAppMode(page);
-      const feedReads: string[] = [];
-      page.on('request', (request) => {
-        const { pathname } = new URL(request.url());
-        if (pathname === '/api/v1/activity/about') {
-          feedReads.push(pathname);
-        }
-      });
-      await page.goto(tablePath(feed.table), {
-        waitUntil: 'domcontentloaded',
-      });
-      // The page's own count, from the request it already makes.
-      await expect(pageTabCount(page)).toHaveText(/^\d+$/, {
-        timeout: AI_SHELL_TIMEOUT,
-      });
-      await waitForAllLoadersToDisappear(page);
+    test(
+      "reads the table's feed only once its tab is opened",
+      migratedTo.browser(
+        'src/test/browser/activity-feed/AiEntityActivityFeed.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, feed }) => {
+        await enableAiAppMode(page);
+        const feedReads: string[] = [];
+        page.on('request', (request) => {
+          const { pathname } = new URL(request.url());
+          if (pathname === '/api/v1/activity/about') {
+            feedReads.push(pathname);
+          }
+        });
+        await page.goto(tablePath(feed.table), {
+          waitUntil: 'domcontentloaded',
+        });
+        // The page's own count, from the request it already makes.
+        await expect(pageTabCount(page)).toHaveText(/^\d+$/, {
+          timeout: AI_SHELL_TIMEOUT,
+        });
+        await waitForAllLoadersToDisappear(page);
 
-      expect(feedReads).toHaveLength(0);
+        expect(feedReads).toHaveLength(0);
 
-      const activityRead = waitForResponseWithStatus(
-        page,
-        (r) => new URL(r.url()).pathname === '/api/v1/activity/about',
-        200
-      );
-      await page.getByTestId('activity_feed').click();
-      await activityRead;
-      await expect(feedRoot(page)).toBeVisible({ timeout: AI_SHELL_TIMEOUT });
-      await expectPageCountToMatchFeed(page);
-    });
-
-    test('another entity page shows the same tab', async ({
-      isolatedUserPage: page,
-      feed,
-    }) => {
-      const schemaFqn = feed.table.schemaResponseData.fullyQualifiedName ?? '';
-      await visitEntityFeed(
-        page,
-        `/databaseSchema/${getEncodedFqn(schemaFqn)}`
-      );
-
-      await expect(viewTab(page, 'Activity')).toBeVisible();
-      await expect(viewTab(page, 'Tasks')).toBeVisible();
-    });
-
-    test('outside AI mode the table keeps the classic tab', async ({
-      isolatedUserPage: page,
-      feed,
-    }) => {
-      await page.goto(`${tablePath(feed.table)}/activity_feed/all`, {
-        waitUntil: 'domcontentloaded',
-      });
-
-      await expect(page.getByTestId('global-setting-left-panel')).toBeVisible({
-        timeout: AI_SHELL_TIMEOUT,
-      });
-      await expect(feedRoot(page)).toHaveCount(0);
-    });
+        const activityRead = waitForResponseWithStatus(
+          page,
+          (r) => new URL(r.url()).pathname === '/api/v1/activity/about',
+          200
+        );
+        await page.getByTestId('activity_feed').click();
+        await activityRead;
+        await expect(feedRoot(page)).toBeVisible({ timeout: AI_SHELL_TIMEOUT });
+        await expectPageCountToMatchFeed(page);
+      }
+    );
   }
 );
 
@@ -665,6 +664,26 @@ const ENTITY_PAGES: Record<string, EntityPageCase> = {
   },
 };
 
+// The pages the browser test's entity matrix covers; the rest stay here.
+const IN_BROWSER_MATRIX = new Set([
+  'Table',
+  'Stored Procedure',
+  'Topic',
+  'Dashboard',
+  'Chart',
+  'Dashboard Data Model',
+  'Pipeline',
+  'Ml Model',
+  'Container',
+  'Search Index',
+  'Api Endpoint',
+  'Metric',
+  'Directory',
+  'File',
+  'Spreadsheet',
+  'Worksheet',
+]);
+
 test.describe(
   'Entity pages — Activity Feeds & Tasks in AI mode, by entity type',
   { tag: ['@Features', DOMAIN_TAGS.DISCOVERY] },
@@ -677,59 +696,64 @@ test.describe(
         Table: ENTITY_PAGES.Table,
       })
     ).forEach(([name, entityPage]) => {
-      test(`${name}: shows the entity's activity and tasks, and counts them`, async ({
-        isolatedUserPage: page,
-        isolatedUser,
-      }) => {
-        const apiContext = await getWorkerAdminAPIContext();
-        const entity = await entityPage.create(apiContext);
-        const link = `<#E::${entityPage.type}::${entity.fqn}>`;
-        const message = `Entity tab ${name} ${uuid()}`;
-        let task: InboxTask | undefined;
+      test(
+        `${name}: shows the entity's activity and tasks, and counts them`,
+        IN_BROWSER_MATRIX.has(name)
+          ? migratedTo.browser(
+              'src/test/browser/activity-feed/AiEntityActivityFeed.browser.test.tsx'
+            )
+          : {},
+        async ({ isolatedUserPage: page, isolatedUser }) => {
+          const apiContext = await getWorkerAdminAPIContext();
+          const entity = await entityPage.create(apiContext);
+          const link = `<#E::${entityPage.type}::${entity.fqn}>`;
+          const message = `Entity tab ${name} ${uuid()}`;
+          let task: InboxTask | undefined;
 
-        try {
-          await startConversation(apiContext, link, message);
-          task = await createInboxTask(apiContext, {
-            name: `pw-entity-tab-${uuid()}`,
-            category: 'MetadataUpdate',
-            type: 'DescriptionUpdate',
-            about: link,
-            assignee: isolatedUser.responseData.name,
-            payload: {
-              fieldPath: 'description',
-              newDescription: `Described ${message}`,
-            },
-          });
-
-          await visitEntityFeed(
-            page,
-            `/${entityPage.path ?? entityPage.type}/${getEncodedFqn(
-              entity.fqn
-            )}`
-          );
-
-          await test.step('Activity lists its conversation', async () => {
-            await expect(feedItem(page, message)).toBeVisible();
-          });
-
-          await test.step('Tasks lists its task', async () => {
-            await viewTab(page, 'Tasks').click();
-            await expect(
-              page.getByTestId(`inbox-task-${task?.id}`)
-            ).toBeVisible();
-          });
-
-          await test.step("The page's count is the feed's", async () => {
-            await expectPageCountToMatchFeed(page);
-          });
-        } finally {
           try {
-            await deleteInboxTasks(apiContext, task ? [task] : []);
+            await startConversation(apiContext, link, message);
+            task = await createInboxTask(apiContext, {
+              name: `pw-entity-tab-${uuid()}`,
+              category: 'MetadataUpdate',
+              type: 'DescriptionUpdate',
+              about: link,
+              assignee: isolatedUser.responseData.name,
+              payload: {
+                fieldPath: 'description',
+                newDescription: `Described ${message}`,
+              },
+            });
+
+            await visitEntityFeed(
+              page,
+              `/${entityPage.path ?? entityPage.type}/${getEncodedFqn(
+                entity.fqn
+              )}`
+            );
+
+            await test.step('Activity lists its conversation', async () => {
+              await expect(feedItem(page, message)).toBeVisible();
+            });
+
+            await test.step('Tasks lists its task', async () => {
+              await viewTab(page, 'Tasks').click();
+              await expect(
+                page.getByTestId(`inbox-task-${task?.id}`)
+              ).toBeVisible();
+            });
+
+            await test.step("The page's count is the feed's", async () => {
+              await expectPageCountToMatchFeed(page);
+            });
           } finally {
-            await entity.cleanup();
+            try {
+              await deleteInboxTasks(apiContext, task ? [task] : []);
+            } finally {
+              await entity.cleanup();
+            }
           }
         }
-      });
+      );
     });
   }
 );

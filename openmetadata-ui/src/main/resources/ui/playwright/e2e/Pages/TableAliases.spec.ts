@@ -13,6 +13,7 @@
 
 import { expect } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { performAdminLogin } from '../../utils/admin';
 import { redirectToHomePage, uuid } from '../../utils/common';
@@ -54,40 +55,50 @@ test.describe('Table Aliases widget', { tag: [DOMAIN_TAGS.DISCOVERY] }, () => {
     await afterAction();
   });
 
-  test('renders each alias and offers no edit affordance', async ({ page }) => {
-    await redirectToHomePage(page);
-    await tableWithAliases.visitEntityPage(page);
-    await waitForAllLoadersToDisappear(page);
+  test(
+    'renders each alias and offers no edit affordance',
+    migratedTo.browser(
+      'src/test/browser/entity-matrix/TableAliases.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await redirectToHomePage(page);
+      await tableWithAliases.visitEntityPage(page);
+      await waitForAllLoadersToDisappear(page);
 
-    const aliasesWidget = page.getByTestId('table-aliases-table');
+      const aliasesWidget = page.getByTestId('table-aliases-table');
 
-    await expect(aliasesWidget).toBeVisible();
+      await expect(aliasesWidget).toBeVisible();
 
-    // The widget shows only the trailing alias name; the service, database and
-    // schema are already implied by the page, and the full FQN stays available
-    // as the cell's title attribute.
-    for (const [index, name] of ALIAS_NAMES.entries()) {
-      const cell = aliasesWidget.getByText(name, { exact: true });
+      // The widget shows only the trailing alias name; the service, database and
+      // schema are already implied by the page, and the full FQN stays available
+      // as the cell's title attribute.
+      for (const [index, name] of ALIAS_NAMES.entries()) {
+        const cell = aliasesWidget.getByText(name, { exact: true });
 
-      await expect(cell).toBeVisible();
-      await expect(cell).toHaveAttribute('title', ALIASES[index]);
+        await expect(cell).toBeVisible();
+        await expect(cell).toHaveAttribute('title', ALIASES[index]);
+      }
+
+      await expect(aliasesWidget.getByText(ALIASES[0])).toHaveCount(0);
+
+      // Deliberately no edit affordance: the MSSQL connector overwrites
+      // aliases on every ingestion run, so an editable control would silently
+      // discard user input (Task 11 design decision).
+      await expect(aliasesWidget.getByRole('button')).toHaveCount(0);
     }
+  );
 
-    await expect(aliasesWidget.getByText(ALIASES[0])).toHaveCount(0);
+  test(
+    'hides the widget entirely when the table has no aliases',
+    migratedTo.browser(
+      'src/test/browser/entity-matrix/TableAliases.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await redirectToHomePage(page);
+      await tableWithoutAliases.visitEntityPage(page);
+      await waitForAllLoadersToDisappear(page);
 
-    // Deliberately no edit affordance: the MSSQL connector overwrites
-    // aliases on every ingestion run, so an editable control would silently
-    // discard user input (Task 11 design decision).
-    await expect(aliasesWidget.getByRole('button')).toHaveCount(0);
-  });
-
-  test('hides the widget entirely when the table has no aliases', async ({
-    page,
-  }) => {
-    await redirectToHomePage(page);
-    await tableWithoutAliases.visitEntityPage(page);
-    await waitForAllLoadersToDisappear(page);
-
-    await expect(page.getByTestId('table-aliases-table')).not.toBeVisible();
-  });
+      await expect(page.getByTestId('table-aliases-table')).not.toBeVisible();
+    }
+  );
 });

@@ -147,10 +147,12 @@ export const SettingsSkeleton = ({
   variant?: 'default' | 'muted';
 }) => (
   <Card data-testid="settings-skeleton" variant={variant}>
-    <Card.Content className="tw:flex tw:flex-col tw:gap-4">
-      {Array.from({ length: rows }, (_, index) => (
-        <Skeleton height={20} key={index} variant="rounded" width="100%" />
-      ))}
+    <Card.Content>
+      <Box direction="col" gap={4}>
+        {Array.from({ length: rows }, (_, index) => (
+          <Skeleton height={20} key={index} variant="rounded" width="100%" />
+        ))}
+      </Box>
     </Card.Content>
   </Card>
 );

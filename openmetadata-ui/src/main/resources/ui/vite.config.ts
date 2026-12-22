@@ -25,6 +25,7 @@ import {
   htmlBasePathTransform,
   injectCriticalPreloads,
   noEnumOnlyChunks,
+  serviceIconsAsFiles,
 } from './vite/plugins';
 
 // Test Login reuses the registered /callback redirect URI. In a packaged deployment the backend
@@ -87,6 +88,7 @@ export default defineConfig(async ({ mode }) => {
       isProductionBundle && !isPlaywrightBundle && noEnumOnlyChunks(),
       isProductionBundle && !isPlaywrightBundle && bundleGraphReport(),
       htmlBasePathTransform(),
+      serviceIconsAsFiles(),
       tailwindcss(),
       react(),
       svgr(),
@@ -245,7 +247,7 @@ export default defineConfig(async ({ mode }) => {
       assetsDir: 'assets',
       copyPublicDir: true,
       sourcemap: false,
-      // Modern browsers only. Antd 5 / React 18 / Vite 7 already need at least
+      // Modern browsers only. React 18 / Vite 7 already need at least
       // these versions; declaring the target lets esbuild emit native async/await,
       // optional chaining, nullish coalescing, and top-level await — no
       // polyfills, no transpilation overhead. Matches Linear's "no ES5" decision
@@ -259,7 +261,7 @@ export default defineConfig(async ({ mode }) => {
       chunkSizeWarningLimit: 1500,
       // Vite auto-emits <link rel="modulepreload"> for the entry chunk's
       // sync-imported sibling chunks. Keep that behaviour, but drop the polyfill
-      // — OpenMetadata's React 18 / Antd 5 / Vite 7 toolchain already targets
+      // — OpenMetadata's React 18 / Vite 7 toolchain already targets
       // modern browsers that support modulepreload natively (Chrome 66+, Edge
       // 79+, Safari 17+, Firefox 115+). The polyfill is a small JS shim plus
       // one extra script request; on a fast first-paint path even small wins
@@ -268,10 +270,10 @@ export default defineConfig(async ({ mode }) => {
       rollupOptions: {
         // `/silent-callback` renders a dedicated HTML entry so its
         // dependency graph is exactly `oidc-client` + the tiny
-        // `silentCallbackEntry.ts` — no React, no antd, none of the
+        // `silentCallbackEntry.ts` — no React, no UI library, none of the
         // shared app-utils that Rollup's `experimentalMinChunkSize`
         // merger was folding into the small SPA entry (which pulled
-        // `vendor-antd` in as a `<link rel=modulepreload>` sibling and
+        // a UI vendor chunk in as a `<link rel=modulepreload>` sibling and
         // broke scenario 7 of SsoScenarios.spec). Playwright's coarse
         // E2E build keeps a single entry — the merged
         // `app-e2e-runtime`/`vendor-e2e-framework` layout depends on it
@@ -376,6 +378,7 @@ export default defineConfig(async ({ mode }) => {
 
     optimizeDeps: {
       include: [
+        '@zip.js/zip.js/lib/zip-core-native.js',
         'antlr4',
         '@azure/msal-browser',
         '@azure/msal-react',
@@ -414,7 +417,9 @@ export default defineConfig(async ({ mode }) => {
         env.BRAND_NAME || 'OpenMetadata'
       ),
       'process.env.DEV_SERVER_TARGET': JSON.stringify(devServerTarget),
-      'process.env.SSO_SERVER_URL': JSON.stringify(env.VITE_SSO_SERVER_URL || ''),
+      'process.env.SSO_SERVER_URL': JSON.stringify(
+        env.VITE_SSO_SERVER_URL || ''
+      ),
       global: 'globalThis',
     },
   };

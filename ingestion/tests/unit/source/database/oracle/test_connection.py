@@ -80,6 +80,8 @@ def test_thick_client_deprecation_warning(client_version, expects_deprecation_wa
         oracleConnectionType=OracleServiceName(oracleServiceName="my_service"),
         instantClientDirectory="/instantclient",
     )
+    # Oracle client initialization overwrites the process-wide library path.
+    monkeypatch.setenv("LD_LIBRARY_PATH", "")
     monkeypatch.setattr(oracle_connection.oracledb, "init_oracle_client", lambda **_: None)
     monkeypatch.setattr(oracle_connection.oracledb, "clientversion", lambda: client_version)
     monkeypatch.setattr(oracle_connection, "create_generic_db_connection", lambda **_: object())

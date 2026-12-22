@@ -295,11 +295,13 @@ export const NodeConfigSidebar: React.FC<NodeConfigSidebarProps> = ({
 
   const addDataAssetFilter = useCallback(
     (dataAsset?: string) => {
-      const existingDataAssets = effectiveConfig.dataAssetFilters.map(
-        (df: DataAssetFilter) => df.dataAsset
+      const existingDataAssets = new Set(
+        effectiveConfig.dataAssetFilters.map(
+          (df: DataAssetFilter) => df.dataAsset
+        )
       );
       const availableDataAssets = effectiveConfig.dataAssets.filter(
-        (asset: string) => !existingDataAssets.includes(asset)
+        (asset: string) => !existingDataAssets.has(asset)
       );
 
       if (availableDataAssets.length === 0) {

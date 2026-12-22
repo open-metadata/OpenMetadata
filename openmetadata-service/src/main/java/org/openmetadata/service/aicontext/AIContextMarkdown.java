@@ -15,13 +15,25 @@ package org.openmetadata.service.aicontext;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
+import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.type.AIContext;
+import org.openmetadata.schema.type.CardinalityDistribution;
 import org.openmetadata.schema.type.ColumnLineage;
 import org.openmetadata.schema.type.TableData;
 import org.openmetadata.schema.type.aicontext.AssetContext;
@@ -37,6 +49,7 @@ import org.openmetadata.schema.type.aicontext.Observability;
 import org.openmetadata.schema.type.aicontext.TableContext;
 import org.openmetadata.schema.type.aicontext.TableDataModel;
 import org.openmetadata.schema.type.personaContext.ContextSection;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 
 /**
@@ -46,6 +59,7 @@ import org.openmetadata.service.Entity;
  * joins as fully-qualified-name cross-links, business definitions, attached articles, and lineage).
  * Structural markdown is preferred over prose because it aids both human reading and agent retrieval.
  */
+@Slf4j
 public final class AIContextMarkdown {
   /**
    * Media type of the OKF-style markdown document produced by {@link #render}. The {@code
@@ -61,6 +75,22 @@ public final class AIContextMarkdown {
   private static final int MAX_CONTENT_CHARS = 2000;
   private static final int MAX_SUMMARY_CHARS = 150;
   private static final int MAX_SAMPLE_CELL_CHARS = 120;
+  private static final int MAX_PROFILE_ENUM_DISTINCT = 15;
+  private static final int MAX_PROFILE_ENUM_CHARS = 160;
+  private static final int MAX_JSON_KEYS_PER_COLUMN = 25;
+  private static final int MAX_JSON_KEYS_CHARS = 300;
+  private static final int MAX_JSON_KEY_DEPTH = 2;
+  private static final String SYNTHETIC_OTHERS_BUCKET = "Others";
+  private static final String JSON_DATA_TYPE = "JSON";
+  private static final String JSON_DATA_TYPE_LOWER = "json";
+  private static final String CODE_SEPARATOR = ", ";
+  private static final String ELLIPSIS = "…";
+  private static final String EMPTY_STRING_DISPLAY = "\"\"";
+  private static final String CARDINALITY_ONE_TO_ONE = " [1:1]";
+  private static final String CARDINALITY_OBSERVED_ONE_TO_ONE = " [1:1 observed in profile]";
+  private static final String CARDINALITY_MANY_TO_ONE = " [N:1]";
+  private static final Set<String> UNIQUE_CONSTRAINTS =
+      Set.of("PRIMARY_KEY", "UNIQUE", "NOT_NULL_UNIQUE");
   private static final String ABSENT_CONSTRAINT_CELL = "--";
   private static final String SAMPLE_DATA_CAVEAT =
       "\n_Representative stored sample rows — not the full table; never count or aggregate over "
@@ -90,7 +120,8 @@ public final class AIContextMarkdown {
     if (selected.contains(ContextSection.DESCRIPTION)) {
       appendDescription(markdown, context);
     }
-    appendAssetContext(markdown, context.getAssetContext(), selected, headingPrefix);
+    appendAssetContext(
+        markdown, context.getAssetContext(), context.getObservability(), selected, headingPrefix);
     if (selected.contains(ContextSection.TAGS)) {
       appendTags(markdown, context.getTags(), headingPrefix);
     }
@@ -145,25 +176,135 @@ public final class AIContextMarkdown {
   }
 
   private static void appendColumnProfiles(
-      StringBuilder markdown, List<ColumnProfileSummary> columns) {
+      final StringBuilder markdown, final List<ColumnProfileSummary> columns) {
     if (!nullOrEmpty(columns)) {
-      markdown.append("\n| Column | Null % | Distinct | Min | Max |\n");
-      markdown.append("|--------|--------|----------|-----|-----|\n");
-      for (ColumnProfileSummary column : columns) {
-        markdown
-            .append("| ")
-            .append(cell(column.getName()))
-            .append(" | ")
-            .append(percent(column.getNullProportion()))
-            .append(" | ")
-            .append(number(column.getDistinctCount()))
-            .append(" | ")
-            .append(cell(column.getMin()))
-            .append(" | ")
-            .append(cell(column.getMax()))
-            .append(" |\n");
+      final List<String> renderedValues =
+          columns.stream().map(AIContextMarkdown::lowCardinalityValues).toList();
+      final boolean hasValues = renderedValues.stream().anyMatch(value -> !nullOrEmpty(value));
+      markdown
+          .append("\n| Column | Null % | Distinct | Min | Max |")
+          .append(hasValues ? " Values |\n" : "\n");
+      markdown
+          .append("|--------|--------|----------|-----|-----|")
+          .append(hasValues ? "--------|\n" : "\n");
+      for (int i = 0; i < columns.size(); i++) {
+        appendColumnProfileRow(markdown, columns.get(i), hasValues, renderedValues.get(i));
       }
     }
+  }
+
+  private static void appendColumnProfileRow(
+      final StringBuilder markdown,
+      final ColumnProfileSummary column,
+      final boolean hasValues,
+      final String renderedValue) {
+    markdown
+        .append("| ")
+        .append(cell(column.getName()))
+        .append(" | ")
+        .append(percent(column.getNullProportion()))
+        .append(" | ")
+        .append(number(column.getDistinctCount()))
+        .append(" | ")
+        .append(cell(column.getMin()))
+        .append(" | ")
+        .append(cell(column.getMax()))
+        .append(" |");
+    if (hasValues) {
+      markdown.append(' ').append(cell(renderedValue)).append(" |");
+    }
+    markdown.append('\n');
+  }
+
+  private static String lowCardinalityValues(final ColumnProfileSummary column) {
+    final String result;
+    if (isLowCardinalityProfile(column)) {
+      final List<String> spans =
+          collectLowCardinalitySpans(
+              column.getDistinctCount(), column.getCardinalityDistribution().getCategories());
+      result = joinCodeSpansWithinBudget(spans, MAX_PROFILE_ENUM_CHARS);
+    } else {
+      result = "";
+    }
+    return result;
+  }
+
+  private static boolean isLowCardinalityProfile(final ColumnProfileSummary column) {
+    final Double distinct = column.getDistinctCount();
+    final CardinalityDistribution distribution = column.getCardinalityDistribution();
+    return distinct != null
+        && distinct > 0
+        && distinct <= MAX_PROFILE_ENUM_DISTINCT
+        && distribution != null
+        && !nullOrEmpty(distribution.getCategories());
+  }
+
+  private static List<String> collectLowCardinalitySpans(
+      final Double distinct, final List<String> categories) {
+    final boolean hasExactCategories =
+        distinct == Math.floor(distinct) && categories.size() == distinct.intValue();
+    final List<String> spans = new ArrayList<>();
+    for (final String category : categories) {
+      final boolean skipSyntheticOthers =
+          !hasExactCategories && SYNTHETIC_OTHERS_BUCKET.equals(category);
+      if (category != null && !skipSyntheticOthers) {
+        spans.add(category.isEmpty() ? EMPTY_STRING_DISPLAY : literalCodeSpan(category));
+        if (spans.size() >= MAX_PROFILE_ENUM_DISTINCT) {
+          break;
+        }
+      }
+    }
+    return spans;
+  }
+
+  private static String joinCodeSpansWithinBudget(
+      final List<String> codeSpans, final int maxChars) {
+    final StringBuilder joined = new StringBuilder();
+    boolean elided = false;
+    for (final String span : codeSpans) {
+      final int separatorLength = joined.isEmpty() ? 0 : CODE_SEPARATOR.length();
+      if (joined.length() + separatorLength + span.length() > maxChars) {
+        elided = true;
+        break;
+      }
+      if (!joined.isEmpty()) {
+        joined.append(CODE_SEPARATOR);
+      }
+      joined.append(span);
+    }
+    final String result;
+    if (!elided) {
+      result = joined.toString();
+    } else {
+      result = joined.isEmpty() ? ELLIPSIS : joined + CODE_SEPARATOR + ELLIPSIS;
+    }
+    return result;
+  }
+
+  static String literalCodeSpan(final String value) {
+    final String singleLine = value.replace("\r", "\\r").replace("\n", "\\n");
+    final String fence = "`".repeat(maxBacktickRun(singleLine) + 1);
+    final boolean needsPadding =
+        singleLine.startsWith("`")
+            || singleLine.endsWith("`")
+            || (singleLine.startsWith(" ") && singleLine.endsWith(" ") && !singleLine.isBlank());
+    return needsPadding ? fence + " " + singleLine + " " + fence : fence + singleLine + fence;
+  }
+
+  private static int maxBacktickRun(final String value) {
+    int maxRun = 0;
+    int currentRun = 0;
+    for (int i = 0; i < value.length(); i++) {
+      if (value.charAt(i) == '`') {
+        currentRun++;
+        if (currentRun > maxRun) {
+          maxRun = currentRun;
+        }
+      } else {
+        currentRun = 0;
+      }
+    }
+    return maxRun;
   }
 
   /**
@@ -359,10 +500,11 @@ public final class AIContextMarkdown {
   private static void appendAssetContext(
       StringBuilder markdown,
       AssetContext assetContext,
+      Observability observability,
       Set<ContextSection> sections,
       String headingPrefix) {
     if (assetContext != null && assetContext.getTable() != null) {
-      appendTableContext(markdown, assetContext.getTable(), sections, headingPrefix);
+      appendTableContext(markdown, assetContext.getTable(), observability, sections, headingPrefix);
     }
     if (assetContext != null && assetContext.getConceptContext() != null) {
       ConceptContextMarkdown.append(
@@ -402,12 +544,13 @@ public final class AIContextMarkdown {
   private static void appendTableContext(
       StringBuilder markdown,
       TableContext table,
+      Observability observability,
       Set<ContextSection> sections,
       String headingPrefix) {
     if (sections.contains(ContextSection.SCHEMA)) {
       appendSchemaTable(markdown, table.getColumns(), headingPrefix);
       appendDataModel(markdown, table.getDataModel(), headingPrefix);
-      appendSampleData(markdown, table.getSampleData(), headingPrefix);
+      appendSampleData(markdown, table.getColumns(), table.getSampleData(), headingPrefix);
     }
     if (sections.contains(ContextSection.GLOSSARY_TERMS)) {
       for (FieldContext column : listOrEmpty(table.getColumns())) {
@@ -421,7 +564,7 @@ public final class AIContextMarkdown {
     }
     if (sections.contains(ContextSection.CONSTRAINTS)) {
       appendPrimaryKey(markdown, table);
-      appendForeignKeys(markdown, table.getForeignKeys(), headingPrefix);
+      appendForeignKeys(markdown, table, observability, headingPrefix);
     }
     if (sections.contains(ContextSection.JOINS)) {
       appendJoins(markdown, table.getFrequentJoins(), headingPrefix);
@@ -497,18 +640,140 @@ public final class AIContextMarkdown {
    * {@code ?format=json}.
    */
   private static void appendSampleData(
-      StringBuilder markdown, TableData sampleData, String headingPrefix) {
-    List<String> columns = sampleData == null ? null : sampleData.getColumns();
-    List<List<Object>> rows = sampleData == null ? null : sampleData.getRows();
-    if (nullOrEmpty(columns) || nullOrEmpty(rows)) {
-      return;
+      final StringBuilder markdown,
+      final List<FieldContext> schemaColumns,
+      final TableData sampleData,
+      final String headingPrefix) {
+    final List<String> columns = sampleData == null ? null : sampleData.getColumns();
+    final List<List<Object>> rows = sampleData == null ? null : sampleData.getRows();
+    if (!nullOrEmpty(columns) && !nullOrEmpty(rows)) {
+      appendHeading(markdown, headingPrefix, "Sample Data");
+      markdown.append(SAMPLE_DATA_CAVEAT).append('\n');
+      appendSampleRow(markdown, columns, columns.size());
+      markdown.append("|---".repeat(columns.size())).append("|\n");
+      for (final List<Object> row : rows) {
+        appendSampleRow(markdown, row, columns.size());
+      }
+      appendObservedJsonKeys(markdown, schemaColumns, sampleData);
     }
-    appendHeading(markdown, headingPrefix, "Sample Data");
-    markdown.append(SAMPLE_DATA_CAVEAT).append('\n');
-    appendSampleRow(markdown, columns, columns.size());
-    markdown.append("|---".repeat(columns.size())).append("|\n");
-    for (List<Object> row : rows) {
-      appendSampleRow(markdown, row, columns.size());
+  }
+
+  private static void appendObservedJsonKeys(
+      final StringBuilder markdown,
+      final List<FieldContext> schemaColumns,
+      final TableData sampleData) {
+    final Map<String, List<String>> jsonKeys =
+        extractJsonKeysFromSampleData(schemaColumns, sampleData);
+    if (!jsonKeys.isEmpty()) {
+      markdown.append("\n**Observed JSON keys (non-exhaustive):**\n");
+      for (final Map.Entry<String, List<String>> entry : jsonKeys.entrySet()) {
+        final List<String> keySpans =
+            entry.getValue().stream().map(AIContextMarkdown::literalCodeSpan).toList();
+        markdown
+            .append("- ")
+            .append(literalCodeSpan(entry.getKey()))
+            .append(": ")
+            .append(joinCodeSpansWithinBudget(keySpans, MAX_JSON_KEYS_CHARS))
+            .append('\n');
+      }
+    }
+  }
+
+  private static Map<String, List<String>> extractJsonKeysFromSampleData(
+      final List<FieldContext> schemaColumns, final TableData sampleData) {
+    final Map<String, List<String>> result = new LinkedHashMap<>();
+    final List<String> sampleCols = sampleData == null ? null : sampleData.getColumns();
+    final List<List<Object>> rows = sampleData == null ? null : sampleData.getRows();
+    if (!nullOrEmpty(schemaColumns) && !nullOrEmpty(sampleCols) && !nullOrEmpty(rows)) {
+      final ColumnIndex<Integer> sampleIndex = buildSampleColumnIndex(sampleCols);
+      for (final FieldContext field : schemaColumns) {
+        collectJsonKeysIfJsonField(field, sampleIndex, rows, result);
+      }
+    }
+    return result;
+  }
+
+  private static ColumnIndex<Integer> buildSampleColumnIndex(final List<String> sampleCols) {
+    final Map<String, Integer> entries = new LinkedHashMap<>();
+    for (int i = 0; i < sampleCols.size(); i++) {
+      final String col = sampleCols.get(i);
+      if (!nullOrEmpty(col)) {
+        entries.putIfAbsent(col, i);
+      }
+    }
+    return ColumnIndex.build(entries);
+  }
+
+  private static void collectJsonKeysIfJsonField(
+      final FieldContext field,
+      final ColumnIndex<Integer> sampleIndex,
+      final List<List<Object>> rows,
+      final Map<String, List<String>> result) {
+    if (field != null && !nullOrEmpty(field.getName()) && isJsonColumn(field)) {
+      final Integer columnIndex = sampleIndex.resolve(field.getName());
+      if (columnIndex != null) {
+        final List<String> keys = collectJsonKeysForColumn(rows, columnIndex);
+        if (!keys.isEmpty()) {
+          result.put(field.getName(), keys);
+        }
+      }
+    }
+  }
+
+  private static List<String> collectJsonKeysForColumn(
+      final List<List<Object>> rows, final int columnIndex) {
+    final Set<String> keys = new LinkedHashSet<>();
+    for (final List<Object> row : rows) {
+      if (row != null && columnIndex < row.size() && row.get(columnIndex) != null) {
+        final JsonNode node = toJsonNode(row.get(columnIndex));
+        if (node != null) {
+          collectJsonObjectKeys(node, "", 1, keys);
+        }
+        if (keys.size() >= MAX_JSON_KEYS_PER_COLUMN) {
+          break;
+        }
+      }
+    }
+    return List.copyOf(keys);
+  }
+
+  private static boolean isJsonColumn(final FieldContext field) {
+    final String dataType = field.getDataType();
+    return JSON_DATA_TYPE.equalsIgnoreCase(field.getDataTypeEnum())
+        || (dataType != null && dataType.toLowerCase(Locale.ROOT).contains(JSON_DATA_TYPE_LOWER));
+  }
+
+  private static JsonNode toJsonNode(final Object raw) {
+    JsonNode parsed = null;
+    try {
+      if (raw instanceof JsonNode node) {
+        parsed = node;
+      } else if (raw instanceof String text) {
+        final String trimmed = text.strip();
+        if (trimmed.startsWith("{")) {
+          parsed = JsonUtils.readTree(trimmed);
+        }
+      } else if (raw instanceof Map<?, ?>) {
+        parsed = JsonUtils.valueToTree(raw);
+      }
+    } catch (JsonParsingException | IllegalArgumentException ex) {
+      LOG.debug("Skipping unparseable JSON sample value: {}", ex.getMessage());
+    }
+    return parsed;
+  }
+
+  private static void collectJsonObjectKeys(
+      final JsonNode node, final String prefix, final int depth, final Set<String> out) {
+    if (node.isObject() && depth <= MAX_JSON_KEY_DEPTH && out.size() < MAX_JSON_KEYS_PER_COLUMN) {
+      final Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
+      while (fields.hasNext() && out.size() < MAX_JSON_KEYS_PER_COLUMN) {
+        final Map.Entry<String, JsonNode> entry = fields.next();
+        final String path = prefix.isEmpty() ? entry.getKey() : prefix + "." + entry.getKey();
+        out.add(path);
+        if (entry.getValue().isObject() && depth < MAX_JSON_KEY_DEPTH) {
+          collectJsonObjectKeys(entry.getValue(), path, depth + 1, out);
+        }
+      }
     }
   }
 
@@ -575,32 +840,36 @@ public final class AIContextMarkdown {
   }
 
   private static void appendForeignKeys(
-      StringBuilder markdown, List<ForeignKey> foreignKeys, String headingPrefix) {
-    if (nullOrEmpty(foreignKeys)) {
-      return;
-    }
-    appendHeading(markdown, headingPrefix, "Foreign Keys");
-    markdown.append('\n');
-    for (ForeignKey foreignKey : foreignKeys) {
-      markdown
-          .append("- `")
-          .append(joinNonBlank(foreignKey.getColumns()))
-          .append("` → `")
-          .append(joinNonBlank(foreignKey.getReferredColumns()))
-          .append('`')
-          .append(cardinalitySuffix(foreignKey.getRelationshipType()))
-          .append('\n');
+      final StringBuilder markdown,
+      final TableContext table,
+      final Observability observability,
+      final String headingPrefix) {
+    final List<ForeignKey> foreignKeys = table.getForeignKeys();
+    if (!nullOrEmpty(foreignKeys)) {
+      final ForeignKeyEvidence evidence = ForeignKeyEvidence.from(table, observability);
+      appendHeading(markdown, headingPrefix, "Foreign Keys");
+      markdown.append('\n');
+      for (final ForeignKey foreignKey : foreignKeys) {
+        markdown
+            .append("- `")
+            .append(joinNonBlank(foreignKey.getColumns()))
+            .append("` → `")
+            .append(joinNonBlank(foreignKey.getReferredColumns()))
+            .append('`')
+            .append(cardinalitySuffix(foreignKey, evidence))
+            .append('\n');
+      }
     }
   }
 
   /** Joins column names defensively: a malformed constraint with null/blank entries must not
    * render "null" into (or fail) the whole context response. */
-  private static String joinNonBlank(List<String> values) {
-    StringBuilder joined = new StringBuilder();
-    for (String value : values == null ? List.<String>of() : values) {
+  private static String joinNonBlank(final List<String> values) {
+    final StringBuilder joined = new StringBuilder();
+    for (final String value : values == null ? List.<String>of() : values) {
       if (!nullOrEmpty(value)) {
         if (joined.length() > 0) {
-          joined.append(", ");
+          joined.append(CODE_SEPARATOR);
         }
         joined.append(value);
       }
@@ -608,8 +877,173 @@ public final class AIContextMarkdown {
     return joined.toString();
   }
 
-  private static String cardinalitySuffix(String relationshipType) {
-    return nullOrEmpty(relationshipType) ? "" : " (" + relationshipType + ")";
+  private static String cardinalitySuffix(
+      final ForeignKey foreignKey, final ForeignKeyEvidence evidence) {
+    final String declared = foreignKey.getRelationshipType();
+    final List<String> fromCols = listOrEmpty(foreignKey.getColumns());
+    final String suffix;
+    if (!nullOrEmpty(declared)) {
+      suffix = " (" + declared + ")";
+    } else if (fromCols.isEmpty()) {
+      suffix = "";
+    } else {
+      suffix = inferredCardinality(fromCols, evidence);
+    }
+    return suffix;
+  }
+
+  private static String inferredCardinality(
+      final List<String> fromCols, final ForeignKeyEvidence evidence) {
+    final String result;
+    if (isUniqueByConstraint(fromCols, evidence)) {
+      result = CARDINALITY_ONE_TO_ONE;
+    } else if (isUniqueInFullProfile(fromCols, evidence)) {
+      result = CARDINALITY_OBSERVED_ONE_TO_ONE;
+    } else {
+      result = CARDINALITY_MANY_TO_ONE;
+    }
+    return result;
+  }
+
+  private static boolean isUniqueByConstraint(
+      final List<String> fromCols, final ForeignKeyEvidence evidence) {
+    final boolean matchesSingleUnique =
+        fromCols.size() == 1
+            && !nullOrEmpty(fromCols.getFirst())
+            && Boolean.TRUE.equals(evidence.uniqueByColumn().resolve(fromCols.getFirst()));
+    return matchesPrimaryKey(fromCols, evidence) || matchesSingleUnique;
+  }
+
+  private static boolean matchesPrimaryKey(
+      final List<String> fromCols, final ForeignKeyEvidence evidence) {
+    final Set<String> fkExact = nonEmptySet(fromCols);
+    final boolean result;
+    if (evidence.pkExact().isEmpty() || fkExact.isEmpty()) {
+      result = false;
+    } else if (fkExact.equals(evidence.pkExact())) {
+      result = true;
+    } else {
+      result =
+          !evidence.hasAmbiguousName(fkExact)
+              && !evidence.hasAmbiguousName(evidence.pkExact())
+              && lowerSet(fkExact).equals(lowerSet(evidence.pkExact()));
+    }
+    return result;
+  }
+
+  private static boolean isUniqueInFullProfile(
+      final List<String> fromCols, final ForeignKeyEvidence evidence) {
+    boolean uniqueObserved = false;
+    if (evidence.fullTableProfile() && fromCols.size() == 1 && !nullOrEmpty(fromCols.getFirst())) {
+      final ColumnProfileSummary profile = evidence.profilesByColumn().resolve(fromCols.getFirst());
+      uniqueObserved = profile != null && Double.valueOf(1.0).equals(profile.getUniqueProportion());
+    }
+    return uniqueObserved;
+  }
+
+  private static boolean isUniqueConstraint(final String constraint) {
+    return !nullOrEmpty(constraint)
+        && UNIQUE_CONSTRAINTS.contains(constraint.toUpperCase(Locale.ROOT));
+  }
+
+  private static Set<String> nonEmptySet(final List<String> values) {
+    final Set<String> result = new HashSet<>();
+    for (final String value : listOrEmpty(values)) {
+      if (!nullOrEmpty(value)) {
+        result.add(value);
+      }
+    }
+    return result;
+  }
+
+  private static Set<String> lowerSet(final Set<String> values) {
+    final Set<String> result = new HashSet<>();
+    for (final String value : values) {
+      result.add(value.toLowerCase(Locale.ROOT));
+    }
+    return result;
+  }
+
+  private record ColumnIndex<V>(
+      Map<String, V> exact, Map<String, V> uniqueLower, Set<String> ambiguousLower) {
+
+    static <V> ColumnIndex<V> build(final Map<String, V> entries) {
+      final Map<String, V> exactMap = new HashMap<>();
+      final Map<String, V> lowerMap = new HashMap<>();
+      final Set<String> ambiguous = new HashSet<>();
+      for (final Map.Entry<String, V> entry : entries.entrySet()) {
+        final String key = entry.getKey();
+        if (!nullOrEmpty(key)) {
+          exactMap.putIfAbsent(key, entry.getValue());
+          recordLowerEntry(key.toLowerCase(Locale.ROOT), entry.getValue(), lowerMap, ambiguous);
+        }
+      }
+      return new ColumnIndex<>(exactMap, lowerMap, ambiguous);
+    }
+
+    private static <V> void recordLowerEntry(
+        final String lower,
+        final V value,
+        final Map<String, V> lowerMap,
+        final Set<String> ambiguous) {
+      if (ambiguous.contains(lower)) {
+        lowerMap.remove(lower);
+      } else if (lowerMap.containsKey(lower)) {
+        lowerMap.remove(lower);
+        ambiguous.add(lower);
+      } else {
+        lowerMap.put(lower, value);
+      }
+    }
+
+    V resolve(final String name) {
+      final V result;
+      if (nullOrEmpty(name)) {
+        result = null;
+      } else if (exact.containsKey(name)) {
+        result = exact.get(name);
+      } else {
+        result = uniqueLower.get(name.toLowerCase(Locale.ROOT));
+      }
+      return result;
+    }
+  }
+
+  private record ForeignKeyEvidence(
+      Set<String> pkExact,
+      ColumnIndex<Boolean> uniqueByColumn,
+      ColumnIndex<ColumnProfileSummary> profilesByColumn,
+      boolean fullTableProfile) {
+
+    static ForeignKeyEvidence from(final TableContext table, final Observability observability) {
+      final Map<String, Boolean> constraintEntries = new LinkedHashMap<>();
+      for (final FieldContext column : listOrEmpty(table.getColumns())) {
+        if (column != null && !nullOrEmpty(column.getName())) {
+          constraintEntries.put(column.getName(), isUniqueConstraint(column.getConstraint()));
+        }
+      }
+      final Map<String, ColumnProfileSummary> profileEntries = new LinkedHashMap<>();
+      if (observability != null) {
+        for (final ColumnProfileSummary profile : listOrEmpty(observability.getColumnProfiles())) {
+          if (profile != null && !nullOrEmpty(profile.getName())) {
+            profileEntries.put(profile.getName(), profile);
+          }
+        }
+      }
+      final boolean isFullTableProfile =
+          observability != null && observability.getProfileSample() == null;
+      return new ForeignKeyEvidence(
+          nonEmptySet(table.getPrimaryKey()),
+          ColumnIndex.build(constraintEntries),
+          ColumnIndex.build(profileEntries),
+          isFullTableProfile);
+    }
+
+    boolean hasAmbiguousName(final Set<String> names) {
+      return names.stream()
+          .anyMatch(
+              name -> uniqueByColumn.ambiguousLower().contains(name.toLowerCase(Locale.ROOT)));
+    }
   }
 
   private static void appendJoins(

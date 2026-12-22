@@ -214,6 +214,7 @@ public final class OrderedLaneExecutor implements AutoCloseable {
       Metrics.counter(SHED_METRIC).increment();
       LOG.warn("Ordered lane {} full; shedding task to durable retry outbox", lane);
       handleLaneFailure(task, new LaneOverflowShedException(lane));
+      tellShed(task);
     } else {
       LOG.warn("Ordered lane {} full and task has no locator; running inline once", lane);
       runSafely(task);
@@ -286,8 +287,17 @@ public final class OrderedLaneExecutor implements AutoCloseable {
   private void shedDroppedTask(OrderedTask task) {
     if (carriesLocator(task)) {
       handleLaneFailure(task, new LaneOverflowShedException(LANE_UNKNOWN));
+      tellShed(task);
     } else {
       runDroppedInline(task);
+    }
+  }
+
+  private static void tellShed(OrderedTask task) {
+    try {
+      task.shed();
+    } catch (RuntimeException e) {
+      LOG.warn("An ordered-lane task failed when told it was shed", e);
     }
   }
 
@@ -306,5 +316,8 @@ public final class OrderedLaneExecutor implements AutoCloseable {
   @FunctionalInterface
   public interface OrderedTask {
     void run() throws Exception;
+
+    /** Told that the executor will not run this task: it went to the retry queue instead. */
+    default void shed() {}
   }
 }

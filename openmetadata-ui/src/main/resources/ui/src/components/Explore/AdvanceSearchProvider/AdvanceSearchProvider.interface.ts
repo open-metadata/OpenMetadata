@@ -30,6 +30,8 @@ export interface AdvanceSearchProviderProps {
   fieldOverrides?: { field: string; type: string }[];
   searchOutputType?: SearchOutputType;
   entityType?: string; // Optional entity type to filter custom properties
+  /** Shown in place of the children while the config loads; a provider wrapping one inline control passes `null`. */
+  loadingFallback?: ReactNode;
 }
 
 export interface AdvanceSearchContext {

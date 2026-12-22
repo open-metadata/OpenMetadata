@@ -12,24 +12,11 @@
  */
 
 import { Badge, Skeleton } from '@openmetadata/ui-core-components';
-import {
-  ApiService,
-  DashboardService,
-  DatabaseService,
-  DriveService,
-  MessagingService,
-  MetadataService,
-  MlModelService,
-  Pipeline,
-  Search,
-  SearchService,
-  SecurityService,
-  StorageService,
-} from '@openmetadata/ui-core-components/icons';
+import { Search } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { ServiceCategory } from '../../../enums/service.enum';
+import { SERVICE_EMPTY_STATE } from '../../../constants/ServiceEmptyState.constant';
 import { getServiceCategoryLabel } from '../../../utils/ServicePureUtils';
 import {
   CATEGORY_CONFIGS,
@@ -38,21 +25,6 @@ import {
 import { ConnectionsCategory } from './useConnectionsData';
 
 type NavigationIcon = React.ComponentType<React.ComponentProps<'svg'>>;
-
-// Same service icons the Explore tree shows for these categories.
-const CATEGORY_ICONS: Record<ConnectionsServiceCategory, NavigationIcon> = {
-  [ServiceCategory.API_SERVICES]: ApiService,
-  [ServiceCategory.DASHBOARD_SERVICES]: DashboardService,
-  [ServiceCategory.DATABASE_SERVICES]: DatabaseService,
-  [ServiceCategory.MESSAGING_SERVICES]: MessagingService,
-  [ServiceCategory.METADATA_SERVICES]: MetadataService,
-  [ServiceCategory.ML_MODEL_SERVICES]: MlModelService,
-  [ServiceCategory.PIPELINE_SERVICES]: Pipeline,
-  [ServiceCategory.STORAGE_SERVICES]: StorageService,
-  [ServiceCategory.SEARCH_SERVICES]: SearchService,
-  [ServiceCategory.DRIVE_SERVICES]: DriveService,
-  [ServiceCategory.SECURITY_SERVICES]: SecurityService,
-};
 
 interface ConnectionsSecondaryNavProps {
   category: ConnectionsCategory;
@@ -150,7 +122,7 @@ const ConnectionsSecondaryNav = ({
         {CATEGORY_CONFIGS.map((config) => (
           <NavigationItem
             count={categoryCounts[config.key] ?? 0}
-            icon={CATEGORY_ICONS[config.key]}
+            icon={SERVICE_EMPTY_STATE[config.key].icon}
             isActive={category === config.key}
             isLoading={category === config.key && isCountLoading}
             key={config.key}

@@ -13,17 +13,32 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import {
+  ContractExecutionStatus,
+  DataContract,
+  EntityStatus,
+} from '../../../generated/entity/data/dataContract';
 import { Table } from '../../../generated/entity/data/table';
+import {
+  Severities,
+  TestCaseResolutionStatus,
+  TestCaseResolutionStatusTypes,
+} from '../../../generated/tests/testCaseResolutionStatus';
 import {
   entityConfig,
   mountEntityPage,
 } from '../../../test/browser/entity-matrix/entityMatrix';
 import { UNTOUCHED } from '../../../test/browser/fixtures/dataAssets';
+import {
+  CONTRACT_ID,
+  serveDataContracts,
+} from '../../../test/browser/fixtures/dataContracts';
 import { ADMIN } from '../../../test/browser/fixtures/personas';
 import { makeTable, TABLE_FQN } from '../../../test/browser/fixtures/table';
 import { EMPTY_LIST, worker } from '../../../test/browser/msw';
 import { currentUrl } from '../../../test/browser/renderWithApp';
 import { suiteTimeout } from '../../../test/browser/timeouts';
+import { OPEN_INCIDENT_STATUSES } from '../../DataQuality/DataQualityIndicator/DataQualityIndicator.utils';
 
 const TEST_SUITE_ID = '5d1c7a4e-0000-4000-8000-0000000000a1';
 const SERVICE = {
@@ -52,7 +67,12 @@ const testedTable = (): Table =>
  * The widget's reads: the table's test suite summary (one passing test), its
  * latest incidents (none) and its service's metadata pipeline (none).
  */
-const serveHealth = () => {
+const serveHealth = (
+  incidentsResponse: {
+    data: TestCaseResolutionStatus[];
+    paging: { total: number };
+  } = EMPTY_LIST
+) => {
   const summaries: URL[] = [];
   const incidents: URL[] = [];
   worker.use(
@@ -74,7 +94,7 @@ const serveHealth = () => {
       ({ request }) => {
         incidents.push(new URL(request.url));
 
-        return HttpResponse.json(EMPTY_LIST);
+        return HttpResponse.json(incidentsResponse);
       }
     )
   );
@@ -82,8 +102,35 @@ const serveHealth = () => {
   return { summaries, incidents };
 };
 
-const mountTable = async (make: () => Table) => {
-  const reads = serveHealth();
+const TABLE_REF = {
+  id: makeTable().id,
+  type: 'table',
+  fullyQualifiedName: TABLE_FQN,
+};
+
+/** A contract on the table, as an inherited one arrives before it has run: no latestResult. */
+const unrunContract = (): DataContract =>
+  ({
+    id: CONTRACT_ID,
+    name: 'schema_contract',
+    fullyQualifiedName: `${TABLE_FQN}.dataContract_schema_contract`,
+    entity: TABLE_REF,
+    entityStatus: EntityStatus.Approved,
+    inherited: true,
+  } as DataContract);
+
+const mountTable = async (
+  make: () => Table,
+  contract?: DataContract,
+  incidentsResponse: {
+    data: TestCaseResolutionStatus[];
+    paging: { total: number };
+  } = EMPTY_LIST
+) => {
+  const reads = serveHealth(incidentsResponse);
+  if (contract) {
+    serveDataContracts(TABLE_REF, contract);
+  }
   const config = entityConfig('Table');
   await mountEntityPage(
     {
@@ -169,6 +216,61 @@ describe('Table page › Asset health widget', suiteTimeout(150_000), () => {
 
     expect(summaries[0].searchParams.get('testSuiteId')).toBe(TEST_SUITE_ID);
     expect(incidents[0].searchParams.get('originEntityFQN')).toBe(TABLE_FQN);
+    expect(incidents[0].searchParams.get('testCaseResolutionStatusType')).toBe(
+      OPEN_INCIDENT_STATUSES
+    );
+  });
+
+  test('badges the data observability row with the open-incident count from paging.total', async () => {
+    const incidentsResponse = {
+      data: [
+        {
+          testCaseResolutionStatusType: TestCaseResolutionStatusTypes.New,
+          severity: Severities.Severity4,
+        } as TestCaseResolutionStatus,
+      ],
+      paging: { total: 27 },
+    };
+
+    await mountTable(testedTable, undefined, incidentsResponse);
+
+    await expect
+      .element(page.getByTestId('asset-health-row-dataObservability'))
+      .toHaveTextContent('27 anomaly(s)');
+    await expect
+      .element(page.getByTestId('asset-health-row-dataObservability'))
+      .not.toHaveTextContent('No anomalies');
+  });
+
+  test('a contract that has not run yet shows Not run yet, not Create', async () => {
+    await mountTable(emptyTable, unrunContract());
+
+    await expect
+      .element(page.getByTestId('asset-health-row-contract'))
+      .toHaveTextContent('Not run yet');
+    await expect
+      .element(page.getByTestId('asset-health-row-contract'))
+      .not.toHaveTextContent('No contract');
+    await expect
+      .element(page.getByTestId('asset-health-cta-contract'))
+      .not.toBeInTheDocument();
+  });
+
+  test('a contract that has run shows its result', async () => {
+    await mountTable(emptyTable, {
+      ...unrunContract(),
+      latestResult: {
+        status: ContractExecutionStatus.Success,
+        timestamp: 1_767_225_600_000,
+      },
+    });
+
+    await expect
+      .element(page.getByTestId('asset-health-row-contract'))
+      .toHaveTextContent('Passing');
+    await expect
+      .element(page.getByTestId('asset-health-cta-contract'))
+      .not.toBeInTheDocument();
   });
 
   for (const cta of [

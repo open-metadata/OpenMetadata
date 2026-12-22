@@ -6,8 +6,10 @@ import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BiFunction;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipRequest;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
@@ -18,9 +20,12 @@ import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearch
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.exception.CustomExceptionMessage;
+import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 
 public interface SearchClient
     extends IndexManagementClient,
@@ -979,9 +984,23 @@ public interface SearchClient
     return null;
   }
 
+  /**
+   * The concrete indexes {@code indexExpression} reaches whose {@code owners} field is mapped but
+   * not nested ({@link NonNestedOwnerIndexes}).
+   */
+  NonNestedOwnerIndexes.Found nonNestedOwnerIndexes(String indexExpression) throws IOException;
+
   boolean isClientAvailable();
 
   boolean isNewClientAvailable();
+
+  /**
+   * True once one of this client's HTTP I/O threads has died. Unlike {@link #isClientAvailable()}
+   * it does no I/O and never recovers: only a restart replaces the thread.
+   */
+  default boolean hasDeadIoThread() {
+    return false;
+  }
 
   ElasticSearchConfiguration.SearchType getSearchType();
 
@@ -1018,10 +1037,33 @@ public interface SearchClient
     return asyncExecutor;
   }
 
+  /**
+   * Runs a task on the shared async pool. Its thread never serves HTTP, so each task starts and ends
+   * with a clean per-request context (e.g. no entity cached on the thread by an earlier task).
+   */
+  default void submitAsync(Runnable task) {
+    getAsyncExecutor().submit(() -> PerRequestContextCleaner.runInCleanContext(task));
+  }
+
   SearchLineageResult searchLineage(SearchLineageRequest lineageRequest) throws IOException;
+
+  LineageVisibility.Graph searchScopedLineageGraph(
+      SearchLineageRequest request,
+      BiFunction<SearchLineageResult, Set<String>, LineageVisibility> resolveVisibility)
+      throws IOException;
 
   SearchLineageResult searchLineageWithDirection(SearchLineageRequest lineageRequest)
       throws IOException;
+
+  /**
+   * {@code request} walked in its direction to decide what a caller may see of it, stopping after
+   * the hop at which it holds more than {@code nodeLimit} nodes, the most nodes the caller decides.
+   * A client that cannot stop early walks the whole lineage, which decides the same.
+   */
+  default SearchLineageResult walkLineage(SearchLineageRequest request, int nodeLimit)
+      throws IOException {
+    return searchLineage(request);
+  }
 
   /**
    * The entity search lineage roots a graph on for {@code fqn}: the indexed document with that FQN,
@@ -1041,7 +1083,7 @@ public interface SearchClient
         fqn, upstreamDepth, downstreamDepth, queryFilter, includeDeleted, entityType, null, null);
   }
 
-  LineagePaginationInfo getLineagePaginationInfo(
+  default LineagePaginationInfo getLineagePaginationInfo(
       String fqn,
       int upstreamDepth,
       int downstreamDepth,
@@ -1050,10 +1092,48 @@ public interface SearchClient
       String entityType,
       Long startTime,
       Long endTime)
+      throws IOException {
+    return getLineagePaginationInfo(
+        fqn,
+        upstreamDepth,
+        downstreamDepth,
+        queryFilter,
+        includeDeleted,
+        entityType,
+        startTime,
+        endTime,
+        null);
+  }
+
+  /** {@code rootId} is the root the caller resolved; null finds it by FQN and entity type. */
+  LineagePaginationInfo getLineagePaginationInfo(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean includeDeleted,
+      String entityType,
+      Long startTime,
+      Long endTime,
+      UUID rootId)
       throws IOException;
+
+  /**
+   * The pagination info of the lineage {@code counted} describes (its root, depths, filter and time
+   * window), counting in each direction only the nodes {@code visibility} counts there.
+   */
+  LineagePaginationInfo getLineagePaginationInfo(
+      SearchLineageRequest counted, LineageVisibility visibility) throws IOException;
 
   SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
       throws IOException;
+
+  /**
+   * {@link #searchLineageByEntityCount(EntityCountLineageRequest)} with its page cut from, and its
+   * counts taken over, only the nodes {@code visibility} counts in each direction.
+   */
+  SearchLineageResult searchLineageByEntityCount(
+      EntityCountLineageRequest request, LineageVisibility visibility) throws IOException;
 
   SearchLineageResult searchPlatformLineage(String index, String queryFilter, boolean deleted)
       throws IOException;

@@ -22,13 +22,18 @@ import { ReactionType } from '../../../generated/type/reaction';
 import { Task } from '../../../rest/tasksAPI';
 
 /** The classic feed's selection and drawer; replies and lists live in React Query. */
-export interface ActivityFeedProviderContextType {
+export interface ActivityFeedSelection {
   selectedActivity: ActivityEvent | undefined;
   selectedThread: Conversation | undefined;
   selectedTask: Task | undefined;
   isDrawerOpen: boolean;
   // Bumped each time a conversation or activity is opened, so its replies are read afresh.
   threadVersion: number;
+  userId: string;
+}
+
+/** Stable for the provider's life: reading only these never re-renders on a selection. */
+export interface ActivityFeedDrawerActions {
   setActiveThread: (thread?: Conversation) => void;
   setActiveTask: (task?: Task) => void;
   setActiveActivity: (activity?: ActivityEvent) => void;
@@ -36,12 +41,14 @@ export interface ActivityFeedProviderContextType {
   updateSelectedThread: Dispatch<SetStateAction<Conversation | undefined>>;
   updateSelectedTask: Dispatch<SetStateAction<Task | undefined>>;
   updateSelectedActivity: Dispatch<SetStateAction<ActivityEvent | undefined>>;
-  userId: string;
   showDrawer: (thread: Conversation) => void;
   showTaskDrawer: (task: Task) => void;
   showActivityDrawer: (activity: ActivityEvent) => void;
   hideDrawer: () => void;
 }
+
+export type ActivityFeedProviderContextType = ActivityFeedSelection &
+  ActivityFeedDrawerActions;
 
 export interface FeedActions {
   updateTask: (task: Task) => void;

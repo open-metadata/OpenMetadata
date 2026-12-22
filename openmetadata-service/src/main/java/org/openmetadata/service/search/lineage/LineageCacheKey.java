@@ -1,6 +1,7 @@
 package org.openmetadata.service.search.lineage;
 
 import java.util.Set;
+import java.util.UUID;
 import lombok.EqualsAndHashCode;
 import lombok.Value;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
@@ -16,6 +17,7 @@ import org.openmetadata.schema.api.lineage.SearchLineageRequest;
  *
  * <p>Cache key includes:
  * - Entity FQN (root of lineage graph)
+ * - Root entity type and id, since entities of different types can share an FQN
  * - Upstream/downstream depth (affects graph size)
  * - Query filters (affects which nodes are included)
  * - Column filters (affects column-level lineage)
@@ -37,6 +39,8 @@ import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 public class LineageCacheKey {
 
   String fqn;
+  String entityType;
+  UUID rootId;
   int upstreamDepth;
   int downstreamDepth;
   String queryFilter;
@@ -71,6 +75,8 @@ public class LineageCacheKey {
 
     return new LineageCacheKey(
         request.getFqn() != null ? request.getFqn() : "",
+        request.getEntityType() != null ? request.getEntityType() : "",
+        request.getRootId(),
         request.getUpstreamDepth() != null ? request.getUpstreamDepth() : 0,
         request.getDownstreamDepth() != null ? request.getDownstreamDepth() : 0,
         request.getQueryFilter() != null ? request.getQueryFilter() : "",
@@ -101,12 +107,14 @@ public class LineageCacheKey {
   @Override
   public String toString() {
     return String.format(
-        "LineageCacheKey{fqn='%s', up=%d, down=%d, queryFilter='%s', columnFilter='%s',"
+        "LineageCacheKey{fqn='%s', entityType='%s', rootId=%s, up=%d, down=%d, queryFilter='%s', columnFilter='%s',"
             + " preservePaths=%b, direction='%s', isConnectedVia=%b, from=%d, size=%d,"
             + " nodeDepth=%d, includePaginationInfo=%b, paginationUpstreamDepth=%d,"
             + " paginationDownstreamDepth=%d, startTime=%s, endTime=%s, layerFrom=%d,"
             + " layerSize=%d, includeDeleted=%s, includeSourceFields=%s}",
         fqn,
+        entityType,
+        rootId,
         upstreamDepth,
         downstreamDepth,
         queryFilter,

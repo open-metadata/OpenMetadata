@@ -19,9 +19,6 @@
  * LearningResourceIT's job.
  */
 import { http, HttpResponse } from 'msw';
-import { ReactNode } from 'react';
-import { RouterProvider } from 'react-aria-components';
-import { useHref, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { ResourceType } from '../../../generated/entity/learning/learningResource';
@@ -59,27 +56,6 @@ const PDF = learningResource('PW_PDF_Resource', {
 const LINEAGE = learningResource('PW_Lineage_Resource', {
   contexts: [{ pageId: 'lineage' }],
 });
-
-/**
- * AuthenticatedApp's link bridge: react-aria resolves every link href through
- * it, and only app paths go through the router, so an external URL stays
- * absolute. renderWithApp's bridge routes every href, which turns the PDF
- * player's external link into an app path.
- */
-const AppHrefs = ({ children }: { children: ReactNode }) => {
-  const navigate = useNavigate();
-  const useAppHref = (href: string) => {
-    const resolved = useHref(href);
-
-    return href.startsWith('/') && !href.startsWith('//') ? resolved : href;
-  };
-
-  return (
-    <RouterProvider navigate={navigate} useHref={useAppHref}>
-      {children}
-    </RouterProvider>
-  );
-};
 
 const ONBOARDING_COOKIE = 'lineageMapsOnboardingSeen';
 
@@ -120,9 +96,7 @@ const serveEmptyLineage = () =>
 const openGlossaryDrawer = async (): Promise<LearningServer> => {
   serveGlossaryPage([{ glossary: GLOSSARY, terms: [{ name: 'PW_Term' }] }]);
   const server = serveLearningResources([VIDEO, LINK, PDF, LINEAGE]);
-  await renderApp(`/glossary/${GLOSSARY.fullyQualifiedName}`, ADMIN_USER, {
-    wrap: (app) => <AppHrefs>{app}</AppHrefs>,
-  });
+  await renderApp(`/glossary/${GLOSSARY.fullyQualifiedName}`, ADMIN_USER);
   await waitForTerms('PW_Term');
   await openDrawer();
 

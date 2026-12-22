@@ -32,6 +32,7 @@ class CustomizeGlossaryPageClassBase {
       CUSTOM_PROPERTIES: 4,
       TABS: 8,
       SYNONYMS: 2,
+      PROPERTIES: 3,
       RELATED_TERMS: 2,
       REFERENCES: 2,
       OWNER: 2,
@@ -47,6 +48,7 @@ class CustomizeGlossaryPageClassBase {
       HEADER: this.defaultHeights.HEADER,
       DESCRIPTION: this.defaultHeights.DESCRIPTION,
       TAGS: this.defaultHeights.TAGS,
+      PROPERTIES: this.defaultHeights.PROPERTIES,
       DOMAIN: this.defaultHeights.DOMAIN,
       CUSTOM_PROPERTIES: this.defaultHeights.CUSTOM_PROPERTIES,
       TABS: this.defaultHeights.TABS,
@@ -67,6 +69,7 @@ class CustomizeGlossaryPageClassBase {
         {
           h:
             this.defaultHeights.DESCRIPTION +
+            this.defaultHeights.PROPERTIES +
             this.defaultHeights.TERMS_TABLE +
             0.3,
           i: DetailPageWidgetKeys.LEFT_PANEL,
@@ -77,6 +80,14 @@ class CustomizeGlossaryPageClassBase {
             {
               h: this.defaultHeights.DESCRIPTION,
               i: DetailPageWidgetKeys.DESCRIPTION,
+              w: 1,
+              x: 0,
+              y: 0,
+              static: false,
+            },
+            {
+              h: this.defaultHeights.PROPERTIES,
+              i: GlossaryTermDetailPageWidgetKeys.PROPERTIES,
               w: 1,
               x: 0,
               y: 0,

@@ -13,6 +13,7 @@
 import { APIRequestContext, Page } from '@playwright/test';
 import { Operation } from 'fast-json-patch';
 import { BIG_ENTITY_DELETE_TIMEOUT } from '../../constant/delete';
+import { migratedTo } from '../../constant/migration';
 import { ApiCollectionClass } from '../../support/entity/ApiCollectionClass';
 import { DatabaseClass } from '../../support/entity/DatabaseClass';
 import { DatabaseSchemaClass } from '../../support/entity/DatabaseSchemaClass';
@@ -78,6 +79,33 @@ const allEntities = {
   Database: new DatabaseClass(),
   'Database Schema': new DatabaseSchemaClass(),
   'Drive Service': new DriveServiceClass(),
+};
+
+/**
+ * The IT that checks each type's server half: a write raises its version. The
+ * services skip BaseEntityIT#get_deletedVersion (their ITs set supportsPatch
+ * false), so they name their own version-history test.
+ */
+const VERSIONING_IT: Record<keyof typeof allEntities, string> = {
+  'Api Service': 'APIServiceResourceIT#test_apiServiceVersionHistory',
+  'Api Collection': 'APICollectionResourceIT#get_deletedVersion',
+  'Dashboard Service':
+    'DashboardServiceResourceIT#test_dashboardServiceVersionHistory',
+  'Database Service':
+    'DatabaseServiceResourceIT#test_databaseServiceVersionHistory',
+  'Messaging Service':
+    'MessagingServiceResourceIT#test_messagingServiceVersionHistory',
+  'Mlmodel Service':
+    'MlModelServiceResourceIT#test_mlModelServiceVersionHistory',
+  'Pipeline Service':
+    'PipelineServiceResourceIT#test_pipelineServiceVersionHistory',
+  'SearchIndex Service':
+    'SearchServiceResourceIT#test_searchServiceVersionHistory',
+  'Storage Service':
+    'StorageServiceResourceIT#test_storageServiceVersionHistory',
+  Database: 'DatabaseResourceIT#get_deletedVersion',
+  'Database Schema': 'DatabaseSchemaResourceIT#get_deletedVersion',
+  'Drive Service': 'DriveServiceResourceIT#test_driveServiceVersionHistory',
 };
 
 const entities = pickEntityMatrix(__filename, allEntities, {
@@ -201,155 +229,166 @@ test.describe('Service Version pages', () => {
      * The test ensures that each version increment is properly tracked and the diff indicators (diff-added) are correctly rendered
      * in the UI to highlight what changed between versions
      */
-    test(key, async ({ page }) => {
-      // Visits the version page and asserts diff markers across 4 version
-      // bumps (0.2 → 0.5). 6+ API round-trips + several UI transitions
-      // that can each drift under merge-queue load.
-      test.slow();
+    test(
+      key,
+      migratedTo.split(
+        'src/test/browser/entity-matrix/ServiceEntityVersionPage.browser.test.tsx',
+        VERSIONING_IT[key as keyof typeof allEntities]
+      ),
+      async ({ page }) => {
+        // Visits the version page and asserts diff markers across 4 version
+        // bumps (0.2 → 0.5). 6+ API round-trips + several UI transitions
+        // that can each drift under merge-queue load.
+        test.slow();
 
-      const setupError = setupErrors.get(key);
+        const setupError = setupErrors.get(key);
 
-      if (setupError) {
-        throw setupError;
-      }
+        if (setupError) {
+          throw setupError;
+        }
 
-      await entity.visitEntityPage(page);
-      const versionDetailResponse = page.waitForResponse(`**/versions/0.2`);
-      await page.locator('[data-testid="version-button"]').click();
-      await versionDetailResponse;
-
-      /**
-       * Step 1: Validate version 0.2 changes
-       * @description Verifies that the version page displays diff indicators for domain, description, and tag additions.
-       * Expects to see:
-       * - Domain link with diff-added class showing the newly assigned domain
-       * - Description container with diff-added showing the updated description text
-       * - Two tags (PersonalData.SpecialCategory and PII.Sensitive) marked as added in the right panel
-       */
-      await test.step('should show edited tags and description changes', async () => {
-        await expect(
-          page.locator('[data-testid="domain-link"] [data-testid="diff-added"]')
-        ).toBeVisible();
-
-        await expect(
-          page.locator(
-            `[data-testid="asset-description-container"] ${descriptionBoxReadOnly} [data-testid="diff-added"]`
-          )
-        ).toBeVisible();
-
-        await expect(
-          page.locator(
-            '[data-testid="entity-right-panel"] [data-testid="tag-PersonalData.SpecialCategory"]'
-          )
-        ).toBeVisible();
-
-        await expect(
-          page.locator(
-            '[data-testid="entity-right-panel"] [data-testid="tag-PII.Sensitive"]'
-          )
-        ).toBeVisible();
-      });
-
-      /**
-       * Step 2: Validate owner change tracking in version 0.3
-       * @description Tests that adding an owner to the service creates a new version (0.3) and displays
-       * the owner addition with a diff-added indicator. Exits version view, adds a user owner,
-       * then re-enters version view to verify the change is tracked
-       */
-      await test.step('should show owner changes', async () => {
+        await entity.visitEntityPage(page);
+        const versionDetailResponse = page.waitForResponse(`**/versions/0.2`);
         await page.locator('[data-testid="version-button"]').click();
-        const OWNER1 = EntityDataClass.user1.getUserDisplayName();
+        await versionDetailResponse;
 
-        await addMultiOwner({
-          page,
-          ownerNames: [OWNER1],
-          activatorBtnDataTestId: 'edit-owner',
-          resultTestId: 'data-assets-header',
-          endpoint: entity.endpoint,
-          type: 'Users',
+        /**
+         * Step 1: Validate version 0.2 changes
+         * @description Verifies that the version page displays diff indicators for domain, description, and tag additions.
+         * Expects to see:
+         * - Domain link with diff-added class showing the newly assigned domain
+         * - Description container with diff-added showing the updated description text
+         * - Two tags (PersonalData.SpecialCategory and PII.Sensitive) marked as added in the right panel
+         */
+        await test.step('should show edited tags and description changes', async () => {
+          await expect(
+            page.locator(
+              '[data-testid="domain-link"] [data-testid="diff-added"]'
+            )
+          ).toBeVisible();
+
+          await expect(
+            page.locator(
+              `[data-testid="asset-description-container"] ${descriptionBoxReadOnly} [data-testid="diff-added"]`
+            )
+          ).toBeVisible();
+
+          await expect(
+            page.locator(
+              '[data-testid="entity-right-panel"] [data-testid="tag-PersonalData.SpecialCategory"]'
+            )
+          ).toBeVisible();
+
+          await expect(
+            page.locator(
+              '[data-testid="entity-right-panel"] [data-testid="tag-PII.Sensitive"]'
+            )
+          ).toBeVisible();
         });
 
-        const versionDetailResponse = page.waitForResponse(`**/versions/0.3`);
-        await page.locator('[data-testid="version-button"]').click();
-        await versionDetailResponse;
+        /**
+         * Step 2: Validate owner change tracking in version 0.3
+         * @description Tests that adding an owner to the service creates a new version (0.3) and displays
+         * the owner addition with a diff-added indicator. Exits version view, adds a user owner,
+         * then re-enters version view to verify the change is tracked
+         */
+        await test.step('should show owner changes', async () => {
+          await page.locator('[data-testid="version-button"]').click();
+          const OWNER1 = EntityDataClass.user1.getUserDisplayName();
 
-        await expect(
-          page.locator('[data-testid="owner-link"] [data-testid="diff-added"]')
-        ).toBeVisible();
-      });
+          await addMultiOwner({
+            page,
+            ownerNames: [OWNER1],
+            activatorBtnDataTestId: 'edit-owner',
+            resultTestId: 'data-assets-header',
+            endpoint: entity.endpoint,
+            type: 'Users',
+          });
 
-      /**
-       * Step 3: Validate tier assignment tracking in version 0.3
-       * @description Tests that assigning a tier (Tier1) to the service is tracked in version history.
-       * Exits version view, assigns a tier, then re-enters version view to verify the tier assignment
-       * is displayed with a diff-added indicator
-       */
-      await test.step('should show tier changes', async () => {
-        await page.locator('[data-testid="version-button"]').click();
+          const versionDetailResponse = page.waitForResponse(`**/versions/0.3`);
+          await page.locator('[data-testid="version-button"]').click();
+          await versionDetailResponse;
 
-        await assignTier(page, 'Tier1', entity.endpoint);
+          await expect(
+            page.locator(
+              '[data-testid="owner-link"] [data-testid="diff-added"]'
+            )
+          ).toBeVisible();
+        });
 
-        const versionDetailResponse = page.waitForResponse(`**/versions/0.3`);
-        await page.locator('[data-testid="version-button"]').click();
-        await versionDetailResponse;
+        /**
+         * Step 3: Validate tier assignment tracking in version 0.3
+         * @description Tests that assigning a tier (Tier1) to the service is tracked in version history.
+         * Exits version view, assigns a tier, then re-enters version view to verify the tier assignment
+         * is displayed with a diff-added indicator
+         */
+        await test.step('should show tier changes', async () => {
+          await page.locator('[data-testid="version-button"]').click();
 
-        await expect(
-          page.locator('[data-testid="Tier"] > [data-testid="diff-added"]')
-        ).toBeVisible();
-      });
+          await assignTier(page, 'Tier1', entity.endpoint);
 
-      /**
-       * Step 4: Validate soft deletion tracking in version 0.4
-       * @description Tests that soft deleting the service creates version 0.4 and properly displays the deleted state.
-       * This step:
-       * 1. Exits version view
-       * 2. Initiates soft delete through the manage menu
-       * 3. Confirms deletion with 'DELETE' text input
-       * 4. Waits for async deletion to complete (hardDelete=false&recursive=true)
-       * 5. Verifies deletion toast notification
-       * 6. Reloads the page and confirms the deleted badge is visible
-       * 7. Opens version 0.4 view and verifies the deleted badge persists in version history
-       *
-       * This ensures that soft-deleted entities remain viewable in version history with proper deleted indicators
-       */
-      await test.step('should show version details after soft deleted', async () => {
-        await page.locator('[data-testid="version-button"]').click();
+          const versionDetailResponse = page.waitForResponse(`**/versions/0.3`);
+          await page.locator('[data-testid="version-button"]').click();
+          await versionDetailResponse;
 
-        await page.click('[data-testid="manage-button"]');
-        await page.click('[data-testid="delete-button"]');
+          await expect(
+            page.locator('[data-testid="Tier"] > [data-testid="diff-added"]')
+          ).toBeVisible();
+        });
 
-        await page.getByTestId('delete-modal').waitFor();
+        /**
+         * Step 4: Validate soft deletion tracking in version 0.4
+         * @description Tests that soft deleting the service creates version 0.4 and properly displays the deleted state.
+         * This step:
+         * 1. Exits version view
+         * 2. Initiates soft delete through the manage menu
+         * 3. Confirms deletion with 'DELETE' text input
+         * 4. Waits for async deletion to complete (hardDelete=false&recursive=true)
+         * 5. Verifies deletion toast notification
+         * 6. Reloads the page and confirms the deleted badge is visible
+         * 7. Opens version 0.4 view and verifies the deleted badge persists in version history
+         *
+         * This ensures that soft-deleted entities remain viewable in version history with proper deleted indicators
+         */
+        await test.step('should show version details after soft deleted', async () => {
+          await page.locator('[data-testid="version-button"]').click();
 
-        await expect(page.getByTestId('delete-modal')).toBeVisible();
+          await page.click('[data-testid="manage-button"]');
+          await page.click('[data-testid="delete-button"]');
 
-        const deleteResponse = page.waitForResponse(
-          `/api/v1/${entity.endpoint}/async/*?hardDelete=false&recursive=true`
-        );
-        await page.click('[data-testid="confirm-button"]');
+          await page.getByTestId('delete-modal').waitFor();
 
-        await deleteResponse;
+          await expect(page.getByTestId('delete-modal')).toBeVisible();
 
-        await toastNotification(
-          page,
-          /deleted successfully!/,
-          BIG_ENTITY_DELETE_TIMEOUT
-        );
+          const deleteResponse = page.waitForResponse(
+            `/api/v1/${entity.endpoint}/async/*?hardDelete=false&recursive=true`
+          );
+          await page.click('[data-testid="confirm-button"]');
 
-        await page.reload({ waitUntil: 'domcontentloaded' });
+          await deleteResponse;
 
-        const deletedBadge = page.locator('[data-testid="deleted-badge"]');
+          await toastNotification(
+            page,
+            /deleted successfully!/,
+            BIG_ENTITY_DELETE_TIMEOUT
+          );
 
-        await expect(deletedBadge).toHaveText('Deleted');
+          await page.reload({ waitUntil: 'domcontentloaded' });
 
-        const versionDetailResponse = page.waitForResponse(`**/versions/0.4`);
-        await page.locator('[data-testid="version-button"]').click();
-        await versionDetailResponse;
+          const deletedBadge = page.locator('[data-testid="deleted-badge"]');
 
-        // Deleted badge should be visible
-        await expect(
-          page.locator('[data-testid="deleted-badge"]')
-        ).toBeVisible();
-      });
-    });
+          await expect(deletedBadge).toHaveText('Deleted');
+
+          const versionDetailResponse = page.waitForResponse(`**/versions/0.4`);
+          await page.locator('[data-testid="version-button"]').click();
+          await versionDetailResponse;
+
+          // Deleted badge should be visible
+          await expect(
+            page.locator('[data-testid="deleted-badge"]')
+          ).toBeVisible();
+        });
+      }
+    );
   });
 });

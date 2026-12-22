@@ -13,6 +13,7 @@
 import { expect, Request } from '@playwright/test';
 import { get } from 'lodash';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { SidebarItem } from '../../constant/sidebar';
 import { ContainerClass } from '../../support/entity/ContainerClass';
@@ -135,6 +136,10 @@ test.describe.serial(
       await redirectToHomePage(page);
     });
 
+    // Kept: the browser test checks the page sends the stored settings back
+    // whole, but no Java IT checks the server keeps graphPerformanceConfig
+    // after a PUT (SystemResourceIT#test_updateLineageSettings asserts only the
+    // depths).
     test('Saving the lineage config keeps the settings the form does not edit', async ({
       page,
     }) => {
@@ -194,6 +199,10 @@ test.describe.serial(
       }
     });
 
+    // Kept: the browser test covers the form and what the canvas asks for, but
+    // no Java IT checks that /lineage/getLineage, the endpoint the canvas reads,
+    // stops at the requested depth (LineageResourceIT#testLineageDepth reads
+    // the database-backed /lineage/{type}/{id}).
     test('Verify global lineage config', async ({ page }) => {
       test.slow(true);
 
@@ -332,60 +341,67 @@ test.describe.serial(
       });
     });
 
-    test('Verify lineage time filter and tab switch reuse loaded graph', async ({
-      page,
-    }) => {
-      await table.visitEntityPage(page);
-      await visitLineageTab(page);
-      await verifyNodePresent(page, table);
+    test(
+      'Verify lineage time filter and tab switch reuse loaded graph',
+      migratedTo.browser(
+        'src/test/browser/settings/LineageSettings.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await table.visitEntityPage(page);
+        await visitLineageTab(page);
+        await verifyNodePresent(page, table);
 
-      const lineageTimeFilteredResponse = page.waitForResponse((response) => {
-        const url = new URL(response.url());
+        const lineageTimeFilteredResponse = page.waitForResponse((response) => {
+          const url = new URL(response.url());
 
-        return (
-          url.pathname.endsWith('/api/v1/lineage/getLineage') &&
-          url.searchParams.has('startTime') &&
-          url.searchParams.has('endTime')
+          return (
+            url.pathname.endsWith('/api/v1/lineage/getLineage') &&
+            url.searchParams.has('startTime') &&
+            url.searchParams.has('endTime')
+          );
+        });
+
+        await page.getByTestId('lineage-time-filter').click();
+        await page.getByRole('menuitemradio', { name: 'Last 7 days' }).click();
+
+        const response = await lineageTimeFilteredResponse;
+        const responseUrl = new URL(response.url());
+        const startTime = responseUrl.searchParams.get('startTime');
+        const endTime = responseUrl.searchParams.get('endTime');
+
+        expect(Number(startTime)).toBeLessThan(Number(endTime));
+        await expect(page.getByTestId('lineage-time-filter')).toContainText(
+          'Last 7 days'
         );
-      });
 
-      await page.getByTestId('lineage-time-filter').click();
-      await page.getByRole('menuitemradio', { name: 'Last 7 days' }).click();
+        const isLineageFetchRequest = (request: Request) => {
+          const url = new URL(request.url());
 
-      const response = await lineageTimeFilteredResponse;
-      const responseUrl = new URL(response.url());
-      const startTime = responseUrl.searchParams.get('startTime');
-      const endTime = responseUrl.searchParams.get('endTime');
+          return url.pathname.endsWith('/api/v1/lineage/getLineage');
+        };
 
-      expect(Number(startTime)).toBeLessThan(Number(endTime));
-      await expect(page.getByTestId('lineage-time-filter')).toContainText(
-        'Last 7 days'
-      );
+        const lineageTabPanel = page.getByRole('tabpanel', { name: 'Lineage' });
 
-      const isLineageFetchRequest = (request: Request) => {
-        const url = new URL(request.url());
+        await lineageTabPanel
+          .getByRole('tab', { name: 'Impact Analysis' })
+          .click();
+        await expect(page).toHaveURL(/mode=impact_analysis/);
+        await waitForAllLoadersToDisappear(page);
 
-        return url.pathname.endsWith('/api/v1/lineage/getLineage');
-      };
+        const lineageFetchAfterViewSwitch = page
+          .waitForRequest(isLineageFetchRequest, { timeout: 1000 })
+          .then(() => true)
+          .catch(() => false);
 
-      const lineageTabPanel = page.getByRole('tabpanel', { name: 'Lineage' });
+        await lineageTabPanel.getByRole('tab', { name: 'Lineage' }).click();
+        await expect(page).not.toHaveURL(/mode=impact_analysis/);
+        expect(await lineageFetchAfterViewSwitch).toBe(false);
+      }
+    );
 
-      await lineageTabPanel
-        .getByRole('tab', { name: 'Impact Analysis' })
-        .click();
-      await expect(page).toHaveURL(/mode=impact_analysis/);
-      await waitForAllLoadersToDisappear(page);
-
-      const lineageFetchAfterViewSwitch = page
-        .waitForRequest(isLineageFetchRequest, { timeout: 1000 })
-        .then(() => true)
-        .catch(() => false);
-
-      await lineageTabPanel.getByRole('tab', { name: 'Lineage' }).click();
-      await expect(page).not.toHaveURL(/mode=impact_analysis/);
-      expect(await lineageFetchAfterViewSwitch).toBe(false);
-    });
-
+    // Kept: the browser test covers how each view mode draws the pipeline, but
+    // no Java IT checks the server keeps pipelineViewMode after a PUT
+    // (SystemResourceIT#test_updateLineageSettings asserts only the depths).
     test('Verify lineage settings for PipelineViewMode as Edge', async ({
       page,
       dataStewardPage,
@@ -458,6 +474,9 @@ test.describe.serial(
     });
 
     // ADR:2026-12-02-lineage-architecture-layers-are-ordered-groups-matched-by-fqn-or-tag
+    // Kept: the browser test covers the layer matching, which runs in the
+    // client, but no Java IT checks the server keeps architectureLayers after a
+    // PUT (SystemResourceIT#test_updateLineageSettings asserts only the depths).
     test('Architecture Layer overlay tags nodes with their layer by FQN pattern or tag', async ({
       page,
     }) => {

@@ -14,6 +14,7 @@
 import type { EdgeData, Graph, NodeData } from '@antv/g6';
 import {
   displayedNodeId,
+  focusNodeCard,
   focusPendingNode,
   getContextEdgeStyle,
   isEdgeLabelVisible,
@@ -211,6 +212,49 @@ describe('KnowledgeGraphCanvas.utils', () => {
       expect(document.activeElement).toBe(card);
 
       container.remove();
+    });
+  });
+
+  describe('focusNodeCard', () => {
+    const mountCard = async (container: HTMLElement, id: string) => {
+      const card = document.createElement('button');
+      card.setAttribute('data-node-id', id);
+      container.appendChild(card);
+      await Promise.resolve();
+
+      return card;
+    };
+
+    it('drops a pending focus when a newer node is focused', async () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      // Both picks wait for their cards, so only the newer pick cancelling the
+      // older one keeps the older card from taking focus when it mounts first.
+      focusNodeCard(container, 'a');
+      focusNodeCard(container, 'b');
+      const older = await mountCard(container, 'a');
+
+      expect(document.activeElement).not.toBe(older);
+
+      const later = await mountCard(container, 'b');
+
+      expect(document.activeElement).toBe(later);
+
+      container.remove();
+    });
+
+    it('drops a pending focus when the user moves focus elsewhere', async () => {
+      const container = document.createElement('div');
+      const find = document.createElement('input');
+      document.body.append(container, find);
+      focusNodeCard(container, 'a');
+      find.focus();
+      await mountCard(container, 'a');
+
+      expect(document.activeElement).toBe(find);
+
+      container.remove();
+      find.remove();
     });
   });
 });

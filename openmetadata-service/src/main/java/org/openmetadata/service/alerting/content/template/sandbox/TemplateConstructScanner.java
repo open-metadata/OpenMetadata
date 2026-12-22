@@ -9,28 +9,28 @@ import java.util.Set;
 
 /**
  * Finds the constructs a template may not use, from the tokens of the Handlebars lexer itself, so
- * the check reads a template exactly as the engine will. Delimiter changes are refused because the
- * lexer keeps reading with the default delimiters after one.
+ * the check reads a template exactly as the engine will.
  */
 final class TemplateConstructScanner {
 
   private static final Map<Integer, String> UNSUPPORTED_TOKENS =
       Map.of(
-          HbsLexer.START_PARTIAL, "Partials",
-          HbsLexer.START_PARTIAL_BLOCK, "Partial blocks",
           HbsLexer.DECORATOR, "Decorators",
-          HbsLexer.START_DELIM, "Custom delimiters",
-          HbsLexer.START_RAW, "Raw blocks");
+          HbsLexer.START_SET_DELIMITER, "Custom delimiters",
+          HbsLexer.START_RAW_BLOCK, "Raw blocks",
+          HbsLexer.START_LT, "Parent templates",
+          HbsLexer.START_DOLLAR, "Inheritance blocks");
 
   private static final Set<Integer> TAG_OPENERS =
-      Set.of(
-          HbsLexer.START,
-          HbsLexer.START_AMP,
-          HbsLexer.START_T,
-          HbsLexer.START_BLOCK,
-          HbsLexer.UNLESS);
+      Set.of(HbsLexer.START, HbsLexer.START_RAW, HbsLexer.LP);
 
-  private static final Set<Integer> TAG_CLOSERS = Set.of(HbsLexer.END, HbsLexer.END_T, HbsLexer.RP);
+  private static final Set<Integer> WHITESPACE_CONTROL = Set.of(HbsLexer.WS_CONTROL);
+
+  private static final Set<Integer> TAG_MODIFIERS =
+      Set.of(HbsLexer.HASH, HbsLexer.CARET, HbsLexer.AMP, HbsLexer.ELSE);
+
+  private static final Set<Integer> TAG_CLOSERS =
+      Set.of(HbsLexer.END, HbsLexer.END_RAW, HbsLexer.RP, HbsLexer.WS_CONTROL);
 
   private final Set<String> helperNames;
 
@@ -41,7 +41,7 @@ final class TemplateConstructScanner {
   void requireSupported(String template) {
     List<? extends Token> tokens = tokensOf(template);
     for (int index = 0; index < tokens.size(); index++) {
-      requireSupportedToken(tokens.get(index));
+      requireSupportedToken(tokens, index);
       requireAvailableHelper(tokens, index);
     }
   }
@@ -52,11 +52,22 @@ final class TemplateConstructScanner {
     return lexer.getAllTokens();
   }
 
-  private static void requireSupportedToken(Token token) {
-    String construct = UNSUPPORTED_TOKENS.get(token.getType());
+  private static void requireSupportedToken(List<? extends Token> tokens, int index) {
+    String construct = unsupportedConstruct(tokens, index);
     if (construct != null) {
-      throw refused("%s are not supported in notification templates", construct, token);
+      throw refused("%s are not supported in notification templates", construct, tokens.get(index));
     }
+  }
+
+  // The lexer reads '>' as its own token only where it opens a partial: {{> name}} is START GT and
+  // {{#> name}} is START HASH GT.
+  private static String unsupportedConstruct(List<? extends Token> tokens, int index) {
+    int type = tokens.get(index).getType();
+    String construct = UNSUPPORTED_TOKENS.get(type);
+    if (type == HbsLexer.GT) {
+      construct = hasType(tokens, index - 1, HbsLexer.HASH) ? "Partial blocks" : "Partials";
+    }
+    return construct;
   }
 
   // A tag whose name is followed by arguments, and every sub-expression, calls a helper; a name
@@ -71,14 +82,16 @@ final class TemplateConstructScanner {
     }
   }
 
+  // A tag reads START, an optional '~', at most one of '#', '^', '&' or 'else', then the name.
   private static int helperNameIndex(List<? extends Token> tokens, int index) {
-    int type = tokens.get(index).getType();
-    boolean opensCall = TAG_OPENERS.contains(type) || type == HbsLexer.LP;
-    int nameIndex = index + 1;
-    if (opensCall && hasType(tokens, nameIndex, HbsLexer.ELSE)) {
-      nameIndex++;
-    }
+    boolean opensCall = TAG_OPENERS.contains(tokens.get(index).getType());
+    int nameIndex = skipOne(tokens, skipOne(tokens, index + 1, WHITESPACE_CONTROL), TAG_MODIFIERS);
     return opensCall && hasType(tokens, nameIndex, HbsLexer.QID) ? nameIndex : -1;
+  }
+
+  private static int skipOne(List<? extends Token> tokens, int index, Set<Integer> types) {
+    boolean skips = index < tokens.size() && types.contains(tokens.get(index).getType());
+    return skips ? index + 1 : index;
   }
 
   private static boolean isHelperCall(List<? extends Token> tokens, int index, int nameIndex) {
@@ -90,7 +103,7 @@ final class TemplateConstructScanner {
   }
 
   private static boolean hasType(List<? extends Token> tokens, int index, int type) {
-    return index < tokens.size() && tokens.get(index).getType() == type;
+    return index >= 0 && index < tokens.size() && tokens.get(index).getType() == type;
   }
 
   private static TemplateRefusedException refused(String format, String subject, Token token) {

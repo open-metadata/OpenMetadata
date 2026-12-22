@@ -13,7 +13,6 @@
 package org.openmetadata.service.jdbi3;
 
 import java.util.List;
-import java.util.Optional;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.service.governance.workflows.StageOwnership;
 
@@ -27,8 +26,8 @@ final class PlaybookStageOwnership implements StageOwnership {
   }
 
   @Override
-  public Optional<String> owningStageOf(String entityType, EntityInterface<?> entity) {
-    return Optional.of(PLAYBOOK);
+  public List<String> owningStageOf(String entityType, EntityInterface<?> entity) {
+    return List.of(PLAYBOOK);
   }
 
   @Override

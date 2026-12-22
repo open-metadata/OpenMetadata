@@ -1,11 +1,16 @@
 package org.openmetadata.service.ontology;
 
+import java.io.StringReader;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamException;
+import org.apache.jena.vocabulary.OWL2;
+import org.apache.jena.vocabulary.RDF;
 import org.openmetadata.schema.api.data.NativeOntologyImportFormat;
 import org.openmetadata.schema.api.data.PreviewNativeOntologyImport;
 
@@ -22,6 +27,8 @@ public final class OntologyFormatDetector {
   private static final Pattern RDF_XML =
       Pattern.compile(
           "(?s)^(<\\?xml\\b|<!--|<[A-Za-z_][\\w.-]*(:[A-Za-z_][\\w.-]*)?(?:\\s|/>)|<[A-Za-z_][\\w.-]*>).*");
+  private static final Pattern FUNCTIONAL = Pattern.compile("^(?:Prefix|Ontology)\\s*\\(");
+  private static final Pattern MANCHESTER = Pattern.compile("^(?:Prefix|Ontology):\\s");
   private static final String TERM = "(<[^>\\s]*>|_:\\S+)";
   private static final String OBJECT =
       "(<[^>\\s]*>|_:\\S+|\"(?:[^\"\\\\]|\\\\.)*\"(?:\\^\\^<[^>\\s]*>|@[A-Za-z0-9-]+)?)";
@@ -32,15 +39,18 @@ public final class OntologyFormatDetector {
   private static final Pattern TURTLE_SUBJECT =
       Pattern.compile("^(<[^>\\s]*>|_:|\\[|[A-Za-z][\\w.-]*:|:)");
   private static final Map<String, NativeOntologyImportFormat> EXTENSIONS =
-      Map.of(
-          "ttl", NativeOntologyImportFormat.TURTLE,
-          "rdf", NativeOntologyImportFormat.RDFXML,
-          "owl", NativeOntologyImportFormat.RDFXML,
-          "xml", NativeOntologyImportFormat.RDFXML,
-          "nt", NativeOntologyImportFormat.NTRIPLES,
-          "jsonld", NativeOntologyImportFormat.JSONLD,
-          "json", NativeOntologyImportFormat.JSONLD,
-          "csv", NativeOntologyImportFormat.CSV);
+      Map.ofEntries(
+          Map.entry("ttl", NativeOntologyImportFormat.TURTLE),
+          Map.entry("rdf", NativeOntologyImportFormat.RDFXML),
+          Map.entry("owl", NativeOntologyImportFormat.RDFXML),
+          Map.entry("xml", NativeOntologyImportFormat.RDFXML),
+          Map.entry("nt", NativeOntologyImportFormat.NTRIPLES),
+          Map.entry("jsonld", NativeOntologyImportFormat.JSONLD),
+          Map.entry("json", NativeOntologyImportFormat.JSONLD),
+          Map.entry("csv", NativeOntologyImportFormat.CSV),
+          Map.entry("owx", NativeOntologyImportFormat.OWLXML),
+          Map.entry("omn", NativeOntologyImportFormat.MANCHESTER),
+          Map.entry("ofn", NativeOntologyImportFormat.FUNCTIONAL));
 
   private record Rule(Predicate<Sample> matches, NativeOntologyImportFormat format) {}
 
@@ -50,6 +60,13 @@ public final class OntologyFormatDetector {
           new Rule(
               sample -> JSON_LD.matcher(sample.body()).matches(),
               NativeOntologyImportFormat.JSONLD),
+          new Rule(sample -> isOwlXml(sample.body()), NativeOntologyImportFormat.OWLXML),
+          new Rule(
+              sample -> FUNCTIONAL.matcher(sample.firstLine()).find(),
+              NativeOntologyImportFormat.FUNCTIONAL),
+          new Rule(
+              sample -> MANCHESTER.matcher(sample.firstLine()).find(),
+              NativeOntologyImportFormat.MANCHESTER),
           new Rule(
               sample -> RDF_XML.matcher(sample.body()).matches(),
               NativeOntologyImportFormat.RDFXML),
@@ -86,6 +103,35 @@ public final class OntologyFormatDetector {
     }
     final String extension = fileName.substring(fileName.lastIndexOf('.') + 1);
     return Optional.ofNullable(EXTENSIONS.get(extension.toLowerCase(Locale.ROOT)));
+  }
+
+  private static boolean isOwlXml(final String text) {
+    if (!text.startsWith("<")) {
+      return false;
+    }
+    final var factory = XMLInputFactory.newDefaultFactory();
+    factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+    factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+    try {
+      final var reader = factory.createXMLStreamReader(new StringReader(text));
+      try {
+        reader.nextTag();
+        if (!"Ontology".equals(reader.getLocalName())
+            || !OWL2.NS.equals(reader.getNamespaceURI())) {
+          return false;
+        }
+        for (int i = 0; i < reader.getAttributeCount(); i++) {
+          if (RDF.uri.equals(reader.getAttributeNamespace(i))) {
+            return false;
+          }
+        }
+        return true;
+      } finally {
+        reader.close();
+      }
+    } catch (XMLStreamException invalidRoot) {
+      return false;
+    }
   }
 
   private static boolean isNTriples(final Sample sample) {

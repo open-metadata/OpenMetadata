@@ -24,16 +24,17 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicReference;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.platform.engine.discovery.DiscoverySelectors;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
 import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.app.AppRunRecord;
@@ -48,7 +49,8 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 
 /** Full catalog rebuild, serving-query and interrupted-rebuild validation. Opt in explicitly. */
-@Isolated
+@Tag(TestLane.RDF)
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 @EnabledIfSystemProperty(named = "rdfCatalogScale", matches = "true")
 public class RdfCatalogScaleIT {
@@ -73,19 +75,14 @@ public class RdfCatalogScaleIT {
   @Test
   void validateFullCatalogAndInterruptedRebuild(final TestNamespace namespace) throws Exception {
     requireIsolatedDiskStorage();
-    pauseScheduledRdfJobs();
+    pauseScheduledRdfIndexing();
     validateCatalog(namespace);
   }
 
-  private static void pauseScheduledRdfJobs() throws SchedulerException {
-    final var scheduler = AppScheduler.getInstance().getScheduler();
-    final var jobs =
-        List.of(
-            new JobKey("RdfIndexApp", AppScheduler.APPS_JOB_GROUP),
-            new JobKey("RdfInferenceApp", AppScheduler.APPS_JOB_GROUP));
-    // The dedicated launcher destroys this session. Resuming missed cron triggers at teardown
-    // would start unmeasured inference over the full graph just before destroying its containers.
-    for (var job : jobs) scheduler.pauseJob(job);
+  private static void pauseScheduledRdfIndexing() throws SchedulerException {
+    AppScheduler.getInstance()
+        .getScheduler()
+        .pauseJob(new JobKey("RdfIndexApp", AppScheduler.APPS_JOB_GROUP));
   }
 
   private static void requireIsolatedDiskStorage() {

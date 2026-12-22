@@ -15,6 +15,7 @@ import { AxiosError } from 'axios';
 import { isEmpty, max, minBy } from 'lodash';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import { Conversation } from '../../../generated/entity/feed/conversation';
+import { Task } from '../../../rest/tasksAPI';
 
 // Only a failed load that left nothing listed replaces the list: a failed
 // later page keeps the loaded rows (the provider toasts the failure).
@@ -82,3 +83,10 @@ export const cutMergedFeed = (
     extendsConversations: isExtending(conversations, conversationEdge, cutAt),
   };
 };
+
+// A task deep link only opens inside the page of the asset the task is about.
+export const isTaskAboutEntity = (
+  task: Pick<Task, 'about'>,
+  entityType: string,
+  fqn: string
+) => task.about?.type === entityType && task.about?.fullyQualifiedName === fqn;

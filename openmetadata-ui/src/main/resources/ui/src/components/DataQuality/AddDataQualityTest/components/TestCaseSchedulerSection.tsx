@@ -12,6 +12,7 @@
  */
 import {
   Alert,
+  Box,
   Card,
   FieldProp,
   FieldTypes,
@@ -171,64 +172,66 @@ const TestCaseSchedulerSection: FC<TestCaseSchedulerSectionProps> = ({
         id="root/cron"
         role="presentation"
         onClick={() => onActiveFieldChange?.('root/cron')}>
-        <Card.Content className="tw:flex tw:flex-col tw:gap-4">
-          {getField(createPipelineField)}
+        <Card.Content>
+          <Box direction="col" gap={4}>
+            {getField(createPipelineField)}
 
-          {createPipeline && isSelectAllTestCasesEnabled && (
-            <>
-              {getField(selectAllField)}
+            {createPipeline && isSelectAllTestCasesEnabled && (
+              <>
+                {getField(selectAllField)}
 
-              {!selectAllTestCases && (
-                <FormField
-                  control={form.control}
-                  name="testCases"
-                  rules={{
-                    validate: (value) =>
-                      isValidTestCaseSelection(value) ||
-                      t('label.field-required', {
-                        field: t('label.test-case'),
-                      }),
-                  }}>
+                {!selectAllTestCases && (
+                  <FormField
+                    control={form.control}
+                    name="testCases"
+                    rules={{
+                      validate: (value) =>
+                        isValidTestCaseSelection(value) ||
+                        t('label.field-required', {
+                          field: t('label.test-case'),
+                        }),
+                    }}>
+                    {({ field }) => (
+                      <div data-testid="test-cases-field">
+                        <FormItemLabel required label={t('label.test-case')} />
+                        <AddTestCaseList
+                          columnFilters={columnFilters}
+                          hideTableFilter={Boolean(table)}
+                          selectedTest={normalizeSelectedTestProp(field.value)}
+                          showButton={false}
+                          testCaseParams={testCaseParams}
+                          onChange={field.onChange}
+                        />
+                      </div>
+                    )}
+                  </FormField>
+                )}
+              </>
+            )}
+
+            {createPipeline && (
+              <>
+                {getField(pipelineNameField)}
+
+                <FormField control={form.control} name="cron">
                   {({ field }) => (
-                    <div data-testid="test-cases-field">
-                      <FormItemLabel required label={t('label.test-case')} />
-                      <AddTestCaseList
-                        columnFilters={columnFilters}
-                        hideTableFilter={Boolean(table)}
-                        selectedTest={normalizeSelectedTestProp(field.value)}
-                        showButton={false}
-                        testCaseParams={testCaseParams}
-                        onChange={field.onChange}
-                      />
-                    </div>
+                    <ScheduleInterval
+                      defaultSchedule={DEFAULT_SCHEDULE_CRON_DAILY}
+                      entity={t('label.test-case')}
+                      includePeriodOptions={schedulerOptions}
+                      timezone={DEFAULT_PIPELINE_TIMEZONE}
+                      value={field.value || undefined}
+                      onChange={(cron) => field.onChange(cron ?? '')}
+                    />
                   )}
                 </FormField>
-              )}
-            </>
-          )}
 
-          {createPipeline && (
-            <>
-              {getField(pipelineNameField)}
+                {getField(enableDebugLogField)}
 
-              <FormField control={form.control} name="cron">
-                {({ field }) => (
-                  <ScheduleInterval
-                    defaultSchedule={DEFAULT_SCHEDULE_CRON_DAILY}
-                    entity={t('label.test-case')}
-                    includePeriodOptions={schedulerOptions}
-                    timezone={DEFAULT_PIPELINE_TIMEZONE}
-                    value={field.value || undefined}
-                    onChange={(cron) => field.onChange(cron ?? '')}
-                  />
-                )}
-              </FormField>
-
-              {getField(enableDebugLogField)}
-
-              {getField(raiseOnErrorField)}
-            </>
-          )}
+                {getField(raiseOnErrorField)}
+              </>
+            )}
+          </Box>
         </Card.Content>
       </Card>
     </div>

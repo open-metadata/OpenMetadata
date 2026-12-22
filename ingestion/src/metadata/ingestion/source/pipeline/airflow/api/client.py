@@ -355,6 +355,7 @@ class AirflowApiClient:
                     dag_run_id=run.get("dag_run_id", ""),
                     state=run.get("state"),
                     execution_date=execution_date,
+                    queued_at=run.get("queued_at"),
                     start_date=run.get("start_date"),
                     end_date=run.get("end_date"),
                 )

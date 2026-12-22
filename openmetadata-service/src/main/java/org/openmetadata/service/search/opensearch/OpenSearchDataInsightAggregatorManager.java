@@ -30,6 +30,7 @@ import org.openmetadata.service.monitoring.RequestLatencyContext;
 import org.openmetadata.service.search.DataInsightAggregatorClient;
 import org.openmetadata.service.search.ReadOperation;
 import org.openmetadata.service.search.ReadPolicy;
+import org.openmetadata.service.search.SearchPolicyRenderer;
 import org.openmetadata.service.search.opensearch.dataInsightAggregator.OpenSearchAggregatedUnusedAssetsCountAggregator;
 import org.openmetadata.service.search.opensearch.dataInsightAggregator.OpenSearchAggregatedUnusedAssetsSizeAggregator;
 import org.openmetadata.service.search.opensearch.dataInsightAggregator.OpenSearchAggregatedUsedvsUnusedAssetsCountAggregator;
@@ -106,23 +107,31 @@ public class OpenSearchDataInsightAggregatorManager implements DataInsightAggreg
             formulas,
             metricFormulaHolder,
             chartQuery.live());
-    if (chartQuery.live()) {
-      searchRequest = applyLiveChartPolicy(searchRequest, policy);
-    }
+    chartQuery.requireRequestIndex(searchRequest.index());
+    SearchRequest restricted = applyChartPolicy(searchRequest, policy);
     Timer.Sample searchTimerSample = RequestLatencyContext.startSearchOperation();
     SearchResponse<JsonData> searchResponse;
     try {
-      searchResponse = client.search(searchRequest, JsonData.class);
+      searchResponse = client.search(restricted, JsonData.class);
     } finally {
       if (searchTimerSample != null) {
         RequestLatencyContext.endSearchOperation(searchTimerSample);
       }
     }
+    if (restricted != searchRequest) {
+      SearchPolicyRenderer.refuseIncompleteRestrictedRead(
+          failedShards(searchResponse), searchResponse.timedOut(), chartQuery.index());
+    }
     return aggregator.processSearchResponse(
         chartQuery.chart(), searchResponse, formulas, metricFormulaHolder);
   }
 
-  private static SearchRequest applyLiveChartPolicy(SearchRequest unrestricted, ReadPolicy policy) {
+  private static int failedShards(SearchResponse<JsonData> response) {
+    return response.shards() == null ? 0 : ((Number) response.shards().failed()).intValue();
+  }
+
+  /** Both live and snapshot charts read under the caller's policy, each with its own rendering. */
+  static SearchRequest applyChartPolicy(SearchRequest unrestricted, ReadPolicy policy) {
     Query restricted = OpenSearchRbacQueries.applyPolicy(unrestricted.query(), policy);
     return restricted == unrestricted.query()
         ? unrestricted
