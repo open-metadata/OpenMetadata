@@ -1761,6 +1761,7 @@
     "grid": "ग्रिड",
     "group": "गट",
     "group-by": "यानुसार गट करा",
+    "group-by-layer": "स्तरानुसार गट करा",
     "group-count_few": "<0>{{count}}</0> गट",
     "group-count_many": "<0>{{count}}</0> गट",
     "group-count_one": "<0>{{count}}</0> गट",
