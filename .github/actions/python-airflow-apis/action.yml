@@ -1,5 +1,5 @@
 name: Run Airflow API tests
-description: Validate the dependency lock, then run and report the API test suite.
+description: Run and report the API test suite with SDK-owned dependency pins.
 inputs:
   python-version:
     description: Python interpreter for the API tests.
@@ -16,13 +16,6 @@ runs:
     - uses: ./.github/actions/setup-python
       with:
         python-version: ${{ inputs.python-version }}
-    - name: Check Airflow API lock
-      id: lock
-      shell: bash
-      run: >-
-        "$OM_UV_EXECUTABLE" run --no-project --isolated --python "$(command -v python)"
-        --with "tomli==2.5.0; python_version < '3.11'"
-        python .github/scripts/check_airflow_api_lock.py
     - name: Restore Maven dependencies
       if: inputs.use-backend-image != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -55,7 +48,7 @@ runs:
         make -C openmetadata-airflow-apis test ARGS="${args[*]}" 2>&1 | tee openmetadata-airflow-apis/airflow-apis-test-run.log
       shell: bash
     - name: Report test results
-      if: ${{ always() && steps.lock.outcome == 'success' }}
+      if: ${{ always() }}
       uses: ./.github/actions/report-test-results
       with:
         step-outcome: ${{ steps.tests.outcome }}

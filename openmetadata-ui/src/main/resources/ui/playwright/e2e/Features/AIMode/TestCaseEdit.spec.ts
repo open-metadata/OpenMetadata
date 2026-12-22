@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { expect, Page, Response, test } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { getApiContext, uuid } from '../../../utils/common';
 import { selectTestType } from '../../../utils/dataQuality';
@@ -100,24 +101,30 @@ test.describe('AI Observability - test case edit drawer', () => {
     await enableAiAppMode(page);
   });
 
-  test('edit drawer prefills the column-level test case', async ({ page }) => {
-    await openEditDrawer(page, columnTestCaseFqn);
+  test(
+    'edit drawer prefills the column-level test case',
+    migratedTo.browser(
+      'src/test/browser/data-quality/test-case-form/TestCaseForm.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await openEditDrawer(page, columnTestCaseFqn);
 
-    // REGRESSION GUARD: the column select must display the prefilled column,
-    // not a blank placeholder, even though its options load asynchronously.
-    const columnSelectTrigger = page
-      .getByTestId('selectedColumn')
-      .getByRole('button');
-    await expect(columnSelectTrigger).toContainText(columnName);
+      // REGRESSION GUARD: the column select must display the prefilled column,
+      // not a blank placeholder, even though its options load asynchronously.
+      const columnSelectTrigger = page
+        .getByTestId('selectedColumn')
+        .getByRole('button');
+      await expect(columnSelectTrigger).toContainText(columnName);
 
-    // Parameters must render and carry their saved values.
-    await expect(
-      page.locator('#testCaseFormV1_params_minValueForMaxInCol')
-    ).toHaveValue('50');
-    await expect(
-      page.locator('#testCaseFormV1_params_maxValueForMaxInCol')
-    ).toHaveValue('100');
-  });
+      // Parameters must render and carry their saved values.
+      await expect(
+        page.locator('#testCaseFormV1_params_minValueForMaxInCol')
+      ).toHaveValue('50');
+      await expect(
+        page.locator('#testCaseFormV1_params_maxValueForMaxInCol')
+      ).toHaveValue('100');
+    }
+  );
 
   test('saves an edited parameter (edit round-trip)', async ({ page }) => {
     await openEditDrawer(page, editTestCaseFqn);
@@ -143,37 +150,42 @@ test.describe('AI Observability - test case edit drawer', () => {
     expect(savedMax?.value).toBe('200');
   });
 
-  test('renders parameters immediately while the test-definition list loads', async ({
-    page,
-  }) => {
-    await page.goto(
-      `/observability/test-case/${encodeURIComponent(
-        columnTestCaseFqn
-      )}/test-case-results`,
-      { waitUntil: 'domcontentloaded' }
-    );
-    await waitForAllLoadersToDisappear(page);
+  test(
+    'renders parameters immediately while the test-definition list loads',
+    migratedTo.browser(
+      'src/test/browser/data-quality/test-case-form/TestCaseForm.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await page.goto(
+        `/observability/test-case/${encodeURIComponent(
+          columnTestCaseFqn
+        )}/test-case-results`,
+        { waitUntil: 'domcontentloaded' }
+      );
+      await waitForAllLoadersToDisappear(page);
 
-    // Delay only the test-definition LIST (used for the type dropdown); the
-    // targeted getTestDefinitionById the drawer uses for edit stays fast. With
-    // the flicker fix the parameter section renders from that resolved
-    // definition; without it, params stay unmounted until this 30s-delayed list
-    // resolves, well past the 10s assertion.
-    await page.route(
-      (url) => /\/api\/v1\/dataQuality\/testDefinitions\?/.test(url.toString()),
-      async (route) => {
-        await new Promise((resolve) => setTimeout(resolve, 30000));
-        await route.continue();
-      }
-    );
+      // Delay only the test-definition LIST (used for the type dropdown); the
+      // targeted getTestDefinitionById the drawer uses for edit stays fast. With
+      // the flicker fix the parameter section renders from that resolved
+      // definition; without it, params stay unmounted until this 30s-delayed list
+      // resolves, well past the 10s assertion.
+      await page.route(
+        (url) =>
+          /\/api\/v1\/dataQuality\/testDefinitions\?/.test(url.toString()),
+        async (route) => {
+          await new Promise((resolve) => setTimeout(resolve, 30000));
+          await route.continue();
+        }
+      );
 
-    await page.getByTestId('manage-button').click();
-    await page.getByTestId('profiler-setting-button').click();
+      await page.getByTestId('manage-button').click();
+      await page.getByTestId('profiler-setting-button').click();
 
-    await expect(
-      page.locator('#testCaseFormV1_params_maxValueForMaxInCol')
-    ).toHaveValue('100', { timeout: 10000 });
-  });
+      await expect(
+        page.locator('#testCaseFormV1_params_maxValueForMaxInCol')
+      ).toHaveValue('100', { timeout: 10000 });
+    }
+  );
 
   test('creates a table-level test case from the data-quality page', async ({
     page,
