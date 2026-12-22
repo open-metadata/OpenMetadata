@@ -978,7 +978,8 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
    * suite linked back to it. No API can produce this any more: create clears a borrowed suite. So
    * it rewrites the contract's row and adds the link with SQL. Interim (java-it.md, a seeded row):
    * the contract's row was served by the API, so it is evicted with ServerCaches.evict until the
-   * kit's Seed can do that.
+   * kit's Seed can do that. The seed goes when a migration rewrites borrowed-suite rows, or when
+   * the code that reads them is removed.
    */
   private static void pointAtTestSuiteOf(
       DataContract contract, DataContract owner, List<TestCase> expectations) {

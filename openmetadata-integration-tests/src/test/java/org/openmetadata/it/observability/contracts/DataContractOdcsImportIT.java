@@ -847,47 +847,62 @@ public class DataContractOdcsImportIT {
     assertEquals(400, error.getStatusCode(), error::getMessage);
   }
 
-  /** The import routes that create a contract with a document's name. */
+  /** The import routes that create a contract with a document's name, writing its test cases. */
   enum OdcsCreateRoute {
     POST_IMPORT {
       @Override
-      void create(ODCSDataContract odcs, UUID tableId) {
-        SdkClients.adminClient().dataContracts().importFromODCS(odcs, tableId, "table", false);
+      void create(String yaml, UUID tableId) {
+        SdkClients.adminClient().dataContracts().importFromODCSYaml(yaml, tableId, "table", true);
       }
     },
     PUT_WITH_NO_STORED_CONTRACT {
       @Override
-      void create(ODCSDataContract odcs, UUID tableId) {
+      void create(String yaml, UUID tableId) {
         SdkClients.adminClient()
             .dataContracts()
-            .createOrUpdateFromODCS(odcs, tableId, "table", "merge");
+            .createOrUpdateFromODCSYaml(yaml, tableId, "table", "merge", true);
       }
     };
 
-    abstract void create(ODCSDataContract odcs, UUID tableId);
+    abstract void create(String yaml, UUID tableId);
   }
 
   /**
    * A contract name one character past the 256 an entity name allows is rejected with 400 by every
-   * route that would store it, and no contract is created.
+   * route that would store it, before the document's quality rule becomes a test case.
    */
   @ParameterizedTest(name = "{0}")
   @EnumSource(OdcsCreateRoute.class)
   void testImportODCSWithVeryLongContractName(OdcsCreateRoute route, TestNamespace ns) {
     Table table = createTable(ns);
-    ODCSDataContract odcs = minimalDocument(UUID.randomUUID().toString(), "a".repeat(257));
+    String yaml =
+        """
+        apiVersion: v3.1.0
+        kind: DataContract
+        id: %s
+        name: %s
+        version: 1.0.0
+        status: active
+        schema:
+          - name: %s
+            logicalType: object
+            properties:
+              - name: id
+                logicalType: integer
+            quality:
+              - name: long_name_rows
+                type: library
+                metric: rowCount
+                mustBeGreaterThan: 0
+        """
+            .formatted(UUID.randomUUID(), "a".repeat(257), table.getName());
 
     OpenMetadataException error =
-        assertThrows(OpenMetadataException.class, () -> route.create(odcs, table.getId()));
+        assertThrows(OpenMetadataException.class, () -> route.create(yaml, table.getId()));
 
     assertEquals(400, error.getStatusCode(), error::getMessage);
-    assertEquals(
-        404,
-        assertThrows(
-                OpenMetadataException.class,
-                () ->
-                    SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table"))
-            .getStatusCode());
+    assertNothingImported(
+        SdkClients.adminClient(), table, table.getFullyQualifiedName() + ".odcs_long_name_rows");
   }
 
   /** A merge keeps the stored name, so a document name too long to store does not block it. */
