@@ -130,7 +130,6 @@ const fetchDomainOptions = async (
   );
 };
 
-/** Users and teams, for an owners or reviewers picker. */
 /** The `getField` props that wire a picker to an async select; `entityLabel` is a plural noun. */
 export const getPickerFieldProps = (
   { options, onFocus, onSearchChange, isFetching }: EntityReferencePicker,
@@ -143,8 +142,13 @@ export const getPickerFieldProps = (
   options,
 });
 
+/** Users and teams, for an owners or reviewers picker. */
 export const useUserTeamOptions = (scope?: string) =>
   useSearchPicker('user-team-options', fetchUserTeamOptions, { scope });
+
+/** Users only, for an experts picker. */
+export const useUserOptions = () =>
+  useSearchPicker('user-options', fetchUserOptions);
 
 export const useDomainOptions = () =>
   useSearchPicker('domain-options', fetchDomainOptions);

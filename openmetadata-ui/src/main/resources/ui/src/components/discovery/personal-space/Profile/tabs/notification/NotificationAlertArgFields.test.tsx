@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { searchQuery } from '../../../../../../rest/searchAPI';
 import { getControlledArgumentFieldCoreUI } from './NotificationAlertArgFields';
 
@@ -29,16 +29,32 @@ jest.mock('@openmetadata/ui-core-components', () => ({
   Autocomplete: Object.assign(
     jest
       .fn()
-      .mockImplementation(({ children, items, selectedItems, ...props }) => (
-        <div {...props}>
-          {items?.map((item: { id: string; label: string }) => children(item))}
-          {selectedItems?.map((item: { id: string; label: string }) => (
-            <span data-testid={`chip-${item.id}`} key={item.id}>
-              {item.label}
-            </span>
-          ))}
-        </div>
-      )),
+      .mockImplementation(
+        ({
+          children,
+          isLoading,
+          items,
+          onSearchChange,
+          selectedItems,
+          ...props
+        }) => (
+          <div {...props}>
+            <input
+              data-testid="search-input"
+              onChange={(event) => onSearchChange?.(event.target.value)}
+            />
+            {isLoading ? <span role="status" /> : null}
+            {(isLoading ? [] : items)?.map(
+              (item: { id: string; label: string }) => children(item)
+            )}
+            {selectedItems?.map((item: { id: string; label: string }) => (
+              <span data-testid={`chip-${item.id}`} key={item.id}>
+                {item.label}
+              </span>
+            ))}
+          </div>
+        )
+      ),
     {
       Item: jest
         .fn()
@@ -181,5 +197,56 @@ describe('NotificationAlertArgFields', () => {
     });
 
     expect(searchQuery).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows loading instead of the previous results from the keystroke and drops an answer the user typed past', async () => {
+    const userHits = (name: string) => ({
+      hits: {
+        hits: [
+          { _source: { fullyQualifiedName: name, name, displayName: name } },
+        ],
+      },
+    });
+    const pending: Array<(name: string) => void> = [];
+    (searchQuery as jest.Mock)
+      .mockClear()
+      .mockResolvedValueOnce(userHits('ada'));
+    await act(async () => {
+      render(<Wrapper argument="userList" />);
+    });
+
+    expect(screen.getByText('ada')).toBeInTheDocument();
+
+    (searchQuery as jest.Mock).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          pending.push((name) => resolve(userHits(name)));
+        })
+    );
+    await act(async () => {
+      fireEvent.change(screen.getByTestId('search-input'), {
+        target: { value: 'b' },
+      });
+    });
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('ada')).not.toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.change(screen.getByTestId('search-input'), {
+        target: { value: 'bo' },
+      });
+    });
+    await act(async () => pending[0]('stale'));
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('stale')).not.toBeInTheDocument();
+
+    await act(async () => pending[1]('bob'));
+
+    expect(screen.getByText('bob')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    (searchQuery as jest.Mock).mockResolvedValue({ hits: { hits: [] } });
   });
 });

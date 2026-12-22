@@ -83,6 +83,7 @@ const AddQueryPage = () => {
   const [description, setDescription] = useState<string>('');
   const [table, setTable] = useState<Table>();
   const [tableItems, setTableItems] = useState<SelectItemType[]>([]);
+  const [isSearchingTables, setIsSearchingTables] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const navigate = useNavigate();
 
@@ -141,6 +142,8 @@ const AddQueryPage = () => {
         );
       } catch {
         // A failed search keeps the current options.
+      } finally {
+        setIsSearchingTables(false);
       }
     },
     [table, form]
@@ -150,6 +153,11 @@ const AddQueryPage = () => {
     () => debounce(fetchTableEntity, 300),
     [fetchTableEntity]
   );
+
+  const handleTableSearch = (searchValue: string) => {
+    setIsSearchingTables(true);
+    debouncedFetchTableEntity(searchValue);
+  };
 
   useEffect(() => {
     if (datasetFQN) {
@@ -295,7 +303,8 @@ const AddQueryPage = () => {
                         multiple
                         aria-label={t('label.query-used-in')}
                         data-testid="query-used-in"
-                        filterOption={() => true}
+                        entityLabel={t('label.table-plural')}
+                        isLoading={isSearchingTables}
                         items={tableItems}
                         placeholder={t('label.please-select-entity', {
                           entity: t('label.query-used-in'),
@@ -314,7 +323,7 @@ const AddQueryPage = () => {
                         onItemInserted={(key) =>
                           field.onChange([...field.value, String(key)])
                         }
-                        onSearchChange={debouncedFetchTableEntity}>
+                        onSearchChange={handleTableSearch}>
                         {(item) => (
                           <Autocomplete.Item id={item.id} label={item.label} />
                         )}

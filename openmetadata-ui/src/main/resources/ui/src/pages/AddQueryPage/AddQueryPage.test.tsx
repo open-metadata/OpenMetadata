@@ -15,6 +15,31 @@ import { MOCK_TABLE } from '../../mocks/TableData.mock';
 import { postQuery } from '../../rest/queryAPI';
 import AddQueryPage from './AddQueryPage.component';
 
+jest.mock('@openmetadata/ui-core-components', () => {
+  const actual = jest.requireActual('@openmetadata/ui-core-components');
+  const Autocomplete = ({
+    'data-testid': testId,
+    entityLabel,
+    isLoading,
+    onSearchChange,
+  }: {
+    'data-testid': string;
+    entityLabel?: string;
+    isLoading?: boolean;
+    onSearchChange: (text: string) => void;
+  }) => (
+    <input
+      aria-label={testId}
+      data-entity-label={entityLabel}
+      data-loading={String(Boolean(isLoading))}
+      data-testid={testId}
+      onChange={(event) => onSearchChange(event.target.value)}
+    />
+  );
+  Autocomplete.Item = actual.Autocomplete.Item;
+
+  return { ...actual, Autocomplete };
+});
 jest.mock('../../rest/tableAPI', () => ({
   getTableDetailsByFQN: jest
     .fn()
@@ -90,6 +115,21 @@ describe('AddQueryPage test', () => {
     ).toBeInTheDocument();
     expect(await screen.findByTestId('cancel-btn')).toBeInTheDocument();
     expect(await screen.findByTestId('save-btn')).toBeInTheDocument();
+  });
+
+  it('shows loading in the tables picker from the keystroke', async () => {
+    render(<AddQueryPage {...mockProps} />);
+
+    const picker = await screen.findByTestId('query-used-in');
+
+    expect(picker).toHaveAttribute('data-loading', 'false');
+    expect(picker).toHaveAttribute('data-entity-label', 'label.table-plural');
+
+    await act(async () => {
+      fireEvent.change(picker, { target: { value: 'orders' } });
+    });
+
+    expect(picker).toHaveAttribute('data-loading', 'true');
   });
 
   it('requires a query before saving', async () => {

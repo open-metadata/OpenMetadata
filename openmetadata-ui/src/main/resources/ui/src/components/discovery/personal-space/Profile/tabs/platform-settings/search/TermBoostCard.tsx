@@ -22,7 +22,7 @@ import {
 import { Trash01 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { debounce } from 'lodash';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TermBoost } from '../../../../../../../generated/configuration/searchSettings';
 import tagClassBase from '../../../../../../../utils/TagClassBase';
@@ -69,6 +69,8 @@ const TermBoostCard = ({
     termBoost ?? { field: '', value: '', boost: 0 }
   );
   const [options, setOptions] = useState<TagOption[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const latestRequest = useRef(0);
 
   useEffect(() => {
     if (termBoost?.value) {
@@ -77,8 +79,13 @@ const TermBoostCard = ({
   }, [termBoost]);
 
   const fetchTags = useCallback(async (searchText: string) => {
+    const request = ++latestRequest.current;
+    setIsSearching(true);
     try {
       const response = await tagClassBase.getTags(searchText, 1, true);
+      if (request !== latestRequest.current) {
+        return;
+      }
       setOptions(
         response.data.map(({ data }) => {
           const fqn = data.fullyQualifiedName ?? '';
@@ -88,6 +95,10 @@ const TermBoostCard = ({
       );
     } catch (error) {
       showErrorToast(error as AxiosError);
+    } finally {
+      if (request === latestRequest.current) {
+        setIsSearching(false);
+      }
     }
   }, []);
 
@@ -103,6 +114,12 @@ const TermBoostCard = ({
 
     return () => debouncedFetch.cancel();
   }, [debouncedFetch, fetchTags, isExisting]);
+
+  // Loading from the keystroke, so a tag of the previous search cannot be picked meanwhile.
+  const handleSearchChange = (searchText: string) => {
+    setIsSearching(true);
+    debouncedFetch(searchText);
+  };
 
   const update = (next: TermBoost) => {
     setDraft(next);
@@ -125,7 +142,10 @@ const TermBoostCard = ({
           <Autocomplete
             aria-label={t('label.select-tag')}
             data-testid="term-boost-select"
+            entityLabel={t('label.tag-plural')}
+            filterOption={() => true}
             isDisabled={isExisting}
+            isLoading={isSearching}
             items={options}
             multiple={false}
             placeholder={t('label.select-tag')}
@@ -137,7 +157,7 @@ const TermBoostCard = ({
                 update({ ...draft, field: option.field, value: option.id });
               }
             }}
-            onSearchChange={debouncedFetch}>
+            onSearchChange={handleSearchChange}>
             {(item) => <Autocomplete.Item id={item.id} label={item.label} />}
           </Autocomplete>
 
