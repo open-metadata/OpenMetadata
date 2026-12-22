@@ -128,7 +128,8 @@ public class OpenLineageEntityResolver {
   /**
    * {@code takenFqns} are the tables that differently named datasets of the same event resolved to.
    * A cached match on one of them may have come from a lookup that ignores the database, so it is
-   * looked up again under the guard instead of being reused.
+   * looked up again under the guard instead of being reused. A match found under the guard holds
+   * for this event only, so it is not cached for the events after it.
    */
   private EntityReference resolveTableInternal(
       final String namespace,
@@ -145,7 +146,7 @@ public class OpenLineageEntityResolver {
       if (tableFqn != null) {
         result = lookUpTable(tableFqn);
       }
-      if (result != null) {
+      if (result != null && takenFqns.isEmpty()) {
         tableCache.put(cacheKey, result);
       }
     }

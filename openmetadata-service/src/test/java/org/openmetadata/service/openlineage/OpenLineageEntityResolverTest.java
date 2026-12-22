@@ -2392,6 +2392,37 @@ class OpenLineageEntityResolverTest {
     }
   }
 
+  @Test
+  void resolveDataset_matchFoundUnderTheGuard_isNotCachedForLaterEvents() {
+    OpenLineageEntityCreator creator = mock(OpenLineageEntityCreator.class);
+    OpenLineageEntityResolver resolver =
+        new OpenLineageEntityResolver(
+            true, "openlineage", Map.of("trino://trino:8080", "hive_svc"), creator);
+    OpenLineageOutputDataset dataset =
+        new OpenLineageOutputDataset()
+            .withNamespace("trino://trino:8080")
+            .withName("hive.sales.orders");
+    List<Table> catalog = new ArrayList<>(List.of(tableWithFqn("hive_svc.default.sales.orders")));
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      stubTables(mockedEntity, catalog);
+      stubNoContainers(mockedEntity);
+
+      assertEquals(
+          "hive_svc.default.sales.orders",
+          assertResolved(
+                  resolver.resolveDataset(dataset, "test_user", Set.of("hive_svc.other.s.t")))
+              .getFullyQualifiedName());
+
+      // A later event with no guard looks the table up again instead of reusing that match.
+      catalog.clear();
+      catalog.add(tableWithFqn("hive_svc.warehouse.sales.orders"));
+      assertEquals(
+          "hive_svc.warehouse.sales.orders",
+          assertResolved(resolver.resolveDataset(dataset, "test_user")).getFullyQualifiedName());
+    }
+  }
+
   private static EntityReference tableRef(String fqn) {
     return new EntityReference()
         .withId(UUID.randomUUID())
