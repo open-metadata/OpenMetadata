@@ -29,7 +29,10 @@ traversals across arbitrary nesting depth on every ownership check.
    (`rdfs:subPropertyOf dct:isPartOf`, `rdfs:range om:Entity`, `om:projectionStatus om:Stored`).
    For nested sub-resources (child columns at any depth, `ConstraintMember`, `ExtensionProperty`,
    `AccessDetails`), `om:belongsToEntity` points directly to the top-level entity, not to the
-   intermediate parent sub-resource.
+   intermediate parent sub-resource. **Shared or referenced resources (e.g. foreign-key
+   `referredColumns`, tags, users, teams, domains, glossary terms, or other top-level entities)
+   must never carry `om:belongsToEntity`**, because any subject carrying `om:belongsToEntity` is
+   treated as owned by the target entity and deleted whenever that entity is updated or deleted.
 2. **Coexistence with forward structural edges.** Existing forward edges (`om:hasColumn`,
    `om:hasChildColumn`, `om:hasConstraint`, `om:hasConstraintMember`, `om:hasExtension`,
    `om:hasExtensionProperty`, `om:hasLifeCycle`, `om:hasCustomProperty`, `prov:used`) remain
@@ -48,9 +51,12 @@ traversals across arbitrary nesting depth on every ownership check.
 
 - **Easier:** Ownership and visibility checks for any entity sub-resource resolve in a single
   indexed triple lookup instead of multi-branch arbitrary-length property paths.
-- **Forbidden:** Emitting `om:belongsToEntity` from a sub-resource that is NOT projected as part
-  of the owning entity's `toRdf(entity)` write, because `RdfEntityScope` replaces all subjects
-  matched by `RdfOwnedResources.ownedTriplesPattern()` on every entity update.
+- **Forbidden:** Emitting `om:belongsToEntity` from any shared/referenced resource (FK
+  `referredColumns`, tags, users, teams, glossary terms, etc.) or from any sub-resource not
+  projected as part of the owning entity's `toRdf(entity)` write, because
+  `RdfOwnedResources.ownedTriplesPattern()` deletes all subjects matched by
+  `?subject om:belongsToEntity ?entity` on every entity update (`RdfEntityScope`) and deletion
+  (`RdfRepository.buildEntityDeleteUpdate`).
 - **Cost:** One additional triple per owned sub-resource in Fuseki.
 - **Revisit if:** Quality measurements or pipeline executions move out of `RdfPropertyMapper`'s
   entity projection into independent event-driven writes; in that case they must either keep a

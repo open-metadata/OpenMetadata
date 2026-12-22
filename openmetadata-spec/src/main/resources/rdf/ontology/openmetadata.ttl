@@ -1168,7 +1168,7 @@ om:belongsToSchema a owl:ObjectProperty ;
 om:belongsToEntity a owl:ObjectProperty ;
     om:projectionStatus om:Stored ;
     rdfs:label "belongs to entity" ;
-    rdfs:comment "Direct 1-hop ownership link materialized from every entity-owned sub-resource (columns and nested child columns at any depth, table constraints and constraint members, extensions and extension properties, lifecycle and access details, custom properties, and pipeline executions) to its owning top-level OpenMetadata entity, enabling O(1) ownership and visibility resolution without arbitrary-length property-path traversal." ;
+    rdfs:comment "Direct 1-hop ownership link materialized from strictly entity-owned sub-resources (columns and nested child columns at any depth, table constraints and constraint members, extensions and extension properties, lifecycle and access details, custom properties, and pipeline executions) to their owning top-level OpenMetadata entity, enabling O(1) ownership and visibility resolution without arbitrary-length property-path traversal. Shared or referenced resources must never carry this edge because RdfOwnedResources deletes every subject with om:belongsToEntity on entity update or delete (ADR:2026-12-21-entity-subresources-carry-1-hop-belongs-to-entity)." ;
     rdfs:subPropertyOf dct:isPartOf ;
     schema:domainIncludes om:AccessDetails, om:Column, om:ConstraintMember, om:CustomProperty,
         om:Extension, om:ExtensionProperty, om:LifeCycle, om:PipelineExecution, om:TableConstraint ;
