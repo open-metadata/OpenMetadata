@@ -47,7 +47,6 @@ import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.sdk.network.HttpMethod;
-import org.openmetadata.service.exception.CatalogExceptionMessage;
 
 /** What a glossary CSV that moves a term does to the other rows of the file and to its assets. */
 @ExtendWith(TestNamespaceExtension.class)
@@ -347,8 +346,7 @@ class GlossaryCsvMoveIT {
         result
             .path("importResultsCsv")
             .asText()
-            .contains(
-                CatalogExceptionMessage.systemEntityRenameNotAllowed("system", "glossaryTerm")),
+            .contains("System entity [system] of type glossaryTerm can not be renamed."),
         result.toString());
     assertEquals(fqn("system"), fqnOf(system));
     assertEquals(fqn("newParent.before"), fqnOf(before));
