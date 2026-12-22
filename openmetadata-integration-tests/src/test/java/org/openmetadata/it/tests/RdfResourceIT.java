@@ -33,12 +33,14 @@ import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.rdf.SparqlQuery;
 import org.openmetadata.schema.api.rdf.SparqlRdfDirection;
@@ -46,10 +48,12 @@ import org.openmetadata.schema.api.rdf.SparqlRdfTerm;
 import org.openmetadata.schema.api.rdf.SparqlRdfTermType;
 import org.openmetadata.schema.api.rdf.SparqlResponse;
 import org.openmetadata.schema.api.rdf.SparqlTripleTerm;
+import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.TableConstraint;
@@ -198,6 +202,33 @@ public class RdfResourceIT {
         .atMost(Duration.ofSeconds(10))
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(() -> RdfTestUtils.verifyEntityNotInRdf(table.getFullyQualifiedName()));
+  }
+
+  @Test
+  void aDatabaseIsACatalogContainedByItsServiceAndOwnedByItsOwner(final TestNamespace ns) {
+    final DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    final User owner = UserTestFactory.createUser(ns, "rdf_db_owner");
+    final Database database =
+        SdkClients.adminClient()
+            .databases()
+            .create(
+                new CreateDatabase()
+                    .withName(ns.prefix("rdf_db"))
+                    .withService(service.getFullyQualifiedName())
+                    .withOwners(List.of(owner.getEntityReference())));
+
+    RdfTestUtils.verifyEntityInRdf(database, "dcat:Catalog");
+    // The projection writes asynchronously, and these two checks do not wait on their own.
+    Awaitility.await("the database's service and owner edges")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () -> {
+              RdfTestUtils.verifyContainsRelationshipInRdf(
+                  service.getEntityReference(), database.getEntityReference());
+              RdfTestUtils.verifyOwnerInRdf(
+                  database.getFullyQualifiedName(), owner.getEntityReference());
+            });
   }
 
   @Test
