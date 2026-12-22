@@ -4243,8 +4243,8 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   }
 
   /**
-   * A batch that moves or renames a term is written one row at a time through the updater, which
-   * also renames its descendants and every tag that points at them; the bulk write does not.
+   * A row that moves or renames its term is written through the updater, which also renames its
+   * descendants and every tag that points at them; the bulk write of the other rows does not.
    */
   @Override
   @Transaction
@@ -4253,35 +4253,40 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       final List<GlossaryTerm> updates,
       final String updatedBy,
       final String impersonatedBy) {
-    final boolean renamesTerms =
+    final Map<Boolean, List<Integer>> rowsByRename =
         IntStream.range(0, updates.size())
-            .anyMatch(
-                i ->
-                    !originals
-                        .get(i)
-                        .getFullyQualifiedName()
-                        .equals(updates.get(i).getFullyQualifiedName()));
-    return renamesTerms
-        ? updateEachForImport(originals, updates, updatedBy, impersonatedBy)
-        : super.updateManyEntitiesForImport(originals, updates, updatedBy, impersonatedBy);
+            .boxed()
+            .collect(
+                Collectors.partitioningBy(row -> renames(originals.get(row), updates.get(row))));
+    final List<Integer> renames = rowsByRename.get(true);
+    final List<GlossaryTerm> written;
+    if (renames.isEmpty()) {
+      written = super.updateManyEntitiesForImport(originals, updates, updatedBy, impersonatedBy);
+    } else {
+      final List<GlossaryTerm> renamed = renames.stream().map(updates::get).toList();
+      final List<GlossaryTerm> others = rowsByRename.get(false).stream().map(updates::get).toList();
+      checkModificationsAllowed(renamed);
+      authorizeImportedDomains(
+          renames.stream().map(originals::get).toList(),
+          renamed,
+          ChangeActor.recorded(updatedBy, impersonatedBy));
+      renamed.forEach(update -> updateOneForImport(update, updatedBy, impersonatedBy));
+      written = new ArrayList<>(renamed);
+      written.addAll(
+          updateManyEntitiesForImport(
+              readAgainAfterRename(others), others, updatedBy, impersonatedBy));
+    }
+    return written;
   }
 
-  private List<GlossaryTerm> updateEachForImport(
-      final List<GlossaryTerm> originals,
-      final List<GlossaryTerm> updates,
-      final String updatedBy,
-      final String impersonatedBy) {
-    checkModificationsAllowed(updates);
-    authorizeImportedDomains(originals, updates, ChangeActor.recorded(updatedBy, impersonatedBy));
-    final List<GlossaryTerm> changed = new ArrayList<>();
-    for (final GlossaryTerm update : updates) {
-      final Double storedVersion = find(update.getId(), Include.ALL, false).getVersion();
-      updateOneForImport(update, updatedBy, impersonatedBy);
-      if (!Objects.equals(storedVersion, update.getVersion())) {
-        changed.add(update);
-      }
-    }
-    return changed;
+  private static boolean renames(final GlossaryTerm original, final GlossaryTerm update) {
+    return !original.getFullyQualifiedName().equals(update.getFullyQualifiedName());
+  }
+
+  // A rename above may have changed the stored name of these terms or of their parents.
+  private List<GlossaryTerm> readAgainAfterRename(final List<GlossaryTerm> updates) {
+    updates.forEach(update -> prepareInternal(update, true));
+    return updates.stream().map(update -> find(update.getId(), Include.ALL, false)).toList();
   }
 
   /** Written as a PATCH, because a PUT keeps the stored value of a cell the file leaves empty. */
