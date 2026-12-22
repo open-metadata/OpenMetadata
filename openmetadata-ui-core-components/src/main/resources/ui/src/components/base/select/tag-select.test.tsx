@@ -97,6 +97,22 @@ describe('TagSelect', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 
+  it('renders and removes a selected id missing from options', async () => {
+    const onChange = vi.fn();
+    render(<Controlled value={['pii', 'ghost']} onChange={onChange} />);
+
+    expect(chips()).toEqual(['PII', 'ghost']);
+    expect(screen.queryByText('Pick tags')).toBeNull();
+
+    const ghostRow = within(screen.getByRole('grid')).getByRole('row', {
+      name: 'ghost',
+    });
+    await userEvent.click(within(ghostRow).getByRole('button'));
+
+    expect(onChange).toHaveBeenLastCalledWith(['pii']);
+    expect(chips()).toEqual(['PII']);
+  });
+
   it('hides remove and clear controls when disabled', () => {
     render(<Controlled allowClear isDisabled value={['pii']} />);
 

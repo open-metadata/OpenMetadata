@@ -67,7 +67,9 @@ export const TagSelect = ({
   const labelId = useId();
   const hintId = useId();
   const fieldRef = useRef<HTMLDivElement>(null);
-  const selected = options.filter((option) => value.includes(option.id));
+  const selected = value.map(
+    (id) => options.find((option) => option.id === id) ?? { id, label: id }
+  );
 
   return (
     <SelectContext.Provider value={{ size, fontSize: 'sm' }}>
