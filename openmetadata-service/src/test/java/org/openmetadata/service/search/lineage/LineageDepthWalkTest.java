@@ -1,0 +1,369 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.service.search.lineage;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
+import static org.openmetadata.service.search.SearchUtils.DOWNSTREAM_NODE_KEY;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
+import org.openmetadata.schema.api.lineage.LineageDirection;
+import org.openmetadata.schema.api.lineage.SearchLineageResult;
+import org.openmetadata.schema.type.lineage.NodeInformation;
+import org.openmetadata.service.cache.CacheConfig;
+import org.openmetadata.service.cache.InMemoryCacheProvider;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder.LineageWalkKey;
+import org.openmetadata.service.util.FullyQualifiedName;
+
+/**
+ * The impact-analysis walk over an in-memory lineage graph: each search hop answers the traversal
+ * terms the way the search index does, so these tests run the real walk, counts and paging.
+ */
+class LineageDepthWalkTest {
+
+  private static final String ROOT = "svc.db.schema.root";
+  private static final String LOOKER_FILTER =
+      "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"service.displayName.keyword\":\"looker\"}}]}}}";
+
+  private GraphBuilder builder;
+
+  @BeforeEach
+  void setUp() {
+    builder = new GraphBuilder();
+    builder.node(ROOT, false);
+  }
+
+  @Test
+  void aNodeReachedThroughTwoPathsIsCountedOnceAtItsShallowestDepth() throws Exception {
+    builder.edge(ROOT, "a").edge(ROOT, "b").edge("a", "b").edge("a", "c").edge("b", "c");
+    builder.edge("c", "d").edge("a", "d");
+
+    SearchLineageResult result = emptyResult();
+    Map<Integer, Integer> counts =
+        builder.entityCountPage(result, downstream(3, 0, 50, null), null);
+
+    assertEquals(Map.of(1, 2, 2, 2), counts);
+    assertEquals(Map.of(fqn("a"), 1, fqn("b"), 1, fqn("c"), 2, fqn("d"), 2), depthsOnPage(result));
+  }
+
+  @Test
+  void depthOneCountsEveryDirectChildEvenWhenADeeperPathAlsoReachesIt() throws Exception {
+    builder.edge(ROOT, "a").edge(ROOT, "b").edge("a", "b").edge("b", "c");
+
+    Map<Integer, Integer> depthOne =
+        builder.entityCountPage(emptyResult(), downstream(1, 0, 50, null), null);
+    Map<Integer, Integer> depthThree =
+        builder.entityCountPage(emptyResult(), downstream(3, 0, 50, null), null);
+
+    assertEquals(Map.of(1, 2), depthOne);
+    assertEquals(Map.of(1, 2, 2, 1), depthThree);
+  }
+
+  @Test
+  void aTimeWindowLeavesOutEdgesObservedOutsideIt() throws Exception {
+    builder
+        .edgeAt(ROOT, "stale", 1_000L)
+        .edgeAt(ROOT, "fresh", 5_000L)
+        .edgeAt("fresh", "next", 5_000L);
+    LineageWalkKey window =
+        new LineageWalkKey(
+            ROOT, null, LineageDirection.DOWNSTREAM, 3, null, false, false, 3_000L, null);
+
+    assertEquals(Map.of(1, 1, 2, 1), builder.walkedDepthCounts(window, null, null));
+  }
+
+  @Test
+  void upstreamCountsDirectParentsAtDepthOne() throws Exception {
+    builder.edge("parent", ROOT).edge("grandparent", "parent");
+
+    assertEquals(
+        Map.of(1, 1), builder.walkedDepthCounts(walkKey(LineageDirection.UPSTREAM, 1), null, null));
+    assertEquals(
+        Map.of(1, 1, 2, 1),
+        builder.walkedDepthCounts(walkKey(LineageDirection.UPSTREAM, 2), null, null));
+  }
+
+  @Test
+  void aFilterCountsEachMatchOnceAndPagesOnlyMatches() throws Exception {
+    builder.node(fqn("view"), true).node(fqn("chart"), true).node(fqn("table"), false);
+    builder.edge(ROOT, "view").edge(ROOT, "table").edge("table", "view").edge("view", "chart");
+
+    SearchLineageResult result = emptyResult();
+    Map<Integer, Integer> counts =
+        builder.entityCountPage(result, downstream(3, 0, 50, LOOKER_FILTER), null);
+
+    assertEquals(Map.of(1, 1, 2, 1), counts);
+    assertEquals(Map.of(fqn("view"), 1, fqn("chart"), 2), depthsOnPage(result));
+  }
+
+  @Test
+  void aMatchWhoseParentDoesNotMatchIsStillCountedAndPaged() throws Exception {
+    builder.node(fqn("table"), false).node(fqn("view"), true);
+    builder.edge(ROOT, "table").edge("table", "view");
+
+    SearchLineageResult result = emptyResult();
+    Map<Integer, Integer> counts =
+        builder.entityCountPage(result, downstream(3, 0, 50, LOOKER_FILTER), null);
+
+    assertEquals(Map.of(2, 1), counts);
+    assertEquals(Map.of(fqn("view"), 2), depthsOnPage(result));
+  }
+
+  @Test
+  void wholeDocumentsAreLoadedForThePageOnly() throws Exception {
+    for (int i = 0; i < 120; i++) {
+      builder.node(fqn(String.format("n%03d", i)), i < 60);
+      builder.edge(ROOT, String.format("n%03d", i));
+    }
+
+    SearchLineageResult result = emptyResult();
+    Map<Integer, Integer> counts =
+        builder.entityCountPage(result, downstream(3, 50, 50, LOOKER_FILTER), null);
+
+    assertEquals(Map.of(1, 60), counts);
+    assertEquals(10, result.getNodes().size());
+    assertEquals(10, builder.hydrated.size());
+    assertTrue(result.getNodes().containsKey(fqn("n050")));
+  }
+
+  @Test
+  void pagesAndCountsOfOneLineageShareOneWalkUntilLineageChanges() throws Exception {
+    builder.edge(ROOT, "a").edge("a", "b").edge("b", "c");
+
+    builder.entityCountPage(emptyResult(), downstream(3, 0, 1, null), null);
+    int hopsAfterFirstPage = builder.hops;
+    builder.entityCountPage(emptyResult(), downstream(3, 1, 1, null), null);
+    builder.entityCountPage(emptyResult(), downstream(3, 0, 1, LOOKER_FILTER), null);
+    builder.walkedDepthCounts(walkKey(LineageDirection.DOWNSTREAM, 3), null, null);
+
+    assertEquals(3, hopsAfterFirstPage);
+    assertEquals(hopsAfterFirstPage, builder.hops);
+
+    builder.invalidateLineageCacheForFqn(fqn("a"));
+    builder.entityCountPage(emptyResult(), downstream(3, 0, 1, null), null);
+
+    assertEquals(2 * hopsAfterFirstPage, builder.hops);
+  }
+
+  @Test
+  void aWalkGoesOnlyThroughNodesTheCallerMaySeeAndIsNotShared() throws Exception {
+    builder.edge(ROOT, "visible").edge(ROOT, "hidden").edge("hidden", "behind");
+    Set<String> counted = Set.of(fqn("visible"));
+
+    Map<Integer, Integer> counts =
+        builder.entityCountPage(emptyResult(), downstream(3, 0, 50, null), counted);
+    int hops = builder.hops;
+    builder.entityCountPage(emptyResult(), downstream(3, 0, 50, null), counted);
+
+    assertEquals(Map.of(1, 1), counts);
+    assertEquals(2 * hops, builder.hops);
+  }
+
+  private static EntityCountLineageRequest downstream(
+      int depth, int from, int size, String queryFilter) {
+    return new EntityCountLineageRequest()
+        .withFqn(ROOT)
+        .withDirection(LineageDirection.DOWNSTREAM)
+        .withNodeDepth(depth)
+        .withMaxDepth(depth)
+        .withFrom(from)
+        .withSize(size)
+        .withQueryFilter(queryFilter)
+        .withIncludeDeleted(false)
+        .withIncludeSourceFields(Set.of());
+  }
+
+  private static LineageWalkKey walkKey(LineageDirection direction, int depth) {
+    return new LineageWalkKey(ROOT, null, direction, depth, null, false, false, null, null);
+  }
+
+  private static SearchLineageResult emptyResult() {
+    return new SearchLineageResult()
+        .withNodes(new HashMap<>())
+        .withUpstreamEdges(new HashMap<>())
+        .withDownstreamEdges(new HashMap<>());
+  }
+
+  private static Map<String, Integer> depthsOnPage(SearchLineageResult result) {
+    Map<String, Integer> depths = new HashMap<>();
+    for (Map.Entry<String, NodeInformation> node : result.getNodes().entrySet()) {
+      depths.put(node.getKey(), node.getValue().getNodeDepth());
+    }
+    return depths;
+  }
+
+  private static String fqn(String name) {
+    return name.startsWith("svc.") ? name : "svc.db.schema." + name;
+  }
+
+  /** A lineage graph held in memory, searched hop by hop the way the lineage index is. */
+  private static final class GraphBuilder extends AbstractLineageGraphBuilder {
+    private final Map<String, Map<String, Object>> documents = new LinkedHashMap<>();
+    private final Set<String> lookerFqns = new HashSet<>();
+    private final Set<String> hydrated = new HashSet<>();
+    private int hops;
+
+    GraphBuilder() {
+      super(LineageGraphConfiguration.getDefault(), inMemoryCache());
+    }
+
+    private static LineageGraphCache inMemoryCache() {
+      CacheConfig cacheConfig = new CacheConfig();
+      cacheConfig.provider = CacheConfig.Provider.redis;
+      cacheConfig.redis.keyspace = "om:test";
+      InMemoryCacheProvider provider = new InMemoryCacheProvider();
+      return new RedisLineageGraphCache(
+          LineageGraphConfiguration.getDefault(), () -> provider, () -> cacheConfig);
+    }
+
+    GraphBuilder node(String name, boolean looker) {
+      String fqn = fqn(name);
+      documents.computeIfAbsent(fqn, GraphBuilder::document);
+      if (looker) {
+        lookerFqns.add(fqn);
+      }
+      return this;
+    }
+
+    GraphBuilder edge(String from, String to) {
+      return edgeAt(from, to, null);
+    }
+
+    @SuppressWarnings("unchecked")
+    GraphBuilder edgeAt(String from, String to, Long observedAt) {
+      node(from, false);
+      node(to, false);
+      Map<String, Object> parent = documents.get(fqn(from));
+      Map<String, Object> fromEntity = new HashMap<>();
+      fromEntity.put("id", parent.get("id"));
+      fromEntity.put("type", "table");
+      fromEntity.put("fullyQualifiedName", fqn(from));
+      fromEntity.put("fqnHash", FullyQualifiedName.buildHash(fqn(from)));
+      Map<String, Object> edge = new HashMap<>();
+      edge.put("fromEntity", fromEntity);
+      edge.put("docId", fqn(from) + "--->" + fqn(to));
+      if (observedAt != null) {
+        edge.put("createdAt", observedAt);
+        edge.put("updatedAt", observedAt);
+      }
+      ((List<Map<String, Object>>) documents.get(fqn(to)).get("upstreamLineage")).add(edge);
+      return this;
+    }
+
+    private static Map<String, Object> document(String fqn) {
+      Map<String, Object> document = new HashMap<>();
+      document.put("id", UUID.nameUUIDFromBytes(fqn.getBytes()).toString());
+      document.put("entityType", "table");
+      document.put("fullyQualifiedName", fqn);
+      document.put("fqnHash", FullyQualifiedName.buildHash(fqn));
+      document.put("upstreamLineage", new ArrayList<Map<String, Object>>());
+      return document;
+    }
+
+    @Override
+    protected List<Map<String, Object>> walkHop(
+        LineageDirection direction,
+        Map<String, Set<String>> terms,
+        String queryFilter,
+        boolean includeDeleted,
+        List<String> fields) {
+      hops++;
+      return documents.values().stream()
+          .filter(document -> matchesAny(document, terms))
+          .map(document -> (Map<String, Object>) new HashMap<>(document))
+          .toList();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean matchesAny(
+        Map<String, Object> document, Map<String, Set<String>> terms) {
+      List<Map<String, Object>> upstream =
+          (List<Map<String, Object>>) document.get("upstreamLineage");
+      for (Map.Entry<String, Set<String>> term : terms.entrySet()) {
+        Set<String> values = term.getValue();
+        boolean matches =
+            switch (term.getKey()) {
+              case FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD -> values.contains(
+                  document.get("fqnHash"));
+              case "_id" -> values.contains(document.get("id"));
+              case DOWNSTREAM_NODE_KEY -> upstream.stream()
+                  .anyMatch(e -> values.contains(fromEntity(e).get("fqnHash")));
+              case "upstreamLineage.fromEntity.id.keyword" -> upstream.stream()
+                  .anyMatch(e -> values.contains(fromEntity(e).get("id")));
+              default -> false;
+            };
+        if (matches) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> fromEntity(Map<String, Object> edge) {
+      return (Map<String, Object>) edge.get("fromEntity");
+    }
+
+    @Override
+    protected Set<String> searchFqnsByHash(Set<String> hashes, String queryFilter) {
+      Set<String> matches = new HashSet<>();
+      for (String fqn : lookerFqns) {
+        if (hashes.contains(FullyQualifiedName.buildHash(fqn))) {
+          matches.add(fqn);
+        }
+      }
+      return matches;
+    }
+
+    @Override
+    protected Map<String, Map<String, Object>> documentsByHash(
+        Set<String> hashes, List<String> includeFields, Boolean includeDeleted) {
+      Map<String, Map<String, Object>> found = new HashMap<>();
+      documents.forEach(
+          (fqn, document) -> {
+            if (hashes.contains(FullyQualifiedName.buildHash(fqn))) {
+              hydrated.add(fqn);
+              found.put(fqn, new HashMap<>(document));
+            }
+          });
+      return found;
+    }
+
+    @Override
+    public int estimateGraphSize(LineageQueryContext context) {
+      return 0;
+    }
+
+    @Override
+    public SearchLineageResult executeInMemory(LineageQueryContext context, int batchSize) {
+      return new SearchLineageResult();
+    }
+
+    @Override
+    public SearchLineageResult executeWithScroll(LineageQueryContext context, int batchSize) {
+      return new SearchLineageResult();
+    }
+  }
+}

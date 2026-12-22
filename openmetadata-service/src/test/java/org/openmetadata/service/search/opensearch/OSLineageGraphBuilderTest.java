@@ -49,7 +49,6 @@ import org.openmetadata.service.cache.CacheConfig;
 import org.openmetadata.service.cache.InMemoryCacheProvider;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.SearchRepository;
-import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageGraphConfiguration;
 import org.openmetadata.service.search.lineage.LineageQueryContext;
 import org.openmetadata.service.search.lineage.LineageVisibility;
@@ -1415,8 +1414,10 @@ class OSLineageGraphBuilderTest {
           List.of(
               hitFor(docs, entityDoc(hidden, List.of(lineageEdge(ROOT_FQN, hidden)))),
               hitFor(docs, entityDoc(a, List.of(lineageEdge(ROOT_FQN, a)))));
+      // Each hop answers what its search matches: the documents with an edge from the frontier.
+      // hidden is not counted, so it never joins the frontier and leaf is first reached from b.
       List<Hit<JsonData>> secondHop =
-          List.of(hitFor(docs, leafDoc), hitFor(docs, entityDoc(b, List.of(lineageEdge(a, b)))));
+          List.of(hitFor(docs, entityDoc(b, List.of(lineageEdge(a, b)))));
       List<Hit<JsonData>> thirdHop = List.of(hitFor(docs, leafDoc));
       utilsMock
           .when(() -> OsUtils.jsonDataToMap(any(JsonData.class)))
@@ -1670,9 +1671,9 @@ class OSLineageGraphBuilderTest {
       assertTrue(pageCall >= 0, "one request loads exactly the page's two documents");
       assertEquals(List.of(), includes.getAllValues().get(pageCall), "with the caller's fields");
       assertEquals(
-          AbstractLineageGraphBuilder.LINEAGE_WALK_FIELDS,
+          List.of("fullyQualifiedName"),
           includes.getAllValues().get(0),
-          "the walk reads only what finds the next level");
+          "a downstream hop's search already matched an edge from the frontier, so it reads names");
       assertTrue(
           ((Map<String, Object>) result.getNodes().get(fqnB).getEntity()).containsKey("columns"),
           "a page node is the whole document, not the walk's");
