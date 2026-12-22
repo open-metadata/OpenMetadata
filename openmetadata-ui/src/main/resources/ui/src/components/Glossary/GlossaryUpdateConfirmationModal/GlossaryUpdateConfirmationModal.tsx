@@ -265,7 +265,7 @@ export const GlossaryUpdateConfirmationModal = ({
         <Dialog
           // The heading appears only after the confirm step, too late for
           // react-aria to link it, so the name is set directly.
-          aria-label={modalTitle ?? t('message.tag-update-confirmation')}
+          aria-label={modalTitle || t('message.tag-update-confirmation')}
           dividers="scroll"
           title={modalTitle}
           width={updateState === UpdateState.FAILED ? 750 : 520}>
