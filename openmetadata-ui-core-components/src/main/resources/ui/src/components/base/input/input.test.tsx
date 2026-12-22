@@ -113,4 +113,10 @@ describe('PasswordInput', () => {
       'password'
     );
   });
+
+  it('keeps the placeholder as the name when aria-label is passed as undefined', () => {
+    render(<PasswordInput aria-label={undefined} placeholder="Secret" />);
+
+    expect(screen.getByLabelText('Secret')).toHaveAttribute('type', 'password');
+  });
 });

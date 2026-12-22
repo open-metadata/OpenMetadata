@@ -52,5 +52,5 @@ export const getWidgetAriaProps = ({
     return { 'aria-label': label };
   }
 
-  return hideLabel ? { 'aria-label': formatWidgetLabel(label) } : {};
+  return hideLabel && label ? { 'aria-label': formatWidgetLabel(label) } : {};
 };

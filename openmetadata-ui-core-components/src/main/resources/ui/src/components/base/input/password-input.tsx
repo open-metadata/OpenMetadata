@@ -115,9 +115,11 @@ export const PasswordInput = forwardRef<
     <div className="tw:flex tw:h-max tw:w-full tw:flex-col tw:items-start tw:justify-start tw:gap-1.5">
       {labelRow}
       <TextField
-        aria-label={label ? undefined : placeholder}
-        aria-labelledby={label ? labelId : undefined}
         {...props}
+        aria-label={props['aria-label'] ?? (label ? undefined : placeholder)}
+        aria-labelledby={
+          props['aria-labelledby'] ?? (label ? labelId : undefined)
+        }
         value={value ?? ''}>
         {multiline ? (
           <div className="tw:relative tw:w-full">

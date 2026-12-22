@@ -69,7 +69,7 @@ const CoreRadioWidget = ({
 
       <RadioGroup
         aria-label={
-          displayLabel ??
+          displayLabel ||
           getWidgetAriaProps({ hideLabel, label, schema })['aria-label']
         }
         className={
