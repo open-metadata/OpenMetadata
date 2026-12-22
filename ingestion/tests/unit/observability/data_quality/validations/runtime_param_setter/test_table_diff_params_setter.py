@@ -449,23 +449,32 @@ class TestPartitionFilterDialect:
         )
 
     @pytest.mark.parametrize(
-        "service2_type,service2_url,expected",
+        "service2_type,same_service,service2_url,value,expected",
         [
-            (DatabaseServiceType.Mysql, None, "(`Event_Date` IN ('2024-01-01'))"),
-            (DatabaseServiceType.Postgres, None, "(\"Event_Date\" IN ('2024-01-01'))"),
-            (DatabaseServiceType.Mysql, "postgresql://other", "(\"Event_Date\" IN ('2024-01-01'))"),
+            (DatabaseServiceType.Mysql, False, None, "2024-01-01", "(`Event_Date` IN ('2024-01-01'))"),
+            (DatabaseServiceType.Postgres, False, None, "2024-01-01", "(\"Event_Date\" IN ('2024-01-01'))"),
+            (DatabaseServiceType.Mysql, True, "postgresql://other", "2024-01-01", "(\"Event_Date\" IN ('2024-01-01'))"),
+            (DatabaseServiceType.Mysql, False, None, "100%", "(`Event_Date` IN ('100%'))"),
         ],
     )
     def test_partition_filter_uses_the_dialect_only_within_one_engine(
         self,
         setter: TableDiffParamsSetter,
+        sampler: SamplerInterface,
+        table1: Table,
+        table2: Table,
         service2: DatabaseService,
         parameter_values: list[TestCaseParameterValue],
         service2_type: DatabaseServiceType,
+        same_service: bool,
         service2_url: str | None,
+        value: str,
         expected: str,
     ) -> None:
         service2.serviceType = service2_type
+        if same_service:
+            table2.service = table1.service
+        sampler.get_partitioned_query.return_value = select(SAColumn("id")).where(SAColumn("Event_Date").in_([value]))
         overrides = [TestCaseParameterValue(name="service2Url", value=service2_url)] if service2_url else []
         test_case = TestCase.model_construct(
             parameterValues=[

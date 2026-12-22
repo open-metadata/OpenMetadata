@@ -88,10 +88,7 @@ class EvaluationScopeParamsSetter(RuntimeParameterSetter):
             return None
 
         try:
-            where_clause = self.sampler.get_partitioned_query().whereclause
-            return str(
-                where_clause.compile(dialect=self.sampler.connection.dialect, compile_kwargs={"literal_binds": True})
-            )
+            return self.compile_partition_filter()
         except Exception as exc:
             logger.debug(
                 "Could not compile the partition predicate for %s: %s", self.table_entity.fullyQualifiedName, exc
