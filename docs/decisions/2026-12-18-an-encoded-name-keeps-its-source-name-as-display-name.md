@@ -1,7 +1,7 @@
 # An encoded name keeps its source name as its display name
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-18 (initial)
+- **Revisions:** v1 2026-12-18 (initial) · v2 2026-12-22 (scope is every create request ingestion encodes)
 - **Deciders:** ingestion maintainers
 - **Guard:** `ingestion/tests/unit/models/test_custom_basemodel_validation.py` (`test_an_encoded_column_name_keeps_its_source_name_as_display_name` and its neighbours)
 - **Related:** ADR:2026-11-01-openlineage-fields-resolve-against-stored-columns
@@ -13,9 +13,11 @@ decode them, so the API, the UI and every other client showed the keywords where
 a readable name.
 
 ## Decision
-- When ingestion encodes a name on a create request (a table, a dashboard data model, or any of
-  their columns and nested columns), it sets the entity's `displayName` to the source name, unless
-  the source already gave one.
+- When ingestion encodes a name on any create request (every non-service `Create*Request`, such
+  as a table, schema, dashboard, chart, container or data model) or on a column nested in one
+  (`columns`, `children`, a `dataModel`, including a `DataModel` sent to `PUT /tables/{id}/dataModel`),
+  it sets that entity's or column's `displayName` to the source name, unless the source already
+  gave one.
 - A control character has no visible form, so it becomes a space in that display name; `::`, `>`
   and `"` are kept as they are.
 - A name that needs no encoding gets no display name from this rule.
@@ -27,8 +29,6 @@ a readable name.
 - The server keeps a column display name already stored when a bot sends a new one, so a name a
   user edited is never overwritten; the rule only fills empty ones.
 - Tables ingested before this change get their display names on the next ingestion run.
-- A view that leads with `name` and shows `displayName` under it (the table Columns tab today)
-  still shows the keywords on its first line.
-- If the UI also decodes the stored name for display, a view that shows both lines (the Columns
-  tab) shows the same text twice once a table is re-ingested; that view should then hide the
-  display-name line when it equals the decoded name.
+- The table Columns tab leads with `displayName` and shows `name` under it, and the UI decodes
+  that stored name for display. Once a table is re-ingested both lines show the same text; that
+  view should hide the second line when it equals the display name.

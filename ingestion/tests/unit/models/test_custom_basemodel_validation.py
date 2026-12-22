@@ -20,13 +20,16 @@ from unittest.mock import patch
 
 import pytest
 
+from metadata.generated.schema.api.data.createContainer import CreateContainerRequest
 from metadata.generated.schema.api.data.createDashboardDataModel import (
     CreateDashboardDataModelRequest,
 )
+from metadata.generated.schema.api.data.createDatabaseSchema import CreateDatabaseSchemaRequest
 from metadata.generated.schema.api.data.createTable import CreateTableRequest
 from metadata.generated.schema.api.services.createDatabaseService import (
     CreateDatabaseServiceRequest,
 )
+from metadata.generated.schema.entity.data.container import ContainerDataModel
 from metadata.generated.schema.entity.data.dashboardDataModel import (
     DashboardDataModel,
     DataModelType,
@@ -172,6 +175,23 @@ def test_an_encoded_data_model_column_keeps_its_source_name_as_display_name():
     )
 
     assert request.columns[0].displayName == "Order Total USD"
+
+
+def test_an_encoded_schema_name_keeps_its_source_name_as_display_name():
+    request = CreateDatabaseSchemaRequest(name=EntityName("sales::eu"), database=FullyQualifiedEntityName("database"))
+
+    assert request.name.root == "sales__reserved__colon__eu"
+    assert request.displayName == "sales::eu"
+
+
+def test_an_encoded_container_data_model_column_keeps_its_source_name_as_display_name():
+    request = CreateContainerRequest(
+        name=EntityName("orders"),
+        service=FullyQualifiedEntityName("service"),
+        dataModel=ContainerDataModel(columns=[Column(name=ColumnName("Order Total\x0bUSD"), dataType=DataType.STRING)]),
+    )
+
+    assert request.dataModel.columns[0].displayName == "Order Total USD"
 
 
 def test_a_fetched_table_gets_no_display_name_from_decoding():
