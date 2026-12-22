@@ -1673,11 +1673,6 @@
       "count": 1
     }
   },
-  "src/utils/JSONLogicSearchClassBase.ts": {
-    "sonarjs/no-ignored-exceptions": {
-      "count": 1
-    }
-  },
   "src/utils/NumberUtils.ts": {
     "unicorn/prefer-number-properties": {
       "count": 1
