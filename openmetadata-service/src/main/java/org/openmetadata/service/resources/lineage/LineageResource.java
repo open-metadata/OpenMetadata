@@ -383,8 +383,9 @@ public class LineageResource {
           @QueryParam("lens")
           @DefaultValue("service")
           @Pattern(
-              regexp = "service|domain|dataProduct",
-              message = "Invalid lens. Allowed values: service, domain, dataProduct.")
+              regexp = "service|domain|dataProduct|architectureLayer",
+              message =
+                  "Invalid lens. Allowed values: service, domain, dataProduct, architectureLayer.")
           String lens,
       @Parameter(description = "Lineage altitude band")
           @QueryParam("band")

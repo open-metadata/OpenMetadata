@@ -117,6 +117,7 @@ final class LineageSceneHierarchy {
       return switch (lens) {
         case SERVICE -> List.of(LineageLevelKind.DATABASE, LineageLevelKind.SCHEMA);
         case DOMAIN, DATA_PRODUCT -> List.of(LineageLevelKind.SERVICE);
+        case ARCHITECTURE_LAYER -> List.of();
       };
     }
     return switch (focusRef.kind()) {
@@ -148,6 +149,7 @@ final class LineageSceneHierarchy {
               ? asset.self()
               : asset.dataProduct());
       case SERVICE -> Optional.ofNullable(asset.service());
+      case ARCHITECTURE_LAYER -> Optional.ofNullable(asset.layer());
     };
   }
 
@@ -193,7 +195,8 @@ final class LineageSceneHierarchy {
     if (sceneBand == LineageBand.LAYER
         || kind == LineageLevelKind.SERVICE
         || kind == LineageLevelKind.DOMAIN
-        || kind == LineageLevelKind.DATA_PRODUCT) {
+        || kind == LineageLevelKind.DATA_PRODUCT
+        || kind == LineageLevelKind.ARCHITECTURE_LAYER) {
       return LineageBand.LAYER;
     }
     if (kind == LineageLevelKind.COLUMN
@@ -290,6 +293,8 @@ final class LineageSceneHierarchy {
           case DATA_PRODUCT -> nullableList(focusAsset.dataProduct(), focusAsset.self());
           case SERVICE -> nullableList(
               focusAsset.service(), focusAsset.database(), focusAsset.schema(), focusAsset.self());
+            // A layer is not an entity, so no scene can focus on it: the breadcrumb skips it.
+          case ARCHITECTURE_LAYER -> nullableList(focusAsset.self());
         };
     Set<String> seen = new LinkedHashSet<>();
     for (Ref ref : refs) {
@@ -316,6 +321,7 @@ final class LineageSceneHierarchy {
       case DOMAIN -> LineageLevelKind.DOMAIN;
       case DATA_PRODUCT -> LineageLevelKind.DATA_PRODUCT;
       case SERVICE -> LineageLevelKind.SERVICE;
+      case ARCHITECTURE_LAYER -> LineageLevelKind.ARCHITECTURE_LAYER;
     };
   }
 

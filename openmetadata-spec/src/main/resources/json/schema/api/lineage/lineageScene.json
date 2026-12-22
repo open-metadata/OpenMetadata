@@ -8,9 +8,9 @@
   "definitions": {
     "lineageLens": {
       "javaType": "org.openmetadata.schema.api.lineage.LineageLens",
-      "description": "Container lens used to group lineage.",
+      "description": "Container lens used to group lineage. architectureLayer groups the lineage of a focus asset by the layers in the lineage settings.",
       "type": "string",
-      "enum": ["service", "domain", "dataProduct"]
+      "enum": ["service", "domain", "dataProduct", "architectureLayer"]
     },
     "lineageBand": {
       "javaType": "org.openmetadata.schema.api.lineage.LineageBand",
@@ -48,7 +48,8 @@
         "file",
         "spreadsheet",
         "worksheet",
-        "asset"
+        "asset",
+        "architectureLayer"
       ]
     },
     "lineageSceneField": {
