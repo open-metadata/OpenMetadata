@@ -79,12 +79,16 @@ import {
   LineageNodeType,
   NodeData,
 } from '../../../interface/lineage.interface';
+import { queryClient } from '../../../queryClient';
 import {
   exportLineageAsync,
-  getDataQualityLineage,
-  getLineageDataByFQN,
   updateLineageEdge,
 } from '../../../rest/lineageAPI';
+import {
+  dataQualityLineageQuery,
+  invalidateLineageQueries,
+  lineageGraphQuery,
+} from '../../../rest/queries/lineageQuery';
 import { getLineagePngExportOptions } from '../../../utils/CanvasUtils';
 import {
   createColumnEdges,
@@ -783,10 +787,13 @@ export const Lineage = ({
       return;
     }
     try {
-      const dqLineageResp = await getDataQualityLineage(
-        fqn,
-        { ...config, type },
-        queryFilter
+      const dqLineageResp = await queryClient.fetchQuery(
+        dataQualityLineageQuery({
+          fqn,
+          type,
+          upstreamDepth: config?.upstreamDepth,
+          queryFilter,
+        })
       );
       setDataQualityLineage(dqLineageResp);
     } catch {
@@ -957,14 +964,16 @@ export const Lineage = ({
       setEdges([]);
 
       try {
-        const res = await getLineageDataByFQN({
-          fqn,
-          entityType,
-          config,
-          queryFilter,
-          startTime: timeFilter.startTime,
-          endTime: timeFilter.endTime,
-        });
+        const res = await queryClient.fetchQuery(
+          lineageGraphQuery({
+            fqn,
+            entityType,
+            config,
+            queryFilter,
+            startTime: timeFilter.startTime,
+            endTime: timeFilter.endTime,
+          })
+        );
         if (isSuperseded()) {
           return;
         }
@@ -1088,19 +1097,21 @@ export const Lineage = ({
   const loadChildNodesHandler = useCallback(
     async (node: LineageNodeType, direction: LineageDirection, depth = 1) => {
       try {
-        const res = await getLineageDataByFQN({
-          fqn: node.fullyQualifiedName ?? '',
-          entityType: node.entityType ?? '',
-          config: {
-            ...getDirectionalDepthConfig(direction, depth),
-            nodesPerLayer: lineageConfig.nodesPerLayer,
-            pipelineViewMode: lineageConfig.pipelineViewMode,
-          }, // load only one level of child nodes
-          queryFilter,
-          direction,
-          startTime: timeFilter.startTime,
-          endTime: timeFilter.endTime,
-        });
+        const res = await queryClient.fetchQuery(
+          lineageGraphQuery({
+            fqn: node.fullyQualifiedName ?? '',
+            entityType: node.entityType ?? '',
+            config: {
+              ...getDirectionalDepthConfig(direction, depth),
+              nodesPerLayer: lineageConfig.nodesPerLayer,
+              pipelineViewMode: lineageConfig.pipelineViewMode,
+            }, // load only one level of child nodes
+            queryFilter,
+            direction,
+            startTime: timeFilter.startTime,
+            endTime: timeFilter.endTime,
+          })
+        );
 
         const currentNodes = mapNodesByFqn(entityLineage.nodes ?? []);
 
@@ -1461,14 +1472,16 @@ export const Lineage = ({
         fetchId !== lineageFetchIdRef.current ||
         revealId !== revealRequestRef.current;
       try {
-        const res = await getLineageDataByFQN({
-          fqn: entityFqn,
-          entityType: entityType ?? '',
-          config: lineageConfig,
-          queryFilter: getQueryFilterWithFqn(queryFilter, fqn),
-          startTime: timeFilter.startTime,
-          endTime: timeFilter.endTime,
-        });
+        const res = await queryClient.fetchQuery(
+          lineageGraphQuery({
+            fqn: entityFqn,
+            entityType: entityType ?? '',
+            config: lineageConfig,
+            queryFilter: getQueryFilterWithFqn(queryFilter, fqn),
+            startTime: timeFilter.startTime,
+            endTime: timeFilter.endTime,
+          })
+        );
         if (isStale()) {
           return false;
         }
@@ -1568,17 +1581,19 @@ export const Lineage = ({
           parentDepth: parentNode.data.node.nodeDepth ?? 0,
         });
 
-        const res = await getLineageDataByFQN({
-          fqn: request.fqn,
-          entityType: request.entityType,
-          parentFqn: request.parentFqn,
-          config: request.config,
-          queryFilter,
-          from,
-          direction,
-          startTime: timeFilter.startTime,
-          endTime: timeFilter.endTime,
-        });
+        const res = await queryClient.fetchQuery(
+          lineageGraphQuery({
+            fqn: request.fqn,
+            entityType: request.entityType,
+            parentFqn: request.parentFqn,
+            config: request.config,
+            queryFilter,
+            from,
+            direction,
+            startTime: timeFilter.startTime,
+            endTime: timeFilter.endTime,
+          })
+        );
 
         const concatenatedLineageData = {
           nodes: {
@@ -2002,6 +2017,7 @@ export const Lineage = ({
 
       try {
         await updateLineageEdge(updatedEdgeDetails);
+        void invalidateLineageQueries();
         bumpLineageMutationTick();
         const applySave = withSavedEdgeDetails(updatedEdgeDetails.edge);
         setEntityLineage((prev) => ({
@@ -2278,6 +2294,7 @@ export const Lineage = ({
 
   const refetchLineage = useCallback(() => {
     lastFetchedLineageKeyRef.current = undefined;
+    void invalidateLineageQueries();
     onPlatformViewUpdateRef.current();
   }, []);
 
