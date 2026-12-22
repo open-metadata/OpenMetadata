@@ -1,5 +1,5 @@
 ---
-description: Rules every IT follows: the golden rules R1 to R9, their exceptions R2a and R2b, and how to meet them today on the shared server (I1 to I12, I21 to I23). The one place these rules are stated
+description: Rules every IT follows: the golden rules R1 to R9, their exceptions R2a to R2c, and how to meet them today on the shared server (I1 to I12, I21 to I23). The one place these rules are stated
 paths: "openmetadata-integration-tests/**"
 ---
 
@@ -46,12 +46,19 @@ until the kit exists, the I rules say how to meet them on the shared server. Kit
   `TestSuiteBootstrap.getJdbi()`, for ids it owns, before the server has served it (the server
   caches entities), with one comment saying why no API can produce it; everything else goes through
   the API (E13). Interim, until `Seed` can: to change a row the API created, write it through
-  `getJdbi()` and evict it with `EntityRepository.invalidateCacheForEntity`, the one in-process call
-  allowed, naming the interim in the comment.
+  `getJdbi()` and evict it with `ServerCaches.evict`, the only in-process call R2a allows, naming
+  the interim in the comment.
 - R2b. **Store tests.** A store test is an IT whose subject is one adapter: a JDBI store or DAO. It
   runs the adapter through its own `Jdbi` on a private schema cloned from the migrated one, owns all
   its data, runs concurrently, and runs the contract suite of the adapter's fake when one exists.
   SQL behaviour itself (paging, locking, two writers racing) is a store test.
+- R2c. **What a request costs.** When the subject is the cost of a request (the SQL statements it
+  runs), the test counts only the statements of its own requests, through the kit's
+  `QueryCounter`. Before it counts, it may evict its own entities from the server's caches, so
+  the count does not depend on what an earlier request left there. It asserts that the count does
+  not grow with the data (one item and forty cost the same), and changes nothing else in the
+  server. Interim, until the kit has it: `SqlQueryCounter.forRequests(fragment)` and
+  `ServerCaches.evict`, for the test's own ids, are the in-process calls R2c allows.
 
 ## Meeting them today
 
@@ -95,7 +102,10 @@ until the kit exists, the I rules say how to meet them on the shared server. Kit
   `Entity.getCollectionDAO`, `Entity.getJdbi` or any repository or DAO; replaces a process-wide
   object (secrets manager, AI provider, search repository, SQL logger); runs migration code or
   drives a scheduler, consumer or Quartz job directly; or needs neither database nor server. R2a,
-  R2b and the I10 migration interim are the only exceptions.
+  R2b, R2c and the I10 migration interim are the only exceptions. Until the kit has its own,
+  `Entity`'s constants (`Entity.TABLE`) are allowed. The guardrail's `no_service_internals` rule
+  fails any other reference to the server, by import or full name, or call on `Entity`, in a
+  class the baseline does not list.
 - I21. (E3, R8, interim) Until the conformance check exists (3.4), the behaviour every entity shares
   lives in `BaseEntityIT`, and no class copies it.
 - I22. (E10, interim) Until the test cost report exists, the test plan states for each IT how much

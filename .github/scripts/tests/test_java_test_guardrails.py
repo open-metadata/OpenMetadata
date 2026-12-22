@@ -285,6 +285,56 @@ def test_it_lock_on_a_named_shared_resource_is_allowed_and_any_other_lock_is_not
     }
 
 
+def test_it_may_use_entity_constants_but_nothing_else_from_the_server(
+    tmp_path: Path,
+) -> None:
+    header = "package org.openmetadata.it.tests;\n"
+    classes = {
+        "ConstantsIT": "import org.openmetadata.service.Entity;\n"
+        "import static org.openmetadata.service.Entity.FIELD_OWNERS;\n"
+        "class ConstantsIT { String type = Entity.TABLE; }",
+        "ClientOnlyIT": "import org.openmetadata.sdk.client.OpenMetadataClient;\n"
+        "class ClientOnlyIT {}",
+        "EntityCallIT": "import org.openmetadata.service.Entity;\n"
+        "class EntityCallIT { Object jdbi = Entity.getJdbi(); }",
+        "EntityMethodImportIT": "import static org.openmetadata.service.Entity.getEntity;\n"
+        "class EntityMethodImportIT {}",
+        "RepositoryIT": "import org.openmetadata.service.jdbi3.EntityRepository;\n"
+        "class RepositoryIT {}",
+        "WildcardIT": "import org.openmetadata.service.*;\nclass WildcardIT {}",
+        "FullNameCallIT": "class FullNameCallIT {\n"
+        "  Object jdbi = org.openmetadata.service.Entity.getJdbi(); }",
+        "FullNameConstantIT": "class FullNameConstantIT {\n"
+        "  String type = org.openmetadata.service.Entity.TABLE; }",
+        "MethodReferenceIT": "import org.openmetadata.service.Entity;\n"
+        "class MethodReferenceIT { Supplier<?> jdbi = Entity::getJdbi; }",
+        "CommentOnlyIT": "import org.openmetadata.service.Entity;\n"
+        "class CommentOnlyIT {\n"
+        "  // Entity.getSearchRepository() is null here, see org.openmetadata.service.jdbi3\n"
+        "  String note = \"org.openmetadata.service.Entity.getJdbi()\";\n"
+        "  String type = Entity.TABLE; }",
+    }
+    for name, body in classes.items():
+        _write(tmp_path, f"org/openmetadata/it/tests/{name}.java", header + body)
+    _write(
+        tmp_path,
+        "org/openmetadata/service/jdbi3/InServicePackageIT.java",
+        "package org.openmetadata.service.jdbi3;\nclass InServicePackageIT {}",
+    )
+
+    findings, _ = guardrails.scan_it_tests(tmp_path, excluded=set())
+
+    assert findings["no_service_internals"] == {
+        "org.openmetadata.it.tests.EntityCallIT",
+        "org.openmetadata.it.tests.EntityMethodImportIT",
+        "org.openmetadata.it.tests.FullNameCallIT",
+        "org.openmetadata.it.tests.MethodReferenceIT",
+        "org.openmetadata.it.tests.RepositoryIT",
+        "org.openmetadata.it.tests.WildcardIT",
+        "org.openmetadata.service.jdbi3.InServicePackageIT",
+    }
+
+
 def test_it_shared_resource_locks_are_a_closed_list(tmp_path: Path) -> None:
     _write(
         tmp_path,

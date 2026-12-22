@@ -8,7 +8,7 @@ This file states no rule; it cites them by id. The rules are stated once, in two
 
 - `.claude/rules/java-tests.md`: every test (E1 to E13), unit tests and the whole suite (U1 to U5),
   and how they apply here (I13 to I20).
-- `.claude/rules/java-it.md`: ITs (R1 to R9, R2a, R2b) and how to meet them on today's shared
+- `.claude/rules/java-it.md`: ITs (R1 to R9, R2a to R2c) and how to meet them on today's shared
   server (I1 to I12, I21 to I23).
 
 Why each rule exists, its source, the check that will enforce it and where this repository differs

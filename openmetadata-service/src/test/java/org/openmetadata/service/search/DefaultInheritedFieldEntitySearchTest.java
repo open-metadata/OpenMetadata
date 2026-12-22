@@ -9,6 +9,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openmetadata.service.search.SearchConstants.GLOSSARY_ASSET_SORT_FIELD;
@@ -21,7 +23,9 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -42,6 +46,9 @@ class DefaultInheritedFieldEntitySearchTest {
   // A query without a caller comes from a system job and reads every asset.
   private static final AccessScope SYSTEM_SCOPE =
       AccessScope.system(SystemReason.INHERITED_FIELD_SEARCH);
+  private static final String CUSTOMER_TAG = "Commerce.Customer";
+  private static final String ORDER_TAG = "Commerce.Order";
+  private static final String UNUSED_TAG = "Commerce.Unused";
 
   @Mock private SearchRepository searchRepository;
   @Mock private SearchGateway searchGateway;
@@ -471,6 +478,58 @@ class DefaultInheritedFieldEntitySearchTest {
   }
 
   @Test
+  void shouldCountEveryTagFromOneAggregationInsteadOfOneSearchPerTag() throws IOException {
+    final SubjectContext caller = mock(SubjectContext.class);
+    when(searchRepository.aggregate(any(), any(), any(), any(), same(caller)))
+        .thenReturn(
+            jsonObject(
+                """
+                {"filter#tag_count_0": {"doc_count": 7},
+                 "filter#tag_count_1": {"doc_count": 2},
+                 "filter#tag_count_2": {"doc_count": 0}}
+                """));
+
+    final Map<String, Integer> counts =
+        inheritedFieldSearch.getTagAssetCounts(
+            List.of(CUSTOMER_TAG, ORDER_TAG, UNUSED_TAG), caller);
+
+    assertEquals(Map.of(CUSTOMER_TAG, 7, ORDER_TAG, 2, UNUSED_TAG, 0), counts);
+    verify(searchRepository, never()).getSearchGateway();
+  }
+
+  @Test
+  void shouldCountTheNamesPastTheFirst500FromASecondAggregation() throws IOException {
+    final SubjectContext caller = mock(SubjectContext.class);
+    when(searchRepository.aggregate(any(), any(), any(), any(), same(caller)))
+        .thenReturn(
+            jsonObject("{\"filter#tag_count_0\": {\"doc_count\": 7}}"),
+            jsonObject("{\"filter#tag_count_0\": {\"doc_count\": 4}}"));
+
+    final Map<String, Integer> counts =
+        inheritedFieldSearch.getTagAssetCounts(tagNames(501), caller);
+
+    assertEquals(7, counts.get("Commerce.Tag0"), "first name of the first aggregation");
+    assertEquals(0, counts.get("Commerce.Tag499"), "last name of the first aggregation");
+    assertEquals(4, counts.get("Commerce.Tag500"), "only name of the second aggregation");
+    assertEquals(501, counts.size(), "every name counted");
+  }
+
+  @Test
+  void shouldCountEachTagWithTheCallersSearchWhenTheAggregationIsRefused() throws IOException {
+    final SubjectContext caller = mock(SubjectContext.class);
+    when(searchRepository.aggregate(any(), any(), any(), any(), same(caller)))
+        .thenThrow(new IllegalStateException("search policy can only be approximated"));
+    final Response threeAssets = mockESResponse(3, 0);
+    when(searchGateway.search(any(), any())).thenReturn(threeAssets);
+
+    final Map<String, Integer> counts =
+        inheritedFieldSearch.getTagAssetCounts(List.of(CUSTOMER_TAG, ORDER_TAG), caller);
+
+    assertEquals(Map.of(CUSTOMER_TAG, 3, ORDER_TAG, 3), counts);
+    verify(searchGateway, times(2)).search(any(), eq(AccessScope.forUser(caller)));
+  }
+
+  @Test
   void shouldReturnBoundedOntologyAssetBuckets() throws IOException {
     SubjectContext subjectContext = mock(SubjectContext.class);
     JsonObject response =
@@ -624,6 +683,10 @@ class DefaultInheritedFieldEntitySearchTest {
             total, hits);
 
     return Response.ok(responseBody).build();
+  }
+
+  private static List<String> tagNames(final int count) {
+    return IntStream.range(0, count).mapToObj(i -> "Commerce.Tag" + i).toList();
   }
 
   private JsonObject jsonObject(String json) {
