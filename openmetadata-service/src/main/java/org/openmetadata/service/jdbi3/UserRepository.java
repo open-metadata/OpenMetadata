@@ -1750,10 +1750,11 @@ public class UserRepository extends EntityRepository<User> {
     private boolean droppedUnassignedDefault;
 
     /**
-     * True while session consolidation replays the pre-session version. That pass is not a request:
-     * it neither unassigns a default nor lets a dropped default into the comparison.
+     * True on a session-consolidation pass that is not this request's own diff: the replay of the
+     * pre-session version, or the final comparison from it. Such a pass repeats earlier changes of
+     * the session, so it neither unassigns a default nor lets a dropped default into the comparison.
      */
-    private boolean replayingSession;
+    private boolean comparingSession;
 
     public UserUpdater(User original, User updated, Operation operation) {
       super(original, updated, operation);
@@ -1825,7 +1826,7 @@ public class UserRepository extends EntityRepository<User> {
     @Transaction
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
-      replayingSession = consolidatingChanges;
+      comparingSession = consolidatingChanges || isDiffFromSessionStart();
       // LowerCase Email
       updated.setEmail(original.getEmail().toLowerCase());
       // The server records these on login and on each request, and a PUT body never carries them,
@@ -2056,7 +2057,7 @@ public class UserRepository extends EntityRepository<User> {
     private boolean shouldDropUnassignedDefault(
         final EntityReference ownDefault, final List<EntityReference> unassigned) {
       final EntityReference requested = updated.getDefaultPersona();
-      return !replayingSession
+      return !comparingSession
           && ownDefault != null
           && (requested == null || requested.getId().equals(ownDefault.getId()))
           && containsPersona(unassigned, ownDefault)
@@ -2067,7 +2068,7 @@ public class UserRepository extends EntityRepository<User> {
     protected boolean shouldCompare(final String fieldName) {
       return super.shouldCompare(fieldName)
           || (droppedUnassignedDefault
-              && !replayingSession
+              && !comparingSession
               && DEFAULT_PERSONA_FIELD.equals(fieldName));
     }
 

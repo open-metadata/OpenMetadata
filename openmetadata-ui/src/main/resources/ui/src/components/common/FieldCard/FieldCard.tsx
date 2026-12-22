@@ -30,6 +30,7 @@ import { FieldCardProps } from './FieldCard.interface';
 
 const FieldCard: React.FC<FieldCardProps> = ({
   fieldName,
+  fieldLabel,
   dataType,
   description,
   tags = [],
@@ -303,7 +304,7 @@ const FieldCard: React.FC<FieldCardProps> = ({
             as="div"
             className="not-prose tw:mb-1 tw:break-words tw:text-[13px] tw:font-semibold tw:text-primary"
             data-testid={`field-name-${fieldName}`}>
-            {fieldName}
+            {fieldLabel ?? fieldName}
           </Typography>
         </div>
         <Typography

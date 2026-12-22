@@ -416,8 +416,8 @@ public class PersonaRepository extends EntityRepository<Persona> {
           origUsers,
           updatedUsers,
           false);
-      // Replaying the pre-session users list during consolidation is not an unassignment.
-      if (!consolidatingChanges) {
+      // Only this request's own diff unassigns; a consolidation pass repeats the session's changes.
+      if (!consolidatingChanges && !isDiffFromSessionStart()) {
         ((UserRepository) Entity.getEntityRepository(USER))
             .dropUnassignedDefaultPersona(
                 origPersona.getId(), unassignedUsers(origUsers, updatedUsers));

@@ -23,7 +23,7 @@ import { LineageDirection } from '../../../generated/api/lineage/lineageDirectio
 import { DataType } from '../../../generated/entity/data/table';
 import { ColumnTestSummaryDefinition } from '../../../generated/tests/testCase';
 import { useLineageStore } from '../../../hooks/useLineageStore';
-import { getEntityName } from '../../../utils/EntityNameUtils';
+import { getColumnDisplayName } from '../../../utils/EntityNameUtils';
 import { getColumnDataTypeIcon } from '../../../utils/TableUtils';
 import { EntityChildrenItem } from './NodeChildren/NodeChildren.interface';
 import TestSuiteSummaryWidget from './TestSuiteSummaryWidget/TestSuiteSummaryWidget.component';
@@ -222,7 +222,10 @@ const getColumnNameContent = (
           })}
         </div>
       )}
-      <ColumnNameLabel name={getEntityName(column)} parentPath={parentPath} />
+      <ColumnNameLabel
+        name={getColumnDisplayName(column)}
+        parentPath={parentPath}
+      />
     </>
   );
 };

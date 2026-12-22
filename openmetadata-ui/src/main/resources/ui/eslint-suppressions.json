@@ -780,7 +780,7 @@
       "count": 1
     },
     "om-playwright/no-positional-locator": {
-      "count": 22
+      "count": 21
     }
   },
   "playwright/e2e/Pages/DataContractsSemanticRules.spec.ts": {

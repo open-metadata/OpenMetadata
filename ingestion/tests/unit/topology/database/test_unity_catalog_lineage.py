@@ -152,6 +152,31 @@ def lineage_source():
         yield source
 
 
+class FakeResult:
+    """A query result: iterable, or read in one call with `fetchall`"""
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __iter__(self):
+        return iter(self._rows)
+
+    def fetchall(self):
+        return list(self._rows)
+
+
+class FakeNativeLineageResult(FakeResult):
+    """
+    A native lineage read, which must be read with `fetchall`.
+
+    Iterating fetches one row per driver call, and the Databricks connector makes that
+    slow enough on a large read for the warehouse to drop the result part-way (#39975).
+    """
+
+    def __iter__(self):
+        raise AssertionError("the native lineage read is iterated row by row instead of read with fetchall")
+
+
 def rows_of_read(sql, rows):
     """The rows a native lineage read returns, narrowed to the catalog or paths it scopes"""
     catalog = re.search(r"target_table_catalog = '([^']*)'", sql)
@@ -183,12 +208,12 @@ def stub_rows(lineage_source, rows=(), external_rows=(), probe_error=None):
         if "WHERE 1=0" in sql:
             if probe_error:
                 raise probe_error
-            return []
+            return FakeResult([])
         if "information_schema.tables" in sql:
-            return external_rows
+            return FakeResult(external_rows)
         if "system.access.table_lineage" in sql:
-            return rows_of_read(sql, rows)
-        return []
+            return FakeNativeLineageResult(rows_of_read(sql, rows))
+        return FakeResult([])
 
     mock_conn = MagicMock()
     mock_conn.execute.side_effect = execute
@@ -333,11 +358,8 @@ class TestNativeLineageStream:
             ("cat.schema.source2", "cat.schema.target1"),
         ]
 
-    def test_only_the_target_in_hand_is_held(self, lineage_source):
-        """
-        A target is emitted when the next one appears, so what is buffered is one
-        target's edges rather than every edge in the catalog.
-        """
+    def test_each_target_is_emitted_with_only_its_own_edges(self, lineage_source):
+        """A target is emitted when the next one appears, carrying none of the previous target's edges"""
         held = []
         tables = {
             "cat.schema.src": a_table("src"),
@@ -1230,7 +1252,7 @@ class TestLineageDrivenIteration:
             return iter(())
 
         lineage_source._cache_external_locations = cache_locations
-        lineage_source._stream_native_lineage = stream_lineage
+        lineage_source._read_native_lineage = stream_lineage
 
         list(lineage_source._iter())
 
@@ -1248,7 +1270,34 @@ def drop_read_of(lineage_source, catalog, after_rows, error):
 
     def execute(statement, *args, **kwargs):
         rows = answer(statement, *args, **kwargs)
-        return dropped(list(rows)) if native_lineage_target_in_catalog(catalog) in str(statement) else rows
+        return (
+            FakeNativeLineageResult(dropped(rows.fetchall()))
+            if native_lineage_target_in_catalog(catalog) in str(statement)
+            else rows
+        )
+
+    conn.execute.side_effect = execute
+
+
+def expire_read_when_left_unread(lineage_source):
+    """Make the warehouse drop a native lineage read if OpenMetadata is called before it is fetched in full"""
+    conn = lineage_source.engine.connect.return_value.__enter__.return_value
+    answer = conn.execute.side_effect
+    lookups = lineage_source.metadata.get_by_name
+
+    def expiring(rows, lookups_at_execute):
+        for row in rows:
+            if lookups.call_count > lookups_at_execute:
+                raise RuntimeError("RESOURCE_DOES_NOT_EXIST: Command 01f1 does not exist.")
+            yield row
+
+    def execute(statement, *args, **kwargs):
+        rows = answer(statement, *args, **kwargs)
+        return (
+            FakeNativeLineageResult(expiring(rows.fetchall(), lookups.call_count))
+            if native_reads([str(statement)])
+            else rows
+        )
 
     conn.execute.side_effect = execute
 
@@ -1307,7 +1356,20 @@ class TestNativeLineageIsReadPerCatalog:
         assert failures[0].name == "Native lineage of a"
         assert "RESOURCE_DOES_NOT_EXIST" in failures[0].error
         edges = table_edges([result for result in results if result.right], tables)
-        assert edges == [("a.s.src", "a.s.tgt1"), ("reporting.s.src", "reporting.s.mv")]
+        assert edges == [("reporting.s.src", "reporting.s.mv")]
+
+    def test_a_read_is_finished_before_any_edge_is_sent(self, lineage_source):
+        """Databricks drops a result left unread while thousands of targets are looked up and sent"""
+        tables = {name: a_table(name.split(".")[-1]) for name in ("c.s.src", "c.s.t1", "c.s.t2", "c.s.t3")}
+        stub_rows(lineage_source, [table_row("c.s.src", f"c.s.t{i}") for i in (1, 2, 3)])
+        resolve_tables(lineage_source, tables)
+        expire_read_when_left_unread(lineage_source)
+
+        results = list(lineage_source._iter())
+
+        assert [result.left.error for result in results if result.left] == []
+        edges = table_edges([result for result in results if result.right], tables)
+        assert edges == [("c.s.src", "c.s.t1"), ("c.s.src", "c.s.t2"), ("c.s.src", "c.s.t3")]
 
     def test_catalogs_that_cannot_be_listed_fail_the_run_instead_of_reading_nothing(self, lineage_source):
         executed = stub_rows(lineage_source, [table_row("cat.s.src", "cat.s.tgt")])

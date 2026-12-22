@@ -296,6 +296,8 @@ describe('LineageSection', () => {
       expect(getLineagePagingData).toHaveBeenCalledWith({
         fqn: 'service.db.schema.table',
         type: EntityType.TABLE,
+        upstreamDepth: 1,
+        downstreamDepth: 1,
       })
     );
   });
