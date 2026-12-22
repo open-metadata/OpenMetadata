@@ -20,6 +20,7 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { Kpi } from '../../../generated/dataInsight/kpi/kpi';
 import { serveExplore } from '../advanced-search/queryBuilder';
 import { pickDate } from '../entity-matrix/entityMatrix';
 import {
@@ -42,6 +43,15 @@ closeToastsAfterEach();
 
 const DESCRIPTION_KPI = makeKpi(1, 'description', 'Description coverage');
 const OWNER_KPI = makeKpi(2, 'owner', 'Owner coverage');
+
+// null: no chart at all, as the server sends a KPI whose chart was deleted.
+const onChart = <T extends Kpi>(kpi: T, chartFqn: string | null): T => ({
+  ...kpi,
+  dataInsightChart:
+    chartFqn === null
+      ? (undefined as unknown as Kpi['dataInsightChart'])
+      : { ...kpi.dataInsightChart, fullyQualifiedName: chartFqn },
+});
 
 const TEAM = {
   id: uid('7ea30000', 1),
@@ -292,20 +302,16 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
   });
 
   test.each([
-    ['percentage_of_data_asset_with_owner_kpi', 'Owner KPI'],
-    ['tier_coverage', 'KPI'],
+    ['the owner chart', 'Owner KPI', 'percentage_of_data_asset_with_owner_kpi'],
+    ['a chart that is not a KPI chart', 'KPI', 'tier_coverage'],
+    ['no chart', 'KPI', null],
   ])(
-    'an overdue KPI on the %s chart says when it ended and calls itself the %s',
-    async (chartFqn, kpiLabel) => {
+    'an overdue KPI on %s says when it ended and calls itself the %s',
+    async (_, kpiLabel, chartFqn) => {
       const end = Date.now() - 3 * DAY_MS;
-      const kpi = makeKpi(3, 'owner', 'Owner coverage overdue');
       const overdue = {
-        ...kpi,
+        ...onChart(makeKpi(3, 'owner', 'Owner coverage overdue'), chartFqn),
         endDate: end,
-        dataInsightChart: {
-          ...kpi.dataInsightChart,
-          fullyQualifiedName: chartFqn,
-        },
       };
       serveDataInsight([overdue]);
       await openDataInsight();
@@ -436,17 +442,12 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
     await expect.element(kpiRow(OWNER_KPI.name)).toHaveTextContent(/50%/);
   });
 
-  test('saves an edit to a KPI whose chart is not a KPI chart', async () => {
-    const tierKpi = makeKpi(4, 'owner', 'Tier coverage');
-    const { kpi } = serveDataInsight([
-      {
-        ...tierKpi,
-        dataInsightChart: {
-          ...tierKpi.dataInsightChart,
-          fullyQualifiedName: 'tier_coverage',
-        },
-      },
-    ]);
+  test.each([
+    ['a chart that is not a KPI chart', 'tier_coverage'],
+    ['no chart', null],
+  ])('saves an edit to a KPI on %s', async (_, chartFqn) => {
+    const tierKpi = onChart(makeKpi(4, 'owner', 'Tier coverage'), chartFqn);
+    const { kpi } = serveDataInsight([tierKpi]);
     await openDataInsight('kpi');
     await userEvent.click(
       page.getByTestId(`edit-action-${tierKpi.displayName}`)

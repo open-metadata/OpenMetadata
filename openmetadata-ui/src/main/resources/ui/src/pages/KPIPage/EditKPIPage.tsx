@@ -55,7 +55,7 @@ const CHART_ITEMS = KPIChartOptions.map(({ label, value }) => ({
 const toFormValues = (kpi?: Kpi): KPIFormValues => ({
   chartType: kpi
     ? getKPIChartType(
-        kpi.dataInsightChart.fullyQualifiedName as DataInsightChart
+        kpi.dataInsightChart?.fullyQualifiedName as DataInsightChart
       ) ?? null
     : null,
   displayName: kpi?.displayName ?? '',

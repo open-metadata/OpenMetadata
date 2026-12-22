@@ -153,7 +153,7 @@ const KPIChart: FC<Props> = ({
                 endDate: kpi?.endDate,
                 displayName: kpi.displayName ?? kpiName,
                 chartType: getKPIChartType(
-                  kpi.dataInsightChart.fullyQualifiedName as DataInsightChart
+                  kpi.dataInsightChart?.fullyQualifiedName as DataInsightChart
                 ),
               },
             };
