@@ -752,3 +752,70 @@ it('shows referenced assets in the skill definition and consuming applications i
     .toBeVisible();
   expect(lineageRequests).toBe(0);
 });
+
+it('keeps board columns in status order, collapses empty ones and flags risky assets on cards', async () => {
+  useAppModeStore.getState().setMode(AI_APP_MODE);
+  const risky = {
+    ...named('claims', 1),
+    displayName: 'Claims Reviewer',
+    entityType: 'aiApplication',
+    applicationType: 'Chatbot',
+    entityStatus: 'In Review',
+    developmentStage: 'Unauthorized',
+    description: '<p>Reviews insurance claims.</p>',
+    governanceMetadata: {
+      riskAssessment: { riskLevel: 'High' },
+      dataClassification: { accessesPII: true },
+    },
+  };
+  const quiet = {
+    ...named('notes', 2),
+    displayName: 'Meeting Notes',
+    entityType: 'aiApplication',
+    entityStatus: 'Approved',
+  };
+  serveSearch('aiApplication', [risky, quiet]);
+  await renderApp('/ai-registry?type=aiApplication&view=board');
+
+  await expect
+    .element(page.getByRole('region', { name: 'In Review, 1' }))
+    .toBeVisible();
+
+  const columns = Array.from(
+    document.querySelectorAll(
+      'section[aria-label$=", 0"], section[aria-label$=", 1"]'
+    )
+  ).map((column) => column.getAttribute('aria-label'));
+
+  expect(columns).toEqual([
+    'Unprocessed, 0',
+    'Draft, 0',
+    'In Review, 1',
+    'Registered, 0',
+    'Approved, 1',
+    'Rejected, 0',
+    'Shadow AI, 0',
+  ]);
+
+  const card = page.getByRole('region', { name: 'In Review, 1' });
+
+  await expect
+    .element(card.getByText('AI Application · Chatbot'))
+    .toBeVisible();
+  await expect.element(card.getByText('High', { exact: true })).toBeVisible();
+  await expect.element(card.getByText('Yes', { exact: true })).toBeVisible();
+
+  await page.getByLabelText('Grid', { exact: true }).click();
+
+  await expect
+    .element(page.getByText('Reviews insurance claims.'))
+    .toBeVisible();
+  await expect.element(page.getByText('No description')).toBeVisible();
+  await expect
+    .element(page.getByText('High risk'))
+    .toHaveClass(/tw:text-error-primary/);
+  await expect.element(page.getByText('Uses PII')).toBeVisible();
+  await expect
+    .element(page.getByText('Unauthorized', { exact: true }))
+    .toHaveClass(/tw:text-error-primary/);
+});

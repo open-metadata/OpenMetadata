@@ -13,14 +13,10 @@
 
 import type { BadgeColors } from '@openmetadata/ui-core-components';
 import {
-  Alert,
-  Check,
-  Clock,
   CpuChip01,
   MessageTextSquare01,
   MlModel,
   Server01,
-  ShieldTick,
   Sparkle,
   Stars01,
 } from '@openmetadata/ui-core-components/icons';
@@ -102,12 +98,58 @@ export const REGISTRY_STAGE_COLORS: Partial<Record<string, BadgeColors>> = {
   Development: 'purple',
   Unauthorized: 'error',
 };
-export const REGISTRY_BOARD_ICONS: Record<string, typeof Check> = {
-  Unregistered: Alert,
-  'In Review': Clock,
-  Registered: ShieldTick,
-  Approved: Check,
+const NEUTRAL_COLUMN = {
+  header: 'tw:bg-tertiary',
+  dot: 'tw:text-fg-quaternary',
 };
+
+export const REGISTRY_BOARD_COLUMNS = [
+  { status: 'Unprocessed', ...NEUTRAL_COLUMN },
+  { status: 'Draft', ...NEUTRAL_COLUMN },
+  {
+    status: 'In Review',
+    header: 'tw:bg-warning-primary',
+    dot: 'tw:text-fg-warning-secondary',
+  },
+  {
+    status: 'Registered',
+    header: 'tw:bg-brand-primary',
+    dot: 'tw:text-fg-brand-secondary',
+  },
+  {
+    status: 'Approved',
+    header: 'tw:bg-success-primary',
+    dot: 'tw:text-fg-success-secondary',
+  },
+  {
+    status: 'Rejected',
+    header: 'tw:bg-error-primary',
+    dot: 'tw:text-fg-error-secondary',
+  },
+  { status: 'Unregistered', ...NEUTRAL_COLUMN },
+];
+export const REGISTRY_STAGE_LABELS: Record<string, string> = {
+  Development: 'label.development',
+  Testing: 'label.testing',
+  Staging: 'label.staging',
+  Production: 'label.production',
+  Unauthorized: 'label.unauthorized',
+};
+export const REGISTRY_RISK_LEVELS: Record<
+  string,
+  { labelKey: string; color: BadgeColors }
+> = {
+  Low: { labelKey: 'label.low', color: 'success' },
+  Medium: { labelKey: 'label.medium', color: 'warning' },
+  High: { labelKey: 'label.high', color: 'error' },
+  Critical: { labelKey: 'label.critical', color: 'error' },
+};
+export const REGISTRY_NEUTRAL_COLUMN = NEUTRAL_COLUMN;
+export const REGISTRY_ALERT_VALUES = new Set([
+  'High',
+  'Critical',
+  'Unauthorized',
+]);
 
 export const REGISTRY_PAGE_SIZE = 25;
 
@@ -123,35 +165,13 @@ export const REGISTRY_ADD_OPTIONS: {
   { type: 'aiSkill', labelKey: 'label.ai-skill' },
 ];
 
-export const REGISTRY_RESULT_STYLES = {
-  table: {
-    tile: 'tw:size-7',
-    icon: 'tw:size-4',
-    name: 'tw:text-[13.5px] tw:leading-4',
-    unassignedAvatar: 'tw:size-6',
-    unassignedLabel: 'tw:text-[13px]',
-  },
-  cards: {
-    tile: 'tw:size-9 tw:rounded-[10px]!',
-    icon: 'tw:size-4.5',
-    name: 'tw:text-sm tw:leading-[17px]',
-    unassignedAvatar: 'tw:size-5',
-    unassignedLabel: 'tw:text-xs',
-  },
-  board: {
-    tile: 'tw:size-5.5 tw:rounded-md!',
-    icon: 'tw:size-[13px]',
-    name: 'tw:text-[12.5px] tw:leading-[15px]',
-    unassignedAvatar: 'tw:size-4.5',
-    unassignedLabel: 'tw:sr-only',
-  },
+export const REGISTRY_TABLE_STYLES = {
+  tile: 'tw:size-7',
+  icon: 'tw:size-4',
+  name: 'tw:text-[13.5px] tw:leading-4',
+  unassignedAvatar: 'tw:size-6',
+  unassignedLabel: 'tw:text-[13px]',
 };
-
-export const REGISTRY_CARD_DOMAIN_CHIP =
-  'tw:border-secondary! tw:border-l-utility-brand-600! tw:pl-1.5! tw:leading-[15px]! tw:[&>div]:gap-1.5';
-
-export const REGISTRY_CARD_SHADOW =
-  'tw:shadow-[0_1px_3px_--alpha(var(--tw-background-color-overlay)/10%),0_1px_2px_--alpha(var(--tw-background-color-overlay)/6%)]';
 
 export const REGISTRY_TABLE_PILL =
   'tw:px-2.25 tw:py-0.75 tw:font-medium tw:leading-4.5';

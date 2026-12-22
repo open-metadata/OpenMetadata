@@ -44,7 +44,9 @@ export interface RegistryRow {
   developmentStage?: string;
   weeklyUsage?: number | string;
   accessesPII?: boolean;
+  riskLevel?: string;
   registeredAt?: number;
+  updatedAt?: number;
 }
 
 export const formatReviewCreatedAt = (

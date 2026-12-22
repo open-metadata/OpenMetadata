@@ -127,6 +127,7 @@ export const fetchRegistryPage = async (
       'detection',
       'usageSummary',
       'governanceMetadata',
+      'updatedAt',
     ],
   });
   const rows: RegistryRow[] = response.hits.hits.flatMap(
@@ -155,6 +156,7 @@ export const fetchRegistryPage = async (
           ...deploymentSummary(source),
           weeklyUsage,
           accessesPII: governance?.dataClassification?.accessesPII,
+          riskLevel: governance?.riskAssessment?.riskLevel,
           registeredAt: governance?.registeredAt,
         },
       ];
