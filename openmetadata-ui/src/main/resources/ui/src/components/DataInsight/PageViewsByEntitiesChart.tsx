@@ -31,6 +31,7 @@ import {
 import { DataReportIndex } from '../../generated/dataInsight/dataInsightChart';
 import { DataInsightChartType } from '../../generated/dataInsight/dataInsightChartResult';
 import { PageViewsByEntities } from '../../generated/dataInsight/type/pageViewsByEntities';
+import { useLatestRequest } from '../../hooks/useLatestRequest';
 import { ChartFilter } from '../../interface/data-insight.interface';
 import { getAggregateChartData } from '../../rest/DataInsightAPI';
 import { getLayoutGutter } from '../../utils/common/layout.utils';
@@ -46,8 +47,8 @@ import {
 } from '../../utils/DataInsightPureUtils';
 import { showErrorToast } from '../../utils/ToastUtils';
 import PageHeader from '../PageHeader/PageHeader.component';
-import './data-insight-detail.less';
 import { ChartEmptyState } from './ChartEmptyState';
+import './data-insight-detail.less';
 import TotalEntityInsightSummary from './TotalEntityInsightSummary.component';
 type PageViewsRow = Record<string, number | string>;
 
@@ -77,6 +78,7 @@ const PageViewsByEntitiesChart: FC<Props> = ({ chartFilter, selectedDays }) => {
   }, [entities, latestData]);
 
   const { t } = useTranslation();
+  const startRequest = useLatestRequest();
   const palette = useChartPalette();
 
   const series = useMemo(
@@ -95,6 +97,7 @@ const PageViewsByEntitiesChart: FC<Props> = ({ chartFilter, selectedDays }) => {
   );
 
   const fetchPageViewsByEntities = async () => {
+    const isLatest = startRequest();
     setIsLoading(true);
     setIsRefused(false);
     try {
@@ -105,13 +108,19 @@ const PageViewsByEntitiesChart: FC<Props> = ({ chartFilter, selectedDays }) => {
       };
       const response = await getAggregateChartData(params);
 
-      setPageViewsByEntities(response.data ?? []);
+      if (isLatest()) {
+        setPageViewsByEntities(response.data ?? []);
+      }
     } catch (error) {
-      setPageViewsByEntities([]);
-      setIsRefused(isChartRefusedError(error));
-      showErrorToast(error as AxiosError);
+      if (isLatest()) {
+        setPageViewsByEntities([]);
+        setIsRefused(isChartRefusedError(error));
+        showErrorToast(error as AxiosError);
+      }
     } finally {
-      setIsLoading(false);
+      if (isLatest()) {
+        setIsLoading(false);
+      }
     }
   };
 

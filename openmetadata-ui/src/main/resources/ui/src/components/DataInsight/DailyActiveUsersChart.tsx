@@ -28,6 +28,7 @@ import {
 import { DataReportIndex } from '../../generated/dataInsight/dataInsightChart';
 import { DataInsightChartType } from '../../generated/dataInsight/dataInsightChartResult';
 import { DailyActiveUsers } from '../../generated/dataInsight/type/dailyActiveUsers';
+import { useLatestRequest } from '../../hooks/useLatestRequest';
 import { ChartFilter } from '../../interface/data-insight.interface';
 import { getAggregateChartData } from '../../rest/DataInsightAPI';
 import { getLayoutGutter } from '../../utils/common/layout.utils';
@@ -58,6 +59,7 @@ const DailyActiveUsersChart: FC<Props> = ({ chartFilter, selectedDays }) => {
   const [isRefused, setIsRefused] = useState<boolean>(false);
 
   const { t } = useTranslation();
+  const startRequest = useLatestRequest();
 
   const { data, total, relativePercentage } = useMemo(
     () => getFormattedActiveUsersData(dailyActiveUsers),
@@ -74,6 +76,7 @@ const DailyActiveUsersChart: FC<Props> = ({ chartFilter, selectedDays }) => {
   );
 
   const fetchPageViewsByEntities = async () => {
+    const isLatest = startRequest();
     setIsLoading(true);
     setIsRefused(false);
     try {
@@ -84,13 +87,19 @@ const DailyActiveUsersChart: FC<Props> = ({ chartFilter, selectedDays }) => {
       };
       const response = await getAggregateChartData(params);
 
-      setDailyActiveUsers(response.data ?? []);
+      if (isLatest()) {
+        setDailyActiveUsers(response.data ?? []);
+      }
     } catch (error) {
-      setDailyActiveUsers([]);
-      setIsRefused(isChartRefusedError(error));
-      showErrorToast(error as AxiosError);
+      if (isLatest()) {
+        setDailyActiveUsers([]);
+        setIsRefused(isChartRefusedError(error));
+        showErrorToast(error as AxiosError);
+      }
     } finally {
-      setIsLoading(false);
+      if (isLatest()) {
+        setIsLoading(false);
+      }
     }
   };
 

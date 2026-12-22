@@ -23,21 +23,22 @@ import { useTranslation } from 'react-i18next';
 import { DataReportIndex } from '../../generated/dataInsight/dataInsightChart';
 import { DataInsightChartType } from '../../generated/dataInsight/dataInsightChartResult';
 import { MostActiveUsers } from '../../generated/dataInsight/type/mostActiveUsers';
+import { useLatestRequest } from '../../hooks/useLatestRequest';
 import { ChartFilter } from '../../interface/data-insight.interface';
 import { getAggregateChartData } from '../../rest/DataInsightAPI';
+import { isChartRefusedError } from '../../utils/DataInsightPureUtils';
 import {
   formatDateTime,
   formatTimeDurationFromSeconds,
 } from '../../utils/date-time/DateTimeUtils';
 import { getColumnSorter } from '../../utils/EntitySortUtils';
-import { isChartRefusedError } from '../../utils/DataInsightPureUtils';
 import { showErrorToast } from '../../utils/ToastUtils';
 import UserPopOverCard from '../common/PopOverCard/UserPopOverCard';
 import { ColumnsType } from '../common/Table/Table.interface';
 import Table from '../common/Table/TableV2';
 import PageHeader from '../PageHeader/PageHeader.component';
-import './data-insight-detail.less';
 import { ChartEmptyState } from './ChartEmptyState';
+import './data-insight-detail.less';
 
 interface Props {
   chartFilter: ChartFilter;
@@ -50,8 +51,10 @@ const TopActiveUsers: FC<Props> = ({ chartFilter }) => {
   const [isRefused, setIsRefused] = useState<boolean>(false);
 
   const { t } = useTranslation();
+  const startRequest = useLatestRequest();
 
   const fetchMostActiveUsers = async () => {
+    const isLatest = startRequest();
     setIsLoading(true);
     setIsRefused(false);
     try {
@@ -62,13 +65,19 @@ const TopActiveUsers: FC<Props> = ({ chartFilter }) => {
       };
       const response = await getAggregateChartData(params);
 
-      setMostActiveUsers(response.data ?? []);
+      if (isLatest()) {
+        setMostActiveUsers(response.data ?? []);
+      }
     } catch (error) {
-      setMostActiveUsers([]);
-      setIsRefused(isChartRefusedError(error));
-      showErrorToast(error as AxiosError);
+      if (isLatest()) {
+        setMostActiveUsers([]);
+        setIsRefused(isChartRefusedError(error));
+        showErrorToast(error as AxiosError);
+      }
     } finally {
-      setIsLoading(false);
+      if (isLatest()) {
+        setIsLoading(false);
+      }
     }
   };
 

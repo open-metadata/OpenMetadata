@@ -25,17 +25,18 @@ import { Link } from 'react-router-dom';
 import { DataReportIndex } from '../../generated/dataInsight/dataInsightChart';
 import { DataInsightChartType } from '../../generated/dataInsight/dataInsightChartResult';
 import { MostViewedEntities } from '../../generated/dataInsight/type/mostViewedEntities';
+import { useLatestRequest } from '../../hooks/useLatestRequest';
 import { ChartFilter } from '../../interface/data-insight.interface';
 import { getAggregateChartData } from '../../rest/DataInsightAPI';
-import { getDecodedFqn } from '../../utils/StringUtils';
 import { isChartRefusedError } from '../../utils/DataInsightPureUtils';
+import { getDecodedFqn } from '../../utils/StringUtils';
 import { showErrorToast } from '../../utils/ToastUtils';
 import UserPopOverCard from '../common/PopOverCard/UserPopOverCard';
 import { ColumnsType } from '../common/Table/Table.interface';
 import Table from '../common/Table/TableV2';
 import PageHeader from '../PageHeader/PageHeader.component';
-import './data-insight-detail.less';
 import { ChartEmptyState } from './ChartEmptyState';
+import './data-insight-detail.less';
 
 interface Props {
   chartFilter: ChartFilter;
@@ -49,8 +50,10 @@ const TopViewEntities: FC<Props> = ({ chartFilter }) => {
   const [isRefused, setIsRefused] = useState<boolean>(false);
 
   const { t } = useTranslation();
+  const startRequest = useLatestRequest();
 
   const fetchMostViewedEntities = async () => {
+    const isLatest = startRequest();
     setIsLoading(true);
     setIsRefused(false);
     try {
@@ -61,13 +64,19 @@ const TopViewEntities: FC<Props> = ({ chartFilter }) => {
       };
       const response = await getAggregateChartData(params);
 
-      setMostViewedEntities(response.data ?? []);
+      if (isLatest()) {
+        setMostViewedEntities(response.data ?? []);
+      }
     } catch (error) {
-      setMostViewedEntities([]);
-      setIsRefused(isChartRefusedError(error));
-      showErrorToast(error as AxiosError);
+      if (isLatest()) {
+        setMostViewedEntities([]);
+        setIsRefused(isChartRefusedError(error));
+        showErrorToast(error as AxiosError);
+      }
     } finally {
-      setIsLoading(false);
+      if (isLatest()) {
+        setIsLoading(false);
+      }
     }
   };
 

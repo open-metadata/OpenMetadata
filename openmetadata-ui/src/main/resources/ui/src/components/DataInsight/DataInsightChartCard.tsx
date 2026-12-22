@@ -45,6 +45,7 @@ import {
   INCOMPLETE_DESCRIPTION_ADVANCE_SEARCH_FILTER,
   NO_OWNER_ADVANCE_SEARCH_FILTER,
 } from '../../constants/explore.constants';
+import { useLatestRequest } from '../../hooks/useLatestRequest';
 import { getLayoutGutter } from '../../utils/common/layout.utils';
 
 import { SystemChartType } from '../../enums/DataInsight.enum';
@@ -76,6 +77,7 @@ import { showErrorToast } from '../../utils/ToastUtils';
 import Searchbar from '../common/SearchBarComponent/SearchBar.component';
 import PageHeader from '../PageHeader/PageHeader.component';
 import { ChartEmptyState } from './ChartEmptyState';
+import { isCardRefused } from './DataInsightChartCard.utils';
 import DataInsightProgressBar from './DataInsightProgressBar';
 import { useDataInsightProvider } from './DataInsightProvider/DataInsightProvider';
 import EntitySummaryProgressBar from './EntitySummaryProgressBar.component';
@@ -306,25 +308,6 @@ const getCardDataState = ({
   };
 };
 
-const isCardRefused = ({
-  type,
-  isOwnChartRefused,
-  totalAssetsRefused,
-}: {
-  type: SystemChartType;
-  isOwnChartRefused: boolean;
-  totalAssetsRefused: boolean;
-}): boolean => {
-  const isTotalAssetsChart = type === SystemChartType.TotalDataAssets;
-  const usesTotalAssets =
-    isTotalAssetsChart || ABSOLUTE_VALUES_CHART[type] !== undefined;
-
-  return (
-    (!isTotalAssetsChart && isOwnChartRefused) ||
-    (usesTotalAssets && totalAssetsRefused)
-  );
-};
-
 const getProgressBarSuffix = (
   isPercentageGraph: boolean,
   type: SystemChartType
@@ -391,7 +374,9 @@ export const DataInsightChartCard = ({
   const [isFetching, setIsFetching] = useState<boolean>(!isTotalAssetsChart);
   const [isOwnChartRefused, setIsOwnChartRefused] = useState<boolean>(false);
   const isRefused = isCardRefused({
-    type,
+    isTotalAssetsChart,
+    usesTotalAssets:
+      isTotalAssetsChart || ABSOLUTE_VALUES_CHART[type] !== undefined,
     isOwnChartRefused,
     totalAssetsRefused: Boolean(totalAssetsRefused),
   });
@@ -536,8 +521,10 @@ export const DataInsightChartCard = ({
   }, [type, entitiesSummary]);
 
   const { t } = useTranslation();
+  const startRequest = useLatestRequest();
 
   const fetchData = useCallback(async () => {
+    const isLatest = startRequest();
     setIsFetching(true);
     setIsOwnChartRefused(false);
     try {
@@ -555,18 +542,25 @@ export const DataInsightChartCard = ({
         absoluteValuesChart &&
           getChartPreviewByName(absoluteValuesChart, params),
       ]);
-      if (absoluteValuesResponse) {
-        setAbsoluteValues(absoluteValuesResponse);
+      if (isLatest()) {
+        if (absoluteValuesResponse) {
+          setAbsoluteValues(absoluteValuesResponse);
+        }
+        setFetchedChartData(response);
       }
-      setFetchedChartData(response);
     } catch (error) {
-      setFetchedChartData(EMPTY_CHART_RESULT);
-      setIsOwnChartRefused(isChartRefusedError(error));
-      showErrorToast(error as AxiosError);
+      if (isLatest()) {
+        setFetchedChartData(EMPTY_CHART_RESULT);
+        setIsOwnChartRefused(isChartRefusedError(error));
+        showErrorToast(error as AxiosError);
+      }
     } finally {
-      setIsFetching(false);
+      if (isLatest()) {
+        setIsFetching(false);
+      }
     }
   }, [
+    startRequest,
     type,
     chartFilter.startTs,
     chartFilter.endTs,

@@ -13,6 +13,5 @@
 import { ChartNotAvailablePlaceholder } from './ChartNotAvailablePlaceholder';
 import { EmptyGraphPlaceholder } from './EmptyGraphPlaceholder';
 
-/** A chart with nothing to draw: refused for the caller, or without data. */
 export const ChartEmptyState = ({ isRefused }: { isRefused: boolean }) =>
   isRefused ? <ChartNotAvailablePlaceholder /> : <EmptyGraphPlaceholder />;

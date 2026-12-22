@@ -270,7 +270,6 @@ export const getQueryFilterForDataInsightChart = (
   });
 };
 
-/** True when the API refused the chart for the caller (HTTP 403). */
 export const isChartRefusedError = (error: unknown): boolean =>
   (error as AxiosError | undefined)?.response?.status ===
   ClientErrors.FORBIDDEN;

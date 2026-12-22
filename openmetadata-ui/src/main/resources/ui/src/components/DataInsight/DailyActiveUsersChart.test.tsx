@@ -84,4 +84,36 @@ describe('DailyActiveUsersChart', () => {
       screen.queryByTestId('chart-not-available-placeholder')
     ).not.toBeInTheDocument();
   });
+
+  it('keeps the newer data when an older request is refused after it', async () => {
+    let rejectOlder: (reason: unknown) => void = jest.fn();
+    (getAggregateChartData as jest.Mock)
+      .mockImplementationOnce(
+        () => new Promise((_, reject) => (rejectOlder = reject))
+      )
+      .mockResolvedValueOnce({
+        data: [{ timestamp: 1696118400000, activeUsers: 4 }],
+      });
+    let rerender: ReturnType<typeof render>['rerender'] = jest.fn();
+    await act(async () => {
+      ({ rerender } = render(
+        <DailyActiveUsersChart chartFilter={filter} selectedDays={7} />
+      ));
+    });
+    await act(async () => {
+      rerender(
+        <DailyActiveUsersChart
+          chartFilter={{ startTs: 3, endTs: 4 } as ChartFilter}
+          selectedDays={7}
+        />
+      );
+    });
+    await act(async () => rejectOlder({ response: { status: 403 } }));
+
+    expect(
+      screen.queryByTestId('chart-not-available-placeholder')
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('no-data-placeholder')).not.toBeInTheDocument();
+    expect(lastLineProps().xKey).toBe('timestamp');
+  });
 });

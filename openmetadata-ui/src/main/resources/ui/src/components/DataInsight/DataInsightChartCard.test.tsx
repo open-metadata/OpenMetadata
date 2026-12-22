@@ -27,6 +27,7 @@ import {
   getChartPreviewByName,
 } from '../../rest/DataInsightAPI';
 import { DataInsightChartCard } from './DataInsightChartCard';
+import { useDataInsightProvider } from './DataInsightProvider/DataInsightProvider';
 
 jest.mock('./DataInsightProvider/DataInsightProvider', () => ({
   useDataInsightProvider: jest.fn().mockReturnValue({
@@ -215,6 +216,38 @@ describe('DataInsightChartCard', () => {
     expect(
       screen.queryByTestId('chart-not-available-placeholder')
     ).not.toBeInTheDocument();
+  });
+
+  it('keeps the newer data when an older request is refused after it', async () => {
+    let rejectOlder: (reason: unknown) => void = jest.fn();
+    (getChartPreviewByName as jest.Mock)
+      .mockImplementationOnce(
+        () => new Promise((_, reject) => (rejectOlder = reject))
+      )
+      .mockResolvedValueOnce(mockChartResult);
+    const tierProps = { ...props, type: SystemChartType.TotalDataAssetsByTier };
+    let rerender: ReturnType<typeof render>['rerender'] = jest.fn();
+    await act(async () => {
+      ({ rerender } = render(<DataInsightChartCard {...tierProps} />, {
+        wrapper: MemoryRouter,
+      }));
+    });
+    (useDataInsightProvider as jest.Mock).mockReturnValue({
+      chartFilter: { startTs: 3, endTs: 4 },
+      selectedDaysFilter: 7,
+      kpi: { isLoading: false, data: [] },
+      entitiesSummary: {},
+    });
+    await act(async () => {
+      rerender(<DataInsightChartCard {...tierProps} />);
+    });
+    await act(async () => rejectOlder({ response: { status: 403 } }));
+
+    expect(
+      screen.queryByTestId('chart-not-available-placeholder')
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('no-data-placeholder')).not.toBeInTheDocument();
+    expect(lastLineProps().series).toHaveLength(2);
   });
 
   it('draws one line per entity, colours matching the side panel', async () => {
