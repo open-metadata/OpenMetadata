@@ -184,7 +184,10 @@ class TableDiffParamsSetter(RuntimeParameterSetter):
         partition_where_clause = (
             None
             if not (self.sampler.partition_details and self.sampler.partition_details.enablePartitioning)
-            else self.sampler.get_partitioned_query().whereclause.compile(compile_kwargs={"literal_binds": True})
+            else self.sampler.get_partitioned_query().whereclause.compile(
+                dialect=self.sampler.connection.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
         )
         where_clauses = [param_where_clause, partition_where_clause]
         where_clauses = [x for x in where_clauses if x]
