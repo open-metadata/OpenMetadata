@@ -303,7 +303,11 @@ export const selectStyleIcon = async (
   await page.getByRole('button', { name: iconName, exact: true }).click();
 };
 
-const fillStyleIconUrl = async (page: Page, form: Locator, iconUrl: string) => {
+export const fillStyleIconUrl = async (
+  page: Page,
+  form: Locator,
+  iconUrl: string
+) => {
   await form.getByTestId('icon-picker-btn').click();
   await page.getByRole('tab', { name: 'URL' }).click();
 

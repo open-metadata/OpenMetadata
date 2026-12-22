@@ -205,7 +205,10 @@ public class OpenMetadataOperations implements Callable<Integer> {
   private static final long NOT_A_DOMAIN_LINEAGE_REINDEX = -1;
   private static final Duration DEPLOY_CONNECT_TIMEOUT = Duration.ofSeconds(30);
   private static final Duration MIN_DEPLOY_CHUNK_TIMEOUT = Duration.ofMinutes(2);
+  private static final String STATUS_DEPLOYED = "DEPLOYED";
   private static final String STATUS_FAILED = "FAILED";
+  private static final String STATUS_UNKNOWN = "UNKNOWN";
+  private static final String STATUS_NO_RESPONSE = "NO_RESPONSE";
   private static final String STATUS_SKIPPED_DELETED_SERVICE = "SKIPPED - service is soft-deleted";
   private static final int STATUS_COLUMN_INDEX = 3;
   private static final int EXIT_KEY_MISMATCH = 2;
@@ -3646,29 +3649,19 @@ public class OpenMetadataOperations implements Callable<Integer> {
       LOG.info("Completed bulk deployment of {} pipelines", totalPipelines);
     } catch (Exception e) {
       LOG.error("Failed to deploy pipelines via API", e);
-      // Mark all pipelines as failed
-      for (IngestionPipeline pipeline : pipelines) {
-        pipelineStatuses.add(
-            Arrays.asList(
-                pipeline.getName(),
-                pipeline.getPipelineType().value(),
-                pipeline.getService().getName(),
-                "FAILED - " + e.getMessage()));
-      }
+      recordChunkStatus(pipelines, pipelineStatuses, STATUS_FAILED + " - " + e.getMessage());
     }
   }
 
-  private void deployPipelineChunk(
-      DeployRequest deployRequest,
-      List<IngestionPipeline> pipelineChunk,
-      List<List<String>> pipelineStatuses) {
+  static void deployPipelineChunk(
+      final DeployRequest deployRequest,
+      final List<IngestionPipeline> pipelineChunk,
+      final List<List<String>> pipelineStatuses) {
     final String serverUrl = deployRequest.serverUrl();
     try {
-      // Collect pipeline IDs for this chunk
       List<UUID> pipelineIds =
           pipelineChunk.stream().map(IngestionPipeline::getId).collect(Collectors.toList());
 
-      // Make bulk deploy API call for this chunk
       String jsonBody = JsonUtils.pojoToJson(pipelineIds);
       String normalizedServerUrl =
           serverUrl != null && serverUrl.endsWith("/")
@@ -3689,32 +3682,16 @@ public class OpenMetadataOperations implements Callable<Integer> {
 
       if (response.statusCode() == 200) {
         LOG.debug("Chunk deployment completed successfully");
-        // Parse response and update status table for this chunk
         updatePipelineStatuses(pipelineChunk, response.body(), pipelineStatuses);
       } else {
         LOG.error(
             "Chunk deployment failed with status: {} - {}", response.statusCode(), response.body());
-        // Mark chunk pipelines as failed
-        for (IngestionPipeline pipeline : pipelineChunk) {
-          pipelineStatuses.add(
-              Arrays.asList(
-                  pipeline.getName(),
-                  pipeline.getPipelineType().value(),
-                  pipeline.getService().getName(),
-                  "FAILED - HTTP " + response.statusCode()));
-        }
+        recordChunkStatus(
+            pipelineChunk, pipelineStatuses, STATUS_FAILED + " - HTTP " + response.statusCode());
       }
     } catch (Exception e) {
       LOG.error("Failed to deploy pipeline chunk", e);
-      // Mark chunk pipelines as failed
-      for (IngestionPipeline pipeline : pipelineChunk) {
-        pipelineStatuses.add(
-            Arrays.asList(
-                pipeline.getName(),
-                pipeline.getPipelineType().value(),
-                pipeline.getService().getName(),
-                "FAILED - " + e));
-      }
+      recordChunkStatus(pipelineChunk, pipelineStatuses, STATUS_FAILED + " - " + e);
     }
   }
 
@@ -3747,12 +3724,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
         .get(true)
         .forEach(
             pipeline ->
-                pipelineStatuses.add(
-                    Arrays.asList(
-                        pipeline.getName(),
-                        pipeline.getPipelineType().value(),
-                        pipeline.getService().getName(),
-                        STATUS_SKIPPED_DELETED_SERVICE)));
+                pipelineStatuses.add(pipelineStatusRow(pipeline, STATUS_SKIPPED_DELETED_SERVICE)));
     return byServiceDeleted.get(false);
   }
 
@@ -3762,11 +3734,15 @@ public class OpenMetadataOperations implements Callable<Integer> {
   }
 
   static boolean hasDeployFailures(final List<List<String>> pipelineStatuses) {
-    return pipelineStatuses.stream()
-        .anyMatch(status -> status.get(STATUS_COLUMN_INDEX).startsWith(STATUS_FAILED));
+    return pipelineStatuses.stream().anyMatch(OpenMetadataOperations::isDeployFailure);
   }
 
-  private record DeployRequest(
+  private static boolean isDeployFailure(final List<String> row) {
+    final String status = row.get(STATUS_COLUMN_INDEX);
+    return !STATUS_DEPLOYED.equals(status) && !STATUS_SKIPPED_DELETED_SERVICE.equals(status);
+  }
+
+  record DeployRequest(
       HttpClient client, String jwtToken, String serverUrl, Duration chunkTimeout) {}
 
   private <T> List<List<T>> chunkList(List<T> list, int chunkSize) {
@@ -3828,19 +3804,40 @@ public class OpenMetadataOperations implements Callable<Integer> {
     return null;
   }
 
-  private void updatePipelineStatuses(
-      List<IngestionPipeline> pipelines, String responseBody, List<List<String>> pipelineStatuses) {
+  static void updatePipelineStatuses(
+      final List<IngestionPipeline> pipelines,
+      final String responseBody,
+      final List<List<String>> pipelineStatuses) {
     try {
-      // Parse the bulk deploy response to typed PipelineServiceClientResponse objects
-      List<PipelineServiceClientResponse> responses =
+      final List<PipelineServiceClientResponse> responses =
           JsonUtils.readValue(
               responseBody, new TypeReference<List<PipelineServiceClientResponse>>() {});
+      if (responses == null) {
+        recordChunkStatus(pipelines, pipelineStatuses, STATUS_FAILED);
+      } else {
+        logDeployResponses(pipelines, responses);
+        for (int i = 0; i < pipelines.size(); i++) {
+          final PipelineServiceClientResponse response =
+              i < responses.size() ? responses.get(i) : null;
+          pipelineStatuses.add(pipelineStatusRow(pipelines.get(i), formatDeployStatus(response)));
+        }
+      }
+    } catch (Exception e) {
+      LOG.warn("Failed to parse bulk deploy response, using default status", e);
+      recordChunkStatus(pipelines, pipelineStatuses, STATUS_FAILED);
+    }
+  }
 
-      // Log the parsed responses for debugging
-      LOG.info("Received {} deployment responses", responses.size());
-      for (int i = 0; i < responses.size(); i++) {
-        PipelineServiceClientResponse response = responses.get(i);
-        String pipelineName = i < pipelines.size() ? pipelines.get(i).getName() : "unknown";
+  private static void logDeployResponses(
+      final List<IngestionPipeline> pipelines,
+      final List<PipelineServiceClientResponse> responses) {
+    LOG.info("Received {} deployment responses", responses.size());
+    for (int i = 0; i < responses.size(); i++) {
+      final PipelineServiceClientResponse response = responses.get(i);
+      final String pipelineName = i < pipelines.size() ? pipelines.get(i).getName() : "unknown";
+      if (response == null) {
+        LOG.info("Pipeline {}: response=null", pipelineName);
+      } else {
         LOG.info(
             "Pipeline {}: code={}, platform={}, reason={}",
             pipelineName,
@@ -3848,47 +3845,43 @@ public class OpenMetadataOperations implements Callable<Integer> {
             response.getPlatform(),
             response.getReason() != null ? response.getReason() : "N/A");
       }
+    }
+  }
 
-      // Correlate responses with pipelines by position (assuming same order)
-      for (int i = 0; i < pipelines.size(); i++) {
-        IngestionPipeline pipeline = pipelines.get(i);
-        String status;
-
-        if (i < responses.size()) {
-          PipelineServiceClientResponse response = responses.get(i);
-          Integer code = response.getCode();
-          String reason = response.getReason();
-
-          if (code != null && (code == 200 || code == 201)) {
-            status = "DEPLOYED";
-          } else if (code != null) {
-            status = "FAILED - " + code + (reason != null ? ": " + reason : "");
-          } else {
-            status = "UNKNOWN";
-          }
-        } else {
-          status = "NO_RESPONSE";
-        }
-
-        pipelineStatuses.add(
-            Arrays.asList(
-                pipeline.getName(),
-                pipeline.getPipelineType().value(),
-                pipeline.getService().getName(),
-                status));
-      }
-    } catch (Exception e) {
-      LOG.warn("Failed to parse bulk deploy response, using default status", e);
-      // Fallback to showing all as failed in display
-      for (IngestionPipeline pipeline : pipelines) {
-        pipelineStatuses.add(
-            Arrays.asList(
-                pipeline.getName(),
-                pipeline.getPipelineType().value(),
-                pipeline.getService().getName(),
-                "FAILED"));
+  private static String formatDeployStatus(final PipelineServiceClientResponse response) {
+    final String status;
+    if (response == null) {
+      status = STATUS_NO_RESPONSE;
+    } else {
+      final Integer code = response.getCode();
+      if (code == null) {
+        status = STATUS_UNKNOWN;
+      } else if (code == 200 || code == 201) {
+        status = STATUS_DEPLOYED;
+      } else {
+        final String reason = response.getReason();
+        status = STATUS_FAILED + " - " + code + (reason != null ? ": " + reason : "");
       }
     }
+    return status;
+  }
+
+  private static void recordChunkStatus(
+      final List<IngestionPipeline> pipelines,
+      final List<List<String>> pipelineStatuses,
+      final String status) {
+    for (IngestionPipeline pipeline : pipelines) {
+      pipelineStatuses.add(pipelineStatusRow(pipeline, status));
+    }
+  }
+
+  private static List<String> pipelineStatusRow(
+      final IngestionPipeline pipeline, final String status) {
+    return Arrays.asList(
+        pipeline.getName(),
+        pipeline.getPipelineType().value(),
+        pipeline.getService().getName(),
+        status);
   }
 
   private OpenMetadataApplicationConfig loadApplicationConfig() throws Exception {

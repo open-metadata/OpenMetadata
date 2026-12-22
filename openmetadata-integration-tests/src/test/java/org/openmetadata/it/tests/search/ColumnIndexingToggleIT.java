@@ -11,9 +11,9 @@ import java.util.List;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.search.IndexAliasInspector;
 import org.openmetadata.it.search.ReindexHelpers;
@@ -24,6 +24,7 @@ import org.openmetadata.it.search.SearchQueryHelper;
 import org.openmetadata.it.search.SearchSettingsTestHelper;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.search.SearchSettings;
@@ -38,10 +39,11 @@ import org.openmetadata.service.Entity;
  * deletes the column index, and tables keep indexing and column searches keep answering without
  * it. Turning it back on recreates the index, and new tables get their column documents again.
  *
- * <p>Mutates the global SearchSettings and deletes a shared index, so it is {@link Isolated} and
- * lives with the other server-global search ITs in the serial search-it lane.
+ * <p>Mutates the global SearchSettings and deletes a shared index, so it needs the
+ * search cluster to itself and runs with the other server-global search ITs in the serial search-it
+ * suite.
  */
-@Isolated
+@Tag(TestLane.SEARCH_CLUSTER)
 @ExtendWith(TestNamespaceExtension.class)
 class ColumnIndexingToggleIT {
 

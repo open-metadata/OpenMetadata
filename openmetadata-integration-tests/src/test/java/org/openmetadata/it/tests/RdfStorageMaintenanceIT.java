@@ -38,11 +38,10 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.bootstrap.FusekiTestImage;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.RdfInfraDAOs.RdfReindexLockDAO;
@@ -64,10 +63,17 @@ import org.testcontainers.containers.GenericContainer;
  * Storage maintenance against real MySQL/PostgreSQL and Fuseki: a compaction or clear pauses
  * writes to the serving dataset, queued writes wait without using a delivery attempt or reading as
  * degraded, and they are all applied once the pause ends.
+ *
+ * <p>Runs alone in the rdf lane's isolated fork ({@link TestLane#SERIAL}): a serving writer waits
+ * for a pause for {@code
+ * WRITER_WAIT} of wall-clock time, so the test must release its pause within that wait. The JVM and
+ * host it shares with the server's classes are the shared state: next to the large pack import of
+ * RdfLibraryPackActivationIT, the steps before the release took 7 to 10 seconds instead of 2, and
+ * the writer gave up.
  */
-@Tag("rdf")
+@Tag(TestLane.RDF)
+@Tag(TestLane.SERIAL)
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")
-@Execution(ExecutionMode.SAME_THREAD)
 public class RdfStorageMaintenanceIT {
   private static final ReleaseGraphs NO_RELEASES =
       release -> {

@@ -12,6 +12,7 @@
 
 import time
 from collections import Counter
+from dataclasses import replace
 
 import pytest
 
@@ -22,10 +23,11 @@ from metadata.generated.schema.type.basic import Timestamp
 from metadata.utils.time_utils import datetime_to_timestamp
 
 from ..features.database.entities import entity_exists
-from ..features.database.pipelines import MetadataPipeline, ProfilerPipeline
+from ..features.database.pipelines import AutoClassificationPipeline, MetadataPipeline, ProfilerPipeline
 from ..features.database.profiles import column_has_metrics, table_has_row_count
+from ..features.database.samples import sample_query
 from ..runtime import expect
-from .checks import partition_query, system_profile_query, table_is_day_partitioned
+from .checks import native_samples_match, partition_query, system_profile_query, table_is_day_partitioned
 from .source import wait_for_dml_jobs_visible
 
 _ALL_PROFILER_METRICS = [
@@ -56,8 +58,9 @@ _ALL_PROFILER_METRICS = [
 ]
 
 
-def profiler_options(metrics=None):
+def profiler_options(metrics=None, *, include_views=False):
     return ProfilerPipeline(
+        includeViews=include_views,
         metrics=metrics or _ALL_PROFILER_METRICS,
         profileSampleConfig={
             "sampleConfigType": "STATIC",
@@ -97,6 +100,45 @@ def test_profiler_metrics(cli, bigquery):
     expect.poll(bigquery.profile_query("customers")).satisfies(
         column_has_metrics("first_name", valuesCount=5, nullCount=0, minLength=3, maxLength=7)
     )
+
+
+@pytest.mark.e2e_contract("profile.views")
+def test_profiler_profiles_views(cli, bigquery):
+    """v1 profiled the owned view, because its schema include also turned on includeViews."""
+    view = "customer_txn_summary"
+    filters = _only(view)
+    cli.run(bigquery.invocation(MetadataPipeline(includeStoredProcedures=False), filters=filters))
+    expect.poll(bigquery.table_query(view)).satisfies(entity_exists)
+    cli.run(bigquery.invocation(profiler_options(include_views=True), filters=filters))
+    expect.poll(bigquery.profile_query(view)).satisfies(table_has_row_count(5))
+    # One row per customer, and each of the five transactions belongs to one of them.
+    expect.poll(bigquery.profile_query(view)).satisfies(
+        column_has_metrics("customer_id", valuesCount=5, nullCount=0, min=1, max=5, sum=15)
+    )
+    expect.poll(bigquery.profile_query(view)).satisfies(column_has_metrics("txn_count", sum=5))
+
+
+@pytest.mark.e2e_contract("profile.multi-project")
+def test_profiler_and_sampler_read_the_second_project(cli, bigquery, bigquery_secondary_source):
+    """v1's multi-project suite profiled and sampled the second project, with no billingProjectId."""
+    secondary = replace(bigquery, source=bigquery_secondary_source)
+    sources = (bigquery.source, bigquery_secondary_source)
+    filters = {"tableFilterPattern": {"includes": ["^(customers|all_types)$"]}}
+    cli.run(bigquery.invocation(MetadataPipeline(includeStoredProcedures=False), filters=filters, sources=sources))
+    table = expect.poll(secondary.table_query("all_types")).satisfies(entity_exists)
+    cli.run(bigquery.invocation(profiler_options(), filters=_only("customers"), sources=sources))
+    expect.poll(secondary.profile_query("customers")).satisfies(table_has_row_count(5))
+    expect.poll(secondary.profile_query("customers")).satisfies(
+        column_has_metrics("credit_score", valuesCount=5, nullCount=0, min=600, max=750, sum=3400)
+    )
+    cli.run(
+        bigquery.invocation(
+            AutoClassificationPipeline(storeSampleData=True, enableAutoClassification=False, sampleDataCount=10),
+            filters=_only("all_types"),
+            sources=sources,
+        )
+    )
+    expect.poll(sample_query(bigquery.om, table)).satisfies(native_samples_match)
 
 
 @pytest.mark.e2e_contract("profile.system")
@@ -155,7 +197,7 @@ def test_system_profile_attributes_dml_to_its_table(cli, bigquery, bigquery_prof
     expect.poll(read_profiles).satisfies(matches_events(*original))
 
     expanded = bigquery.invocation(options, filters=filters)
-    expanded.config["source"]["serviceConnection"]["config"]["systemMetricsJobProjectIds"] = [primary.project_id]
+    expanded.config["source"]["sourceConfig"]["config"]["systemMetricsJobProjectIds"] = [primary.project_id]
     expected = matches_events(
         *original,
         (datetime_to_timestamp(updated.started, milliseconds=True), DmlOperationType.UPDATE, 1),
