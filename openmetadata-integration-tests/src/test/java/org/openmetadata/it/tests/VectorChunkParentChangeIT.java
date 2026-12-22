@@ -388,20 +388,23 @@ class VectorChunkParentChangeIT {
     awaitChunks(List.of(sub));
     awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(sub));
     provider.refuseTextHolding(ns.shortPrefix("rf_sub"));
+    try {
+      rename("domains", top, ns.shortPrefix("rf_top_renamed"));
 
-    rename("domains", top, ns.shortPrefix("rf_top_renamed"));
+      final String newSubFqn = fqnOf(DOMAINS_PATH, sub);
+      assertNotEquals(oldSubFqn, newSubFqn, "the sub-domain takes a new name");
+      awaitEveryChunkNamed(sub, newSubFqn);
+      awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(sub));
 
-    final String newSubFqn = fqnOf(DOMAINS_PATH, sub);
-    assertNotEquals(oldSubFqn, newSubFqn, "the sub-domain takes a new name");
-    awaitEveryChunkNamed(sub, newSubFqn);
-    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(sub));
+      nameEveryChunkWithAStaleHeader(sub, oldSubFqn);
+      SearchIndexRetryQueue.enqueue(
+          sub, newSubFqn, Entity.DOMAIN, "the rewrite of the sub-domain's chunks failed");
 
-    nameEveryChunkWithAStaleHeader(sub, oldSubFqn);
-    SearchIndexRetryQueue.enqueue(
-        sub, newSubFqn, Entity.DOMAIN, "the rewrite of the sub-domain's chunks failed");
-
-    awaitEveryChunkNamed(sub, newSubFqn);
-    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(sub));
+      awaitEveryChunkNamed(sub, newSubFqn);
+      awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(sub));
+    } finally {
+      provider.refuseTextHolding(null);
+    }
   }
 
   /** What a rename renames: a tag, a classification (every tag under it), or a glossary term. */
