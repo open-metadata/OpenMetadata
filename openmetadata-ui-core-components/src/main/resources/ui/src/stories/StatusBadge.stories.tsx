@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { BadgeColors } from '../components/base/badges/badge-types';
 import { Badge } from '../components/base/badges/badges';
 

@@ -1,5 +1,7 @@
 package org.openmetadata.mcp.tools;
 
+import static org.openmetadata.schema.type.MetadataOperation.VIEW_BASIC;
+
 import com.google.common.annotations.VisibleForTesting;
 import java.util.Map;
 import java.util.Optional;
@@ -10,16 +12,14 @@ import org.openmetadata.mcp.util.PageCursor;
 import org.openmetadata.mcp.util.ResponseBudget;
 import org.openmetadata.schema.tests.TestPlatform;
 import org.openmetadata.schema.type.Include;
-import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.TestDefinitionRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.EntityTypeAccess;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
-import org.openmetadata.service.security.policyevaluator.OperationContext;
-import org.openmetadata.service.security.policyevaluator.ResourceContext;
 
 @Slf4j
 public class TestDefinitionsTool implements McpTool {
@@ -33,21 +33,21 @@ public class TestDefinitionsTool implements McpTool {
       Authorizer authorizer,
       CatalogSecurityContext catalogSecurityContext,
       Map<String, Object> params) {
-    authorizer.authorize(
-        catalogSecurityContext,
-        new OperationContext(Entity.TEST_DEFINITION, MetadataOperation.VIEW_BASIC),
-        new ResourceContext<>(Entity.TEST_DEFINITION));
+    EntityTypeAccess.authorizeSomeEntities(
+        authorizer, catalogSecurityContext, Entity.TEST_DEFINITION, VIEW_BASIC);
     int limit = resolveLimit(params);
     String entityType = stringParam(params, "entityType", DEFAULT_ENTITY_TYPE);
     String testPlatform = stringParam(params, "testPlatform", TestPlatform.OPEN_METADATA.value());
+    ReadableTestDefinitions definitions =
+        new ReadableTestDefinitions(
+            authorizer, catalogSecurityContext, buildFilter(entityType, testPlatform));
     String after = keysetCursorOrAfter(params);
     LOG.info(
         "Listing test definitions for entityType: {}, testPlatform: {}, limit: {}",
         entityType,
         testPlatform,
         limit);
-    Map<String, Object> page =
-        listWithinBudget(buildFilter(entityType, testPlatform), limit, after);
+    Map<String, Object> page = listWithinBudget(definitions, limit, after);
     attachPagingContract(page);
     return page;
   }
@@ -101,27 +101,20 @@ public class TestDefinitionsTool implements McpTool {
 
   /**
    * Keeps the page under the dispatch-level size cap by requesting fewer test definitions, never by
-   * mangling the ones returned. Because {@code listAfter} produces the {@code after} cursor for the
-   * exact window it returns, shrinking the limit and refetching keeps native cursor pagination
-   * consistent (no test definition is skipped on the next page).
+   * mangling the ones returned. Each page carries the cursor for the exact window it returns, so
+   * shrinking the limit and refetching keeps cursor pagination consistent (no test definition is
+   * skipped on the next page).
    */
-  private static Map<String, Object> listWithinBudget(ListFilter filter, int limit, String after) {
-    TestDefinitionRepository repository =
-        (TestDefinitionRepository) Entity.getEntityRepository(Entity.TEST_DEFINITION);
+  private static Map<String, Object> listWithinBudget(
+      ReadableTestDefinitions definitions, int limit, String after) {
     long budget = ResponseBudget.defaultBudgetChars();
     int pageLimit = limit;
-    Map<String, Object> page = listPage(repository, filter, pageLimit, after);
+    Map<String, Object> page = JsonUtils.getMap(definitions.page(pageLimit, after));
     while (pageLimit > 1 && McpResponseTrim.serializedLength(page) > budget) {
       pageLimit = pageLimit / 2;
-      page = listPage(repository, filter, pageLimit, after);
+      page = JsonUtils.getMap(definitions.page(pageLimit, after));
     }
     return page;
-  }
-
-  private static Map<String, Object> listPage(
-      TestDefinitionRepository repository, ListFilter filter, int limit, String after) {
-    return JsonUtils.getMap(
-        repository.listAfter(null, repository.getFields("*"), filter, limit, after));
   }
 
   @Override

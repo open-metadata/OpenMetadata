@@ -80,35 +80,277 @@
   "mappings": {
     "dynamic": false,
     "properties": {
-      "id": {"type": "text", "fields": {"keyword": {"type": "keyword", "ignore_above": 256}}},
-      "name": {"type": "keyword", "fields": {"keyword": {"type": "keyword", "ignore_above": 256, "normalizer": "lowercase_normalizer"}, "ngram": {"type": "text", "analyzer": "om_ngram"}, "compound": {"type": "text", "analyzer": "om_compound_analyzer"}}},
-      "displayName": {"type": "text", "analyzer": "ik_max_word", "search_analyzer": "ik_smart", "fields": {"keyword": {"type": "keyword", "normalizer": "lowercase_normalizer", "ignore_above": 256}, "actualCase": {"type": "keyword", "ignore_above": 256}, "ngram": {"type": "text", "analyzer": "om_ngram"}, "compound": {"type": "text", "analyzer": "om_compound_analyzer"}}},
-      "description": {"type": "text", "analyzer": "ik_max_word", "search_analyzer": "ik_smart", "similarity": "boolean"},
-      "fullyQualifiedName": {"type": "keyword", "normalizer": "lowercase_normalizer"},
-      "fqnHash": {"type": "keyword"},
-      "synonyms": {"type": "text", "analyzer": "ik_max_word", "search_analyzer": "ik_smart", "fields": {"keyword": {"type": "keyword", "ignore_above": 256}, "ngram": {"type": "text", "analyzer": "om_ngram"}}},
-      "owners": {"type": "nested", "properties": {"id": {"type": "keyword", "fields": {"keyword": {"type": "keyword", "ignore_above": 36}}}, "type": {"type": "keyword"}, "name": {"type": "keyword", "normalizer": "lowercase_normalizer", "fields": {"keyword": {"type": "keyword", "ignore_above": 256}}}, "displayName": {"type": "keyword", "fields": {"keyword": {"type": "keyword", "normalizer": "lowercase_normalizer", "ignore_above": 256}}}, "fullyQualifiedName": {"type": "text"}, "description": {"type": "text"}, "deleted": {"type": "boolean"}, "href": {"type": "text"}}},
-      "ownerName": {"type": "keyword", "normalizer": "lowercase_normalizer"},
-      "ownerDisplayName": {"type": "keyword", "normalizer": "lowercase_normalizer"},
-      "domains": {"properties": {"id": {"type": "keyword", "fields": {"keyword": {"type": "keyword", "ignore_above": 36}}}, "type": {"type": "keyword"}, "name": {"type": "keyword", "fields": {"keyword": {"type": "keyword", "ignore_above": 256}}}, "displayName": {"type": "keyword", "fields": {"keyword": {"type": "keyword", "normalizer": "lowercase_normalizer", "ignore_above": 256}, "ngram": {"type": "text", "analyzer": "om_ngram"}}}, "fullyQualifiedName": {"type": "keyword"}, "description": {"type": "text"}, "deleted": {"type": "boolean"}, "href": {"type": "text"}}},
-      "entityType": {"type": "keyword"},
-      "deleted": {"type": "boolean"},
-      "updatedAt": {"type": "date", "format": "epoch_second"},
-      "fingerprint": {"type": "keyword"},
-      "textToLLMContext": {"type": "text"},
-      "textToEmbed": {"type": "text"},
-      "chunkIndex": {"type": "integer"},
-      "chunkCount": {"type": "integer"},
-      "parentId": {"type": "keyword"},
-      "ontology": {"properties": {"id": {"type": "keyword"}, "type": {"type": "keyword"}, "name": {"type": "keyword"}, "fullyQualifiedName": {"type": "keyword"}, "displayName": {"type": "text"}}},
-      "kind": {"type": "keyword"},
-      "conceptType": {"type": "keyword"},
-      "iri": {"type": "keyword"},
-      "domain": {"type": "keyword"},
-      "range": {"type": "keyword"},
-      "domainLabels": {"type": "text", "analyzer": "ik_max_word", "search_analyzer": "ik_smart", "similarity": "boolean"},
-      "rangeLabels": {"type": "text", "analyzer": "ik_max_word", "search_analyzer": "ik_smart", "similarity": "boolean"},
-      "boundAssetIds": {"type": "keyword", "index": false, "doc_values": false}
+      "id": {
+        "type": "text",
+        "fields": {
+          "keyword": {
+            "type": "keyword",
+            "ignore_above": 256
+          }
+        }
+      },
+      "name": {
+        "type": "keyword",
+        "fields": {
+          "keyword": {
+            "type": "keyword",
+            "ignore_above": 256,
+            "normalizer": "lowercase_normalizer"
+          },
+          "ngram": {
+            "type": "text",
+            "analyzer": "om_ngram"
+          },
+          "compound": {
+            "type": "text",
+            "analyzer": "om_compound_analyzer"
+          }
+        }
+      },
+      "displayName": {
+        "type": "text",
+        "analyzer": "ik_max_word",
+        "search_analyzer": "ik_smart",
+        "fields": {
+          "keyword": {
+            "type": "keyword",
+            "normalizer": "lowercase_normalizer",
+            "ignore_above": 256
+          },
+          "actualCase": {
+            "type": "keyword",
+            "ignore_above": 256
+          },
+          "ngram": {
+            "type": "text",
+            "analyzer": "om_ngram"
+          },
+          "compound": {
+            "type": "text",
+            "analyzer": "om_compound_analyzer"
+          }
+        }
+      },
+      "description": {
+        "type": "text",
+        "analyzer": "ik_max_word",
+        "search_analyzer": "ik_smart",
+        "similarity": "boolean"
+      },
+      "fullyQualifiedName": {
+        "type": "keyword",
+        "normalizer": "lowercase_normalizer"
+      },
+      "fqnHash": {
+        "type": "keyword"
+      },
+      "synonyms": {
+        "type": "text",
+        "analyzer": "ik_max_word",
+        "search_analyzer": "ik_smart",
+        "fields": {
+          "keyword": {
+            "type": "keyword",
+            "ignore_above": 256
+          },
+          "ngram": {
+            "type": "text",
+            "analyzer": "om_ngram"
+          }
+        }
+      },
+      "owners": {
+        "type": "nested",
+        "properties": {
+          "id": {
+            "type": "keyword",
+            "fields": {
+              "keyword": {
+                "type": "keyword",
+                "ignore_above": 36
+              }
+            }
+          },
+          "type": {
+            "type": "keyword"
+          },
+          "name": {
+            "type": "keyword",
+            "normalizer": "lowercase_normalizer",
+            "fields": {
+              "keyword": {
+                "type": "keyword",
+                "ignore_above": 256
+              }
+            }
+          },
+          "displayName": {
+            "type": "keyword",
+            "fields": {
+              "keyword": {
+                "type": "keyword",
+                "normalizer": "lowercase_normalizer",
+                "ignore_above": 256
+              }
+            }
+          },
+          "fullyQualifiedName": {
+            "type": "text"
+          },
+          "description": {
+            "type": "text"
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "href": {
+            "type": "text"
+          }
+        }
+      },
+      "ownerName": {
+        "type": "keyword",
+        "normalizer": "lowercase_normalizer"
+      },
+      "ownerDisplayName": {
+        "type": "keyword",
+        "normalizer": "lowercase_normalizer"
+      },
+      "domains": {
+        "properties": {
+          "id": {
+            "type": "keyword",
+            "fields": {
+              "keyword": {
+                "type": "keyword",
+                "ignore_above": 36
+              }
+            }
+          },
+          "type": {
+            "type": "keyword"
+          },
+          "name": {
+            "type": "keyword",
+            "fields": {
+              "keyword": {
+                "type": "keyword",
+                "ignore_above": 256
+              }
+            }
+          },
+          "displayName": {
+            "type": "keyword",
+            "fields": {
+              "keyword": {
+                "type": "keyword",
+                "normalizer": "lowercase_normalizer",
+                "ignore_above": 256
+              },
+              "ngram": {
+                "type": "text",
+                "analyzer": "om_ngram"
+              }
+            }
+          },
+          "fullyQualifiedName": {
+            "type": "keyword"
+          },
+          "description": {
+            "type": "text"
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "href": {
+            "type": "text"
+          }
+        }
+      },
+      "entityType": {
+        "type": "keyword"
+      },
+      "deleted": {
+        "type": "boolean"
+      },
+      "updatedAt": {
+        "type": "date",
+        "format": "epoch_second"
+      },
+      "fingerprint": {
+        "type": "keyword"
+      },
+      "textToLLMContext": {
+        "type": "text"
+      },
+      "textToEmbed": {
+        "type": "text"
+      },
+      "chunkIndex": {
+        "type": "integer"
+      },
+      "chunkCount": {
+        "type": "integer"
+      },
+      "parentId": {
+        "type": "keyword"
+      },
+      "ontology": {
+        "properties": {
+          "id": {
+            "type": "keyword"
+          },
+          "type": {
+            "type": "keyword"
+          },
+          "name": {
+            "type": "keyword"
+          },
+          "fullyQualifiedName": {
+            "type": "keyword"
+          },
+          "displayName": {
+            "type": "text"
+          }
+        }
+      },
+      "kind": {
+        "type": "keyword"
+      },
+      "conceptType": {
+        "type": "keyword"
+      },
+      "iri": {
+        "type": "keyword"
+      },
+      "domain": {
+        "type": "keyword"
+      },
+      "range": {
+        "type": "keyword"
+      },
+      "domainLabels": {
+        "type": "text",
+        "analyzer": "ik_max_word",
+        "search_analyzer": "ik_smart",
+        "similarity": "boolean"
+      },
+      "rangeLabels": {
+        "type": "text",
+        "analyzer": "ik_max_word",
+        "search_analyzer": "ik_smart",
+        "similarity": "boolean"
+      },
+      "boundAssetIds": {
+        "type": "keyword",
+        "index": false,
+        "doc_values": false
+      },
+      "boundAssets": {
+        "type": "keyword",
+        "index": false,
+        "doc_values": false
+      }
     }
   }
 }

@@ -128,6 +128,8 @@ const autoPilotAction = {
   isDisabled: true,
 };
 
+const mockIngestionPageChange = jest.fn();
+
 const agentsState = {
   agentCounts: {
     [ServiceAgentSubTabs.METADATA]: 3,
@@ -139,6 +141,9 @@ const agentsState = {
     { id: 'app-1' },
     { id: 'app-2' },
   ] as CollateAgentAutomation[],
+  ingestionPagingInfo: {
+    handlePageChange: mockIngestionPageChange,
+  } as unknown as UsePagingInterface,
   ingestionPipelines: [{ id: 'pipeline-1' }] as IngestionPipeline[],
   isCollateAgentLoading: false,
   isIngestionPipelineFirstLoad: false,
@@ -261,6 +266,14 @@ describe('ServiceAgentsTab', () => {
           collateAgentsList: agentsState.collateAgentsList,
         })
       );
+    });
+
+    it('starts the other list on its first page when the sub-tab changes', () => {
+      renderTab();
+
+      fireEvent.click(screen.getByTestId('collateAI-sub-tab'));
+
+      expect(mockIngestionPageChange).toHaveBeenCalledWith(1);
     });
 
     it('asks for the AI list only, from the AI sub-tab', () => {

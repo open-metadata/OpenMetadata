@@ -1,0 +1,51 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/createOntologyShape.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CreateOntologyShapeRequest",
+  "description": "Create or update an ontology shape.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.CreateOntologyShape",
+  "javaInterfaces": [
+    "org.openmetadata.schema.CreateEntity"
+  ],
+  "properties": {
+    "name": {
+      "$ref": "../../type/basic.json#/definitions/entityName"
+    },
+    "displayName": {
+      "type": "string"
+    },
+    "description": {
+      "$ref": "../../type/basic.json#/definitions/markdown"
+    },
+    "ontology": {
+      "$ref": "../../type/basic.json#/definitions/fullyQualifiedEntityName"
+    },
+    "targetConcept": {
+      "$ref": "../../type/ontologyIri.json"
+    },
+    "severity": {
+      "$ref": "../../entity/data/ontologyShape.json#/definitions/severity"
+    },
+    "constraints": {
+      "type": "array",
+      "items": {
+        "$ref": "../../type/ontologyShapeConstraint.json"
+      }
+    },
+    "owners": {
+      "$ref": "../../type/entityReferenceList.json"
+    },
+    "provider": {
+      "$ref": "../../type/basic.json#/definitions/providerType"
+    }
+  },
+  "required": [
+    "name",
+    "displayName",
+    "description",
+    "ontology",
+    "targetConcept"
+  ],
+  "additionalProperties": false
+}

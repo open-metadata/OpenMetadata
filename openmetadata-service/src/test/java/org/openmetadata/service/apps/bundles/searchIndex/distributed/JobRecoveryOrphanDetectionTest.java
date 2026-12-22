@@ -42,6 +42,8 @@ class JobRecoveryOrphanDetectionTest {
   @Mock private SearchReindexLockDAO lockDAO;
 
   private static final UUID JOB_ID = UUID.randomUUID();
+  // isJobOrphaned is handed NOW as the current time, so the cases at the 10 minute threshold do not
+  // depend on how long the setup before them took.
   private static final long NOW = System.currentTimeMillis();
   private static final long TEN_MINUTES_MS = TimeUnit.MINUTES.toMillis(10);
 
@@ -71,9 +73,10 @@ class JobRecoveryOrphanDetectionTest {
   private boolean invokeIsJobOrphaned(JobRecoveryManager manager, SearchIndexJob job)
       throws Exception {
     Method method =
-        JobRecoveryManager.class.getDeclaredMethod("isJobOrphaned", SearchIndexJob.class);
+        JobRecoveryManager.class.getDeclaredMethod(
+            "isJobOrphaned", SearchIndexJob.class, long.class);
     method.setAccessible(true);
-    return (boolean) method.invoke(manager, job);
+    return (boolean) method.invoke(manager, job, NOW);
   }
 
   @Nested
@@ -173,15 +176,28 @@ class JobRecoveryOrphanDetectionTest {
     }
 
     @Test
-    @DisplayName("Job at or past the threshold IS orphaned")
-    void updatedAtAtThresholdIsOrphaned() throws Exception {
+    @DisplayName("Job exactly at the threshold is NOT orphaned")
+    void updatedAtExactlyAtThresholdIsNotOrphaned() throws Exception {
       SearchIndexJob job = buildJob(IndexJobStatus.RUNNING, NOW - TEN_MINUTES_MS);
       when(lockDAO.getLockInfo("SEARCH_REINDEX_LOCK")).thenReturn(null);
 
       JobRecoveryManager manager = new JobRecoveryManager(collectionDAO);
       boolean orphaned = invokeIsJobOrphaned(manager, job);
 
-      assertTrue(orphaned, "Job at threshold should be orphaned");
+      assertFalse(orphaned, "Job exactly at threshold should NOT be orphaned");
+    }
+
+    @Test
+    @DisplayName("Job just past the threshold IS orphaned")
+    void updatedAtJustPastThresholdIsOrphaned() throws Exception {
+      // updatedAt is 10 min and 1 ms ago
+      SearchIndexJob job = buildJob(IndexJobStatus.RUNNING, NOW - TEN_MINUTES_MS - 1);
+      when(lockDAO.getLockInfo("SEARCH_REINDEX_LOCK")).thenReturn(null);
+
+      JobRecoveryManager manager = new JobRecoveryManager(collectionDAO);
+      boolean orphaned = invokeIsJobOrphaned(manager, job);
+
+      assertTrue(orphaned, "Job just past threshold should be orphaned");
     }
   }
 

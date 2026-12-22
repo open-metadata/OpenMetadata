@@ -19,8 +19,9 @@ from flask import Blueprint, Response, request
 from markupsafe import escape
 from pydantic import ValidationError
 
-from metadata.automations.execute_runner import execute
+from metadata.automations.execute_runner import WORKFLOW_NOT_FOUND, execute
 from metadata.ingestion.api.parser import parse_automation_workflow_gracefully
+from metadata.ingestion.ometa.utils import model_str
 from metadata.utils.secrets.secrets_manager_factory import SecretsManagerFactory
 from openmetadata_managed_apis.api.response import ApiResponse
 from openmetadata_managed_apis.utils.logger import routes_logger
@@ -72,11 +73,15 @@ def get_fn(blueprint: Blueprint) -> Callable:
             )
 
             # Should this be triggered async?
-            execute(automation_workflow)
+            result = execute(automation_workflow)
+            workflow_name = escape(model_str(automation_workflow.name))
+            if result is WORKFLOW_NOT_FOUND:
+                # The Java client requires HTTP 200 for a benign trigger outcome.
+                message = f"Workflow [{workflow_name}] no longer exists. Skipped."
+            else:
+                message = f"Workflow [{workflow_name}] has been triggered."
 
-            return ApiResponse.success(
-                {"message": f"Workflow [{escape(automation_workflow.name)}] has been triggered."}
-            )
+            return ApiResponse.success({"message": message})
 
         except ValidationError as err:
             msg = f"Request Validation Error parsing payload: {err}"

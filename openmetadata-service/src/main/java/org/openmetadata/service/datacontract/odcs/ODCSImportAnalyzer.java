@@ -161,7 +161,7 @@ public final class ODCSImportAnalyzer {
               new ODCSQualityRuleImporter.Request(
                   contract,
                   options.ownedTestCaseIds(),
-                  (testCase, overwrites) -> writes.add(testCase),
+                  (testCase, existing) -> writes.add(testCase),
                   options.user()));
       if (!options.canCreateTestCases() && !writes.isEmpty()) {
         outcomes = withoutPermission(outcomes, issues);

@@ -19,7 +19,12 @@ class PinotProfilerSource(ProfilerSource):
     def _copy_service_config(
         self, config: OpenMetadataWorkflowConfig, database: Database
     ) -> pinotDBConnection.PinotDBConnection:
-        """Make a copy of the service config and update the database name
+        """Make a copy of the service config, update the database name, and
+        force the `use_multistage_engine` connection argument to True
+
+        This override always enables Pinot's multistage query engine for
+        profiling, regardless of any `use_multistage_engine` value set in the
+        user-configured connectionArguments.
 
         Args:
             config (OpenMetadataWorkflowConfig): the workflow config

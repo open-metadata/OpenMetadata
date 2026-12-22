@@ -497,6 +497,8 @@ test.describe.serial(
       }
     });
 
+    // Stays in Playwright: needs the real workflow engine — the deployed custom
+    // workflow defines this task's form and transitions (Flowable).
     test('renders and resolves a workflow-driven custom task end to end', async ({
       page,
     }) => {
@@ -620,6 +622,8 @@ test.describe.serial(
 
     // The reject transition requires a comment. The Task tab's modal Reject
     // used to resolve at once, with none.
+    // Stays in Playwright: needs the real workflow engine — the deployed custom
+    // workflow defines this task's form and transitions (Flowable).
     test("asks for the reject's comment before the Task tab rejects", async ({
       page,
     }) => {
@@ -696,6 +700,8 @@ test.describe.serial(
       }
     });
 
+    // Stays in Playwright: needs the real workflow engine — the deployed custom
+    // workflow defines this task's form and transitions (Flowable).
     test('collects the required transition form in the Inbox before resolving', async ({
       page,
     }) => {

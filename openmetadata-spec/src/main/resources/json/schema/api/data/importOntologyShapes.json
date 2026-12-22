@@ -1,0 +1,29 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/importOntologyShapes.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ImportOntologyShapesRequest",
+  "description": "Import the SHACL node shapes of a Turtle document into an ontology's working draft.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.ImportOntologyShapes",
+  "properties": {
+    "ontology": {
+      "$ref": "../../type/basic.json#/definitions/fullyQualifiedEntityName"
+    },
+    "content": {
+      "description": "The Turtle document.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8388608
+    },
+    "dryRun": {
+      "description": "Report what the import would write without writing it.",
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "required": [
+    "ontology",
+    "content"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,302 @@
+{
+ "metadata": {
+  "dbt_schema_version": "https://schemas.getdbt.com/dbt/run-results/v6.json",
+  "dbt_version": "1.12.8",
+  "generated_at": "__E2E_GENERATED_AT__",
+  "invocation_id": "00000000-0000-0000-0000-000000000000"
+ },
+ "results": [
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    },
+    {
+     "name": "execute",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 9.338527917861938,
+   "adapter_response": {
+    "_message": "SUCCESS",
+    "rows_affected": -1
+   },
+   "message": "SUCCESS",
+   "failures": null,
+   "unique_id": "model.e2e_shop.stg_orders",
+   "compiled": true,
+   "compiled_code": "select\n    id as order_id,\n    user_id as customer_id,\n    order_date,\n    status,\n    amount\nfrom \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"raw_orders\"",
+   "relation_name": "\"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"stg_orders\"",
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    },
+    {
+     "name": "execute",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 4.469211101531982,
+   "adapter_response": {
+    "_message": "SUCCESS",
+    "rows_affected": -1
+   },
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.e2e_shop.source_not_null_raw_raw_customers_id.be4fe78f2e",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\n\n\nselect id\nfrom \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"raw_customers\"\nwhere id is null\n\n\n",
+   "relation_name": null,
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    },
+    {
+     "name": "execute",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 9.424803018569946,
+   "adapter_response": {
+    "_message": "SUCCESS",
+    "rows_affected": -1
+   },
+   "message": "SUCCESS",
+   "failures": null,
+   "unique_id": "model.e2e_shop.orders",
+   "compiled": true,
+   "compiled_code": "select\n    order_id,\n    customer_id,\n    order_date,\n    status,\n    amount\nfrom \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"stg_orders\"",
+   "relation_name": "\"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"orders\"",
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    },
+    {
+     "name": "execute",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 9.456990957260132,
+   "adapter_response": {
+    "_message": "SUCCESS",
+    "rows_affected": -1
+   },
+   "message": "SUCCESS",
+   "failures": null,
+   "unique_id": "model.e2e_shop.stg_customers",
+   "compiled": true,
+   "compiled_code": "select\n    id as customer_id,\n    first_name,\n    last_name\nfrom \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"raw_customers\"",
+   "relation_name": "\"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"stg_customers\"",
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "fail",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    },
+    {
+     "name": "execute",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 1858.801784992218,
+   "adapter_response": {
+    "_message": "SUCCESS",
+    "rows_affected": -1
+   },
+   "message": "Got 1 result, configured to fail if != 0",
+   "failures": 1,
+   "unique_id": "test.e2e_shop.accepted_values_orders_status__placed__shipped__completed.1859fef9bd",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\nwith all_values as (\n\n    select\n        status as value_field,\n        count(*) as n_records\n\n    from \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"orders\"\n    group by status\n\n)\n\nselect *\nfrom all_values\nwhere value_field not in (\n    'placed','shipped','completed'\n)\n\n\n",
+   "relation_name": null,
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    },
+    {
+     "name": "execute",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 4.396429061889648,
+   "adapter_response": {
+    "_message": "SUCCESS",
+    "rows_affected": -1
+   },
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.e2e_shop.unique_orders_order_id.fed79b3a6e",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\nselect\n    order_id as unique_field,\n    count(*) as n_records\n\nfrom \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"orders\"\nwhere order_id is not null\ngroup by order_id\nhaving count(*) > 1\n\n\n",
+   "relation_name": null,
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    },
+    {
+     "name": "execute",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 9.602643966674805,
+   "adapter_response": {
+    "_message": "SUCCESS",
+    "rows_affected": -1
+   },
+   "message": "SUCCESS",
+   "failures": null,
+   "unique_id": "model.e2e_shop.customers",
+   "compiled": true,
+   "compiled_code": "with customers as (\n    select * from \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"stg_customers\"\n),\n\ncustomer_orders as (\n    select\n        customer_id,\n        count(order_id) as number_of_orders,\n        sum(amount) as lifetime_value\n    from \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"stg_orders\"\n    group by customer_id\n)\n\nselect\n    customers.customer_id,\n    customers.first_name,\n    customers.last_name,\n    coalesce(customer_orders.number_of_orders, 0) as number_of_orders,\n    coalesce(customer_orders.lifetime_value, 0) as lifetime_value\nfrom customers\nleft join customer_orders on customers.customer_id = customer_orders.customer_id",
+   "relation_name": "\"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"customers\"",
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    },
+    {
+     "name": "execute",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 4.503416061401367,
+   "adapter_response": {
+    "_message": "SUCCESS",
+    "rows_affected": -1
+   },
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.e2e_shop.not_null_customers_customer_id.5c9bf9911d",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\n\n\nselect customer_id\nfrom \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"customers\"\nwhere customer_id is null\n\n\n",
+   "relation_name": null,
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    },
+    {
+     "name": "execute",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 4.812474250793457,
+   "adapter_response": {
+    "_message": "SUCCESS",
+    "rows_affected": -1
+   },
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.e2e_shop.relationships_orders_customer_id__customer_id__ref_customers_.c6ec7f58f2",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\nwith child as (\n    select customer_id as from_field\n    from \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"orders\"\n    where customer_id is not null\n),\n\nparent as (\n    select customer_id as to_field\n    from \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"customers\"\n)\n\nselect\n    from_field\n\nfrom child\nleft join parent\n    on child.from_field = parent.to_field\n\nwhere parent.to_field is null\n\n\n",
+   "relation_name": null,
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    },
+    {
+     "name": "execute",
+     "started_at": "__E2E_GENERATED_AT__",
+     "completed_at": "__E2E_GENERATED_AT__"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 4.4962098598480225,
+   "adapter_response": {
+    "_message": "SUCCESS",
+    "rows_affected": -1
+   },
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.e2e_shop.unique_customers_customer_id.c5af1ff4b1",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\nselect\n    customer_id as unique_field,\n    count(*) as n_records\n\nfrom \"__E2E_DATABASE__\".\"__E2E_SCHEMA__\".\"customers\"\nwhere customer_id is not null\ngroup by customer_id\nhaving count(*) > 1\n\n\n",
+   "relation_name": null,
+   "batch_results": null,
+   "overload_results": null
+  }
+ ],
+ "elapsed_time": 1934.43776512146,
+ "args": {}
+}

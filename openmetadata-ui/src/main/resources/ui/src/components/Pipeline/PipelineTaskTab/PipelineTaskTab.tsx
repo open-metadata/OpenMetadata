@@ -30,7 +30,10 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { NO_DATA_PLACEHOLDER } from '../../../constants/constants';
+import {
+  INITIAL_PAGING_VALUE,
+  NO_DATA_PLACEHOLDER,
+} from '../../../constants/constants';
 import { PIPELINE_TASK_TABS } from '../../../constants/pipeline.constants';
 import {
   SEGMENT_TOGGLE_GROUP_CLASS,
@@ -49,11 +52,17 @@ import {
 } from '../../../generated/entity/data/pipeline';
 import { TagLabel, TagSource } from '../../../generated/type/tagLabel';
 import { usePaging } from '../../../hooks/paging/usePaging';
+import { useColumnSearch } from '../../../hooks/useColumnSearch';
 import { useFqn } from '../../../hooks/useFqn';
 import { useFqnDeepLink } from '../../../hooks/useFqnDeepLink';
+import { useNameSort } from '../../../hooks/useNameSort';
 import { useTreeTagFilter } from '../../../hooks/useTreeTagFilter';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import { getColumnSorter } from '../../../utils/EntitySortUtils';
+import {
+  highlightSearchText,
+  renderHighlightedText,
+} from '../../../utils/EntitySearchUtils';
+import { columnSorter } from '../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getSafeHttpUrl } from '../../../utils/StringUtils';
 import {
@@ -63,6 +72,7 @@ import {
 import { getAllTags } from '../../../utils/TableTags/TableTags.utils';
 import { createTagObject } from '../../../utils/TagsPureUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
+import NoSearchResultsPlaceholder from '../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import { EntityAttachmentProvider } from '../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
 import { PagingHandlerParams } from '../../common/NextPrevious/NextPrevious.interface';
 import { ColumnsType } from '../../common/Table/Table.interface';
@@ -108,10 +118,7 @@ export const PipelineTaskTab = () => {
   const [selectedExecution] = useState<PipelineStatus | undefined>(
     pipelineDetails.pipelineStatus
   );
-  const [editTask, setEditTask] = useState<{
-    task: Task;
-    index: number;
-  }>();
+  const [editTask, setEditTask] = useState<Task>();
   const { deleted } = pipelineDetails ?? {};
   const [_expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
 
@@ -133,11 +140,6 @@ export const PipelineTaskTab = () => {
     openColumnDetailPanel,
     selectedColumn: selectedColumn as Task | null,
   });
-
-  // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
-  useEffect(() => {
-    setDisplayedColumns(pipelineDetails.tasks ?? []);
-  }, [pipelineDetails.tasks, setDisplayedColumns]);
 
   // Named-flag derivation (Task 8 Batch 9): `permissions` is the raw OperationPermission
   // read off useGenericContext(), owned by whichever page renders this tab (rule 2 —
@@ -165,20 +167,62 @@ export const PipelineTaskTab = () => {
 
   const { tagFilterState, filteredData, handleTableChange } =
     useTreeTagFilter(allTasksInternal);
+  const { searchText, searchedData, searchProps } =
+    useColumnSearch(filteredData);
+
+  // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
+  useEffect(() => {
+    setDisplayedColumns(searchedData);
+  }, [searchedData, setDisplayedColumns]);
 
   useEffect(() => {
-    handlePagingChange({ total: filteredData.length });
-    const maxPage = Math.max(1, Math.ceil(filteredData.length / pageSize));
+    handlePagingChange({ total: searchedData.length });
+    const maxPage = Math.max(1, Math.ceil(searchedData.length / pageSize));
     if (currentPage > maxPage) {
       handlePageChange(maxPage, { cursorType: null, cursorValue: undefined });
     }
-  }, [filteredData.length, pageSize]);
+  }, [searchedData.length, pageSize]);
+
+  const resetToFirstPage = useCallback(
+    () =>
+      handlePageChange(INITIAL_PAGING_VALUE, {
+        cursorType: null,
+        cursorValue: undefined,
+      }),
+    [handlePageChange]
+  );
+  const { nameSort, nameColumnSortOrder, handleNameSortChange } =
+    useNameSort(resetToFirstPage);
+
+  // The table only ever holds one page, so the Name sort orders every task before slicing.
+  const sortedTasks = useMemo(() => {
+    if (!nameSort) {
+      return searchedData;
+    }
+    const ascending = [...searchedData].sort(columnSorter);
+
+    return nameSort === 'desc' ? ascending.reverse() : ascending;
+  }, [searchedData, nameSort]);
 
   const tasksInternal = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
 
-    return filteredData.slice(start, start + pageSize);
-  }, [filteredData, currentPage, pageSize]);
+    return sortedTasks.slice(start, start + pageSize);
+  }, [sortedTasks, currentPage, pageSize]);
+
+  const taskSearchProps = useMemo(
+    () => ({
+      ...searchProps,
+      onSearch: (value: string) => {
+        searchProps.onSearch(value);
+        handlePageChange(INITIAL_PAGING_VALUE, {
+          cursorType: null,
+          cursorValue: undefined,
+        });
+      },
+    }),
+    [searchProps, handlePageChange]
+  );
 
   const handleTasksPageChange = useCallback(
     ({ currentPage: page }: PagingHandlerParams) => {
@@ -246,13 +290,15 @@ export const PipelineTaskTab = () => {
 
   const onTaskUpdate = async (taskDescription: string) => {
     if (editTask) {
-      const updatedTasks = [...(pipelineDetails.tasks ?? [])];
-
-      const updatedTask = {
-        ...editTask.task,
-        description: taskDescription,
-      };
-      updatedTasks[editTask.index] = updatedTask;
+      // Match by name, not row position: the table's sort and tag filter
+      // reorder rows, so a row index does not point into `pipelineDetails.tasks`.
+      // Spread the stored task, not the row: filtered rows carry `children`,
+      // which the API rejects on a task.
+      const updatedTasks = (pipelineDetails.tasks ?? []).map((task) =>
+        task.name === editTask.name
+          ? { ...task, description: taskDescription }
+          : task
+      );
 
       const updatedPipeline = { ...pipelineDetails, tasks: updatedTasks };
       await onUpdate(updatedPipeline);
@@ -277,13 +323,10 @@ export const PipelineTaskTab = () => {
       )
     );
 
-    const updatedTask = {
-      ...editColumnTag,
-      tags: [...(prevTags as TagLabel[]), ...newTags],
-    } as Task;
-
-    const updatedTasks: Task[] = [...(pipelineDetails.tasks ?? [])].map(
-      (task) => (task.name === editColumnTag.name ? updatedTask : task)
+    const updatedTasks: Task[] = (pipelineDetails.tasks ?? []).map((task) =>
+      task.name === editColumnTag.name
+        ? { ...task, tags: [...(prevTags as TagLabel[]), ...newTags] }
+        : task
     );
 
     const updatedPipeline = { ...pipelineDetails, tasks: updatedTasks };
@@ -299,7 +342,8 @@ export const PipelineTaskTab = () => {
         width: 220,
         fixed: 'left',
         className: 'cursor-pointer',
-        sorter: getColumnSorter<Task, 'name'>('name'),
+        sorter: true,
+        sortOrder: nameColumnSortOrder,
         onCell: (record: Task) => ({
           onClick: (event) =>
             !getSafeHttpUrl(record.sourceUrl) && handleTaskClick(record, event),
@@ -315,13 +359,21 @@ export const PipelineTaskTab = () => {
               target="_blank"
               to={sourceUrl}>
               <div className="d-flex items-center">
-                <span className="break-all">{getEntityName(record)}</span>
+                <span className="break-all">
+                  {renderHighlightedText(
+                    highlightSearchText(getEntityName(record), searchText)
+                  )}
+                </span>
 
                 <LinkExternal01 className="tw:ml-2 tw:shrink-0" size={14} />
               </div>
             </Link>
           ) : (
-            <span className="text-link-color">{getEntityName(record)}</span>
+            <span className="text-link-color">
+              {renderHighlightedText(
+                highlightSearchText(getEntityName(record), searchText)
+              )}
+            </span>
           );
         },
       },
@@ -345,19 +397,14 @@ export const PipelineTaskTab = () => {
           <TableDescription
             columnData={{
               fqn: record.fullyQualifiedName ?? '',
-              field: record.description,
+              field: highlightSearchText(record.description, searchText),
             }}
             entityFqn={pipelineFQN}
             entityType={EntityType.PIPELINE}
             hasEditPermission={editDescriptionPermission}
             index={index}
             isReadOnly={deleted}
-            onClick={() =>
-              setEditTask({
-                task: record,
-                index: (currentPage - 1) * pageSize + index,
-              })
-            }
+            onClick={() => setEditTask(record)}
           />
         ),
       },
@@ -416,9 +463,9 @@ export const PipelineTaskTab = () => {
       editGlossaryTermsPermission,
       handleTableTagSelection,
       editDescriptionPermission,
-      currentPage,
-      pageSize,
+      searchText,
       tagFilterState,
+      nameColumnSortOrder,
     ]
   );
 
@@ -462,12 +509,28 @@ export const PipelineTaskTab = () => {
           data-testid="task-table"
           dataSource={tasksInternal}
           defaultVisibleColumns={DEFAULT_PIPELINE_VISIBLE_COLUMNS}
+          locale={
+            searchText
+              ? {
+                  emptyText: (
+                    <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+                      <NoSearchResultsPlaceholder data-testid="search-error-placeholder" />
+                    </div>
+                  ),
+                }
+              : undefined
+          }
           pagination={false}
           rowKey="name"
           scroll={{ x: 1200 }}
+          searchProps={taskSearchProps}
           size="small"
           staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
-          onChange={handleTableChange}
+          onChange={(pagination, filters, sorter, extra) =>
+            extra.action === 'sort'
+              ? handleNameSortChange(pagination, filters, sorter, extra)
+              : handleTableChange(pagination, filters)
+          }
         />
       ) : (
         tasksDAGView
@@ -475,16 +538,16 @@ export const PipelineTaskTab = () => {
 
       {editTask && (
         <EntityAttachmentProvider
-          entityFqn={editTask.task.fullyQualifiedName}
+          entityFqn={editTask.fullyQualifiedName}
           entityType={EntityType.PIPELINE}>
           <ModalWithMarkdownEditor
             header={`${t('label.edit-entity', {
               entity: t('label.task'),
-            })}: "${getEntityName(editTask.task)}"`}
+            })}: "${getEntityName(editTask)}"`}
             placeholder={t('label.enter-field-description', {
               field: t('label.task-lowercase'),
             })}
-            value={editTask.task.description ?? ''}
+            value={editTask.description ?? ''}
             visible={Boolean(editTask)}
             onCancel={closeEditTaskModal}
             onSave={onTaskUpdate}

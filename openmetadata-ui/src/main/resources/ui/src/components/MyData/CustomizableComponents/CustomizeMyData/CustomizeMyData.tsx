@@ -30,7 +30,6 @@ import { PageType } from '../../../../generated/system/ui/uiCustomization';
 import { useGridLayoutDirection } from '../../../../hooks/useGridLayoutDirection';
 import { WidgetConfig } from '../../../../pages/CustomizablePage/CustomizablePage.interface';
 import { useCustomizeStore } from '../../../../pages/CustomizablePage/CustomizeStore';
-import '../../../../pages/MyDataPage/my-data.less';
 import {
   getAddWidgetHandler,
   getLandingPageLayoutWithEmptyWidgetPlaceholder,

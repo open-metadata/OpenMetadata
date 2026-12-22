@@ -29,27 +29,83 @@ import {
   Users01,
 } from '@openmetadata/ui-core-components/icons';
 import type { Key } from 'react';
-import React, { FC } from 'react';
+import React, { FC, lazy } from 'react';
 import type { ProfileNavId } from '../../../../constants/Profile.constants';
 import { UIPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { User } from '../../../../generated/entity/teams/user';
 import { userPermissions } from '../../../../utils/PermissionsUtils';
-import AccessTokenPanel from './components/AccessTokenPanel';
+import withSuspenseFallback, {
+  TAB_CONTENT_FALLBACK,
+} from '../../../AppRouter/withSuspenseFallback';
 import ProfileTabPanel from './ProfileTabPanel';
-import AccessControlPanel from './tabs/access-control/AccessControlPanel';
-import ApplicationsPanel from './tabs/applications/ApplicationsPanel';
-import BotsPanel from './tabs/bots/BotsPanel';
-import CustomPropertiesPanel from './tabs/custom-properties/CustomPropertiesPanel';
-import GovernancePanel from './tabs/governance/GovernancePanel';
 import { canOpenMembers, getMembersAccess } from './tabs/members/Members.utils';
-import MembersPanel from './tabs/members/MembersPanel';
-import NotificationPanel from './tabs/notification/NotificationPanel';
-import PermissionsTab from './tabs/PermissionsTab';
-import PersonasPanel from './tabs/personas/PersonasPanel';
-import PlatformSettingsPanel from './tabs/platform-settings/PlatformSettingsPanel';
-import PreferencesPanel from './tabs/preferences/PreferencesPanel';
-import SsoPanel from './tabs/sso/SsoPanel';
+
+// Only the default Profile panel loads with the page; the rest load when opened.
+const AccessTokenPanel = withSuspenseFallback(
+  lazy(() => import('./components/AccessTokenPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const AccessControlPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/access-control/AccessControlPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const ApplicationsPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/applications/ApplicationsPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const BotsPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/bots/BotsPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const CustomPropertiesPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/custom-properties/CustomPropertiesPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const GovernancePanel = withSuspenseFallback(
+  lazy(() => import('./tabs/governance/GovernancePanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const MembersPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/members/MembersPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const NotificationPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/notification/NotificationPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const PermissionsTab = withSuspenseFallback(
+  lazy(() => import('./tabs/PermissionsTab')),
+  TAB_CONTENT_FALLBACK
+);
+
+const PersonasPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/personas/PersonasPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const PlatformSettingsPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/platform-settings/PlatformSettingsPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const PreferencesPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/preferences/PreferencesPanel')),
+  TAB_CONTENT_FALLBACK
+);
+
+const SsoPanel = withSuspenseFallback(
+  lazy(() => import('./tabs/sso/SsoPanel')),
+  TAB_CONTENT_FALLBACK
+);
 
 // Single source of truth lives in Profile.constants (hook-safe layer); re-exported
 // here so existing imports of `ProfileNavId` from this module keep working.

@@ -102,7 +102,11 @@ def get_columns(self, connection, table_name, schema=None, **kw):  # pylint: dis
 @reflection.cache  # noqa: RET503
 # pylint: disable=unused-argument
 def get_table_comment(self, connection, table_name, schema=None, **kw):
-    fmt_query = PRESTO_SHOW_CREATE_TABLE.format(schema_table_name=".".join(filter(None, [schema, table_name])))
+    fmt_query = PRESTO_SHOW_CREATE_TABLE.format(
+        schema_table_name=".".join(
+            self.identifier_preparer.quote_identifier(name) for name in (schema, table_name) if name
+        )
+    )
     results = connection.execute(text(fmt_query))
     for res in results:
         matches = re.findall(r"COMMENT '(.*)'", res[0])

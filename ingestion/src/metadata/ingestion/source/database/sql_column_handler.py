@@ -27,7 +27,7 @@ from metadata.generated.schema.entity.data.table import (
     TableConstraint,
     TableType,
 )
-from metadata.ingestion.source.database.column_type_parser import ColumnTypeParser
+from metadata.ingestion.source.database.column_type_parser import EXACT_NUMERIC_TYPES, ColumnTypeParser
 from metadata.ingestion.source.database.json_schema_extractor import (
     infer_json_schema_from_sample,
 )
@@ -115,9 +115,11 @@ class SqlColumnHandlerMixin:
         col_type: str,
         col_data_length: str,
         arr_data_type: str,
-        precision: tuple[str, str] | None,
+        precision: tuple[str, ...] | None,
     ) -> str:
         if precision:
+            if len(precision) == 1:
+                return data_type_display if data_type_display else f"{col_type}({precision[0]})"
             return data_type_display if data_type_display else f"{col_type}({precision[0]},{precision[1]})"
         data_type_display = (
             f"{data_type_display}"
@@ -349,7 +351,11 @@ class SqlColumnHandlerMixin:
                 if precision:
                     # Precision and scale must be integer values
                     om_column.precision = int(precision[0])
-                    om_column.scale = int(precision[1])
+                    if len(precision) > 1:
+                        om_column.scale = int(precision[1])
+                    elif col_type in EXACT_NUMERIC_TYPES:
+                        # NUMERIC(p) means NUMERIC(p, 0) (SQL standard, BigQuery); FLOAT(p)/DOUBLE(p) have no scale
+                        om_column.scale = 0
             else:
                 om_column = self._process_complex_col_type(column=column, parsed_string=parsed_string)
                 om_column.constraint = self._get_column_constraints(column, pk_columns, column_level_unique_constraints)

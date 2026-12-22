@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Box, Divider } from '@openmetadata/ui-core-components';
+import { noop } from 'lodash';
 import {
   KeyboardEvent as ReactKeyboardEvent,
   useCallback,
@@ -29,6 +30,7 @@ import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { ExploreQuickFilterField } from '../../../../interface/quickFilter.interface';
 import { addToRecentSearched } from '../../../../utils/RecentActivityUtils';
 import { getExplorePath } from '../../../../utils/RouterUtils';
+import Suggestions from '../../../AppBar/Suggestions';
 import { PERSONAL_SPACE_ROUTES } from '../../../discovery/personal-space/personalSpace.constants';
 import ExploreSortDropdown from '../../../Explore/ExploreSortDropdown/ExploreSortDropdown';
 import {
@@ -77,6 +79,7 @@ import GlobalSearchResultList from './GlobalSearchResultList';
 import GlobalSearchTabBar from './GlobalSearchTabBar';
 import GlobalSearchTaskBar from './GlobalSearchTaskBar';
 import { useGlobalSearchItems } from './useGlobalSearchItems';
+import { useGlobalSearchNlq } from './useGlobalSearchNlq';
 import { useGlobalSearchResults } from './useGlobalSearchResults';
 import { useGlobalSearchStore } from './useGlobalSearchStore';
 import { useSourceRecents } from './useSourceRecents';
@@ -148,14 +151,24 @@ const GlobalSearchPanel = () => {
   );
 
   const { scopedCategory, isScoped, scopedSources } = getSearchScope(entry);
+  const {
+    isNlq,
+    isAvailable: canUseNlq,
+    isActive: isNlqActive,
+    toggle: toggleNlqStore,
+  } = useGlobalSearchNlq(isScoped);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<GlobalSearchFilter>(entry);
   const [facets, setFacets] = useState<GlobalSearchFacetSelection>({});
+  const [customPropertyFilter, setCustomPropertyFilter] = useState('');
   const [sort, setSort] = useState(DEFAULT_ASSET_SORT);
   const [sortOrder, setSortOrder] = useState<SORT_ORDER>(SORT_ORDER.DESC);
   const [taskStatus, setTaskStatus] = useState<TaskStatus>();
   const [taskType, setTaskType] = useState<TaskType>();
-  const [activeIndex, setActiveIndex] = useState(0);
+  // A row index (0 = first result, -1 = the query action) until the user picks a
+  // row, then that row's key: sections land one at a time and sort by count, so
+  // an index would drift onto another row.
+  const [highlight, setHighlight] = useState<number | string>(0);
   const [previewId, setPreviewId] = useState<string>();
   const [retryKey, setRetryKey] = useState(0);
 
@@ -176,10 +189,11 @@ const GlobalSearchPanel = () => {
     isCounting,
     hasError,
   } = useGlobalSearchResults({
-    query,
+    query: isNlq ? '' : query,
     filter,
     scopedSources,
     facets,
+    customPropertyFilter,
     sort,
     sortOrder,
     taskStatus,
@@ -202,7 +216,8 @@ const GlobalSearchPanel = () => {
   // filters caused keeps the tab, so they can see and undo the selection.
   useEffect(() => {
     const hasOwnFilters =
-      hasFacetSelection(facets) || Boolean(taskStatus || taskType);
+      hasFacetSelection(facets) ||
+      Boolean(customPropertyFilter || taskStatus || taskType);
     const isTypeEmpty = filter !== 'all' && !results[filter]?.count;
     const isStranded = trimmed && !isLoading && !hasOwnFilters && isTypeEmpty;
     if (isStranded && !isScoped) {
@@ -214,6 +229,7 @@ const GlobalSearchPanel = () => {
     isScoped,
     filter,
     facets,
+    customPropertyFilter,
     taskStatus,
     taskType,
     results,
@@ -223,11 +239,12 @@ const GlobalSearchPanel = () => {
     setFilter(next);
     // Filters and sort belong to one type; a new tab starts unfiltered.
     setFacets({});
+    setCustomPropertyFilter('');
     setTaskStatus(undefined);
     setTaskType(undefined);
     setSort(DEFAULT_ASSET_SORT);
     setSortOrder(SORT_ORDER.DESC);
-    setActiveIndex(0);
+    setHighlight(0);
     setPreviewId(undefined);
     // Pressing a tab focuses it after this runs; hand focus back to the input
     // on the next frame so typing and arrow keys keep working.
@@ -236,33 +253,60 @@ const GlobalSearchPanel = () => {
 
   const changeQuery = useCallback((value: string) => {
     setQuery(value);
-    setActiveIndex(0);
+    setHighlight(0);
     setPreviewId(undefined);
   }, []);
 
-  /** Clear starts the search over: text, tab, filters, sort and preview. */
-  const resetSearch = useCallback(() => {
-    setQuery('');
+  // The picked suggestion's button unmounts once the query fills, so focus
+  // goes back to the input, caret at the end, ready to refine or press Enter.
+  const pickSuggestion = useCallback(
+    (text: string) => {
+      changeQuery(text);
+      requestAnimationFrame(() => {
+        inputRef.current?.focus();
+        inputRef.current?.setSelectionRange(text.length, text.length);
+      });
+    },
+    [changeQuery]
+  );
+
+  /** Back to the tab search opened on, with no filters, sort or preview. */
+  const resetNarrowing = useCallback(() => {
     setFilter(entry);
     setFacets({});
+    setCustomPropertyFilter('');
     setSort(DEFAULT_ASSET_SORT);
     setSortOrder(SORT_ORDER.DESC);
     setTaskStatus(undefined);
     setTaskType(undefined);
     setPreviewId(undefined);
-    setActiveIndex(0);
-    inputRef.current?.focus();
+    setHighlight(0);
   }, [entry]);
+
+  /** Clear starts the search over: text, tab, filters, sort and preview. */
+  const resetSearch = useCallback(() => {
+    setQuery('');
+    resetNarrowing();
+    inputRef.current?.focus();
+  }, [resetNarrowing]);
+
+  // NLQ hides the tabs and filters; anything they narrowed would otherwise
+  // ride along, unseen, into Explore.
+  const toggleNlq = useCallback(() => {
+    toggleNlqStore();
+    resetNarrowing();
+    inputRef.current?.focus();
+  }, [toggleNlqStore, resetNarrowing]);
 
   const changeFacet = useCallback((field: ExploreQuickFilterField) => {
     setFacets((previous) => ({ ...previous, [field.key]: field.value ?? [] }));
-    setActiveIndex(0);
+    setHighlight(0);
   }, []);
 
   const changeSort = useCallback((field: string, order: SORT_ORDER) => {
     setSort(field);
     setSortOrder(order);
-    setActiveIndex(0);
+    setHighlight(0);
   }, []);
 
   const sortFields = useMemo(
@@ -308,10 +352,15 @@ const GlobalSearchPanel = () => {
         getExplorePath({
           search: trimmed,
           isPersistFilters: false,
-          extraParameters: getExploreParams(facets, sort, sortOrder),
+          extraParameters: getExploreParams(
+            facets,
+            sort,
+            sortOrder,
+            customPropertyFilter
+          ),
         })
       ),
-    [goTo, trimmed, facets, sort, sortOrder]
+    [goTo, trimmed, facets, sort, sortOrder, customPropertyFilter]
   );
 
   const categoryOrder = useMemo(() => Object.keys(results), [results]);
@@ -326,6 +375,10 @@ const GlobalSearchPanel = () => {
     queryAction,
     isScoped,
   });
+  const actionHint = useMemo(
+    () => (labelKeys.actionHint ? t(labelKeys.actionHint) : undefined),
+    [labelKeys.actionHint, t]
+  );
 
   const items = useGlobalSearchItems({
     query: trimmed,
@@ -342,6 +395,7 @@ const GlobalSearchPanel = () => {
     onPreview: setPreviewId,
     onSearchTerm: changeQuery,
     onShowType: changeFilter,
+    isNlq,
   });
 
   const rows = items.filter(
@@ -358,7 +412,9 @@ const GlobalSearchPanel = () => {
     rowCount: rows.length,
     isPreviewOpen: Boolean(previewRow),
     order,
+    isNlq,
   });
+  const navigableRows = getNavigableRows(rows, isListLoading, isCounting);
   const {
     index: active,
     count: optionCount,
@@ -367,10 +423,17 @@ const GlobalSearchPanel = () => {
     row: activeRow,
     optionId: activeOptionId,
   } = getActiveOption(
-    getNavigableRows(rows, isListLoading, isCounting),
-    activeIndex,
+    navigableRows,
+    typeof highlight === 'string'
+      ? Math.max(
+          0,
+          navigableRows.findIndex((item) => item.key === highlight)
+        )
+      : highlight,
     view.showQueryAction
   );
+  const highlightOption = (index: number) =>
+    setHighlight(navigableRows[index]?.key ?? index);
 
   useEffect(() => {
     if (activeOptionId) {
@@ -382,9 +445,9 @@ const GlobalSearchPanel = () => {
 
   const keyActions: Record<GlobalSearchKeyAction, () => void> = {
     next: () =>
-      setActiveIndex(clampIndex(active + 1, optionCount) - actionOffset),
+      highlightOption(clampIndex(active + 1, optionCount) - actionOffset),
     previous: () =>
-      setActiveIndex(clampIndex(active - 1, optionCount) - actionOffset),
+      highlightOption(clampIndex(active - 1, optionCount) - actionOffset),
     'run-action': runQueryAction,
     select: () => activeRow?.onSelect(),
     'next-tab': () =>
@@ -392,6 +455,7 @@ const GlobalSearchPanel = () => {
     'previous-tab': () =>
       changeFilter(getAdjacentFilter(view.tabOrder, filter, true)),
     'show-all': () => changeFilter('all'),
+    explore: openInExplore,
     close,
   };
 
@@ -428,6 +492,7 @@ const GlobalSearchPanel = () => {
       isScoped,
       isActionActive: isActionActive,
       tabCount: view.tabOrder.length,
+      isNlq,
     });
     if (action) {
       event.preventDefault();
@@ -454,13 +519,16 @@ const GlobalSearchPanel = () => {
         activeOptionId={activeOptionId}
         inputRef={inputRef}
         isLoading={isQueryLoading}
+        isNlqActive={isNlqActive}
         listboxIds={getListboxIds(items, view.showQueryAction)}
         placeholder={t(labelKeys.placeholder)}
+        showNlqToggle={canUseNlq}
         value={query}
         onChange={changeQuery}
         onClear={resetSearch}
         onClose={close}
         onKeyDown={handleKeyDown}
+        onNlqToggle={toggleNlq}
       />
       <GlobalSearchTabBar
         filter={filter}
@@ -471,6 +539,7 @@ const GlobalSearchPanel = () => {
         more={more}
         results={tabCounts.results}
         scopedCategory={scopedCategory}
+        showTabHint={view.showTabHint}
         shown={shown}
         totalCount={getTotalCount(results)}
         onChange={changeFilter}
@@ -478,8 +547,10 @@ const GlobalSearchPanel = () => {
       />
       <GlobalSearchFilterBar
         category={view.filterBarCategory}
+        customPropertyFilter={customPropertyFilter}
         facets={facets}
         query={trimmed}
+        onCustomPropertyFilterChange={setCustomPropertyFilter}
         onFacetChange={changeFacet}
       />
       <GlobalSearchTaskBar
@@ -492,7 +563,7 @@ const GlobalSearchPanel = () => {
       {view.showTabBar ? <Divider /> : null}
       {QueryAction && view.showQueryAction ? (
         <Box
-          aria-label={t(labelKeys.actionHint)}
+          aria-label={actionHint}
           direction="col"
           id={QUERY_ACTION_LIST_ID}
           role="listbox">
@@ -501,7 +572,7 @@ const GlobalSearchPanel = () => {
             id={QUERY_ACTION_OPTION_ID}
             isActive={isActionActive}
             query={trimmed}
-            onHover={() => setActiveIndex(-1)}
+            onHover={() => setHighlight(-1)}
             onSelect={runQueryAction}
           />
         </Box>
@@ -511,31 +582,41 @@ const GlobalSearchPanel = () => {
           <Box
             className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:pb-19"
             direction="col">
-            <GlobalSearchResultList
-              activeKey={activeRow?.key}
-              emptyHintKey={labelKeys.emptyHint}
-              hasError={hasError}
-              isEmpty={view.isEmpty}
-              isFirstLoad={isListLoading || isCounting}
-              isScoped={isScoped}
-              items={items}
-              previewId={previewId}
-              query={trimmed}
-              scopeLabel={scopedCategory ? labelFor(scopedCategory) : ''}
-              sortControl={
-                <ExploreSortDropdown
-                  fieldList={sortFields}
-                  sortField={sort}
-                  sortOrder={sortOrder}
-                  onChange={changeSort}
+            {isNlq ? (
+              <Box className="tw:p-4" direction="col">
+                <Suggestions
+                  isNLPActive
+                  isOpen
+                  searchText={trimmed}
+                  setIsOpen={noop}
+                  onSearchTextUpdate={pickSuggestion}
                 />
-              }
-              onHover={(key) =>
-                setActiveIndex(rows.findIndex((item) => item.key === key))
-              }
-              onRetry={() => setRetryKey((key) => key + 1)}
-              onSearchEverywhere={searchEverything}
-            />
+              </Box>
+            ) : (
+              <GlobalSearchResultList
+                activeKey={activeRow?.key}
+                emptyHintKey={labelKeys.emptyHint}
+                hasError={hasError}
+                isEmpty={view.isEmpty}
+                isFirstLoad={isListLoading || isCounting}
+                isScoped={isScoped}
+                items={items}
+                previewId={previewId}
+                query={trimmed}
+                scopeLabel={scopedCategory ? labelFor(scopedCategory) : ''}
+                sortControl={
+                  <ExploreSortDropdown
+                    fieldList={sortFields}
+                    sortField={sort}
+                    sortOrder={sortOrder}
+                    onChange={changeSort}
+                  />
+                }
+                onHover={setHighlight}
+                onRetry={() => setRetryKey((key) => key + 1)}
+                onSearchEverywhere={searchEverything}
+              />
+            )}
           </Box>
           <GlobalSearchFooter
             action={getFooterAction({
@@ -546,10 +627,9 @@ const GlobalSearchPanel = () => {
               onExplore: openInExplore,
               onNavigate: goTo,
             })}
-            actionHint={t(labelKeys.actionHint)}
+            actionHint={actionHint}
             enterLabel={activeRow?.enterLabel}
             showActionHint={view.showQueryAction}
-            showTabHint={view.showTabHint}
           />
         </Box>
         <AssetSummaryPanel

@@ -14,6 +14,7 @@
 package org.openmetadata.service.governance.approval;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -28,9 +29,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.core.SecurityContext;
 import java.security.Principal;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
@@ -38,9 +41,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.data.Glossary;
+import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.GovernanceDAOs.ChangeRequestDAO;
@@ -60,6 +65,7 @@ class ChangeRequestVisibilityTest {
   private static final String ALICE = "alice";
   private static final String BOB = "bob";
   private static final UUID ENTITY_ID = UUID.randomUUID();
+  private static final UUID DELETED_ENTITY_ID = UUID.randomUUID();
   private static final int LIMIT = 50;
 
   private MockedStatic<Entity> entity;
@@ -84,6 +90,9 @@ class ChangeRequestVisibilityTest {
     when(glossaryRepository.getFields(anyString())).thenReturn(Fields.EMPTY_FIELDS);
     when(glossaryRepository.get(any(), any(), any(), any(RelationIncludes.class), anyBoolean()))
         .thenReturn(new Glossary().withId(ENTITY_ID));
+    when(glossaryRepository.get(
+            any(), eq(DELETED_ENTITY_ID), any(), any(RelationIncludes.class), anyBoolean()))
+        .thenThrow(new EntityNotFoundException("glossary " + DELETED_ENTITY_ID + " not found"));
     TaskRepository taskRepository = mock(TaskRepository.class);
 
     entity = mockStatic(Entity.class);
@@ -295,6 +304,35 @@ class ChangeRequestVisibilityTest {
         ChangeRequestVisibility.list(authorizer, securityContext, ENTITY_ID, null, true, LIMIT);
 
     assertTrue(result.isEmpty());
+  }
+
+  @Test
+  void aTaskWhoseEntityWasDeletedIsListedWithoutItsValues() {
+    asAlice();
+    ChangeRequest gone = onDeletedEntity(request(BOB, ChangeRequestStatus.CANCELLED, 1L));
+    Task task = new Task().withId(gone.getTaskId()).withPayload(Map.of("value", "proposed"));
+    when(requests.listByTaskIds(List.of(task.getId().toString()))).thenReturn(List.of(gone));
+
+    ChangeRequestVisibility.withoutUnreadableValues(authorizer, securityContext, List.of(task));
+
+    assertNull(task.getPayload());
+  }
+
+  @Test
+  void aRequestWhoseEntityWasDeletedIsRefusedToOtherUsers() {
+    asAlice();
+    ChangeRequest gone =
+        onDeletedEntity(request(BOB, ChangeRequestStatus.CANCELLED, 1L)).withTaskId(null);
+
+    assertThrows(
+        ForbiddenException.class,
+        () -> ChangeRequestVisibility.requireVisible(authorizer, securityContext, gone));
+  }
+
+  private static ChangeRequest onDeletedEntity(ChangeRequest request) {
+    return request
+        .withEntityId(DELETED_ENTITY_ID)
+        .withEntityFullyQualifiedName("g." + DELETED_ENTITY_ID);
   }
 
   private static List<UUID> ids(List<ChangeRequest> list) {

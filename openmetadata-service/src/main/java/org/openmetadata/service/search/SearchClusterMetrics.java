@@ -1,12 +1,17 @@
 package org.openmetadata.service.search;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.MissingNode;
 import java.lang.management.ManagementFactory;
+import java.util.LongSummaryStatistics;
 import java.util.Map;
+import java.util.stream.StreamSupport;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
+import org.openmetadata.service.search.fitness.SearchRestProbe;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 
 @Slf4j
@@ -52,6 +57,105 @@ public class SearchClusterMetrics {
   // flat
   // 1000 (which alone was ~256 MB at 256 KB/entity and could OOM a sub-1 GB pod by itself).
   static final int MIN_HEAP_BOUNDED_QUEUE = 250;
+  // A pod's worker and build pools never go below this, however few cores it has: they wait on the
+  // database and the search cluster far more than they compute, and two of each left a 2-core pod
+  // indexing about 25 records a second.
+  // ADR:2026-12-16-autotune-respects-indexing-pressure-and-small-pods
+  static final int MIN_WORKER_THREADS = 4;
+  static final int SMALL_POD_BUILD_THREADS = 8;
+  // Below this a bulk carries too few documents for its round trip to be worth it.
+  static final long MIN_BULK_PAYLOAD_BYTES = 1024L * 1024;
+  static final int MIN_BULKS_IN_FLIGHT = 4;
+
+  /** The pod AutoTune sizes the run for. */
+  record HostResources(int cores, long maxHeapBytes, long usedHeapBytes, long offHeapBudgetBytes) {
+    static HostResources current() {
+      Runtime runtime = Runtime.getRuntime();
+      return new HostResources(
+          runtime.availableProcessors(),
+          runtime.maxMemory(),
+          runtime.totalMemory() - runtime.freeMemory(),
+          availableOffHeapBudgetBytes());
+    }
+  }
+
+  /**
+   * How many bulk bytes the cluster's indexing pressure lets a reindex keep in flight. A data node
+   * rejects writes once the bulk bytes it is coordinating, indexing and replicating pass {@code
+   * indexing_pressure.memory.limit} (10% of its heap by default), and replica bytes count against
+   * the same limit, so bulks sized from the cluster's heap and the pod's cores alone can fill it.
+   * The budget is half the smallest data node's limit, which leaves room for live indexing, and
+   * shrinks by N/(N+1) on a small cluster, where each node also carries a larger share of the
+   * replica bytes.
+   */
+  public record WriteCapacity(int dataNodes, long minIndexingPressureBytes) {
+    static final WriteCapacity UNKNOWN = new WriteCapacity(0, 0);
+
+    public long inFlightBudgetBytes() {
+      return dataNodes <= 0 || minIndexingPressureBytes <= 0
+          ? 0
+          : (long) (0.5 * minIndexingPressureBytes * dataNodes / (dataNodes + 1.0));
+    }
+
+    /**
+     * Reads {@code _nodes/stats/jvm,indexing_pressure}. A node that reports no limit (an older or
+     * managed cluster) is taken at the 10%-of-heap default; master-only nodes take no writes.
+     */
+    static WriteCapacity parse(JsonNode nodesStats) {
+      final JsonNode nodes =
+          nodesStats == null ? MissingNode.getInstance() : nodesStats.path("nodes");
+      final LongSummaryStatistics limits =
+          StreamSupport.stream(nodes.spliterator(), false)
+              .filter(SearchNodeRoles::holdsData)
+              .mapToLong(WriteCapacity::indexingPressureLimit)
+              .filter(limit -> limit > 0)
+              .summaryStatistics();
+      return limits.getCount() == 0
+          ? UNKNOWN
+          : new WriteCapacity((int) limits.getCount(), limits.getMin());
+    }
+
+    private static long indexingPressureLimit(JsonNode node) {
+      final long reported =
+          node.path("indexing_pressure").path("memory").path("limit_in_bytes").asLong(0);
+      return reported > 0
+          ? reported
+          : node.path("jvm").path("mem").path("heap_max_in_bytes").asLong(0) / 10;
+    }
+  }
+
+  /** A bulk's payload size and how many may be in flight at once. */
+  record BulkShape(long payloadBytes, int concurrentRequests) {}
+
+  /**
+   * Shrinks the payload and then the number of concurrent bulks until they fit the cluster's
+   * indexing-pressure budget, keeping at least {@link #MIN_BULKS_IN_FLIGHT} bulks of at least
+   * {@link #MIN_BULK_PAYLOAD_BYTES} where the budget allows. An unknown capacity changes nothing.
+   */
+  static BulkShape boundToIndexingPressure(
+      long payloadBytes, int concurrentRequests, WriteCapacity capacity) {
+    final long budget = capacity.inFlightBudgetBytes();
+    final long payload =
+        budget <= 0
+            ? payloadBytes
+            : Math.min(
+                payloadBytes, Math.max(MIN_BULK_PAYLOAD_BYTES, budget / MIN_BULKS_IN_FLIGHT));
+    final int concurrent =
+        budget <= 0
+            ? concurrentRequests
+            : (int) Math.max(1, Math.min(concurrentRequests, budget / payload));
+    return new BulkShape(payload, concurrent);
+  }
+
+  /** The cluster's indexing-pressure capacity, or {@link WriteCapacity#UNKNOWN} if unreadable. */
+  public static WriteCapacity readWriteCapacity(SearchClient client) {
+    WriteCapacity capacity =
+        WriteCapacity.parse(new SearchRestProbe(client).get("/_nodes/stats/jvm,indexing_pressure"));
+    if (capacity.equals(WriteCapacity.UNKNOWN)) {
+      LOG.warn("Could not read the cluster's indexing pressure; bulks are not bounded by it");
+    }
+    return capacity;
+  }
 
   public static SearchClusterMetrics fetchClusterMetrics(
       SearchRepository searchRepository, long totalEntities, int maxDbConnections) {
@@ -105,14 +209,17 @@ public class SearchClusterMetrics {
       long maxContentLength = extractMaxContentLength(maxContentLengthStr);
 
       return calculateRecommendations(
-          totalNodes,
-          totalShards,
-          cpuUsagePercent,
-          memoryUsagePercent,
-          heapMaxBytes,
-          maxContentLength,
+          new ClusterReading(
+              totalNodes,
+              totalShards,
+              cpuUsagePercent,
+              memoryUsagePercent,
+              heapMaxBytes,
+              maxContentLength),
           totalEntities,
-          maxDbConnections);
+          maxDbConnections,
+          HostResources.current(),
+          readWriteCapacity(osClient));
 
     } catch (Exception e) {
       LOG.warn("Failed to fetch OpenSearch cluster metrics: {}", e.getMessage(), e);
@@ -145,14 +252,17 @@ public class SearchClusterMetrics {
       long maxContentLength = extractMaxContentLength(maxContentLengthStr);
 
       return calculateRecommendations(
-          totalNodes,
-          totalShards,
-          cpuUsagePercent,
-          memoryUsagePercent,
-          heapMaxBytes,
-          maxContentLength,
+          new ClusterReading(
+              totalNodes,
+              totalShards,
+              cpuUsagePercent,
+              memoryUsagePercent,
+              heapMaxBytes,
+              maxContentLength),
           totalEntities,
-          maxDbConnections);
+          maxDbConnections,
+          HostResources.current(),
+          readWriteCapacity(client));
 
     } catch (Exception e) {
       LOG.warn(
@@ -173,19 +283,31 @@ public class SearchClusterMetrics {
     }
   }
 
-  private static SearchClusterMetrics calculateRecommendations(
+  /** What the cluster reported about its size and load when the run was sized. */
+  record ClusterReading(
       int totalNodes,
       int totalShards,
       double cpuUsagePercent,
       double memoryUsagePercent,
       long heapMaxBytes,
-      long maxContentLength,
-      long totalEntities,
-      int maxDbConnections) {
+      long maxContentLength) {}
 
-    int availableCores = Runtime.getRuntime().availableProcessors();
-    long jvmMaxHeap = Runtime.getRuntime().maxMemory();
-    long jvmUsedMemory = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
+  static SearchClusterMetrics calculateRecommendations(
+      ClusterReading cluster,
+      long totalEntities,
+      int maxDbConnections,
+      HostResources host,
+      WriteCapacity writeCapacity) {
+    final int totalNodes = cluster.totalNodes();
+    final int totalShards = cluster.totalShards();
+    final double cpuUsagePercent = cluster.cpuUsagePercent();
+    final double memoryUsagePercent = cluster.memoryUsagePercent();
+    final long heapMaxBytes = cluster.heapMaxBytes();
+    final long maxContentLength = cluster.maxContentLength();
+
+    int availableCores = host.cores();
+    long jvmMaxHeap = host.maxHeapBytes();
+    long jvmUsedMemory = host.usedHeapBytes();
     double jvmHeapUsagePercent = (jvmMaxHeap > 0) ? (double) jvmUsedMemory / jvmMaxHeap * 100 : 50;
 
     boolean clusterOverloaded = cpuUsagePercent > 80 || memoryUsagePercent > 80;
@@ -229,6 +351,9 @@ public class SearchClusterMetrics {
     // --- Payload size: use cluster content length limit and JVM heap ---
     long heapBasedPayloadSize = Math.min(500 * 1024 * 1024L, jvmMaxHeap / 20);
     long maxPayloadSize = Math.min(heapBasedPayloadSize, maxContentLength * 9 / 10);
+    BulkShape pressureBound =
+        boundToIndexingPressure(maxPayloadSize, recommendedConcurrentRequests, writeCapacity);
+    maxPayloadSize = pressureBound.payloadBytes();
 
     LOG.info(
         "Payload size: {} MB (JVM-based: {} MB, cluster limit: {} MB)",
@@ -269,8 +394,7 @@ public class SearchClusterMetrics {
     int queueBatches = Math.min(recommendedProducerThreads * 2, 20);
     int recommendedQueueSize = Math.min(10000, recommendedBatchSize * queueBatches);
     recommendedQueueSize = Math.max(1000, recommendedQueueSize);
-    recommendedQueueSize =
-        boundQueueSizeToHeap(recommendedQueueSize, Runtime.getRuntime().maxMemory());
+    recommendedQueueSize = boundQueueSizeToHeap(recommendedQueueSize, host.maxHeapBytes());
 
     // --- CPU budget: derive internal thread pool sizes from available cores ---
     // Consumer threads are mostly I/O-bound (waiting on search bulk responses), so they
@@ -282,15 +406,20 @@ public class SearchClusterMetrics {
     double cpuBudget = availableCores * targetCpuPercent;
     int cpuBudgetedWorkers = Math.max(1, availableCores - 1);
     // Consumer threads are I/O-bound — allow more than CPU-bound budget
-    int consumerCap = Math.max(2, cpuBudgetedWorkers * 3);
+    int consumerCap = Math.max(MIN_WORKER_THREADS, cpuBudgetedWorkers * 3);
     recommendedConsumerThreads = Math.min(recommendedConsumerThreads, consumerCap);
-    int recommendedFieldFetchThreads = Math.max(2, Math.min(50, cpuBudgetedWorkers * 2));
-    int recommendedDocBuildThreads = Math.max(1, Math.min(50, (int) Math.floor(cpuBudget * 2)));
+    int smallPodBuildFloor = Math.min(SMALL_POD_BUILD_THREADS, availableCores * 4);
+    int recommendedFieldFetchThreads =
+        Math.max(smallPodBuildFloor, Math.max(2, Math.min(50, cpuBudgetedWorkers * 2)));
+    int recommendedDocBuildThreads =
+        Math.max(smallPodBuildFloor, Math.max(1, Math.min(50, (int) Math.floor(cpuBudget * 2))));
     recommendedConcurrentRequests =
         Math.min(recommendedConcurrentRequests, Math.max(10, availableCores * 10));
     recommendedConcurrentRequests =
         boundConcurrentRequestsToMemory(
-            recommendedConcurrentRequests, maxPayloadSize, availableOffHeapBudgetBytes());
+            recommendedConcurrentRequests, maxPayloadSize, host.offHeapBudgetBytes());
+    recommendedConcurrentRequests =
+        Math.min(recommendedConcurrentRequests, pressureBound.concurrentRequests());
     long recommendedStatsIntervalMs =
         availableCores <= 2 ? 2000 : availableCores <= 4 ? 1500 : 1000;
 
@@ -298,6 +427,36 @@ public class SearchClusterMetrics {
       recommendedFieldFetchThreads = Math.max(2, (recommendedFieldFetchThreads * 3) / 4);
       recommendedDocBuildThreads = Math.max(1, (recommendedDocBuildThreads * 3) / 4);
     }
+
+    // Workers, field fetches and document builds each hold a database connection while they read.
+    // Left unbounded they reached 10 + 50 + 50 against a 100-connection pool, starving the requests
+    // and heartbeats that share it; together they get half the pool.
+    int dbBudget = Math.max(3, maxDbConnections / 2);
+    int dbThreads =
+        recommendedConsumerThreads + recommendedFieldFetchThreads + recommendedDocBuildThreads;
+    if (dbThreads > dbBudget) {
+      double share = (double) dbBudget / dbThreads;
+      recommendedConsumerThreads = Math.max(1, (int) (recommendedConsumerThreads * share));
+      recommendedFieldFetchThreads = Math.max(1, (int) (recommendedFieldFetchThreads * share));
+      recommendedDocBuildThreads = Math.max(1, (int) (recommendedDocBuildThreads * share));
+    }
+
+    LOG.info(
+        "Auto-tune bounds: indexing pressure {} (min node limit {} MB over {} data nodes) -> payload"
+            + " {} MB, {} concurrent bulks; database budget {} of {} connections for {} workers,"
+            + " {} field fetches, {} document builds",
+        writeCapacity.inFlightBudgetBytes() > 0
+            ? (writeCapacity.inFlightBudgetBytes() / (1024 * 1024)) + " MB in flight"
+            : "unknown",
+        writeCapacity.minIndexingPressureBytes() / (1024 * 1024),
+        writeCapacity.dataNodes(),
+        maxPayloadSize / (1024 * 1024),
+        recommendedConcurrentRequests,
+        dbBudget,
+        maxDbConnections,
+        recommendedConsumerThreads,
+        recommendedFieldFetchThreads,
+        recommendedDocBuildThreads);
 
     LOG.info(
         "CPU budget: {} cores × {}% = {} → workers={}, fieldFetch={}, docBuild={}, concurrentReqs={}, statsInterval={}ms",

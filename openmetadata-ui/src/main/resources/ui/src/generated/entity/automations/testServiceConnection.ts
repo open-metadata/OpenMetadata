@@ -92,6 +92,8 @@ export interface TestServiceConnectionConnection {
  *
  * DynamoDB Connection Config
  *
+ * DuckDB Connection Config
+ *
  * Glue Connection Config
  *
  * Hive SQL Connection Config
@@ -140,6 +142,8 @@ export interface TestServiceConnectionConnection {
  * OpenMetadata yet.
  *
  * Sap Hana Database Connection Config
+ *
+ * Logical business entities exposed by SAP S/4HANA OData services over HTTPS.
  *
  * MongoDB Connection Config
  *
@@ -306,6 +310,10 @@ export interface TestServiceConnectionConnection {
  *
  * Tableau Pipeline Connection Config
  *
+ * Lobster Connection Config. Reads the profile exports (QuickReport and per-profile XML
+ * exports) that Lobster_data writes, from a local folder, an S3 bucket or an Azure Blob
+ * container.
+ *
  * MlFlow Connection Config
  *
  * Sklearn Connection Config
@@ -331,6 +339,9 @@ export interface TestServiceConnectionConnection {
  *
  * Collibra Connection Config
  *
+ * Microsoft Purview curated-metadata migration connection. Only governance objects and
+ * curated fields on existing OpenMetadata assets are processed.
+ *
  * S3 Connection.
  *
  * ADLS Connection.
@@ -346,6 +357,8 @@ export interface TestServiceConnectionConnection {
  *
  * Custom Search Service connection to build a source that is not supported by OpenMetadata
  * yet.
+ *
+ * Apache Solr Connection.
  *
  * Apache Ranger Connection Config
  *
@@ -371,7 +384,9 @@ export interface AirflowConnectionObject {
      */
     docURL?: string;
     /**
-     * OpenAPI Schema source config. Either a URL or a file path must be provided.
+     * OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a
+     * local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with
+     * awsCredentials).
      */
     openAPISchemaConnection?: OpenAPISchemaConnection;
     /**
@@ -441,6 +456,8 @@ export interface AirflowConnectionObject {
      * OpenSearch Type
      *
      * Custom search service type
+     *
+     * Solr Type
      */
     type?: AirflowConnectionType;
     /**
@@ -544,6 +561,8 @@ export interface AirflowConnectionObject {
      *
      * Host and port of the PinotDB Broker service.
      *
+     * Base URL of the SAP S/4HANA instance (e.g. https://s4hana.example.com).
+     *
      * Host and port of the MongoDB service when using the `mongodb` connection scheme. Only
      * host when using the `mongodb+srv` scheme.
      *
@@ -615,8 +634,6 @@ export interface AirflowConnectionObject {
      *
      * URL of a Rill Developer runtime or Rill Cloud project endpoint.
      *
-     * Base URL of the SAP S/4HANA instance (e.g. https://s4hana.example.com).
-     *
      * URL of the Omni instance, e.g. `https://your-org.omniapp.co`. The `/api` path is added
      * automatically.
      *
@@ -640,6 +657,10 @@ export interface AirflowConnectionObject {
      *
      * Tableau Server URL.
      *
+     * Base URL of the Lobster_data web interface, used to link each pipeline to its profile.
+     * The exports only contain the server's local address, so no link is created without this
+     * value.
+     *
      * Host and port of the Amundsen Neo4j Connection. This expect a URI format like:
      * bolt://localhost:7687.
      *
@@ -654,6 +675,9 @@ export interface AirflowConnectionObject {
      * Host and port of the ElasticSearch service.
      *
      * Host and port of the OpenSearch service.
+     *
+     * Base URL of the Solr instance, e.g. `http://localhost:8983/solr`. For SolrCloud, point at
+     * any node of the cluster.
      *
      * Apache Ranger Admin URL.
      */
@@ -739,9 +763,8 @@ export interface AirflowConnectionObject {
      */
     taxonomyProjectID?: string[];
     /**
-     * Location used to query INFORMATION_SCHEMA.JOBS_BY_PROJECT to fetch usage data. You can
-     * pass multi-regions, such as `us` or `eu`, or you specific region. Australia and Asia
-     * multi-regions are not yet in GA.
+     * BigQuery location used for usage and profiler system metrics. Enter a multi-region such
+     * as `us` or `eu`, or the name of a single region.
      */
     usageLocation?: string;
     awsConfig?:     AWSCredentials;
@@ -756,6 +779,9 @@ export interface AirflowConnectionObject {
      * as the database name.
      *
      * ClickZetta workspace to ingest.
+     *
+     * Optional name to give to the database in OpenMetadata. If left blank, the DuckDB catalog
+     * name (the file name without its extension) is used.
      *
      * Optional name to give to the database in OpenMetadata. If left blank, the Glue Catalog ID
      * (your AWS account ID) is used. This only names the database in OpenMetadata, it does not
@@ -929,6 +955,8 @@ export interface AirflowConnectionObject {
      * password to connect  to the Atlas.
      *
      * Password to connect to the Collibra.
+     *
+     * Password to connect to Solr.
      */
     password?: string;
     /**
@@ -1073,6 +1101,9 @@ export interface AirflowConnectionObject {
      *
      * Username to connect to the Collibra. This user should have privileges to read all the
      * metadata in Collibra.
+     *
+     * Username to connect to Solr. This user should have privileges to read all the metadata in
+     * Solr.
      */
     username?: string;
     /**
@@ -1085,6 +1116,9 @@ export interface AirflowConnectionObject {
      * Optional Databend database to ingest. It is also used as the initial database of the
      * connection. When omitted, the connection starts in the `default` database and all
      * accessible Databend databases are scanned as OpenMetadata schemas.
+     *
+     * Database Schema of the data source. This is optional parameter, if you would like to
+     * restrict the metadata reading to a single schema.
      *
      * databaseSchema of the data source. This is optional parameter, if you would like to
      * restrict the metadata reading to a single databaseSchema. When left blank, OpenMetadata
@@ -1125,15 +1159,15 @@ export interface AirflowConnectionObject {
      *
      * Choose how to authenticate with SAP SuccessFactors OData API.
      *
+     * Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for
+     * SAP S/4HANA Cloud.
+     *
      * Choose between Dremio Cloud (SaaS) or Dremio Software (self-hosted) authentication.
      *
      * Credential the service principal uses to obtain Microsoft Entra ID access tokens for the
      * Fabric SQL endpoint.
      *
      * Types of methods used to authenticate to the tableau instance
-     *
-     * Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for
-     * SAP S/4HANA Cloud.
      *
      * NATS authentication method. Leave empty for anonymous authentication.
      *
@@ -1161,6 +1195,10 @@ export interface AirflowConnectionObject {
      * schema_name, start_time, end_time, duration, aborted, and cost columns.
      *
      * Table name to fetch the query history.
+     *
+     * Table or view to read lineage and usage query history from, instead of Query Store or the
+     * plan-cache DMVs. It must expose the columns database_name, query_text, start_time,
+     * end_time, duration, schema_name, query_type, user_name and aborted.
      *
      * Table name to fetch the query history. When set, this overrides the default
      * 'mysql.general_log' (or 'mysql.slow_log' when 'useSlowLogs' is enabled). The custom table
@@ -1219,6 +1257,11 @@ export interface AirflowConnectionObject {
      */
     sslMode?:                       SSLMode;
     supportsViewLineageExtraction?: boolean;
+    /**
+     * Path to the DuckDB database file, as seen from the machine running the ingestion.
+     * OpenMetadata opens the file in read-only mode.
+     */
+    databaseFilePath?: string;
     /**
      * Authentication mode to connect to hive.
      *
@@ -1503,6 +1546,14 @@ export interface AirflowConnectionObject {
      */
     includeStreams?: boolean;
     /**
+     * Read QUERY_HISTORY, ACCESS_HISTORY and DESCRIBE TRANSACTION during metadata ingestion to
+     * collect verified source modification timestamps. Requires Snowflake Enterprise Edition or
+     * higher and permission to read history and describe transactions. These reads can add
+     * warehouse time and credit cost. Disabled by default; source creation timestamps are still
+     * ingested. Independent of the useAccessHistory lineage setting.
+     */
+    includeTableUpdateHistory?: boolean;
+    /**
      * Ingest transient tables alongside permanent ones.
      */
     includeTransientTables?: boolean;
@@ -1597,6 +1648,15 @@ export interface AirflowConnectionObject {
      * Source Python Class Name to instantiated by the ingestion workflow
      */
     sourcePythonClass?: string;
+    /**
+     * SAP client number (Mandant), typically a 3-digit string (e.g. '100').
+     */
+    clientNumber?: string;
+    /**
+     * Approved service names or absolute paths on the SAP host. Omit to discover services
+     * through the SAP Gateway catalog.
+     */
+    services?: string[];
     /**
      * Couchbase connection Bucket options.
      */
@@ -1969,16 +2029,15 @@ export interface AirflowConnectionObject {
      * Whether to import Hex project categories as OpenMetadata tags
      *
      * Include Tags for Indexing
+     *
+     * Migrate Purview classifications and labels as tags under the classification set in
+     * classificationName.
      */
     includeTags?: boolean;
     /**
      * Type of token to use for authentication
      */
     tokenType?: TokenType;
-    /**
-     * SAP client number (Mandant), typically a 3-digit string (e.g. '100').
-     */
-    clientNumber?: string;
     /**
      * basic.auth.user.info schema registry config property, Client HTTP credentials in the form
      * of username:password.
@@ -2255,6 +2314,11 @@ export interface AirflowConnectionObject {
      */
     environmentId?: string;
     /**
+     * Microsoft Fabric REST API base URL. Change it only for a workspace with workspace-level
+     * private link.
+     */
+    apiEndpoint?: string;
+    /**
      * Azure Active Directory authority URI. Defaults to https://login.microsoftonline.com/
      */
     authorityUri?: string;
@@ -2284,6 +2348,15 @@ export interface AirflowConnectionObject {
      * administrator.
      */
     includeExtractRefreshes?: boolean;
+    /**
+     * Where the Lobster QuickReport and ExportProfiles XML files are stored.
+     */
+    exportConnection?: S3ConnectionClass | string;
+    /**
+     * Regex to include or exclude export files by their path relative to the location root.
+     * Only files ending in .xml are read.
+     */
+    exportFileFilterPattern?: FilterPattern;
     /**
      * Regex to only fetch MlModels with names matching the pattern.
      */
@@ -2483,6 +2556,72 @@ export interface AirflowConnectionObject {
      * Regex to only include/exclude glossaries that match the pattern.
      */
     glossaryFilterPattern?: FilterPattern;
+    accountName?:           string;
+    /**
+     * Optional. Regular-expression rules for Purview asset types the connector does not match
+     * on its own, or to override how it matches one. A rule for a Purview type replaces the
+     * built-in matching for that type.
+     */
+    assetMappings?: AssetMapping[];
+    /**
+     * Optional Data Map endpoint override. Defaults to https://<accountName>.purview.azure.com.
+     */
+    dataMapEndpoint?: string;
+    /**
+     * Inventory and validate mappings without writing to OpenMetadata.
+     */
+    dryRun?:               boolean;
+    enableClassicCatalog?: boolean;
+    enableUnifiedCatalog?: boolean;
+    /**
+     * Maximum existing users plus teams indexed for deterministic SCIM identity resolution.
+     */
+    identityLimit?: number;
+    /**
+     * Migrate Purview custom attributes as custom properties on assets, glossaries, glossary
+     * terms, domains and data products.
+     */
+    includeCustomProperties?: boolean;
+    /**
+     * Migrate Purview descriptions onto existing assets and their columns. Glossary terms,
+     * domains and data products always keep their description, which OpenMetadata requires.
+     */
+    includeDescriptions?: boolean;
+    /**
+     * Migrate Purview glossaries and terms. When disabled, term assignments on assets are
+     * skipped as well.
+     */
+    includeGlossaries?: boolean;
+    /**
+     * Use classic description when userDescription is absent. Disabled by default because scans
+     * can populate description.
+     */
+    includeLegacyDescriptions?: boolean;
+    /**
+     * Migrate lineage curated in Purview, including column lineage, between existing assets.
+     */
+    includeLineage?: boolean;
+    /**
+     * Migrate Purview owner and expert contacts, matched to existing OpenMetadata users and
+     * teams.
+     */
+    includeOwners?: boolean;
+    maxRetries?:    number;
+    /**
+     * Replace existing curated descriptions when true. Existing owners and labels are retained
+     * and merged.
+     */
+    overwriteMetadata?:     boolean;
+    requestTimeoutSeconds?: number;
+    /**
+     * Optional. The OpenMetadata services holding the assets Purview describes, for example the
+     * Azure SQL and Snowflake services. Each Purview asset is matched to the listed service its
+     * source belongs to, read from the service's connection (host, account or workspace). Leave
+     * empty to consider every service; assets whose source fits none, or several, are reported
+     * and skipped.
+     */
+    targetServices?:         TargetService[];
+    unifiedCatalogEndpoint?: string;
     /**
      * Bucket Names of the data source.
      */
@@ -2501,6 +2640,8 @@ export interface AirflowConnectionObject {
     containerName?: string;
     /**
      * Connection Timeout in Seconds
+     *
+     * Connection timeout in seconds when talking to the Solr instance.
      */
     connectionTimeoutSecs?: number;
     /**
@@ -2520,7 +2661,8 @@ export interface AirflowConnectionObject {
     /**
      * Specific shared drive ID to connect to
      *
-     * SharePoint drive ID. If not provided, default document library will be used
+     * SharePoint drive (document library) ID. If not provided, every document library of the
+     * site is ingested.
      */
     driveId?: string;
     /**
@@ -2671,6 +2813,9 @@ export interface UsernamePasswordAuthentication {
  *
  * Regex exclude or include pipelines that match the pattern.
  *
+ * Regex to include or exclude export files by their path relative to the location root.
+ * Only files ending in .xml are read.
+ *
  * Regex to only fetch MlModels with names matching the pattern.
  *
  * Regex to only include/exclude domains that match the pattern.
@@ -2700,6 +2845,54 @@ export interface FilterPattern {
      * List of strings/regex patterns to match and include only database entities that match.
      */
     includes?: string[];
+}
+
+/**
+ * Maps a Purview qualified name to an existing OpenMetadata asset. Captures from
+ * qualifiedNamePattern and the service name are available to targetFqnTemplate.
+ */
+export interface AssetMapping {
+    /**
+     * Optional named regex group containing an existing column name. When set, only curated
+     * column descriptions and labels are patched.
+     */
+    columnNameGroup?: string;
+    /**
+     * Purview Data Map entityType or Unified Catalog source.assetType.
+     */
+    purviewType: string;
+    /**
+     * Python regular expression matched against the complete Purview qualifiedName. Use Python
+     * named groups such as (?P<database>...) for targetFqnTemplate values; the source validates
+     * the pattern.
+     */
+    qualifiedNamePattern: string;
+    /**
+     * Existing OpenMetadata service name used by the target asset.
+     */
+    serviceName:  string;
+    targetEntity: TargetEntity;
+    /**
+     * Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used
+     * for lookup, never for asset creation.
+     */
+    targetFqnTemplate: string;
+}
+
+export enum TargetEntity {
+    APIEndpoint = "APIEndpoint",
+    Chart = "Chart",
+    Container = "Container",
+    Dashboard = "Dashboard",
+    DashboardDataModel = "DashboardDataModel",
+    Database = "Database",
+    DatabaseSchema = "DatabaseSchema",
+    MlModel = "MlModel",
+    Pipeline = "Pipeline",
+    SearchIndex = "SearchIndex",
+    StoredProcedure = "StoredProcedure",
+    Table = "Table",
+    Topic = "Topic",
 }
 
 /**
@@ -2799,6 +2992,13 @@ export enum AuthProvider {
  *
  * Choose Auth Configuration Type.
  *
+ * Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for
+ * SAP S/4HANA Cloud.
+ *
+ * Username and password credentials for SAP S/4HANA.
+ *
+ * OAuth 2.0 client credentials for SAP S/4HANA Cloud.
+ *
  * Configuration for connecting to DataStax Astra DB in the cloud.
  *
  * Choose between Dremio Cloud (SaaS) or Dremio Software (self-hosted) authentication.
@@ -2826,13 +3026,6 @@ export enum AuthProvider {
  *
  * Tableau connected app (direct trust) credentials. OpenMetadata signs a short-lived JWT
  * with the secret and signs in as the given Tableau user.
- *
- * Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for
- * SAP S/4HANA Cloud.
- *
- * Username and password credentials for SAP S/4HANA.
- *
- * OAuth 2.0 client credentials for SAP S/4HANA Cloud.
  *
  * NATS authentication method. Leave empty for anonymous authentication.
  *
@@ -2883,11 +3076,11 @@ export interface AuthenticationType {
      *
      * Database user password. Leave empty if using IAM database authentication.
      *
+     * Password to authenticate with SAP S/4HANA.
+     *
      * Password for the Dremio Software user account.
      *
      * Password to access the service.
-     *
-     * Password to authenticate with SAP S/4HANA.
      *
      * Password for NATS authentication.
      *
@@ -2909,19 +3102,19 @@ export interface AuthenticationType {
      * Service Principal Application ID created in your Databricks Account Console for OAuth
      * Machine-to-Machine authentication.
      *
-     * Client ID of the Tableau connected app.
-     *
      * OAuth 2.0 client ID registered in SAP.
+     *
+     * Client ID of the Tableau connected app.
      */
     clientId?: string;
     /**
      * OAuth Secret generated for the Service Principal in Databricks Account Console. Used for
      * secure OAuth2 authentication.
      *
+     * OAuth 2.0 client secret.
+     *
      * Client secret value (not the secret ID) from the application's Certificates & secrets
      * page in Microsoft Entra ID.
-     *
-     * OAuth 2.0 client secret.
      */
     clientSecret?: string;
     /**
@@ -2951,6 +3144,34 @@ export interface AuthenticationType {
      */
     jwt?: string;
     /**
+     * Authentication type identifier.
+     */
+    authType?: AuthType;
+    /**
+     * Username to authenticate with SAP S/4HANA.
+     *
+     * Username for authenticating with Dremio Software. This user should have appropriate
+     * permissions to access metadata.
+     *
+     * Username to access the service.
+     *
+     * Tableau user to sign in as; ingestion runs with this user's permissions. On Tableau Cloud
+     * this is the user's email address.
+     *
+     * Username for NATS authentication.
+     *
+     * Elastic Search Username for Login
+     *
+     * Ranger user to authenticate to the API.
+     *
+     * SFTP username
+     */
+    username?: string;
+    /**
+     * OAuth 2.0 token endpoint URL (e.g. /sap/bc/security/oauth2/token).
+     */
+    tokenEndpoint?: string;
+    /**
      * Configuration for connecting to DataStax Astra DB in the cloud.
      */
     cloudConfig?: DataStaxAstraDBConfiguration;
@@ -2979,26 +3200,6 @@ export interface AuthenticationType {
      * is 'validate'.
      */
     sslConfig?: ConsumerConfigSSLClass;
-    /**
-     * Username for authenticating with Dremio Software. This user should have appropriate
-     * permissions to access metadata.
-     *
-     * Username to access the service.
-     *
-     * Tableau user to sign in as; ingestion runs with this user's permissions. On Tableau Cloud
-     * this is the user's email address.
-     *
-     * Username to authenticate with SAP S/4HANA.
-     *
-     * Username for NATS authentication.
-     *
-     * Elastic Search Username for Login
-     *
-     * Ranger user to authenticate to the API.
-     *
-     * SFTP username
-     */
-    username?: string;
     /**
      * How the certificate of the Dremio server is checked when Host and Port is an https URL.
      * 'no-ssl' checks it against the trusted authorities of the system, 'ignore' does not check
@@ -3042,14 +3243,6 @@ export interface AuthenticationType {
      * Value of the connected app secret.
      */
     secretValue?: string;
-    /**
-     * Authentication type identifier.
-     */
-    authType?: AuthType;
-    /**
-     * OAuth 2.0 token endpoint URL (e.g. /sap/bc/security/oauth2/token).
-     */
-    tokenEndpoint?: string;
     /**
      * NKey seed for NATS authentication.
      */
@@ -4546,6 +4739,12 @@ export interface DatabaseConnectionClass {
      */
     password?: string;
     /**
+     * Table or view to read lineage and usage query history from, instead of Query Store or the
+     * plan-cache DMVs. It must expose the columns database_name, query_text, start_time,
+     * end_time, duration, schema_name, query_type, user_name and aborted.
+     */
+    queryHistoryTable?: string;
+    /**
      * Regex to only include/exclude schemas that matches the pattern.
      */
     schemaFilterPattern?: FilterPattern;
@@ -4629,6 +4828,55 @@ export interface ElasticsSearch {
      * Type of sink component ex: metadata
      */
     type: string;
+}
+
+/**
+ * S3 Connection.
+ *
+ * ADLS Connection.
+ */
+export interface S3ConnectionClass {
+    awsConfig?: AWSCredentials;
+    /**
+     * Bucket Names of the data source.
+     */
+    bucketNames?:         string[];
+    connectionArguments?: { [key: string]: any };
+    connectionOptions?:   { [key: string]: string };
+    /**
+     * Console EndPoint URL for S3-compatible services
+     */
+    consoleEndpointURL?: string;
+    /**
+     * Regex to only fetch containers that matches the pattern.
+     */
+    containerFilterPattern?:     FilterPattern;
+    supportsMetadataExtraction?: boolean;
+    supportsProfiler?:           boolean;
+    /**
+     * Service Type
+     */
+    type?: S3ConnectionType;
+    /**
+     * Container Name of the data source.
+     */
+    containerName?: string;
+    /**
+     * Azure Credentials
+     */
+    credentials?: AzureCredentials;
+}
+
+/**
+ * Service Type
+ *
+ * S3 service type
+ *
+ * ADLS service type
+ */
+export enum S3ConnectionType {
+    Adls = "ADLS",
+    S3 = "S3",
 }
 
 /**
@@ -4875,7 +5123,9 @@ export interface NifiCredentialsConfiguration {
 }
 
 /**
- * OpenAPI Schema source config. Either a URL or a file path must be provided.
+ * OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a
+ * local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with
+ * awsCredentials).
  *
  * Open API Schema URL Connection Config
  *
@@ -4924,55 +5174,6 @@ export interface OracleConnectionType {
      */
     oracleTNSConnection?: string;
     [property: string]: any;
-}
-
-/**
- * S3 Connection.
- *
- * ADLS Connection.
- */
-export interface S3ConnectionClass {
-    awsConfig?: AWSCredentials;
-    /**
-     * Bucket Names of the data source.
-     */
-    bucketNames?:         string[];
-    connectionArguments?: { [key: string]: any };
-    connectionOptions?:   { [key: string]: string };
-    /**
-     * Console EndPoint URL for S3-compatible services
-     */
-    consoleEndpointURL?: string;
-    /**
-     * Regex to only fetch containers that matches the pattern.
-     */
-    containerFilterPattern?:     FilterPattern;
-    supportsMetadataExtraction?: boolean;
-    supportsProfiler?:           boolean;
-    /**
-     * Service Type
-     */
-    type?: S3ConnectionType;
-    /**
-     * Container Name of the data source.
-     */
-    containerName?: string;
-    /**
-     * Azure Credentials
-     */
-    credentials?: AzureCredentials;
-}
-
-/**
- * Service Type
- *
- * S3 service type
- *
- * ADLS service type
- */
-export enum S3ConnectionType {
-    Adls = "ADLS",
-    S3 = "S3",
 }
 
 /**
@@ -5110,6 +5311,7 @@ export enum AirflowConnectionScheme {
     Druid = "druid",
     DruidHTTP = "druid+http",
     DruidHTTPS = "druid+https",
+    Duckdb = "duckdb",
     ExaWebsocket = "exa+websocket",
     Hana = "hana",
     Hive = "hive",
@@ -5304,6 +5506,22 @@ export interface SSLCertificates {
 }
 
 /**
+ * An OpenMetadata service whose assets Purview describes.
+ */
+export interface TargetService {
+    /**
+     * Only when Purview names this source differently from the service's connection, for
+     * example through a private endpoint or an alias. Copy it from the start of one of its
+     * assets' fully qualified names in Purview, for example myserver.database.windows.net.
+     */
+    purviewServer?: string;
+    /**
+     * Name of the OpenMetadata service.
+     */
+    service: string;
+}
+
+/**
  * Client SSL/TLS settings.
  */
 export enum SSLTLSSettings {
@@ -5342,6 +5560,8 @@ export enum TokenType {
  *
  * Custom database service type
  *
+ * SAP S/4HANA service type
+ *
  * Looker service type
  *
  * Metabase service type
@@ -5375,8 +5595,6 @@ export enum TokenType {
  * ThoughtSpot service type
  *
  * Grafana service type
- *
- * SAP S/4HANA service type
  *
  * Kafka service type
  *
@@ -5415,6 +5633,10 @@ export enum TokenType {
  * OpenSearch service type
  *
  * Custom search service type
+ *
+ * Solr Type
+ *
+ * Solr service type
  *
  * Apache Ranger service type
  *
@@ -5469,6 +5691,7 @@ export enum AirflowConnectionType {
     Doris = "Doris",
     Dremio = "Dremio",
     Druid = "Druid",
+    DuckDB = "DuckDB",
     DynamoDB = "DynamoDB",
     ElasticSearch = "ElasticSearch",
     Epic = "Epic",
@@ -5491,6 +5714,7 @@ export enum AirflowConnectionType {
     Kinesis = "Kinesis",
     KinesisFirehose = "KinesisFirehose",
     Lightdash = "Lightdash",
+    Lobster = "Lobster",
     Looker = "Looker",
     MariaDB = "MariaDB",
     Matillion = "Matillion",
@@ -5521,6 +5745,7 @@ export enum AirflowConnectionType {
     Prefect = "Prefect",
     Presto = "Presto",
     PubSub = "PubSub",
+    Purview = "Purview",
     QlikCloud = "QlikCloud",
     QlikSense = "QlikSense",
     QuestDB = "QuestDB",
@@ -5542,6 +5767,7 @@ export enum AirflowConnectionType {
     SapERP = "SapErp",
     SapHana = "SapHana",
     SapS4Hana = "SapS4Hana",
+    SapS4HanaApplication = "SapS4HanaApplication",
     SapSuccessFactors = "SapSuccessFactors",
     ServiceNow = "ServiceNow",
     SharePoint = "SharePoint",
@@ -5550,6 +5776,7 @@ export enum AirflowConnectionType {
     Sklearn = "Sklearn",
     Snowflake = "Snowflake",
     Snowplow = "Snowplow",
+    Solr = "Solr",
     Spark = "Spark",
     Spline = "Spline",
     Ssas = "SSAS",

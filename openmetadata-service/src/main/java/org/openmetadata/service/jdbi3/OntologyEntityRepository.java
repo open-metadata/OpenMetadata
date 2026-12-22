@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Supplier;
+import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.OntologyEntityInterface;
@@ -173,6 +174,17 @@ public abstract class OntologyEntityRepository<T extends OntologyDefinition>
     store(entity, update);
   }
 
+  /**
+   * Ontology writes serialize per ontology on the primary-key row of {@code ontology_state}.
+   * Running at READ COMMITTED lets a writer that waited on that lock see what the prior writer
+   * committed through plain SELECTs without taking MySQL REPEATABLE READ gap/next-key locks on
+   * secondary indexes ({@code ontology_reference_target_index}) across unrelated ontologies.
+   */
+  @Override
+  protected TransactionIsolationLevel transactionIsolation() {
+    return TransactionIsolationLevel.READ_COMMITTED;
+  }
+
   @Override
   protected <R> R executeEntityWrite(final List<T> entities, final Supplier<R> work) {
     return executeInTransaction(() -> workingState.mutate(dao, entities, work));
@@ -276,5 +288,12 @@ public abstract class OntologyEntityRepository<T extends OntologyDefinition>
         throw new BadRequestException("An ontology definition cannot move between ontologies");
       }
     }
+  }
+
+  @Override
+  protected List<StoredParentReference<T>> getStoredParentReferences() {
+    return List.of(
+        new StoredParentReference<>(
+            OntologyDefinition::getOntology, OntologyDefinition::setOntology));
   }
 }

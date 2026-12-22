@@ -4,10 +4,11 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.google.api.client.googleapis.auth.oauth2.GoogleAuthorizationCodeFlow;
 import com.google.api.client.googleapis.auth.oauth2.GoogleClientSecrets;
-import com.google.api.client.googleapis.javanet.GoogleNetHttpTransport;
 import com.google.api.client.http.HttpTransport;
+import com.google.api.client.http.javanet.NetHttpTransport;
 import com.google.api.client.json.JsonFactory;
 import com.google.api.client.json.jackson2.JacksonFactory;
+import com.google.common.annotations.VisibleForTesting;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -209,7 +210,8 @@ public class GoogleAuthValidator {
         clientId, clientSecret, redirectUri, "online", null, "openid email profile");
   }
 
-  private String generateAuthorizationUrl(
+  @VisibleForTesting
+  String generateAuthorizationUrl(
       String clientId,
       String clientSecret,
       String redirectUri,
@@ -217,7 +219,9 @@ public class GoogleAuthValidator {
       String prompt,
       String scope)
       throws Exception {
-    HttpTransport httpTransport = GoogleNetHttpTransport.newTrustedTransport();
+    // The flow only builds the URL; nothing is sent through this transport. A plain transport
+    // avoids loading Google's bundled google.p12, which fails on FIPS JVMs (BC FIPS).
+    HttpTransport httpTransport = new NetHttpTransport();
 
     GoogleClientSecrets clientSecrets = new GoogleClientSecrets();
     GoogleClientSecrets.Details details = new GoogleClientSecrets.Details();

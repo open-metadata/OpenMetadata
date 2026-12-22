@@ -13,7 +13,6 @@
 import { AxiosError } from 'axios';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { INITIAL_PAGING_VALUE } from '../../../../constants/constants';
-import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { SORT_ORDER } from '../../../../enums/common.enum';
 import { TabSpecificField } from '../../../../enums/entity.enum';
 import { TestSuiteType } from '../../../../enums/TestSuite.enum';
@@ -24,7 +23,6 @@ import {
   getListTestSuitesBySearch,
   ListTestSuitePramsBySearch,
 } from '../../../../rest/testAPI';
-import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import { PagingHandlerParams } from '../../../common/NextPrevious/NextPrevious.interface';
 
@@ -39,7 +37,6 @@ export interface UseTestSuitesDataProps {
     label?: string;
   };
   subTab: DataQualitySubTabs;
-  testSuitePermission: OperationPermission;
   currentPage: number;
   pageSize: number;
   handlePageChange: UsePagingInterface['handlePageChange'];
@@ -60,7 +57,6 @@ export const useTestSuitesData = ({
   owner,
   ownerFilterValue,
   subTab,
-  testSuitePermission,
   currentPage,
   pageSize,
   handlePageChange,
@@ -158,15 +154,12 @@ export const useTestSuitesData = ({
     [handlePageChange]
   );
 
+  // No /permissions pre-check: the list API decides which suites the caller may read.
   useEffect(() => {
-    if (getDerivedPermissionFlags(testSuitePermission).canViewBasic) {
-      fetchTestSuites(currentPage, {
-        limit: pageSize,
-      });
-    } else {
-      setIsLoading(false);
-    }
-  }, [testSuitePermission, pageSize, searchValue, owner, subTab, currentPage]);
+    fetchTestSuites(currentPage, {
+      limit: pageSize,
+    });
+  }, [pageSize, searchValue, owner, subTab, currentPage]);
 
   return {
     testSuites,

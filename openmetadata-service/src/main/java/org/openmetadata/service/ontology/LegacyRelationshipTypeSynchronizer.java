@@ -26,6 +26,7 @@ import org.openmetadata.schema.configuration.GlossaryTermRelationType;
 import org.openmetadata.schema.entity.data.RelationshipType;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.jdbi3.RelationshipTypeRepository;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /** Keeps the deprecated settings write endpoint compatible during the 2.0 transition. */
 public final class LegacyRelationshipTypeSynchronizer {
@@ -64,7 +65,8 @@ public final class LegacyRelationshipTypeSynchronizer {
         .map(RelationshipType::getName)
         .filter(
             name -> {
-              final RelationshipType existing = repository.findByNameOrNull(name, Include.ALL);
+              final RelationshipType existing =
+                  repository.findByNameOrNull(FullyQualifiedName.quoteName(name), Include.ALL);
               return existing != null && Boolean.TRUE.equals(existing.getDeleted());
             })
         .collect(Collectors.toUnmodifiableSet());
@@ -73,7 +75,8 @@ public final class LegacyRelationshipTypeSynchronizer {
   private void upsert(
       final UriInfo uriInfo, final String updatedBy, final RelationshipType relationshipType) {
     final RelationshipType existing =
-        repository.findByNameOrNull(relationshipType.getName(), Include.ALL);
+        repository.findByNameOrNull(
+            FullyQualifiedName.quoteName(relationshipType.getName()), Include.ALL);
     if (existing != null) {
       relationshipType.setId(existing.getId());
       relationshipType.setSystemDefined(existing.getSystemDefined());

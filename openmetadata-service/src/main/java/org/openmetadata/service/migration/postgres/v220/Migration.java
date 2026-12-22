@@ -18,8 +18,14 @@ import static org.openmetadata.service.migration.utils.DataMigrationStep.runOnce
 
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
+import org.openmetadata.service.migration.utils.v220.AIApplicationUsesBackfill;
+import org.openmetadata.service.migration.utils.v220.DisplayNameSortKeys;
 import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMigration;
+import org.openmetadata.service.migration.utils.v220.LLMModelTypeBackfill;
+import org.openmetadata.service.migration.utils.v220.McpServerConnectionMaskMigration;
+import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
+import org.openmetadata.service.migration.utils.v220.RbacPreferencesMigration;
 
 public class Migration extends MigrationProcessImpl {
 
@@ -39,5 +45,42 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         FileColumnSearchSettingsMigration.STEP_NAME,
         () -> FileColumnSearchSettingsMigration.migrate(handle, POSTGRES));
+    // Seeded policies are created only when missing, so the ontology author and reviewer policies
+    // of an installed catalog gain the shape resource here. Idempotent.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        OntologyShapePolicyRules.STEP_NAME,
+        () -> OntologyShapePolicyRules.addShapeResource(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        LLMModelTypeBackfill.STEP_NAME,
+        () -> LLMModelTypeBackfill.migrate(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        RbacPreferencesMigration.STEP_NAME,
+        () -> RbacPreferencesMigration.migrate(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        AIApplicationUsesBackfill.STEP_NAME,
+        () -> AIApplicationUsesBackfill.migrate(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        AIApplicationUsesBackfill.DIRECT_CONSUMERS_STEP,
+        () -> AIApplicationUsesBackfill.migrateDirectConsumers(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        McpServerConnectionMaskMigration.STEP_NAME,
+        () -> McpServerConnectionMaskMigration.migrate(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        DisplayNameSortKeys.STEP_NAME,
+        () -> DisplayNameSortKeys.addOnPostgres(handle));
   }
 }

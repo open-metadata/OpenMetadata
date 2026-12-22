@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 import { Lightbulb05 } from '../icons';
-import type { Meta, StoryObj } from '@storybook/react';
-import { expect, userEvent, within } from '@storybook/test';
+import type { Meta, StoryObj } from '@storybook/react-vite';
+import { expect, userEvent, within } from 'storybook/test';
 import { useForm } from 'react-hook-form';
 import { EmptyPlaceholder } from '../components/application/empty-placeholder/empty-placeholder';
 import { getField } from '../components/application/form-field/form-field';

@@ -16,15 +16,11 @@ import { PLAYWRIGHT_INGESTION_TAG_OBJ } from '../../../constant/config';
 import { RUN_TEST_CASE_BUTTON_TEST_ID } from '../../../constant/dataQuality';
 import { TableClass } from '../../../support/entity/TableClass';
 import { performAdminLogin } from '../../../utils/admin';
-import { getApiContext, redirectToHomePage } from '../../../utils/common';
 import {
   createTableWithTestCase,
   createUnscheduledTestSuitePipeline,
-  expectRunTestCaseDisabledWithReason,
-  isPipelinePermissionResponse,
   isRunTestCaseResponse,
   openTestCaseDetailsPage,
-  patchIngestionPipeline,
 } from '../../../utils/testCases';
 import { test } from '../../fixtures/pages';
 import { enableAiAppMode } from '../../Utils/appMode';
@@ -38,133 +34,6 @@ const openDetailsPage = async (page: Page, table: TableClass) => {
 };
 
 test.describe('Run Test Case', { tag: ['@Observability'] }, () => {
-  test.describe('Without a pipeline', () => {
-    let table: TableClass;
-
-    test.beforeAll('Create a test case', async ({ browser }) => {
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-      table = await createTableWithTestCase(apiContext);
-      await afterAction();
-    });
-
-    test.afterAll('Cleanup', async ({ browser }) => {
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-      await table.delete(apiContext);
-      await afterAction();
-    });
-
-    test('disables Run now and explains that no pipeline is linked', async ({
-      page,
-    }) => {
-      await openDetailsPage(page, table);
-
-      await expectRunTestCaseDisabledWithReason(page, 'No pipeline linked');
-    });
-  });
-
-  test.describe('With an undeployed pipeline', () => {
-    let table: TableClass;
-
-    test.beforeAll(
-      'Create a test case and an undeployed pipeline',
-      async ({ browser }) => {
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        table = await createTableWithTestCase(apiContext);
-        await table.createTestSuitePipeline(apiContext);
-        await afterAction();
-      }
-    );
-
-    test.afterAll('Cleanup', async ({ browser }) => {
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-      await table.delete(apiContext);
-      await afterAction();
-    });
-
-    test('disables Run now and explains that the pipeline is not deployed', async ({
-      page,
-    }) => {
-      await openDetailsPage(page, table);
-
-      await expectRunTestCaseDisabledWithReason(
-        page,
-        'Pipeline is not deployed'
-      );
-    });
-  });
-
-  // Marked deployed rather than deployed: these tests only need the page to see
-  // a runnable pipeline, and the common shards have no Airflow to deploy to.
-  test.describe('With a runnable pipeline', () => {
-    let table: TableClass;
-    let pipeline: { id: string; name: string };
-
-    test.beforeAll(
-      'Create a test case and a pipeline marked deployed',
-      async ({ browser }) => {
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        table = await createTableWithTestCase(apiContext);
-        pipeline = await createUnscheduledTestSuitePipeline(apiContext, table);
-        await patchIngestionPipeline(
-          apiContext,
-          pipeline.id,
-          '/deployed',
-          true
-        );
-        await afterAction();
-      }
-    );
-
-    test.afterAll('Cleanup', async ({ browser }) => {
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-      await table.delete(apiContext);
-      await afterAction();
-    });
-
-    test('hides Run now from a data consumer, who may not trigger pipelines', async ({
-      dataConsumerPage: page,
-    }) => {
-      const pipelinePermissionResponse = page.waitForResponse(
-        isPipelinePermissionResponse(pipeline.name)
-      );
-
-      await openDetailsPage(page, table);
-      await pipelinePermissionResponse;
-
-      await expect(page.getByTestId('entity-page-header')).toBeVisible();
-      await expect(page.getByTestId(RUN_TEST_CASE_BUTTON_TEST_ID)).toBeHidden();
-    });
-
-    test('shows Run now to a data consumer who owns the pipeline, since owners may trigger it', async ({
-      browser,
-      ownerPage: page,
-    }) => {
-      await test.step('Make the data consumer the pipeline owner', async () => {
-        await redirectToHomePage(page);
-        const { apiContext: ownerContext, afterAction: disposeOwnerContext } =
-          await getApiContext(page);
-        const ownerResponse = await ownerContext.get(
-          '/api/v1/users/loggedInUser'
-        );
-        expect(ownerResponse.status()).toBe(200);
-        const owner = await ownerResponse.json();
-        await disposeOwnerContext();
-
-        const { apiContext, afterAction } = await performAdminLogin(browser);
-        await patchIngestionPipeline(apiContext, pipeline.id, '/owners', [
-          { id: owner.id, type: 'user' },
-        ]);
-        await afterAction();
-      });
-
-      await openDetailsPage(page, table);
-
-      await expect(
-        page.getByTestId(RUN_TEST_CASE_BUTTON_TEST_ID)
-      ).toBeVisible();
-    });
-  });
-
   // Triggering a run needs Airflow, which only the @ingestion shards have.
   test.describe('Running a test case', PLAYWRIGHT_INGESTION_TAG_OBJ, () => {
     let table: TableClass;

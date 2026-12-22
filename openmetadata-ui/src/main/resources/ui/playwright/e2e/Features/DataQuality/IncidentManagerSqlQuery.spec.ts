@@ -21,7 +21,6 @@ import {
   fillDescriptionBox,
   uuid,
 } from '../../../utils/common';
-import { setupTestCaseWithFailedRows } from '../../../utils/testCases';
 import { waitForResponseWithStatus } from '../../../utils/waitHelpers';
 import { test } from '../../fixtures/pages';
 import {
@@ -72,9 +71,6 @@ test.describe(
           }
         );
         expect(response.status()).toBe(200);
-        // "Explore with query" lives on the failed rows sample, which only
-        // renders for a failed run that stored one.
-        await setupTestCaseWithFailedRows(apiContext, table);
       } finally {
         await afterAction();
       }
@@ -111,33 +107,9 @@ test.describe(
       });
     };
 
-    test('shows the inspection query to a user who cannot create queries, without Add to table', async ({
-      dataConsumerPage,
-    }) => {
-      await openTestCase(dataConsumerPage, 'sql-query');
-
-      await expectInspectionQuery(dataConsumerPage);
-      await expect(
-        dataConsumerPage.getByTestId('add-to-table-button')
-      ).toHaveCount(0);
-    });
-
-    test('opens the SQL Query tab from Explore with query on the failed rows sample', async ({
-      page,
-    }) => {
-      await openTestCase(page, 'test-case-results');
-
-      await page.getByTestId('explore-with-query').click();
-
-      await expect(page).toHaveURL(/\/sql-query$/);
-      await expectInspectionQuery(page);
-      await expect(page.getByTestId('add-to-table-button')).toBeVisible();
-    });
-
-    test('validates a required query and saves the edited SQL for its table', async ({
-      page,
-      browser,
-    }) => {
+    // The required-query check and the prefilled, disabled table field are in
+    // src/test/browser/data-quality/incident-manager/TestCaseSqlQueryTab.browser.test.tsx.
+    test('saves the edited SQL for its table', async ({ page, browser }) => {
       const dialog = page.getByRole('dialog', { name: 'Add New Query' });
       const editor = dialog
         .getByTestId('sql-editor-container')
@@ -146,19 +118,12 @@ test.describe(
       const editedQuery = `${initialQuery}\n-- ${editMarker}`;
       const description = 'Inspection query saved from the incident';
 
-      await test.step('Show the inspection query and reject an empty query', async () => {
+      await test.step('Open Add to table with the inspection query', async () => {
         await openTestCase(page, 'sql-query');
         await expectInspectionQuery(page);
         await page.getByTestId('add-to-table-button').click();
         await expect(dialog).toBeVisible();
         await expect(editor).toHaveText(initialQuery, { useInnerText: true });
-        await expect(dialog.getByTestId('table')).toBeDisabled();
-        await expect(dialog.getByTestId('table')).toHaveValue(tableFqn);
-        await editor.fill('');
-        await clickIgnoringToasts(
-          dialog.getByRole('button', { name: 'Save', exact: true })
-        );
-        await expect(dialog.getByText(/SQL Query.*required/i)).toBeVisible();
       });
 
       await test.step('Save and verify the persisted query, owner and table', async () => {

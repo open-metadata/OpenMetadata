@@ -17,14 +17,14 @@ import { useTranslation } from 'react-i18next';
 import { DataContractTabMode } from '../../../constants/DataContract.constants';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
-import { EntityType } from '../../../enums/entity.enum';
+import { EntityType, TabSpecificField } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { DataContract } from '../../../generated/entity/data/dataContract';
 import {
   isContractForbidden,
   useEntityDataContract,
 } from '../../../hooks/governance/dataContract/useEntityDataContract';
-import { deleteContractById } from '../../../rest/contractAPI';
+import { deleteContractById, getContractById } from '../../../rest/contractAPI';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
@@ -34,7 +34,6 @@ import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlace
 import SomethingWentWrongPlaceholder from '../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../common/Loader/Loader';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
-import './contract-tab.less';
 
 const AddDataContract = withSuspenseFallback(
   lazy(() => import('../AddDataContract/AddDataContract'))
@@ -77,6 +76,8 @@ export const ContractTab = () => {
   } = useEntityDataContract(id, entityType);
   const contract = data ?? undefined;
   const contractId = contract?.id;
+  const entityIdRef = useRef(id);
+  entityIdRef.current = id;
 
   // Fetch mechanism (entity-level by id once a contract exists, else a resource-level
   // Create check) is unchanged — only the raw `.EditAll` read is routed through the
@@ -179,6 +180,32 @@ export const ContractTab = () => {
   // If so, editing should create a NEW contract for this asset, not modify the parent's
   const isInheritedContract = Boolean(contract?.inherited);
 
+  // The tab shows the effective contract, whose status and description can come from the
+  // contract it inherits from. Edits are diffed against what is stored, or a patch would compare
+  // against values that were never saved.
+  const handleEdit = async () => {
+    if (contract?.id && !isInheritedContract) {
+      const requestedEntityId = id;
+      try {
+        // The fields the edit form shows: a field it does not load would be diffed as empty.
+        const stored = await getContractById(contract.id, [
+          TabSpecificField.OWNERS,
+          TabSpecificField.REVIEWERS,
+        ]);
+        // Drop a response that lands after the user moved to another asset.
+        if (entityIdRef.current === requestedEntityId) {
+          setEditedContract(stored);
+          setTabMode(DataContractTabMode.EDIT);
+        }
+      } catch (error) {
+        showErrorToast(error as AxiosError);
+      }
+    } else {
+      // An inherited contract is not edited: saving creates this asset's own contract.
+      setTabMode(DataContractTabMode.ADD);
+    }
+  };
+
   const content = useMemo(() => {
     switch (tabMode) {
       case DataContractTabMode.ADD:
@@ -228,16 +255,7 @@ export const ContractTab = () => {
             hasEditPermission={hasEditPermission}
             onContractUpdated={fetchContract}
             onDelete={handleDelete}
-            onEdit={() => {
-              // If contract is inherited, use ADD mode to create a new contract for this asset
-              // Only use EDIT mode for direct (non-inherited) contracts
-              setEditedContract(contract);
-              setTabMode(
-                contract && !isInheritedContract
-                  ? DataContractTabMode.EDIT
-                  : DataContractTabMode.ADD
-              );
-            }}
+            onEdit={handleEdit}
           />
         );
     }

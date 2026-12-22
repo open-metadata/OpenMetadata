@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { HomeLine } from '../icons';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import {
   Breadcrumbs,
   type BreadcrumbItemType,

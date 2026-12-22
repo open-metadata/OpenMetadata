@@ -1,6 +1,6 @@
 # OpenMetadata
 
-![Commit Activity](https://img.shields.io/github/commit-activity/m/open-metadata/OpenMetadata?style=for-the-badge) [![Release](https://img.shields.io/github/release/open-metadata/OpenMetadata/all.svg?style=for-the-badge)](https://github.com/open-metadata/OpenMetadata/releases)
+![Commit Activity](https://img.shields.io/github/commit-activity/m/open-metadata/OpenMetadata?style=for-the-badge) [![Latest Release](https://img.shields.io/github/v/release/open-metadata/OpenMetadata?style=for-the-badge&label=latest%20release)](https://github.com/open-metadata/OpenMetadata/releases/latest)
 
 ## The Open Context Layer for AI
 

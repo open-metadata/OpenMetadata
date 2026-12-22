@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { AutoClassificationTag } from '../components/application/tag/auto-classification-tag';
 import { ClassificationTag } from '../components/application/tag/classification-tag';
 import { DataProductTag } from '../components/application/tag/data-product-tag';
@@ -36,6 +36,7 @@ export const Default: Story = {
 };
 
 export const Variants: StoryObj = {
+  parameters: { theme: 'both' },
   render: () => (
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
       <ClassificationTag color="#7F56D9" label="PII.Sensitive" />
@@ -43,6 +44,7 @@ export const Variants: StoryObj = {
       <GlossaryTag color="#2E90FA" label="Customer" />
       <DomainTag color="#12B76A" label="Engineering" />
       <DataProductTag color="#F79009" label="Reporting Suite" />
+      <DataProductTag label="Customer 360" variant="neutral" />
     </div>
   ),
 };

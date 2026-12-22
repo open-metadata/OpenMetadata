@@ -68,7 +68,6 @@ describe('ActivityFeedListV1New', () => {
         ]}
         emptyPlaceholderText="No activity"
         feedList={[createConversation('middle-conversation', 200)]}
-        hidePopover={false}
         isLoading={false}
       />
     );
@@ -94,7 +93,6 @@ describe('ActivityFeedListV1New', () => {
         activityList={[createActivity('activity', 300)]}
         emptyPlaceholderText="No activity"
         feedList={[newestConversation]}
-        hidePopover={false}
         isLoading={false}
         onActivityClick={onActivityClick}
         onFeedClick={onFeedClick}
@@ -103,27 +101,6 @@ describe('ActivityFeedListV1New', () => {
 
     await waitFor(() =>
       expect(onFeedClick).toHaveBeenCalledWith(newestConversation)
-    );
-
-    expect(onActivityClick).not.toHaveBeenCalled();
-  });
-
-  it('does not auto-select an activity in the landing-page widget', async () => {
-    const onActivityClick = jest.fn();
-
-    render(
-      <ActivityFeedListV1New
-        isFeedWidget
-        activityList={[createActivity('activity', 300)]}
-        emptyPlaceholderText="No activity"
-        hidePopover={false}
-        isLoading={false}
-        onActivityClick={onActivityClick}
-      />
-    );
-
-    await waitFor(() =>
-      expect(screen.getByTestId('feed-item-activity')).toBeInTheDocument()
     );
 
     expect(onActivityClick).not.toHaveBeenCalled();
@@ -139,7 +116,6 @@ describe('ActivityFeedListV1New', () => {
         activityList={[createActivity('activity', 300)]}
         emptyPlaceholderText="No activity"
         feedList={[selectedConversation]}
-        hidePopover={false}
         isLoading={false}
         selectedThread={selectedConversation}
         onActivityClick={onActivityClick}
@@ -164,7 +140,6 @@ describe('ActivityFeedListV1New', () => {
         activityList={[]}
         emptyPlaceholderText="No activity"
         feedList={[conversation]}
-        hidePopover={false}
         isLoading={false}
         onActivityClick={onActivityClick}
         onFeedClick={onFeedClick}
@@ -179,7 +154,6 @@ describe('ActivityFeedListV1New', () => {
         activityList={[activity]}
         emptyPlaceholderText="No activity"
         feedList={[conversation]}
-        hidePopover={false}
         isLoading={false}
         selectedThread={conversation}
         onActivityClick={onActivityClick}

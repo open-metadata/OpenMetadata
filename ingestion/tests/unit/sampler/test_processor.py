@@ -11,6 +11,7 @@
 
 """Tests for sampler processor execution and status handling."""
 
+import logging
 import sqlite3
 import uuid
 from unittest.mock import MagicMock, Mock, patch
@@ -53,6 +54,7 @@ from metadata.sampler.processor import SamplerProcessor
 from metadata.sampler.sampler_config import DatabaseSamplerConfig
 from metadata.sampler.sqlalchemy.databricks.sampler import DatabricksSamplerInterface
 from metadata.sampler.sqlalchemy.sampler import SQASampler
+from metadata.utils.auto_classification_logging import auto_classification_logging
 
 
 @pytest.fixture
@@ -240,6 +242,18 @@ def test_sampler_processor_public_run_returns_and_scans_sample_data(sampler_proc
     assert processor.status.warnings == []
     assert processor.status.failures == []
     assert processor.status.records == ["SamplerResponse [test_table]"]
+
+
+@pytest.mark.parametrize("error", [None, RuntimeError("synthetic source failure")])
+def test_sampling_stage_preserves_results_and_failure_handling(sampler_processor_factory, caplog, error):
+    processor, record, _, _ = sampler_processor_factory(error=error)
+    with caplog.at_level(logging.DEBUG, logger="metadata.Diagnostics"), auto_classification_logging():
+        response = processor.run(record)
+    emitted = [r.getMessage() for r in caplog.records if r.getMessage().startswith("auto_classification.stage")]
+    assert len(emitted) == 2
+    assert all("stage=sample_fetch" in message for message in emitted)
+    assert (response is None) == (error is not None)
+    assert len(processor.status.failures) == int(error is not None)
 
 
 @patch("metadata.sampler.processor.import_sampler_class")

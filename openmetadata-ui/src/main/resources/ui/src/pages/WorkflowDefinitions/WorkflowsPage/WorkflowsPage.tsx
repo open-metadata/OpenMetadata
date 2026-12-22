@@ -48,8 +48,11 @@ import {
   INITIAL_PAGING_VALUE,
 } from '../../../constants/constants';
 import { LEARNING_PAGE_IDS } from '../../../constants/Learning.constants';
+import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { ClientErrors } from '../../../enums/Axios.enum';
 import { CursorType } from '../../../enums/pagination.enum';
+import { ResourceEntity } from '../../../enums/permissions.enum';
+import { Operation } from '../../../generated/entity/policies/policy';
 import { WorkflowDefinition } from '../../../generated/governance/workflows/workflowDefinition';
 import { Paging } from '../../../generated/type/paging';
 import { useSavedPageSize } from '../../../hooks/paging/useSavedPageSize';
@@ -59,6 +62,7 @@ import {
   getWorkflowDefinitions,
   WorkflowDefinitionsParams,
 } from '../../../rest/workflowDefinitionsAPI';
+import { checkPermission } from '../../../utils/PermissionsUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import workflowClassBase from '../../../utils/WorkflowClassBase';
 import { getWorkflowDefinitionDetailPath } from '../../../utils/WorkflowRouterUtils';
@@ -93,9 +97,19 @@ const WorkflowsPage = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [loadError, setLoadError] = useState<AxiosError>();
   const navigate = useNavigate();
+  const { permissions } = usePermissionProvider();
+  // The capability keeps creation off in OpenMetadata whatever the user's role grants.
   const allowCreateWorkflow = useMemo(
-    () => workflowClassBase.getCapabilities().allowCreateWorkflow,
-    []
+    () =>
+      workflowClassBase.getCapabilities().allowCreateWorkflow &&
+      Boolean(
+        checkPermission(
+          Operation.Create,
+          ResourceEntity.WORKFLOW_DEFINITION,
+          permissions
+        )
+      ),
+    [permissions]
   );
 
   const emptyStateFeatures = useMemo(

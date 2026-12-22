@@ -10,21 +10,14 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { APIRequestContext, expect, Locator, Page } from '@playwright/test';
+import { APIRequestContext, expect, Page } from '@playwright/test';
 import { TableClass } from '../support/entity/TableClass';
 import { TagClass } from '../support/tag/TagClass';
-import { clickFeedReaction, waitForReactionResponse } from './activityFeed';
 import { createAdminApiContext } from './admin';
 import { fullUuid, getApiContext } from './common';
-import { waitForAllLoadersToDisappear } from './entity';
-import { waitForResponseWithStatus } from './waitHelpers';
 
 export const ACTIVITY_EVENT_TIMEOUT = 200_000;
 export const ACTIVITY_TEST_TIMEOUT = ACTIVITY_EVENT_TIMEOUT + 60_000;
-export const ACTIVITY_FEED_RESPONSE_TIMEOUT = 15_000;
-export const FEED_ITEM_TIMEOUT = 30_000;
-export const THUMBS_UP_REACTION = 'thumbsUp';
-export const THUMBS_UP_EMOJI = '👍';
 
 const JSON_PATCH_CONTENT_TYPE = 'application/json-patch+json';
 
@@ -60,7 +53,7 @@ type ConversationListResponse = {
   data?: ConversationResponse[];
 };
 
-export const getTableFqn = (table: TableClass): string => {
+const getTableFqn = (table: TableClass): string => {
   const fqn = table.entityResponseData.fullyQualifiedName;
   if (!fqn) {
     throw new Error(
@@ -70,58 +63,8 @@ export const getTableFqn = (table: TableClass): string => {
   return fqn;
 };
 
-export const getTableLeafName = (table: TableClass) =>
-  getTableFqn(table).split('.').pop() ?? getTableFqn(table);
-
 const getTableEntityLink = (table: TableClass) =>
   `<#E::table::${getTableFqn(table)}>`;
-
-export const getActivityFeedItems = (page: Page) =>
-  page.locator('#center-container').getByTestId('message-container');
-
-export const getFeedItemByText = async (page: Page, text: string) => {
-  // Feed cards nest — an open thread renders its reply composer inside a second
-  // message-container — so match the leaf card rather than its wrapper.
-  const feedItem = getActivityFeedItems(page)
-    .filter({ hasText: text })
-    .filter({ hasNot: page.getByTestId('message-container') });
-
-  await expect(feedItem).toBeVisible({ timeout: FEED_ITEM_TIMEOUT });
-  await expect(feedItem).toContainText(text);
-
-  return feedItem;
-};
-
-export const openActivityFeedAndWaitForApi = async (
-  page: Page,
-  entityFqn: string
-) => {
-  const expectedActivityPath = `/api/v1/activity/entity/table/name/${entityFqn}`;
-  const activityResponsePromise = waitForResponseWithStatus(
-    page,
-    (response) =>
-      response.request().method() === 'GET' &&
-      decodeURIComponent(response.url()).includes(expectedActivityPath),
-    'ok',
-    { timeout: ACTIVITY_FEED_RESPONSE_TIMEOUT }
-  );
-
-  await page.getByTestId('activity_feed').click();
-
-  const activityResponse = await activityResponsePromise;
-
-  expect(activityResponse.status()).toBe(200);
-  await waitForAllLoadersToDisappear(page);
-
-  return (await activityResponse.json()) as ActivityApiResponse;
-};
-
-export const visitTableActivityFeed = async (page: Page, table: TableClass) => {
-  await table.visitEntityPage(page);
-  await waitForAllLoadersToDisappear(page);
-
-  return await openActivityFeedAndWaitForApi(page, getTableFqn(table));
-};
 
 export const waitForActivityEvent = async ({
   entityFqn,
@@ -398,23 +341,4 @@ export const addTagToTable = async (
   );
 
   expect(response.ok()).toBeTruthy();
-};
-
-export const toggleThumbsUpReaction = async (feedItem: Locator, page: Page) => {
-  const addReactionButton = feedItem
-    .getByTestId('feed-reaction-container')
-    .getByTestId('add-reactions');
-
-  await expect(addReactionButton).toBeVisible();
-  await expect(addReactionButton).toBeEnabled();
-  await addReactionButton.click();
-
-  const reactionResponse = waitForReactionResponse(page, THUMBS_UP_REACTION);
-
-  await clickFeedReaction(page, THUMBS_UP_REACTION);
-
-  const response = await reactionResponse;
-
-  expect(response.ok()).toBeTruthy();
-  await waitForAllLoadersToDisappear(page);
 };

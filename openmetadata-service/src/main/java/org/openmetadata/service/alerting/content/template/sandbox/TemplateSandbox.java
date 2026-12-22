@@ -1,11 +1,14 @@
 package org.openmetadata.service.alerting.content.template.sandbox;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.jknack.handlebars.Context;
 import com.github.jknack.handlebars.EscapingStrategy;
 import com.github.jknack.handlebars.Handlebars;
 import com.github.jknack.handlebars.Template;
 import com.github.jknack.handlebars.context.MapValueResolver;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Map;
 import org.openmetadata.service.alerting.content.template.handlebars.HandlebarsHelper;
@@ -17,8 +20,14 @@ import org.openmetadata.service.alerting.content.template.handlebars.HandlebarsH
  */
 public final class TemplateSandbox {
 
+  // Parsing dominates a render, and an alert renders the same few templates for every event.
+  // A compiled template holds no render state, so one copy serves every event and thread.
+  private static final int COMPILED_TEMPLATE_LIMIT = 512;
+
   private final Handlebars handlebars;
   private final TemplateConstructScanner scanner;
+  private final Cache<String, Template> compiledTemplates =
+      Caffeine.newBuilder().maximumSize(COMPILED_TEMPLATE_LIMIT).build();
 
   public TemplateSandbox(List<HandlebarsHelper> helpers) {
     SandboxHelperRegistry registry = new SandboxHelperRegistry();
@@ -49,7 +58,23 @@ public final class TemplateSandbox {
   }
 
   private Template compile(String template) throws IOException {
+    final Template compiled;
+    try {
+      compiled = compiledTemplates.get(template, this::compileSupported);
+    } catch (UncheckedIOException e) {
+      throw e.getCause();
+    }
+    return compiled;
+  }
+
+  private Template compileSupported(String template) {
     scanner.requireSupported(template);
-    return handlebars.compileInline(template);
+    final Template compiled;
+    try {
+      compiled = handlebars.compileInline(template);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+    return compiled;
   }
 }

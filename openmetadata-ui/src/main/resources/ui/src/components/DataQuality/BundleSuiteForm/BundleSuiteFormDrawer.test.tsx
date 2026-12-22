@@ -23,6 +23,7 @@ import {
   addIngestionPipeline,
   deployIngestionPipelineById,
 } from '../../../rest/ingestionPipelineAPI';
+import { deleteEntity } from '../../../rest/miscAPI';
 import {
   addTestCasesToLogicalTestSuiteBulk,
   createTestSuites,
@@ -37,6 +38,10 @@ import BundleSuiteFormDrawer from './BundleSuiteFormDrawer';
 jest.mock('../../../rest/testAPI', () => ({
   createTestSuites: jest.fn(),
   addTestCasesToLogicalTestSuiteBulk: jest.fn(),
+}));
+
+jest.mock('../../../rest/miscAPI', () => ({
+  deleteEntity: jest.fn(),
 }));
 
 jest.mock('../../../rest/ingestionPipelineAPI', () => ({
@@ -139,6 +144,7 @@ const mockTestSuite: TestSuite = {
 
 const mockCreateTestSuites = createTestSuites as jest.Mock;
 const mockAddBulk = addTestCasesToLogicalTestSuiteBulk as jest.Mock;
+const mockDeleteEntity = deleteEntity as jest.Mock;
 const mockAddIngestionPipeline = addIngestionPipeline as jest.Mock;
 const mockDeployPipeline = deployIngestionPipelineById as jest.Mock;
 const mockShowSuccessToast = ToastUtils.showSuccessToast as jest.Mock;
@@ -162,8 +168,9 @@ describe('BundleSuiteFormDrawer', () => {
     jest.clearAllMocks();
     capturedOnSubmit = undefined;
     capturedOnClose = undefined;
-    mockCreateTestSuites.mockResolvedValue(mockTestSuite);
-    mockAddBulk.mockResolvedValue({});
+    mockCreateTestSuites.mockReset().mockResolvedValue(mockTestSuite);
+    mockAddBulk.mockReset().mockResolvedValue({});
+    mockDeleteEntity.mockResolvedValue({});
     mockAddIngestionPipeline.mockResolvedValue({ id: 'pipe-1' });
     mockDeployPipeline.mockResolvedValue({});
   });
@@ -452,6 +459,165 @@ describe('BundleSuiteFormDrawer', () => {
       expect(screen.getByTestId('error-message')).toHaveTextContent(
         'Suite already exists'
       );
+    });
+  });
+
+  describe('when adding the test cases fails after the suite was created', () => {
+    const formValues = {
+      name: 'my-suite',
+      testCaseSelection: {
+        selectAll: false,
+        includeIds: ['tc-1'],
+        excludeIds: [],
+      },
+      enableScheduler: false,
+    };
+    const submit = (values = formValues) =>
+      act(async () => {
+        await capturedOnSubmit?.(values).catch(() => undefined);
+      });
+
+    beforeEach(() => {
+      mockAddBulk.mockRejectedValueOnce({
+        response: { data: { message: 'Test case does not exist' } },
+      });
+    });
+
+    it('deletes the created suite and shows why the test cases were not added', async () => {
+      const onClose = jest.fn();
+      const onSuccess = jest.fn();
+      renderDrawer({ onClose, onSuccess });
+
+      await submit();
+
+      expect(mockDeleteEntity).toHaveBeenCalledTimes(1);
+      expect(mockDeleteEntity).toHaveBeenCalledWith(
+        'dataQuality/testSuites',
+        'ts-1',
+        true
+      );
+      expect(screen.getByTestId('error-message')).toHaveTextContent(
+        /^Test case does not exist$/
+      );
+      expect(onClose).not.toHaveBeenCalled();
+      expect(onSuccess).not.toHaveBeenCalled();
+    });
+
+    describe('and the created suite cannot be deleted either', () => {
+      const nameTaken = {
+        response: { status: 409, data: { message: 'Entity already exists' } },
+      };
+
+      beforeEach(() => {
+        mockDeleteEntity.mockRejectedValue(new Error('Network Error'));
+        mockCreateTestSuites
+          .mockResolvedValueOnce(mockTestSuite)
+          .mockRejectedValue(nameTaken);
+      });
+
+      it('says so, and the next submit adds the test cases to that suite', async () => {
+        const onSuccess = jest.fn();
+        renderDrawer({ onSuccess });
+
+        await submit();
+
+        expect(screen.getByTestId('error-message')).toHaveTextContent(
+          'Test case does not exist message.test-suite-created-without-test-cases'
+        );
+
+        await submit();
+
+        expect(mockAddBulk).toHaveBeenCalledTimes(2);
+        expect(mockAddBulk).toHaveBeenLastCalledWith(
+          'ts-1',
+          formValues.testCaseSelection
+        );
+        expect(onSuccess).toHaveBeenCalledWith(mockTestSuite);
+      });
+
+      it('never deletes that suite on a later failure, since it may have been filled since', async () => {
+        mockAddBulk.mockRejectedValueOnce(new Error('Network Error'));
+        renderDrawer();
+
+        await submit();
+        await submit();
+
+        expect(mockAddBulk).toHaveBeenCalledTimes(2);
+        expect(mockDeleteEntity).toHaveBeenCalledTimes(1);
+      });
+
+      it('creates a new suite, and rolls that one back, when that suite turns out to be gone', async () => {
+        mockCreateTestSuites
+          .mockReset()
+          .mockResolvedValueOnce(mockTestSuite)
+          .mockResolvedValue({ ...mockTestSuite, id: 'ts-2' });
+        mockAddBulk.mockRejectedValueOnce(new Error('Network Error'));
+        mockDeleteEntity
+          .mockReset()
+          .mockRejectedValueOnce(new Error('Network Error'))
+          .mockResolvedValue({});
+        renderDrawer();
+
+        await submit();
+        await submit();
+
+        expect(mockDeleteEntity).toHaveBeenLastCalledWith(
+          'dataQuality/testSuites',
+          'ts-2',
+          true
+        );
+        expect(screen.getByTestId('error-message')).toHaveTextContent(
+          /^server.create-entity-error$/
+        );
+      });
+
+      it('reports any other create error instead of adding to that suite', async () => {
+        mockCreateTestSuites
+          .mockReset()
+          .mockResolvedValueOnce(mockTestSuite)
+          .mockRejectedValue({
+            response: { status: 500, data: { message: 'Server error' } },
+          });
+        renderDrawer();
+
+        await submit();
+        await submit();
+
+        expect(mockAddBulk).toHaveBeenCalledTimes(1);
+        expect(screen.getByTestId('error-message')).toHaveTextContent(
+          'Server error'
+        );
+      });
+
+      it('reports a taken name for any other suite', async () => {
+        renderDrawer();
+
+        await submit();
+        await submit({ ...formValues, name: 'other-suite' });
+
+        expect(mockAddBulk).toHaveBeenCalledTimes(1);
+        expect(screen.getByTestId('error-message')).toHaveTextContent(
+          /^Entity already exists$/
+        );
+      });
+
+      it('forgets that suite and its error when the drawer is opened again', async () => {
+        const { rerender } = renderDrawer();
+
+        await submit();
+
+        rerender(<BundleSuiteFormDrawer {...defaultProps} open={false} />);
+        rerender(<BundleSuiteFormDrawer {...defaultProps} open />);
+
+        expect(screen.queryByTestId('error-message')).not.toBeInTheDocument();
+
+        await submit();
+
+        expect(mockAddBulk).toHaveBeenCalledTimes(1);
+        expect(screen.getByTestId('error-message')).toHaveTextContent(
+          /^Entity already exists$/
+        );
+      });
     });
   });
 

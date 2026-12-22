@@ -20,6 +20,7 @@ import static org.openmetadata.schema.type.Include.ALL;
 import static org.openmetadata.schema.type.Include.NON_DELETED;
 import static org.openmetadata.service.Entity.DATA_PRODUCT;
 import static org.openmetadata.service.Entity.DOMAIN;
+import static org.openmetadata.service.Entity.FIELD_DATA_PRODUCTS;
 import static org.openmetadata.service.Entity.FIELD_DOMAINS;
 import static org.openmetadata.service.Entity.FIELD_EXPERTS;
 import static org.openmetadata.service.Entity.FIELD_OWNERS;
@@ -32,6 +33,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.collect.Lists;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -44,6 +46,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -68,6 +71,7 @@ import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.events.ChangeEventHandler;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ApprovalGate;
@@ -139,6 +143,8 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
           .toList();
     }
   }
+
+  private static final int ASSET_SCAN_PAGE_SIZE = 100;
 
   private InheritedFieldEntitySearch inheritedFieldEntitySearch;
 
@@ -935,6 +941,17 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     return byChange;
   }
 
+  /** Scans all indexed assets of a Data Product for background jobs. */
+  public void forEachAssetPage(
+      final UUID dataProductId, final Consumer<List<EntityReference>> visit) throws IOException {
+    if (inheritedFieldEntitySearch == null) {
+      throw new IOException("Search is unavailable for Data Product assets");
+    }
+    final InheritedFieldQuery query =
+        InheritedFieldQuery.forDataProduct(dataProductId.toString(), 0, ASSET_SCAN_PAGE_SIZE);
+    inheritedFieldEntitySearch.forEachEntityPage(query, visit);
+  }
+
   public ResultList<EntityReference> getDataProductAssets(
       UUID dataProductId, int limit, int offset) {
     return getDataProductAssets(dataProductId, limit, offset, null);
@@ -952,7 +969,7 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
 
     // Use InheritedFieldQuery for data product assets
     InheritedFieldQuery query =
-        InheritedFieldQuery.forDataProduct(dataProduct.getFullyQualifiedName(), offset, limit)
+        InheritedFieldQuery.forDataProduct(dataProduct.getId().toString(), offset, limit)
             .forCaller(caller);
 
     InheritedFieldResult result =
@@ -1295,7 +1312,8 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       if (!assetRecords.isEmpty()
           && RuleEngine.getInstance().isOperationEnabled(DATA_PRODUCT_DOMAIN_MATCH_OPERATION)) {
         detachConflictingDataProductsAfterDomainChange(
-            findTo(updated.getId(), DATA_PRODUCT, Relationship.HAS, null));
+            findTo(updated.getId(), DATA_PRODUCT, Relationship.HAS, null),
+            ChangeActor.recorded(updated.getUpdatedBy(), updated.getImpersonatedBy()));
       }
     }
 
@@ -1612,7 +1630,10 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     }
   }
 
-  private void detachConflictingDataProductsAfterDomainChange(List<EntityReference> assets) {
+  private record DomainReconciliation(ChangeActor actor, List<EntityReference> reindexQueue) {}
+
+  private void detachConflictingDataProductsAfterDomainChange(
+      List<EntityReference> assets, ChangeActor actor) {
     if (assets.isEmpty()) {
       return;
     }
@@ -1620,14 +1641,14 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     // its own (updated) effective domains, and hand those domains down as the inherited set for its
     // subtree. Detached assets are reindexed once at the end (a single batched search write) rather
     // than one call per asset, which matters when a mass-detach touches many descendants.
-    List<EntityReference> reindexQueue = new ArrayList<>();
+    var reconciliation = new DomainReconciliation(actor, new ArrayList<>());
     Map<UUID, Set<UUID>> directDomains = fetchEffectiveDomainIds(assets);
-    reconcileConflicts(assets, directDomains, reindexQueue);
+    reconcileConflicts(assets, directDomains, reconciliation);
     // Roots are reconciled above; seeding them as visited stops a root reached again as another
     // root's descendant from being re-reconciled against inherited domains it doesn't use.
     reconcileInheritingDescendants(
-        assets, directDomains, new HashSet<>(directDomains.keySet()), reindexQueue);
-    deferReindex(reindexQueue);
+        assets, directDomains, new HashSet<>(directDomains.keySet()), reconciliation);
+    deferReindex(reconciliation.reindexQueue());
   }
 
   private void deferReindex(List<EntityReference> reindexQueue) {
@@ -1655,12 +1676,12 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       List<EntityReference> parents,
       Map<UUID, Set<UUID>> inheritedByParent,
       Set<UUID> visited,
-      List<EntityReference> reindexQueue) {
+      DomainReconciliation reconciliation) {
     for (List<EntityReference> chunk : Lists.partition(parents, RECONCILE_CHUNK_SIZE)) {
       Map<UUID, Set<UUID>> inheritedByChild = new HashMap<>();
       List<EntityReference> children =
           fetchUnvisitedChildren(chunk, inheritedByParent, visited, inheritedByChild);
-      reconcileInheritingChildren(children, inheritedByChild, visited, reindexQueue);
+      reconcileInheritingChildren(children, inheritedByChild, visited, reconciliation);
     }
   }
 
@@ -1668,15 +1689,15 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       List<EntityReference> children,
       Map<UUID, Set<UUID>> inheritedByChild,
       Set<UUID> visited,
-      List<EntityReference> reindexQueue) {
+      DomainReconciliation reconciliation) {
     for (List<EntityReference> chunk : Lists.partition(children, RECONCILE_CHUNK_SIZE)) {
       Map<UUID, Set<UUID>> ownDomains = batchFetchDomainIds(refIds(chunk));
       List<EntityReference> inheriting =
           chunk.stream()
               .filter(child -> ownDomains.getOrDefault(child.getId(), Set.of()).isEmpty())
               .toList();
-      reconcileConflicts(inheriting, inheritedByChild, reindexQueue);
-      reconcileInheritingDescendants(inheriting, inheritedByChild, visited, reindexQueue);
+      reconcileConflicts(inheriting, inheritedByChild, reconciliation);
+      reconcileInheritingDescendants(inheriting, inheritedByChild, visited, reconciliation);
     }
   }
 
@@ -1714,7 +1735,7 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
   private void reconcileConflicts(
       List<EntityReference> assets,
       Map<UUID, Set<UUID>> effectiveDomainsByAsset,
-      List<EntityReference> reindexQueue) {
+      DomainReconciliation reconciliation) {
     if (assets.isEmpty()) {
       return;
     }
@@ -1750,16 +1771,51 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
             .add(new EntityReference().withId(dataProductId).withType(DATA_PRODUCT));
       }
     }
-    // Detached assets need full references (with FQN): invalidateCacheForEntity only evicts the
-    // by-name cache when the FQN is present, and descendant refs built from relationship rows carry
-    // none. populateEntityReferences fills them in place, batching one lookup per entity type and
-    // dropping any concurrently-deleted row.
+    // Populate FQNs before invalidating both the ID and by-name caches.
     List<EntityReference> detachedAssets =
-        conflictsByAsset.keySet().stream().map(assetsById::get).collect(Collectors.toList());
+        conflictsByAsset.keySet().stream().map(assetsById::get).toList();
     EntityUtil.populateEntityReferences(detachedAssets);
-    conflictsByAsset.forEach(
-        (assetId, dataProducts) ->
-            removeDataProductAssignments(assetsById.get(assetId), dataProducts, reindexQueue));
+    for (EntityReference asset : detachedAssets) {
+      removeDataProductAssignments(
+          asset, conflictsByAsset.get(asset.getId()), reconciliation.reindexQueue());
+    }
+    publishMembershipRemovals(detachedAssets, conflictsByAsset, reconciliation.actor());
+  }
+
+  private void publishMembershipRemovals(
+      List<EntityReference> detachedAssets,
+      Map<UUID, List<EntityReference>> conflictsByAsset,
+      ChangeActor actor) {
+    List<EntityReference> removedProducts =
+        conflictsByAsset.values().stream().flatMap(List::stream).toList();
+    EntityUtil.populateEntityReferences(removedProducts);
+    Map<String, List<EntityReference>> assetsByType =
+        detachedAssets.stream().collect(Collectors.groupingBy(EntityReference::getType));
+    for (List<EntityReference> assets : assetsByType.values()) {
+      for (List<EntityReference> chunk : Lists.partition(assets, RECONCILE_CHUNK_SIZE)) {
+        List<EntityInterface<?>> snapshots =
+            Entity.getEntities(chunk, FIELD_DATA_PRODUCTS + "," + FIELD_DOMAINS, NON_DELETED);
+        List<String> events =
+            snapshots.stream()
+                .map(
+                    asset ->
+                        membershipRemovalEvent(asset, conflictsByAsset.get(asset.getId()), actor))
+                .map(JsonUtils::pojoToJson)
+                .toList();
+        daoCollection.changeEventDAO().insertBatch(events);
+      }
+    }
+  }
+
+  private ChangeEvent membershipRemovalEvent(
+      EntityInterface<?> asset, List<EntityReference> removed, ChangeActor actor) {
+    // The relationship changed without creating a new version of the asset.
+    ChangeDescription change = new ChangeDescription().withPreviousVersion(asset.getVersion());
+    fieldDeleted(change, FIELD_DATA_PRODUCTS, JsonUtils.pojoToJson(removed));
+    asset.setChangeDescription(change);
+    return ChangeEventHandler.entityChangeEvent(actor.userName(), ENTITY_UPDATED, asset)
+        .withTimestamp(System.currentTimeMillis())
+        .withImpersonatedBy(actor.impersonatedBy());
   }
 
   /**
@@ -1807,8 +1863,8 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
    * their inheriting descendants) no longer match, judged by each asset's effective domains — its
    * remaining own domains, or the ones it now inherits from its container.
    */
-  void reconcileAssetsOfDeletedDomain(List<EntityReference> assets) {
-    detachConflictingDataProductsAfterDomainChange(assets);
+  void reconcileAssetsOfDeletedDomain(List<EntityReference> assets, ChangeActor actor) {
+    detachConflictingDataProductsAfterDomainChange(assets, actor);
   }
 
   /** The data products an asset must drop to end up in {@code domainIds}, by {@link #conflicts}. */
@@ -1917,19 +1973,22 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       EntityReference asset,
       List<EntityReference> dataProducts,
       List<EntityReference> reindexQueue) {
-    daoCollection
-        .relationshipDAO()
-        .bulkRemoveFromRelationship(
-            dataProducts.stream().map(EntityReference::getId).toList(),
-            asset.getId(),
-            DATA_PRODUCT,
-            asset.getType(),
-            Relationship.HAS.ordinal());
-    adjustDataProductsLineage(
+    List<UUID> removedProductIds = dataProducts.stream().map(EntityReference::getId).toList();
+    var relationships = daoCollection.relationshipDAO();
+    relationships.bulkRemoveFromRelationship(
+        removedProductIds,
         asset.getId(),
+        DATA_PRODUCT,
         asset.getType(),
-        List.of(),
-        dataProducts.stream().map(EntityReference::getId).toList());
+        Relationship.HAS.ordinal());
+    // Direct removal also drops the output port: an output must still belong to its product.
+    relationships.bulkRemoveFromRelationship(
+        removedProductIds,
+        asset.getId(),
+        DATA_PRODUCT,
+        asset.getType(),
+        Relationship.OUTPUT_PORT.ordinal());
+    adjustDataProductsLineage(asset.getId(), asset.getType(), List.of(), removedProductIds);
     EntityRepository.invalidateCacheForEntity(
         asset.getType(), asset.getId(), asset.getFullyQualifiedName());
     // Reindexed in one batched search write by the caller once reconciliation completes.

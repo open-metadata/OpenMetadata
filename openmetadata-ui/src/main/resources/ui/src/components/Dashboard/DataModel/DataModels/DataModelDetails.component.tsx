@@ -16,18 +16,17 @@ import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 
 import { AxiosError } from 'axios';
 import { isUndefined, toString } from 'lodash';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { FEED_COUNT_INITIAL_DATA } from '../../../../constants/entity.constants';
 import { EntityTabs, EntityType, FqnPart } from '../../../../enums/entity.enum';
 import { ServiceCategory } from '../../../../enums/service.enum';
 import { Tag } from '../../../../generated/entity/classification/tag';
 import { DashboardDataModel } from '../../../../generated/entity/data/dashboardDataModel';
 import { PageType } from '../../../../generated/system/ui/page';
 import { useCustomPages } from '../../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../../hooks/useEntityFeedCounts';
 import { useFqn } from '../../../../hooks/useFqn';
-import { FeedCounts } from '../../../../interface/feed.interface';
 import { restoreDataModel } from '../../../../rest/dataModelsAPI';
 import connectionsRouterClassBase from '../../../../utils/ConnectionsRouterClassBase';
 import {
@@ -38,11 +37,6 @@ import {
 } from '../../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import dashboardDataModelClassBase from '../../../../utils/DashboardDataModelClassBase';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../../utils/FeedUtilsPure';
 import { getPartialNameFromTableFQN } from '../../../../utils/FqnUtils';
 import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import {
@@ -79,13 +73,12 @@ const DataModelDetails = ({
     PageType.DashboardDataModel
   );
   const [isTabExpanded, setIsTabExpanded] = useState(false);
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
 
   const { entityFqn: decodedDataModelFQN } = useFqn({
     type: EntityType.DASHBOARD_DATA_MODEL,
   });
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(EntityType.DASHBOARD_DATA_MODEL, decodedDataModelFQN);
 
   const { deleted, version } = useMemo(() => {
     return {
@@ -93,41 +86,6 @@ const DataModelDetails = ({
       version: dataModelData?.version,
     };
   }, [dataModelData]);
-
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () => {
-    getFeedCounts(
-      EntityType.DASHBOARD_DATA_MODEL,
-      decodedDataModelFQN,
-      handleFeedCount
-    );
-  };
-
-  const fetchTaskCounts = useCallback(() => {
-    if (decodedDataModelFQN) {
-      fetchEntityTaskCountsInto(decodedDataModelFQN, setFeedCount);
-    }
-  }, [decodedDataModelFQN]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (decodedDataModelFQN) {
-      fetchEntityActivityCountInto(
-        EntityType.DASHBOARD_DATA_MODEL,
-        decodedDataModelFQN,
-        setFeedCount
-      );
-    }
-  }, [decodedDataModelFQN]);
-
-  useEffect(() => {
-    if (decodedDataModelFQN) {
-      fetchTaskCounts();
-      fetchActivityCount();
-    }
-  }, [decodedDataModelFQN]);
 
   const handleUpdateDisplayName = async (data: EntityName) => {
     if (isUndefined(dataModelData)) {
@@ -287,7 +245,7 @@ const DataModelDetails = ({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateDataModelDetailsState}
+            afterEntityUpdateAction={updateDataModelDetailsState}
             dataAsset={dataModelData}
             entityType={EntityType.DASHBOARD_DATA_MODEL}
             openTaskCount={feedCount.openTaskCount}

@@ -47,11 +47,13 @@
       "$ref": "#/definitions/state"
     },
     "operations": {
+      "description": "The operations of the draft. Reads that ask the draft read right return them. A stored change event never holds them, because an event reaches every subscriber and the server cannot know who may read the draft.",
       "type": "array",
       "items": {
         "$ref": "../../type/ontologyChangeOperation.json"
       },
-      "default": []
+      "default": [],
+      "mask": true
     },
     "undoCursor": {
       "description": "Number of active operations at the current undo/redo position.",

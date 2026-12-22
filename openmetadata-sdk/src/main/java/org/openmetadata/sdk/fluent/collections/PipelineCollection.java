@@ -186,20 +186,16 @@ public class PipelineCollection implements Iterable<Pipeline> {
    * API.
    */
   private PageResult fetchPage(String cursor) {
-    try {
-      ListParams pageParams = params.copy();
-      if (cursor != null) {
-        pageParams.setAfter(cursor);
-        pageParams.setBefore(null);
-      }
-      ListResponse<Pipeline> response = client.pipelines().list(pageParams);
-      List<Pipeline> data = response.getData();
-      String nextCursor = response.getPaging() != null ? response.getPaging().getAfter() : null;
-      boolean more = nextCursor != null && !data.isEmpty();
-      return new PageResult(data, nextCursor, more);
-    } catch (Exception e) {
-      throw new RuntimeException("Failed to load next page", e);
+    ListParams pageParams = params.copy();
+    if (cursor != null) {
+      pageParams.setAfter(cursor);
+      pageParams.setBefore(null);
     }
+    ListResponse<Pipeline> response = client.pipelines().list(pageParams);
+    List<Pipeline> data = response.getData();
+    String nextCursor = response.getPaging() != null ? response.getPaging().getAfter() : null;
+    boolean more = nextCursor != null && !data.isEmpty();
+    return new PageResult(data, nextCursor, more);
   }
 
   /**

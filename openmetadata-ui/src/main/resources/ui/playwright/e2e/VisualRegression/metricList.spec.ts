@@ -543,6 +543,18 @@ const setupMetricRoutes = async (page: Page) => {
         paging: { limit: 10, offset: 0, total: 1 },
       });
     }
+    if (path === '/api/v1/metrics/observability/summary') {
+      const ids = (url.searchParams.get('ids') ?? '').split(',');
+
+      return fulfillJson(
+        route,
+        ids.map((id) => ({
+          health: observability.health,
+          metric: { id, type: 'metric' },
+          score: observability.score,
+        }))
+      );
+    }
     if (/^\/api\/v1\/metrics\/[^/]+\/observability$/.test(path)) {
       return fulfillJson(route, observability);
     }
@@ -633,15 +645,6 @@ const captureMetricList = async (
   viewport: 'desktop' | 'narrow',
   theme: VisualTheme
 ) => {
-  // Each card's health pill lazy-loads behind an IntersectionObserver and renders a Skeleton
-  // until its slot intersects. gotoForScreenshot's skeleton guard runs while the sidebar is
-  // still expanded, and at 390px that leaves the cards far enough below the fold that the
-  // observer never fires, so the pills stay skeletons and the guard times out. Removing the
-  // observer takes MetricListHealth's own documented fallback — it loads eagerly when the API
-  // is absent — which is the resolved state both committed baselines were captured in.
-  await page.addInitScript(() => {
-    Reflect.deleteProperty(window, 'IntersectionObserver');
-  });
   await installVisualData(page);
   await setupMetricRoutes(page);
 

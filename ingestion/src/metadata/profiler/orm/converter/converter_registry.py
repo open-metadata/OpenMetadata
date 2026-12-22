@@ -21,6 +21,8 @@ from metadata.generated.schema.entity.services.databaseService import (
 from metadata.profiler.orm.converter.azuresql.converter import AzureSqlMapTypes
 from metadata.profiler.orm.converter.bigquery.converter import BigqueryMapTypes
 from metadata.profiler.orm.converter.common import CommonMapTypes
+from metadata.profiler.orm.converter.databricks.converter import DatabricksMapTypes
+from metadata.profiler.orm.converter.hive.converter import HiveMapTypes
 from metadata.profiler.orm.converter.mariadb.converter import MariaDBMapTypes
 from metadata.profiler.orm.converter.mssql.converter import MssqlMapTypes
 from metadata.profiler.orm.converter.mysql.converter import MySQLMapTypes
@@ -37,6 +39,9 @@ converter_registry[DatabaseServiceType.AzureSQL] = AzureSqlMapTypes
 converter_registry[DatabaseServiceType.MariaDB] = MariaDBMapTypes
 converter_registry[DatabaseServiceType.Mysql] = MySQLMapTypes
 converter_registry[DatabaseServiceType.Trino] = TrinoMapTypes
+converter_registry[DatabaseServiceType.Databricks] = DatabricksMapTypes
+converter_registry[DatabaseServiceType.UnityCatalog] = DatabricksMapTypes
+converter_registry[DatabaseServiceType.Hive] = HiveMapTypes
 # ClickZetta exposes standard SQL scalar types through its SQLAlchemy
 # dialect.  Keep the common OpenMetadata mapping explicit so this support is
 # visible to reviewers instead of relying on defaultdict fallback behaviour.

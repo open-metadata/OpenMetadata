@@ -24,6 +24,12 @@
     }
   ],
   "name": "ODRL 2.2",
+  "namespaces": [
+    "http://creativecommons.org/ns#",
+    "http://purl.org/dc/terms/",
+    "http://www.w3.org/2004/02/skos/core#",
+    "http://www.w3.org/ns/odrl/2/"
+  ],
   "publisher": "W3C",
   "sourceUrl": "https://www.w3.org/TR/odrl-vocab/",
   "standard": "ODRL Vocabulary and Expression 2.2",

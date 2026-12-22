@@ -20,7 +20,6 @@ import {
 import userEvent from '@testing-library/user-event';
 import { Edge, Node } from 'reactflow';
 import OverviewSection from '../../../components/common/OverviewSection/OverviewSection';
-import { getNameFromFQN } from '../../../utils/FqnUtils';
 import EdgeInfoDrawer from './EdgeInfoDrawer.component';
 
 jest.mock(
@@ -49,10 +48,6 @@ jest.mock('../../../components/common/OverviewSection/OverviewSection', () => {
     </div>
   ));
 });
-
-jest.mock('../../../utils/FqnUtils', () => ({
-  getNameFromFQN: jest.fn().mockReturnValue('getNameFromFQN'),
-}));
 
 jest.mock('../../../utils/EntityNameUtils', () => ({
   getEntityName: jest.fn().mockReturnValue('username'),
@@ -305,9 +300,6 @@ describe('EdgeInfoDrawer Component', () => {
   });
 
   it('lists the column mappings of a table edge and the edge count of a rollup', async () => {
-    (getNameFromFQN as jest.Mock).mockImplementation(
-      (fqn: string) => fqn.split('.').pop() ?? fqn
-    );
     const edge = {
       ...mockEdgeInfoDrawer.edge,
       data: {
@@ -334,6 +326,46 @@ describe('EdgeInfoDrawer Component', () => {
         expect.arrayContaining([
           { name: 'label.column-plural', value: 'id → id; val → val' },
           { name: 'label.edge-plural', value: '3' },
+        ])
+      );
+    });
+  });
+
+  it('qualifies source and target columns with their parent table inside one data model', async () => {
+    const modelFqn = 'svc.sales_model';
+    const modelNode: Node = {
+      id: 'model-id',
+      position: { x: 0, y: 0 },
+      data: {
+        node: {
+          id: 'model-id',
+          name: 'sales_model',
+          fullyQualifiedName: modelFqn,
+          entityType: 'dashboardDataModel',
+        },
+      },
+    };
+    const edge = {
+      ...mockEdgeInfoDrawer.edge,
+      source: 'model-id',
+      target: 'model-id',
+      sourceHandle: `${modelFqn}.Orders.customer_id`,
+      targetHandle: `${modelFqn}.Customers.customer_id`,
+    } as Edge;
+
+    render(
+      <EdgeInfoDrawer {...mockEdgeInfoDrawer} edge={edge} nodes={[modelNode]} />
+    );
+
+    await waitFor(() => {
+      const calls = (OverviewSection as jest.Mock).mock.calls;
+      const items: Array<{ name: string; value?: unknown }> =
+        calls[calls.length - 1]?.[0]?.entityInfoV1 ?? [];
+
+      expect(items).toEqual(
+        expect.arrayContaining([
+          { name: 'label.source-column', value: 'Orders.customer_id' },
+          { name: 'label.target-column', value: 'Customers.customer_id' },
         ])
       );
     });

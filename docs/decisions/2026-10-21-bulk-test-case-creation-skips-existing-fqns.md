@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-21 (initial), v2 2026-10-21 (shared bulk-create recovery), v3 2026-10-21 (preparation races), v4 2026-10-21 (per-input outcomes and conflict policy), v5 2026-10-21 (SDK defaults and retry behavior)
 - **Deciders:** Harsha
-- **Guard:** `TestCaseResourceIT`, `GlossaryTermResourceIT`, `EntityBulkCreateRecoveryIT`, `BulkCreateFluentAPITest`, `ingestion/tests/unit/sdk/test_bulk_create.py`
+- **Guard:** `TestCaseResourceIT`, `GlossaryTermBatchIT`, `EntityBulkCreateRecoveryIT`, `BulkCreateFluentAPITest`, `ingestion/tests/unit/sdk/test_bulk_create.py`
 - **Related:** `POST /api/v1/dataQuality/testCases/createMany`
 
 ## Context

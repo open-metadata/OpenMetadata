@@ -44,6 +44,7 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfigHolder;
 import org.openmetadata.service.apps.bundles.insights.DataInsightsApp;
+import org.openmetadata.service.apps.bundles.insights.search.DataAssetsStreamLifecycle;
 import org.openmetadata.service.apps.bundles.insights.search.DataInsightsSearchConfiguration;
 import org.openmetadata.service.apps.bundles.insights.search.DataInsightsSearchInterface;
 import org.openmetadata.service.apps.bundles.insights.utils.TimestampUtils;
@@ -298,6 +299,11 @@ public class DataAssetsWorkflow implements DataInsightsWorkflow {
         contextData.put(SNAPSHOT_TIMESTAMP_KEY, snapshotTimestamp);
       } else {
         contextData.remove(SNAPSHOT_TIMESTAMP_KEY);
+        new DataAssetsStreamLifecycle(searchRepository.getSearchClient(), searchInterface)
+            .reconcile(
+                getDataStreamName(searchRepository.getClusterAlias(), source.getEntityType()),
+                dataAssetsConfig.getRetention(),
+                System.currentTimeMillis());
         deleteBasedOnDataRetentionPolicy(
             getDataStreamName(searchRepository.getClusterAlias(), source.getEntityType()));
         deleteDataBeforeInserting(

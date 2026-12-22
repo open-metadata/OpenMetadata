@@ -48,7 +48,6 @@ describe('UserTag Component', () => {
     name: 'John Doe',
     onRemove: jest.fn(),
     closable: true,
-    bordered: true,
     size: UserTagSize.default,
     className: 'custom-class',
     isTeam: false,

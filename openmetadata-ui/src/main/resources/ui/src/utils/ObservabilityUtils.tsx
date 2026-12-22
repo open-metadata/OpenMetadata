@@ -11,31 +11,31 @@
  *  limitations under the License.
  */
 import {
+  ActivityOwnerChanged,
+  AppMicrosoftTeams,
+  Gchat as GChatIcon,
   Mail,
+  Slack as SlackIcon,
   Star01,
+  Teams,
   TextEditorMention,
   User01,
   Webhook,
 } from '@openmetadata/ui-core-components/icons';
 import { includes, isNil } from 'lodash';
-import { ReactComponent as AdminIcon } from '../assets/svg/admin-colored-icon.svg';
-import { ReactComponent as GChatIcon } from '../assets/svg/gchat.svg';
-import { ReactComponent as MSTeamsIcon } from '../assets/svg/ms-teams.svg';
-import { ReactComponent as SlackIcon } from '../assets/svg/slack.svg';
-import { ReactComponent as TeamIcon } from '../assets/svg/team-colored-icon.svg';
-import { ReactComponent as UserIcon } from '../assets/svg/user-colored-icon.svg';
+import { MS_TEAMS_ICON_CLASS } from '../constants/Teams.constants';
 import { SubscriptionCategory } from '../generated/events/eventSubscription';
 
 const ALERT_DESTINATION_CATEGORY_ICONS = {
-  Teams: TeamIcon,
-  Users: UserIcon,
-  Admins: AdminIcon,
+  Teams: Teams,
+  Users: User01,
+  Admins: ActivityOwnerChanged,
   Assignees: User01,
   Mentions: TextEditorMention,
   GChat: GChatIcon,
   Slack: SlackIcon,
   Email: Mail,
-  MsTeams: MSTeamsIcon,
+  MsTeams: AppMicrosoftTeams,
   Followers: Star01,
   Webhook: Webhook,
   Owners: User01,
@@ -51,7 +51,13 @@ export const getAlertDestinationCategoryIcons = (type: string) => {
     return null;
   }
 
-  return <Icon height={16} width={16} />;
+  return (
+    <Icon
+      className={type === 'MsTeams' ? MS_TEAMS_ICON_CLASS : undefined}
+      height={16}
+      width={16}
+    />
+  );
 };
 
 export const checkIfDestinationIsInternal = (destinationName: string) => {

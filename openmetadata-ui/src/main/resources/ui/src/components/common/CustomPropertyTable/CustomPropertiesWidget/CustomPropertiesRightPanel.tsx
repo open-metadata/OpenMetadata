@@ -157,6 +157,7 @@ export const CustomPropertiesRightPanel = ({
     );
   };
 
+  const customTitle = widgetSettings?.title;
   if (widgetSettings && !widgetSettings.showHeader) {
     return (
       <ul
@@ -224,7 +225,7 @@ export const CustomPropertiesRightPanel = ({
         </>
       }
       headerContent={searchField}
-      title={t('label.custom-property-plural')}>
+      title={customTitle || t('label.custom-property-plural')}>
       {visibleItems.length ? (
         <ul
           className="tw:m-0 tw:grid tw:list-none tw:grid-cols-2 tw:overflow-y-auto tw:p-0"

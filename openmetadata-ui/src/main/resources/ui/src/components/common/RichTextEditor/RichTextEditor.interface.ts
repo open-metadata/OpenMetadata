@@ -31,6 +31,8 @@ export interface PreviewerProp {
   maxLineLength?: string;
   clampByLines?: boolean;
   extensionOptions?: ExtensionOptions;
+  /** Match the toggle to the description's font size. */
+  readMoreSize?: 'xs' | 'sm';
 }
 
 export type PreviewStyle = 'tab' | 'vertical';

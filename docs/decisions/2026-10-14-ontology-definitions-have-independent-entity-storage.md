@@ -1,7 +1,7 @@
 # Ontology definitions use independent entity storage
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-14 (initial) · v2 2026-10-14 (semantic identity) · v3 2026-10-14 (native IRI creation) · v4 2026-10-14 (client IRI fidelity) · v5 2026-10-15 (native axiom ownership) · v6 2026-10-15 (derived reference index) · v7 2026-10-15 (unreleased 2.1.0 migrations and scoped axiom reset) · v8 2026-10-15 (metadata usage search by concept UUID) · v9 2026-10-15 (shared search and CSV definitions) · v10 2026-10-15 (release-only review and affected-definition validation) · v11 2026-10-15 (metadata annotations moved to a follow-up)
+- **Revisions:** v1 2026-10-14 (initial) · v2 2026-10-14 (semantic identity) · v3 2026-10-14 (native IRI creation) · v4 2026-10-14 (client IRI fidelity) · v5 2026-10-15 (native axiom ownership) · v6 2026-10-15 (derived reference index) · v7 2026-10-15 (unreleased 2.1.0 migrations and scoped axiom reset) · v8 2026-10-15 (metadata usage search by concept UUID) · v9 2026-10-15 (shared search and CSV definitions) · v10 2026-10-15 (release-only review and affected-definition validation) · v11 2026-10-15 (metadata annotations moved to a follow-up) · v12 2026-11-21 (2.1.0 has shipped)
 - **Deciders:** Harsha
 - **Guard:** `OntologyEntityDAOTest`, `OntologyDefinitionTest`, `CollectionDAOCompositionTest`, `IndependentOntologyAxiomIT`, `OntologyReferencesTest`, `OntologyReferenceDAOTest`, `OntologyReleaseCaptureTest`, `IndependentOntologyReferenceIT`
 - **Related:** [Organizational ontology design](../plans/2026-10-14-organizational-ontology-design.md)
@@ -136,3 +136,31 @@ through the reference index. These reads share the ontology state lock; MySQL re
 recently committed changes use locking reads, including both sides of the reference/axiom join.
 Cycle detection identifies every member of a strongly connected component without recursion.
 An invalid unrelated draft does not prevent repairs. Capture still validates the complete model.
+
+## Amendment: 2.1.0 has shipped
+
+The "unreleased 2.1.0 migrations" of v7 no longer hold. 2.1.0 shipped as the final release
+`2.1.0-release` on 2026-11-20, so its migration folder is closed: a database that has run it never
+reads an earlier folder again, and a statement added to it would run only on a database that
+upgrades from before 2.1.0. Ontology tables and indexes added after that date go in the next
+folder that has not shipped, starting with `2.2.0`, and a data change to a seeded row needs its
+own `runOnce` step in that release. The shape table is the first to follow this.
+
+## Amendment: READ COMMITTED replaces FOR UPDATE on working-model reads
+
+The validation-cost amendment above required MySQL `FOR UPDATE` reads on `ontology_reference` and
+definition joins to see recently committed rows under `REPEATABLE READ`. On MySQL 8.4, locking
+reads over `ontology_reference_target_index` take InnoDB secondary-index gap locks across unrelated
+ontologies and deadlock concurrent writes to distinct ontologies.
+
+Instead, every ontology definition write transaction (`OntologyEntityRepository`, except
+`OntologyReleaseRepository`, which does not run working-model validation and participates in
+`TaskRepository` review transactions) opens at `TransactionIsolationLevel.READ_COMMITTED` while
+serializing same-ontology writes on the primary-key row of `ontology_state`. Under `READ
+COMMITTED`, plain `SELECT`s read the latest committed rows of the locked ontology without taking
+secondary-index gap locks, and MySQL joins on `ontology_reference` pin `FORCE INDEX
+(ontology_reference_target_index) STRAIGHT_JOIN` so they scan only the owning ontology's rows.
+Every outer transaction that writes ontology definitions (including native change sets and library
+pack installs via `OntologyChangeApplicationService`) must open at `READ_COMMITTED`;
+`EntityRepository.enterRetryableBoundary` fails fast if a `READ_COMMITTED` repository attempts to
+join an outer transaction opened at a different isolation level.

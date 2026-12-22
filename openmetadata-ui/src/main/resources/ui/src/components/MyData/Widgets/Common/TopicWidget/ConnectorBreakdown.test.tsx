@@ -80,7 +80,7 @@ describe('ConnectorBreakdown', () => {
   it('cases the heading in CSS so translations are not pre-uppercased', () => {
     renderBreakdown();
 
-    expect(screen.getByText('label.by-connector')).toHaveClass('tw:uppercase');
+    expect(screen.getByText('label.by-service')).toHaveClass('tw:uppercase');
   });
 
   it('renders nothing when every connector is empty', () => {
