@@ -2480,10 +2480,10 @@
                                   "description": "GCP Project ID to parse metadata from",
                                   "oneOf": [
                                     {
-                                      "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
+                                      "$ref": "#/definitions/sourceConfig/properties/config/oneOf/10/properties/storageMetadataConfigSource/oneOf/5/properties/securityConfig/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
                                     },
                                     {
-                                      "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
+                                      "$ref": "#/definitions/sourceConfig/properties/config/oneOf/10/properties/storageMetadataConfigSource/oneOf/5/properties/securityConfig/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
                                     }
                                   ],
                                   "default": null
@@ -2545,10 +2545,10 @@
                                       "description": "Project ID",
                                       "oneOf": [
                                         {
-                                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
+                                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/10/properties/storageMetadataConfigSource/oneOf/5/properties/securityConfig/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
                                         },
                                         {
-                                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
+                                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/10/properties/storageMetadataConfigSource/oneOf/5/properties/securityConfig/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
                                         }
                                       ]
                                     },
@@ -2633,10 +2633,10 @@
                                       "description": "GCP Project ID to parse metadata from",
                                       "oneOf": [
                                         {
-                                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
+                                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/10/properties/storageMetadataConfigSource/oneOf/5/properties/securityConfig/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
                                         },
                                         {
-                                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/17/properties/dbtConfigSource/oneOf/4/properties/dbtSecurityConfig/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
+                                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/10/properties/storageMetadataConfigSource/oneOf/5/properties/securityConfig/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
                                         }
                                       ],
                                       "default": null
@@ -5135,7 +5135,7 @@
                                   },
                                   "description": {
                                     "description": "Description for the tag label.",
-                                    "$ref": "#/definitions/sourceConfig/properties/config/oneOf/20/definitions/operation/properties/parameters/oneOf/1/properties/addedOwners/items/properties/description"
+                                    "$ref": "#/definitions/sourceConfig/properties/config/oneOf/20/properties/service/properties/description"
                                   },
                                   "style": {
                                     "description": "UI Style is used to associate a color code and/or icon to entity to customize the look of that entity in UI.",
@@ -5198,7 +5198,7 @@
                                   },
                                   "href": {
                                     "description": "Link to the tag resource.",
-                                    "$ref": "#/definitions/sourceConfig/properties/config/oneOf/20/definitions/operation/properties/parameters/oneOf/1/properties/addedOwners/items/properties/href"
+                                    "$ref": "#/definitions/sourceConfig/properties/config/oneOf/20/properties/service/properties/href"
                                   },
                                   "reason": {
                                     "type": "string",
@@ -17896,6 +17896,75 @@
                         "tenantId",
                         "clientId",
                         "authType"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "title": "SMUSConnection",
+                      "description": "Amazon SageMaker Unified Studio connection. Reads the business metadata of one SageMaker Unified Studio domain and applies it to assets that already exist in OpenMetadata.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.services.connections.metadata.SMUSConnection",
+                      "definitions": {
+                        "smusType": {
+                          "description": "SageMaker Unified Studio service type",
+                          "type": "string",
+                          "enum": [
+                            "SMUS"
+                          ],
+                          "default": "SMUS"
+                        }
+                      },
+                      "properties": {
+                        "type": {
+                          "title": "Service Type",
+                          "description": "Service Type",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/4/properties/config/oneOf/8/definitions/smusType",
+                          "default": "SMUS"
+                        },
+                        "awsConfig": {
+                          "title": "AWS Credentials Configuration",
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/8/properties/config/oneOf/1/properties/authType/oneOf/1"
+                        },
+                        "domainIdentifier": {
+                          "title": "Domain ID",
+                          "description": "ID of the SageMaker Unified Studio domain to read, for example dzd_abc123def456. It is shown on the domain's details page in the AWS console.",
+                          "type": "string",
+                          "pattern": "^dzd[-_][a-zA-Z0-9_-]{1,36}$"
+                        },
+                        "targetServices": {
+                          "title": "Target Services",
+                          "description": "Optional. Names of the OpenMetadata services that hold the assets this domain describes, for example the Glue, Athena, Redshift and SageMaker services. Leave empty to consider every service of those types. An asset that matches no table or model, or more than one, is reported and skipped.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "default": []
+                        },
+                        "overwriteMetadata": {
+                          "title": "Overwrite Metadata",
+                          "description": "Replace existing descriptions and display names with the ones from SageMaker Unified Studio. Owners, tags, domains and custom property values are always merged.",
+                          "type": "boolean",
+                          "default": false
+                        },
+                        "dryRun": {
+                          "title": "Dry Run",
+                          "description": "Read SageMaker Unified Studio and report what would change, without writing to OpenMetadata.",
+                          "type": "boolean",
+                          "default": false
+                        },
+                        "includeLineage": {
+                          "title": "Include Lineage",
+                          "description": "Add table-level lineage from the SageMaker Unified Studio lineage graph between assets that exist in OpenMetadata.",
+                          "type": "boolean",
+                          "default": true
+                        },
+                        "supportsMetadataExtraction": {
+                          "$ref": "#/definitions/source/properties/serviceConnection/oneOf/4/properties/config/oneOf/0/properties/supportsMetadataExtraction"
+                        }
+                      },
+                      "required": [
+                        "awsConfig",
+                        "domainIdentifier"
                       ],
                       "additionalProperties": false
                     }

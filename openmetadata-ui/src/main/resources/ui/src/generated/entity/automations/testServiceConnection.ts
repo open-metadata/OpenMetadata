@@ -342,6 +342,9 @@ export interface TestServiceConnectionConnection {
  * Microsoft Purview curated-metadata migration connection. Only governance objects and
  * curated fields on existing OpenMetadata assets are processed.
  *
+ * Amazon SageMaker Unified Studio connection. Reads the business metadata of one SageMaker
+ * Unified Studio domain and applies it to assets that already exist in OpenMetadata.
+ *
  * S3 Connection.
  *
  * ADLS Connection.
@@ -2580,6 +2583,9 @@ export interface AirflowConnectionObject {
     dataMapEndpoint?: string;
     /**
      * Inventory and validate mappings without writing to OpenMetadata.
+     *
+     * Read SageMaker Unified Studio and report what would change, without writing to
+     * OpenMetadata.
      */
     dryRun?:               boolean;
     enableClassicCatalog?: boolean;
@@ -2610,6 +2616,9 @@ export interface AirflowConnectionObject {
     includeLegacyDescriptions?: boolean;
     /**
      * Migrate lineage curated in Purview, including column lineage, between existing assets.
+     *
+     * Add table-level lineage from the SageMaker Unified Studio lineage graph between assets
+     * that exist in OpenMetadata.
      */
     includeLineage?: boolean;
     /**
@@ -2621,6 +2630,9 @@ export interface AirflowConnectionObject {
     /**
      * Replace existing curated descriptions when true. Existing owners and labels are retained
      * and merged.
+     *
+     * Replace existing descriptions and display names with the ones from SageMaker Unified
+     * Studio. Owners, tags, domains and custom property values are always merged.
      */
     overwriteMetadata?:     boolean;
     requestTimeoutSeconds?: number;
@@ -2630,9 +2642,19 @@ export interface AirflowConnectionObject {
      * source belongs to, read from the service's connection (host, account or workspace). Leave
      * empty to consider every service; assets whose source fits none, or several, are reported
      * and skipped.
+     *
+     * Optional. Names of the OpenMetadata services that hold the assets this domain describes,
+     * for example the Glue, Athena, Redshift and SageMaker services. Leave empty to consider
+     * every service of those types. An asset that matches no table or model, or more than one,
+     * is reported and skipped.
      */
-    targetServices?:         TargetService[];
+    targetServices?:         Array<TargetService | string>;
     unifiedCatalogEndpoint?: string;
+    /**
+     * ID of the SageMaker Unified Studio domain to read, for example dzd_abc123def456. It is
+     * shown on the domain's details page in the AWS console.
+     */
+    domainIdentifier?: string;
     /**
      * Bucket Names of the data source.
      */
@@ -5626,6 +5648,8 @@ export enum TokenType {
  *
  * Collibra service type
  *
+ * SageMaker Unified Studio service type
+ *
  * S3 service type
  *
  * ADLS service type
@@ -5784,6 +5808,7 @@ export enum AirflowConnectionType {
     Sigma = "Sigma",
     SingleStore = "SingleStore",
     Sklearn = "Sklearn",
+    Smus = "SMUS",
     Snowflake = "Snowflake",
     Snowplow = "Snowplow",
     Solr = "Solr",

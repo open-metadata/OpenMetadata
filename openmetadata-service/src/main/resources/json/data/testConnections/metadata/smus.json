@@ -1,0 +1,26 @@
+{
+  "name": "SMUS",
+  "displayName": "SageMaker Unified Studio Test Connection",
+  "description": "Validates that the AWS credentials can read the SageMaker Unified Studio domain and its catalog.",
+  "steps": [
+    {
+      "name": "GetDomain",
+      "description": "Read the configured SageMaker Unified Studio domain.",
+      "errorMessage": "Failed to read the domain. Check the domain ID, the AWS region and that the credentials allow datazone:GetDomain.",
+      "shortCircuit": true,
+      "mandatory": true
+    },
+    {
+      "name": "ListProjects",
+      "description": "List the projects of the domain.",
+      "errorMessage": "Failed to list the domain's projects. Check that the credentials allow datazone:ListProjects.",
+      "mandatory": true
+    },
+    {
+      "name": "SearchCatalog",
+      "description": "Search the domain's catalog for assets.",
+      "errorMessage": "Failed to search the catalog. Add the identity to the projects to read as a member, at least as a viewer.",
+      "mandatory": true
+    }
+  ]
+}
