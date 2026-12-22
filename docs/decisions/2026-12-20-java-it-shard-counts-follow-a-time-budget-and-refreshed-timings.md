@@ -1,7 +1,7 @@
 # Java IT shard counts end the run earliest within a runner cap, from nightly-refreshed class timings
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-20 (the plan warns about classes over 300 s); v3 2026-12-20 (the serial pool's shards are named `serial-N`); v4 2026-12-20 (a run uses at most `max_run_shards` runners, 26; the checked-in model and seeds always apply); v5 2026-12-20 (each next shard goes to the bottleneck pool; the 15-minute budget only warns); v6 2026-12-21 (no time budget at all; the cap lives alone in a file code owners protect; an `rdf` shard runs its serial classes first); v7 2026-12-21 (the run pins one timings commit for both profiles, so the cap holds exactly)
+- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-20 (the plan warns about classes over 300 s); v3 2026-12-20 (the serial pool's shards are named `serial-N`); v4 2026-12-20 (a run uses at most `max_run_shards` runners, 26; the checked-in model and seeds always apply); v5 2026-12-20 (each next shard goes to the bottleneck pool; the 15-minute budget only warns); v6 2026-12-21 (no time budget at all; the cap lives alone in a file code owners protect; an `rdf` shard runs its serial classes first); v7 2026-12-21 (the run pins one timings artifact for both profiles, so the cap holds exactly)
 - **Deciders:** Platform
 - **Guard:** `.github/scripts/tests/test_select_java_it_shard.py`,
   `.github/scripts/tests/test_refresh_java_it_timings.py`, and
