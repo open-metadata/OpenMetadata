@@ -1,7 +1,7 @@
 # Java test performance and non-flakiness guardrails freeze legacy debt and block new violations
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-21 (a lock on a `SharedResourceLocks` constant is allowed; an `/v1/rdf/sparql/agent` IT runs alone through its lane tags, not `@Isolated`); v3 2026-12-21 (the `SharedResourceLocks` constants are a closed list; the Python scan sees what the bytecode sees)
+- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-21 (a lock on a `SharedResourceLocks` constant is allowed; an `/v1/rdf/sparql/agent` IT runs alone through its lane tags, not `@Isolated`); v3 2026-12-21 (the `SharedResourceLocks` constants are a closed list; the Python scan sees what the bytecode sees); v4 2026-12-22 (`no_service_internals` freezes ITs that reach into the server)
 - **Deciders:** Platform & Backend maintainers
 - **Guard:** `ServiceTestArchitectureTest`, `IntegrationTestArchitectureTest`, `TestGuardrailSupportTest`, `.github/scripts/check_java_test_guardrails.py`, `.github/scripts/tests/test_java_test_guardrails.py`
 - **Related:** ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit, PR #41113, PR #41142, PR #41143, PR #41144
@@ -62,12 +62,24 @@ test code.
    call to a method returning `SharedEntities`, such as the inherited `shared()`, as a dependency
    on it. On 21 Dec 2026 the two agreed on every baseline entry.
 
+6. **An IT does not reach into the server** (R2 of `.claude/rules/java-it.md`,
+   ADR:2026-12-18-its-follow-the-golden-rules). `no_service_internals` flags an `*IT` class that
+   names anything in `org.openmetadata.service..`, by import or by full name, calls or references
+   a method on `Entity` (`Entity.getJdbi()`, `Entity::getJdbi`), or sits in that package.
+   `Entity`'s constants (`Entity.TABLE`) are allowed until the kit has its own: they are type and
+   field names, not internals. Both checks read this rule from the source, with comments and
+   strings removed and the same three patterns, because javac copies a constant into the class
+   that uses it, so the bytecode no longer names `Entity`. The interim calls that R2a and R2c allow
+   live in `org.openmetadata.it.util` (`SqlQueryCounter.forRequests(fragment)`,
+   `ServerCaches.evict`), so a new test that needs them adds no entry. On 22 Dec 2026 the baseline
+   held 504 classes.
+
 ## Consequences
 
 - No PR can silently introduce a new sleep, concurrency lock, test ordering constraint, mutable
   static field, `Metrics.globalRegistry` dependency, `Mockito.mockStatic` call, `SharedEntities`
-  dependency, `BaseEntityIT` subclass, or `org.openmetadata.service..` IT without explicit
-  `CODEOWNERS` approval on the baseline file.
+  dependency, `BaseEntityIT` subclass, `org.openmetadata.service..` IT, or IT that reaches into
+  the server without explicit `CODEOWNERS` approval on the baseline file.
 - Existing tests remain green without forcing a big-bang rewrite, and debt shrinks over time by
   deleting fixed classes from the baseline files.
 - A legitimate new exemption requires adding the class FQCN to the baseline JSON and getting

@@ -1285,7 +1285,7 @@ public class DatabaseResourceIT extends BaseEntityIT<Database, CreateDatabase> {
   }
 
   // ===================================================================
-  // RDF TESTS - Run only with -Ppostgres-rdf-tests profile
+  // RDF TESTS - Run only with -DintegrationTests.enableRdf=true
   // ===================================================================
 
   /**

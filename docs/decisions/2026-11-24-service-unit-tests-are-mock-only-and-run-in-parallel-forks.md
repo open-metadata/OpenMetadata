@@ -70,4 +70,4 @@ store test (R2b in `.claude/rules/java-it.md`), not through a mocked DAO.
 
 v4 kept mocks for third-party interfaces only, which reversed the sources it quotes. A fake, or else
 a mock, replaces an I/O adapter we own; a third-party type is wrapped first. The rule text is U1 in
-`.claude/rules/java-tests.md` (ADR:2026-12-18-its-follow-the-golden-rules, v2).
+`.claude/rules/java-tests.md` (ADR:2026-12-18-its-follow-the-golden-rules, v3).
