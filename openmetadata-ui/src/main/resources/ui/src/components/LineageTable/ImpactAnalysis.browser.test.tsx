@@ -68,7 +68,15 @@ const SALES = indexed(
   lineageTable(1, 'sales_mart', { tier: { tagFQN: 'Tier.Tier1' } })
 );
 const EVENTS = asset(2, 'topic', 'order_events', 'Kafka', {
-  domains: [{ name: 'Sales', displayName: 'Sales', type: 'domain' }],
+  domains: [
+    {
+      id: '00000000-0000-4000-8000-0000000000d3',
+      name: 'Sales',
+      fullyQualifiedName: 'Sales',
+      displayName: 'Sales',
+      type: 'domain',
+    },
+  ],
 });
 const MODEL = asset(3, 'dashboardDataModel', 'orders_model', 'Looker');
 const FLOW = asset(4, 'pipeline', 'orders_etl', 'Airflow', {
