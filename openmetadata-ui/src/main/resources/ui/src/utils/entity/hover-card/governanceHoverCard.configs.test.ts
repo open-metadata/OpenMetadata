@@ -30,7 +30,6 @@ import {
 } from '../../../generated/entity/data/ontologyConcept';
 import {
   DataProduct,
-  LifecycleStage,
   Visibility,
 } from '../../../generated/entity/domains/dataProduct';
 import { Domain, DomainType } from '../../../generated/entity/domains/domain';
@@ -219,12 +218,11 @@ describe('governance hover-card configs', () => {
   });
 
   describe('data product', () => {
-    it('full: lifecycle, visibility and SLA as words, its domain as the path', async () => {
+    it('full: visibility and SLA as words, its domain as the path', async () => {
       const view = DATA_PRODUCT_HOVER_CARD_CONFIG.toCard(
         {
           name: 'Customer360',
           displayName: 'Customer 360',
-          lifecycleStage: LifecycleStage.Production,
           visibility: Visibility.Organisation,
           sla: { dataFreshness: 360 },
           domains: [DOMAIN_REF],
@@ -244,7 +242,6 @@ describe('governance hover-card configs', () => {
       });
       expect(view.path).toEqual(['Sales']);
       expect(pillValues(view)).toEqual({
-        lifecycle: 'Production',
         visibility: 'Organisation',
         sla: `label.fresh-within${JSON.stringify({
           duration: formatDuration(360 * 60_000),

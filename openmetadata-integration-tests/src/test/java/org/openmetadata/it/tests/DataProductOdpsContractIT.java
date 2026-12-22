@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.util.GovernanceWorkflowActions;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -24,10 +25,12 @@ import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
 
 /**
  * The data product ODPS YAML contract: export, validate, import a re-identified export as a new
@@ -105,6 +108,32 @@ class DataProductOdpsContractIT {
     assertTrue(
         doc.toString().toLowerCase().contains(product.getName().toLowerCase()),
         "the export carries the product's name");
+  }
+
+  @Test
+  void exportedYaml_takesItsStatusFromTheEntityStatus(TestNamespace ns) throws Exception {
+    DataProduct product = product(domain(ns), CreateDataProduct.DataProductType.DATASET, null);
+    GovernanceWorkflowActions.moveToStage(
+        Entity.DATA_PRODUCT, product.getId(), EntityStatus.DEPRECATED);
+
+    JsonNode doc = YAML.readTree(exportYaml(product));
+
+    doc.path("product")
+        .path("details")
+        .forEach(details -> assertEquals("sunset", details.path("status").asText()));
+  }
+
+  @Test
+  void get_doesNotReturnTheRemovedLifecycleStage(TestNamespace ns) {
+    DataProduct product = product(domain(ns), CreateDataProduct.DataProductType.DATASET, null);
+
+    JsonNode stored =
+        JsonUtils.readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(HttpMethod.GET, "/v1/dataProducts/" + product.getId(), null));
+
+    assertFalse(stored.has("lifecycleStage"), "lifecycleStage was removed from data products");
   }
 
   @Test

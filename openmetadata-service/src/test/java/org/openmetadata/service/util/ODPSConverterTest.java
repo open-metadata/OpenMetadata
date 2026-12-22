@@ -15,7 +15,6 @@ package org.openmetadata.service.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -25,6 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.SlaDefinition;
@@ -33,6 +34,7 @@ import org.openmetadata.schema.entity.domains.odps.ODPSDataProduct;
 import org.openmetadata.schema.entity.domains.odps.ODPSProduct;
 import org.openmetadata.schema.entity.domains.odps.ODPSProductDetails;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EntityStatus;
 
 class ODPSConverterTest {
 
@@ -81,15 +83,45 @@ class ODPSConverterTest {
     }
   }
 
-  @Test
-  void toODPS_mapsLifecycleStageToOdpsStatus() {
+  @ParameterizedTest
+  @CsvSource({
+    "Draft, draft",
+    "In Review, acceptance",
+    "Approved, production",
+    "Deprecated, sunset",
+    "Archived, retired",
+    "Rejected, draft",
+    "Unprocessed, development"
+  })
+  void toODPS_mapsEntityStatusToOdpsStatus(String entityStatus, String odpsStatus) {
     DataProduct dp = basicDataProduct();
-    dp.setLifecycleStage(DataProduct.LifecycleStage.PRODUCTION);
+    dp.setEntityStatus(EntityStatus.fromValue(entityStatus));
 
-    ODPSDataProduct odps = ODPSConverter.toODPS(dp);
+    ODPSProductDetails details = exportedDetails(dp);
 
-    ODPSProductDetails details = odps.getProduct().getDetails().getAdditionalProperties().get("en");
-    assertEquals(ODPSProductDetails.OdpsStatus.PRODUCTION, details.getStatus());
+    assertEquals(ODPSProductDetails.OdpsStatus.fromValue(odpsStatus), details.getStatus());
+  }
+
+  @Test
+  void toODPS_mapsEveryEntityStatusBecauseOdpsRequiresStatus() {
+    for (EntityStatus entityStatus : EntityStatus.values()) {
+      DataProduct dp = basicDataProduct();
+      dp.setEntityStatus(entityStatus);
+
+      assertNotNull(exportedDetails(dp).getStatus(), "No ODPS status for " + entityStatus);
+    }
+  }
+
+  @Test
+  void toODPS_exportsDevelopmentWhenTheProductHasNoEntityStatus() {
+    DataProduct dp = basicDataProduct();
+    dp.setEntityStatus(null);
+
+    assertEquals(ODPSProductDetails.OdpsStatus.DEVELOPMENT, exportedDetails(dp).getStatus());
+  }
+
+  private static ODPSProductDetails exportedDetails(DataProduct dp) {
+    return ODPSConverter.toODPS(dp).getProduct().getDetails().getAdditionalProperties().get("en");
   }
 
   @Test
@@ -266,18 +298,18 @@ class ODPSConverterTest {
   void smartMerge_preservesIdentityAndWorkflowFieldsFromExisting() {
     DataProduct existing = basicDataProduct();
     existing.setId(UUID.randomUUID());
-    existing.setLifecycleStage(DataProduct.LifecycleStage.PRODUCTION);
+    existing.setEntityStatus(EntityStatus.APPROVED);
 
     DataProduct imported = new DataProduct();
     imported.setDisplayName("NewName");
-    imported.setLifecycleStage(DataProduct.LifecycleStage.IDEATION);
+    imported.setEntityStatus(EntityStatus.DRAFT);
     imported.setDataProductType(CreateDataProduct.DataProductType.ALGORITHM);
 
     DataProduct merged = ODPSConverter.smartMerge(existing, imported);
 
     assertEquals(existing.getId(), merged.getId());
     assertEquals(existing.getName(), merged.getName());
-    assertEquals(DataProduct.LifecycleStage.PRODUCTION, merged.getLifecycleStage());
+    assertEquals(EntityStatus.APPROVED, merged.getEntityStatus());
     assertEquals("NewName", merged.getDisplayName());
     assertEquals(CreateDataProduct.DataProductType.ALGORITHM, merged.getDataProductType());
   }
@@ -300,18 +332,18 @@ class ODPSConverterTest {
   void fullReplace_replacesDeclarativeFieldsButPreservesIdentityAndWorkflow() {
     DataProduct existing = basicDataProduct();
     existing.setId(UUID.randomUUID());
-    existing.setLifecycleStage(DataProduct.LifecycleStage.PRODUCTION);
+    existing.setEntityStatus(EntityStatus.APPROVED);
 
     DataProduct imported = new DataProduct();
     imported.setDisplayName("Replacement");
     imported.setDataProductType(CreateDataProduct.DataProductType.REPORTS);
-    imported.setLifecycleStage(DataProduct.LifecycleStage.IDEATION);
+    imported.setEntityStatus(EntityStatus.DRAFT);
 
     DataProduct replaced = ODPSConverter.fullReplace(existing, imported);
 
     assertEquals(existing.getId(), replaced.getId());
     assertEquals(existing.getName(), replaced.getName());
-    assertEquals(DataProduct.LifecycleStage.PRODUCTION, replaced.getLifecycleStage());
+    assertEquals(EntityStatus.APPROVED, replaced.getEntityStatus());
     assertEquals("Replacement", replaced.getDisplayName());
     assertEquals(CreateDataProduct.DataProductType.REPORTS, replaced.getDataProductType());
   }
@@ -326,17 +358,16 @@ class ODPSConverterTest {
   }
 
   @Test
-  void fromODPS_doesNotPropagateOdpsStatusToLifecycleStage() {
+  void fromODPS_doesNotPropagateOdpsStatusToEntityStatus() {
     ODPSDataProduct odps = basicODPS();
     ODPSProductDetails details = odps.getProduct().getDetails().getAdditionalProperties().get("en");
     details.setStatus(ODPSProductDetails.OdpsStatus.PRODUCTION);
 
     DataProduct dp = ODPSConverter.fromODPS(odps);
 
-    assertNotEquals(
-        DataProduct.LifecycleStage.PRODUCTION,
-        dp.getLifecycleStage(),
-        "lifecycleStage must not be set to imported ODPS status — it is workflow-driven");
+    assertNull(
+        dp.getEntityStatus(),
+        "entityStatus must not be set from imported ODPS status — workflows own it");
   }
 
   // ---------------------------------------------------------------------------

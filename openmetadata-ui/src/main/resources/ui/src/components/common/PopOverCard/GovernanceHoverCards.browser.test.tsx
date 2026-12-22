@@ -164,12 +164,11 @@ describe('governance hover cards', () => {
     expect(page.getByTestId('context-card-row-experts').query()).toBeNull();
   });
 
-  test('a data product shows lifecycle, visibility, SLA, assets and its domain', async () => {
+  test('a data product shows visibility, SLA, assets and its domain', async () => {
     const requested = serve('/api/v1/dataProducts/name/:fqn', {
       id: ID,
       name: 'Customer360',
       displayName: 'Customer 360',
-      lifecycleStage: 'PRODUCTION',
       visibility: 'ORGANISATION',
       sla: { tier: 'GOLD' },
       domains: [SALES],
@@ -179,11 +178,7 @@ describe('governance hover cards', () => {
     await openCard(EntityType.DATA_PRODUCT, 'Customer360');
 
     await expectTitle('Customer 360');
-    await expectPills([
-      'Lifecycle Stage:Production',
-      'Visibility:Organisation',
-      'SLA:Gold',
-    ]);
+    await expectPills(['Visibility:Organisation', 'SLA:Gold']);
 
     await expect
       .element(page.getByTestId('context-card-path'))

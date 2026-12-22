@@ -235,11 +235,6 @@ export const DATA_PRODUCT_HOVER_CARD_CONFIG: HoverCardConfig<DataProduct> = {
       path: (dataProduct.domains ?? []).map((domain) => getEntityName(domain)),
       pills: [
         {
-          id: 'lifecycle',
-          label: t('label.lifecycle-stage'),
-          value: toEnumLabel(dataProduct.lifecycleStage),
-        },
-        {
           id: 'visibility',
           label: t('label.visibility'),
           value: toEnumLabel(dataProduct.visibility),
