@@ -97,6 +97,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.util.TokenBuffer;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
@@ -119,6 +120,7 @@ import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
 import java.io.StringWriter;
+import java.lang.reflect.Method;
 import java.net.URI;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -131,6 +133,7 @@ import java.time.format.DateTimeParseException;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -146,6 +149,7 @@ import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -181,6 +185,7 @@ import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.common.utils.CommonUtil;
+import org.openmetadata.csv.CsvEntityDiff;
 import org.openmetadata.csv.CsvExportProgressCallback;
 import org.openmetadata.csv.CsvImportProgressCallback;
 import org.openmetadata.csv.EntityCsv;
@@ -4678,8 +4683,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       // Batch update existing entities
       if (!toUpdate.isEmpty()) {
         List<T> updated = updateManyEntitiesForImport(originals, toUpdate, updatedBy);
+        Set<UUID> updatedIds =
+            updated.stream().map(EntityInterface::getId).collect(Collectors.toSet());
         for (T entity : updated) {
           responses.add(new PutResponse<>(Status.OK, entity, ENTITY_UPDATED));
+        }
+        for (T original : originals) {
+          if (!updatedIds.contains(original.getId())) {
+            responses.add(new PutResponse<>(Status.OK, original, ENTITY_NO_CHANGE));
+          }
         }
       }
     }
@@ -4733,23 +4745,52 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   @Transaction
   public List<T> updateManyEntitiesForImport(
       List<T> originals, List<T> updates, String updatedBy, String impersonatedBy) {
+    final List<T> result;
     if (updates == null || updates.isEmpty()) {
-      return updates;
+      result = updates;
+    } else {
+      // 1. Batch lock manager check
+      checkModificationsAllowed(updates);
+      // The import records its author as impersonatedBy too; it carries no bot impersonation.
+      authorizeImportedDomains(originals, updates, ChangeActor.recorded(updatedBy, null));
+
+      // Each original is a fresh read that nothing else holds, so it takes the relationships a PUT
+      // or PATCH records in history in place. Serializing here keeps the transaction to the
+      // inserts.
+      setFieldsInBulk(putFields, originals);
+
+      // Filter out rows whose CSV-imported state is strictly identical to the stored entity
+      // (including custom properties, tags, and relationships), avoiding unnecessary DB writes,
+      // version bumps, and search re-indexing across all entity types.
+      List<T> changedOriginals = new ArrayList<>(originals.size());
+      List<T> changedUpdates = new ArrayList<>(updates.size());
+      for (int i = 0; i < originals.size(); i++) {
+        T original = originals.get(i);
+        T updated = updates.get(i);
+        if (!CsvEntityDiff.isUnchanged(original, updated)) {
+          changedOriginals.add(original);
+          changedUpdates.add(updated);
+        }
+      }
+
+      if (changedUpdates.isEmpty()) {
+        result = Collections.emptyList();
+      } else {
+        result =
+            persistChangedImportUpdates(
+                changedOriginals, changedUpdates, updatedBy, impersonatedBy);
+      }
     }
+    return result;
+  }
 
-    // 1. Batch lock manager check
-    checkModificationsAllowed(updates);
-    // The import records its author as impersonatedBy too; it carries no bot impersonation.
-    authorizeImportedDomains(originals, updates, ChangeActor.recorded(updatedBy, null));
-
-    // Each original is a fresh read that nothing else holds, so it takes the relationships a PUT or
-    // PATCH records in history in place. Serializing here keeps the transaction to the inserts.
-    setFieldsInBulk(putFields, originals);
-    VersionRows previousVersions = versionRows(originals);
-    List<T> updatedEntities = new ArrayList<>();
-    for (int i = 0; i < originals.size(); i++) {
-      T original = originals.get(i);
-      T updated = updates.get(i);
+  private List<T> persistChangedImportUpdates(
+      List<T> changedOriginals, List<T> changedUpdates, String updatedBy, String impersonatedBy) {
+    VersionRows previousVersions = versionRows(changedOriginals);
+    List<T> updatedEntities = new ArrayList<>(changedUpdates.size());
+    for (int i = 0; i < changedOriginals.size(); i++) {
+      T original = changedOriginals.get(i);
+      T updated = changedUpdates.get(i);
       // Copy ID and version from original
       updated.setId(original.getId());
       carryCreationAudit(original, updated);
@@ -4765,12 +4806,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
     // Data product lineage is recounted from the HAS rows, so the pairs the rewrite can change are
     // read before it as well as after it.
-    Set<Pair<UUID, UUID>> dataProductPairs = importDataProductPairs(originals, updatedEntities);
+    Set<Pair<UUID, UUID>> dataProductPairs =
+        importDataProductPairs(changedOriginals, updatedEntities);
 
     // The batch path never runs postUpdate, so it checks for moves itself, reading the counting
     // parents before the flush rewrites their edges.
     List<List<EntityReference>> previousParents =
-        originals.stream().map(this::getCountingParents).toList();
+        changedOriginals.stream().map(this::getCountingParents).toList();
 
     // Store the row, extension, and relationship rewrites in one atomic transaction. The cache
     // invalidations issued here are recorded and drained once the transaction ends so no Redis
@@ -4779,7 +4821,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         () -> {
           storeVersions(previousVersions);
           updateMany(updatedEntities);
-          replaceExtensions(originals, updatedEntities);
+          replaceExtensions(changedOriginals, updatedEntities);
           clearRelationshipsForUpdateMany(updatedEntities);
           storeRelationshipsInternal(updatedEntities);
           // Drop every cached variant for each updated entity so the next GET rebuilds from the
@@ -4787,7 +4829,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           for (T entity : updatedEntities) {
             invalidateCacheForEntity(entityType, entity.getId(), entity.getFullyQualifiedName());
           }
-          recountImportedDataProductLineage(dataProductPairs, originals, updatedEntities);
+          recountImportedDataProductLineage(dataProductPairs, changedOriginals, updatedEntities);
         });
 
     refreshCountingParentsMovedInBatch(previousParents, updatedEntities);
@@ -9693,7 +9735,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * what a PUT touches. Without the rest of what their documents carry (followers, votes, the owners
    * and domains a descendant inherits), the rewrite would blank those fields.
    */
-  private void hydrateForSearchIndex(List<T> entities) {
+  public final void hydrateForSearchIndex(List<T> entities) {
     if (!supportsSearch || searchRepository == null) {
       return;
     }
@@ -9702,6 +9744,68 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             String.join(
                 ",", searchRepository.getSearchIndexFactory().getReindexFieldsFor(entityType))),
         entities);
+  }
+
+  /**
+   * Loads each indexed field that any of {@code entities} lacks, for the whole batch, and {@code
+   * alwaysLoaded}. A write after a narrow read (e.g. a CSV import) then keeps the rest of its search
+   * document without reloading the fields every entity holds (e.g. a table's columns). An unset
+   * field the read covers (a patch field) is stored as written, so it is not read again. Returns
+   * false, loading nothing, when an unset field is neither a patch field nor has a fetcher.
+   */
+  public final boolean loadUnsetFieldsForSearchIndex(List<T> entities, Set<String> alwaysLoaded) {
+    Set<String> indexed =
+        getOnlySupportedFields(
+                String.join(
+                    ",", searchRepository.getSearchIndexFactory().getReindexFieldsFor(entityType)))
+            .getFieldList();
+    Set<String> unset =
+        indexed.stream()
+            .filter(field -> entities.stream().anyMatch(entity -> isUnset(entity, field)))
+            .collect(Collectors.toCollection(TreeSet::new));
+    Set<String> toLoad = new TreeSet<>(alwaysLoaded);
+    unset.stream().filter(fieldFetchers::containsKey).forEach(toLoad::add);
+    boolean loadable =
+        fieldFetchers.keySet().containsAll(alwaysLoaded)
+            && unset.stream()
+                .allMatch(
+                    field ->
+                        fieldFetchers.containsKey(field)
+                            || patchFields.getFieldList().contains(field));
+    if (loadable && !entities.isEmpty()) {
+      loadFieldsForSearchIndex(entities, toLoad);
+      // Owners and domains an entity has none of come from its parent, as a read fills them in
+      Set<String> inherited = new TreeSet<>(toLoad);
+      Stream.of(FIELD_OWNERS, FIELD_DOMAINS).filter(indexed::contains).forEach(inherited::add);
+      setInheritedFields(entities, getFields(inherited));
+    }
+    return loadable;
+  }
+
+  // The getter of each indexed field, keyed by entity class and field name
+  private static final Map<String, Optional<Method>> FIELD_GETTERS =
+      Caffeine.newBuilder().maximumSize(1000).<String, Optional<Method>>build().asMap();
+
+  private static boolean isUnset(EntityInterface<?> entity, String field) {
+    Optional<Method> getter =
+        FIELD_GETTERS.computeIfAbsent(
+            entity.getClass().getName() + "#" + field, key -> getterOf(entity.getClass(), field));
+    boolean unset = true;
+    if (getter.isPresent()) {
+      try {
+        unset = getter.get().invoke(entity) == null;
+      } catch (ReflectiveOperationException e) {
+        LOG.debug("Could not read {} of {}", field, entity.getClass().getSimpleName(), e);
+      }
+    }
+    return unset;
+  }
+
+  private static Optional<Method> getterOf(Class<?> type, String field) {
+    String name = "get" + Character.toUpperCase(field.charAt(0)) + field.substring(1);
+    return Arrays.stream(type.getMethods())
+        .filter(method -> method.getName().equals(name) && method.getParameterCount() == 0)
+        .findFirst();
   }
 
   private void writeBulkVersionHistory(List<EntityUpdater> changed, String phasePrefix) {
@@ -12421,7 +12525,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // A consolidated update diffs from the version before the user's session, so its stage change
     // can include one an earlier version made, such as a workflow approving on the user's behalf.
     // This request's own stage change was already validated against the stored entity.
-    private boolean isDiffFromSessionStart() {
+    protected boolean isDiffFromSessionStart() {
       return previous != null && original == previous;
     }
 

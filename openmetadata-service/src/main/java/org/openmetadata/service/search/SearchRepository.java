@@ -107,9 +107,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import lombok.Getter;
 import lombok.Setter;
@@ -1980,7 +1982,8 @@ public class SearchRepository {
           return;
         }
         List<EntityInterface<?>> indexed = new ArrayList<>(entities);
-        if (!loadFieldsOnWriteOrRetry(entityType, indexed, "createEntitiesIndex")) {
+        if (!loadFieldsOnWriteOrRetry(
+            entityType, indexed, "createEntitiesIndex", this::withFieldsLoadedOnWrite)) {
           return;
         }
         IndexMapping indexMapping = entityIndexMap.get(entityType);
@@ -2149,12 +2152,14 @@ public class SearchRepository {
    * entity to the durable retry outbox. Returns {@code false} (run inline) for every non-flush
    * caller — the post-commit search-index handler, reindex apps, lineage jobs.
    */
+  public static final String UPDATE_ENTITY_INDEX_OPERATION = "updateEntityIndex";
+
   private boolean deferEntityIndex(EntityInterface<?> entity, Long relationshipRevision) {
     EntityReference ref = entity.getEntityReference();
     return deferSearchWrite(
         new DeferredSearchWrite(
             () -> updateEntityIndex(entity, relationshipRevision),
-            "updateEntityIndex",
+            UPDATE_ENTITY_INDEX_OPERATION,
             entity.getId() != null ? entity.getId().toString() : null,
             entity.getFullyQualifiedName(),
             ref != null ? ref.getType() : null));
@@ -2624,16 +2629,18 @@ public class SearchRepository {
    * @param entities List of entities to update in the search index
    */
   public void updateEntitiesIndex(List<? extends EntityInterface<?>> entities) {
-    updateEntitiesIndexInternal(entities, Map.of());
+    updateEntitiesIndexInternal(entities, Map.of(), this::withFieldsLoadedOnWrite);
   }
 
   public void updateEntitiesIndex(
       List<? extends EntityInterface<?>> entities, Map<UUID, Long> relationshipRevisions) {
-    updateEntitiesIndexInternal(entities, relationshipRevisions);
+    updateEntitiesIndexInternal(entities, relationshipRevisions, this::withFieldsLoadedOnWrite);
   }
 
   private void updateEntitiesIndexInternal(
-      List<? extends EntityInterface<?>> entities, Map<UUID, Long> suppliedRelationshipRevisions) {
+      List<? extends EntityInterface<?>> entities,
+      Map<UUID, Long> suppliedRelationshipRevisions,
+      BiFunction<String, List<EntityInterface<?>>, List<EntityInterface<?>>> fieldLoader) {
     if (entities == null || entities.isEmpty()) {
       return;
     }
@@ -2719,7 +2726,7 @@ public class SearchRepository {
         }
         continue;
       }
-      if (!loadFieldsOnWriteOrRetry(entityType, typeEntities, "updateEntitiesBulk")) {
+      if (!loadFieldsOnWriteOrRetry(entityType, typeEntities, "updateEntitiesBulk", fieldLoader)) {
         continue;
       }
 
@@ -3092,6 +3099,47 @@ public class SearchRepository {
     return result;
   }
 
+  /**
+   * {@code entities}, carrying every field their index reads. Only the fields the import did not
+   * load are read, onto the entities themselves (e.g. a table's usage, not its columns): the import
+   * has recorded its change events and drops them after this write. A type with such a field that
+   * has no fetcher is reloaded as a reindex loads it, on copies, keeping what the import loaded (e.g.
+   * a user's personas), which that reload clears.
+   */
+  @SuppressWarnings("unchecked")
+  private List<EntityInterface<?>> withEveryIndexedField(
+      String entityType, List<EntityInterface<?>> entities) {
+    EntityRepository<EntityInterface<?>> repository =
+        (EntityRepository<EntityInterface<?>>) Entity.getEntityRepository(entityType);
+    return repository.loadUnsetFieldsForSearchIndex(
+            entities, searchIndexFactory.getFieldsLoadedOnWriteFor(entityType))
+        ? entities
+        : withEveryFieldReloaded(repository, entities);
+  }
+
+  private static List<EntityInterface<?>> withEveryFieldReloaded(
+      EntityRepository<EntityInterface<?>> repository, List<EntityInterface<?>> entities) {
+    List<EntityInterface<?>> copies =
+        entities.stream().<EntityInterface<?>>map(SearchRepository::copyOf).toList();
+    repository.hydrateForSearchIndex(copies);
+    return IntStream.range(0, copies.size())
+        .<EntityInterface<?>>mapToObj(i -> withLoadedFields(copies.get(i), entities.get(i)))
+        .toList();
+  }
+
+  /** {@code hydrated}, with the fields it lost taken from {@code loaded}, the entity it copies. */
+  @SuppressWarnings("unchecked")
+  private static <E extends EntityInterface<?>> E withLoadedFields(
+      E hydrated, EntityInterface<?> loaded) {
+    ObjectNode fields = (ObjectNode) JsonUtils.valueToTree(hydrated);
+    List<Map.Entry<String, JsonNode>> lost =
+        JsonUtils.valueToTree(loaded).properties().stream()
+            .filter(field -> !field.getValue().isNull() && !fields.hasNonNull(field.getKey()))
+            .toList();
+    lost.forEach(field -> fields.set(field.getKey(), field.getValue()));
+    return lost.isEmpty() ? hydrated : (E) JsonUtils.treeToValue(fields, hydrated.getClass());
+  }
+
   private EntityInterface<?> withFieldsLoadedOnWrite(String entityType, EntityInterface<?> entity) {
     return withFieldsLoadedOnWrite(entityType, List.of(entity)).getFirst();
   }
@@ -3107,10 +3155,13 @@ public class SearchRepository {
    * written with zeros or not written at all.
    */
   private boolean loadFieldsOnWriteOrRetry(
-      String entityType, List<EntityInterface<?>> entities, String operation) {
+      String entityType,
+      List<EntityInterface<?>> entities,
+      String operation,
+      BiFunction<String, List<EntityInterface<?>>, List<EntityInterface<?>>> fieldLoader) {
     boolean loaded = true;
     try {
-      List<EntityInterface<?>> copies = withFieldsLoadedOnWrite(entityType, entities);
+      List<EntityInterface<?>> copies = fieldLoader.apply(entityType, entities);
       for (int i = 0; i < copies.size(); i++) {
         entities.set(i, copies.get(i));
       }
@@ -3127,8 +3178,12 @@ public class SearchRepository {
     return loaded;
   }
 
+  /**
+   * Indexes the entities a CSV import wrote. An import loads only the fields it can write, so every
+   * other indexed field (e.g. usage, a table's test suite) is loaded first instead of being blanked.
+   */
   public void updateEntitiesBulk(List<? extends EntityInterface<?>> entities) {
-    updateEntitiesIndex(entities);
+    updateEntitiesIndexInternal(entities, Map.of(), this::withEveryIndexedField);
   }
 
   /**
@@ -5401,9 +5456,24 @@ public class SearchRepository {
   public SearchLineageResult lineageToAggregate(
       LineageAggregationRequest request, boolean isConnectedVia, SubjectContext subjectContext)
       throws IOException {
+    return lineageToAggregate(request, null, isConnectedVia, subjectContext);
+  }
+
+  /**
+   * {@link #lineageToAggregate(LineageAggregationRequest, boolean, SubjectContext)} with the
+   * authorized root reference so the walk shares its cache slot with filtered lineage reads.
+   */
+  public SearchLineageResult lineageToAggregate(
+      LineageAggregationRequest request,
+      EntityReference root,
+      boolean isConnectedVia,
+      SubjectContext subjectContext)
+      throws IOException {
     return searchLineage(
         new SearchLineageRequest()
             .withFqn(request.getFqn())
+            .withEntityType(root != null ? root.getType() : request.getType())
+            .withRootId(root != null ? root.getId() : null)
             .withUpstreamDepth(request.getUpstreamDepth())
             .withDownstreamDepth(request.getDownstreamDepth())
             .withIncludeDeleted(request.getIncludeDeleted())

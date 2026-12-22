@@ -50,6 +50,7 @@ import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.ai.CreateAIGovernancePolicy;
@@ -3785,6 +3786,15 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
           Set.of(persona.getId()), referenceIds(imported.getPersonas()), importer.getKey());
       assertEquals(persona.getId(), imported.getDefaultPersona().getId(), importer.getKey());
       assertEquals(Set.of(domain.getId()), referenceIds(imported.getDomains()), importer.getKey());
+      SearchDocs.awaitDocAsserted(
+          "user_search_index",
+          user.getId(),
+          doc -> {
+            assertEquals("imported", doc.path("description").asText());
+            assertEquals(1, doc.path("personas").size(), importer.getKey());
+            assertEquals(
+                persona.getId().toString(), doc.path("defaultPersona").path("id").asText());
+          });
     }
   }
 

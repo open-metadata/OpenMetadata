@@ -51,6 +51,14 @@ public class OpenSearchIndexManager implements IndexManagementClient {
   }
 
   @Override
+  public void refreshIndex(final String indexName) throws IOException {
+    final var response = client.indices().refresh(request -> request.index(indexName));
+    if (response.shards().failed() > 0) {
+      throw new IOException("Failed to refresh shards for index " + indexName);
+    }
+  }
+
+  @Override
   public boolean indexExists(String indexName) {
     if (!isClientAvailable) {
       LOG.error("OpenSearch client is not available. Cannot check index exists.");
