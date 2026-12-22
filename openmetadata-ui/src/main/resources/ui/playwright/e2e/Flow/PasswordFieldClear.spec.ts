@@ -51,6 +51,11 @@ test.describe(
     const kafkaService = new MessagingServiceClass(
       `pw-password-clear-${uuid()}`
     );
+    // The other tests clear kafkaService's password, so the round trip gets a
+    // service that still has one.
+    const roundTripService = new MessagingServiceClass(
+      `pw-password-roundtrip-${uuid()}`
+    );
 
     test.use({ storageState: 'playwright/.auth/admin.json' });
 
@@ -59,6 +64,7 @@ test.describe(
       async ({ browser }) => {
         const { apiContext, afterAction } = await createNewPage(browser);
         await kafkaService.create(apiContext);
+        await roundTripService.create(apiContext);
         await afterAction();
       }
     );
@@ -66,6 +72,7 @@ test.describe(
     test.afterAll('Delete Kafka service', async ({ browser }) => {
       const { apiContext, afterAction } = await createNewPage(browser);
       await kafkaService.delete(apiContext);
+      await roundTripService.delete(apiContext);
       await afterAction();
     });
 
@@ -116,7 +123,6 @@ test.describe(
     }) => {
       await navigateToEditConnection(page, kafkaService.entity.name);
 
-      // Clear the password field.
       await page.locator(String.raw`#root\/saslPassword`).fill('');
 
       // Also change another field so the form is dirty and triggers a PATCH.
@@ -164,10 +170,11 @@ test.describe(
     test('after save, re-opening the form shows the empty password field', async ({
       page,
     }) => {
-      await navigateToEditConnection(page, kafkaService.entity.name);
+      await navigateToEditConnection(page, roundTripService.entity.name);
 
-      // Clear the password field and change another field to ensure a PATCH.
       const saslPasswordInput = page.locator(String.raw`#root\/saslPassword`);
+      await expect(saslPasswordInput).not.toHaveValue('');
+      // Another field has to change too, or Save sends no PATCH.
       await saslPasswordInput.fill('');
       await expect(saslPasswordInput).toHaveValue('');
       await page
@@ -190,7 +197,6 @@ test.describe(
       // After save, the page navigates back to the service details page.
       await waitForAllLoadersToDisappear(page);
 
-      // Re-open the edit connection form.
       await page.getByRole('tab', { name: 'Connection' }).click();
       await page.getByTestId('edit-connection-button').click();
       await waitForAllLoadersToDisappear(page);

@@ -49,10 +49,8 @@ test.describe('OM URL configuration', () => {
   });
 
   test('update om url configuration should work', async ({ page }) => {
-    // Click the edit button
     await page.click('[data-testid="edit-button"]');
 
-    // Update OM URL
     await page.fill(
       '[data-testid="open-metadata-url-input"]',
       'http://localhost:8080'

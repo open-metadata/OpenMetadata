@@ -67,7 +67,8 @@ const waitForConversationMaterialization = async ({
 
         return (payload.data ?? []).some(
           (thread: { id?: string; message?: string }) =>
-            thread.id === threadId || thread.message === message
+            (threadId !== undefined && thread.id === threadId) ||
+            (message !== undefined && !!thread.message?.includes(message))
         );
       },
       {
@@ -77,13 +78,6 @@ const waitForConversationMaterialization = async ({
     )
     .toBe(true);
 };
-
-// The landing page's activity widget is no longer `FeedWidget`: the persona grid
-// renders `TeamActivityWidget` on `KnowledgePanel.ActivityFeed`, a topic card with
-// none of the old widget's header, sort dropdown or `#feedWidgetData` body. The suite
-// that drove those is gone rather than rewritten -- what it covered (sort filters,
-// reactions, the reply drawer) belongs to FeedWidget, which still exists but is not on
-// this page. The new card is covered in Features/LandingPageWidgets/LandingPageTopicWidgets.spec.ts.
 
 test.describe('Mention notifications in Notification Box', () => {
   let adminUser: UserClass;
@@ -148,6 +142,18 @@ test.describe('Mention notifications in Notification Box', () => {
       .toBe(true);
 
     await afterAction();
+  });
+
+  test.afterAll('Cleanup mention fixtures', async ({ browser }) => {
+    const { apiContext, afterAction } = await performAdminLogin(browser);
+
+    try {
+      await entity.delete(apiContext);
+      await user1.delete(apiContext);
+      await adminUser.delete(apiContext);
+    } finally {
+      await afterAction();
+    }
   });
 
   test('Mention notification shows correct user details in Notification box', async ({
@@ -484,33 +490,15 @@ test.describe('Mentions: Chinese character encoding in activity feed', () => {
     return editorLocator.filter({ visible: true });
   };
 
-  const selectHashSuggestion = async (
-    page: Page,
-    editorLocator: ReturnType<Page['locator']>,
-    label: string
-  ) => {
-    await expect(editorLocator).toBeVisible();
-
-    const editorText = await editorLocator.textContent();
-    if (editorText?.includes(`#${label}`)) {
-      return;
-    }
-
+  // Typing `#name` alone leaves plain text, so the mention has to come from
+  // picking the suggestion; otherwise the encoded link is never built.
+  const selectHashSuggestion = async (page: Page, label: string) => {
     const hashtagItem = page
-      .locator('.hashtag-item')
+      .locator('.ql-mention-list-item')
       .filter({ hasText: label, visible: true });
 
-    if (await hashtagItem.isVisible().catch(() => false)) {
-      await hashtagItem.click();
-
-      return;
-    }
-
-    const dropdown = page.locator('.suggestion-menu-wrapper');
-    if (await dropdown.isVisible().catch(() => false)) {
-      await page.keyboard.press('ArrowDown');
-      await page.keyboard.press('Enter');
-    }
+    await expect(hashtagItem).toBeVisible();
+    await hashtagItem.click();
   };
 
   test('Should encode the chinese character while mentioning api endpoint', async ({
@@ -534,7 +522,7 @@ test.describe('Mentions: Chinese character encoding in activity feed', () => {
     await editorLocator.pressSequentially(endpointName);
     await endpointSuggestionsResponse;
 
-    await selectHashSuggestion(page, editorLocator, endpointName);
+    await selectHashSuggestion(page, endpointName);
 
     await expect(page.locator('[data-testid="send-button"]')).toBeVisible();
     await expect(
@@ -547,14 +535,18 @@ test.describe('Mentions: Chinese character encoding in activity feed', () => {
     await page.locator('[data-testid="send-button"]').click();
     await postMentionResponse;
 
+    // The posted mention renders as a link to the endpoint's FQN, Chinese
+    // characters intact.
+    const endpointFqn = apiEndpoint.entityResponseData.fullyQualifiedName;
     const replyCard = page
       .getByTestId('feed-reply-card')
-      .filter({ hasText: `Check #${endpointName}` });
-    await expect(replyCard).toBeVisible();
-
+      .filter({ hasText: endpointName });
     await expect(replyCard.getByTestId('viewer-container')).toHaveText(
-      `Check #${endpointName}`
+      `Check #${endpointFqn}`
     );
+    await expect(
+      replyCard.getByRole('link', { name: `#${endpointFqn}` })
+    ).toBeVisible();
   });
 });
 
