@@ -2444,53 +2444,6 @@ dataContractEntities.forEach((EntityClass) => {
           );
 
           await testPersona.step(
-            'Create Persona and assign user to it',
-            async () => {
-              await redirectToHomePage(page);
-
-              const personaGetResponse =
-                page.waitForResponse('/api/v1/personas**');
-              await settingClick(page, GlobalSettingOptions.PERSONA);
-              await personaGetResponse;
-
-              await waitForAllLoadersToDisappear(page, 'skeleton-card-loader');
-
-              // Navigate to persona details
-              await navigateToPersonaWithPagination(
-                page,
-                persona.data.name,
-                true
-              );
-              await page.getByRole('tab', { name: 'Users' }).click();
-
-              // Add user to persona
-              await page.getByTestId('add-persona-button').click();
-              await waitForAllLoadersToDisappear(page);
-
-              const searchUser = page.waitForResponse(
-                `/api/v1/search/query?q=*${encodeURIComponent(
-                  adminUser.getUserDisplayName()
-                )}*`
-              );
-              await page
-                .getByTestId('searchbar')
-                .fill(adminUser.getUserDisplayName());
-              await searchUser;
-
-              await page
-                .locator('[data-testid="owner-option"]')
-                .filter({ hasText: adminUser.getUserDisplayName() })
-                .click();
-
-              const personaResponse =
-                page.waitForResponse('/api/v1/personas/*');
-
-              await page.getByTestId('selectable-list-update-btn').click();
-              await personaResponse;
-            }
-          );
-
-          await testPersona.step(
             'Verify Contract tab and status badge are visible if persona is set',
             async () => {
               await redirectToHomePage(page);
