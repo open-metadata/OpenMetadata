@@ -1186,17 +1186,25 @@ class CreateTaskTest {
   }
 
   @Test
-  void aChangeRequestCanReplaceALegacyApprovalTaskWithoutARequestId() {
+  void aChangeRequestSelectsItsOwnPriorReviewAndLeavesDefaultApprovalsOpen() {
     final UUID workflowDefinitionId = UUID.randomUUID();
-    final Task prior =
-        new Task()
-            .withId(UUID.randomUUID())
-            .withWorkflowDefinitionId(workflowDefinitionId)
-            .withWorkflowInstanceId(UUID.randomUUID());
+    final UUID requestId = UUID.randomUUID();
+    final Task defaultApproval =
+        openApproval(workflowDefinitionId, 1_000L).withUpdatedBy("first-writer");
+    final Task priorReview =
+        openApproval(workflowDefinitionId, 2_000L)
+            .withUpdatedBy("second-writer")
+            .withPayload(Map.of(ChangePreviewUtils.CHANGE_REQUEST_ID_KEY, requestId.toString()));
+    final TaskRepository tasks = Mockito.mock(TaskRepository.class);
+    when(tasks.listNonTerminalTasksByEntityAndCategory(
+            REVIEW_TARGET.getFullyQualifiedName(), TaskCategory.Approval))
+        .thenReturn(List.of(defaultApproval, priorReview));
 
-    assertTrue(
-        CreateTask.isSupersedablePriorApprovalTask(
-            prior, workflowDefinitionId, UUID.randomUUID(), UUID.randomUUID()));
+    final List<Task> replacements =
+        CreateTask.findPriorOpenApprovals(
+            tasks, REVIEW_TARGET, workflowDefinitionId, UUID.randomUUID(), requestId);
+
+    assertEquals(List.of(priorReview.getId()), replacements.stream().map(Task::getId).toList());
   }
 
   // ---- reviewsStaleRevision ----

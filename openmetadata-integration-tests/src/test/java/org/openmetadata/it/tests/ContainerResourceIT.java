@@ -1538,26 +1538,7 @@ public class ContainerResourceIT extends BaseEntityIT<Container, CreateContainer
     Container rootB = createEntity(rootBRequest);
     Container childB = createChild(ns, serviceB, rootB, "noservice_childB");
 
-    // Walk all pages of ?root=true (no service filter) so concurrent tests adding unrelated
-    // containers cannot push rootA/rootB past the first page.
-    Set<UUID> ids = new HashSet<>();
-    String after = null;
-    for (int page = 0; page < 50; page++) {
-      ListParams params = new ListParams();
-      params.addFilter("root", "true");
-      params.setLimit(1000);
-      if (after != null) {
-        params.setAfter(after);
-      }
-      ListResponse<Container> rootContainers = SdkClients.adminClient().containers().list(params);
-      assertNotNull(rootContainers);
-      assertNotNull(rootContainers.getData());
-      rootContainers.getData().forEach(container -> ids.add(container.getId()));
-      after = rootContainers.getPaging() == null ? null : rootContainers.getPaging().getAfter();
-      if (after == null) {
-        break;
-      }
-    }
+    Set<UUID> ids = rootContainerIdsWithoutServiceFilter();
 
     assertTrue(
         ids.contains(rootA.getId()),
@@ -1571,6 +1552,26 @@ public class ContainerResourceIT extends BaseEntityIT<Container, CreateContainer
     assertFalse(
         ids.contains(childB.getId()),
         "Child in serviceB must not appear — depth check must run even without service filter");
+  }
+
+  /** Pages through {@code ?root=true} with no service filter, so other tests' roots never hide ours. */
+  private static Set<UUID> rootContainerIdsWithoutServiceFilter() {
+    Set<UUID> ids = new HashSet<>();
+    String after = null;
+    boolean morePages = true;
+    while (morePages) {
+      ListParams params = new ListParams();
+      params.addFilter("root", "true");
+      params.setLimit(1000);
+      params.setAfter(after);
+      ListResponse<Container> page = SdkClients.adminClient().containers().list(params);
+      assertNotNull(page);
+      assertNotNull(page.getData());
+      page.getData().forEach(container -> ids.add(container.getId()));
+      after = page.hasNextPage() ? page.getPaging().getAfter() : null;
+      morePages = after != null;
+    }
+    return ids;
   }
 
   /**

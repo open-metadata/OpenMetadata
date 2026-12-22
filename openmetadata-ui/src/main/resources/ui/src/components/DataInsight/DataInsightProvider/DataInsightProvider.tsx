@@ -15,11 +15,7 @@ import { DateRangeObject } from 'Models';
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { WILD_CARD_CHAR } from '../../../constants/char.constants';
 import { PAGE_SIZE_BASE } from '../../../constants/constants';
-import { INITIAL_CHART_FILTER } from '../../../constants/DataInsight.constants';
-import {
-  DEFAULT_RANGE_DATA,
-  DEFAULT_SELECTED_RANGE,
-} from '../../../constants/profiler.constant';
+import { DEFAULT_SELECTED_RANGE } from '../../../constants/profiler.constant';
 import { EntityFields } from '../../../enums/AdvancedSearch.enum';
 import { SystemChartType } from '../../../enums/DataInsight.enum';
 import { TabSpecificField } from '../../../enums/entity.enum';
@@ -32,6 +28,10 @@ import { getListKPIs } from '../../../rest/KpiAPI';
 import { searchQuery } from '../../../rest/searchAPI';
 import { getTags } from '../../../rest/tagAPI';
 import advancedSearchClassBase from '../../../utils/AdvancedSearchClassBase';
+import {
+  getCurrentMillis,
+  getEpochMillisForPastDays,
+} from '../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import Loader from '../../common/Loader/Loader';
 import { SearchDropdownOption } from '../../SearchDropdown/SearchDropdown.interface';
@@ -65,15 +65,20 @@ const DataInsightProvider = ({ children }: DataInsightProviderProps) => {
     Record<SystemChartType, DataInsightCustomChartResult>
   >({} as Record<SystemChartType, DataInsightCustomChartResult>);
 
-  const [chartFilter, setChartFilter] =
-    useState<ChartFilter>(INITIAL_CHART_FILTER);
+  // Recomputed each time Insights is mounted, not once at import, so a
+  // later visit starts from the current day.
+  const [initialRange] = useState<DateRangeObject>(() => ({
+    startTs: getEpochMillisForPastDays(DEFAULT_SELECTED_RANGE.days),
+    endTs: getCurrentMillis(),
+  }));
+  const [chartFilter, setChartFilter] = useState<ChartFilter>(initialRange);
   const [kpiList, setKpiList] = useState<Array<Kpi>>([]);
   const [isKpiLoading, setIsKpiLoading] = useState(true);
   const [selectedDaysFilter, setSelectedDaysFilter] = useState(
     DEFAULT_SELECTED_RANGE.days
   );
   const [dateRangeObject, setDateRangeObject] =
-    useState<DateRangeObject>(DEFAULT_RANGE_DATA);
+    useState<DateRangeObject>(initialRange);
   const [tier, setTier] = useState<{ tags: Tag[]; isLoading: boolean }>({
     tags: [],
     isLoading: true,
@@ -295,7 +300,6 @@ const DataInsightProvider = ({ children }: DataInsightProviderProps) => {
     getTierTag();
     fetchDefaultTeamOptions();
     fetchKpiList();
-    setChartFilter(INITIAL_CHART_FILTER);
   }, []);
 
   return (

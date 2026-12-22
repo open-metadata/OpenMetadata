@@ -38,8 +38,8 @@ For every entity type whose schema declares `impersonatedBy`:
 - Pending intercepted requests accumulate edits by asset and writer pair (`requestedBy` and
   `impersonatedBy`). The active key hashes that tuple under a version prefix so it fits the
   existing unique column regardless of name length. A submission can revise a request stored
-  under the legacy asset-and-requester key if its recorded stager matches. Each review task follows
-  its request ID through supersession.
+  under the legacy asset-and-requester key if its recorded stager matches. A held review supersedes
+  only tasks with the same request ID, so a change to Enforce leaves open Default approvals intact.
 - Approval publication takes the requester and bot from the staged revision for both field and
   relation changes. The bot stays unset for a legacy revision and when a new revision carries
   forward legacy operations whose writer cannot be established.

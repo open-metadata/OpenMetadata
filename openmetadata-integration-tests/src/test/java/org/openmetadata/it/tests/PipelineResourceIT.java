@@ -119,6 +119,7 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
   private static final String PIPELINE_METRICS_PATH = "/v1/pipelines/metrics";
   // 2100-01-01: the trend endpoints require a window, and this one covers every recorded run.
   private static final long AGGREGATE_WINDOW_END_TS = 4_102_444_800_000L;
+  private static final Duration CHANGE_EVENTS_TIMEOUT = Duration.ofSeconds(30);
 
   {
     supportsLineage = true;
@@ -2248,12 +2249,17 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
         .pipelines()
         .addPipelineStatus(fqn, airflowRun(becomesFailedKey, StatusType.Failed, laterTaskStart));
 
+    // The server stores change events asynchronously, so the last one may land after its response.
+    List<JsonNode> events =
+        Awaitility.await("four change events for pipeline " + pipeline.getId())
+            .pollInterval(Duration.ofMillis(200))
+            .atMost(CHANGE_EVENTS_TIMEOUT)
+            .until(() -> pipelineUpdateEvents(client, pipeline.getId(), since), e -> e.size() >= 4);
     Map<ChangeEvent, Set<UUID>> written = new LinkedHashMap<>();
-    pipelineUpdateEvents(client, pipeline.getId(), since)
-        .forEach(
-            event ->
-                written.put(
-                    JsonUtils.convertValue(event, ChangeEvent.class), Set.of(UUID.randomUUID())));
+    events.forEach(
+        event ->
+            written.put(
+                JsonUtils.convertValue(event, ChangeEvent.class), Set.of(UUID.randomUUID())));
     assertEquals(4, written.size(), "every write is stored and emits its change event");
 
     List<Long> alerted =
