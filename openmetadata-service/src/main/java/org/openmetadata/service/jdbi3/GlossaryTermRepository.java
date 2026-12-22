@@ -1527,6 +1527,10 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     addParentRelationship(entity);
     propertyGuard.writeReferencesOnCreate(entity);
     validateRelationCardinality(entity.getId(), listOrEmpty(entity.getRelatedTerms()));
+    storeTermRelations(entity);
+  }
+
+  private void storeTermRelations(GlossaryTerm entity) {
     for (TermRelation termRelation : listOrEmpty(entity.getRelatedTerms())) {
       storeTermRelation(entity.getId(), termRelation, entity.getUpdatedBy());
     }
@@ -4289,6 +4293,9 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       written.addAll(
           updateManyEntitiesForImport(
               stored, others.stream().map(updates::get).toList(), updatedBy, impersonatedBy));
+      // The bulk write clears its terms' relations in both directions, also those only a renamed
+      // term's row names.
+      renamed.forEach(this::storeTermRelations);
     }
     return written;
   }

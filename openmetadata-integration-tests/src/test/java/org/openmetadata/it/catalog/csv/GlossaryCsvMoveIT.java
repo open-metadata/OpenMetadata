@@ -162,6 +162,25 @@ class GlossaryCsvMoveIT {
         related.toString());
   }
 
+  // Rows of one batch are one edit: the other term's row, which leaves the cell empty, does not
+  // take the relation away.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void relatedTermNamedByAMovedRowIsKept(final boolean isMovedRowLast) throws IOException {
+    final String moved = createTermUnder("oldParent", "term");
+    createTerm(glossary, "", "other");
+    final String movedRow = fqn("newParent") + ",term,,d,," + fqn("other") + ",,,,,Approved,,,,\n";
+    final String otherRow = row("", "other");
+
+    importFile(isMovedRowLast ? otherRow + movedRow : movedRow + otherRow);
+
+    final JsonNode stored = get("/v1/glossaryTerms/" + moved + "?fields=relatedTerms");
+    assertEquals(
+        fqn("other"),
+        stored.at("/relatedTerms/0/term/fullyQualifiedName").asText(),
+        stored.toString());
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"term", "term.child"})
   void propertyMayNameATermByTheOldPath(final String target) throws IOException {
