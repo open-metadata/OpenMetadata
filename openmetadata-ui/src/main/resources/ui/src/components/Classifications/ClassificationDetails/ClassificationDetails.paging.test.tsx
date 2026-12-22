@@ -12,6 +12,8 @@
  */
 
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { noop } from 'lodash';
+import { PagingResponse } from 'Models';
 import React, { createRef } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { ProviderType } from '../../../generated/entity/bot';
@@ -437,5 +439,75 @@ describe('ClassificationDetails paging', () => {
     expect(
       screen.queryByTestId('empty-tags-placeholder')
     ).not.toBeInTheDocument();
+  });
+
+  it('ignores a refresh that answers after the user switched classification', async () => {
+    const otherClassification = {
+      ...mockClassification,
+      id: 'classification-id-2',
+      name: 'Other',
+      fullyQualifiedName: 'Other',
+    };
+    let answerRefresh: (response: PagingResponse<Tag[]>) => void = noop;
+    let isRefreshing = false;
+    mockGetTags.mockImplementation(({ after, parent }) => {
+      if (parent === 'Other') {
+        return Promise.resolve({
+          data: [{ ...mockTags[0], id: 'other-tag', name: 'OtherTag' }],
+          paging: { total: 1 },
+        });
+      }
+      if (after === 'cursor-2' && isRefreshing) {
+        return new Promise((resolve) => {
+          answerRefresh = resolve;
+        });
+      }
+
+      return Promise.resolve(
+        after === 'cursor-2'
+          ? {
+              data: [{ ...mockTags[0], id: 'tag-16', name: 'Tag16' }],
+              paging: { total: 3, before: 'cursor-1' },
+            }
+          : { data: mockTags, paging: { total: 3, after: 'cursor-2' } }
+      );
+    });
+    const ref = createRef<ClassificationDetailsRef>();
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <ClassificationDetails {...defaultProps} ref={ref} />
+      </MemoryRouter>
+    );
+
+    // Next only carries a cursor once page 1 has loaded its paging
+    expect(await screen.findByTestId('tag-row-Tag1')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('next'));
+
+    expect(await screen.findByTestId('tag-row-Tag16')).toBeInTheDocument();
+
+    isRefreshing = true;
+    act(() => ref.current?.refreshClassificationTags());
+    rerender(
+      <MemoryRouter>
+        <ClassificationDetails
+          {...defaultProps}
+          currentClassification={otherClassification}
+          ref={ref}
+        />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId('tag-row-OtherTag')).toBeInTheDocument();
+
+    mockGetTags.mockClear();
+    // The page the refresh asked for has emptied in the meantime
+    await act(async () => answerRefresh({ data: [], paging: { total: 2 } }));
+
+    expect(screen.getByTestId('tag-row-OtherTag')).toBeInTheDocument();
+    expect(screen.queryByTestId('tag-row-Tag1')).not.toBeInTheDocument();
+    expect(screen.getByTestId('current-page')).toHaveTextContent('1');
+    expect(mockGetTags).not.toHaveBeenCalled();
   });
 });
