@@ -31,10 +31,11 @@ import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
@@ -71,8 +72,11 @@ import org.openmetadata.service.secrets.SecretsManager.SecretInventory;
  *
  * <p>The suite's server runs the {@code db} secrets manager, so the class swaps in two in-memory
  * external managers and restores the original afterwards. The move only reads this class's rows.
+ *
+ * <p>Serial: it swaps the process-wide secrets manager, which every other class's requests use
+ * while it is swapped.
  */
-@Isolated("swaps the process-wide secrets manager singleton")
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class SecretPathMigrationIT {
   private static final SecretNamespace OLD = new SecretNamespace("it", "path-old");

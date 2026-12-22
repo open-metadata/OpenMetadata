@@ -14,19 +14,22 @@ Interfaces with database for all database engine
 supporting sqlalchemy abstraction layer
 """
 
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from metadata.generated.schema.entity.data.table import SystemProfile
 from metadata.profiler.interface.sqlalchemy.profiler_interface import (
     OVERFLOW_ERROR_CODES,
     SQAProfilerInterface,
 )
-from metadata.profiler.metrics.system.snowflake.system import (
-    SnowflakeSystemMetricsComputer,
-)
 from metadata.profiler.metrics.system.system import System
 from metadata.profiler.processor.runner import QueryRunner
 from metadata.utils.logger import profiler_interface_registry_logger
+
+if TYPE_CHECKING:
+    from metadata.generated.schema.entity.services.connections.database.snowflakeConnection import SnowflakeConnection
+    from metadata.profiler.metrics.system.snowflake.system import (
+        SnowflakeSystemMetricsComputer,
+    )
 
 logger = profiler_interface_registry_logger()
 
@@ -47,11 +50,12 @@ class SnowflakeProfilerInterface(SQAProfilerInterface):
         *args,
         **kwargs,
     ) -> list[SystemProfile]:
-        self.system_metrics_class = cast(type[SnowflakeSystemMetricsComputer], self.system_metrics_class)  # noqa: TC006
-        instance = self.system_metrics_class(
+        computer = cast("type[SnowflakeSystemMetricsComputer]", self.system_metrics_class)
+        instance = computer(
             session=self.session,
             runner=runner,
-            service_connection_config=self.service_connection_config,
+            window=self.system_metrics_window,
+            service_connection_config=cast("SnowflakeConnection", self.service_connection_config),
             table_entity=self.table_entity,
         )
         return instance.get_system_metrics()

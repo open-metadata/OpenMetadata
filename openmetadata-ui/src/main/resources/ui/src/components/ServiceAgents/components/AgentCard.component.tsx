@@ -30,6 +30,7 @@ import {
   InfoCircle,
   PlayFilled,
   Terminal,
+  UploadCloud01,
 } from '@openmetadata/ui-core-components/icons';
 import { TFunction } from 'i18next';
 import { FC, ReactNode } from 'react';
@@ -51,6 +52,7 @@ import {
   NO_AGENT_PERMISSIONS,
   RUN_DOT_CLASS,
   RUN_META,
+  shouldShowDeployInsteadOfRun,
   shouldShowLastRunMetric,
 } from '../utils/agents.utils';
 import AgentOverflowMenu from './AgentOverflowMenu.component';
@@ -244,6 +246,62 @@ const RecoveredTablesMetric: FC<{ agent: Agent }> = ({ agent }) => {
   );
 };
 
+interface ConfigBadgeProps {
+  color: 'gray' | 'warning';
+  dataTestId: string;
+  label: string;
+  tooltip: string;
+}
+
+const ConfigBadge: FC<ConfigBadgeProps> = ({
+  color,
+  dataTestId,
+  label,
+  tooltip,
+}) => (
+  <Tooltip placement="top" title={tooltip}>
+    <TooltipTrigger>
+      <Badge
+        className="tw:font-semibold"
+        color={color}
+        data-testid={dataTestId}
+        size="sm"
+        type="pill-color">
+        {label}
+      </Badge>
+    </TooltipTrigger>
+  </Tooltip>
+);
+
+/**
+ * Whether the configuration shown is the one that runs: a saved agent that was
+ * never deployed, and an agent whose filters a later connection edit left behind.
+ */
+const AgentConfigBadges: FC<{ agent: Agent }> = ({ agent }) => {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      {agent.deployed === false && (
+        <ConfigBadge
+          color="warning"
+          dataTestId="agent-not-deployed-badge"
+          label={t('label.not-deployed')}
+          tooltip={t('message.agent-not-deployed')}
+        />
+      )}
+      {agent.filtersDifferFromConnection && (
+        <ConfigBadge
+          color="gray"
+          dataTestId="agent-filters-differ-badge"
+          label={t('label.filters-differ-from-connection')}
+          tooltip={t('message.agent-filters-differ-from-connection')}
+        />
+      )}
+    </>
+  );
+};
+
 interface AgentLiveStatusZoneProps {
   agent: Agent;
   isNone: boolean;
@@ -320,6 +378,7 @@ const AgentLiveStatusZone: FC<AgentLiveStatusZoneProps> = ({
             <QueuedStartInfo after={agent.after} isQueued={isQueued} />
           </>
         )}
+        <AgentConfigBadges agent={agent} />
       </Box>
       {isRunning &&
         (!agent.isDatabaseAutoClassification || agent.target > 0) && (
@@ -369,6 +428,54 @@ const AgentAlerts: FC<AgentAlertsProps> = ({ agent, t }) => {
         />
       )}
     </Box>
+  );
+};
+
+interface AgentStartButtonProps {
+  agent: Agent;
+  isUnavailable: boolean;
+  onAction: (action: string, agent: Agent) => void | Promise<void>;
+  onRun: (agent: Agent) => void;
+  permissions: AgentActionPermissions;
+}
+
+/** Run, or Deploy in its place for an agent that was never deployed. */
+const AgentStartButton: FC<AgentStartButtonProps> = ({
+  agent,
+  isUnavailable,
+  onAction,
+  onRun,
+  permissions,
+}) => {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      {shouldShowDeployInsteadOfRun(agent, permissions) && (
+        <Button
+          className="tw:font-semibold tw:text-brand-tertiary tw:after:outline-secondary"
+          color="secondary"
+          data-testid="deploy-agent-button"
+          iconLeading={UploadCloud01}
+          isDisabled={isUnavailable}
+          size="sm"
+          onClick={() => onAction('deploy', agent)}>
+          {t('label.deploy')}
+        </Button>
+      )}
+      {canRunAgent(agent, permissions) && (
+        <Button
+          className="tw:font-semibold tw:text-brand-tertiary tw:after:outline-secondary"
+          color="secondary"
+          data-testid="run-agent-button"
+          iconLeading={PlayFilled}
+          isDisabled={isUnavailable}
+          size="sm"
+          onClick={() => onRun(agent)}>
+          {t('label.run')}
+        </Button>
+      )}
+    </>
   );
 };
 
@@ -441,21 +548,18 @@ const AgentActionsBlock: FC<AgentActionsBlockProps> = ({
               {t('label.log-plural')}
             </Button>
           )}
-          {canRunAgent(agent, permissions) && (
-            <Button
-              className="tw:font-semibold tw:text-brand-tertiary tw:after:outline-secondary"
-              color="secondary"
-              data-testid="run-agent-button"
-              iconLeading={PlayFilled}
-              isDisabled={isUnavailable}
-              size="sm"
-              onClick={() => onRun(agent)}>
-              {t('label.run')}
-            </Button>
-          )}
+          <AgentStartButton
+            agent={agent}
+            isUnavailable={isUnavailable}
+            permissions={permissions}
+            onAction={onAction}
+            onRun={onRun}
+          />
           <AgentOverflowMenu
             allowedActions={allowedActions}
+            deployed={agent.deployed}
             enabled={agent.enabled}
+            filtersDifferFromConnection={agent.filtersDifferFromConnection}
             isDisabled={isUnavailable}
             permissions={permissions}
             status={agent.status}

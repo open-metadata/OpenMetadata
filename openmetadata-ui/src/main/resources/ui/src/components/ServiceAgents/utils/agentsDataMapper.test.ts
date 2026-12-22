@@ -222,6 +222,15 @@ describe('agentsDataMapper', () => {
       expect(agent.enabled).toBeUndefined();
     });
 
+    it('should carry the deployed flag through', () => {
+      expect(
+        mapPipelineToAgent({ ...basePipeline, deployed: false }).deployed
+      ).toBe(false);
+      expect(
+        mapPipelineToAgent({ ...basePipeline, deployed: true }).deployed
+      ).toBe(true);
+    });
+
     it('should aggregate progress for a running pipeline', () => {
       const pipeline: IngestionPipeline = {
         ...basePipeline,
