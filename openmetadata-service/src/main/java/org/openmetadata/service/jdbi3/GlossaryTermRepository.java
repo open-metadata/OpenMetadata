@@ -74,6 +74,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -4222,6 +4223,65 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
       return updateForImport(uriInfo, original, updated, updatedBy);
     }
+  }
+
+  /**
+   * The term a CSV row edits: the stored term, so that fields without a column keep their value, or
+   * {@code row} itself when it creates one. A moved term still has its stored name.
+   */
+  GlossaryTerm startImportRow(final GlossaryTerm row) {
+    final GlossaryTerm stored = findMatchForImport(row);
+    if (stored != null) {
+      // The stored row holds no references, and importing a deleted term restores it.
+      stored
+          .withGlossary(row.getGlossary())
+          .withDataProducts(getDataProducts(stored.getId(), GLOSSARY_TERM))
+          .withDeleted(false);
+    }
+    return stored == null ? row : stored;
+  }
+
+  /**
+   * A batch that moves or renames a term is written one row at a time through the updater, which
+   * also renames its descendants and every tag that points at them; the bulk write does not.
+   */
+  @Override
+  @Transaction
+  public List<GlossaryTerm> updateManyEntitiesForImport(
+      final List<GlossaryTerm> originals,
+      final List<GlossaryTerm> updates,
+      final String updatedBy,
+      final String impersonatedBy) {
+    final boolean renamesTerms =
+        IntStream.range(0, updates.size())
+            .anyMatch(
+                i ->
+                    !originals
+                        .get(i)
+                        .getFullyQualifiedName()
+                        .equals(updates.get(i).getFullyQualifiedName()));
+    return renamesTerms
+        ? updateEachForImport(updates, updatedBy, impersonatedBy)
+        : super.updateManyEntitiesForImport(originals, updates, updatedBy, impersonatedBy);
+  }
+
+  // An earlier row may have renamed this row's term or parent, so both are read again.
+  private List<GlossaryTerm> updateEachForImport(
+      final List<GlossaryTerm> updates, final String updatedBy, final String impersonatedBy) {
+    checkModificationsAllowed(updates);
+    final List<GlossaryTerm> changed = new ArrayList<>();
+    for (final GlossaryTerm update : updates) {
+      final GlossaryTerm original = find(update.getId(), Include.ALL, false);
+      final Double storedVersion = original.getVersion();
+      prepareInternal(update, true);
+      update.setTags(new ArrayList<>(listOrEmpty(update.getTags())));
+      final GlossaryTerm written =
+          updateForImport(null, original, update, updatedBy, impersonatedBy).getEntity();
+      if (!Objects.equals(storedVersion, written.getVersion())) {
+        changed.add(written);
+      }
+    }
+    return changed;
   }
 
   @Override
