@@ -127,6 +127,12 @@ const expectRunNowDisabledWith = async (reason: string) => {
   await userEvent.keyboard('{Shift>}{Tab}{/Shift}{Tab}');
 
   expect(document.activeElement).toBe(trigger);
+  // The design-system focus ring, not Chromium's default 1px `auto` outline.
+  expect(getComputedStyle(trigger)).toMatchObject({
+    outlineStyle: 'solid',
+    outlineWidth: '2px',
+    outlineOffset: '2px',
+  });
 
   await expect.element(page.getByRole('tooltip')).toHaveTextContent(reason);
 };
