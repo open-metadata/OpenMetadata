@@ -1,6 +1,7 @@
 package org.openmetadata.service.rdf;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -18,6 +19,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.data.NativeOntologyImportFormat;
 import org.openmetadata.schema.api.data.PreviewNativeOntologyImport;
+import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.ontology.NativeOntologyDocument;
 
 /**
@@ -35,15 +37,15 @@ class UpstreamOntologyImportTest {
    */
   @ParameterizedTest
   @CsvSource({
-    "dcat3.ttl,TURTLE,9,39,14,1307,18,15",
-    "prov-o.ttl,TURTLE,30,65,35,548,41,0",
-    "org.ttl,TURTLE,9,35,21,408,9,2",
-    "time.ttl,TURTLE,20,58,133,532,13,0",
-    "sosa.ttl,TURTLE,16,34,1,149,0,0",
-    "ssn.ttl,TURTLE,11,24,72,91,0,0",
-    "odrl.ttl,TURTLE,214,66,478,544,22,0",
-    "skos.rdf,RDFXML,0,0,4,209,0,0",
-    "foaf.rdf,RDFXML,14,68,23,158,13,1"
+    "dcat3.ttl,TURTLE,9,39,71,568,18,15",
+    "prov-o.ttl,TURTLE,30,65,564,8,41,0",
+    "org.ttl,TURTLE,9,35,71,46,9,2",
+    "time.ttl,TURTLE,20,58,163,260,13,0",
+    "sosa.ttl,TURTLE,16,34,145,1,0,0",
+    "ssn.ttl,TURTLE,11,24,145,18,0,0",
+    "odrl.ttl,TURTLE,214,66,1006,16,22,0",
+    "skos.rdf,RDFXML,0,0,123,86,0,0",
+    "foaf.rdf,RDFXML,14,68,174,7,13,1"
   })
   void anUpstreamOntologyReadsAndReportsWhatItLeavesOut(
       String file,
@@ -68,9 +70,12 @@ class UpstreamOntologyImportTest {
         document.properties().stream().mapToInt(p -> p.getSuperProperties().size()).sum(),
         file + " superProperties");
 
+    if (concepts + properties + axioms > NativeOntologyRdfImporter.MAX_CHANGED_DEFINITIONS) {
+      assertThrows(BadRequestException.class, () -> importer.summarize(source));
+    }
     assertEquals(
         skipped + unresolved,
-        importer.summarize(source).getSkippedStatements().getTotal(),
+        importer.summarize(source, Integer.MAX_VALUE).getSkippedStatements().getTotal(),
         file + " summarized");
   }
 

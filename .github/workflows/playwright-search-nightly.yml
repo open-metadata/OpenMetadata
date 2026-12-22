@@ -66,7 +66,7 @@ jobs:
       - name: Install dependencies
         working-directory: openmetadata-ui/src/main/resources/ui/
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           # Retry transient registry failures (5xx on tarball fetches) —
           # Yarn retries each request, but not a sustained outage.
           for attempt in 1 2 3; do

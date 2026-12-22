@@ -20,7 +20,6 @@ import pytest
 from metadata.generated.schema.metadataIngestion.dashboardServiceMetadataPipeline import (
     DashboardServiceMetadataPipeline,
 )
-from metadata.ingestion.ometa.utils import model_str
 
 from ..features.dashboard.entities import is_deleted
 from ..runtime import expect
@@ -43,25 +42,18 @@ def test_catalog(cli, powerbi):
     )
 
 
-def _identity(snapshot) -> dict[str, tuple[object, float]]:
-    return {
-        model_str(item.fullyQualifiedName): (item.id, item.version.root)
-        for item in (*snapshot.dashboards, *snapshot.charts, *snapshot.datamodels)
-    }
-
-
 @pytest.mark.e2e_contract("ingest.repeat")
 def test_repeat_ingest_keeps_ids_and_versions(cli, powerbi):
     """Nothing changed in PowerBI, so the second run must neither recreate nor patch anything."""
     expected = owned_expected(powerbi.service_name, powerbi.workspace, datamodels=ALL_REPORTS)
     check = catalog_and_types_match(expected, dashboard_types(powerbi.workspace))
     cli.run(powerbi.invocation())
-    before = _identity(expect.poll(powerbi.catalog_query()).satisfies(check))
+    before = expect.poll(powerbi.catalog_query()).satisfies(check).identities()
     cli.run(powerbi.invocation())
 
     def unchanged(snapshot) -> None:
         check(snapshot)
-        assert _identity(snapshot) == before, "repeat ingestion recreated or re-versioned unchanged entities"
+        assert snapshot.identities() == before, "repeat ingestion recreated or re-versioned unchanged entities"
 
     expect.poll(powerbi.catalog_query()).satisfies(unchanged)
 
@@ -137,6 +129,25 @@ def test_changed_report_keeps_its_id_and_replaces_its_pages(cli, powerbi):
             {"pages": {"redshift_report_lineage": ("count of status by year",)}},
             id="chart-exclude",
             marks=pytest.mark.e2e_contract("filter.chart.exclude"),
+        ),
+        pytest.param(
+            # Each include and each exclude drops something: the dashboard include drops the empty
+            # dashboard and its exclude `lineagetest`; of the remaining reports' pages, the page
+            # include drops `Page 1` and its exclude `sum of customers`.
+            {
+                "dashboardFilterPattern": {"includes": [".*lineage.*"], "excludes": ["^lineagetest$"]},
+                "chartFilterPattern": {"includes": ["^count.*", "^sum.*"], "excludes": ["^sum of.*"]},
+            },
+            {
+                "reports": ("redshift_report_lineage", "pie_chart_redshift_lineage"),
+                "pages": {
+                    "redshift_report_lineage": ("count of status by year",),
+                    "pie_chart_redshift_lineage": (),
+                },
+                "dashboard": False,
+            },
+            id="mix",
+            marks=pytest.mark.e2e_contract("filter.mix"),
         ),
     ],
 )

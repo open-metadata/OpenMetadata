@@ -13,6 +13,7 @@ Unit tests for the shared SQL column handler.
 """
 
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import create_engine
@@ -98,3 +99,46 @@ def test_sampling_returns_rows_keyed_by_column():
 
     assert len(recorded) == 1, "the first attempt succeeded, so no fallback should run"
     assert sampled == {"payload": ["{}", '{"a": 1}']}
+
+
+NO_KEYS = SimpleNamespace(
+    get_unique_constraints=lambda table_name, schema_name: [],
+    get_foreign_keys=lambda table_name, schema_name: [],
+    get_pk_constraint=lambda table_name, schema_name: {"constrained_columns": []},
+)
+
+
+class _ColumnSource(SqlColumnHandlerMixin):
+    """Host that reflects one column whose type is a raw source type string."""
+
+    def __init__(self, raw_type: str):
+        self.raw_type = raw_type
+
+    def _get_columns_internal(self, schema_name, table_name, db_name, inspector, table_type=None):
+        return [{"name": "value", "type": self.raw_type, "nullable": True}]
+
+    def get_column_tag_labels(self, table_name, column):
+        return None
+
+
+@pytest.mark.parametrize(
+    "raw_type, precision, scale",
+    [
+        pytest.param("NUMERIC(19)", 19, 0, id="numeric"),
+        pytest.param("DECIMAL(10)", 10, 0, id="decimal"),
+        pytest.param("NUMBER(10)", 10, 0, id="number"),
+        pytest.param("FLOAT(24)", 24, None, id="float-has-no-scale"),
+        pytest.param("DOUBLE(10)", 10, None, id="double-has-no-scale"),
+    ],
+)
+def test_precision_only_types_are_ingested_with_scale_only_for_exact_numerics(raw_type, precision, scale):
+    """
+    A type declared with a precision but no scale used to raise IndexError on
+    precision[1], and the column was dropped. Exact numerics default to scale 0
+    (NUMERIC(p) means NUMERIC(p, 0)); floating-point types have no scale.
+    """
+    columns, _, _ = _ColumnSource(raw_type).get_columns_and_constraints("schema", "t", "db", NO_KEYS)
+
+    (column,) = columns
+    assert (column.precision, column.scale) == (precision, scale)
+    assert column.dataTypeDisplay == raw_type

@@ -15,6 +15,7 @@ Unit tests for TagAnalyzer "any language" mode.
 from unittest.mock import MagicMock
 
 import pytest
+import spacy
 from dirty_equals import Contains, HasAttributes, IsDict
 from presidio_analyzer import Pattern, PatternRecognizer
 
@@ -27,6 +28,7 @@ from _openmetadata_testutils.factories.metadata.generated.schema.entity.classifi
 from _openmetadata_testutils.factories.metadata.generated.schema.type.recognizer import (
     PatternFactory,
     PatternRecognizerFactory,
+    PredefinedRecognizerFactory,
     RecognizerFactory,
 )
 from metadata.generated.schema.entity.classification.classification import (
@@ -38,6 +40,9 @@ from metadata.generated.schema.type import recognizer
 from metadata.generated.schema.type.classificationLanguages import (
     ClassificationLanguage,
 )
+from metadata.generated.schema.type.predefinedRecognizer import Name
+from metadata.pii.algorithms import presidio_utils
+from metadata.pii.algorithms.tag_scoring import ScoreTagsForColumnService
 from metadata.pii.tag_analyzer import TagAnalyzer
 
 
@@ -483,25 +488,181 @@ class TestAnalyzeWithAnyLanguageRecognizerRealPresidia:
         assert result.score > 0
 
 
+def _register_fake_spacy_model(monkeypatch, model_name: str, nlp):
+    import types
+
+    entry_point = types.SimpleNamespace(
+        name=model_name,
+        group="spacy_models",
+        value=model_name,
+        load=lambda: types.SimpleNamespace(load=lambda: nlp),
+    )
+
+    def fake_entry_points(*, group: str | None = None, name: str | None = None):
+        if group == "spacy_models" and (name is None or name == model_name):
+            return [entry_point]
+        return []
+
+    monkeypatch.setattr(presidio_utils.importlib.metadata, "entry_points", fake_entry_points)
+
+
+def test_french_workflow_with_spacy_model_override_runs_configured_model(pii_classification, column, monkeypatch):
+    samples = ["TARIN VOSSON", "SEREL MERROW"]
+    custom_model = spacy.blank("en")
+    ruler = custom_model.add_pipe("entity_ruler")
+    ruler.add_patterns([{"label": "PERSON", "pattern": sample} for sample in samples])
+    _register_fake_spacy_model(monkeypatch, "en_core_web_trf", custom_model)
+    download = MagicMock(side_effect=AssertionError("Configured models must be loaded locally"))
+    monkeypatch.setattr(presidio_utils, "download", download)
+    monkeypatch.setattr(spacy.cli, "download", download)
+    presidio_utils.load_nlp_engine.cache_clear()
+
+    tag = TagFactory.create(
+        tag_name="Person",
+        tag_classification=pii_classification,
+        autoClassificationEnabled=True,
+        recognizers=[
+            RecognizerFactory.create(
+                name="SpacyRecognizer",
+                recognizerConfig=PredefinedRecognizerFactory.create(
+                    name=Name.SpacyRecognizer,
+                    supportedLanguage=ClassificationLanguage.fr,
+                ),
+                target=recognizer.Target.content,
+            )
+        ],
+    )
+    try:
+        nlp_engine = presidio_utils.load_nlp_engine_for_language(
+            ClassificationLanguage.fr, model_name="en_core_web_trf"
+        )
+        scored = ScoreTagsForColumnService(
+            nlp_engine=nlp_engine,
+            language=ClassificationLanguage.fr,
+            spacy_model="en_core_web_trf",
+        )(column, samples, [tag])
+    finally:
+        presidio_utils.load_nlp_engine.cache_clear()
+
+    assert [result.tag.name.root for result in scored] == ["Person"]
+    download.assert_not_called()
+
+
+def test_any_language_rejects_spacy_model_override_across_loader_scoring_and_analyzer(
+    pii_classification, column, monkeypatch
+):
+    download = MagicMock(side_effect=AssertionError("must not download"))
+    monkeypatch.setattr(presidio_utils, "download", download)
+    monkeypatch.setattr(spacy.cli, "download", download)
+    presidio_utils.load_nlp_engine.cache_clear()
+
+    with pytest.raises(ValueError, match=r"spacyModel.*any"):
+        presidio_utils.load_nlp_engine_for_language(ClassificationLanguage.any, model_name="en_core_web_trf")
+
+    with pytest.raises(ValueError, match=r"spacyModel.*any"):
+        ScoreTagsForColumnService(
+            nlp_engine=_make_presidio_nlp_mock_for("en"),
+            language=ClassificationLanguage.any,
+            spacy_model="en_core_web_trf",
+        )
+
+    tag = TagFactory.create(
+        tag_name="UserEmail",
+        tag_classification=pii_classification,
+        autoClassificationEnabled=True,
+        recognizers=[
+            RecognizerFactory.create(
+                name="EnColumnRegex",
+                recognizerConfig=PatternRecognizerFactory.create(
+                    patterns=[PatternFactory.create(name="en_col", regex=r"user_email", score=0.8)],
+                    context=[],
+                    supportedLanguage=ClassificationLanguage.en,
+                ),
+                target=recognizer.Target.column_name,
+            )
+        ],
+    )
+    with pytest.raises(ValueError, match=r"spacyModel.*any"):
+        TagAnalyzer(
+            tag=tag,
+            column=column,
+            nlp_engine=_make_presidio_nlp_mock_for("en"),
+            language=ClassificationLanguage.any,
+            spacy_model="en_core_web_trf",
+        )
+
+    download.assert_not_called()
+
+
+def test_any_language_allows_blank_spacy_model_and_uses_per_language_defaults(pii_classification, monkeypatch):
+    tag = TagFactory.create(
+        tag_name="UserEmail",
+        tag_classification=pii_classification,
+        autoClassificationEnabled=True,
+        recognizers=[
+            RecognizerFactory.create(
+                name="EnColumnRegex",
+                recognizerConfig=PatternRecognizerFactory.create(
+                    patterns=[PatternFactory.create(name="en_col", regex=r"user_email", score=0.8)],
+                    context=[],
+                    supportedLanguage=ClassificationLanguage.en,
+                ),
+                target=recognizer.Target.column_name,
+            ),
+            RecognizerFactory.create(
+                name="FrColumnRegex",
+                recognizerConfig=PatternRecognizerFactory.create(
+                    patterns=[PatternFactory.create(name="fr_col", regex=r"user_email", score=0.8)],
+                    context=[],
+                    supportedLanguage=ClassificationLanguage.fr,
+                ),
+                target=recognizer.Target.column_name,
+            ),
+        ],
+    )
+    email_column = Column(
+        name=ColumnName("user_email"),
+        dataType=DataType.STRING,
+        fullyQualifiedName="svc.db.schema.tbl.user_email",
+    )
+    loaded_languages: list[ClassificationLanguage] = []
+
+    def fake_load_for_lang(lang: ClassificationLanguage, model_name: str | None = None):
+        loaded_languages.append(lang)
+        return _make_presidio_nlp_mock_for(lang.value)
+
+    monkeypatch.setattr("metadata.pii.tag_analyzer.load_nlp_engine_for_language", fake_load_for_lang)
+
+    scored = ScoreTagsForColumnService(
+        nlp_engine=_make_presidio_nlp_mock_for("en"),
+        language=ClassificationLanguage.any,
+        spacy_model="   ",
+    )(email_column, [], [tag])
+
+    assert len(scored) == 1
+    assert scored[0].score == pytest.approx(1.0)
+    assert loaded_languages == [ClassificationLanguage.en, ClassificationLanguage.fr]
+
+
 def test_secondary_language_model_failure_propagates_after_healthy_language(
     pii_classification,
     column,
     monkeypatch,
 ):
     from metadata.pii import tag_analyzer
-    from metadata.pii.algorithms.presidio_utils import load_nlp_engine
+    from metadata.pii.algorithms.presidio_utils import load_nlp_engine, load_nlp_engine_for_language
     from metadata.pii.model_loading import ClassificationModelLoadError
 
     languages = []
     failure = ClassificationModelLoadError("fr_core_news_md", "fr", "fr", "local_load")
 
-    def load_language(*, classification_language):
+    def load_language(classification_language):
         languages.append(classification_language)
         if classification_language == ClassificationLanguage.fr:
             raise failure
-        return load_nlp_engine(classification_language=classification_language)
+        return load_nlp_engine_for_language(classification_language)
 
-    monkeypatch.setattr(tag_analyzer, "load_nlp_engine", load_language)
+    monkeypatch.setattr(tag_analyzer, "load_nlp_engine_for_language", load_language)
     analyzer = TagAnalyzer(
         tag=_make_en_tag(pii_classification),
         column=column,

@@ -63,8 +63,10 @@ import { getPersonaDetailsPath } from '../../utils/RouterUtils';
 import { getSettingsLink } from '../../utils/SettingsModalLinkUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import {
+  getModulesWithHiddenSubItems,
   getSidebarHiddenKeys,
   getSidebarNavigationItems,
+  getSidebarSubNavRows,
   getSidebarTreeData,
   moveSidebarNode,
   moveSidebarNodeToRoot,
@@ -74,8 +76,9 @@ import {
 
 /**
  * Persona-level customization editor for the AI (app-mode) sidebar: reorder
- * the top-level nav items, toggle their visibility, and move items in/out of
- * the "More" overflow group. Persists to the persona doc-store document under
+ * the top-level nav items, toggle their visibility and each module's sub-menu
+ * items, and move items in/out of the "More" overflow group. Persists to the
+ * persona doc-store document under
  * `data.askCollateSidebar`. Classic mode uses the sibling `/navigation` page.
  */
 const CustomizeAppModeSidebarPage = () => {
@@ -85,6 +88,10 @@ const CustomizeAppModeSidebarPage = () => {
   const modules = useAllAppModules();
   const items = useMemo(() => buildMainNavItems(modules), [modules]);
   const subNavs = useMemo(() => buildSubNavs(modules), [modules]);
+  const subNavRows = useMemo(
+    () => getSidebarSubNavRows(items, subNavs),
+    [items, subNavs]
+  );
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -295,12 +302,18 @@ const CustomizeAppModeSidebarPage = () => {
     setTreeData((prev) => moveSidebarNodeToRoot(prev, String(sourceKey)));
   }, []);
 
-  const renderTreeItem = (node: SidebarTreeNode) => {
+  // Sub-nav rows only toggle visibility and keep their module's order. React
+  // Aria requires a drag slot on every row of a drag-enabled Tree, so they get
+  // a disabled, hidden one. A mouse can still drag any row; `moveSidebarNode`
+  // ignores a sub-nav row's drop.
+  const renderTreeItem = (node: SidebarTreeNode, isSubNavRow = false) => {
     const Icon = node.navIcon;
+    const subRows = isSubNavRow ? [] : subNavRows.get(node.key) ?? [];
 
     return (
       <Tree.Item id={node.key} key={node.key} textValue={node.title}>
-        <Tree.ItemContent hasChildItems={Boolean(node.children?.length)}>
+        <Tree.ItemContent
+          hasChildItems={Boolean(node.children?.length || subRows.length)}>
           <Box
             align="center"
             className="tw:w-full tw:justify-between"
@@ -308,7 +321,9 @@ const CustomizeAppModeSidebarPage = () => {
             <Box align="center" direction="row" gap={2}>
               <Tree.DragButton
                 aria-label={t('label.move')}
+                className={isSubNavRow ? 'tw:invisible' : undefined}
                 data-testid="ask-sidebar-drag-handle"
+                isDisabled={isSubNavRow}
               />
               {Icon && (
                 <Icon className="tw:text-fg-tertiary" height={20} width={20} />
@@ -325,6 +340,7 @@ const CustomizeAppModeSidebarPage = () => {
           </Box>
         </Tree.ItemContent>
         {node.children?.map((child) => renderTreeItem(child))}
+        {subRows.map((row) => renderTreeItem(row, true))}
       </Tree.Item>
     );
   };
@@ -406,7 +422,12 @@ const CustomizeAppModeSidebarPage = () => {
             <Card.Content>
               <Tree
                 aria-label={t('label.app-mode-sidebar')}
-                defaultExpandedKeys={new Set([MORE_NAV_KEY])}
+                defaultExpandedKeys={
+                  new Set([
+                    MORE_NAV_KEY,
+                    ...getModulesWithHiddenSubItems(subNavRows, hiddenKeys),
+                  ])
+                }
                 selectionMode="none"
                 onItemMove={handleItemMove}
                 onItemRootDrop={handleItemRootDrop}>

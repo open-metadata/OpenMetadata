@@ -11,11 +11,19 @@
  *  limitations under the License.
  */
 
+import { AxiosResponse } from 'axios';
 import { ReactNode } from 'react';
 import { EntityFields } from '../../enums/AdvancedSearch.enum';
 import { SearchIndex } from '../../enums/search.enum';
-import { Aggregations } from '../../interface/search.interface';
+import { AggregationRequest } from '../../generated/search/aggregationRequest';
+import { ExploreSearchIndex } from '../../interface/discovery/explore.interface';
+import { Aggregations, SearchResponse } from '../../interface/search.interface';
 import { ExploreQuickFilterField } from './ExplorePage.interface';
+
+/** Posts an independent filter's option aggregation and returns its buckets. */
+export type PostAggregation = (
+  request: AggregationRequest
+) => Promise<AxiosResponse<SearchResponse<ExploreSearchIndex>>>;
 
 export interface ExploreQuickFiltersProps {
   index: SearchIndex | SearchIndex[];
@@ -46,4 +54,24 @@ export interface ExploreQuickFiltersProps {
   ignoreHostSearchState?: boolean;
   // Keep every filter on one line instead of wrapping; the host scrolls it.
   singleLine?: boolean;
+  // Where independent filters fetch their options; `/search/aggregate` when
+  // unset. The lineage graph sets it to aggregate over its whole lineage.
+  postAggregation?: PostAggregation;
+  // Show at most this many filters on the bar; the rest wait under a
+  // "More filters" menu until opened or given a value.
+  maxVisibleFields?: number;
+  // Extra entries for the "More filters" menu, e.g. Custom Properties.
+  moreFilterItems?: MoreFilterItem[];
+}
+
+// Menu-added filters control their open state; bar filters keep their own.
+export interface FilterOpenState {
+  controlProps: { isOpen?: boolean };
+  onOpenChange: (open: boolean) => void;
+}
+
+export interface MoreFilterItem {
+  key: string;
+  label: string;
+  onSelect: () => void;
 }

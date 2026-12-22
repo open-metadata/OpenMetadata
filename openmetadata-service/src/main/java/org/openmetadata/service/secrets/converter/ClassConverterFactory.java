@@ -81,6 +81,7 @@ import org.openmetadata.schema.services.connections.database.RedshiftConnection;
 import org.openmetadata.schema.services.connections.database.SalesforceConnection;
 import org.openmetadata.schema.services.connections.database.SapErpConnection;
 import org.openmetadata.schema.services.connections.database.SapHanaConnection;
+import org.openmetadata.schema.services.connections.database.SapS4HanaApplicationConnection;
 import org.openmetadata.schema.services.connections.database.SapSuccessFactorsConnection;
 import org.openmetadata.schema.services.connections.database.StarRocksConnection;
 import org.openmetadata.schema.services.connections.database.TimescaleConnection;
@@ -129,6 +130,7 @@ import org.openmetadata.schema.services.connections.pipeline.openlineage.KafkaBr
 import org.openmetadata.schema.services.connections.pipeline.openlineage.NatsBrokerConfig;
 import org.openmetadata.schema.services.connections.search.ElasticSearchConnection;
 import org.openmetadata.schema.services.connections.search.OpenSearchConnection;
+import org.openmetadata.schema.services.connections.search.SolrConnection;
 import org.openmetadata.schema.services.connections.security.RangerConnection;
 import org.openmetadata.schema.services.connections.storage.ADLSConnection;
 import org.openmetadata.schema.services.connections.storage.GCSConnection;
@@ -337,6 +339,13 @@ public final class ClassConverterFactory {
                   SapErpConnection.class,
                   Map.of("sslConfig", List.of(ValidateSSLClientConfig.class)))),
           Map.entry(
+              SapS4HanaApplicationConnection.class,
+              new NestedConfigClassConverter(
+                  SapS4HanaApplicationConnection.class,
+                  Map.of(
+                      "authType",
+                      List.of(SapS4HanaBasicAuth.class, SapS4HanaOAuthCredentials.class)))),
+          Map.entry(
               SapS4HanaConnection.class,
               new NestedConfigClassConverter(
                   SapS4HanaConnection.class,
@@ -355,6 +364,11 @@ public final class ClassConverterFactory {
               new NestedConfigClassConverter(
                   SftpConnection.class,
                   Map.of("authType", List.of(SftpBasicAuth.class, SftpKeyAuth.class)))),
+          Map.entry(
+              SolrConnection.class,
+              new NestedConfigClassConverter(
+                  SolrConnection.class,
+                  Map.of("sslConfig", List.of(ValidateSSLClientConfig.class)))),
           Map.entry(
               SsrsConnection.class,
               new NestedConfigClassConverter(

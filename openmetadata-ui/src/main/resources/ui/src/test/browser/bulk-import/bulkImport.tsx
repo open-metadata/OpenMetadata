@@ -166,6 +166,23 @@ export const addRow = async () => {
   return row;
 };
 
+/**
+ * An in-memory clipboard, as the spec's mockClipboardApi installs. Remove it
+ * after the test with `Reflect.deleteProperty(navigator, 'clipboard')`.
+ */
+export const useMemoryClipboard = () => {
+  let text = '';
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      writeText: async (value: string) => {
+        text = value;
+      },
+      readText: async () => text,
+    },
+  });
+};
+
 /** The grid cell react-data-grid has selected. */
 export const activeCell = () =>
   page.getByCSS('.rdg-cell[aria-selected="true"]');

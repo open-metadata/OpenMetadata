@@ -11,14 +11,31 @@
  *  limitations under the License.
  */
 
-import { findByText, queryByText, render } from '@testing-library/react';
+import {
+  act,
+  findByText,
+  queryByText,
+  render,
+  waitFor,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { PAGE_SIZE_LARGE } from '../../constants/constants';
 import {
   mockedGlossaries,
   mockedGlossaryTerms,
 } from '../../mocks/Glossary.mock';
+import { getFirstLevelGlossaryTermsPaginated } from '../../rest/glossaryAPI';
 import GlossaryV1 from './GlossaryV1.component';
 import { GlossaryV1Props } from './GlossaryV1.interfaces';
+import { GlossaryFunctionRef } from './useGlossary.store';
+
+const mockSetGlossaryFunctionRef = jest.fn();
+const mockSetGlossaryChildTerms = jest.fn();
+
+jest.mock('../../rest/glossaryAPI', () => ({
+  ...jest.requireActual('../../rest/glossaryAPI'),
+  getFirstLevelGlossaryTermsPaginated: jest.fn(),
+}));
 
 const params = {
   glossaryName: 'GlossaryName',
@@ -27,7 +44,7 @@ const params = {
 
 jest.mock('../../context/PermissionProvider/PermissionProvider', () => ({
   usePermissionProvider: jest.fn().mockReturnValue({
-    getEntityPermission: jest.fn().mockReturnValue({
+    getEntityPermissionByFqn: jest.fn().mockReturnValue({
       Create: true,
       Delete: true,
       ViewAll: true,
@@ -109,15 +126,32 @@ jest.mock('../ActivityFeed/FeedEditor/FeedEditor', () => {
 jest.mock('../../components/AppRouter/withActivityFeed', () => ({
   withActivityFeed: jest.fn().mockImplementation((component) => component),
 }));
+const mockUseEntityPermissions = jest
+  .fn()
+  .mockReturnValue({ canCreateProperty: false });
+
+jest.mock('../../hooks/useEntityPermissions/useEntityPermissions', () => ({
+  useEntityPermissions: (...args: unknown[]) =>
+    mockUseEntityPermissions(...args),
+}));
+
+jest.mock('./GlossaryTermDrawer/GlossaryTermDrawer', () =>
+  jest
+    .fn()
+    .mockImplementation(({ canCreateProperty }) => (
+      <div data-testid="term-drawer">{`canCreateProperty:${canCreateProperty}`}</div>
+    ))
+);
+
 jest.mock('./useGlossary.store', () => ({
   useGlossaryStore: jest.fn().mockImplementation(() => ({
     activeGlossary: mockedGlossaryTerms[0],
     updateActiveGlossary: jest.fn(),
-    setGlossaryFunctionRef: jest.fn(),
+    setGlossaryFunctionRef: mockSetGlossaryFunctionRef,
     termsLoading: false,
     setTermsLoading: jest.fn(),
     glossaryChildTerms: [],
-    setGlossaryChildTerms: jest.fn(),
+    setGlossaryChildTerms: mockSetGlossaryChildTerms,
     insertNewGlossaryTermToChildTerms: jest.fn(),
   })),
 }));
@@ -196,5 +230,114 @@ describe('Test Glossary component', () => {
 
     expect(glossaryTerm).toBeInTheDocument();
     expect(glossaryDetails).not.toBeInTheDocument();
+  });
+
+  it('renders a term without waiting for, or requesting, its child terms', async () => {
+    // A request that never settles: the term must render regardless.
+    (getFirstLevelGlossaryTermsPaginated as jest.Mock).mockReturnValue(
+      new Promise(() => undefined)
+    );
+
+    const { container } = render(
+      <GlossaryV1
+        {...mockProps}
+        isGlossaryActive={false}
+        selectedData={mockedGlossaryTerms[0]}
+      />,
+      { wrapper: MemoryRouter }
+    );
+
+    expect(
+      await findByText(container, /Glossary-Term component/i)
+    ).toBeInTheDocument();
+    expect(getFirstLevelGlossaryTermsPaginated).not.toHaveBeenCalled();
+  });
+
+  it('refreshGlossaryTerms reloads the first page of the active entity into the store', async () => {
+    const terms = [{ fullyQualifiedName: 'child' }];
+    (getFirstLevelGlossaryTermsPaginated as jest.Mock).mockResolvedValue({
+      data: terms,
+      paging: { total: 1 },
+    });
+
+    render(<GlossaryV1 {...mockProps} />, { wrapper: MemoryRouter });
+
+    await waitFor(() => expect(mockSetGlossaryFunctionRef).toHaveBeenCalled());
+    const functionRef: GlossaryFunctionRef =
+      mockSetGlossaryFunctionRef.mock.calls.at(-1)[0];
+
+    await act(async () => {
+      await functionRef.refreshGlossaryTerms();
+    });
+
+    expect(getFirstLevelGlossaryTermsPaginated).toHaveBeenCalledWith(
+      mockedGlossaryTerms[0].fullyQualifiedName,
+      PAGE_SIZE_LARGE
+    );
+    expect(mockSetGlossaryChildTerms).toHaveBeenLastCalledWith(terms);
+  });
+
+  describe('add child term drawer', () => {
+    const rowTerm = {
+      ...mockedGlossaryTerms[0],
+      fullyQualifiedName: 'Glossary.RowTerm',
+    };
+
+    const openDrawerFor = async (term?: typeof rowTerm) => {
+      const { container } = render(<GlossaryV1 {...mockProps} />, {
+        wrapper: MemoryRouter,
+      });
+      await findByText(container, /Glossary-Details component/i);
+      const { onAddGlossaryTerm } = mockSetGlossaryFunctionRef.mock.calls.at(
+        -1
+      )?.[0] as { onAddGlossaryTerm: (term?: typeof rowTerm) => void };
+      act(() => onAddGlossaryTerm(term));
+
+      return container;
+    };
+
+    beforeEach(() => {
+      mockSetGlossaryFunctionRef.mockClear();
+      mockUseEntityPermissions.mockReset();
+      mockUseEntityPermissions.mockReturnValue({ canCreateProperty: false });
+    });
+
+    it('uses the permission of the row term the child is added under', async () => {
+      mockUseEntityPermissions.mockReturnValue({ canCreateProperty: false });
+
+      const container = await openDrawerFor(rowTerm);
+
+      expect(
+        await findByText(container, 'canCreateProperty:false')
+      ).toBeInTheDocument();
+      expect(mockUseEntityPermissions).toHaveBeenCalledWith(
+        'glossaryTerm',
+        'Glossary.RowTerm',
+        expect.objectContaining({ enabled: true })
+      );
+    });
+
+    it('grants property creation when the row term allows it even if the open glossary does not', async () => {
+      mockUseEntityPermissions.mockReturnValue({ canCreateProperty: true });
+
+      const container = await openDrawerFor(rowTerm);
+
+      expect(
+        await findByText(container, 'canCreateProperty:true')
+      ).toBeInTheDocument();
+    });
+
+    it('uses the open glossary permission when the child is added from the header', async () => {
+      mockUseEntityPermissions.mockReturnValue({ canCreateProperty: false });
+
+      const container = await openDrawerFor(undefined);
+
+      expect(
+        await findByText(container, /canCreateProperty:/)
+      ).toBeInTheDocument();
+      expect(
+        queryByText(container, 'canCreateProperty:false')
+      ).not.toBeInTheDocument();
+    });
   });
 });

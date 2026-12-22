@@ -21,7 +21,7 @@ public final class OntologyReleaseManifest {
   public static final String ENCODING_VERSION = "ontology-release-v1";
   private static final long MEBIBYTE = 1_048_576L;
   public static final int MAX_MEMBER_BYTES = (int) MEBIBYTE;
-  public static final int MAX_MEMBERS = 50_000;
+  public static final int MAX_MEMBERS = 100_000;
   public static final long MAX_RELEASE_BYTES = 256 * MEBIBYTE;
 
   private OntologyReleaseManifest() {}

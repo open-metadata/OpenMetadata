@@ -24,11 +24,22 @@ import {
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import { Conversation } from '../../../generated/entity/feed/conversation';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import { useIsAiMode } from '../../../hooks/useAppMode';
 import { Task } from '../../../rest/tasksAPI';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
-import { ActivityFeedProviderContextType } from './ActivityFeedProviderContext.interface';
+import {
+  ActivityFeedDrawerActions,
+  ActivityFeedProviderContextType,
+  ActivityFeedSelection,
+} from './ActivityFeedProviderContext.interface';
 const ActivityFeedDrawer = withSuspenseFallback(
   lazy(() => import('../ActivityFeedDrawer/ActivityFeedDrawer'))
+);
+
+const ConversationDrawer = withSuspenseFallback(
+  lazy(
+    () => import('../../activity-feed/ConversationDrawer/ConversationDrawer')
+  )
 );
 
 interface Props {
@@ -38,11 +49,17 @@ interface Props {
   user?: string;
 }
 
-export const ActivityFeedContext = createContext(
-  {} as ActivityFeedProviderContextType
+export const ActivityFeedContext = createContext({} as ActivityFeedSelection);
+
+const ActivityFeedActionsContext = createContext(
+  {} as ActivityFeedDrawerActions
 );
 
-const nextVersion = (version: number) => version + 1;
+// One count across every provider: replies are cached per version with
+// staleTime Infinity, and a provider mounted later (each list-mode
+// ConversationDrawer brings its own) must not reuse an earlier one's key.
+let lastThreadVersion = 0;
+const nextVersion = () => ++lastThreadVersion;
 
 const ActivityFeedProvider = ({ children, user }: Props) => {
   const [selectedActivity, setSelectedActivity] = useState<ActivityEvent>();
@@ -51,6 +68,7 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [threadVersion, bumpThreadVersion] = useReducer(nextVersion, 0);
   const { currentUser } = useApplicationStore();
+  const isAiMode = useIsAiMode();
   const userId = user ?? currentUser?.id ?? '';
 
   const setActiveThread = useCallback((active?: Conversation) => {
@@ -106,14 +124,39 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     setIsDrawerOpen(false);
   }, []);
 
-  const activityFeedContextValues = useMemo(
+  const renderDrawer = () => {
+    if (!isDrawerOpen) {
+      return null;
+    }
+    // Tasks, and everything in classic mode, keep the feed drawer; AI mode
+    // has the one conversation drawer.
+    if (selectedTask || !isAiMode) {
+      return <ActivityFeedDrawer open />;
+    }
+    if (selectedActivity) {
+      return (
+        <ConversationDrawer
+          open
+          activity={selectedActivity}
+          onClose={hideDrawer}
+        />
+      );
+    }
+    if (selectedThread) {
+      return (
+        <ConversationDrawer
+          open
+          conversation={selectedThread}
+          onClose={hideDrawer}
+        />
+      );
+    }
+
+    return null;
+  };
+
+  const actions = useMemo(
     () => ({
-      selectedThread,
-      selectedTask,
-      selectedActivity,
-      isDrawerOpen,
-      threadVersion,
-      userId,
       showDrawer,
       showTaskDrawer,
       showActivityDrawer,
@@ -126,12 +169,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
       updateSelectedActivity: setSelectedActivity,
     }),
     [
-      selectedThread,
-      selectedTask,
-      selectedActivity,
-      isDrawerOpen,
-      threadVersion,
-      userId,
       showDrawer,
       showTaskDrawer,
       showActivityDrawer,
@@ -142,14 +179,42 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     ]
   );
 
+  const selection = useMemo(
+    () => ({
+      selectedThread,
+      selectedTask,
+      selectedActivity,
+      isDrawerOpen,
+      threadVersion,
+      userId,
+    }),
+    [
+      selectedThread,
+      selectedTask,
+      selectedActivity,
+      isDrawerOpen,
+      threadVersion,
+      userId,
+    ]
+  );
+
   return (
-    <ActivityFeedContext.Provider value={activityFeedContextValues}>
-      {children}
-      {isDrawerOpen && <ActivityFeedDrawer open={isDrawerOpen} />}
-    </ActivityFeedContext.Provider>
+    <ActivityFeedActionsContext.Provider value={actions}>
+      <ActivityFeedContext.Provider value={selection}>
+        {children}
+        {renderDrawer()}
+      </ActivityFeedContext.Provider>
+    </ActivityFeedActionsContext.Provider>
   );
 };
 
-export const useActivityFeedProvider = () => useContext(ActivityFeedContext);
+/** The drawer actions alone, for components that must not re-render on a selection. */
+export const useActivityFeedActions = () =>
+  useContext(ActivityFeedActionsContext);
+
+export const useActivityFeedProvider = (): ActivityFeedProviderContextType => ({
+  ...useContext(ActivityFeedContext),
+  ...useActivityFeedActions(),
+});
 
 export default ActivityFeedProvider;

@@ -183,6 +183,54 @@ public class DomainReassignmentAuthorizationIT {
   }
 
   @Test
+  void test_patchCannotClearADomainSoTheAssetInheritsAnUnheldOne(TestNamespace ns) {
+    DomainScopedUser scoped = domainScopedUser(ns);
+    Table table = createTableUnderSchemaIn(ns, scoped.otherDomain(), scoped.heldDomain());
+
+    assertRefusedNaming(
+        scoped.otherDomain(), scoped.heldDomain(), () -> clearDomains(scoped.client(), table));
+    assertEquals(scoped.heldDomain().getId(), domainOf(table));
+  }
+
+  @Test
+  void test_patchCanClearADomainSoTheAssetInheritsAHeldOne(TestNamespace ns) {
+    DomainScopedUser scoped = domainScopedUser(ns);
+    Table table = createTableUnderSchemaIn(ns, scoped.heldSubDomain(), scoped.heldDomain());
+
+    clearDomains(scoped.client(), table);
+
+    assertInheritsDomain(table, scoped.heldSubDomain());
+  }
+
+  @Test
+  void test_patchCanClearADomainWhenTheParentHasNone(TestNamespace ns) throws Exception {
+    DomainScopedUser scoped = domainScopedUser(ns);
+    Table table = createTable(ns, scoped.heldDomain());
+
+    clearDomains(scoped.client(), table);
+
+    assertTrue(domainIdsOf(table).isEmpty());
+  }
+
+  @Test
+  void test_bulkRemoveAssetsCannotLeaveAnAssetInAnUnheldInheritedDomain(TestNamespace ns)
+      throws Exception {
+    DomainScopedUser scoped = domainScopedUser(ns);
+    Table editable = createTable(ns, scoped.heldDomain());
+    Table underUnheld = createTableUnderSchemaIn(ns, scoped.otherDomain(), scoped.heldDomain());
+
+    BulkOperationResult result =
+        postAssets(
+            scoped.client(),
+            "/v1/domains/" + scoped.heldDomain().getFullyQualifiedName() + "/assets/remove",
+            editable,
+            underUnheld);
+
+    assertOnlyFirstAccepted(scoped, result, editable, underUnheld);
+    assertEquals(scoped.heldDomain().getId(), domainOf(underUnheld));
+  }
+
+  @Test
   void test_putReassignmentCannotMoveAnAssetIntoAnUnheldDomain(TestNamespace ns) throws Exception {
     DomainScopedUser scoped = domainScopedUser(ns);
     Table table = createTable(ns, scoped.heldDomain());
@@ -961,17 +1009,20 @@ public class DomainReassignmentAuthorizationIT {
   }
 
   /** A table with no domain of its own, under a schema placed in {@code schemaDomain} so it inherits it. */
-  private static Table createTableInheritingDomain(TestNamespace ns, Domain schemaDomain)
-      throws Exception {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+  private static Table createTableInheritingDomain(TestNamespace ns, Domain schemaDomain) {
+    return createTableUnderSchemaIn(ns, schemaDomain, null);
+  }
+
+  /** A table in {@code ownDomain} (none when null) under a schema placed in {@code schemaDomain}. */
+  private static Table createTableUnderSchemaIn(
+      TestNamespace ns, Domain schemaDomain, Domain ownDomain) {
+    DatabaseSchema schema = createSchema(ns);
     patchDomainsAt(SdkClients.adminClient(), "/v1/databaseSchemas/" + schema.getId(), schemaDomain);
-    CreateTable create =
-        new CreateTable()
-            .withName(ns.shortPrefix("tbl"))
-            .withDatabaseSchema(schema.getFullyQualifiedName())
-            .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.INT)));
-    return SdkClients.adminClient().tables().create(create);
+    return createTableIn(ns, schema, "tbl", ownDomain);
+  }
+
+  private static void clearDomains(OpenMetadataClient client, Table table) {
+    patch(client, tablePath(table), "[{\"op\":\"remove\",\"path\":\"/domains\"}]");
   }
 
   static void patchDomains(OpenMetadataClient client, Table table, Domain... targets) {
@@ -1061,11 +1112,11 @@ public class DomainReassignmentAuthorizationIT {
 
   private static BulkOperationResult addAssetsToDomain(
       OpenMetadataClient client, Domain domain, Table... tables) {
-    return addAssets(
+    return postAssets(
         client, "/v1/domains/" + domain.getFullyQualifiedName() + "/assets/add", tables);
   }
 
-  private static BulkOperationResult addAssets(
+  private static BulkOperationResult postAssets(
       OpenMetadataClient client, String path, Table... tables) {
     List<EntityReference> assets = new ArrayList<>();
     for (Table table : tables) {
@@ -1139,7 +1190,7 @@ public class DomainReassignmentAuthorizationIT {
 
   private static BulkOperationResult addAssetsToDataProduct(
       OpenMetadataClient client, DataProduct dataProduct, Table... tables) {
-    return addAssets(
+    return postAssets(
         client, "/v1/dataProducts/" + dataProduct.getFullyQualifiedName() + "/assets/add", tables);
   }
 

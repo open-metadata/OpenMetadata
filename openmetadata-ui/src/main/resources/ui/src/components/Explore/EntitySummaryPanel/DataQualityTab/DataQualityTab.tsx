@@ -49,7 +49,6 @@ import DataQualitySection from '../../../common/DataQualitySection/DataQualitySe
 import PanelEmptyPlaceholder from '../../../common/EmptyPlaceholder/PanelEmptyPlaceholder';
 import PermissionPlaceholder from '../../../common/EmptyPlaceholder/PermissionPlaceholder';
 import Loader from '../../../common/Loader/Loader';
-import '../../../common/OverviewSection/OverviewSection.less';
 import SearchBarComponent from '../../../common/SearchBarComponent/SearchBar.component';
 import { StatusType } from '../../../common/StatusBadge/StatusBadge.interface';
 import StatusBadgeV2 from '../../../common/StatusBadge/StatusBadgeV2.component';
@@ -268,15 +267,17 @@ const TestCaseCard: React.FC<TestCaseCardProps> = ({ testCase, incident }) => {
           </Link>
         }
       />
-      <Card.Content className="tw:flex tw:flex-col tw:gap-2 tw:text-xs">
-        {detailItems.map((item) => (
-          <DetailItem
-            key={item.label}
-            label={item.label}
-            showDottedBorder={item.showDottedBorder}
-            value={item.value}
-          />
-        ))}
+      <Card.Content className="tw:text-xs">
+        <Box direction="col" gap={2}>
+          {detailItems.map((item) => (
+            <DetailItem
+              key={item.label}
+              label={item.label}
+              showDottedBorder={item.showDottedBorder}
+              value={item.value}
+            />
+          ))}
+        </Box>
       </Card.Content>
     </Card>
   );

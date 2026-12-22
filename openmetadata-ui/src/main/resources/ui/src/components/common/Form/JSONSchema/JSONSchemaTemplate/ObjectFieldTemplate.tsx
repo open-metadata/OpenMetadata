@@ -30,7 +30,6 @@ import { createElement, Fragment, FunctionComponent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ADVANCED_PROPERTIES } from '../../../../../constants/Services.constant';
 import serviceUtilClassBase from '../../../../../utils/ServiceUtilClassBase';
-import './object-field-template.less';
 
 interface PropertyMap {
   advancedProperties: ObjectFieldTemplatePropertyType[];

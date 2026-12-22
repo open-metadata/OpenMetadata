@@ -46,7 +46,7 @@ import {
   getEpochMillisForFutureDays,
   pickDateInCorePicker,
 } from './dateTime';
-import { searchAndClickOnOption } from './explore';
+import { openExploreQuickFilter, searchAndClickOnOption } from './explore';
 import {
   applyGlossaryPicker,
   glossaryWidgetTrigger,
@@ -450,38 +450,6 @@ export const updateOwner = async ({
   await expect(
     page.getByTestId(dataTestId ?? 'owner-link').getByTestId(`${owner}`)
   ).toBeVisible();
-};
-
-export const removeOwnersFromList = async ({
-  page,
-  endpoint,
-  ownerNames,
-  dataTestId,
-}: {
-  page: Page;
-  endpoint: EntityTypeEndpoint;
-  ownerNames: string[];
-  dataTestId?: string;
-}) => {
-  await page.getByTestId('edit-owner').click();
-  await waitForAllLoadersToDisappear(page);
-
-  for (const ownerName of ownerNames) {
-    const ownerItem = page
-      .locator('[data-testid="owner-option"]')
-      .filter({ hasText: ownerName });
-
-    await ownerItem.click();
-  }
-  const patchRequest = page.waitForResponse(`/api/v1/${endpoint}/*`);
-  await page.click('[data-testid="selectable-list-update-btn"]');
-  await patchRequest;
-
-  for (const ownerName of ownerNames) {
-    await expect(
-      page.getByTestId(dataTestId ?? 'owner-link').getByTestId(ownerName)
-    ).not.toBeVisible();
-  }
 };
 
 // Removes All Owners
@@ -2491,7 +2459,7 @@ export const checkItemNotExistsInQuickFilter = async (
   filterValue: string
 ) => {
   await sidebarClick(page, SidebarItem.EXPLORE);
-  await page.click(`[data-testid="search-dropdown-${filterLabel}"]`);
+  await openExploreQuickFilter(page, filterLabel);
   const testId = filterValue.toLowerCase();
 
   // testId should not be present
@@ -2579,7 +2547,7 @@ export const checkExploreSearchFilter = async (
 
   // Arm the wait before selecting: immediate-apply fires the query on the
   // option click; legacy mode fires it on the Update click below.
-  await page.getByTestId(`search-dropdown-${filterLabel}`).click();
+  await openExploreQuickFilter(page, filterLabel);
   await searchAndClickOnOption(
     page,
     {

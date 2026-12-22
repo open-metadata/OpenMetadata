@@ -310,7 +310,13 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
 
   private static DeleteByQueryRequest deleteRequest(List<String> indexNames, Query query) {
     return DeleteByQueryRequest.of(
-        d -> d.index(indexNames).query(query).conflicts(Conflicts.Proceed).refresh(true));
+        d ->
+            d.index(indexNames)
+                .query(query)
+                // A staged index in the targets can be dropped just before this runs.
+                .ignoreUnavailable(true)
+                .conflicts(Conflicts.Proceed)
+                .refresh(true));
   }
 
   /**
@@ -321,7 +327,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   private void deleteWithRetry(DeleteByQueryRequest request) throws IOException {
     for (int attempt = 1; attempt <= MAX_DELETE_ATTEMPTS; attempt++) {
       if (attempt > 1) {
-        client.indices().refresh(r -> r.index(request.index()));
+        client.indices().refresh(r -> r.index(request.index()).ignoreUnavailable(true));
       }
       DeleteByQueryResponse response = client.deleteByQuery(request);
       LOG.info(
@@ -534,29 +540,44 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
     return childUpdateStatusOf(client.tasks().get(g -> g.taskId(taskId)));
   }
 
-  // A task that ran to the end can still have failed: the engine reports a refused scroll as the
-  // task's error, and per-document failures in its response.
+  // A task that ran to the end can still have left children behind: the engine reports a refused
+  // scroll as the task's error, and per-document failures, a timeout, the documents it skipped on
+  // version conflicts and a cancellation in its response.
   static ChildUpdateStatus childUpdateStatusOf(GetTasksResponse task) {
     ChildUpdateStatus status = ChildUpdateStatus.running();
     if (task.completed()) {
-      JsonNode response =
-          task.response() == null
-              ? JsonUtils.getObjectNode()
-              : JsonUtils.readTree(task.response().toJson().toString());
       List<String> failures = new ArrayList<>();
       if (task.error() != null) {
         failures.add(describe(task.error()));
       }
-      response.path("failures").forEach(failure -> failures.add(failure.toString()));
-      if (response.path("timed_out").asBoolean(false)) {
-        failures.add("timed out");
-      }
+      failures.addAll(incompleteResponseReasons(task));
       status =
           failures.isEmpty()
               ? ChildUpdateStatus.succeeded()
               : ChildUpdateStatus.failedWith(String.join("; ", failures), errorTypes(task.error()));
     }
     return status;
+  }
+
+  private static List<String> incompleteResponseReasons(GetTasksResponse task) {
+    JsonNode response =
+        task.response() == null
+            ? JsonUtils.getObjectNode()
+            : JsonUtils.readTree(task.response().toJson().toString());
+    List<String> reasons = new ArrayList<>();
+    response.path("failures").forEach(failure -> reasons.add(failure.toString()));
+    if (response.path("timed_out").asBoolean(false)) {
+      reasons.add("timed out");
+    }
+    long versionConflicts = response.path("version_conflicts").asLong(0);
+    if (versionConflicts > 0) {
+      reasons.add(ChildUpdateStatus.skippedOnVersionConflicts(versionConflicts));
+    }
+    String cancelled = response.path("canceled").asText("");
+    if (!cancelled.isEmpty()) {
+      reasons.add(ChildUpdateStatus.cancelled(cancelled));
+    }
+    return reasons;
   }
 
   private static Set<String> errorTypes(ErrorCause error) {
@@ -607,6 +628,9 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
         u ->
             u.index(indexNames)
                 .query(exactFieldQuery(fieldAndValue))
+                // A staged index in the targets can be dropped just before this runs; skip it
+                // rather than fail the update for the live indexes.
+                .ignoreUnavailable(true)
                 .conflicts(Conflicts.Proceed)
                 .waitForCompletion(false)
                 .slices(s -> s.computed(SlicesCalculation.Auto))
@@ -1158,6 +1182,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
         client.search(
             s ->
                 s.index(indexNames)
+                    .ignoreUnavailable(true)
                     .size(0)
                     .query(query)
                     .aggregations(

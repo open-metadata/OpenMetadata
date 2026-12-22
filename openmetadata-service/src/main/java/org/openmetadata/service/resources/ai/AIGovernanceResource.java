@@ -21,6 +21,7 @@ import jakarta.validation.Valid;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
@@ -38,6 +39,7 @@ import org.openmetadata.schema.api.ai.IntakeChecksResponse;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.util.EntityETag;
 
 @Path("/v1/aiGovernance")
 @Tag(
@@ -84,18 +86,37 @@ public class AIGovernanceResource {
   @Path("/{entityType}/{id}/submitForReview")
   @Operation(
       operationId = "submitForReview",
-      summary = "Flip an AI asset's registrationStatus to PendingApproval",
+      summary = "Submit a registry asset for review",
       description =
-          "Convenience endpoint used by the Intake Wizard. Loads the entity, sets registrationStatus to PendingApproval (with registeredBy / registeredAt), and PATCHes back. The intake workflow picks up the change-event and creates a Risk Council approval task.")
+          "Requests In Review for an asset with assigned reviewers. An optional comment accompanies the assigned review task. AI Applications, LLM Models and MCP Servers also update their registration metadata.",
+      responses = {
+        @ApiResponse(responseCode = "200", description = "Updated registry asset"),
+        @ApiResponse(
+            responseCode = "202",
+            description =
+                "A governance rule held the change. X-OpenMetadata-Pending-Change identifies its change request."),
+        @ApiResponse(
+            responseCode = "400",
+            description = "Unsupported asset type or missing reviewers"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Edit denied or another workflow owns the stage"),
+        @ApiResponse(
+            responseCode = "409",
+            description =
+                "No active approval workflow routes this submission, or a discovery review is already in progress")
+      })
   public Response submitForReview(
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
       @PathParam("entityType") String entityType,
-      @PathParam("id") String id) {
-    return Response.ok(
-            service.submitForReview(
-                securityContext, entityType, id, securityContext.getUserPrincipal().getName()))
-        .build();
+      @PathParam("id") String id,
+      @HeaderParam(EntityETag.IF_MATCH_HEADER) String ifMatch,
+      @Valid AIGovernanceTransitionRequest request) {
+    return service
+        .submitForReview(
+            securityContext, entityType, id, ifMatch, request == null ? null : request.getComment())
+        .toResponse();
   }
 
   @POST

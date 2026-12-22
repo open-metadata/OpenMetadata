@@ -75,6 +75,7 @@ const QueryBuilder: FC<QueryBuilderProps> = ({
   showConjunction = true,
   entityType = EntityType.ALL,
   defaultField,
+  rootField,
   subField,
   readonly = false,
   allowRemoveLastRule = false,
@@ -106,7 +107,15 @@ const QueryBuilder: FC<QueryBuilderProps> = ({
         conjunctionMode,
         readonly,
         fields,
-        configOverrides,
+        configOverrides: rootField
+          ? {
+              ...configOverrides,
+              settings: {
+                ...configOverrides?.settings,
+                defaultField: rootField,
+              } as Config['settings'],
+            }
+          : configOverrides,
         // The three jobs `isExplorePage` used to conflate, now derived from the mode the caller actually asked for.
         showLabels: groupMode === QUERY_BUILDER_GROUP_MODE.NESTED,
         useFriendlyOperatorLabels:
@@ -121,6 +130,7 @@ const QueryBuilder: FC<QueryBuilderProps> = ({
       readonly,
       fields,
       configOverrides,
+      rootField,
     ]
   );
 
@@ -145,7 +155,7 @@ const QueryBuilder: FC<QueryBuilderProps> = ({
       tree,
       outputType,
       groupMode,
-      defaultField,
+      defaultField: rootField ?? defaultField,
       subField,
     })
   );
@@ -169,11 +179,11 @@ const QueryBuilder: FC<QueryBuilderProps> = ({
         tree,
         outputType,
         groupMode,
-        defaultField,
+        defaultField: rootField ?? defaultField,
         subField,
       })
     );
-  }, [tree, outputType, groupMode, defaultField, subField]);
+  }, [tree, outputType, groupMode, defaultField, rootField, subField]);
 
   const countRequestRef = useRef(0);
 
@@ -267,13 +277,22 @@ const QueryBuilder: FC<QueryBuilderProps> = ({
           config={builderProps.config}
           preset={preset}
           readonly={readonly}
+          rootField={rootField}
           showConjunction={showConjunction}
           surface={surface}
           tree={builderProps.tree}
         />
       );
     },
-    [allowRemoveLastRule, groupMode, preset, readonly, showConjunction, surface]
+    [
+      allowRemoveLastRule,
+      groupMode,
+      preset,
+      readonly,
+      rootField,
+      showConjunction,
+      surface,
+    ]
   );
 
   return (

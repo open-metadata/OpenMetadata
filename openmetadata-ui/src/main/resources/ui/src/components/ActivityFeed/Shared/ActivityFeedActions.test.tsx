@@ -37,7 +37,7 @@ jest.mock(
 );
 
 jest.mock('../ActivityFeedProvider/ActivityFeedProvider', () => ({
-  useActivityFeedProvider: () => ({
+  useActivityFeedActions: () => ({
     hideDrawer: mockHideDrawer,
   }),
 }));

@@ -378,6 +378,7 @@ const DimensionalityTab = () => {
                   {(col) => (
                     <Table.Head
                       id={col.id}
+                      isRowHeader={col.id === 'dimensionValue'}
                       key={col.id}
                       label={col.label}
                       tooltip={col.tooltip}

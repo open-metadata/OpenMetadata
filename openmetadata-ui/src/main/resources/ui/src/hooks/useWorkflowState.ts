@@ -247,11 +247,11 @@ export const useWorkflowState = ({
 
   const addDataAssetFilter = useCallback(
     (dataAsset?: string) => {
-      const existingDataAssets = state.config.dataAssetFilters.map(
-        (df) => df.dataAsset
+      const existingDataAssets = new Set(
+        state.config.dataAssetFilters.map((df) => df.dataAsset)
       );
       const availableDataAssets = state.config.dataAssets.filter(
-        (asset) => !existingDataAssets.includes(asset)
+        (asset) => !existingDataAssets.has(asset)
       );
 
       if (availableDataAssets.length === 0) {

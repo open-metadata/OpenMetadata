@@ -21,7 +21,9 @@ import type {
  * Auth providers whose password OpenMetadata can change. LDAP keeps the
  * credential in the directory: its authenticator rejects a change (501).
  */
-const PASSWORD_OWNING_PROVIDERS: readonly AuthProvider[] = [AuthProvider.Basic];
+const PASSWORD_OWNING_PROVIDERS: ReadonlySet<AuthProvider> = new Set([
+  AuthProvider.Basic,
+]);
 
 /**
  * The SECURITY section is offered on a live profile that is your own, or to an
@@ -48,7 +50,7 @@ export const canUserChangePassword = ({
   }
 
   return (
-    Boolean(provider && PASSWORD_OWNING_PROVIDERS.includes(provider)) &&
+    Boolean(provider && PASSWORD_OWNING_PROVIDERS.has(provider)) &&
     (isSelf || Boolean(isAdmin))
   );
 };

@@ -31,6 +31,7 @@ import ResizablePanels from '../../components/common/ResizablePanels/ResizablePa
 import ServiceDocPanel from '../../components/common/ServiceDocPanel/ServiceDocPanel';
 import TitleBreadcrumb from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { TitleBreadcrumbProps } from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.interface';
+import ArchitectureLayersEditor from '../../components/Settings/ArchitectureLayersEditor/ArchitectureLayersEditor';
 import { GlobalSettingsMenuCategory } from '../../constants/GlobalSettings.constants';
 import { OPEN_METADATA } from '../../constants/service-guide.constant';
 import {
@@ -47,6 +48,12 @@ import {
 } from '../../rest/settingConfigAPI';
 import { getLayoutGutter } from '../../utils/common/layout.utils';
 import { getSettingPageEntityBreadCrumb } from '../../utils/GlobalSettingsUtils';
+import {
+  ArchitectureLayerDraft,
+  hasLayerDraftErrors,
+  toArchitectureLayersSetting,
+  toLayerDrafts,
+} from '../../utils/Lineage/architectureLayerEditor.utils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 
 interface LineageConfigFormValues {
@@ -54,6 +61,7 @@ interface LineageConfigFormValues {
   downstreamDepth: string;
   lineageLayer?: LineageLayer;
   pipelineViewMode?: PipelineViewMode;
+  architectureLayers: ArchitectureLayerDraft[];
 }
 
 type DepthField = 'upstreamDepth' | 'downstreamDepth';
@@ -63,6 +71,7 @@ const toFormValues = (config?: LineageSettings): LineageConfigFormValues => ({
   downstreamDepth: String(config?.downstreamDepth ?? ''),
   lineageLayer: config?.lineageLayer,
   pipelineViewMode: config?.pipelineViewMode,
+  architectureLayers: toLayerDrafts(config?.architectureLayers),
 });
 
 const LineageConfigPage = () => {
@@ -102,7 +111,9 @@ const LineageConfigPage = () => {
   };
 
   const handleFieldFocus = useCallback((event: FocusEvent<HTMLElement>) => {
-    setActiveField(event.target.id);
+    // The layers editor has many inputs; they all show its one doc section.
+    const section = event.target.closest('[id="root/architectureLayers"]');
+    setActiveField(section?.id ?? event.target.id);
   }, []);
 
   const handleSave = async (values: LineageConfigFormValues) => {
@@ -119,6 +130,9 @@ const LineageConfigPage = () => {
           downstreamDepth: Number(values.downstreamDepth),
           lineageLayer: values.lineageLayer,
           pipelineViewMode: values.pipelineViewMode,
+          architectureLayers: toArchitectureLayersSetting(
+            values.architectureLayers
+          ),
         },
       };
 
@@ -297,6 +311,25 @@ const LineageConfigPage = () => {
                               <Select.Item id={item.id} label={item.label} />
                             )}
                           </Select>
+                        )}
+                      </FormField>
+                      <FormField
+                        control={form.control}
+                        name="architectureLayers"
+                        rules={{
+                          validate: (drafts) =>
+                            !hasLayerDraftErrors(drafts) ||
+                            t('message.architecture-layers-invalid'),
+                        }}>
+                        {({ field, fieldState }) => (
+                          <div id="root/architectureLayers">
+                            <ArchitectureLayersEditor
+                              error={fieldState.error?.message}
+                              showErrors={fieldState.invalid}
+                              value={field.value}
+                              onChange={field.onChange}
+                            />
+                          </div>
                         )}
                       </FormField>
                     </HookForm>
