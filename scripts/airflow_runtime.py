@@ -27,7 +27,7 @@ from pathlib import Path
 
 from packaging.markers import Marker
 from packaging.requirements import Requirement
-from packaging.utils import canonicalize_name, parse_wheel_filename
+from packaging.utils import canonicalize_name, parse_sdist_filename, parse_wheel_filename
 
 try:
     import tomllib
@@ -168,7 +168,7 @@ def build_wheels(uv, directory, python, constraints):
     return wheels
 
 
-def resolve(uv, directory, wheels, config, environment, sdk_build, *, python_options, refresh=False):
+def resolve(uv, directory, artifacts, config, environment, sdk_build, *, python_options, refresh=False, test=False):
     sdk = sdk_pins(environment)
     airflow = {} if refresh else airflow_pins(PINS, environment)
     constraints = directory / "versions.txt"
@@ -177,12 +177,15 @@ def resolve(uv, directory, wheels, config, environment, sdk_build, *, python_opt
         encoding="utf-8",
     )
     inputs = directory / "runtime.in"
-    bootstrap = config["dependency-groups"]["bootstrap"]
-    inputs.write_text(
-        "\n".join([f"{SDK_NAME}[all] @ {wheels[0].as_uri()}", f"{APIS_NAME} @ {wheels[1].as_uri()}", *bootstrap])
-        + "\n",
-        encoding="utf-8",
-    )
+    sdk_requirement = SDK_NAME if test else f"{SDK_NAME}[all]"
+    requirements = [
+        f"{sdk_requirement} @ {artifacts[0].as_uri()}",
+        f"{APIS_NAME} @ {artifacts[1].as_uri()}",
+        *config["dependency-groups"]["bootstrap"],
+    ]
+    if test or refresh:
+        requirements.extend(read_toml(APIS / "pyproject.toml")["dependency-groups"]["test"])
+    inputs.write_text("\n".join(requirements) + "\n", encoding="utf-8")
     exclusions = directory / "exclusions.txt"
     exclusions.write_text("\n".join(config["tool"]["uv"].get("exclude-dependencies", [])), encoding="utf-8")
     lock = directory / "pylock.toml"
@@ -219,7 +222,7 @@ def resolve(uv, directory, wheels, config, environment, sdk_build, *, python_opt
     owned = check_resolution(packages, sdk, airflow, refresh=refresh)
     sys.stderr.write(
         f"{environment['python_full_version']} {environment['sys_platform']}/{environment['platform_machine']}: "
-        f"{len(packages) + len(wheels)} packages, {len(owned)} Airflow-owned, SDK extra [all]\n"
+        f"{len(packages) + len(artifacts)} packages, {len(owned)} Airflow-owned\n"
     )
     return lock, owned
 
@@ -253,7 +256,7 @@ def markers(version, machine, system, platform, implementation="cpython"):
     }
 
 
-def resolve_matrix(uv, directory, wheels, config, sdk_build, *, refresh):
+def resolve_matrix(uv, directory, artifacts, config, sdk_build, *, refresh):
     pins = defaultdict(dict)
     targets = set()
     for version in config["tool"]["openmetadata"]["python-environments"]["supported-python"]:
@@ -264,7 +267,7 @@ def resolve_matrix(uv, directory, wheels, config, sdk_build, *, refresh):
             _, owned = resolve(
                 uv,
                 directory,
-                wheels,
+                artifacts,
                 config,
                 environment,
                 sdk_build,
@@ -307,16 +310,22 @@ def replace_pins(path, content):
         candidate.unlink(missing_ok=True)
 
 
-def install(uv, python, destination, lock, constraints, wheels):
+def distribution_identity(path):
+    if path.suffix == ".whl":
+        name, version, _, _ = parse_wheel_filename(path.name)
+        return name, version
+    return parse_sdist_filename(path.name)
+
+
+def install(uv, python, destination, lock, constraints, artifacts):
     with lock.open("a", encoding="utf-8") as stream:
-        # Record local wheels as distributions so pip freeze emits versions for the scan.
-        for wheel in wheels:
-            name, version, _, _ = parse_wheel_filename(wheel.name)
-            digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
-            stream.write(
-                f'\n[[packages]]\nname = "{name}"\nversion = "{version}"\n'
-                f'wheels = [{{ path = {json.dumps(str(wheel))}, hashes = {{ sha256 = "{digest}" }} }}]\n'
-            )
+        # Record local distributions by name and version for pip freeze.
+        for artifact in artifacts:
+            name, version = distribution_identity(artifact)
+            digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+            source = f'{{ path = {json.dumps(str(artifact))}, hashes = {{ sha256 = "{digest}" }} }}'
+            entry = f"wheels = [{source}]" if artifact.suffix == ".whl" else f"sdist = {source}"
+            stream.write(f'\n[[packages]]\nname = "{name}"\nversion = "{version}"\n{entry}\n')
     if not destination.exists():
         subprocess.run([uv, "venv", "--python", python, destination], check=True)
     subprocess.run(
@@ -350,9 +359,17 @@ def smoke(uv, directory, destination):
             python,
             "-I",
             "-c",
+            "from importlib.metadata import version\n"
+            "from importlib.resources import files\n"
             "from airflow.plugins_manager import get_plugin_info\n"
             "from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipeline import IngestionPipeline\n"
             "from openmetadata_managed_apis.plugin import RestApiPlugin\n"
+            "from presidio_analyzer import AnalyzerEngine\n"
+            "assert version('openmetadata-ingestion') == version('openmetadata-managed-apis'), "
+            "'SDK and managed API versions differ'\n"
+            "resources = files('openmetadata_managed_apis')\n"
+            "assert resources.joinpath('resources/dag_runner.j2').is_file(), 'Missing dag_runner.j2'\n"
+            "assert resources.joinpath('views/templates/rest_api/index.html').is_file(), 'Missing REST API index.html'\n"
             "assert any(p['name'] == RestApiPlugin.name and p['flask_blueprints'] for p in get_plugin_info())\n"
             "print(IngestionPipeline.__name__, RestApiPlugin.name)\n",
         ],
@@ -377,18 +394,20 @@ def install_destination():
     return destination
 
 
-def stage_wheels(directory, sdk, apis):
-    wheel_dir = directory / "wheels"
-    wheel_dir.mkdir()
-    wheels = []
+def stage_artifacts(directory, sdk, apis):
+    if sdk.suffix != ".whl":
+        raise ValueError(f"Expected an {SDK_NAME} wheel: {sdk}")
+    artifacts_dir = directory / "artifacts"
+    artifacts_dir.mkdir()
+    artifacts = []
     for name, source in ((SDK_NAME, sdk), (APIS_NAME, apis)):
-        if parse_wheel_filename(source.name)[0] != name:
-            raise ValueError(f"Expected a {name} wheel: {source}")
-        wheel = wheel_dir / source.name
-        shutil.copyfile(source, wheel)
-        sys.stderr.write(f"{wheel.name} sha256:{hashlib.sha256(wheel.read_bytes()).hexdigest()}\n")
-        wheels.append(wheel)
-    return wheels
+        if distribution_identity(source)[0] != name:
+            raise ValueError(f"Expected a {name} distribution: {source}")
+        artifact = artifacts_dir / source.name
+        shutil.copyfile(source, artifact)
+        sys.stderr.write(f"{artifact.name} sha256:{hashlib.sha256(artifact.read_bytes()).hexdigest()}\n")
+        artifacts.append(artifact)
+    return artifacts
 
 
 def main():
@@ -398,11 +417,13 @@ def main():
     parser.add_argument("--python", default=sys.executable)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("install")
+    test = commands.add_parser("test")
+    test.add_argument("args", nargs=argparse.REMAINDER)
     refresh = commands.add_parser("refresh")
     refresh.add_argument("--output", type=Path, default=PINS)
     validate = commands.add_parser("validate")
     validate.add_argument("--sdk-wheel", type=Path, required=True)
-    validate.add_argument("--apis-wheel", type=Path, required=True)
+    validate.add_argument("--apis-artifact", "--apis-wheel", type=Path, required=True)
     validate.add_argument("--matrix", action="store_true", help="Resolve all supported targets")
     args = parser.parse_args()
     try:
@@ -419,27 +440,40 @@ def main():
             environment = markers(*python_environment(python))
             sdk_build = build_constraints(directory / "sdk-build.txt", environment)
             if args.command == "validate":
-                wheels = stage_wheels(directory, args.sdk_wheel, args.apis_wheel)
+                artifacts = stage_artifacts(directory, args.sdk_wheel, args.apis_artifact)
             else:
-                wheels = build_wheels(uv, directory, python, sdk_build)
+                artifacts = build_wheels(uv, directory, python, sdk_build)
 
             if args.command == "refresh" or getattr(args, "matrix", False):
-                content = resolve_matrix(uv, directory, wheels, config, sdk_build, refresh=args.command == "refresh")
+                content = resolve_matrix(uv, directory, artifacts, config, sdk_build, refresh=args.command == "refresh")
                 if args.command == "refresh":
                     replace_pins(args.output, content)
             else:
                 lock, _ = resolve(
                     uv,
                     directory,
-                    wheels,
+                    artifacts,
                     config,
                     environment,
                     sdk_build,
                     python_options=("--python", python),
+                    test=args.command == "test",
                 )
-                install(uv, python, destination, lock, sdk_build, wheels)
+                install(uv, python, destination, lock, sdk_build, artifacts)
                 if args.command == "validate":
                     smoke(uv, directory, destination)
+                elif args.command == "test":
+                    test_args = args.args[1:] if args.args[:1] == ["--"] else args.args
+                    subprocess.run(
+                        [destination / "bin/nox", "-s", "tests", "--", *test_args],
+                        cwd=APIS,
+                        env={
+                            **os.environ,
+                            "VIRTUAL_ENV": str(destination),
+                            "PATH": str(destination / "bin") + os.pathsep + os.environ["PATH"],
+                        },
+                        check=True,
+                    )
     except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")
 
