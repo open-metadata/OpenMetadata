@@ -1179,6 +1179,9 @@ def get_lineage_by_graph(
             for target in targets:
                 hops = _hops_between(graph, source, target, unresolved)
                 for to_fqn in graph.nodes[target]["fqns"]:
+                    # The walk excludes only the source node, not another name of the same table.
+                    if to_fqn == from_fqn:
+                        continue
                     _, _, merged = routes.setdefault(to_fqn, (source, target, {}))
                     for hop_from, hop_to in hops:
                         merged[

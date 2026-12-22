@@ -185,6 +185,15 @@ class TestGetLineageByGraphWalk:
 
         assert set(_stitched(graph)) == {("svc.db.s.SRC", "svc.db.s.TARGET")}
 
+    def test_load_that_reads_its_own_target_under_another_name_emits_no_self_edge(self):
+        """The cycle again, with the target read as `TARGET` and written as `db.s.TARGET`."""
+        graph = nx.DiGraph()
+        for node in ("SRC", "TARGET", "db.s.TARGET"):
+            graph.add_node(node, fqns=[f"svc.db.s.{node.rsplit('.', 1)[-1]}"])
+        graph.add_edges_from([("SRC", "TMP"), ("TARGET", "TMP"), ("TMP", "db.s.TARGET")])
+
+        assert set(_stitched(graph)) == {("svc.db.s.SRC", "svc.db.s.TARGET")}
+
     def test_self_loop_on_a_temp_table(self):
         graph = _graph({"A", "B"}, [("A", "T"), ("T", "T"), ("T", "B")])
 
