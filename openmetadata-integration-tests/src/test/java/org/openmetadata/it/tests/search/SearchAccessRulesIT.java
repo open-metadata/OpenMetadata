@@ -1234,9 +1234,10 @@ public class SearchAccessRulesIT {
     try {
       String p = ns.shortPrefix();
       String secret = secretTag(ns, "counts");
-      String counted = secretTag(ns, "counted");
+      // Upper case and an accent: the counts must leave folding them to the search field
+      String counted = secretTag(ns, "Counted_Café");
       Glossary glossary = GlossaryTestFactory.createSimple(ns);
-      GlossaryTerm term = GlossaryTermTestFactory.createSimple(ns, glossary);
+      GlossaryTerm term = GlossaryTermTestFactory.createWithName(ns, glossary, "Counted_Café");
       DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
       createTaggedTable(admin, schema, p + "_open", List.of(tag(counted), termLabel(term)));
       createTaggedTable(

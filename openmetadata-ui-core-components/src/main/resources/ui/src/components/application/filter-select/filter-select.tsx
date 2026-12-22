@@ -250,7 +250,10 @@ const ChipsField = ({
             aria-label={t('label.remove-filter')}
             className="tw:flex tw:cursor-pointer tw:rounded-xs tw:p-0.5 tw:text-utility-gray-500 tw:outline-brand tw:hover:text-utility-gray-600 tw:focus-visible:outline-2"
             type="button"
-            onClick={() => onRemove(chip.value)}>
+            onClick={() => onRemove(chip.value)}
+            // A press would move focus out of the open menu, and React Aria
+            // closes it on that before the click lands.
+            onMouseDown={(event) => event.preventDefault()}>
             <XClose aria-hidden="true" size={16} />
           </button>
         </span>
@@ -536,6 +539,14 @@ const FilterSelect = ({
   );
   const current = isStaged ? staged : selectedValues;
 
+  // Chips show and edit the staged set only while the menu, and so its Apply,
+  // is open: ADR:2026-12-21-removing-a-chip-in-an-open-staged-filter-waits-for-apply
+  const isEditingStaged = isStaged && isOpen;
+  const chipValues = isEditingStaged ? staged : selectedValues;
+  const commitChips = isEditingStaged ? setStaged : onChange;
+  const handleChipRemove = (value: string) =>
+    commitChips(chipValues.filter((selected) => selected !== value));
+
   // A persisted selection (e.g. restored from the URL) may be absent from the
   // fetched option page until searched — surface it as its own row so the
   // trigger and list show it selected instead of blank.
@@ -596,11 +607,23 @@ const FilterSelect = ({
     }
     const all = [...(nullOption ? [nullOption] : []), ...mergedOptions];
 
-    return selectedValues.map((value) => ({
+    return chipValues.map((value) => ({
       value,
-      label: all.find((option) => option.value === value)?.label ?? value,
+      label:
+        all.find((option) => option.value === value)?.label ??
+        resolveMissingLabel?.(value) ??
+        value,
     }));
-  }, [isChips, nullOption, mergedOptions, selectedValues]);
+  }, [isChips, nullOption, mergedOptions, chipValues, resolveMissingLabel]);
+
+  // Losing a chip can make the field a line shorter, which scrolls a dialog
+  // that is scrolled to its end and moves the field. That is no scroll to close
+  // on, so a scroll is judged from where the field landed.
+  useLayoutEffect(() => {
+    if (isOpen && isChips) {
+      openAnchorRectRef.current = placementRef.current?.getBoundingClientRect();
+    }
+  }, [chips, isOpen, isChips]);
 
   const selectedKeySet = useMemo<Selection>(() => new Set(current), [current]);
 
@@ -608,8 +631,9 @@ const FilterSelect = ({
 
   // Resync staged whenever the dropdown transitions open — including a
   // programmatic open via the controlled `isOpen` prop, which never goes
-  // through react-aria's onOpenChange.
-  useEffect(() => {
+  // through react-aria's onOpenChange. Before paint, or the chips would flash
+  // the edits a cancelled menu left behind.
+  useLayoutEffect(() => {
     if (isOpen && isStaged) {
       setStaged(selectedValues);
     }
@@ -946,11 +970,7 @@ const FilterSelect = ({
               isOpen={isOpen}
               placeholder={placeholder ?? label}
               testId={testId}
-              onRemove={(value) =>
-                onChange(
-                  selectedValues.filter((selected) => selected !== value)
-                )
-              }
+              onRemove={handleChipRemove}
             />
           ) : (
             <TriggerButton
