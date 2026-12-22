@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-21T03:19:02Z",
+  "generatedAt": "2026-12-22T03:20:47Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "48920627538",
-      "sourceSha": "7917be8102460d7b8d8d5f685022bd995ba98441",
-      "recordedAt": "2026-12-12T03:23:07Z"
-    },
     {
       "runId": "49057680350",
       "sourceSha": "773fe88b448e2f843db02793908527725db32d80",
@@ -53,6 +48,11 @@
       "runId": "50715397990",
       "sourceSha": "350ca754e10f27f5993774bea4ea2954badc2989",
       "recordedAt": "2026-12-21T03:19:02Z"
+    },
+    {
+      "runId": "50955390369",
+      "sourceSha": "14ef24471dcc0c4ad9f35005368fb5ecff81754f",
+      "recordedAt": "2026-12-22T03:20:47Z"
     }
   ],
   "entries": {
@@ -94,6 +94,16 @@
       "file": "Features/AIMode/PersonaSettings.spec.ts",
       "title": "Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved",
       "lastSeenSha": "7a754be8082168320b709117f742d5409884c8fb",
+      "hardFailure": false
+    },
+    "chromium :: Features/ContextCenterDocument.spec.ts :: Context Center - Documents Page \u203a Folder pagination \u203a scrolling the bulk \"Move\" dropdown loads the next page and reveals the page-2 folder": {
+      "observations": [
+        "50955390369"
+      ],
+      "project": "chromium",
+      "file": "Features/ContextCenterDocument.spec.ts",
+      "title": "Context Center - Documents Page \u203a Folder pagination \u203a scrolling the bulk \"Move\" dropdown loads the next page and reveals the page-2 folder",
+      "lastSeenSha": "14ef24471dcc0c4ad9f35005368fb5ecff81754f",
       "hardFailure": false
     },
     "chromium :: Pages/CustomProperties.spec.ts :: Add update and delete custom properties for pipeline \u203a Create custom property and configure search for Pipeline": {
