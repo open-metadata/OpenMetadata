@@ -10,10 +10,13 @@
 #  limitations under the License.
 """The DuckDB connector against an attached Iceberg REST catalog."""
 
+from collections.abc import Callable, Iterator
 from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy import inspect, text
+from sqlalchemy.engine import Engine
+from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.exc import DBAPIError
 
 from ingestion.tests.integration.duckdb.conftest import DUCKDB_2
@@ -40,13 +43,28 @@ def lake_connection(endpoint: str, database: str | None = "lake", **catalog) -> 
     }
 
 
-def lake_inspector(endpoint: str, **catalog):
-    config = DuckDBConnectionConfig.model_validate(lake_connection(endpoint, **catalog))
-    return inspect(DuckDBConnection(config).client)
+@pytest.fixture
+def lake_engine(iceberg_endpoint) -> Iterator[Callable[..., Engine]]:
+    """Engines on the catalog, disposed after the test: each pooled connection holds a session with the catalog."""
+    engines: list[Engine] = []
+
+    def create(**catalog) -> Engine:
+        config = DuckDBConnectionConfig.model_validate(lake_connection(iceberg_endpoint, **catalog))
+        engines.append(DuckDBConnection(config).client)
+        return engines[-1]
+
+    yield create
+    for engine in engines:
+        engine.dispose()
 
 
 @pytest.fixture
-def source(iceberg_endpoint) -> DuckDBSource:
+def lake_inspector(lake_engine) -> Callable[..., Inspector]:
+    return lambda **catalog: inspect(lake_engine(**catalog))
+
+
+@pytest.fixture
+def source(iceberg_endpoint) -> Iterator[DuckDBSource]:
     config = {
         "type": "duckdb",
         "serviceName": "lake_duckdb",
@@ -56,20 +74,21 @@ def source(iceberg_endpoint) -> DuckDBSource:
     source = DuckDBSource.create(config, MagicMock(spec=OpenMetadata))
     for key, value in (("database_service", "lake_duckdb"), ("database", "lake"), ("database_schema", "sales")):
         source.context.get().upsert(key, value)
-    return source
+    yield source
+    source.engine.dispose()
 
 
-def test_schemas_and_tables_of_the_catalog_are_listed(iceberg_endpoint):
-    inspector = lake_inspector(iceberg_endpoint)
+def test_schemas_and_tables_of_the_catalog_are_listed(lake_inspector):
+    inspector = lake_inspector()
 
     assert inspector.get_schema_names() == ["empty", "sales"]
     assert inspector.get_table_names("sales") == ["orders"]
     assert inspector.get_table_names("empty") == []
 
 
-def test_columns_are_read_once_the_table_is_loaded(iceberg_endpoint):
+def test_columns_are_read_once_the_table_is_loaded(lake_inspector):
     """A freshly attached catalog reports one placeholder column per table until the table is loaded."""
-    columns = lake_inspector(iceberg_endpoint).get_columns("orders", "sales")
+    columns = lake_inspector().get_columns("orders", "sales")
 
     assert [column["name"] for column in columns] == ["order_id", "amount", "placed_at", "customer", "note"]
 
@@ -107,32 +126,27 @@ def test_not_null_and_column_comments_are_ingested(source):
 
 
 @needs_duckdb_2
-def test_iceberg_views_are_listed_with_their_definition(iceberg_endpoint):
-    inspector = lake_inspector(iceberg_endpoint)
+def test_iceberg_views_are_listed_with_their_definition(lake_inspector):
+    inspector = lake_inspector()
 
     assert inspector.get_view_names("sales") == ["big_orders"]
     assert "amount > 5" in inspector.get_view_definition("big_orders", "sales")
     assert [column["name"] for column in inspector.get_columns("big_orders", "sales")] == ["order_id", "amount"]
 
 
-def test_tables_can_be_queried_by_schema_and_name(iceberg_endpoint):
+def test_tables_can_be_queried_by_schema_and_name(lake_engine):
     """What the profiler and the sampler rely on: the catalog is the connection's current database."""
-    config = DuckDBConnectionConfig.model_validate(lake_connection(iceberg_endpoint))
-
-    with DuckDBConnection(config).client.connect() as conn:
+    with lake_engine().connect() as conn:
         assert conn.execute(text("SELECT count(*), sum(amount)::VARCHAR FROM sales.orders")).one() == (2, "14.99")
 
 
-def test_the_catalog_is_attached_read_only(iceberg_endpoint):
-    config = DuckDBConnectionConfig.model_validate(lake_connection(iceberg_endpoint))
-
-    with DuckDBConnection(config).client.connect() as conn, pytest.raises(DBAPIError, match="read-only"):
+def test_the_catalog_is_attached_read_only(lake_engine):
+    with lake_engine().connect() as conn, pytest.raises(DBAPIError, match="read-only"):
         conn.execute(text("CREATE TABLE sales.should_fail (x INTEGER)"))
 
 
-def test_oauth2_client_credentials_open_the_catalog(iceberg_endpoint):
+def test_oauth2_client_credentials_open_the_catalog(lake_inspector, iceberg_endpoint):
     inspector = lake_inspector(
-        iceberg_endpoint,
         oauth2ClientId="openmetadata",
         oauth2ClientSecret="not-checked-by-the-fixture",
         oauth2ServerUri=f"{iceberg_endpoint}/v1/oauth/tokens",
@@ -141,18 +155,15 @@ def test_oauth2_client_credentials_open_the_catalog(iceberg_endpoint):
     assert inspector.get_table_names("sales") == ["orders"]
 
 
-def test_a_refused_token_request_does_not_put_the_client_secret_in_the_error(iceberg_endpoint):
-    config = DuckDBConnectionConfig.model_validate(
-        lake_connection(
-            iceberg_endpoint,
-            oauth2ClientId="openmetadata",
-            oauth2ClientSecret="s3cr3t-value",
-            oauth2ServerUri=f"{iceberg_endpoint}/no-such-token-endpoint",
-        )
+def test_a_refused_token_request_does_not_put_the_client_secret_in_the_error(lake_engine, iceberg_endpoint):
+    engine = lake_engine(
+        oauth2ClientId="openmetadata",
+        oauth2ClientSecret="s3cr3t-value",
+        oauth2ServerUri=f"{iceberg_endpoint}/no-such-token-endpoint",
     )
 
     with pytest.raises(DBAPIError) as error:
-        DuckDBConnection(config).client.connect()
+        engine.connect()
 
     assert "no-such-token-endpoint" in str(error.value)
     assert "s3cr3t-value" not in str(error.value)

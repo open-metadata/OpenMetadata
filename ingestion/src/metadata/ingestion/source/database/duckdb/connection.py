@@ -247,7 +247,14 @@ def get_database_name(engine: Engine, connection: DuckDBConnectionConfig) -> str
         return connection.databaseName
     aliases = _aliases(connection)
     with engine.connect() as conn:
-        return next(name for name in conn.execute(DUCKDB_DATABASE_NAMES).scalars() if name not in aliases)
+        names = list(conn.execute(DUCKDB_DATABASE_NAMES).scalars())
+    # ATTACH IF NOT EXISTS skips an alias the opened database already has, which leaves no other name.
+    opened = next((name for name in names if name not in aliases), None)
+    if opened is None:
+        raise ValueError(
+            f"An attached catalog alias in {aliases} is also the name of the database the connection opens"
+        )
+    return opened
 
 
 def get_database_names(engine: Engine, connection: DuckDBConnectionConfig) -> list[str]:

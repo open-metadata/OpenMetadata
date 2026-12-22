@@ -228,6 +228,13 @@ def test_an_alias_cannot_take_the_name_of_the_opened_database(shop_db, other_db)
         get_database_names(DuckDBConnection(config).client, config)
 
 
+def test_an_alias_cannot_take_the_catalog_name_of_the_opened_file(shop_db, other_db):
+    config = connection_config(shop_db, attachedCatalogs=[{"alias": "shop", "path": str(other_db)}])
+
+    with pytest.raises(ValueError, match="alias"):
+        get_database_names(DuckDBConnection(config).client, config)
+
+
 def test_database_must_be_one_of_the_databases(shop_db, other_db):
     config = attached(shop_db, other_db, database="elsewhere")
 
