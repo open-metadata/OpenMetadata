@@ -518,6 +518,18 @@ public final class ChildChunkAccessRefresh {
           e.getMessage(),
           e);
       requeue(refresh, FAILED);
+    } catch (Error e) {
+      reportFailedBestEffort(refresh, e);
+      throw e;
+    }
+  }
+
+  // An error ends the task, but a claim counting this refresh must still hear that it ended.
+  private static void reportFailedBestEffort(Refresh refresh, Error cause) {
+    try {
+      requeue(refresh, FAILED);
+    } catch (Throwable reportFailure) {
+      cause.addSuppressed(reportFailure);
     }
   }
 

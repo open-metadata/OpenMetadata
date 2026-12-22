@@ -605,6 +605,70 @@ class ChildChunkAccessRefreshTest {
     assertEquals(1, missed("failed"));
   }
 
+  /**
+   * An error that ends a refresh still reports it as failed once, so a claim counting it can end,
+   * and the error itself is not swallowed.
+   */
+  @Test
+  void anErrorThatEndsARefreshReportsItFailedAndStillPropagates() {
+    List<RuntimeException> escaped = new ArrayList<>();
+    List<String> handedBack = new ArrayList<>();
+    ChildChunkAccessRefresh children =
+        new ChildChunkAccessRefresh(
+            () -> vectorService,
+            pages(List.of()),
+            (entities, operation, work) -> {
+              throw new OutOfMemoryError("no room to list the children");
+            },
+            (type, ids) -> List.of(),
+            asThePoolThreadRuns(escaped));
+
+    final OutOfMemoryError thrown =
+        assertThrows(
+            OutOfMemoryError.class,
+            () ->
+                children.schedule(
+                    Refresh.ofEntities(
+                        refs(table()),
+                        () -> handedBack.add("failed"),
+                        () -> handedBack.add("completed"),
+                        () -> handedBack.add("released"))));
+
+    assertEquals("no room to list the children", thrown.getMessage());
+    assertEquals(List.of("failed"), handedBack);
+    assertEquals(1, missed("failed"));
+  }
+
+  /** A report that fails while an error ends a refresh does not replace that error. */
+  @Test
+  void aReportThatFailsWhileAnErrorEndsARefreshDoesNotMaskTheError() {
+    List<RuntimeException> escaped = new ArrayList<>();
+    ChildChunkAccessRefresh children =
+        new ChildChunkAccessRefresh(
+            () -> vectorService,
+            pages(List.of()),
+            (entities, operation, work) -> {
+              throw new OutOfMemoryError("no room to list the children");
+            },
+            (type, ids) -> List.of(),
+            asThePoolThreadRuns(escaped));
+
+    final OutOfMemoryError thrown =
+        assertThrows(
+            OutOfMemoryError.class,
+            () ->
+                children.schedule(
+                    Refresh.ofEntities(
+                        refs(table()),
+                        () -> {
+                          throw new StackOverflowError("the report itself failed");
+                        },
+                        () -> {},
+                        () -> {})));
+
+    assertEquals("no room to list the children", thrown.getMessage());
+  }
+
   /** A refresh its thread is interrupted in, as at a stop, leaves the change on the retry queue. */
   @Test
   void anInterruptedRefreshGoesToTheRetryQueue() {

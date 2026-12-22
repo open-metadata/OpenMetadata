@@ -4816,6 +4816,28 @@ class SearchRepositoryBehaviorTest {
     }
   }
 
+  /**
+   * A chunk refresh that the replay's reconcile schedules for nested glossary terms keeps the row
+   * claimed after the reconcile reported, until every refresh of the replay, that one included, ran.
+   */
+  @Test
+  void aReplaysRowWaitsForTheNestedGlossaryRefreshItsReconcileScheduled() throws Exception {
+    try (ReplayedRow row =
+        new ReplayedRow(true, InlineChildChunkAccessRefresh::listingNothing, false)) {
+      row.schedulesNestedGlossaryRefresh = true;
+      row.replay();
+      final List<Runnable> queued = row.queuedRefreshes();
+      verify(row.queue, never()).deleteClaimed(any(), any(), any());
+
+      queued.subList(0, queued.size() - 1).forEach(Runnable::run);
+      verify(row.queue, never()).deleteClaimed(any(), any(), any());
+      queued.getLast().run();
+      verify(row.queue)
+          .deleteClaimed(
+              row.record.getEntityId(), row.record.getEntityFqn(), row.record.getClaimToken());
+    }
+  }
+
   /** A stop that cuts short a replay's queued chunk refresh gives its row back without an attempt. */
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
@@ -4865,6 +4887,8 @@ class SearchRepositoryBehaviorTest {
             1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(10), noThread -> null);
     private final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
     private final AtomicInteger reconciles = new AtomicInteger();
+    private final SearchRepository repo;
+    private boolean schedulesNestedGlossaryRefresh;
     private final ChildChunkAccessRefresh chunkAccess;
     private final EntityInterface<?> parent;
     private final SearchIndexRetryRecord record;
@@ -4884,7 +4908,7 @@ class SearchRepositoryBehaviorTest {
               .childAliases(List.of(Entity.TABLE))
               .indexMappingFile("/elasticsearch/%s/database_index_mapping.json")
               .build();
-      final SearchRepository repo =
+      repo =
           newRepository(
               Map.of(
                   Entity.DATABASE_SERVICE,
@@ -4898,7 +4922,14 @@ class SearchRepositoryBehaviorTest {
           repo,
           "inheritedReferences",
           new InheritedReferenceReconciler(
-              reconcile -> reconciles.incrementAndGet(), Runnable::run, Duration.ZERO));
+              reconcile -> {
+                reconciles.incrementAndGet();
+                if (schedulesNestedGlossaryRefresh) {
+                  scheduleNestedGlossaryRefresh(reconcile);
+                }
+              },
+              Runnable::run,
+              Duration.ZERO));
       chunkAccess = refresh.apply(inlineRefresh ? Runnable::run : waiting);
       setPrivateField(repo, "childChunkAccess", chunkAccess);
       final UUID parentId = UUID.randomUUID();
@@ -4942,6 +4973,36 @@ class SearchRepositoryBehaviorTest {
       if (!worker.propagateAfterRetry(parent, record)) {
         worker.completeClaim(record);
       }
+    }
+
+    /** The chunk refresh the replay's reconcile schedules for the glossary terms it wrote. */
+    @SuppressWarnings("unchecked")
+    private void scheduleNestedGlossaryRefresh(
+        final InheritedReferenceReconciler.Reconcile reconcile) {
+      try {
+        final Consumer<List<EntityReference>> nested =
+            (Consumer<List<EntityReference>>)
+                invokePrivateMethod(
+                    repo,
+                    "nestedChunkRefresh",
+                    new Class<?>[] {InheritedReferenceReconciler.Reconcile.class},
+                    new InheritedReferenceReconciler.Reconcile(
+                        Entity.GLOSSARY_TERM,
+                        reconcile.parents(),
+                        reconcile.fields(),
+                        reconcile.skipped()));
+        nested.accept(
+            List.of(
+                new EntityReference().withId(UUID.randomUUID()).withType(Entity.GLOSSARY_TERM)));
+      } catch (Exception e) {
+        throw new IllegalStateException(e);
+      }
+    }
+
+    List<Runnable> queuedRefreshes() {
+      final List<Runnable> queued = new ArrayList<>();
+      waiting.getQueue().drainTo(queued);
+      return queued;
     }
 
     void runRefreshes() {

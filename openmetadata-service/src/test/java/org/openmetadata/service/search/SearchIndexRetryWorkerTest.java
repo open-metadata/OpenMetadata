@@ -925,44 +925,6 @@ class SearchIndexRetryWorkerTest {
   }
 
   /**
-   * A chunk refresh that a replay's reconcile scheduled, such as one for nested glossary terms,
-   * keeps the row claimed after the reconcile finished, until the refresh reports.
-   */
-  @Test
-  void aReplaysRowWaitsForTheChunkRefreshItsReconcileScheduled() throws Exception {
-    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
-    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
-    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
-    when(queue.deleteClaimed(anyString(), anyString(), anyString())).thenReturn(1);
-    final SearchRepository searchRepository = mock(SearchRepository.class);
-    final AtomicReference<InheritedReferenceReconciler.ReplayClaim> claim = new AtomicReference<>();
-    when(searchRepository.propagateEntityAfterRetry(any(), any(), any()))
-        .thenAnswer(
-            invocation -> {
-              claim.set(invocation.getArgument(2));
-              return true;
-            });
-    final SearchIndexRetryWorker retryWorker =
-        new SearchIndexRetryWorker(collectionDAO, searchRepository);
-    final SearchIndexRetryRecord record = replayRecord(0);
-    retryWorker.propagateAfterRetry(entity(false), record);
-    final InheritedReferenceReconciler.ChunkRefreshReport nested =
-        new InheritedReferenceReconciler.Reconcile(
-                Entity.GLOSSARY_TERM,
-                List.of(
-                    InheritedReferenceReconciler.Parent.replayed(
-                        record.getEntityFqn(), claim.get())),
-                Set.of(Entity.FIELD_OWNERS),
-                Set.of())
-            .chunkRefresh();
-
-    claim.get().finished();
-    verify(queue, never()).deleteClaimed(anyString(), anyString(), anyString());
-    nested.completed().run();
-    verify(queue).deleteClaimed(record.getEntityId(), record.getEntityFqn(), REPLAY_CLAIM);
-  }
-
-  /**
    * A reconcile that a replay queued and that did not finish counts a failed attempt on the row it
    * was replayed from, rather than queueing a new row with no attempts, so a change whose reconcile
    * keeps failing ends FAILED at the attempt cap.
