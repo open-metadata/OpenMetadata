@@ -52,6 +52,7 @@ import { getEntityFQN } from '../../../../utils/FeedUtilsPure';
 import observabilityRouterClassBase from '../../../../utils/ObservabilityRouterClassBase';
 import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../../utils/PermissionsUtils';
+import { isLaterUpdate } from '../../../../utils/TaskListPureUtils';
 import { getTaskDisplayId } from '../../../../utils/TaskNavigationUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../../utils/useRequiredParams';
@@ -340,9 +341,15 @@ export const useTestCaseIncidentHeader = ({
       [incidentStateId, incidentTaskId].includes(status.stateId)
     ) {
       // The history is a cache. After a change made elsewhere it can be older
-      // than the status this hook fetched, which then stands.
+      // than the status this hook fetched, which then stands. A severity edit
+      // moves only updatedAt.
       setTestCaseStatusData((current) =>
-        (current?.timestamp ?? 0) > (status.timestamp ?? 0) ? current : status
+        isLaterUpdate(
+          current?.updatedAt ?? current?.timestamp,
+          status.updatedAt ?? status.timestamp
+        )
+          ? current
+          : status
       );
       // Refresh the open-task count on any transition: resolving closes a task and
       // reopening opens one, so gating on Resolved left the tab badge stale after reopen.

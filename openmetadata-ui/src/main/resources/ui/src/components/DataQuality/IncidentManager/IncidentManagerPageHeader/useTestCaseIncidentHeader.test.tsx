@@ -377,6 +377,36 @@ describe('useTestCaseIncidentHeader', () => {
     ).toBe(expected);
   });
 
+  // A severity edit rewrites the same record and moves only its updatedAt.
+  it('keeps a fetched severity edited after the cached copy', async () => {
+    const record = {
+      id: 'status',
+      stateId: MOCK_TASK_DATA[1].id,
+      timestamp: 1,
+      testCaseResolutionStatusType: 'Ack',
+    };
+    (getListTestCaseIncidentByStateId as jest.Mock).mockResolvedValueOnce({
+      data: [{ ...record, updatedAt: 2, severity: Severities.Severity1 }],
+    });
+    const cached = [
+      { ...record, updatedAt: 1, severity: Severities.Severity2 },
+    ];
+    const history = useIncidentHistory as jest.Mock;
+    const original = history.getMockImplementation();
+    history.mockImplementation(() => ({
+      statuses: cached,
+      addStatuses: mockAddStatuses,
+    }));
+
+    const { result } = renderIncidentHeaderHook();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    history.mockImplementation(original);
+
+    expect(result.current.testCaseStatusData?.severity).toBe(
+      Severities.Severity1
+    );
+  });
+
   it('handleSeverityUpdate should patch the incident and update the provider', async () => {
     const { result } = renderIncidentHeaderHook();
 

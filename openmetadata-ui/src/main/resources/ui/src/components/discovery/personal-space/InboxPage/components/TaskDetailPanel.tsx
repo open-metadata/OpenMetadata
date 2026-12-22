@@ -793,9 +793,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
           onResolved?.(resolved);
         }
         // Only a workflow transition can be echoed back by a lagging engine.
-        if (staysInStage) {
-          void loadTask();
-        } else if (action.transition) {
+        if (action.transition && !staysInStage) {
           void syncTransitionsAfter(action.id);
         }
       } catch (error) {
@@ -814,7 +812,6 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     [
       task,
       formSchema,
-      loadTask,
       onResolved,
       onTaskUpdated,
       queryClient,
