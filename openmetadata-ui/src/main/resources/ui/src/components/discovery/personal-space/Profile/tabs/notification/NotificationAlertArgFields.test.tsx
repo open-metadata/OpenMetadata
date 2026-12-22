@@ -32,28 +32,43 @@ jest.mock('@openmetadata/ui-core-components', () => ({
       .mockImplementation(
         ({
           children,
+          filterOption,
           isLoading,
           items,
           onSearchChange,
           selectedItems,
           ...props
-        }) => (
-          <div {...props}>
-            <input
-              data-testid="search-input"
-              onChange={(event) => onSearchChange?.(event.target.value)}
-            />
-            {isLoading ? <span role="status" /> : null}
-            {(isLoading ? [] : items)?.map(
-              (item: { id: string; label: string }) => children(item)
-            )}
-            {selectedItems?.map((item: { id: string; label: string }) => (
-              <span data-testid={`chip-${item.id}`} key={item.id}>
-                {item.label}
-              </span>
-            ))}
-          </div>
-        )
+        }) => {
+          // Filters like core: by label unless the caller passes filterOption.
+          const [text, setText] = jest.requireActual('react').useState('');
+          const visible = (isLoading ? [] : items ?? []).filter(
+            (item: { id: string; label: string }) =>
+              filterOption
+                ? filterOption(item, text)
+                : item.label.toLowerCase().includes(text.toLowerCase())
+          );
+
+          return (
+            <div {...props}>
+              <input
+                data-testid="search-input"
+                onChange={(event) => {
+                  setText(event.target.value);
+                  onSearchChange?.(event.target.value);
+                }}
+              />
+              {isLoading ? <span role="status" /> : null}
+              {visible.map((item: { id: string; label: string }) =>
+                children(item)
+              )}
+              {selectedItems?.map((item: { id: string; label: string }) => (
+                <span data-testid={`chip-${item.id}`} key={item.id}>
+                  {item.label}
+                </span>
+              ))}
+            </div>
+          );
+        }
       ),
     {
       Item: jest
@@ -197,6 +212,34 @@ describe('NotificationAlertArgFields', () => {
     });
 
     expect(searchQuery).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows every server match, even when its label does not contain the typed text', async () => {
+    (searchQuery as jest.Mock).mockClear().mockResolvedValue({
+      hits: {
+        hits: [
+          {
+            _source: {
+              fullyQualifiedName: 'ada',
+              name: 'ada',
+              displayName: 'Ada Lovelace',
+            },
+          },
+        ],
+      },
+    });
+    await act(async () => {
+      render(<Wrapper argument="userList" />);
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByTestId('search-input'), {
+        target: { value: 'ada.l' },
+      });
+    });
+
+    expect(screen.getByText('Ada Lovelace')).toBeInTheDocument();
+
+    (searchQuery as jest.Mock).mockResolvedValue({ hits: { hits: [] } });
   });
 
   it('shows loading instead of the previous results from the keystroke and drops an answer the user typed past', async () => {

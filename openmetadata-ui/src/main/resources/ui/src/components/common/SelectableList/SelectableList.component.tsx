@@ -329,6 +329,7 @@ export const SelectableList = ({
           removeMargin
           placeholder={searchPlaceholder ?? t('label.search')}
           searchBarDataTestId={searchBarDataTestId}
+          typingInterval={0}
           onSearch={handleSearchInput}
         />
       </div>

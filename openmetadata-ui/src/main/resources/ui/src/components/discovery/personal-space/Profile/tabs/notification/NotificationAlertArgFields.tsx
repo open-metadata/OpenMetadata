@@ -176,6 +176,7 @@ function AlertAsyncAutocomplete({
   return (
     <Box className="tw:contents" data-testid={dataTestId}>
       <Autocomplete
+        filterOption={() => true}
         isDisabled={isDisabled}
         isLoading={isSearching}
         items={resultItems}

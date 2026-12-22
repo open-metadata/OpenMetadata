@@ -13,6 +13,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MOCK_TABLE } from '../../mocks/TableData.mock';
 import { postQuery } from '../../rest/queryAPI';
+import { searchQuery } from '../../rest/searchAPI';
 import AddQueryPage from './AddQueryPage.component';
 
 jest.mock('@openmetadata/ui-core-components', () => {
@@ -20,22 +21,45 @@ jest.mock('@openmetadata/ui-core-components', () => {
   const Autocomplete = ({
     'data-testid': testId,
     entityLabel,
+    filterOption,
     isLoading,
+    items = [],
     onSearchChange,
   }: {
     'data-testid': string;
     entityLabel?: string;
+    filterOption?: (item: { label: string }, text: string) => boolean;
     isLoading?: boolean;
+    items?: { id: string; label: string }[];
     onSearchChange: (text: string) => void;
-  }) => (
-    <input
-      aria-label={testId}
-      data-entity-label={entityLabel}
-      data-loading={String(Boolean(isLoading))}
-      data-testid={testId}
-      onChange={(event) => onSearchChange(event.target.value)}
-    />
-  );
+  }) => {
+    // Filters like core: by label unless the caller passes filterOption.
+    const [text, setText] = jest.requireActual('react').useState('');
+
+    return (
+      <>
+        <input
+          aria-label={testId}
+          data-entity-label={entityLabel}
+          data-loading={String(Boolean(isLoading))}
+          data-testid={testId}
+          onChange={(event) => {
+            setText(event.target.value);
+            onSearchChange(event.target.value);
+          }}
+        />
+        {items
+          .filter((item) =>
+            filterOption
+              ? filterOption(item, text)
+              : item.label.toLowerCase().includes(text.toLowerCase())
+          )
+          .map((item) => (
+            <span key={item.id}>{item.label}</span>
+          ))}
+      </>
+    );
+  };
   Autocomplete.Item = actual.Autocomplete.Item;
 
   return { ...actual, Autocomplete };
@@ -130,6 +154,25 @@ describe('AddQueryPage test', () => {
     });
 
     expect(picker).toHaveAttribute('data-loading', 'true');
+  });
+
+  it('shows every table the search returns, even when its name does not contain the typed text', async () => {
+    (searchQuery as jest.Mock).mockResolvedValue({
+      hits: {
+        hits: [{ _source: { id: 'orders-id', displayName: 'Sales Ledger' } }],
+      },
+    });
+    render(<AddQueryPage {...mockProps} />);
+
+    const picker = await screen.findByTestId('query-used-in');
+    await act(async () => {
+      fireEvent.change(picker, { target: { value: 'shop.orders' } });
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+    });
+
+    expect(await screen.findByText('Sales Ledger')).toBeInTheDocument();
   });
 
   it('requires a query before saving', async () => {

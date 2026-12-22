@@ -119,6 +119,7 @@ const FQNListSelect = ({
       <Autocomplete
         aria-label={placeholder}
         data-testid={testId}
+        filterOption={() => true}
         hint={hint}
         icon={null}
         isDisabled={isDisabled}

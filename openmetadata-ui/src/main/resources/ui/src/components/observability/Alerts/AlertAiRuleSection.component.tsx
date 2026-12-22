@@ -402,6 +402,7 @@ const AiArgumentAutocomplete = ({
       <Autocomplete
         aria-label={isLabelHidden ? label : undefined}
         data-testid={testId ?? `${argument}-autocomplete`}
+        filterOption={() => true}
         hint={error}
         isDisabled={isViewOnly}
         isInvalid={Boolean(error)}

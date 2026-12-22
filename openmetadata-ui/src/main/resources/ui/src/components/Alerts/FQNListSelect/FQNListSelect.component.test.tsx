@@ -68,6 +68,22 @@ describe('FQNListSelect', () => {
     );
   });
 
+  it('shows every server match, even when its label does not contain the typed text', async () => {
+    api.mockResolvedValueOnce([
+      { value: 'service.orders', label: 'Sales Ledger' },
+    ]);
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    render(<Controlled />);
+    await user.type(screen.getByRole('combobox', { name: 'FQN' }), 'orders');
+    await act(async () => {
+      jest.advanceTimersByTime(400);
+    });
+
+    expect(
+      await screen.findByRole('option', { name: 'Sales Ledger' })
+    ).toBeInTheDocument();
+  });
+
   it('shows loading instead of the previous results from the keystroke and ignores an answer the user typed past', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     render(<Controlled />);

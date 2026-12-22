@@ -304,6 +304,7 @@ const AddQueryPage = () => {
                         aria-label={t('label.query-used-in')}
                         data-testid="query-used-in"
                         entityLabel={t('label.table-plural')}
+                        filterOption={() => true}
                         isLoading={isSearchingTables}
                         items={tableItems}
                         placeholder={t('label.please-select-entity', {
