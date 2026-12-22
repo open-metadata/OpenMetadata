@@ -15,6 +15,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
@@ -39,16 +40,18 @@ import org.openmetadata.schema.entity.ai.McpTransportType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.jdbi3.MigrationDAO;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
-import org.openmetadata.service.migration.utils.v220.McpServerConnectionMaskMigration;
+import org.openmetadata.service.migration.utils.DataMigrationStep;
+import org.openmetadata.service.migration.utils.v213.McpServerConnectionMaskMigration;
 
 /**
- * Runs the 2.2.0 step on both databases: a server saved before it, and its version, end up holding
+ * Runs the 2.1.3 step on both databases: a server saved before it, and its version, end up holding
  * only the mask. ADR:2026-12-15-an-mcp-servers-connection-is-stored-masked
  *
  * <p>The step names its tables, so it runs on a scratch database holding tables of the same names,
  * seeded with the row the API stored for this test's server and the plaintext connection a server
- * before 2.2.0 saved. The server's own tables are only read, for this test's row.
+ * before 2.1.3 saved. The server's own tables are only read, for this test's row.
  */
 class McpServerConnectionMaskMigrationIT {
   private static final String SERVICE = "mcp-it-mask-migration-svc";
@@ -80,6 +83,18 @@ class McpServerConnectionMaskMigrationIT {
           assertTrue(once.contains("GITHUB_TOKEN"), "env names stay");
           assertEquals(once, storedRows(handle, server.getId()), "a second run changes nothing");
         });
+  }
+
+  /** The server runs the step in 2.1.3, the version a 2.1 database runs it in. */
+  @Test
+  void theServerRunsTheStepIn213() {
+    assumeFalse(OssTestServer.isExternalMode(), "Reads the embedded server's database");
+    final String marker =
+        DataMigrationStep.markerFor("2.1.3", McpServerConnectionMaskMigration.STEP_NAME);
+
+    assertNotNull(
+        TestSuiteBootstrap.getJdbi().onDemand(MigrationDAO.class).getSqlQuery("2.1.3", marker),
+        marker);
   }
 
   private static McpServer createServer(String name) throws Exception {
@@ -114,7 +129,7 @@ class McpServerConnectionMaskMigrationIT {
                     .one());
   }
 
-  /** The stored server with the connection a server before 2.2.0 saved as it was given. */
+  /** The stored server with the connection a server before 2.1.3 saved as it was given. */
   private static String withPlaintextConnection(String json) {
     final ObjectNode server = (ObjectNode) JsonUtils.readTree(json);
     server.set(
@@ -142,7 +157,7 @@ class McpServerConnectionMaskMigrationIT {
             + " NOT NULL, PRIMARY KEY (id, extension))");
   }
 
-  /** The row and a version, the way a server before 2.2.0 saved them. */
+  /** The row and a version, the way a server before 2.1.3 saved them. */
   private static void seed(Handle handle, UUID id, String json) {
     final String value =
         ScratchDatabase.dialect() == ConnectionType.POSTGRES ? "CAST(:json AS JSONB)" : ":json";

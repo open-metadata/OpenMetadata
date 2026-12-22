@@ -7,7 +7,7 @@ user-invocable: true
 # Test plan
 
 Rules: `.claude/rules/java-tests.md` (E1 to E13, U1 to U5, I13 to I20) and
-`.claude/rules/java-it.md` (R1 to R9, R2a, R2b, I1 to I12, I21, I22). Triage patterns P0 to P17:
+`.claude/rules/java-it.md` (R1 to R9, R2a to R2c, I1 to I12, I21, I22). Triage patterns P0 to P17:
 `openmetadata-integration-tests/IT_PLAYBOOK.md`.
 
 1. List the behaviours. Read the diff (`git diff origin/main...HEAD`). Write one sentence for each

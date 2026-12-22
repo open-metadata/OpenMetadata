@@ -1,7 +1,9 @@
 # Backend tests follow the RFC rules, each stated once
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-18 (initial)
+- **Revisions:** v1 2026-12-18 (initial) · v2 2026-12-22 (R2c: an IT may count its own requests'
+  statements; R2 is enforced on a frozen baseline) · v3 2026-12-22 (U1 replaces our own I/O
+  adapters, not third-party types)
 - **Deciders:** Adrià Manero
 - **Guard:** `scripts/harness/check_rule_alignment.py` (check 12 of `make harness-check`), reviewer
 - **Related:** #39679, ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane,
@@ -20,7 +22,7 @@ have to live in the repository. A rule stated in two places drifts, so each is s
 
 - `.claude/rules/java-tests.md` states the rules for every test (E1 to E13), for unit tests and the whole suite
   (U1 to U5), and how they apply here (I13 to I20). It loads on every Java test file, ITs included.
-- `.claude/rules/java-it.md` states the IT rules: R1 to R9, the exceptions R2a and R2b, and how to meet them on
+- `.claude/rules/java-it.md` states the IT rules: R1 to R9, the exceptions R2a to R2c, and how to meet them on
   today's shared server (I1 to I12, I21, I22). It loads in the IT module, next to `java-tests.md`.
 - R1 to R9, U1 to U5 and E1 to E11 copy RFC section 4 word for word (for E, the "What you do"
   column). A number in parentheses such as (3.4) is an RFC section.
@@ -39,7 +41,9 @@ have to live in the repository. A rule stated in two places drifts, so each is s
 - I1 to I22 are repository rules. None changes an RFC rule; each says how to meet one until its
   kit, check or report exists, or how one applies here.
 - E12 and E13 are added rules.
-- R2 has two exceptions: R2a (a row no API can produce) and R2b (store tests).
+- U1 is reworded (v3): the RFC's version reversed its own sources.
+- R2 has three exceptions: R2a (a row no API can produce), R2b (store tests) and R2c (what a
+  request costs).
 - I17: a seam not on the RFC 3.6 list needs a decision record here, where U5 asks for a change to
   the RFC.
 - RFC 4.4 and 4.6 make the playbook the one source that rule files copy. Here the rule files are
@@ -98,6 +102,8 @@ There is no formal standard for when a test is worth having. Google, Microsoft a
 - **R2a.** the data contract legacy-suite tests, which kept an in-process seed alive with no owner
   of when it could go
 - **R2b.** Fowler, "IntegrationTest" (narrow integration tests) and "ContractTest"
+- **R2c.** repo: the SQL query budget ITs (#41138, #41141), such as `OntologyShapeCheckReadsIT`,
+  which can only see a request's statements from inside the server
 - **I1.** a deployed alert or workflow is a scheduled consumer that reads every event of its entity
   types, whoever wrote them; a name filter stops it sending, not reading
 - **I7.** CI failures of `RdfResourceIT` and `DomainIsolationIT` that said only "lambda expression
@@ -132,7 +138,11 @@ Sources: Google, *Software Engineering at Google*, chapters [11](https://abseil.
 
 - **R1.** triage (5.6) and review
 - **R2.** ArchUnit: no class in `org.openmetadata.it..`, outside `org.openmetadata.it.tests..`
-  (legacy) and `org.openmetadata.it.kit..`, depends on `org.openmetadata.service..`
+  (legacy) and `org.openmetadata.it.kit..`, depends on `org.openmetadata.service..`. Built for
+  today: the guardrail's `no_service_internals` rule freezes every `*IT` class that reaches into
+  the server beyond `Entity`'s constants (ADR:2026-12-20-java-test-guardrails-freeze-legacy-debt)
+- **R2c.** the R2 check, since `QueryCounter` lives in the kit; review for an assertion on a count
+  that grows with the data
 - **R3.** a guard in the client refuses writes to persona ids and to ids outside the namespace
 - **R4.** review; ArchUnit flags unfiltered totals in new ITs (best effort)
 - **R5.** the client refuses world-wide writes in a world that is not sequential
@@ -154,7 +164,7 @@ Sources: Google, *Software Engineering at Google*, chapters [11](https://abseil.
   the author answers each line or branch in the test plan, and the reviewer reads the list against
   the plan. Built.
 
-All rules block the PR. Frozen baselines today: 346 files with `MockedStatic`, 137 with `setAccessible(true)`, 37 with `Thread.sleep`, 181 with `@Isolated`, 176 classes that lock the shared server, 564 IT files importing service internals, 22 test files in production package names, 63 `BaseEntityIT` subclasses, 102 files using `SharedEntities`, 16 `*ForTest` setters, 48 `getInstance()` singletons, 16 `@VisibleForTesting` uses on public, protected or private members (the other 65 sit on package-private members, as U5 allows).
+All rules block the PR. Frozen baselines today: 346 files with `MockedStatic`, 137 with `setAccessible(true)`, 37 with `Thread.sleep`, 181 with `@Isolated`, 176 classes that lock the shared server, 504 IT classes reaching into the server beyond `Entity`'s constants, 22 test files in production package names, 63 `BaseEntityIT` subclasses, 102 files using `SharedEntities`, 16 `*ForTest` setters, 48 `getInstance()` singletons, 16 `@VisibleForTesting` uses on public, protected or private members (the other 65 sit on package-private members, as U5 allows).
 
 ## Consequences
 
@@ -162,3 +172,37 @@ A rule changes in one place, and the check flags a second copy. The I rules carr
 ends them (the kit, the conformance check, the cost report), so the rule files shrink as the RFC's
 pieces land. The checks only warn, like every harness check; review holds the line until the
 RFC's ArchUnit checks exist.
+
+## Amendment
+
+v2 (2026-12-22): R2 gains a third exception, R2c (what a request costs).
+
+- Why: some behaviour is the cost of a request, such as "one check and forty run the same SQL
+  statements". No API returns that, so the test can only see it from inside the server. Without
+  R2c every such test breaks R2, and 19 ITs already count statements this way.
+- What R2c allows: counting the statements of the test's own requests, and evicting the test's
+  own entities from the server's caches before counting, so an earlier request cannot change the
+  count. Nothing else in the server may be read or changed.
+- What it asks: the assertion is that the count does not grow with the data. A count pinned to an
+  exact number also breaks whenever a legitimate change adds a read, as #40913 did to
+  `OntologyShapeCheckReadsIT` by reading the reviewers a test suite passes down.
+- Not a measurement under I10: the count is deterministic, so the test gates like any other IT.
+- Interim, until the kit has `QueryCounter`: `SqlQueryCounter.forRequests(fragment)` and
+  `ServerCaches.evict`, for the test's own ids. Both live in `org.openmetadata.it.util`, so a test
+  that uses them imports nothing from the server.
+- R2 is now enforced: the guardrail's `no_service_internals` rule freezes the 504 IT classes that
+  reach into the server today, and fails any new one. `Entity`'s constants stay allowed until the
+  kit has its own, because they are type and field names, not internals. The record said 564
+  files were frozen before any check froze them; the count is now the guardrail's.
+
+v3 (2026-12-22): U1 replaces our own I/O adapters, not third-party types.
+
+- Why: U1 read "Mockito only at boundaries we do not own", copied from the RFC. Its sources say
+  the reverse: Freeman and Pryce, "Only mock types that you own"; Google Testing on the Toilet,
+  "Don't Mock Types You Don't Own". A mock of a third-party type encodes guesses about code we do
+  not control.
+- What U1 asks now: a third-party system sits behind an adapter we own; unit tests replace that
+  adapter (a fake, else a mock), and the adapter is tested once against the real system (R2b). Our
+  own in-memory logic still runs real, and a fake still beats a mock.
+- Found on #41023, whose tests replace `SearchRepository` and `SearchGateway`, our adapter to the
+  search engine. The RFC page is corrected to match.

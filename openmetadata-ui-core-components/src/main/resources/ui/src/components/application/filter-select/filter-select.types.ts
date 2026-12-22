@@ -40,7 +40,8 @@ export type FilterSelectTriggerVariant = 'button' | 'chip' | 'input';
 /**
  * How the input-variant trigger echoes a multi selection: 'count' (default)
  * renders a count badge; 'chips' renders each value as a removable chip in
- * the field. Removing a chip commits through onChange immediately.
+ * the field. Removing a chip commits through onChange immediately, except in
+ * an open staged filter, where it waits for Apply like any other edit.
  */
 export type FilterSelectTriggerDisplay = 'count' | 'chips';
 

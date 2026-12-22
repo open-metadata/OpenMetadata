@@ -58,11 +58,10 @@ const save = () => userEvent.click(page.getByTestId('save-test-definition'));
 
 const mount = async (persona: Persona = ADMIN) => {
   servePersona(persona);
-  const server = serveTestDefinitions([
-    USER_DEFINITION,
-    SYSTEM_DEFINITION,
-    EXTERNAL_DEFINITION,
-  ]);
+  const server = serveTestDefinitions(
+    [USER_DEFINITION, SYSTEM_DEFINITION, EXTERNAL_DEFINITION],
+    persona
+  );
   await renderWithToasts('/test-library', persona.user);
 
   await expect

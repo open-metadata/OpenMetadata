@@ -24,6 +24,7 @@ import { servePickers } from '../entity-matrix/entityMatrix';
 import { DOMAINS } from '../fixtures/domains';
 import { uid } from '../fixtures/entities';
 import { EntityServer, serveEntity } from '../fixtures/entityPage';
+import { cursorPage } from '../fixtures/paging';
 import { Persona, servePersona } from '../fixtures/personas';
 import { SearchCorpus } from '../fixtures/search';
 import { worker } from '../msw';
@@ -127,8 +128,9 @@ export const openTagPage = async (tag: Tag, persona: Persona) => {
  * A classification's page: the classification (by name, PATCH) in the left
  * list, its `tags` (PATCH applied, POST appended), and its CSV export job.
  * `others` are further classifications in the left list, each with its tags;
- * the tag list answers by its `parent`. Returns the classification server
- * plus the tag lists asked for, the tag writes and the exports sent.
+ * the tag list answers by its `parent`, cursor-paged like the server's.
+ * Returns the classification server plus the tag lists asked for, the tag
+ * writes and the exports sent.
  */
 export const serveClassificationPage = (
   persona: Persona,
@@ -167,14 +169,16 @@ export const serveClassificationPage = (
       });
     }),
     http.get('/api/v1/tags', ({ request }) => {
-      const params = new URL(request.url).searchParams;
-      tagLists.push(params);
-      const parent = params.get('parent');
-      const data = stored.filter(
-        (t) => !parent || t.classification?.name === parent
-      );
+      const url = new URL(request.url);
+      tagLists.push(url.searchParams);
+      const parent = url.searchParams.get('parent');
 
-      return HttpResponse.json({ data, paging: { total: data.length } });
+      return HttpResponse.json(
+        cursorPage(
+          stored.filter((t) => !parent || t.classification?.name === parent),
+          url
+        )
+      );
     }),
     http.patch('/api/v1/tags/:id', async ({ params, request }) => {
       const ops = (await request.json()) as Operation[];

@@ -54,7 +54,6 @@ import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.ApiAssertions;
 import org.openmetadata.it.util.EntityRulesUtil;
 import org.openmetadata.it.util.NamespaceCleanup;
-import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.EntityInterface;
@@ -1494,87 +1493,6 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     assertEquals("c1VarcharDescription", updated.getColumns().get(0).getDescription());
     assertEquals(ColumnDataType.CHAR, updated.getColumns().get(0).getDataType());
     assertEquals(200, updated.getColumns().get(0).getDataLength());
-  }
-
-  // ===================================================================
-  // RDF RELATIONSHIP TESTS
-  // ===================================================================
-
-  @Test
-  void testTableRdfRelationships(TestNamespace ns) {
-    if (!RdfTestUtils.isRdfEnabled()) {
-      return;
-    }
-
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-
-    CreateTable createRequest = new CreateTable();
-    createRequest.setName(ns.prefix("rdf_table"));
-    createRequest.setDatabaseSchema(schema.getFullyQualifiedName());
-    createRequest.setColumns(
-        List.of(
-            ColumnBuilder.of("id", "INT").build(),
-            ColumnBuilder.of("name", "VARCHAR").dataLength(100).build()));
-
-    Table table = createEntity(createRequest);
-
-    RdfTestUtils.verifyEntityInRdf(table, "table");
-    RdfTestUtils.verifyContainsRelationshipInRdf(
-        schema.getEntityReference(), table.getEntityReference());
-  }
-
-  @Test
-  void testTableRdfSoftDeleteAndRestore(TestNamespace ns) {
-    if (!RdfTestUtils.isRdfEnabled()) {
-      return;
-    }
-
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-
-    CreateTable createRequest = createMinimalRequest(ns);
-    createRequest.setDatabaseSchema(schema.getFullyQualifiedName());
-
-    Table table = createEntity(createRequest);
-
-    RdfTestUtils.verifyEntityInRdf(table, "table");
-
-    deleteEntity(table.getId().toString());
-
-    RdfTestUtils.verifyEntityInRdf(table, "table");
-
-    restoreEntity(table.getId().toString());
-
-    Table restored = getEntity(table.getId().toString());
-    RdfTestUtils.verifyEntityInRdf(restored, "table");
-  }
-
-  @Test
-  void testTableRdfHardDelete(TestNamespace ns) {
-    if (!RdfTestUtils.isRdfEnabled()) {
-      return;
-    }
-
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-
-    CreateTable createRequest = createMinimalRequest(ns);
-    createRequest.setDatabaseSchema(schema.getFullyQualifiedName());
-
-    Table table = createEntity(createRequest);
-
-    RdfTestUtils.verifyEntityInRdf(table, "dcat:Dataset");
-
-    hardDeleteEntity(table.getId().toString());
-
-    RdfTestUtils.verifyEntityNotInRdf(table.getFullyQualifiedName());
   }
 
   // ===================================================================

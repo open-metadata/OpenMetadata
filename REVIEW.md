@@ -585,7 +585,7 @@ Severity:
 - 🔴 A test of the wrong kind in the merge-queue lanes (a benchmark, a test that needs no server);
   a lane or kind tag on a method; an IT taken out of the merge queue because it is slow (R1, I10).
 - 🔴 A new test that matches a playbook pattern P1 to P17 (`openmetadata-integration-tests/IT_PLAYBOOK.md`,
-  section 3), unless an interim rule allows its shape (E3, I5, I10, R2a, R2b).
+  section 3), unless an interim rule allows its shape (E3, I5, I10, R2a, R2b, R2c).
 - 🟡 Over-testing (E1, E3, E5): name the test to drop or merge.
 - 🟡 Logic in a test or an unclear failure message (E8), including an unnamed wait (I7); large data
   without a reason (E10); a parameterized case with no name for its case, or a one-case
