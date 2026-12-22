@@ -118,9 +118,10 @@ class DataProductOdpsContractIT {
 
     JsonNode doc = YAML.readTree(exportYaml(product));
 
-    doc.path("product")
-        .path("details")
-        .forEach(details -> assertEquals("sunset", details.path("status").asText()));
+    assertEquals(
+        "sunset",
+        doc.path("product").path("details").path("en").path("status").asText(),
+        "a Deprecated product exports the ODPS status sunset");
   }
 
   @Test

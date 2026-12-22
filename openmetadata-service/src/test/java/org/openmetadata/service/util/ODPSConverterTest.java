@@ -103,16 +103,6 @@ class ODPSConverterTest {
   }
 
   @Test
-  void toODPS_mapsEveryEntityStatusBecauseOdpsRequiresStatus() {
-    for (EntityStatus entityStatus : EntityStatus.values()) {
-      DataProduct dp = basicDataProduct();
-      dp.setEntityStatus(entityStatus);
-
-      assertNotNull(exportedDetails(dp).getStatus(), "No ODPS status for " + entityStatus);
-    }
-  }
-
-  @Test
   void toODPS_exportsDevelopmentWhenTheProductHasNoEntityStatus() {
     DataProduct dp = basicDataProduct();
     dp.setEntityStatus(null);

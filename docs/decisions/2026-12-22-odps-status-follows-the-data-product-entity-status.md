@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-22 (initial)
 - **Deciders:** Ram Narayan Balaji, Pere Miquel Brull
-- **Guard:** `ODPSConverterTest`, `DataProductIndexMappingTest`, `DataProductResourceIT`
+- **Guard:** `ODPSConverterTest`, `DataProductIndexMappingTest`, `DataProductOdpsContractIT`, `DataProductLifecycleStageMigrationIT`
 - **Related:** [#38967](https://github.com/open-metadata/OpenMetadata/issues/38967);
   ADR:2026-12-01-odps-export-defaults-a-missing-data-product-type-to-dataset
 
