@@ -18,6 +18,7 @@ import {
   redirectToHomePage,
 } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
+import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 
 // Regression coverage for the Sentry N+1 on the Relations Graph tab.
 // Before: opening the tab on a term with cross-glossary relatedTerms fanned
@@ -108,12 +109,15 @@ test.describe('Glossary Relations Graph — N+1 regression guard', () => {
 
     // The term-scoped graph loads the term's neighbourhood, cross-glossary
     // terms included, from one paged relationsGraph call (#40924).
-    const relationsGraphResponse = page.waitForResponse((response) =>
-      response
-        .url()
-        .includes(
-          `/api/v1/glossaryTerms/${termInA.responseData.id}/relationsGraph`
-        )
+    const relationsGraphResponse = waitForResponseWithStatus(
+      page,
+      (response) =>
+        response
+          .url()
+          .includes(
+            `/api/v1/glossaryTerms/${termInA.responseData.id}/relationsGraph`
+          ),
+      'ok'
     );
     await page.getByRole('tab', { name: 'Relations Graph' }).click();
     await expect(page.getByTestId('ontology-explorer')).toBeVisible();
