@@ -130,9 +130,13 @@ test.describe(
       const { apiContext, afterAction } = await performAdminLogin(browser);
       try {
         await settleAll(
-          [viewResultsUser, tableEditResultsUser]
-            .filter((user) => user.responseData.id)
-            .map((user) => user.delete(apiContext))
+          [viewResultsUser, tableEditResultsUser].reduce<Promise<unknown>[]>(
+            (deletes, user) =>
+              user.responseData.id
+                ? [...deletes, user.delete(apiContext)]
+                : deletes,
+            []
+          )
         );
       } finally {
         await afterAction();

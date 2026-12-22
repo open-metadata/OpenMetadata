@@ -400,10 +400,14 @@ test.describe('Context Center Permissions', () => {
           deleteAllUser,
           allPermissionUser,
           earlyAlphabetUser,
-        ]
+        ].reduce<Promise<unknown>[]>(
           // beforeAll can fail before it reaches every user.
-          .filter((user) => user?.responseData.id)
-          .map((user) => user.delete(apiContext))
+          (deletes, user) =>
+            user?.responseData.id
+              ? [...deletes, user.delete(apiContext)]
+              : deletes,
+          []
+        )
       );
     } finally {
       await afterAction();
