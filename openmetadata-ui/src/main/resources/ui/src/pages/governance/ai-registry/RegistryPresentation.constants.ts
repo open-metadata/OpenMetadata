@@ -88,6 +88,9 @@ export function getRegistryStatusColor(status: string) {
   if (status === 'In Review') {
     return 'warning';
   }
+  if (status === 'Draft' || status === 'Unprocessed') {
+    return 'gray';
+  }
 
   return getEntityStatusBadgeConfig(status).color;
 }
