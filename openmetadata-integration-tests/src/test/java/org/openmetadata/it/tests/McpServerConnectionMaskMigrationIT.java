@@ -39,14 +39,14 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
-import org.openmetadata.service.migration.utils.v220.McpServerConnectionMaskMigration;
+import org.openmetadata.service.migration.utils.v213.McpServerConnectionMaskMigration;
 import org.openmetadata.service.util.EntityUtil;
 
 /**
- * Runs the 2.2.0 step on the shared database: a server saved before it, and its version, end up
+ * Runs the 2.1.3 step on the shared database: a server saved before it, and its version, end up
  * holding only the mask. ADR:2026-12-15-an-mcp-servers-connection-is-stored-masked
  */
-@Isolated("runs the 2.2.0 MCP server masking step over every row of the shared tables")
+@Isolated("runs the 2.1.3 MCP server masking step over every row of the shared tables")
 class McpServerConnectionMaskMigrationIT {
   private static final String SERVICE = "mcp-it-mask-migration-svc";
   private static final List<String> SECRETS =
@@ -94,7 +94,7 @@ class McpServerConnectionMaskMigrationIT {
         McpServer.class);
   }
 
-  /** Writes the row and a version the way a server before 2.2.0 saved them. */
+  /** Writes the row and a version the way a server before 2.1.3 saved them. */
   private static void seedPlaintext(McpServer server) {
     server.setConnectionConfig(
         new McpConnectionConfig()
