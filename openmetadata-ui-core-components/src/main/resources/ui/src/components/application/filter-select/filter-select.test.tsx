@@ -951,7 +951,7 @@ describe('FilterSelect', () => {
     }
   );
 
-  describe('staged chips', () => {
+  describe('removable chips', () => {
     const chipLabels = () =>
       screen.queryAllByTestId('filter-chip').map((chip) => chip.textContent);
 
@@ -967,7 +967,7 @@ describe('FilterSelect', () => {
     const openFilter = () =>
       fireEvent.click(screen.getByTestId('chips-trigger'));
 
-    const renderStagedChips = (
+    const renderChipsFilter = (
       initialProps: Partial<FilterSelectProps> = {}
     ) => {
       const onChange = vi.fn();
@@ -1002,7 +1002,7 @@ describe('FilterSelect', () => {
     };
 
     it('removing a chip waits for Apply and keeps the other staged picks', () => {
-      const { onChange } = renderStagedChips();
+      const { onChange } = renderChipsFilter();
       openFilter();
 
       fireEvent.click(screen.getByTestId('redshift'));
@@ -1019,7 +1019,7 @@ describe('FilterSelect', () => {
     });
 
     it('cancelling brings a removed chip back', () => {
-      const { onChange } = renderStagedChips();
+      const { onChange } = renderChipsFilter();
       openFilter();
       removeChip('Snowflake');
 
@@ -1032,7 +1032,7 @@ describe('FilterSelect', () => {
     });
 
     it('a staged pick keeps its label after a search drops it from the options', () => {
-      const { rerender } = renderStagedChips({
+      const { rerender } = renderChipsFilter({
         resolveMissingLabel: (value) => `Resolved ${value}`,
         onSearch: vi.fn(),
       });
@@ -1049,7 +1049,7 @@ describe('FilterSelect', () => {
     });
 
     it('stays open when losing a chip moves its field in a scrolled dialog', () => {
-      renderStagedChips();
+      renderChipsFilter();
       openFilter();
       const field = screen.getByTestId('chips-trigger')
         .parentElement as HTMLElement;
@@ -1064,8 +1064,19 @@ describe('FilterSelect', () => {
       expect(chipLabels()).toEqual(['BigQuery']);
     });
 
+    it('removing a chip in an open immediate filter still commits at once', () => {
+      const { onChange } = renderChipsFilter({ commitMode: 'immediate' });
+      openFilter();
+
+      removeChip('Snowflake');
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith(['bigquery']);
+      expect(screen.getByRole('menu')).toBeInTheDocument();
+    });
+
     it('removing a chip while closed commits at once, as there is no Apply', () => {
-      const { onChange } = renderStagedChips();
+      const { onChange } = renderChipsFilter();
 
       removeChip('Snowflake');
 

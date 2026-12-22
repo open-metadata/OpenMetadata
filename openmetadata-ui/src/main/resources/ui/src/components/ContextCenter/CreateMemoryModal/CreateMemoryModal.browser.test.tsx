@@ -463,7 +463,9 @@ describe(
       await expect.element(tagChip('second')).not.toBeInTheDocument();
       // The dialog scrolls back by the lost line, and a scroll closes a menu.
       await expect.poll(() => scroller.scrollTop).toBeLessThan(scrolledTo);
+
       await twoFrames();
+
       await expect.element(tagMenu()).toBeVisible();
       await expect.element(tagChip('None')).toBeVisible();
     });

@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-21 (initial)
 - **Deciders:** Vamsi-klu
-- **Guard:** the staged chips cases in `filter-select.test.tsx`, the chip case in
+- **Guard:** the removable chips cases in `filter-select.test.tsx`, the chip case in
   `filter-select.focus.test.tsx`, the tag picker cases in `CreateMemoryModal.browser.test.tsx`
 - **Related:** #41045, #33011, #33034, core `FilterSelect`
 
