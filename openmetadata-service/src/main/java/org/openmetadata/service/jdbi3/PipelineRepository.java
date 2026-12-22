@@ -569,17 +569,18 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     Map<String, Object> doc = pipelineExecutionIndex.buildSearchIndexDoc();
     String docId = PipelineExecutionIndex.getDocumentId(pipeline, pipelineStatus);
     String docJson = JsonUtils.pojoToJson(doc);
-    String indexName =
-        searchRepository.routeToStagedIfActive(
+    List<String> indexNames =
+        searchRepository.writeIndexesFor(
             searchRepository.getIndexOrAliasName("pipeline_status_search_index"));
-
-    searchRepository.getSearchClient().createEntity(indexName, docId, docJson);
+    for (String indexName : indexNames) {
+      searchRepository.getSearchClient().createEntity(indexName, docId, docJson);
+    }
 
     LOG.debug(
-        "Indexed pipeline execution for {} with executionId {} to index {}",
+        "Indexed pipeline execution for {} with executionId {} to {}",
         pipeline.getFullyQualifiedName(),
         pipelineStatus.getExecutionId(),
-        indexName);
+        indexNames);
   }
 
   public Pipeline deletePipelineStatus(String fqn, Long timestamp) {

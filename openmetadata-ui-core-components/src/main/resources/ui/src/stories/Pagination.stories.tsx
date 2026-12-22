@@ -136,6 +136,22 @@ export const CardWithControls: StoryObj = {
   },
 };
 
+export const CardWithControlsNoPageSize: StoryObj = {
+  render: () => {
+    const [page, setPage] = useState(1);
+
+    return (
+      <div style={{ width: 632 }}>
+        <PaginationCardWithControls
+          page={page}
+          total={5}
+          onPageChange={setPage}
+        />
+      </div>
+    );
+  },
+};
+
 export const Dots: StoryObj = {
   render: () => {
     const [page, setPage] = useState(1);

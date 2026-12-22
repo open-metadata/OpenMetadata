@@ -4,18 +4,23 @@ import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.json.stream.JsonParser;
 import java.io.IOException;
 import java.io.StringReader;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.search.IndexManagementClient;
+import org.openmetadata.service.search.PrimaryShardReadiness;
 import os.org.opensearch.client.opensearch.OpenSearchClient;
+import os.org.opensearch.client.opensearch._types.HealthStatus;
 import os.org.opensearch.client.opensearch._types.OpenSearchException;
 import os.org.opensearch.client.opensearch._types.mapping.TypeMapping;
+import os.org.opensearch.client.opensearch.cluster.HealthResponse;
 import os.org.opensearch.client.opensearch.indices.CreateIndexRequest;
 import os.org.opensearch.client.opensearch.indices.CreateIndexResponse;
 import os.org.opensearch.client.opensearch.indices.DeleteIndexRequest;
@@ -654,13 +659,17 @@ public class OpenSearchIndexManager implements IndexManagementClient {
   @Override
   public void updateIndexSettings(String indexName, String settingsJson) {
     if (!isClientAvailable) {
-      LOG.error("OpenSearch client is not available. Cannot update settings for {}.", indexName);
-      return;
+      throw new IllegalStateException(
+          "OpenSearch client is not available. Cannot update settings for " + indexName);
     }
     if (settingsJson == null || settingsJson.isBlank()) {
       LOG.debug("No settings to apply for index {}, skipping.", indexName);
-      return;
+    } else {
+      putIndexSettings(indexName, settingsJson);
     }
+  }
+
+  private void putIndexSettings(String indexName, String settingsJson) {
     try {
       IndexSettings settings = parseIndexSettingsFromJson(settingsJson);
       PutIndicesSettingsRequest request =
@@ -671,9 +680,37 @@ public class OpenSearchIndexManager implements IndexManagementClient {
           indexName,
           response.acknowledged(),
           settingsJson);
-    } catch (Exception e) {
-      LOG.error("Failed to update settings on index {}: {}", indexName, e.getMessage(), e);
+    } catch (IOException | RuntimeException e) {
+      // Every failure becomes the IllegalStateException the interface documents.
+      throw new IllegalStateException(
+          "Failed to update settings on index " + indexName + ": " + e.getMessage(), e);
     }
+  }
+
+  @Override
+  public Optional<String> waitForPrimaryShards(String indexName, Duration timeout) {
+    Optional<String> notReady = Optional.empty();
+    if (isClientAvailable) {
+      try {
+        final HealthResponse response =
+            client
+                .cluster()
+                .health(
+                    h ->
+                        h.index(indexName)
+                            .waitForStatus(HealthStatus.Yellow)
+                            .timeout(t -> t.time(timeout.toSeconds() + "s")));
+        notReady =
+            PrimaryShardReadiness.notReadyReason(
+                response.timedOut(),
+                response.status() == HealthStatus.Red,
+                response.status().jsonValue(),
+                timeout);
+      } catch (OpenSearchException | IOException e) {
+        notReady = PrimaryShardReadiness.unanswered(indexName, e);
+      }
+    }
+    return notReady;
   }
 
   @Override

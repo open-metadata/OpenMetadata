@@ -26,7 +26,7 @@ Where each Java suite runs:
 | --- | --- | --- | --- | --- |
 | Unit tests (`openmetadata-service`, `openmetadata-k8s-operator`) | full | full | — | impacted classes |
 | Integration tests (`openmetadata-integration-tests`, every lane, MySQL+ES / PostgreSQL+OS / +Redis) | reports skipped | full | — | impacted classes |
-| search-it (`tests/search/*IT`) | — | — | openmetadata-nightly | impacted classes |
+| search-it (`@Tag(TestLane.SEARCH_CLUSTER)`, `tests/search/*IT`) | — | — | openmetadata-nightly | impacted classes |
 | JavaUIIT (`*UIIT`) and scale-it (`tests/search/scale/**`) | — | — | openmetadata-nightly | not run; reported |
 | Collate build + unit tests against the OSS change (`Collate CI`) | yes | — | — | — |
 | Collate integration tests against the OSS change (`Collate CI`) | — | yes | — | — |
@@ -47,6 +47,16 @@ summary links to, and a re-run edits that comment
 (ADR:2026-10-12-local-java-test-details-go-in-a-pr-comment). Without `--update-pr`, paste
 `target/java-tests/local-pr-results.md` into the description and post the details with
 `gh pr comment --body-file target/java-tests/local-pr-results-details.md`.
+
+`--run` also lists the changed lines and branches no test ran (E9 in
+`.claude/rules/java-tests.md`). Every step runs with JaCoCo's agent appending to one data file,
+`target/java-tests/coverage/jacoco.exec`, so unit tests and ITs merge; the ITs count because the
+server runs inside the failsafe JVM. After the steps, JaCoCo reports the modules whose
+`src/main/java` changed, and the runner keeps the lines the branch added or changed. The summary
+gives the counts and the details list each file's lines and branches; the author answers each in
+the test plan. It runs only here, on the author's machine: CI runs no coverage job. A focused run
+lists lines that tests outside its scope may cover, and a step taken from a CI run (`--ci-run`)
+adds no coverage. `--no-coverage` skips it.
 
 ## How tests are selected
 
@@ -100,9 +110,11 @@ whose change detection skipped its lanes still concludes "success", and the Redi
 rdf lane, so those steps, unit steps and suites such as search-it still run locally.
 
 Each selected IT runs in the failsafe execution CI uses for it, read from
-`openmetadata-integration-tests/pom.xml`. Classes in `integrationTests.globalStateTests`,
-`multiNodeTests` and `retryQueueTests` run in the isolated fork. `rdfTests` run in the rdf lane,
-which starts Fuseki. `tests/search/*IT` run under `-Psearch-it`. Everything else runs in the
+`openmetadata-integration-tests/pom.xml`. Classes tagged `@Tag(TestLane.SERIAL)`, read from
+their sources (`sourceTags`), and the classes in `multiNodeTests` and `retryQueueTests` run in the
+isolated fork. Classes tagged `@Tag(TestLane.RDF)` run in the rdf lane, which starts Fuseki. A suite names its
+classes by path (`tests`) or by tag (`sourceTags`): classes tagged `@Tag(TestLane.SEARCH_CLUSTER)`
+run under `-Psearch-it`. Everything else runs in the
 parallel lane. Every command names its engine profile (`-Pmysql-elasticsearch` by default),
 because a lane run without one executes zero tests and still prints `BUILD SUCCESS`.
 
@@ -139,6 +151,33 @@ memory. The summary's step totals are Maven's own counts. The per-class counts i
 come from the test reports, which can credit a test to the wrong class when classes run
 concurrently, and keep only the last run of a nested class that several ITs inherit
 (`BaseEntityIT$…`).
+
+## Kinds and packages
+
+A unit test (`*Test`) lives next to the code it tests; an IT (`*IT`) lives in
+`openmetadata-integration-tests`. Every IT runs in the lane its class-level `TestLane` constant
+picks (nightly and on a `java` dispatch while ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit holds), never a method tag; `search-it` stays in its nightly
+workflow as a temporary exception. Benchmark, scale and load tests never gate a merge and run on
+demand (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane).
+
+Each area names where its ITs live:
+
+- `context`: the bounded context the area belongs to, one of `catalog`, `ingestion`, `lineage`,
+  `search`, `governance`, `observability`, `ontology`, `ai`, `feeds`, `alerts`, `identity` and
+  `platform`.
+- `itPackage`: the area's package below `org.openmetadata.it`, inside its context
+  (`catalog.databases`), or a list when the area spans several entity families
+  (`messaging-pipelines-storage`: `catalog.topics`, `catalog.pipelines`, `catalog.storage`,
+  `catalog.searchindexes`). An area named like its context uses the context's root package
+  (`lineage`, `governance`).
+
+To place a new IT, find the area whose `sources` own the code it tests and use that area's
+`itPackage`. Migration ITs go in `platform.migration` for now, whatever data they migrate.
+`it-harness` has no context and no `itPackage`: its self-tests live next to the harness code.
+Classes under `org.openmetadata.it.tests` are legacy and move one context at a time. Selection
+still comes from each area's `tests` patterns, not from the package, so a pattern must match a
+class in its new package. `--check-map` reports an `itPackage` that is not a Java package inside
+its area's `context`.
 
 ## What the author adds
 
@@ -180,8 +219,8 @@ these checks, and step aside when `python3` is missing.
 
 - New code in an owned directory, and a new IT whose name matches an area's pattern, need no edit.
 - `make java_affected ARGS=--check-map` and the `java-impact-map` harness check report an IT or a
-  production file (under `ownedRoots`) no area owns, an area that names a single test, patterns
-  that match nothing, engines the IT pom lacks, and `generatedSources` paths that no longer
+  production file (under `ownedRoots`) no area owns, an area that names a single test, an
+  `itPackage` outside its area's `context`, patterns that match nothing, engines the IT pom lacks, and `generatedSources` paths that no longer
   exist. Until someone assigns an unowned file, a change to it runs the full suite.
 - Test patterns without a `/` match the class's simple name (`Search*IT`). Patterns with a `/`
   match its path under `openmetadata-integration-tests/src/test/java`. Source and test globs use
@@ -192,7 +231,7 @@ these checks, and step aside when `python3` is missing.
 - Validate with `python3 -m pytest .github/scripts/test_plan_local_java_tests.py`.
 
 The script holds no repo-specific knowledge beyond these defaults. `maven.lanes` (membership read
-from `pomProperties` or a failsafe execution's `pomExecutionIncludes`), `maven.suites`,
+from `pomProperties` or a failsafe execution's `pomExecutionIncludes`), `maven.suites` (membership by path, `tests`, or by tag, `sourceTags`),
 `maven.unitPhase`, `maven.testSideSources`, `maven.generatedSources`, `maven.ciWorkflows`,
 `ownedRoots` and `prHeading` let openmetadata-collate run the same file with its own map. Keep
 the two copies identical.

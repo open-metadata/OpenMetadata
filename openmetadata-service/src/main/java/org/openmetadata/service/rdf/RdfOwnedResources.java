@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import org.apache.jena.graph.Graph;
 import org.apache.jena.graph.Node;
@@ -36,6 +37,12 @@ public final class RdfOwnedResources {
   private static final Node HAS_TEST_RESULT = NodeFactory.createURI(OM_NS + "hasTestResult");
   private static final Node HAS_RESULT_VALUE = NodeFactory.createURI(OM_NS + "hasResultValue");
   private static final Node HAS_OPEN_INCIDENT = NodeFactory.createURI(OM_NS + "hasOpenIncident");
+  private static final Node HAS_LIFE_CYCLE = NodeFactory.createURI(OM_NS + "hasLifeCycle");
+  private static final List<Node> LIFE_CYCLE_STAGES =
+      List.of(
+          NodeFactory.createURI(OM_NS + "lifecycleCreated"),
+          NodeFactory.createURI(OM_NS + "lifecycleUpdated"),
+          NodeFactory.createURI(OM_NS + "lifecycleAccessed"));
 
   private RdfOwnedResources() {}
 
@@ -67,6 +74,16 @@ public final class RdfOwnedResources {
         UNION {
           ?entity <https://open-metadata.org/ontology/hasOpenIncident> ?subject .
           ?subject ?p ?o
+        }
+        UNION {
+          ?entity <https://open-metadata.org/ontology/hasLifeCycle> ?lifeCycle .
+          { ?lifeCycle ?p ?o . BIND(?lifeCycle AS ?subject) }
+          UNION {
+            ?lifeCycle (<https://open-metadata.org/ontology/lifecycleCreated>
+                        |<https://open-metadata.org/ontology/lifecycleUpdated>
+                        |<https://open-metadata.org/ontology/lifecycleAccessed>) ?subject .
+            ?subject ?p ?o
+          }
         }
         UNION {
           ?entity <https://open-metadata.org/ontology/hasTestResult> ?result .
@@ -167,6 +184,7 @@ public final class RdfOwnedResources {
     owned.addAll(objects(graph, entity, HAS_QUALITY_MEASUREMENT));
     owned.addAll(testResults(graph, entity));
     owned.addAll(objects(graph, entity, HAS_OPEN_INCIDENT));
+    owned.addAll(lifeCycleParts(graph, entity));
     final Set<Node> columns =
         descendants(graph, objects(graph, entity, HAS_COLUMN), HAS_CHILD_COLUMN);
     owned.addAll(columns);
@@ -187,6 +205,19 @@ public final class RdfOwnedResources {
     for (Node constraint : objects(graph, entity, HAS_CONSTRAINT)) {
       parts.addAll(objects(graph, constraint, HAS_CONSTRAINT_MEMBER));
       parts.addAll(objects(graph, constraint, HAS_CONSTRAINED_COLUMN));
+    }
+    return parts;
+  }
+
+  /**
+   * The lifecycle node and its created, updated and accessed details. Each write replaces them, so
+   * a time the source moved past does not stay beside the new one.
+   */
+  private static Set<Node> lifeCycleParts(final Graph graph, final Node entity) {
+    final Set<Node> parts = new HashSet<>();
+    for (Node lifeCycle : objects(graph, entity, HAS_LIFE_CYCLE)) {
+      parts.add(lifeCycle);
+      LIFE_CYCLE_STAGES.forEach(stage -> parts.addAll(objects(graph, lifeCycle, stage)));
     }
     return parts;
   }

@@ -41,6 +41,13 @@ final class RowStorages {
 
   private static final Map<String, Declared> DECLARED =
       Map.ofEntries(
+          entry(Entity.AI_APPLICATION, OWN_VALUES),
+          entry(Entity.PROMPT_TEMPLATE, OWN_VALUES),
+          entry(Entity.AI_SKILL, OWN_VALUES),
+          entry(Entity.LLM_SERVICE, OWN_VALUES),
+          entry(Entity.MCP_SERVICE, OWN_VALUES),
+          entry(Entity.LLM_MODEL, domainsFrom(Entity.LLM_SERVICE, 1)),
+          entry(Entity.MCP_SERVER, domainsFrom(Entity.MCP_SERVICE, 1)),
           entry(Entity.DATABASE_SERVICE, OWN_VALUES),
           entry(Entity.DASHBOARD_SERVICE, OWN_VALUES),
           entry(Entity.PIPELINE_SERVICE, OWN_VALUES),

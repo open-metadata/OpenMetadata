@@ -15,6 +15,7 @@ import { Box, Button } from '@openmetadata/ui-core-components';
 import Form, { getDefaultRegistry, IChangeEvent } from '@rjsf/core';
 import { FieldProps } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
+import { noop } from 'lodash';
 import { forwardRef, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { transformErrors } from '../../../utils/formPureUtils';
@@ -188,6 +189,10 @@ const FormBuilderV1 = forwardRef<Form, FormBuilderV1Props>(
     return (
       <FieldDocsContext.Provider value={fieldDocs}>
         <Form
+          // Without onError rjsf console.errors every failed validation; the
+          // errors already render inline under each field. A caller's own
+          // onError, spread below, replaces it.
+          onError={noop}
           {...props}
           focusOnFirstError
           noHtml5Validate

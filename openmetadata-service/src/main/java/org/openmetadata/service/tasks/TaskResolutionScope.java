@@ -180,13 +180,15 @@ public final class TaskResolutionScope implements AutoCloseable {
   }
 
   /**
-   * Runs {@code close} holding the task, as {@link #holdExclusively} does, or, when a resolution on
-   * this server still holds it, defers it to that resolution's end, as {@link #deferClose} does.
+   * Runs automatic cleanup holding the task, or defers it until the resolution ends. A workflow
+   * step on the resolver's own thread already holds the lock but still owes the task its decision.
    * Returns false, without running it, only while another server holds the task past {@link
    * #HOLD_WAIT} or another close holds it here.
    */
   public static boolean holdOrDefer(final UUID taskId, final Runnable close) {
-    return holdExclusively(taskId, close) || deferClose(taskId, close);
+    return (isHeldByThisThread(taskId) && deferClose(taskId, close))
+        || holdExclusively(taskId, close)
+        || deferClose(taskId, close);
   }
 
   /**

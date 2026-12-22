@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -52,6 +53,8 @@ import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchReindexLockDAO;
  */
 @Slf4j
 public class DistributedSearchIndexCoordinator {
+  // Re-reads before giving up when another writer changes the job between a read and a write.
+  private static final int STATUS_WRITE_ATTEMPTS = 3;
 
   /** Lock key for exclusive reindexing operations */
   private static final String REINDEX_LOCK_KEY = "SEARCH_REINDEX_LOCK";
@@ -629,14 +632,15 @@ public class DistributedSearchIndexCoordinator {
   }
 
   private void touchJobThrottled(String jobId, long now) {
-    long last = lastJobTouchTime.get();
-    if (now - last < JOB_TOUCH_INTERVAL_MS || !lastJobTouchTime.compareAndSet(last, now)) {
-      return;
-    }
-    try {
-      collectionDAO.searchIndexJobDAO().touchJob(jobId, now);
-    } catch (Exception e) {
-      LOG.debug("Failed to touch job updatedAt for {}: {}", jobId, e.getMessage());
+    final long last = lastJobTouchTime.get();
+    if (now - last >= JOB_TOUCH_INTERVAL_MS && lastJobTouchTime.compareAndSet(last, now)) {
+      try {
+        ReindexControlPlane.of(collectionDAO).jobDAO().touchJob(jobId, now);
+      } catch (RuntimeException e) {
+        // Best effort: a failed touch must not fail the partition write around it, but it is what
+        // other servers' orphan sweeps read, so it must be visible.
+        LOG.warn("Failed to touch job updatedAt for {}: {}", jobId, e.getMessage());
+      }
     }
   }
 
@@ -803,6 +807,46 @@ public class DistributedSearchIndexCoordinator {
     // Drive STOPPING → STOPPED immediately so monitorDistributedJob exits without
     // waiting for the next poll tick.
     checkAndUpdateJobCompletion(jobId);
+  }
+
+  /**
+   * Fails a job that has not ended, recording {@code reason}, and cancels its unfinished partitions
+   * so no server goes on claiming them. Returns false when the job had already ended, so the first
+   * recorded cause stands.
+   */
+  public boolean failJob(UUID jobId, String reason) {
+    final SearchIndexJobDAO jobDAO = collectionDAO.searchIndexJobDAO();
+    boolean failed = false;
+    int attempts = 0;
+    Optional<SearchIndexJob> unfinished = unfinishedJob(jobDAO, jobId);
+    while (unfinished.isPresent() && !failed && attempts < STATUS_WRITE_ATTEMPTS) {
+      attempts++;
+      failed =
+          writeJobStatusIfUnchanged(
+              jobDAO,
+              unfinished.get().toBuilder().errorMessage(reason).build(),
+              IndexJobStatus.FAILED,
+              true);
+      if (!failed) {
+        unfinished = unfinishedJob(jobDAO, jobId);
+      }
+    }
+    if (failed) {
+      final int cancelled =
+          collectionDAO
+              .searchIndexPartitionDAO()
+              .cancelInFlightPartitions(jobId.toString(), System.currentTimeMillis());
+      LOG.error("Job {} failed, {} unfinished partitions cancelled: {}", jobId, cancelled, reason);
+    } else {
+      LOG.warn("Job {} had already ended; not failing it again: {}", jobId, reason);
+    }
+    return failed;
+  }
+
+  private Optional<SearchIndexJob> unfinishedJob(SearchIndexJobDAO jobDAO, UUID jobId) {
+    return Optional.ofNullable(jobDAO.findById(jobId.toString()))
+        .map(this::recordToJob)
+        .filter(job -> !job.isTerminal());
   }
 
   /**
@@ -991,7 +1035,8 @@ public class DistributedSearchIndexCoordinator {
       boolean stopping = job.getStatus() == IndexJobStatus.STOPPING;
       IndexJobStatus newStatus = stopping ? IndexJobStatus.STOPPED : IndexJobStatus.PROMOTING;
 
-      writeJobStatusWithStats(jobDAO, job, newStatus, stopping);
+      // Conditional: a write-block failure recorded after the read above must not be overwritten.
+      writeJobStatusIfUnchanged(jobDAO, job, newStatus, stopping);
 
       // Partitions are all terminal now, so the precomputed cursor cache can never be re-claimed;
       // drop it to avoid leaking ~one entry per reindex run for the process lifetime.
@@ -1008,23 +1053,72 @@ public class DistributedSearchIndexCoordinator {
    * PROMOTING, so it is idempotent and safe if another server already terminalized the job.
    */
   public void markPromotionComplete(UUID jobId, boolean allPromoted) {
-    SearchIndexJobDAO jobDAO = collectionDAO.searchIndexJobDAO();
-    SearchIndexJobRecord jobRecord = jobDAO.findById(jobId.toString());
-    if (jobRecord == null || recordToJob(jobRecord).getStatus() != IndexJobStatus.PROMOTING) {
-      return;
-    }
+    markPromotionComplete(jobId, allPromoted, Set.of());
+  }
 
-    IndexJobStatus finalStatus =
-        allPromoted && !hasFailedOrCancelledPartitions(jobId)
+  /**
+   * Records the run's outcome once promotion is done. Entities whose staged index could not be
+   * promoted are named in the job's error, since they still serve their pre-reindex index.
+   *
+   * <p>Also records the outcome over a FAILED status the orphan sweep wrote while this coordinator
+   * was still promoting: the sweep judged the job by its database heartbeat, which can stall while
+   * this server works, so its "abandoned" was wrong.
+   */
+  public void markPromotionComplete(
+      UUID jobId, boolean allPromoted, Set<String> unpromotedEntities) {
+    final SearchIndexJobDAO jobDAO = collectionDAO.searchIndexJobDAO();
+    Optional.ofNullable(jobDAO.findById(jobId.toString()))
+        .map(this::recordToJob)
+        .filter(job -> job.getStatus() == IndexJobStatus.PROMOTING || isWronglyAbandoned(job))
+        .ifPresent(job -> recordPromotionOutcome(jobDAO, job, allPromoted, unpromotedEntities));
+  }
+
+  /** A peer's sweep failed the job as abandoned while this server was still promoting it. */
+  private static boolean isWronglyAbandoned(SearchIndexJob job) {
+    return job.getStatus() == IndexJobStatus.FAILED
+        && JobRecoveryManager.isAbandonment(job.getErrorMessage());
+  }
+
+  private void recordPromotionOutcome(
+      SearchIndexJobDAO jobDAO,
+      SearchIndexJob job,
+      boolean allPromoted,
+      Set<String> unpromotedEntities) {
+    final boolean wronglyAbandoned = isWronglyAbandoned(job);
+    final IndexJobStatus finalStatus =
+        allPromoted && unpromotedEntities.isEmpty() && !hasFailedOrCancelledPartitions(job.getId())
             ? IndexJobStatus.COMPLETED
             : IndexJobStatus.COMPLETED_WITH_ERRORS;
-
-    writeJobStatusWithStats(jobDAO, recordToJob(jobRecord), finalStatus, true);
-    LOG.info(
-        "Job {} promotion finished, status -> {} (allPromoted={})",
-        jobId,
+    writeJobStatusIfUnchanged(
+        jobDAO,
+        job.toBuilder()
+            .errorMessage(promotionError(job, wronglyAbandoned, unpromotedEntities))
+            .build(),
         finalStatus,
-        allPromoted);
+        true);
+    if (wronglyAbandoned) {
+      LOG.warn(
+          "Job {} was marked abandoned while this server was still promoting it; recording its "
+              + "real outcome {}",
+          job.getId(),
+          finalStatus);
+    }
+    LOG.info(
+        "Job {} promotion finished, status -> {} (allPromoted={}, unpromoted={})",
+        job.getId(),
+        finalStatus,
+        allPromoted,
+        unpromotedEntities);
+  }
+
+  private static String promotionError(
+      SearchIndexJob job, boolean wronglyAbandoned, Set<String> unpromotedEntities) {
+    final String kept = wronglyAbandoned ? null : job.getErrorMessage();
+    return unpromotedEntities.isEmpty()
+        ? kept
+        : String.format(
+            "Promotion failed for %s; these entities still serve their pre-reindex index",
+            new TreeSet<>(unpromotedEntities));
   }
 
   /**
@@ -1055,6 +1149,32 @@ public class DistributedSearchIndexCoordinator {
         || !partitionDAO
             .findByJobIdAndStatus(jobId.toString(), PartitionStatus.CANCELLED.name())
             .isEmpty();
+  }
+
+  /**
+   * Writes {@code status} with the partitions' aggregated counts only while the job still has the
+   * status it was read with ({@code job}); returns whether it did.
+   */
+  private boolean writeJobStatusIfUnchanged(
+      SearchIndexJobDAO jobDAO, SearchIndexJob job, IndexJobStatus status, boolean terminal) {
+    final AggregatedStatsRecord stats =
+        collectionDAO.searchIndexPartitionDAO().getAggregatedStats(job.getId().toString());
+    final long now = System.currentTimeMillis();
+    final String statsJson =
+        job.getEntityStats() != null ? JsonUtils.pojoToJson(job.getEntityStats()) : null;
+    return jobDAO.updateIfStatus(
+            job.getId().toString(),
+            job.getStatus().name(),
+            status.name(),
+            stats != null ? stats.processedRecords() : 0,
+            stats != null ? stats.successRecords() : 0,
+            stats != null ? stats.failedRecords() : 0,
+            statsJson,
+            job.getStartedAt(),
+            terminal ? now : null,
+            now,
+            job.getErrorMessage())
+        > 0;
   }
 
   private void writeJobStatusWithStats(
@@ -1158,6 +1278,17 @@ public class DistributedSearchIndexCoordinator {
    * @param jobId The job ID requesting the lock
    * @return true if lock was acquired
    */
+  /**
+   * Takes the reindex lock for {@code holder} if no live holder has it. Unlike {@link
+   * #tryAcquireReindexLock}, a database that cannot be asked throws instead of reading as "taken".
+   */
+  public boolean acquireReindexLockIfFree(UUID holder) {
+    final long now = System.currentTimeMillis();
+    return collectionDAO
+        .searchReindexLockDAO()
+        .tryAcquireLock(REINDEX_LOCK_KEY, holder.toString(), serverId, now, now + LOCK_TIMEOUT_MS);
+  }
+
   public boolean tryAcquireReindexLock(UUID jobId) {
     SearchReindexLockDAO lockDAO = collectionDAO.searchReindexLockDAO();
 
@@ -1190,7 +1321,7 @@ public class DistributedSearchIndexCoordinator {
    * @return true if lock was refreshed
    */
   public boolean refreshReindexLock(UUID jobId) {
-    SearchReindexLockDAO lockDAO = collectionDAO.searchReindexLockDAO();
+    SearchReindexLockDAO lockDAO = ReindexControlPlane.of(collectionDAO).lockDAO();
 
     long now = System.currentTimeMillis();
     long expiresAt = now + LOCK_TIMEOUT_MS;

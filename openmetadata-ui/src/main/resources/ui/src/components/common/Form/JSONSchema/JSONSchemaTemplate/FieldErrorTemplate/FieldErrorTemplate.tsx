@@ -24,9 +24,7 @@ export const FieldErrorTemplate = <T,>(props: FieldErrorProps<T>) => {
     <div>
       <ul>
         {errorList.map((error) => (
-          <li
-            className="form-field-error"
-            key={`${props.schema.$id}-${props.idSchema.$id}`}>
+          <li className="form-field-error" key={String(error)}>
             {error}
           </li>
         ))}

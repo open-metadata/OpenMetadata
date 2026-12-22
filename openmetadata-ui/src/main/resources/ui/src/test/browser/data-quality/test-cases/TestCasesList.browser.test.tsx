@@ -287,9 +287,30 @@ describe('Data Quality test cases list filters (Classic)', () => {
         .poll(() => lastParams(calls)?.get('serviceName'))
         .toBe(service.name);
 
-      await userEvent.click(
-        page.getByRole('button', { name: 'Clear Service', exact: true })
-      );
+      // The pick re-renders the filter bar while its option search lands, and
+      // on a slow runner that drops this click: the URL keeps serviceName and
+      // the ✕ stays. Click again only while the ✕ is still there.
+      const clearService = page.getByRole('button', {
+        name: 'Clear Service',
+        exact: true,
+      });
+
+      await expect
+        .poll(
+          async () => {
+            if (clearService.query()) {
+              await userEvent
+                .click(clearService, { timeout: 2_000 })
+                .catch(() => {
+                  // Detached by a re-render; the next poll reads it again.
+                });
+            }
+
+            return Boolean(clearService.query());
+          },
+          { timeout: 10_000, interval: 300 }
+        )
+        .toBe(false);
 
       await expect
         .poll(() => lastParams(calls)?.has('serviceName'))
@@ -396,7 +417,7 @@ describe('Data Quality test cases list filters (Classic)', () => {
         .poll(
           () =>
             tableSearches.some((url) =>
-              url.searchParams.get('q')?.includes(TABLE_FQN)
+              url.searchParams.get('q')?.includes('orders')
             ),
           { timeout: 5_000 }
         )
@@ -436,9 +457,7 @@ describe('Data Quality test cases list filters (Classic)', () => {
         .poll(
           () =>
             dataProductSearches.some((url) =>
-              url.searchParams
-                .get('q')
-                ?.includes(dataProduct.fullyQualifiedName ?? '')
+              url.searchParams.get('q')?.includes(dataProduct.displayName ?? '')
             ),
           { timeout: 5_000 }
         )

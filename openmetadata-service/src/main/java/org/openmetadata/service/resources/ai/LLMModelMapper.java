@@ -10,6 +10,7 @@ import org.openmetadata.service.mapper.EntityMapper;
 public class LLMModelMapper implements EntityMapper<LLMModel, CreateLLMModel> {
   @Override
   public LLMModel createToEntity(CreateLLMModel create, String user) {
+    RegistryWriteContract.MODEL.validateCreate(create);
     return copy(new LLMModel(), create, user)
         .withService(getEntityReference(Entity.LLM_SERVICE, create.getService()))
         .withBaseModel(create.getBaseModel())

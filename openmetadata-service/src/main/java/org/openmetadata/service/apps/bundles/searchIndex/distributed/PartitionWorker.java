@@ -224,6 +224,7 @@ public class PartitionWorker {
         if (stopped.get() || Thread.currentThread().isInterrupted()) {
           break;
         }
+        LocalReindexRegistry.recordProgress(partition.getJobId());
         counts.success().addAndGet(batchResult.successCount());
         counts.failed().addAndGet(batchResult.failedCount());
         counts.warnings().addAndGet(batchResult.warningsCount());
@@ -364,9 +365,16 @@ public class PartitionWorker {
       }
     }
 
-    // Mark partition as completed (stats are now in the database)
-    coordinator.completePartition(
-        partition.getId(), counts.success().get(), counts.failed().get(), counts.warnings().get());
+    final String writeBlock = searchIndexSink.writeBlockReason();
+    if (writeBlock == null) {
+      coordinator.completePartition(
+          partition.getId(),
+          counts.success().get(),
+          counts.failed().get(),
+          counts.warnings().get());
+    } else {
+      failJobOnWriteBlock(partition, writeBlock);
+    }
 
     long expectedRecords = rangeEnd - rangeStart;
     long actualProcessed = counts.success().get() + counts.failed().get() + counts.warnings().get();
@@ -822,6 +830,20 @@ public class PartitionWorker {
 
   public record BatchResult(
       int successCount, int failedCount, int warningsCount, String nextCursor) {}
+
+  /**
+   * The cluster refused this partition's writes. Its job is failed here, before anything could
+   * complete the partition and let its entity be promoted from an incomplete staged index; the
+   * sink's own listener may still be on its way to the database.
+   * ADR:2026-12-16-a-reindex-stops-on-a-cluster-write-block-and-keeps-its-live-indexes
+   */
+  private void failJobOnWriteBlock(SearchIndexPartition partition, String writeBlock) {
+    coordinator.failJob(
+        partition.getJobId(),
+        ReindexWriteBlock.jobError(ServerIdentityResolver.getInstance().getServerId(), writeBlock));
+    LOG.warn(
+        "Partition {} was not completed: the search cluster refused its writes", partition.getId());
+  }
 
   private void failPartition(SearchIndexPartition partition, Exception failure) {
     coordinator.failPartition(partition.getId(), failure.getMessage());

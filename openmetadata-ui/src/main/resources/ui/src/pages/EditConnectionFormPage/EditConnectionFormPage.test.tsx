@@ -13,7 +13,13 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { act } from 'react';
 import ResizablePanels from '../../components/common/ResizablePanels/ResizablePanels';
+import { useFqn } from '../../hooks/useFqn';
+import {
+  getAllIngestionPipelines,
+  updateIngestionPipeline,
+} from '../../rest/ingestionPipelineAPI';
 import { getServiceByFQN, patchService } from '../../rest/serviceAPI';
+import { getEntityName } from '../../utils/EntityNameUtils';
 import EditConnectionFormPage from './EditConnectionFormPage.component';
 
 const mockServiceData = {
@@ -39,6 +45,30 @@ const mockServiceData = {
 };
 
 const ERROR = 'Error';
+
+const mockPipelines = [
+  {
+    id: 'metadata-pipeline-id',
+    name: 'metadata_pipeline',
+    pipelineType: 'metadata',
+    sourceConfig: {
+      config: {
+        type: 'DatabaseMetadata',
+        tableFilterPattern: { includes: [], excludes: [] },
+      },
+    },
+  },
+  {
+    id: 'other-metadata-pipeline-id',
+    name: 'other_metadata_pipeline',
+    pipelineType: 'metadata',
+    sourceConfig: { config: { type: 'DatabaseMetadata' } },
+  },
+];
+
+const mockTableFilterPayload = {
+  tableFilterPattern: { includes: [], excludes: ['.*big_ctas_data.*'] },
+};
 
 const mockNavigate = jest.fn();
 
@@ -126,6 +156,26 @@ jest.mock(
       </div>
     ))
 );
+
+jest.mock('../../rest/ingestionPipelineAPI', () => ({
+  getAllIngestionPipelines: jest.fn().mockResolvedValue([]),
+  updateIngestionPipeline: jest.fn().mockResolvedValue({}),
+}));
+
+jest.mock('../../utils/ServiceConnectionUtils', () => ({
+  ...jest.requireActual('../../utils/ServiceConnectionUtils'),
+  loadConnectionSchema: jest.fn().mockResolvedValue({
+    schema: {
+      properties: {
+        hostPort: { type: 'string' },
+        databaseFilterPattern: { type: 'object' },
+        schemaFilterPattern: { type: 'object' },
+        tableFilterPattern: { type: 'object' },
+      },
+    },
+    uiSchema: {},
+  }),
+}));
 
 jest.mock(
   '../../components/Settings/Services/Ingestion/IngestionStepper/IngestionStepper.component',
@@ -407,5 +457,180 @@ describe('EditConnectionFormPage component', () => {
     render(<EditConnectionFormPage {...mockProps} />);
 
     expect(screen.getByText('Loader')).toBeInTheDocument();
+  });
+
+  describe('applying the filters to ingestion pipelines', () => {
+    const goToFiltersStep = async () => {
+      await act(async () => {
+        render(<EditConnectionFormPage {...mockProps} />);
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('next-button'));
+      });
+    };
+
+    const optIn = () =>
+      fireEvent.click(
+        screen.getByRole('checkbox', {
+          name: /label.apply-filters-to-ingestion-pipeline-plural/,
+        })
+      );
+
+    const selectPipeline = (name: string) =>
+      fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(name) }));
+
+    const saveFilters = async () => {
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('filters-save-button'));
+      });
+    };
+
+    beforeEach(() => {
+      (getAllIngestionPipelines as jest.Mock).mockResolvedValue(mockPipelines);
+      (getEntityName as jest.Mock).mockImplementation(
+        (entity?: { name?: string }) => entity?.name ?? ''
+      );
+      mockFiltersSavePayload = mockTableFilterPayload;
+    });
+
+    afterEach(() => {
+      // mockReset drops any one-off value a test queued but did not use.
+      (getAllIngestionPipelines as jest.Mock).mockReset().mockResolvedValue([]);
+      (getEntityName as jest.Mock).mockReset();
+      (useFqn as jest.Mock).mockImplementation(() => ({ fqn: '' }));
+    });
+
+    it('should not offer the option when the service has no pipeline with filters', async () => {
+      (getAllIngestionPipelines as jest.Mock).mockResolvedValue([]);
+
+      await goToFiltersStep();
+
+      expect(
+        screen.queryByTestId('apply-filters-to-pipelines')
+      ).not.toBeInTheDocument();
+    });
+
+    it('should drop a pipeline list that arrives after the service changed', async () => {
+      let resolveFirstService: (pipelines: unknown[]) => void = jest.fn();
+      (getAllIngestionPipelines as jest.Mock)
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveFirstService = resolve;
+            })
+        )
+        .mockResolvedValueOnce([]);
+
+      const { rerender } = render(<EditConnectionFormPage {...mockProps} />);
+      // The list is requested once the service, and so its type, has loaded.
+      await waitFor(() =>
+        expect(getAllIngestionPipelines).toHaveBeenCalledTimes(1)
+      );
+      (useFqn as jest.Mock).mockImplementation(() => ({ fqn: 'other' }));
+      await act(async () => {
+        rerender(<EditConnectionFormPage {...mockProps} />);
+      });
+      await act(async () => {
+        resolveFirstService(mockPipelines);
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('next-button'));
+      });
+
+      expect(screen.getByTestId('filters-save-button')).toBeInTheDocument();
+      expect(
+        screen.queryByTestId('apply-filters-to-pipelines')
+      ).not.toBeInTheDocument();
+    });
+
+    it('should hide the option without a toast when the pipelines cannot be listed', async () => {
+      (getAllIngestionPipelines as jest.Mock).mockRejectedValueOnce(
+        new Error(ERROR)
+      );
+
+      await goToFiltersStep();
+
+      expect(
+        screen.queryByTestId('apply-filters-to-pipelines')
+      ).not.toBeInTheDocument();
+      expect(mockShowErrorToast).not.toHaveBeenCalled();
+    });
+
+    it('should leave every pipeline alone unless the user opts in', async () => {
+      await goToFiltersStep();
+
+      expect(
+        screen.getByTestId('apply-filters-to-pipelines')
+      ).toBeInTheDocument();
+
+      await saveFilters();
+
+      expect(patchService).toHaveBeenCalled();
+      expect(updateIngestionPipeline).not.toHaveBeenCalled();
+    });
+
+    it('should replace the filters of the selected pipeline only', async () => {
+      await goToFiltersStep();
+      optIn();
+      selectPipeline('^metadata_pipeline');
+
+      await saveFilters();
+
+      expect(patchService).toHaveBeenCalled();
+      expect(updateIngestionPipeline).toHaveBeenCalledTimes(1);
+      expect(updateIngestionPipeline).toHaveBeenCalledWith(
+        'metadata-pipeline-id',
+        [
+          {
+            op: 'add',
+            path: '/sourceConfig/config/tableFilterPattern',
+            value: mockTableFilterPayload.tableFilterPattern,
+          },
+        ]
+      );
+      expect(mockNavigate).toHaveBeenCalledWith('/service/path');
+    });
+
+    it('should update the selected pipeline even when the connection is unchanged', async () => {
+      // Nothing new for the service, so only the pipeline patch is sent.
+      mockFiltersSavePayload = {};
+      (getServiceByFQN as jest.Mock).mockResolvedValueOnce({
+        ...mockServiceData,
+        connection: {
+          config: {
+            ...mockServiceData.connection.config,
+            ...mockTableFilterPayload,
+          },
+        },
+      });
+
+      await goToFiltersStep();
+      optIn();
+      selectPipeline('^metadata_pipeline');
+
+      await saveFilters();
+
+      expect(patchService).not.toHaveBeenCalled();
+      expect(updateIngestionPipeline).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledWith('/service/path');
+    });
+
+    it('should name the pipeline that failed to update and still leave the form', async () => {
+      (updateIngestionPipeline as jest.Mock).mockRejectedValueOnce(
+        new Error(ERROR)
+      );
+
+      await goToFiltersStep();
+      optIn();
+      selectPipeline('^metadata_pipeline');
+
+      await saveFilters();
+
+      expect(mockShowErrorToast).toHaveBeenCalledWith(
+        new Error(ERROR),
+        'server.entity-updating-error'
+      );
+      expect(mockNavigate).toHaveBeenCalledWith('/service/path');
+    });
   });
 });

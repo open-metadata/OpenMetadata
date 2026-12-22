@@ -17,6 +17,8 @@ import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -26,14 +28,16 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.DatabaseTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.ContractSLA;
 import org.openmetadata.schema.api.data.CreateContainer;
 import org.openmetadata.schema.api.data.CreateDataContract;
-import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.entity.data.DataContract;
@@ -42,7 +46,6 @@ import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.datacontract.DataContractResult;
 import org.openmetadata.schema.entity.services.DatabaseService;
-import org.openmetadata.schema.services.connections.database.PostgresConnection;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.Column;
@@ -57,7 +60,6 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
-import org.openmetadata.sdk.fluent.DatabaseServices;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
@@ -133,28 +135,78 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                 .withDataLength(255)));
   }
 
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("DataContractResourceIT");
+  private static volatile Database sharedDatabase;
+  private static volatile DatabaseSchema sharedSchema;
+
+  @BeforeAll
+  static void createSharedSchema() {
+    SdkClients.adminClient();
+    final String shortId = CLASS_NAMESPACE.uniqueShortId();
+    final DatabaseService service =
+        DatabaseServiceTestFactory.createPostgresWithName("dc_svc_" + shortId, CLASS_NAMESPACE);
+    sharedDatabase =
+        DatabaseTestFactory.createWithName(service.getFullyQualifiedName(), "dc_db_" + shortId);
+    sharedSchema =
+        DatabaseSchemaTestFactory.create(
+            sharedDatabase.getFullyQualifiedName(), "dc_schema_" + shortId);
+  }
+
+  @AfterAll
+  static void deleteSharedSchema() {
+    sharedSchema = null;
+    sharedDatabase = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DatabaseSchema resolveSchema(TestNamespace ns) {
+    DatabaseSchema schema = sharedSchema;
+    return schema != null && ns.belongsTo(DataContractResourceIT.class)
+        ? schema
+        : DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+  }
+
+  private Database resolveDatabase(TestNamespace ns) {
+    Database database = sharedDatabase;
+    return database != null && ns.belongsTo(DataContractResourceIT.class)
+        ? database
+        : DatabaseTestFactory.create(
+            ns, DatabaseServiceTestFactory.createPostgres(ns).getFullyQualifiedName());
+  }
+
   private Table createTestTable(TestNamespace ns, List<Column> columns) {
+    return createTestTableInSchema(ns, resolveSchema(ns), columns);
+  }
+
+  // Schema-level contract tests attach a DataContract to the table's DatabaseSchema, so each one
+  // needs its own schema under sharedDatabase to avoid leaking inheritance to sibling tests.
+  private Table createTestTableInIsolatedSchema(TestNamespace ns) {
     String shortId = ns.uniqueShortId();
-    PostgresConnection conn =
-        DatabaseServices.postgresConnection().hostPort("localhost:5432").username("test").build();
-    DatabaseService service =
-        DatabaseServices.builder()
-            .name("dc_svc_" + shortId)
-            .connection(conn)
-            .description("Test Postgres service for data contract")
-            .create();
-    CreateDatabase dbReq = new CreateDatabase();
-    dbReq.setName("dc_db_" + shortId);
-    dbReq.setService(service.getFullyQualifiedName());
-    Database database = SdkClients.adminClient().databases().create(dbReq);
     CreateDatabaseSchema schemaReq = new CreateDatabaseSchema();
-    schemaReq.setName("dc_schema_" + shortId);
-    schemaReq.setDatabase(database.getFullyQualifiedName());
-    DatabaseSchema schema = SdkClients.adminClient().databaseSchemas().create(schemaReq);
+    schemaReq.setName("dc_iso_schema_" + shortId);
+    schemaReq.setDatabase(resolveDatabase(ns).getFullyQualifiedName());
+    DatabaseSchema isolatedSchema = SdkClients.adminClient().databaseSchemas().create(schemaReq);
+    return createTestTableInSchema(
+        ns,
+        isolatedSchema,
+        List.of(
+            new Column().withName("id").withDataType(ColumnDataType.BIGINT),
+            new Column().withName("name").withDataType(ColumnDataType.VARCHAR).withDataLength(255),
+            new Column()
+                .withName("email")
+                .withDataType(ColumnDataType.VARCHAR)
+                .withDataLength(255)));
+  }
+
+  private Table createTestTableInSchema(
+      TestNamespace ns, DatabaseSchema schema, List<Column> columns) {
+    String shortId = ns.uniqueShortId();
+
     CreateTable tableRequest = new CreateTable();
     tableRequest.setName("dc_table_" + shortId);
     tableRequest.setDatabaseSchema(schema.getFullyQualifiedName());
     tableRequest.setColumns(columns);
+
     return SdkClients.adminClient().tables().create(tableRequest);
   }
 
@@ -296,7 +348,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   @Test
   void testTableKeepsSchemaContractStatusAfterValidationGivesItAnEmptyContract(TestNamespace ns) {
-    Table table = createTestTable(ns);
+    Table table = createTestTableInIsolatedSchema(ns);
     DataContract schemaContract = createApprovedSchemaContract(ns, table);
     validateByEntity(table);
     DataContract effective =
@@ -308,7 +360,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   @Test
   void testTableContractWithOwnRulesKeepsItsOwnStatusOverSchemaContract(TestNamespace ns) {
-    Table table = createTestTable(ns);
+    Table table = createTestTableInIsolatedSchema(ns);
     createApprovedSchemaContract(ns, table);
     createEntity(
         new CreateDataContract()
@@ -328,7 +380,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   @Test
   void testTableKeepsRejectedStatusOfItsEmptyContractOverSchemaContract(TestNamespace ns) {
-    Table table = createTestTable(ns);
+    Table table = createTestTableInIsolatedSchema(ns);
     createApprovedSchemaContract(ns, table);
     createEntity(
         new CreateDataContract()
@@ -342,7 +394,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   @Test
   void testTableContractKeepsItsOwnDescriptionOverSchemaContract(TestNamespace ns) {
-    Table table = createTestTable(ns);
+    Table table = createTestTableInIsolatedSchema(ns);
     createApprovedSchemaContract(ns, table);
     createEntity(
         new CreateDataContract()

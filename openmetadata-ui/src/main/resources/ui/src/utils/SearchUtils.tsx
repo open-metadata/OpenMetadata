@@ -28,12 +28,15 @@ import searchClassBase from './SearchClassBase';
 import { getServiceLogoThemeClass } from './ServiceIconUtils';
 import serviceUtilClassBase from './ServiceUtilClassBase';
 
+import { AI_REGISTRY_ASSETS_BY_INDEX } from '../constants/aiRegistry.constants';
+
 type SearchIndexGroupConfig = {
   labelKey: string;
   entityType?: EntityType;
 };
 
 const SEARCH_INDEX_GROUP_CONFIG: Record<string, SearchIndexGroupConfig> = {
+  ...AI_REGISTRY_ASSETS_BY_INDEX,
   [SearchIndex.TOPIC]: {
     labelKey: 'label.topic-plural',
     entityType: EntityType.TOPIC,
