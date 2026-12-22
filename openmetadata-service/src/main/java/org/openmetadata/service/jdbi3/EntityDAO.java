@@ -395,6 +395,41 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   /** The options of one page of {@link #listIdFqnByPrefixHashAfter}, bound by name. */
   record HashPage(String prefix, String afterHash, int limit, boolean includeDeleted) {}
 
+  /** The version and last update time of each entity in {@code ids}. */
+  default List<VersionStamp> listVersionStamps(List<String> ids) {
+    return queryInChunks(ids, chunk -> listVersionStampsInternal(getTableName(), chunk));
+  }
+
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(json, '$.version')) AS version, "
+              + "JSON_UNQUOTE(JSON_EXTRACT(json, '$.updatedAt')) AS updatedAt "
+              + "FROM <table> WHERE id IN (<ids>)",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, json->>'version' AS version, json->>'updatedAt' AS updatedAt "
+              + "FROM <table> WHERE id IN (<ids>)",
+      connectionType = POSTGRES)
+  @RegisterRowMapper(VersionStampMapper.class)
+  List<VersionStamp> listVersionStampsInternal(
+      @Define("table") String table, @BindList("ids") List<String> ids);
+
+  /** An entity's version and the time of the change that produced it; either may be null. */
+  record VersionStamp(UUID id, Double version, Long updatedAt) {}
+
+  class VersionStampMapper implements RowMapper<VersionStamp> {
+    @Override
+    public VersionStamp map(ResultSet rs, StatementContext ctx) throws SQLException {
+      String version = rs.getString("version");
+      String updatedAt = rs.getString("updatedAt");
+      return new VersionStamp(
+          UUID.fromString(rs.getString("id")),
+          version == null ? null : Double.valueOf(version),
+          updatedAt == null ? null : Long.valueOf(updatedAt));
+    }
+  }
+
   final class EntityIdFqnPair {
     public final UUID id;
     public final String fqn;
