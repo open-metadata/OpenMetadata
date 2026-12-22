@@ -95,7 +95,7 @@ class WorkflowInstanceTerminatorTest {
         new WorkflowInstanceTerminator(
             new Engine(runtimeService, managementService, repositoryService, SERVER_LOCK_OWNER),
             taskCloser,
-            new WorkflowInstanceTerminator.Repositories(instanceRepository, stateRepository),
+            new RunEnding.Records(instanceRepository, stateRepository),
             units,
             new WorkflowUnit(units, rows));
     when(runtimeService.createProcessInstanceQuery()).thenAnswer(invocation -> processQuery());
@@ -117,7 +117,7 @@ class WorkflowInstanceTerminatorTest {
               deletedProcessInstanceIds.add(rootId);
               deleteReasons.add(invocation.getArgument(1));
               runningProcessInstanceIds.removeAll(
-                  WorkflowInstanceTerminator.collectProcessTree(List.of(rootId), this::childIdsOf));
+                  RunEnding.collectProcessTree(List.of(rootId), this::childIdsOf));
               return null;
             })
         .when(runtimeService)
@@ -151,34 +151,6 @@ class WorkflowInstanceTerminatorTest {
             })
         .when(instanceRepository)
         .requestStop(any(UUID.class), any(StopRequest.class));
-  }
-
-  @Test
-  void collectProcessTreeListsRootsBeforeEveryDescendant() {
-    Map<String, List<String>> children =
-        Map.of(
-            "root-a", List.of("a-child-1", "a-child-2"),
-            "a-child-1", List.of("a-grandchild"),
-            "root-b", List.of("b-child"));
-
-    List<String> tree =
-        WorkflowInstanceTerminator.collectProcessTree(
-            List.of("root-a", "root-b"), id -> children.getOrDefault(id, List.of()));
-
-    assertEquals(
-        List.of("root-a", "root-b", "a-child-1", "a-child-2", "b-child", "a-grandchild"), tree);
-  }
-
-  @Test
-  void collectProcessTreeVisitsEachInstanceOnce() {
-    Map<String, List<String>> children =
-        Map.of("root", List.of("child", "child"), "child", List.of("root"));
-
-    List<String> tree =
-        WorkflowInstanceTerminator.collectProcessTree(
-            List.of("root"), id -> children.getOrDefault(id, List.of()));
-
-    assertEquals(List.of("root", "child"), tree);
   }
 
   @Test

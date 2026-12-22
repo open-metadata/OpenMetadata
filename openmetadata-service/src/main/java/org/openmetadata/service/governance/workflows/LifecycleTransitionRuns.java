@@ -90,8 +90,13 @@ public final class LifecycleTransitionRuns {
         task.getWorkflowInstanceId(),
         workflowName,
         stage);
-    tasks.closeTask(task, GOVERNANCE_BOT, ENDED_BY_TRANSITION.formatted(stage));
-    WorkflowRunTermination.terminateOnceTaskCloses(
-        workflowName, task.getId(), task.getWorkflowInstanceId());
+    // The run ends in a follow-up written with the close, so it ends once the close commits. A
+    // reviewer who decided the task first keeps the decision, and its run carries on.
+    WorkflowUnit.forTask(task.getId())
+        .ifUndecided(
+            current -> {
+              tasks.closeTask(current, GOVERNANCE_BOT, ENDED_BY_TRANSITION.formatted(stage));
+              FollowUps.endRun(current.getWorkflowInstanceId(), workflowName, RunEnd.SUPERSEDED);
+            });
   }
 }

@@ -4,15 +4,9 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import java.sql.SQLException;
 import java.sql.SQLTransactionRollbackException;
-import java.util.ArrayDeque;
-import java.util.Deque;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.flowable.common.engine.api.FlowableOptimisticLockingException;
@@ -84,9 +78,8 @@ public class WorkflowInstanceTerminator {
   private final String serverLockOwner;
   private final WorkflowTaskCloser taskCloser;
   private final WorkflowInstanceRepository workflowInstanceRepository;
-  private final WorkflowInstanceStateRepository workflowInstanceStateRepository;
   private final Units units;
-  private final WorkflowUnit workflowUnit;
+  private final RunEnding runEnding;
 
   /** A user's close of one workflow-managed task, which ends the process waiting on it. */
   public record TaskCloseRequest(UUID taskId, UUID workflowInstanceId, String closedBy) {
@@ -124,32 +117,26 @@ public class WorkflowInstanceTerminator {
     this(
         engine,
         taskCloser,
-        new Repositories(workflowInstanceRepository, workflowInstanceStateRepository),
+        new RunEnding.Records(workflowInstanceRepository, workflowInstanceStateRepository),
         Units.OM,
         WorkflowUnit.OM);
   }
 
-  /** The two repositories a termination records the run's end in. */
-  record Repositories(
-      WorkflowInstanceRepository instances, WorkflowInstanceStateRepository states) {}
-
   WorkflowInstanceTerminator(
       Engine engine,
       WorkflowTaskCloser taskCloser,
-      Repositories repositories,
+      RunEnding.Records records,
       Units units,
       WorkflowUnit workflowUnit) {
-    WorkflowInstanceRepository workflowInstanceRepository = repositories.instances();
-    WorkflowInstanceStateRepository workflowInstanceStateRepository = repositories.states();
     this.units = units;
-    this.workflowUnit = workflowUnit;
     this.runtimeService = engine.runtimeService();
     this.managementService = engine.managementService();
     this.repositoryService = engine.repositoryService();
     this.serverLockOwner = engine.serverLockOwner();
     this.taskCloser = taskCloser;
-    this.workflowInstanceRepository = workflowInstanceRepository;
-    this.workflowInstanceStateRepository = workflowInstanceStateRepository;
+    this.workflowInstanceRepository = records.instances();
+    this.runEnding =
+        new RunEnding(runtimeService, managementService, taskCloser, records, workflowUnit);
   }
 
   /** Builds a terminator bound to the process engine currently running on this server. */
@@ -194,32 +181,21 @@ public class WorkflowInstanceTerminator {
     UUID workflowInstanceId = request.workflowInstanceId();
     WorkflowInstance workflowInstance =
         workflowInstanceRepository.getByIdOrNotFound(workflowInstanceId);
-    lockSubjectOf(workflowInstance);
+    runEnding.lockSubjectOf(workflowInstance);
     List<ProcessInstance> roots = findRootProcessInstances(workflowInstanceId);
     List<String> rootIds = roots.stream().map(ProcessInstance::getId).toList();
     requireTerminable(workflowInstance, rootIds);
-    List<String> processTreeIds = collectProcessTree(rootIds, this::findChildProcessInstanceIds);
+    List<String> processTreeIds = runEnding.processTree(rootIds);
     boolean isStoppable = roots.stream().anyMatch(this::isPeriodicBatchTrigger);
     boolean isStopRecorded = isStoppable && requestStop(request);
     boolean isJobExecuting = countJobsLockedByThisServer(processTreeIds) > 0;
     if (isJobExecuting) {
       requireStopRecorded(workflowInstanceId, isStoppable, isStopRecorded);
     } else {
-      deleteProcessTree(request, rootIds, processTreeIds);
+      endRun(request, rootIds, processTreeIds);
     }
     return new TerminationOutcome(
         workflowInstanceRepository.getByIdOrNotFound(workflowInstanceId), isJobExecuting);
-  }
-
-  /**
-   * Takes the run's workflow lock before the termination writes anything, as each of the run's
-   * steps takes it before its own writes, so the two never hold rows the other waits for
-   * (ADR:2026-12-21-workflow-steps-lock-a-guard-row-per-entity-first).
-   */
-  private void lockSubjectOf(WorkflowInstance run) {
-    Map<String, Object> variables = run.getVariables() == null ? Map.of() : run.getVariables();
-    RunSubjects.of(variables::get)
-        .ifPresent(subject -> workflowUnit.lockSubjects(List.of(subject)));
   }
 
   /**
@@ -245,20 +221,19 @@ public class WorkflowInstanceTerminator {
    * Ends the processes waiting on a task a user closed, per
    * ADR:2026-11-17-closing-a-workflow-task-ends-only-the-process-holding-it. A run that is not a
    * periodic batch belongs to this task alone, so its whole process tree is deleted from its root and
-   * the run is recorded as CANCELLED once the delete succeeded; a delete refused because a job holds
-   * its rows fails the caller's unit, so neither is changed. In a periodic batch only the process holding the task is deleted, never the trigger root:
+   * the run is recorded as CANCELLED; a delete refused because a job holds its rows fails the
+   * caller's unit, so neither is changed. In a periodic batch only the process holding the task is deleted, never the trigger root:
    * Flowable then completes the call that started it, so the batch carries on, and the run's status
    * is left to its trigger. Tasks still open in a deleted process are closed after it. Best effort:
-   * a process this server is executing a job of is left running. Returns {@code true} when the run
-   * ended.
+   * a process this server is executing a job of is left running.
    */
-  public boolean endClosedTaskProcess(TaskCloseRequest request) {
+  public void endClosedTaskProcess(TaskCloseRequest request) {
     List<String> processIds =
         WorkflowHandler.getInstance().findTaskProcessInstanceIds(request.taskId());
     if (processIds.isEmpty()) {
       processIds = findRootsWaitingOnSiblingApproval(request);
     }
-    return processIds.stream()
+    processIds.stream()
         .map(
             processId ->
                 runtimeService
@@ -266,8 +241,7 @@ public class WorkflowInstanceTerminator {
                     .processInstanceId(processId)
                     .singleResult())
         .filter(Objects::nonNull)
-        .map(process -> endTaskProcess(request, process))
-        .reduce(false, Boolean::logicalOr);
+        .forEach(process -> endTaskProcess(request, process));
   }
 
   // Parallel branches overwrite the process-wide task id. A sibling can identify the same run
@@ -281,7 +255,7 @@ public class WorkflowInstanceTerminator {
                 taskCloser.hasSiblingApproval(
                     request.taskId(),
                     request.workflowInstanceId(),
-                    collectProcessTree(List.of(root.getId()), this::findChildProcessInstanceIds)))
+                    runEnding.processTree(List.of(root.getId()))))
         .map(ProcessInstance::getId)
         .toList();
   }
@@ -290,56 +264,32 @@ public class WorkflowInstanceTerminator {
   private record ClosedTaskProcess(
       String processInstanceId, List<String> processTreeIds, boolean isWholeRun) {}
 
-  /** {@code true} when the close ended the task's whole run. */
-  private boolean endTaskProcess(TaskCloseRequest request, ProcessInstance process) {
+  private void endTaskProcess(TaskCloseRequest request, ProcessInstance process) {
     boolean isWholeRun = !isInPeriodicBatchRun(process);
     String target = isWholeRun ? process.getRootProcessInstanceId() : process.getId();
     ClosedTaskProcess closed =
-        new ClosedTaskProcess(
-            target,
-            collectProcessTree(List.of(target), this::findChildProcessInstanceIds),
-            isWholeRun);
-    boolean isJobExecuting = countJobsLockedByThisServer(closed.processTreeIds()) > 0;
-    if (isJobExecuting) {
+        new ClosedTaskProcess(target, runEnding.processTree(List.of(target)), isWholeRun);
+    if (countJobsLockedByThisServer(closed.processTreeIds()) > 0) {
       LOG.warn(
           "[WorkflowTerminate] Task {} closed; its process {} has a job executing and keeps running",
           request.taskId(),
           target);
+    } else {
+      deleteTaskProcess(request, closed);
     }
-    return !isJobExecuting && deleteTaskProcess(request, closed);
   }
 
-  /**
-   * Locks the other open tasks of the process, listed again once held, so no reviewer decides one
-   * under the delete; a reviewer resolving one is waited for. Then deletes the process, records the
-   * run's end when the whole run was deleted and closes those tasks. The open tasks are read first
-   * because the delete removes what links them.
-   */
-  private boolean deleteTaskProcess(TaskCloseRequest request, ClosedTaskProcess closed) {
-    workflowUnit
-        .run(
-            () ->
-                otherOpenTaskIds(
-                    request,
-                    collectProcessTree(
-                        List.of(closed.processInstanceId()), this::findChildProcessInstanceIds)))
-        .run(otherOpenTaskIds -> deleteThenCloseOtherTasks(request, closed, otherOpenTaskIds));
-    return closed.isWholeRun();
-  }
-
-  private void deleteThenCloseOtherTasks(
-      TaskCloseRequest request, ClosedTaskProcess closed, List<UUID> otherOpenTaskIds) {
-    deleteProcessInstance(closed.processInstanceId(), Workflow.TASK_CLOSED_BY_USER);
-    if (closed.isWholeRun()) {
-      recordRunCancelled(request);
-    }
-    taskCloser.closeTasks(otherOpenTaskIds, request.closedBy(), request.auditMessage());
-  }
-
-  private List<UUID> otherOpenTaskIds(TaskCloseRequest request, List<String> processTreeIds) {
-    return taskCloser.findTaskIds(processTreeIds).stream()
-        .filter(taskId -> !taskId.equals(request.taskId()))
-        .toList();
+  /** Ends the process through {@link RunEnding}, which locks its other open tasks first. */
+  private void deleteTaskProcess(TaskCloseRequest request, ClosedTaskProcess closed) {
+    runEnding.end(
+        new RunEnding.Ending(
+            request.workflowInstanceId(),
+            List.of(closed.processInstanceId()),
+            RunEnd.CANCELLED,
+            closed.isWholeRun(),
+            request.closedBy(),
+            request.auditMessage(),
+            request.taskId()));
   }
 
   private boolean isInPeriodicBatchRun(ProcessInstance process) {
@@ -353,38 +303,22 @@ public class WorkflowInstanceTerminator {
     return root != null && isPeriodicBatchTrigger(root);
   }
 
-  private void recordRunCancelled(TaskCloseRequest request) {
-    String reason = request.auditMessage();
-    if (workflowInstanceRepository.endRunningInstance(
-        request.workflowInstanceId(), WorkflowStatus.CANCELLED, reason)) {
-      workflowInstanceStateRepository.markInstanceStatesAs(
-          request.workflowInstanceId(), WorkflowStatus.CANCELLED, reason);
-    }
-  }
-
   /**
-   * Locks the subjects of the tree's open tasks, then the tasks, listed again once held, so no
-   * reviewer decides one under the delete; a reviewer resolving one is waited for. Then deletes the
-   * tree and closes those tasks. A lock or delete failure fails the whole termination.
+   * Deletes the tree from its roots through {@link RunEnding}, which locks the subjects of its open
+   * tasks, then the tasks, so no reviewer decides one under the delete. A lock or delete failure
+   * fails the whole termination.
    */
-  private void deleteProcessTree(
+  private void endRun(
       TerminationRequest request, List<String> rootIds, List<String> processTreeIds) {
-    workflowUnit
-        .run(
-            () ->
-                taskCloser.findTaskIds(
-                    collectProcessTree(rootIds, this::findChildProcessInstanceIds)))
-        .run(openTaskIds -> deleteThenCloseTasks(request, rootIds, processTreeIds, openTaskIds));
-  }
-
-  private void deleteThenCloseTasks(
-      TerminationRequest request,
-      List<String> rootIds,
-      List<String> processTreeIds,
-      List<UUID> openTaskIds) {
-    rootIds.forEach(rootId -> deleteProcessInstance(rootId, Workflow.TERMINATED_BY_ADMIN));
-    taskCloser.closeTasks(openTaskIds, request.requestedBy(), request.auditMessage());
-    markTerminated(request.workflowInstanceId(), request.auditMessage());
+    runEnding.end(
+        new RunEnding.Ending(
+            request.workflowInstanceId(),
+            rootIds,
+            RunEnd.TERMINATED,
+            true,
+            request.requestedBy(),
+            request.auditMessage(),
+            null));
     LOG.info(
         "[WorkflowTerminate] Workflow instance {} terminated; deleted process instances {}",
         request.workflowInstanceId(),
@@ -420,20 +354,6 @@ public class WorkflowInstanceTerminator {
         workflowInstanceId);
   }
 
-  /** Breadth-first walk from the roots through call-activity children; roots come first. */
-  static List<String> collectProcessTree(
-      List<String> rootIds, Function<String, List<String>> childIdsOf) {
-    Set<String> collected = new LinkedHashSet<>();
-    Deque<String> pending = new ArrayDeque<>(rootIds);
-    while (!pending.isEmpty()) {
-      String processInstanceId = pending.removeFirst();
-      if (collected.add(processInstanceId)) {
-        pending.addAll(childIdsOf.apply(processInstanceId));
-      }
-    }
-    return List.copyOf(collected);
-  }
-
   /** A record still RUNNING needs repair even when no process is left behind it. */
   static boolean isTerminable(WorkflowStatus status, boolean hasRunningProcess) {
     return hasRunningProcess || status == WorkflowStatus.RUNNING;
@@ -459,16 +379,6 @@ public class WorkflowInstanceTerminator {
   private boolean isPeriodicBatchTrigger(ProcessInstance root) {
     return PeriodicBatchEntityTrigger.isPeriodicBatchTrigger(
         repositoryService.getBpmnModel(root.getProcessDefinitionId()));
-  }
-
-  private List<String> findChildProcessInstanceIds(String processInstanceId) {
-    return runtimeService
-        .createProcessInstanceQuery()
-        .superProcessInstanceId(processInstanceId)
-        .list()
-        .stream()
-        .map(ProcessInstance::getId)
-        .toList();
   }
 
   private long countJobsLockedByThisServer(List<String> processInstanceIds) {
@@ -504,27 +414,10 @@ public class WorkflowInstanceTerminator {
             && POSTGRES_LOCK_NOT_AVAILABLE.equals(sqlException.getSQLState()));
   }
 
-  private void deleteProcessInstance(String processInstanceId, String deleteReason) {
-    WorkflowHandler.deleteIfRunning(
-        managementService, runtimeService, processInstanceId, deleteReason);
-  }
-
   private static void logDeleteBlocked(UUID workflowInstanceId, RuntimeException cause) {
     LOG.warn(
         "[WorkflowTerminate] Workflow instance {} is held by a job executing now; it is not deleted",
         workflowInstanceId,
         cause);
-  }
-
-  private void markTerminated(UUID workflowInstanceId, String auditMessage) {
-    workflowInstanceStateRepository.markRunningStatesAsFailed(workflowInstanceId, auditMessage);
-    // FINISHED, FAILURE or SUPERSEDED, recorded by a process that ended on its own between the
-    // lookup and the delete, is kept. EXCEPTION is also what a failed job attempt records while
-    // Flowable retries the job, so it gives way to the administrator's reason.
-    WorkflowStatus currentStatus =
-        workflowInstanceRepository.getByIdOrNotFound(workflowInstanceId).getStatus();
-    if (currentStatus == WorkflowStatus.RUNNING || currentStatus == WorkflowStatus.EXCEPTION) {
-      workflowInstanceRepository.markInstanceAsFailed(workflowInstanceId, auditMessage);
-    }
   }
 }

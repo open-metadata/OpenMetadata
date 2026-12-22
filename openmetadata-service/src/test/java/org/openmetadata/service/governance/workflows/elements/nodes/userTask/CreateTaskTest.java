@@ -24,27 +24,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openmetadata.service.governance.workflows.Workflow.SUPERSEDED_BY_NEWER_RUN;
-import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
 
 import java.time.Instant;
 import java.time.Period;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalDouble;
 import java.util.UUID;
-import java.util.concurrent.Callable;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.flowable.common.engine.api.FlowableException;
 import org.flowable.engine.delegate.DelegateExecution;
@@ -79,6 +74,8 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.workflows.FakeWorkflowUnit;
+import org.openmetadata.service.governance.workflows.FollowUps;
+import org.openmetadata.service.governance.workflows.RunEnd;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowUnit;
@@ -90,7 +87,6 @@ import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils.Cyc
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
-import org.openmetadata.service.util.AsyncService;
 
 class CreateTaskTest {
   private final List<UUID> lockedTasks = new CopyOnWriteArrayList<>();
@@ -1279,15 +1275,15 @@ class CreateTaskTest {
     when(taskRepository.closeIfStillOpen(prior.getId(), "karan", SUPERSEDED_BY_NEWER_RUN))
         .thenReturn(false);
 
-    try (MockedStatic<AsyncService> async = mockStatic(AsyncService.class)) {
+    try (MockedStatic<FollowUps> followUps = mockStatic(FollowUps.class)) {
       supersede(taskRepository, workflowDefinitionId);
 
-      async.verify(AsyncService::getInstance, never());
+      followUps.verify(() -> FollowUps.endRun(any(), any(), any()), never());
     }
   }
 
   @Test
-  void aPriorApprovalStillOpenIsClosedAndItsRunEnded() {
+  void aPriorApprovalStillOpenIsClosedAndItsRunEndedByAFollowUpWrittenWithTheClose() {
     UUID workflowDefinitionId = UUID.randomUUID();
     Task prior = openApprovalOf(workflowDefinitionId);
     TaskRepository taskRepository = Mockito.mock(TaskRepository.class);
@@ -1295,120 +1291,16 @@ class CreateTaskTest {
         .thenReturn(List.of(prior));
     when(taskRepository.closeIfStillOpen(prior.getId(), "karan", SUPERSEDED_BY_NEWER_RUN))
         .thenReturn(true);
-    AsyncService asyncService = Mockito.mock(AsyncService.class);
-    when(asyncService.submitDatabaseTask(
-            any(), eq(prior.getWorkflowInstanceId().toString()), any()))
-        .thenReturn(CompletableFuture.completedFuture(null));
 
-    try (MockedStatic<AsyncService> async = mockStatic(AsyncService.class)) {
-      async.when(AsyncService::getInstance).thenReturn(asyncService);
-
+    try (MockedStatic<FollowUps> followUps = mockStatic(FollowUps.class)) {
       supersede(taskRepository, workflowDefinitionId);
 
-      verify(asyncService)
-          .submitDatabaseTask(any(), eq(prior.getWorkflowInstanceId().toString()), any());
+      followUps.verify(
+          () ->
+              FollowUps.endRun(
+                  eq(prior.getWorkflowInstanceId()), anyString(), eq(RunEnd.SUPERSEDED)));
     }
-  }
-
-  @Test
-  void aSupersededRunWithAnotherBranchStillOpenIsEndedHoldingThatBranchsTask() throws Exception {
-    Task sibling = openApprovalOf(UUID.randomUUID());
-
-    SupersededRun run = runSupersededRunTermination(PROCESS_DELETED, List.of(sibling));
-
-    verify(run.workflows()).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
-    verify(run.tasks()).closeIfStillOpen(sibling.getId(), GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN);
-    assertTrue(lockedTasks.contains(sibling.getId()), lockedTasks.toString());
-  }
-
-  @Test
-  void aSupersededRunWithNoOtherOpenTaskIsEnded() throws Exception {
-    SupersededRun run = runSupersededRunTermination(PROCESS_DELETED, List.of());
-
-    verify(run.workflows()).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
-  }
-
-  @Test
-  void aTaskTheOtherBranchOpensWhileTheSupersedeWaitsIsHeldAndClosedWithTheRun() throws Exception {
-    Task resolvedMeanwhile = openApprovalOf(UUID.randomUUID());
-    Task openedMeanwhile = openApprovalOf(UUID.randomUUID());
-
-    SupersededRun run =
-        runSupersededRunTermination(
-            PROCESS_DELETED, List.of(resolvedMeanwhile), List.of(openedMeanwhile));
-
-    verify(run.workflows()).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
-    verify(run.tasks())
-        .closeIfStillOpen(openedMeanwhile.getId(), GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN);
-    assertTrue(lockedTasks.contains(openedMeanwhile.getId()), lockedTasks.toString());
-  }
-
-  @Test
-  void aSupersededRunWhoseProcessDeleteFailsKeepsItsOtherBranchsTaskOpen() throws Exception {
-    Task sibling = openApprovalOf(UUID.randomUUID());
-
-    SupersededRun run = runSupersededRunTermination(!PROCESS_DELETED, List.of(sibling));
-
-    verify(run.workflows()).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
-    verify(run.tasks(), never())
-        .closeIfStillOpen(sibling.getId(), GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN);
-  }
-
-  private static final boolean PROCESS_DELETED = true;
-
-  private record SupersededRun(WorkflowHandler workflows, TaskRepository tasks) {}
-
-  // Supersedes an open prior, then runs the async termination the supersede dispatches, with the
-  // prior Cancelled, its run still holding otherOpenTasks and its process delete ending as given.
-  @SafeVarargs
-  private static SupersededRun runSupersededRunTermination(
-      boolean isProcessDeleted, List<Task> otherOpenTasks, List<Task>... laterReads)
-      throws Exception {
-    UUID workflowDefinitionId = UUID.randomUUID();
-    Task prior = openApprovalOf(workflowDefinitionId);
-    Task cancelled = openApprovalOf(workflowDefinitionId).withId(prior.getId());
-    cancelled.setWorkflowInstanceId(prior.getWorkflowInstanceId());
-    cancelled.setStatus(TaskEntityStatus.Cancelled);
-    TaskRepository taskRepository = Mockito.mock(TaskRepository.class);
-    when(taskRepository.listNonTerminalTasksByEntityAndCategory("glossary", TaskCategory.Approval))
-        .thenReturn(List.of(prior));
-    when(taskRepository.closeIfStillOpen(prior.getId(), "karan", SUPERSEDED_BY_NEWER_RUN))
-        .thenReturn(true);
-    when(taskRepository.findCommittedTask(prior.getId())).thenReturn(cancelled);
-    when(taskRepository.hydrateStoredTask(cancelled)).thenReturn(cancelled);
-    when(taskRepository.listOtherOpenTasksOfRun(cancelled)).thenReturn(otherOpenTasks, laterReads);
-    AsyncService asyncService = Mockito.mock(AsyncService.class);
-    List<Callable<?>> dispatched = new ArrayList<>();
-    when(asyncService.submitDatabaseTask(any(), anyString(), any()))
-        .thenAnswer(
-            invocation -> {
-              dispatched.add(invocation.getArgument(2));
-              return CompletableFuture.completedFuture(null);
-            });
-    WorkflowHandler workflows = Mockito.mock(WorkflowHandler.class);
-    if (!isProcessDeleted) {
-      doThrow(new FlowableException("delete failed"))
-          .when(workflows)
-          .terminateWorkflowInstance(any(), any(), any());
-    }
-    try (MockedStatic<AsyncService> async = mockStatic(AsyncService.class);
-        MockedStatic<Entity> entity = mockStatic(Entity.class);
-        MockedStatic<WorkflowHandler> handler = mockStatic(WorkflowHandler.class)) {
-      async.when(AsyncService::getInstance).thenReturn(asyncService);
-      entity.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
-      handler.when(WorkflowHandler::getInstance).thenReturn(workflows);
-
-      supersede(taskRepository, workflowDefinitionId);
-      for (Callable<?> termination : dispatched) {
-        if (isProcessDeleted) {
-          termination.call();
-        } else {
-          assertThrows(FlowableException.class, termination::call);
-        }
-      }
-    }
-    assertEquals(1, dispatched.size());
-    return new SupersededRun(workflows, taskRepository);
+    assertTrue(lockedTasks.contains(prior.getId()), lockedTasks.toString());
   }
 
   @Test

@@ -163,15 +163,11 @@ final class WorkflowTaskHooks implements TaskWriteHooks {
    */
   private void endRun(Task closed, String user) {
     try {
-      boolean endedRun =
-          WorkflowInstanceTerminator.forCurrentEngine(
-                  (WorkflowInstanceRepository)
-                      Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE))
-              .endClosedTaskProcess(
-                  new TaskCloseRequest(closed.getId(), closed.getWorkflowInstanceId(), user));
-      if (endedRun) {
-        closeOtherOpenTasksOfRun(closed, user);
-      }
+      WorkflowInstanceTerminator.forCurrentEngine(
+              (WorkflowInstanceRepository)
+                  Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE))
+          .endClosedTaskProcess(
+              new TaskCloseRequest(closed.getId(), closed.getWorkflowInstanceId(), user));
     } catch (RuntimeException e) {
       LOG.warn(
           "Closed task {} but could not end its workflow process: {}",
@@ -179,17 +175,6 @@ final class WorkflowTaskHooks implements TaskWriteHooks {
           e.getMessage(),
           e);
     }
-  }
-
-  /**
-   * Closes the tasks the ended run still had open about the same entity, such as an approval in a
-   * parallel branch. Each is closed only while still undecided, so a reviewer's decision stands.
-   */
-  private void closeOtherOpenTasksOfRun(Task closed, String user) {
-    String comment = "Task %s was closed by %s".formatted(closed.getId(), user);
-    tasks()
-        .listOtherOpenTasksOfRun(closed)
-        .forEach(task -> closeIfStillOpen(task.getId(), user, comment, false));
   }
 
   private static TaskRepository tasks() {

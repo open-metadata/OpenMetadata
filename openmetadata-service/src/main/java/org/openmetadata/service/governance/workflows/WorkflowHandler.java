@@ -111,8 +111,6 @@ import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.jdbi3.WorkflowConnections;
 import org.openmetadata.service.jdbi3.WorkflowDefinitionRepository;
-import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
-import org.openmetadata.service.jdbi3.WorkflowInstanceStateRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineMapper;
 import org.openmetadata.service.tasks.TaskReviewVotes;
@@ -2653,52 +2651,13 @@ public class WorkflowHandler {
   }
 
   /**
-   * Terminates a single, specific workflow instance that has been superseded by a newer run.
-   *
-   * <p>Invoked from {@code CreateTask} when a fresh approval run produces a new task for an entity
-   * that already had an open approval task from an earlier run. Only the superseded run's main
-   * process instance (matched by business key = workflow instance id and the main process
-   * definition key) is deleted, and the corresponding {@link WorkflowInstance} record is marked
-   * SUPERSEDED while it is still running: a run that ended on its own meanwhile, such as a run a
-   * reviewer just approved, keeps the status it ended with. The mark and the delete commit
-   * together in the caller's unit, or in one of their own; a failed delete fails that unit.
-   */
-  public void terminateWorkflowInstance(
-      UUID workflowInstanceId, String mainWorkflowName, String reason) {
-    UnitOfWork.run(
-        () -> {
-          // Marked before the delete: the end the deleted process records keeps a status set from
-          // outside its run. Reason string is whitelisted in WorkflowFailureListener so
-          // PROCESS_CANCELLED stays silent.
-          endWorkflowInstance(
-              workflowInstanceId, WorkflowInstance.WorkflowStatus.SUPERSEDED, reason);
-          ProcessInstance mainInstance =
-              getRuntimeService()
-                  .createProcessInstanceQuery()
-                  .processInstanceBusinessKey(workflowInstanceId.toString())
-                  .processDefinitionKey(mainWorkflowName)
-                  .singleResult();
-          if (mainInstance != null) {
-            deleteIfRunning(
-                getManagementService(), getRuntimeService(), mainInstance.getId(), reason);
-          }
-        });
-  }
-
-  /**
    * Records how a still-running workflow instance was ended from outside its run (superseded or
    * cancelled), with the reason, on the instance and its stage states, in the caller's
    * transaction.
    */
   public void endWorkflowInstance(
       UUID workflowInstanceId, WorkflowInstance.WorkflowStatus status, String reason) {
-    WorkflowInstanceRepository workflowInstanceRepository =
-        (WorkflowInstanceRepository) Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE);
-    if (workflowInstanceRepository.endRunningInstance(workflowInstanceId, status, reason)) {
-      ((WorkflowInstanceStateRepository)
-              Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE_STATE))
-          .markInstanceStatesAs(workflowInstanceId, status, reason);
-    }
+    RunEnding.Records.om().endFromOutside(workflowInstanceId, status, reason);
   }
 
   // The OM workflow instance id is the business key of every process the trigger starts.

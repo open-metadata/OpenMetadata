@@ -16,6 +16,7 @@ package org.openmetadata.service.governance.workflows;
 import io.micrometer.core.instrument.Metrics;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import org.flowable.common.engine.api.delegate.event.FlowableEngineEventType;
@@ -79,7 +80,22 @@ public final class FollowUps {
             });
   }
 
+  /**
+   * Ends a run by deleting its main workflow process once the open unit commits, in a unit of its
+   * own ({@link RunEnding}).
+   */
+  public static void endRun(UUID runId, String mainWorkflowName, RunEnd end) {
+    write(
+        RunEnding.FOLLOW_UP,
+        JsonUtils.pojoToJson(new RunEnding.Later(runId, mainWorkflowName, end)));
+  }
+
   static void install(ProcessEngineConfigurationImpl configuration) {
+    register(
+        RunEnding.FOLLOW_UP,
+        later ->
+            RunEnding.forCurrentEngine()
+                .endLater(JsonUtils.readValue(later, RunEnding.Later.class)));
     configuration.setCustomJobHandlers(List.of(new WorkflowFollowUp()));
     configuration.setTypedEventListeners(
         Map.of(

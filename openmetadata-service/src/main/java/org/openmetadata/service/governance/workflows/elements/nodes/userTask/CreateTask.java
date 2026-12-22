@@ -95,7 +95,9 @@ import org.openmetadata.service.governance.approval.ChangeRequestRun;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.approval.ChangeRequestTasks;
 import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
+import org.openmetadata.service.governance.workflows.FollowUps;
 import org.openmetadata.service.governance.workflows.RegistryReviewNotes;
+import org.openmetadata.service.governance.workflows.RunEnd;
 import org.openmetadata.service.governance.workflows.TriggeringChange;
 import org.openmetadata.service.governance.workflows.Workflow;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
@@ -120,8 +122,6 @@ import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.tasks.IncidentWorkflowStages;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver.WorkflowStartVariables;
-import org.openmetadata.service.util.AsyncService;
-import org.openmetadata.service.util.AsyncService.DatabaseOperation;
 import org.openmetadata.service.util.DurationUtil;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FreshReadScope;
@@ -822,14 +822,7 @@ public class CreateTask implements TaskListener {
     if (registryReview) {
       created = AIAssetApprovalWorkflow.createTaskIfCurrent(task, create);
       if (created == null) {
-        registerPostCommitPersist(
-            () ->
-                AsyncService.getInstance()
-                    .execute(
-                        () ->
-                            WorkflowHandler.getInstance()
-                                .terminateWorkflowInstance(
-                                    workflowInstanceId, workflow, SUPERSEDED_BY_NEWER_RUN)));
+        FollowUps.endRun(workflowInstanceId, workflow, RunEnd.SUPERSEDED);
       }
     } else {
       created = create.get();
@@ -1126,91 +1119,16 @@ public class CreateTask implements TaskListener {
         prior.getId(),
         prior.getWorkflowInstanceId());
     // Deferred as a whole during the prior task's resolution on this thread, so the run of a task
-    // that resolution leaves open is ended with it.
+    // that resolution leaves open is ended with it. The run ends in a follow-up written with the
+    // close, so it ends once the close commits and never after a rollback.
     WorkflowUnit.forTask(prior.getId())
         .locked(
             ignored -> {
               if (taskRepository.closeIfStillOpen(
                   prior.getId(), updatedBy, SUPERSEDED_BY_NEWER_RUN)) {
-                PostCommitActionQueue.runOrDefer(
-                    () ->
-                        dispatchPriorInstanceTermination(
-                            workflow, prior.getId(), prior.getWorkflowInstanceId()));
+                FollowUps.endRun(prior.getWorkflowInstanceId(), workflow, RunEnd.SUPERSEDED);
               }
             });
-  }
-
-  private static void dispatchPriorInstanceTermination(
-      String mainWorkflowName, UUID priorTaskId, UUID priorInstanceId) {
-    // Run on the shared async executor in its own transaction so deleting the superseded Flowable
-    // process can never poison the current task-creation transaction. Flowable runs as a standalone
-    // engine with its own JDBC connection, so the close above already committed in a separate OM
-    // transaction before this dispatch. The worker reads the prior task straight from the database
-    // (not the entity cache) to observe that committed status, and only terminates the process
-    // while the task is still Cancelled: a still-live approval is never orphaned, and a reviewer's
-    // decision recorded over the cancel leaves the run that carries it to finish.
-    AsyncService.getInstance()
-        .submitDatabaseTask(
-            DatabaseOperation.WORKFLOW_TASK,
-            priorInstanceId.toString(),
-            () -> {
-              terminateSupersededInstance(mainWorkflowName, priorTaskId, priorInstanceId);
-              return null;
-            })
-        .exceptionally(
-            ex -> {
-              LOG.error(
-                  "[CreateTask] Failed to terminate superseded workflow instance '{}'",
-                  priorInstanceId,
-                  ex);
-              return null;
-            });
-  }
-
-  private static void terminateSupersededInstance(
-      String mainWorkflowName, UUID priorTaskId, UUID priorInstanceId) {
-    TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
-    Task prior = taskRepository.findCommittedTask(priorTaskId);
-    if (prior != null
-        && prior.getStatus() == TaskEntityStatus.Cancelled
-        && priorInstanceId.equals(prior.getWorkflowInstanceId())) {
-      endSupersededRun(taskRepository, prior, mainWorkflowName);
-    } else {
-      LOG.debug(
-          "[CreateTask] Prior approval task '{}' is not cancelled (status={}); leaving its workflow "
-              + "process intact",
-          priorTaskId,
-          prior == null ? null : prior.getStatus());
-    }
-  }
-
-  // The run's tasks still open in other branches are locked across the delete, so a reviewer
-  // resolving one finishes first and its decision stands, and a task that resolution opened is
-  // locked too. The tasks still open are closed once the run's process is gone, in the same unit:
-  // a failed delete throws and closes none.
-  private static void endSupersededRun(
-      TaskRepository taskRepository, Task prior, String mainWorkflowName) {
-    Task hydratedPrior = taskRepository.hydrateStoredTask(prior);
-    WorkflowUnit.forRun(
-            () ->
-                taskRepository.listOtherOpenTasksOfRun(hydratedPrior).stream()
-                    .map(Task::getId)
-                    .toList())
-        .run(
-            otherOpenTaskIds ->
-                endRunAndCloseItsTasks(taskRepository, prior, mainWorkflowName, otherOpenTaskIds));
-  }
-
-  private static void endRunAndCloseItsTasks(
-      TaskRepository taskRepository,
-      Task prior,
-      String mainWorkflowName,
-      List<UUID> otherOpenTaskIds) {
-    WorkflowHandler.getInstance()
-        .terminateWorkflowInstance(
-            prior.getWorkflowInstanceId(), mainWorkflowName, SUPERSEDED_BY_NEWER_RUN);
-    otherOpenTaskIds.forEach(
-        taskId -> taskRepository.closeIfStillOpen(taskId, GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN));
   }
 
   /**
