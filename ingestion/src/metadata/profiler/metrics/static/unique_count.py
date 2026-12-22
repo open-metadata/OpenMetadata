@@ -25,7 +25,7 @@ from metadata.profiler.metrics.core import QueryMetric
 from metadata.profiler.metrics.pandas_metric_protocol import PandasComputation
 from metadata.profiler.orm.functions.unique_count import (
     UNIQUE_COUNT_GROUP_ALIAS,
-    _unique_count_query_mapper,
+    _unique_count_query,
 )
 from metadata.profiler.orm.registry import NOT_COMPUTE, Dialects
 from metadata.utils.logger import profiler_logger
@@ -75,7 +75,7 @@ class UniqueCount(QueryMetric):
             count_col = column(UNIQUE_COUNT_GROUP_ALIAS)
             return func.countif(count_col == 1).label(self.name())
 
-        unique_count_query = _unique_count_query_mapper[session.get_bind().dialect.name](col, session, sample)
+        unique_count_query = _unique_count_query(col, session, sample)
         only_once_sub = unique_count_query.subquery("only_once")
         return session.query(func.count().label(self.name())).select_from(only_once_sub)
 
