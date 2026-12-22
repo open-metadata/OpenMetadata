@@ -77,9 +77,7 @@ test(
 
       await test.step('Register a draft with a named owner and reviewer', async () => {
         await page.goto('/ai-registry');
-        await page
-          .getByRole('button', { name: /^Register (?:an )?AI asset$/i })
-          .click();
+        await page.getByRole('button', { name: 'Add', exact: true }).click();
         const form = page.getByTestId('registry-asset-form');
         await form.getByRole('button', { name: /Asset type/i }).click();
         await page
@@ -281,9 +279,7 @@ test(
         { matchBy: 'nameOrDisplayName' }
       );
       await page.goto('/ai-registry');
-      await page
-        .getByRole('button', { name: /^Register (?:an )?AI asset$/i })
-        .click();
+      await page.getByRole('button', { name: 'Add', exact: true }).click();
       const form = page.getByTestId('registry-asset-form');
       await form.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
       const assetType = form.getByRole('button', { name: /Asset type/i });
