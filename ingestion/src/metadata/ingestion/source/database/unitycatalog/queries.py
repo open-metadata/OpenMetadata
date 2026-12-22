@@ -154,8 +154,8 @@ def unity_catalog_native_lineage_query(
     they used to arrive in is no longer needed, and the statement is joined here rather
     than looked up per batch of edges, which re-scanned the lineage window each time.
 
-    Ordered by target so the rows of one target arrive together and the reader can emit
-    them and move on, instead of holding every edge of the catalog to group them.
+    Ordered by target so the rows of one target arrive together and the reader can group
+    them in a single pass.
 
     `target_filter` narrows both system tables to the edges of one read, see
     `native_lineage_target_in_catalog`.
