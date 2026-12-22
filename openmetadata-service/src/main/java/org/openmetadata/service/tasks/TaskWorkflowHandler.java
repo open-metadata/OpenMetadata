@@ -1050,7 +1050,7 @@ public class TaskWorkflowHandler {
       LOG.error(
           "[TaskWorkflowHandler] Failed to apply entity changes for task '{}'", task.getId(), e);
       if (TableConstraintSuggestion.isKeyRestricted(task)
-          || task.getType() == TaskEntityType.StatusUpdate) {
+          || StatusUpdateTasks.isMoveStillPending(task)) {
         // The task stays open: approving it must not report a change that was not applied.
         throw e;
       }
@@ -1509,7 +1509,7 @@ public class TaskWorkflowHandler {
           task.getId(),
           e.getMessage(),
           e);
-      if (task.getType() == TaskEntityType.StatusUpdate) {
+      if (StatusUpdateTasks.isMoveStillPending(task)) {
         // The stage move is the entire resolution: approving it must not report a move that
         // was not applied.
         throw e;

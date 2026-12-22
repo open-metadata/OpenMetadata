@@ -70,6 +70,7 @@ import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.TaskStateConflictException;
+import org.openmetadata.service.governance.workflows.LifecycleRestart;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
@@ -940,45 +941,67 @@ class TaskWorkflowHandlerTest {
     }
   }
 
-  /**
-   * A status request's approval is the stage move and nothing else (#41353): when the move cannot
-   * be written, the failure escapes before the task is resolved, so the task stays open. No API
-   * can make that write fail once the resolve call's own checks have passed (it re-reads the asset
-   * and its stage first), so this stays a unit test in this legacy class until the static {@code
-   * Entity} lookups have an interface.
-   */
+  // #41353: a status request whose move is not saved stays open. No API can fail that write once
+  // the resolve call's own checks pass, so these unit tests stay here until Entity has a seam.
   @Test
   void testStatusUpdateApprovalWhoseMoveFailsKeepsTheTaskOpen() {
-    Task task =
-        new Task()
-            .withId(UUID.randomUUID())
-            .withType(TaskEntityType.StatusUpdate)
-            .withAbout(
-                new EntityReference()
-                    .withId(UUID.randomUUID())
-                    .withType(Entity.TABLE)
-                    .withFullyQualifiedName("svc.db.schema.orders"))
-            .withPayload(Map.of("newStatus", "Deprecated", "reason", "Retired"));
+    Table draft = orders(EntityStatus.DRAFT);
+    EntityRepository<?> tableRepository = tableRepositoryStoring(draft);
+    Mockito.doThrow(new IllegalStateException("write failed"))
+        .when(tableRepository)
+        .patch(any(), any(UUID.class), anyString(), any(), any(), anyString(), anyString());
 
     InvocationTargetException thrown =
         assertThrows(
-            InvocationTargetException.class, () -> applyEntityChangesWithFailingWrite(task));
+            InvocationTargetException.class,
+            () -> approveStatusMove(draft, tableRepository, mock(CollectionDAO.class)));
 
     assertEquals("write failed", thrown.getCause().getMessage());
   }
 
-  private static void applyEntityChangesWithFailingWrite(Task task) throws Exception {
-    Table orders =
-        new Table()
-            .withId(task.getAbout().getId())
-            .withName("orders")
-            .withFullyQualifiedName(task.getAbout().getFullyQualifiedName())
-            .withEntityStatus(EntityStatus.DRAFT);
-    EntityRepository<?> tableRepository = mock(EntityRepository.class);
-    Mockito.doThrow(new IllegalStateException("write failed"))
+  // A failure after the move is saved leaves the asset moved, so the request resolves: approving
+  // it again would be refused once the asset has left the stage it was raised from.
+  @Test
+  void testStatusUpdateApprovalFailingAfterTheMoveIsSavedIsResolved() {
+    Table draft = orders(EntityStatus.DRAFT);
+    Table deprecated = orders(EntityStatus.DEPRECATED).withId(draft.getId());
+    EntityRepository<?> tableRepository = tableRepositoryStoring(deprecated);
+    Mockito.doReturn(new PatchResponse<>(Response.Status.OK, deprecated, EventType.ENTITY_UPDATED))
         .when(tableRepository)
         .patch(any(), any(UUID.class), anyString(), any(), any(), anyString(), anyString());
+    CollectionDAO.ChangeEventDAO changeEventDAO = mock(CollectionDAO.ChangeEventDAO.class);
+    Mockito.doThrow(new IllegalStateException("event insert failed"))
+        .when(changeEventDAO)
+        .insert(anyString());
+
+    assertDoesNotThrow(
+        () -> approveStatusMove(draft, tableRepository, collectionDAOWith(changeEventDAO)));
+  }
+
+  private static Table orders(EntityStatus stage) {
+    return new Table()
+        .withId(UUID.randomUUID())
+        .withName("orders")
+        .withFullyQualifiedName("svc.db.schema.orders")
+        .withEntityStatus(stage);
+  }
+
+  private static EntityRepository<?> tableRepositoryStoring(Table stored) {
+    EntityRepository<?> tableRepository = mock(EntityRepository.class);
+    Mockito.doReturn(stored).when(tableRepository).find(stored.getId(), Include.ALL, false);
+    return tableRepository;
+  }
+
+  private static void approveStatusMove(
+      Table table, EntityRepository<?> tableRepository, CollectionDAO collectionDAO)
+      throws Exception {
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put(Entity.TABLE, Entity.TABLE);
+    Task task =
+        new Task()
+            .withId(UUID.randomUUID())
+            .withType(TaskEntityType.StatusUpdate)
+            .withAbout(table.getEntityReference())
+            .withPayload(Map.of("newStatus", "Deprecated", "reason", "Retired"));
     Method applyEntityChanges =
         TaskWorkflowHandler.class.getDeclaredMethod(
             "applyEntityChanges",
@@ -989,7 +1012,8 @@ class TaskWorkflowHandlerTest {
             String.class);
     applyEntityChanges.setAccessible(true);
 
-    try (MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
+    try (MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class);
+        MockedStatic<LifecycleRestart> ignored = Mockito.mockStatic(LifecycleRestart.class)) {
       entityMock
           .when(() -> Entity.getEntityRepository(Entity.TABLE))
           .thenAnswer(invocation -> tableRepository);
@@ -1001,7 +1025,8 @@ class TaskWorkflowHandlerTest {
           .thenReturn(mock(TaskRepository.class));
       entityMock
           .when(() -> Entity.getEntity(any(EntityReference.class), anyString(), any(Include.class)))
-          .thenReturn(orders);
+          .thenReturn(JsonUtils.deepCopy(table, Table.class));
+      entityMock.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
       applyEntityChanges.invoke(
           TaskWorkflowHandler.getInstance(), task, true, null, null, "approver");
     }
