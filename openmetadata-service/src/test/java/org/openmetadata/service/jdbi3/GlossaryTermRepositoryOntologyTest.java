@@ -266,12 +266,33 @@ class GlossaryTermRepositoryOntologyTest {
     assertEquals(authoredSource, legacySwappedEdge.orElseThrow().getFrom());
     assertEquals(authoredTarget, legacySwappedEdge.orElseThrow().getTo());
 
+    // A status edit restores the row's RDF triple in the direction the row reads in.
+    var legacySwappedTriple =
+        GlossaryTermRepository.restoredRdfEdge(
+            authoredTarget,
+            authoredSource,
+            legacySwappedMetadata,
+            Map.of("produces", relationshipType("produces", null)));
+    assertEquals(authoredSource, legacySwappedTriple.getFrom());
+    assertEquals(authoredTarget, legacySwappedTriple.getTo());
+
     var legacyPairedEdge =
         GlossaryTermRepository.toOntologySemanticEdge(
             stored, legacySwappedMetadata, relationshipType("produces", "producedBy"), true);
     assertTrue(legacyPairedEdge.isPresent());
     assertEquals(authoredTarget, legacyPairedEdge.orElseThrow().getFrom());
     assertEquals(authoredSource, legacyPairedEdge.orElseThrow().getTo());
+
+    var legacyPairedTriple =
+        GlossaryTermRepository.restoredRdfEdge(
+            authoredSource,
+            authoredTarget,
+            legacySwappedMetadata,
+            Map.of(
+                "produces", relationshipType("produces", "producedBy"),
+                "producedBy", relationshipType("producedBy", "produces")));
+    assertEquals(authoredTarget, legacyPairedTriple.getFrom());
+    assertEquals(authoredSource, legacyPairedTriple.getTo());
   }
 
   @Test

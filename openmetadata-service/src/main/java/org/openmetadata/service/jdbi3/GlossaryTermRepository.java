@@ -540,18 +540,21 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
   private List<GlossaryTermRelationGraphEdge> ontologyEdges(
       List<OntologyRelationRow> relations, Set<UUID> visibleIds) {
-    final Map<String, RelationshipType> relationshipTypes =
-        relationshipTypeResolver.list().stream()
-            .collect(
-                Collectors.toMap(
-                    RelationshipType::getName,
-                    relationshipType -> relationshipType,
-                    (first, ignored) -> first));
+    final Map<String, RelationshipType> relationshipTypes = relationshipTypesByName();
     return listOrEmpty(relations).stream()
         .filter(relation -> isVisibleOntologyRelation(relation, visibleIds))
         .map(relation -> toOntologyEdge(relation, relationshipTypes))
         .flatMap(Optional::stream)
         .toList();
+  }
+
+  private Map<String, RelationshipType> relationshipTypesByName() {
+    return relationshipTypeResolver.list().stream()
+        .collect(
+            Collectors.toMap(
+                RelationshipType::getName,
+                relationshipType -> relationshipType,
+                (first, ignored) -> first));
   }
 
   private static boolean isVisibleOntologyRelation(
@@ -1698,13 +1701,40 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
             relationshipRow(termId, otherTermId, relationshipType, metadata));
   }
 
-  private static void addRestoredRelationToRdf(
+  private void addRestoredRelationToRdf(
       UUID termId, UUID otherTermId, TermRelationMetadata metadata) {
-    if (hasAuthoredSource(termId, otherTermId, metadata)) {
-      addAuthoredRelationToRdf(termId, otherTermId, metadata);
-    } else {
-      addCanonicalRelationToRdf(termId, otherTermId, metadata);
-    }
+    final Map<String, RelationshipType> relationshipTypes =
+        hasAuthoredSource(termId, otherTermId, metadata) ? Map.of() : relationshipTypesByName();
+    final GlossaryTermRelationGraphEdge edge =
+        restoredRdfEdge(termId, otherTermId, metadata, relationshipTypes);
+    RdfUpdater.addGlossaryTermRelation(edge.getFrom(), edge.getTo(), edge.getRelationType());
+  }
+
+  /**
+   * The RDF triple a restored row is written back as. A row without its authored type follows the
+   * direction its ontology edge reads in, so an edit cannot reverse it (e.g. a type without an
+   * inverse authored from the higher term id).
+   */
+  static GlossaryTermRelationGraphEdge restoredRdfEdge(
+      UUID termId,
+      UUID otherTermId,
+      TermRelationMetadata metadata,
+      Map<String, RelationshipType> relationshipTypes) {
+    return hasAuthoredSource(termId, otherTermId, metadata)
+        ? authoredRdfEdge(termId, otherTermId, metadata)
+        : legacyRdfEdge(storedRelationRow(termId, otherTermId), metadata, relationshipTypes);
+  }
+
+  private static GlossaryTermRelationGraphEdge legacyRdfEdge(
+      OntologyRelationRow stored,
+      TermRelationMetadata metadata,
+      Map<String, RelationshipType> relationshipTypes) {
+    return toOntologySemanticEdge(
+            stored,
+            metadata,
+            relationshipTypes.get(metadata.getRelationType()),
+            hasInversePartner(metadata, relationshipTypes))
+        .orElseGet(() -> canonicalRdfEdge(stored, metadata));
   }
 
   private static boolean hasAuthoredSource(
@@ -1715,22 +1745,30 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
         && metadata.getAuthoredRelationType() != null;
   }
 
-  private static void addAuthoredRelationToRdf(
+  private static GlossaryTermRelationGraphEdge authoredRdfEdge(
       UUID termId, UUID otherTermId, TermRelationMetadata metadata) {
     final UUID authoredSource = metadata.getSourceTermId();
-    RdfUpdater.addGlossaryTermRelation(
-        authoredSource,
-        authoredSource.equals(termId) ? otherTermId : termId,
-        metadata.getAuthoredRelationType());
+    return new GlossaryTermRelationGraphEdge()
+        .withFrom(authoredSource)
+        .withTo(authoredSource.equals(termId) ? otherTermId : termId)
+        .withRelationType(metadata.getAuthoredRelationType());
   }
 
-  private static void addCanonicalRelationToRdf(
-      UUID termId, UUID otherTermId, TermRelationMetadata metadata) {
+  private static GlossaryTermRelationGraphEdge canonicalRdfEdge(
+      OntologyRelationRow stored, TermRelationMetadata metadata) {
+    return new GlossaryTermRelationGraphEdge()
+        .withFrom(UUID.fromString(stored.fromId()))
+        .withTo(UUID.fromString(stored.toId()))
+        .withRelationType(metadata.getRelationType());
+  }
+
+  private static OntologyRelationRow storedRelationRow(UUID termId, UUID otherTermId) {
     final boolean termFirst = termId.compareTo(otherTermId) < 0;
-    RdfUpdater.addGlossaryTermRelation(
-        termFirst ? termId : otherTermId,
-        termFirst ? otherTermId : termId,
-        metadata.getRelationType());
+    return new OntologyRelationRow(
+        (termFirst ? termId : otherTermId).toString(),
+        (termFirst ? otherTermId : termId).toString(),
+        Relationship.RELATED_TO.ordinal(),
+        null);
   }
 
   /**
