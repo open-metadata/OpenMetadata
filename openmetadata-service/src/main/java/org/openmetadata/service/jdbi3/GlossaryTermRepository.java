@@ -22,6 +22,7 @@ import static org.openmetadata.schema.type.EventType.ENTITY_CREATED;
 import static org.openmetadata.schema.type.Include.ALL;
 import static org.openmetadata.service.Entity.FIELD_DOMAINS;
 import static org.openmetadata.service.Entity.FIELD_ENTITY_STATUS;
+import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
 import static org.openmetadata.service.Entity.FIELD_OWNERS;
 import static org.openmetadata.service.Entity.FIELD_REVIEWERS;
 import static org.openmetadata.service.Entity.FIELD_TAGS;
@@ -47,6 +48,7 @@ import static org.openmetadata.service.util.EntityUtil.termReferenceMatch;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.collect.Lists;
 import jakarta.json.Json;
 import jakarta.json.JsonArrayBuilder;
 import jakarta.json.JsonObjectBuilder;
@@ -191,7 +193,6 @@ import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.IntakeFormValidator;
 import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil;
-import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 
 @Slf4j
 public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
@@ -211,6 +212,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   private static final int ONTOLOGY_RELATION_CANDIDATE_MULTIPLIER = 5;
   private static final int RELATION_ACCESS_BATCH_SIZE = 100;
   private static final int MAX_ONTOLOGY_RELATION_CANDIDATES = 2500;
+  static final int ASSET_LOOKUP_BATCH_SIZE = 500;
   private static final Comparator<TermRelation> TERM_RELATION_ORDER =
       Comparator.comparing((TermRelation relation) -> relation.getTerm().getFullyQualifiedName())
           .thenComparing(TermRelation::getRelationType);
@@ -2367,10 +2369,9 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
         new HashSet<>(
             daoCollection.tagUsageDAO().getTargetFQNHashForTag(term.getFullyQualifiedName()));
     Map<String, EntityReference> targetFQNFromES =
-        getGlossaryUsageFromES(term.getFullyQualifiedName(), targetFQNHashesFromDb.size(), false);
+        getGlossaryUsageFromES(targetFQNHashesFromDb, false);
     // Inclusion of soft deleted assets as well
-    targetFQNFromES.putAll(
-        getGlossaryUsageFromES(term.getFullyQualifiedName(), targetFQNHashesFromDb.size(), true));
+    targetFQNFromES.putAll(getGlossaryUsageFromES(targetFQNHashesFromDb, true));
 
     for (String fqnHash : targetFQNHashesFromDb) {
       // Update Result Processed
@@ -2543,25 +2544,50 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     return row.getRequest() instanceof EntityReference ref && ref.getId() != null ? ref : null;
   }
 
+  /** The search documents of the assets with these FQN hashes, keyed by FQN hash. */
   protected Map<String, EntityReference> getGlossaryUsageFromES(
-      String glossaryFqn, int size, boolean softDeleted) {
+      Set<String> fqnHashes, boolean softDeleted) {
+    Map<String, EntityReference> assetsByHash = new HashMap<>();
+    String index = Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS);
+    for (SearchRequest request : assetLookupRequests(fqnHashes, softDeleted)) {
+      assetsByHash.putAll(searchAssets(request.withIndex(index)));
+    }
+    return assetsByHash;
+  }
+
+  /**
+   * Looks the assets up by the FQN hashes the database holds. A search by the tag instead also
+   * matches the columns that inherit it from their table, and ranked by score they can push the
+   * tagged assets off the page. The hashes go in a filter, not the query text, which the data-asset
+   * builders also run through a multi_match over every search field.
+   */
+  static List<SearchRequest> assetLookupRequests(Set<String> fqnHashes, boolean softDeleted) {
+    return Lists.partition(List.copyOf(fqnHashes), ASSET_LOOKUP_BATCH_SIZE).stream()
+        .map(batch -> assetLookupRequest(batch, softDeleted))
+        .toList();
+  }
+
+  private static SearchRequest assetLookupRequest(List<String> fqnHashes, boolean softDeleted) {
+    String hashFilter =
+        JsonUtils.pojoToJson(
+            Map.of(
+                "query",
+                Map.of("terms", Map.of(FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD, fqnHashes))));
+    return new SearchRequest()
+        .withQuery("*")
+        .withQueryFilter(hashFilter)
+        .withSize(fqnHashes.size())
+        .withFrom(0)
+        .withFetchSource(true)
+        .withTrackTotalHits(false)
+        .withDeleted(softDeleted)
+        .withIncludeSourceFields(new ArrayList<>());
+  }
+
+  private Map<String, EntityReference> searchAssets(SearchRequest searchRequest) {
+    Map<String, EntityReference> assetsByHash = new HashMap<>();
     try {
       String key = "_source";
-      SearchRequest searchRequest =
-          new SearchRequest()
-              .withQuery(
-                  String.format(
-                      "** AND (tags.tagFQN:\"%s\")",
-                      ReindexingUtil.escapeDoubleQuotes(glossaryFqn)))
-              .withSize(size)
-              .withIndex(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS))
-              .withFrom(0)
-              .withFetchSource(true)
-              .withTrackTotalHits(false)
-              .withSortFieldParam("_score")
-              .withDeleted(softDeleted)
-              .withSortOrder("desc")
-              .withIncludeSourceFields(new ArrayList<>());
       Response response =
           searchRepository
               .getSearchGateway()
@@ -2584,16 +2610,18 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
         }
       }
 
-      return fqns.stream()
-          .collect(
-              Collectors.toMap(
-                  entityReference ->
-                      FullyQualifiedName.buildHash(entityReference.getFullyQualifiedName()),
-                  entityReference -> entityReference));
+      assetsByHash =
+          fqns.stream()
+              .collect(
+                  Collectors.toMap(
+                      entityReference ->
+                          FullyQualifiedName.buildHash(entityReference.getFullyQualifiedName()),
+                      entityReference -> entityReference,
+                      (first, second) -> first));
     } catch (Exception ex) {
       LOG.error("Error while getting glossary usage from ES for validation", ex);
     }
-    return new HashMap<>();
+    return assetsByHash;
   }
 
   public BulkOperationResult bulkRemoveGlossaryToAssets(
