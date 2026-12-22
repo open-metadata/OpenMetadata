@@ -111,6 +111,32 @@ describe(
       await expect.element(page.getByTestId(BOB.name)).toBeVisible();
     });
 
+    test('a user who disappears before confirmation cannot be promoted', async () => {
+      const server = await mountList(
+        [{ ...BOB, isAdmin: true }, ALICE],
+        'admins'
+      );
+      await userEvent.click(page.getByTestId('add-user'));
+      await userEvent.click(page.getByText('Add Existing User'));
+      await userEvent.click(page.getByText(ALICE.email, { exact: true }));
+      const grant = page.getByRole('button', { name: 'Grant Admin Access' });
+
+      await expect.element(grant).toBeEnabled();
+
+      // A second administrator deletes the account while confirmation is open.
+      await fetch(`/api/v1/users/${ALICE.id}?hardDelete=true`, {
+        method: 'DELETE',
+      });
+      await userEvent.click(grant);
+
+      await expect.element(page.getByText('No results found')).toBeVisible();
+      await expect
+        .element(page.getByText('Error while updating User'))
+        .toBeVisible();
+      await expect.element(grant).toBeDisabled();
+      expect(server.patches).toHaveLength(0);
+    });
+
     test('granting access clears the Admins search and shows the promoted user', async () => {
       const server = await mountList(
         [{ ...BOB, isAdmin: true }, ALICE],

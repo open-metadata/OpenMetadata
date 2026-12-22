@@ -135,9 +135,13 @@ export const serveUsers = (
       return found ? HttpResponse.json(found) : notFound();
     }),
     http.get('/api/v1/users/:id', ({ params }) => {
+      // Named routes have their own handlers and are not user IDs.
+      if (params.id === 'online' || params.id === 'loggedInUser') {
+        return undefined;
+      }
       const found = byId.get(String(params.id));
 
-      return found ? HttpResponse.json(found) : undefined;
+      return found ? HttpResponse.json(found) : notFound();
     }),
     http.post('/api/v1/users', async ({ request }) => {
       const body = (await request.json()) as CreateUser;
