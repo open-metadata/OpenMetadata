@@ -33,7 +33,7 @@ import {
   prepareUpstreamColumnLevelNodesFromUpstreamEdges,
 } from '../../utils/Lineage/LineagePureUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
-import { useLineageHandlers } from '../Lineage/Lineage/LineageHandlersContext';
+import { useLineageProvider } from '../../context/LineageProvider/LineageProvider';
 import LineageTable from './LineageTable';
 import { EImpactLevel } from './LineageTable.interface';
 import { useLineageTableState } from './useLineageTableState';
@@ -42,7 +42,7 @@ import { useLineageTableState } from './useLineageTableState';
 // is left real so a real MemoryRouter drives useNavigate/useLocation and URL
 // mutations actually update location.search — which is what these tests
 // observe.
-jest.mock('../Lineage/Lineage/LineageHandlersContext');
+jest.mock('../../context/LineageProvider/LineageProvider');
 jest.mock('../../hooks/paging/usePaging');
 jest.mock('../../hooks/useFqn');
 jest.mock('../../utils/useRequiredParams');
@@ -52,9 +52,6 @@ jest.mock('../../utils/StringUtils', () => ({
   ...jest.requireActual('../../utils/StringUtils'),
 }));
 
-jest.mock('../../utils/RichTextStringUtils', () => ({
-  stringToHTML: jest.fn((str: string) => str),
-}));
 jest.mock('../../hooks/useLineageStore', () => {
   const mockStore = jest.fn();
 
@@ -89,8 +86,8 @@ jest.mock('../Entity/EntityLineage/CustomControls.component', () => {
   return jest.fn().mockReturnValue(<div>CustomControls</div>);
 });
 
-const mockUseLineageHandlers = useLineageHandlers as jest.MockedFunction<
-  typeof useLineageHandlers
+const mockUseLineageProvider = useLineageProvider as jest.MockedFunction<
+  typeof useLineageProvider
 >;
 const mockUseLineageStore = useLineageStore as jest.MockedFunction<
   typeof useLineageStore
@@ -238,9 +235,11 @@ describe('LineageTable depth sync', () => {
   beforeEach(() => {
     jest.clearAllMocks();
 
-    mockUseLineageHandlers.mockReturnValue({
+    mockUseLineageProvider.mockReturnValue({
+      selectedQuickFilters: [],
+      setSelectedQuickFilters: jest.fn(),
       updateEntityData: jest.fn(),
-    } as unknown as ReturnType<typeof useLineageHandlers>);
+    } as unknown as ReturnType<typeof useLineageProvider>);
 
     setupStore(mockLineageConfig);
 
