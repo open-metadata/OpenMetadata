@@ -177,6 +177,8 @@ CREATE TABLE IF NOT EXISTS ai_registry_skill_entity (
 -- default: a row queued before this migration, or by an older server, has no lane, and no
 -- membership write is drained ahead of it.
 -- ADR:2026-12-22-team-membership-graph-writes-have-their-own-lane
+-- The guarded DDL block is allowed here by
+-- ADR:2026-10-22-mysql-guarded-blocks-run-as-one-migration-unit
 SET @rdf_live_write_queue_lane_ddl = (
   SELECT IF(
     EXISTS (

@@ -18,8 +18,10 @@ adding 3,000 test cases to a logical test suite queued 4,885 rows, which took 18
 team membership edge queued right after reached the graph after 184.8 s (2.1 s on an empty queue).
 A graph read that refers to a team by its member digest
 (ADR:2026-12-14-graph-reads-refer-to-large-teams-by-id) hides the team's own rows while the
-graph's `<team> om:has <user>` edges differ from the database, so for that time results were
-narrower than they should be. They never got wider.
+graph's `<team> om:has <user>` edges differ from the database, so results are narrower than they
+should be while such a read is served. They never get wider. A backlog also has a second effect,
+which this decision does not change: once the oldest queued row is 30 s old, the graph reads as
+lagging and graph reads are refused (see Consequences).
 
 ## Decision
 
@@ -71,7 +73,15 @@ narrower than they should be. They never got wider.
 ## Consequences
 
 A membership change waits only behind other membership writes: the edges of other memberships
-and the deletes of teams and users. A bulk write of other relationships no longer delays it. Rows
+and the deletes of teams and users. A bulk write of other relationships no longer delays it.
+
+The gain in what users see is limited. Once the oldest queued row of any lane is 30 s old (or is
+retrying), and no maintenance is pausing writes, the projection reads as lagging
+(`RdfLiveWriteStore.isDegraded`), `RdfProjectionStateResolver` reports it as `DEGRADED`, and graph
+reads that need a ready projection, every non-admin graph read among them, are refused. So the
+earlier delivery of a membership edge helps during roughly the first 30 s of a backlog, and again
+once the oldest queued row is under 30 s old; in between, the read is refused whether or not the
+edge has arrived. Whether a healthy but long backlog should refuse reads is not decided here. Rows
 of unknown lane drain in id order first, so lanes take effect once the rows queued before the
 upgrade, and those of any older server still running, are delivered. A bulk change of
 memberships, such as a team edit or import that touches thousands of users, still drains at one

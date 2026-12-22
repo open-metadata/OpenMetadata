@@ -472,8 +472,10 @@ public final class RdfLiveWriteStore {
   }
 
   private static Long oldestUnknownLaneId(final Handle handle) {
+    // Ordering by lane first lets the (lane, id) index serve this whatever the statistics say.
     return handle
-        .createQuery("SELECT id FROM rdf_live_write_queue WHERE lane IS NULL ORDER BY id LIMIT 1")
+        .createQuery(
+            "SELECT id FROM rdf_live_write_queue WHERE lane IS NULL ORDER BY lane, id LIMIT 1")
         .mapTo(Long.class)
         .findOne()
         .orElse(null);
