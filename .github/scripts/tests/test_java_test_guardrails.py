@@ -216,6 +216,20 @@ def test_it_scan_catches_shared_entities_base_entity_it_service_pkg_and_nested_i
         }
         """,
     )
+    _write(
+        tmp_path,
+        "org/openmetadata/it/tests/RunsAloneAgentIT.java",
+        """
+        package org.openmetadata.it.tests;
+        import org.junit.jupiter.api.Tag;
+        import org.openmetadata.it.util.TestLane;
+        @Tag(TestLane.RDF)
+        @Tag(TestLane.SERIAL)
+        class RunsAloneAgentIT {
+          private static final String PATH = "/v1/rdf/sparql/agent";
+        }
+        """,
+    )
     findings, paths = guardrails.scan_it_tests(tmp_path, excluded=set())
     assert "org.openmetadata.it.tests.NewEntityIT" in findings["no_new_base_entity_it"]
     assert "org.openmetadata.it.tests.NewEntityIT" in findings["no_shared_entities"]
@@ -223,8 +237,10 @@ def test_it_scan_catches_shared_entities_base_entity_it_service_pkg_and_nested_i
         "org.openmetadata.service.leak.PackagePrivateIT"
         in findings["no_it_in_service_package"]
     )
+    # An agent caller runs alone through its lane tags; @Isolated no longer satisfies the rule.
     assert findings["rdf_agent_sparql_requires_isolation"] == {
-        "org.openmetadata.service.leak.PackagePrivateIT"
+        "org.openmetadata.service.leak.PackagePrivateIT",
+        "org.openmetadata.it.tests.IsolatedAgentIT",
     }
     baseline = {
         rule: {"org.openmetadata.service.leak.PackagePrivateIT"} for rule in findings
@@ -233,6 +249,173 @@ def test_it_scan_catches_shared_entities_base_entity_it_service_pkg_and_nested_i
         findings, baseline, paths, "openmetadata-integration-tests", repo_root=tmp_path
     )
     assert any("rdf_agent_sparql_requires_isolation" in err for err in errors)
+
+
+def test_it_lock_on_a_named_shared_resource_is_allowed_and_any_other_lock_is_not(
+    tmp_path: Path,
+) -> None:
+    _write(
+        tmp_path,
+        "org/openmetadata/it/util/SharedResourceLocks.java",
+        """
+        package org.openmetadata.it.util;
+        public final class SharedResourceLocks {
+          public static final String ROLE_POLICIES = "role:policies";
+        }
+        """,
+    )
+    header = "package org.openmetadata.it.tests;\n"
+    classes = {
+        "NamedIT": "@ResourceLock(\n    value = SharedResourceLocks.ROLE_POLICIES,\n"
+        "    mode = ResourceAccessMode.READ)\nclass NamedIT {}",
+        "UnknownConstantIT": "@ResourceLock(SharedResourceLocks.NOT_DECLARED)\n"
+        "class UnknownConstantIT {}",
+        "RawKeyIT": '@ResourceLock("role:policies")\nclass RawKeyIT {}',
+        "GlobalIT": "@ResourceLock(Resources.GLOBAL)\nclass GlobalIT {}",
+        "IsolatedIT": "@Isolated\nclass IsolatedIT {}",
+        "SameThreadIT": "@Execution(ExecutionMode.SAME_THREAD)\nclass SameThreadIT {}",
+    }
+    for name, body in classes.items():
+        _write(tmp_path, f"org/openmetadata/it/tests/{name}.java", header + body)
+
+    findings, _ = guardrails.scan_it_tests(tmp_path, excluded=set())
+
+    assert findings["no_isolated_lock"] == {
+        f"org.openmetadata.it.tests.{name}" for name in classes if name != "NamedIT"
+    }
+
+
+def test_it_shared_resource_locks_are_a_closed_list(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "org/openmetadata/it/util/SharedResourceLocks.java",
+        """
+        package org.openmetadata.it.util;
+        public final class SharedResourceLocks {
+          public static final String ROLE_POLICIES = "role:policies";
+          public static final String NEW_RESOURCE = "new:resource";
+        }
+        """,
+    )
+    findings, paths = guardrails.scan_it_tests(tmp_path, excluded=set())
+    assert findings["shared_resource_locks"] == {"ROLE_POLICIES", "NEW_RESOURCE"}
+
+    errors = guardrails.compare_against_baseline(
+        findings,
+        {"shared_resource_locks": {"ROLE_POLICIES"}},
+        paths,
+        "openmetadata-integration-tests",
+        repo_root=tmp_path,
+    )
+    assert len(errors) == 1
+    assert "NEW_RESOURCE" in errors[0] and "SharedResourceLocks.java" in errors[0]
+
+
+def test_it_scan_sees_a_nested_generic_bound_and_an_inherited_shared_entities_accessor(
+    tmp_path: Path,
+) -> None:
+    _write(
+        tmp_path,
+        "org/openmetadata/it/tests/BaseEntityIT.java",
+        """
+        package org.openmetadata.it.tests;
+        public abstract class BaseEntityIT<T, K> {
+          protected SharedEntities shared() { return null; }
+        }
+        """,
+    )
+    # A bound with its own type argument once hid the extends clause behind it.
+    _write(
+        tmp_path,
+        "org/openmetadata/it/tests/BaseServiceIT.java",
+        """
+        package org.openmetadata.it.tests;
+        public abstract class BaseServiceIT<T extends EntityInterface<?>, K extends CreateEntity>
+            extends BaseEntityIT<T, K> {}
+        """,
+    )
+    _write(
+        tmp_path,
+        "org/openmetadata/it/tests/NewServiceIT.java",
+        """
+        package org.openmetadata.it.tests;
+        public class NewServiceIT extends BaseServiceIT<Service, CreateService> {
+          void t() {
+            useTag(shared().PII_SENSITIVE_TAG_LABEL);
+          }
+        }
+        """,
+    )
+    findings, _ = guardrails.scan_it_tests(tmp_path, excluded=set())
+    new_service = "org.openmetadata.it.tests.NewServiceIT"
+    assert {new_service, "org.openmetadata.it.tests.BaseServiceIT"} <= findings[
+        "no_new_base_entity_it"
+    ]
+    # NewServiceIT never names SharedEntities: it reaches it through the inherited shared().
+    assert new_service in findings["no_shared_entities"]
+
+
+def test_it_serial_lane_counts_tagged_classes_and_the_classes_that_inherit_the_tag(
+    tmp_path: Path,
+) -> None:
+    _write(
+        tmp_path,
+        "org/openmetadata/it/tests/BaseSerialIT.java",
+        """
+        package org.openmetadata.it.tests;
+        @Tag(TestLane.SERIAL)
+        public abstract class BaseSerialIT {}
+        """,
+    )
+    _write(
+        tmp_path,
+        "org/openmetadata/it/tests/ChildIT.java",
+        "package org.openmetadata.it.tests;\nclass ChildIT extends BaseSerialIT {}\n",
+    )
+    # A tag on a nested class does not move the top-level class to the serial lane.
+    _write(
+        tmp_path,
+        "org/openmetadata/it/tests/ConcurrentIT.java",
+        """
+        package org.openmetadata.it.tests;
+        class ConcurrentIT {
+          @Tag(TestLane.SERIAL)
+          @Nested
+          class Inner {}
+        }
+        """,
+    )
+    findings, paths = guardrails.scan_it_tests(tmp_path, excluded=set())
+    assert findings["serial_lane"] == {
+        "org.openmetadata.it.tests.BaseSerialIT",
+        "org.openmetadata.it.tests.ChildIT",
+    }
+
+    errors = guardrails.compare_against_baseline(
+        findings,
+        {"serial_lane": {"org.openmetadata.it.tests.BaseSerialIT"}},
+        paths,
+        "openmetadata-integration-tests",
+        repo_root=tmp_path,
+    )
+    assert len(errors) == 1 and "ChildIT" in errors[0], errors
+
+
+def test_a_baseline_entry_without_a_current_finding_fails(tmp_path: Path) -> None:
+    errors = guardrails.compare_against_baseline(
+        {"no_thread_sleep": {"org.openmetadata.it.tests.StillSleepsIT"}},
+        {
+            "no_thread_sleep": {
+                "org.openmetadata.it.tests.StillSleepsIT",
+                "org.openmetadata.it.tests.FixedIT",
+            }
+        },
+        {},
+        "openmetadata-integration-tests",
+        repo_root=tmp_path,
+    )
+    assert len(errors) == 1, errors
+    assert "FixedIT" in errors[0] and "no longer violates" in errors[0]
 
 
 def test_mutable_static_field_matcher_is_linear_on_adversarial_input() -> None:
