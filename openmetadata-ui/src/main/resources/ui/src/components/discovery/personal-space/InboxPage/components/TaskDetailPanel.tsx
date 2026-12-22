@@ -449,11 +449,17 @@ const useCanEditIncident = (
   return canEdit && !currentUserIds.has(task?.createdBy?.id ?? '');
 };
 
-const getDeciderIds = (task: Task) =>
-  [...(task.assignees ?? []), ...(task.reviewers ?? [])]
-    .map(({ id }) => id)
-    .sort()
-    .join();
+// The roles stay apart, since a policy may let one of them resolve and not the
+// other.
+const getDeciderIds = ({ assignees = [], reviewers = [] }: Task) =>
+  [assignees, reviewers]
+    .map((refs) =>
+      refs
+        .map(({ id }) => id)
+        .sort()
+        .join()
+    )
+    .join('|');
 
 // The server's ResolveTask verdict on the task (assignee, reviewer, owner;
 // self-approval denied). Fail closed: undefined until it resolves, so the
@@ -478,12 +484,12 @@ const useCanResolveTask = (task: Task | undefined, hasFullTask: boolean) => {
       return undefined;
     }
 
-    if (
-      checked.taskId === taskId &&
-      checked.deciders !== undefined &&
-      checked.deciders !== deciders
-    ) {
-      // PermissionProvider caches its answers in the singleton client.
+    // PermissionProvider caches its answers in the singleton client, so ask anew
+    // on opening a task and on a reassign. The first full load only names the
+    // deciders the answer just asked for already covers.
+    const isFirstFullLoad =
+      checked.taskId === taskId && checked.deciders === undefined;
+    if (!isFirstFullLoad) {
       permissionCache.removeQueries({
         queryKey: permissionQueryKeys.entityById(ResourceEntity.TASK, taskId),
       });

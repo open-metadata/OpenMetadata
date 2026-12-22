@@ -1988,7 +1988,8 @@ describe('TaskDetailPanel', () => {
     describe('incident task', () => {
       const renderIncident = async (
         resolveTask: boolean,
-        overrides: Record<string, unknown> = {}
+        overrides: Record<string, unknown> = {},
+        listRow?: Task
       ) => {
         mockAbout = {
           testCase: { fullyQualifiedName: 'svc.db.schema.orders.row_count' },
@@ -2007,7 +2008,9 @@ describe('TaskDetailPanel', () => {
         });
         mockGetEntityPermission.mockResolvedValue({ ResolveTask: resolveTask });
 
-        await act(async () => render(<TaskDetailPanel taskId="task-1" />));
+        await act(async () =>
+          render(<TaskDetailPanel fallbackTask={listRow} taskId="task-1" />)
+        );
       };
 
       it('shows no actions to a viewer who may neither resolve the task nor edit the incident', async () => {
@@ -2046,40 +2049,76 @@ describe('TaskDetailPanel', () => {
         expect(screen.getByTestId('task-transition-ack')).toBeInTheDocument();
       });
 
-      it('drops the actions once the viewer reassigns the incident to someone else', async () => {
-        const reassign = {
-          id: 'reassign',
-          label: 'Reassign',
-          targetStageId: 'assigned',
-        };
-        const assigned = {
-          assignees: [{ id: 'u1', name: 'alice', type: 'user' }],
-          workflowStageId: 'assigned',
-          availableTransitions: [reassign, { id: 'ack', label: 'Acknowledge' }],
-        };
+      it('asks for a fresh verdict on opening, once, however the task loads', async () => {
         const removeQueries = jest.spyOn(queryClient, 'removeQueries');
-        await renderIncident(true, assigned);
+        removeQueries.mockClear();
+        mockGetEntityPermission.mockClear();
+        await renderIncident(
+          true,
+          { assignees: [{ id: 'u1', name: 'alice', type: 'user' }] },
+          { ...TASK, type: 'TestCaseResolution' } as unknown as Task
+        );
 
         expect(screen.getByTestId('task-transition-ack')).toBeInTheDocument();
-        expect(removeQueries).not.toHaveBeenCalled();
-
-        mockGetEntityPermission.mockResolvedValue({ ResolveTask: false });
-        mockResolveTask.mockResolvedValue({
-          ...TASK,
-          type: 'TestCaseResolution',
-          ...assigned,
-          assignees: [{ id: 'u2', name: 'bob', type: 'user' }],
-        });
-        await act(async () => {
-          fireEvent.click(screen.getByTestId('picker-save'));
-        });
-
+        expect(removeQueries).toHaveBeenCalledTimes(1);
         expect(removeQueries).toHaveBeenCalledWith({
           queryKey: ['permissions', 'entityById', 'task', 'task-1'],
         });
-        expect(screen.queryByTestId('task-transition-ack')).toBeNull();
-        expect(screen.queryByTestId('task-transition-reassign')).toBeNull();
       });
+
+      it.each([
+        [
+          'someone else',
+          { assignees: [{ id: 'u2', name: 'bob', type: 'user' }] },
+        ],
+        [
+          'no one but keeps the assignee as reviewer',
+          {
+            assignees: [],
+            reviewers: [{ id: 'u1', name: 'alice', type: 'user' }],
+          },
+        ],
+      ])(
+        'drops the actions once a reassign names %s',
+        async (_, reassigned) => {
+          const reassign = {
+            id: 'reassign',
+            label: 'Reassign',
+            targetStageId: 'assigned',
+          };
+          const assigned = {
+            assignees: [{ id: 'u1', name: 'alice', type: 'user' }],
+            workflowStageId: 'assigned',
+            availableTransitions: [
+              reassign,
+              { id: 'ack', label: 'Acknowledge' },
+            ],
+          };
+          const removeQueries = jest.spyOn(queryClient, 'removeQueries');
+          await renderIncident(true, assigned);
+
+          expect(screen.getByTestId('task-transition-ack')).toBeInTheDocument();
+
+          removeQueries.mockClear();
+
+          mockGetEntityPermission.mockResolvedValue({ ResolveTask: false });
+          mockResolveTask.mockResolvedValue({
+            ...TASK,
+            type: 'TestCaseResolution',
+            ...assigned,
+            ...reassigned,
+          });
+          await act(async () => {
+            fireEvent.click(screen.getByTestId('picker-save'));
+          });
+
+          expect(removeQueries).toHaveBeenCalledWith({
+            queryKey: ['permissions', 'entityById', 'task', 'task-1'],
+          });
+          expect(screen.queryByTestId('task-transition-ack')).toBeNull();
+          expect(screen.queryByTestId('task-transition-reassign')).toBeNull();
+        }
+      );
 
       it('shows the actions to a viewer the task policy lets resolve it', async () => {
         await renderIncident(true);

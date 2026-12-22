@@ -32,6 +32,7 @@ import {
   TestCaseResolutionStatus,
   TestCaseResolutionStatusTypes,
 } from '../../../../generated/tests/testCaseResolutionStatus';
+import { permissionQueryKeys } from '../../../../hooks/useEntityPermissions/permissionQueryKeys';
 import { queryClient } from '../../../../queryClient';
 import {
   openOwnerPicker,
@@ -569,6 +570,22 @@ describe('Test case Incident tab', suiteTimeout(120_000), () => {
 
       await expect.element(transition('ack')).toBeVisible();
       await expect.element(transition('resolve')).toBeVisible();
+    });
+
+    test('a viewer whose right was taken away since the last visit loses them', async () => {
+      const key = permissionQueryKeys.entityById(ResourceEntity.TASK, STATE_ID);
+      await openIncidentTab(
+        // The answer the last visit left behind, still fresh in the cache.
+        () => queryClient.setQueryData(key, { [Operation.ResolveTask]: true }),
+        INCIDENT_TASK,
+        TEST_CASE_VIEWER
+      );
+
+      await expect.element(panel()).toBeVisible();
+      await expect
+        .poll(() => queryClient.getQueryData(key))
+        .toMatchObject({ [Operation.ResolveTask]: false });
+      await expect.element(transition('ack')).not.toBeInTheDocument();
     });
 
     test('an assignee who hands the incident to someone else loses them', async () => {
