@@ -33,6 +33,7 @@ import {
   Weekday,
 } from '../../../generated/type/refreshSchedule';
 import { entityConfig, mountEntityPage } from '../entity-matrix/entityMatrix';
+import { makeDashboardDataModel } from '../fixtures/dataAssets';
 import { uid } from '../fixtures/entities';
 import { ADMIN } from '../fixtures/personas';
 import { worker } from '../msw';
@@ -156,9 +157,8 @@ describe('Refresh card on the data model page', suiteTimeout(120_000), () => {
       displayName: 'Power BI model',
       refreshSchedules: [DAILY_AT_15_28],
     });
-    const powerBiModel = entityConfig('DashboardDataModel').make();
     const tableauModel: DashboardDataModel = {
-      ...powerBiModel,
+      ...makeDashboardDataModel(),
       id: uid('dad0a0de', 1),
       name: 'pw_tableau_model',
       fullyQualifiedName: 'pw_dashboard_service.model.pw_tableau_model',

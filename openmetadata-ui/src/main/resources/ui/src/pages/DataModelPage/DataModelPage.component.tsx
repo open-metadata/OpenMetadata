@@ -406,13 +406,13 @@ const DataModelsPage = () => {
     // the previous model's widget state, such as the widgets that model hid.
     <DataModelDetails
       dataModelData={dataModelData}
-      key={dataModelData.id}
       dataModelPermissions={dataModelPermissions}
       fetchDataModel={refetchDataModelDetails}
       handleFollowDataModel={handleFollowDataModel}
       handleToggleDelete={handleToggleDelete}
       handleUpdateOwner={handleUpdateOwner}
       handleUpdateTier={handleUpdateTier}
+      key={dataModelData.id}
       updateDataModelDetailsState={updateDataModelDetailsState}
       onUpdateDataModel={handleUpdateDataModel}
       onUpdateVote={updateVote}
