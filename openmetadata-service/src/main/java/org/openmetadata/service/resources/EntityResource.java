@@ -300,7 +300,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   /** Cursor-paged list inputs, grouped so the paging helper stays within the parameter limit. */
   private record CursorPage(
       Fields fields, ListFilter filter, int limit, String before, String after, CallerScope scope) {
-    CursorPage withLimit(int size) {
+    CursorPage withLimit(final int size) {
       return new CursorPage(fields, filter, size, before, after, scope);
     }
   }
@@ -850,7 +850,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   }
 
   /** Whether the listing reads its rows through {@link #readableRowsPage}. */
-  protected boolean checksEachRow(SecurityContext securityContext, CallerScope scope) {
+  protected boolean checksEachRow(final SecurityContext securityContext, final CallerScope scope) {
     return !scope.exact() && !ListAccess.isRegistryListing(entityType);
   }
 
@@ -940,7 +940,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    * The rows of a batch read for a cursor listing that the caller may read. Only the listings that
    * refill their pages decide on this; other reads of the entity keep {@link #rowAuthorization}.
    */
-  protected List<T> listedRows(SecurityContext securityContext, Fields fields, List<T> rows) {
+  protected List<T> listedRows(
+      final SecurityContext securityContext, final Fields fields, final List<T> rows) {
     return rowAuthorization(fields).readable().apply(securityContext, rows);
   }
 
@@ -961,7 +962,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         new RowSource<>(
             batch -> listedRows(securityContext, page.fields(), batch),
             (size, cursor) -> {
-              CursorPage next = page.withLimit(size);
+              final CursorPage next = page.withLimit(size);
               return backward
                   ? readPage(uriInfo, next, cursor, null)
                   : readPage(uriInfo, next, null, cursor);
@@ -1004,7 +1005,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             kept,
             backward,
             source);
-    ResultList<T> result = new ResultList<>(kept, null, null, firstPaging.getTotal());
+    final ResultList<T> result = new ResultList<>(kept, null, null, firstPaging.getTotal());
     result
         .getPaging()
         .withBefore(ListCursors.seal(backward ? onwardCursor : backAgain))
@@ -1012,7 +1013,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     return result;
   }
 
-  private static <E> List<E> cutToLimit(List<E> kept, boolean backward, int limit) {
+  private static <E> List<E> cutToLimit(
+      final List<E> kept, final boolean backward, final int limit) {
     return new ArrayList<>(
         backward ? kept.subList(kept.size() - limit, kept.size()) : kept.subList(0, limit));
   }

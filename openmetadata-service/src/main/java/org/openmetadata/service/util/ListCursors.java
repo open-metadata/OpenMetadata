@@ -41,7 +41,7 @@ public final class ListCursors {
    * The plain cursor a sealed one stands for. While cursors are sealed, a listing that seals its
    * cursors takes back only sealed ones; a plain cursor is refused.
    */
-  public static String unsealIssued(String cursor) {
+  public static String unsealIssued(final String cursor) {
     if (cursor != null && !cursor.isEmpty() && sealsCursors() && !isSealed(cursor)) {
       throw new IllegalArgumentException("Invalid paging cursor");
     }

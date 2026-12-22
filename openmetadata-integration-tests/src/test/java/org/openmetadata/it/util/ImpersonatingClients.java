@@ -31,10 +31,10 @@ public final class ImpersonatingClients {
   }
 
   /** The token of a new bot, named with {@code uniqueSuffix}, allowed to impersonate; send {@link #IMPERSONATE_HEADER} with it. */
-  public static String impersonatingBotToken(String uniqueSuffix) {
+  public static String impersonatingBotToken(final String uniqueSuffix) {
     OpenMetadataClient admin = SdkClients.adminClient();
     // JwtFilter names a bot after its email's local part, so the stored name must be that part.
-    String botName = "impbot" + uniqueSuffix;
+    final String botName = "impbot" + uniqueSuffix;
     User botUser =
         admin
             .users()

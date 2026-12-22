@@ -286,10 +286,10 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
     CallerScope scope = listScope(securityContext, fields);
     authorizeListing(securityContext, operationContext, resourceContext, scope);
     EntityUtil.addDomainQueryParam(securityContext, filter, entityType);
-    ListFilter scoped = filter.withAccessScope(scope);
-    String beforeCursor = openCursor(securityContext, scope, before);
-    String afterCursor = openCursor(securityContext, scope, after);
-    OrderBy order = resolveOrderBy(orderBy);
+    final ListFilter scoped = filter.withAccessScope(scope);
+    final String beforeCursor = openCursor(securityContext, scope, before);
+    final String afterCursor = openCursor(securityContext, scope, after);
+    final OrderBy order = resolveOrderBy(orderBy);
     ResultList<ContextFile> resultList =
         repository.listByUpdatedAt(
             uriInfo, fields, scoped, limit, beforeCursor, afterCursor, order);
@@ -344,7 +344,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
    * the rules, so such a listing is read row by row and pages with sealed cursors.
    */
   @Override
-  protected boolean checksEachRow(SecurityContext securityContext, CallerScope scope) {
+  protected boolean checksEachRow(final SecurityContext securityContext, final CallerScope scope) {
     return super.checksEachRow(securityContext, scope)
         || !ContextFileVisibility.seesEveryFile(securityContext);
   }
@@ -353,7 +353,7 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
   @Override
   protected List<ContextFile> listedRows(
       SecurityContext securityContext, Fields fields, List<ContextFile> files) {
-    RowAuthorization<ContextFile> rules = rowAuthorization(fields);
+    final RowAuthorization<ContextFile> rules = rowAuthorization(fields);
     return ContextFileVisibility.filterVisible(
         RowDecisionGate.mayDiffer(
                 getSubjectContext(securityContext), rules.resource(), rules.operations())

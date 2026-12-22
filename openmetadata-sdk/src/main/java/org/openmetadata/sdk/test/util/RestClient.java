@@ -81,13 +81,13 @@ public class RestClient {
     return new RestClient(url, Map.of("Authorization", "Bearer " + token));
   }
 
-  public static RestClient forToken(String token) {
+  public static RestClient forToken(final String token) {
     return new RestClient(SdkClients.getServerUrl(), Map.of("Authorization", "Bearer " + token));
   }
 
   /** This client's requests with one more header, as a bot sends to act for a user. */
-  public RestClient withHeader(String name, String value) {
-    Map<String, String> headers = new HashMap<>(authHeaders);
+  public RestClient withHeader(final String name, final String value) {
+    final Map<String, String> headers = new HashMap<>(authHeaders);
     headers.put(name, value);
     return new RestClient(baseUrl, Map.copyOf(headers));
   }

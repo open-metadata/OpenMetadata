@@ -953,23 +953,23 @@ class ContextFileIT {
   private static final String CURSOR_LAYOUT = "hid hid vis hid hid hid vis vis hid hid hid vis hid";
 
   @Test
-  void testPagingTheDocumentListingNamesOnlyFilesTheCallerMaySee(TestNamespace ns)
+  void testPagingTheDocumentListingNamesOnlyFilesTheCallerMaySee(final TestNamespace ns)
       throws Exception {
     assertTrue(ListCursors.sealsCursors(), "the test server seals cursors");
-    CursorFixture fixture = cursorFixture(ns, CURSOR_LAYOUT);
-    for (String order : List.of("", "&orderBy=DESC")) {
-      for (int limit : List.of(1, 2, 3)) {
+    final CursorFixture fixture = cursorFixture(ns, CURSOR_LAYOUT);
+    for (final String order : List.of("", "&orderBy=DESC")) {
+      for (final int limit : List.of(1, 2, 3)) {
         assertCursorsNameOnlySeenFiles(fixture, order, limit);
       }
     }
   }
 
   @Test
-  void testTheDocumentListingRefusesACursorItDidNotSeal(TestNamespace ns) throws Exception {
-    CursorFixture fixture = cursorFixture(ns, CURSOR_LAYOUT);
-    for (String order : List.of("", "&orderBy=DESC")) {
-      JsonNode first = readListing(fixture.reader(), fixture.path() + "&limit=2" + order);
-      String plain = ListCursors.unseal(first.path("paging").path("after").asText());
+  void testTheDocumentListingRefusesACursorItDidNotSeal(final TestNamespace ns) throws Exception {
+    final CursorFixture fixture = cursorFixture(ns, CURSOR_LAYOUT);
+    for (final String order : List.of("", "&orderBy=DESC")) {
+      final JsonNode first = readListing(fixture.reader(), fixture.path() + "&limit=2" + order);
+      final String plain = ListCursors.unseal(first.path("paging").path("after").asText());
       try (Response response =
           fixture
               .reader()
@@ -980,13 +980,13 @@ class ContextFileIT {
   }
 
   @Test
-  void testAnAdminPagesTheDocumentListingWithPlainCursors(TestNamespace ns) throws Exception {
-    CursorFixture fixture = cursorFixture(ns, CURSOR_LAYOUT);
-    for (String order : List.of("", "&orderBy=DESC")) {
-      JsonNode first = readListing(RestClient.admin(), fixture.path() + "&limit=5" + order);
-      String after = first.path("paging").path("after").asText();
+  void testAnAdminPagesTheDocumentListingWithPlainCursors(final TestNamespace ns) throws Exception {
+    final CursorFixture fixture = cursorFixture(ns, CURSOR_LAYOUT);
+    for (final String order : List.of("", "&orderBy=DESC")) {
+      final JsonNode first = readListing(RestClient.admin(), fixture.path() + "&limit=5" + order);
+      final String after = first.path("paging").path("after").asText();
       assertFalse(ListCursors.isSealed(after), "an admin's cursor is not sealed" + order);
-      JsonNode second =
+      final JsonNode second =
           readListing(
               RestClient.admin(), fixture.path() + "&limit=5" + order + "&after=" + encode(after));
       assertEquals(5, second.path("data").size(), "an admin sees every file" + order);
@@ -998,23 +998,24 @@ class ContextFileIT {
   }
 
   @Test
-  void testADocumentListingWithNothingToSeeEndsWithNoCursor(TestNamespace ns) throws Exception {
-    CursorFixture fixture = cursorFixture(ns, "hid hid hid hid hid hid");
-    for (String order : List.of("", "&orderBy=DESC")) {
-      JsonNode page = readListing(fixture.reader(), fixture.path() + "&limit=2" + order);
+  void testADocumentListingWithNothingToSeeEndsWithNoCursor(final TestNamespace ns)
+      throws Exception {
+    final CursorFixture fixture = cursorFixture(ns, "hid hid hid hid hid hid");
+    for (final String order : List.of("", "&orderBy=DESC")) {
+      final JsonNode page = readListing(fixture.reader(), fixture.path() + "&limit=2" + order);
       assertEquals(0, page.path("data").size(), page.toString());
       assertFalse(page.path("paging").hasNonNull("after"), page.toString());
     }
   }
 
   @Test
-  void testTheDocumentListingBoundsItsLimit(TestNamespace ns) throws Exception {
-    CursorFixture fixture = cursorFixture(ns, "vis hid vis");
-    for (String order : List.of("", "&orderBy=DESC")) {
+  void testTheDocumentListingBoundsItsLimit(final TestNamespace ns) throws Exception {
+    final CursorFixture fixture = cursorFixture(ns, "vis hid vis");
+    for (final String order : List.of("", "&orderBy=DESC")) {
       try (Response response = fixture.reader().rawGet(fixture.path() + "&limit=-1" + order)) {
         assertEquals(400, response.getStatus(), "a negative limit is refused" + order);
       }
-      JsonNode none = readListing(fixture.reader(), fixture.path() + "&limit=0" + order);
+      final JsonNode none = readListing(fixture.reader(), fixture.path() + "&limit=0" + order);
       assertEquals(0, none.path("data").size(), none.toString());
     }
   }
@@ -1025,13 +1026,13 @@ class ContextFileIT {
 
   @Test
   @ResourceLock(value = SharedResourceLocks.RBAC_LIST_APIS, mode = ResourceAccessMode.READ_WRITE)
-  void testPagingTheDocumentListingForACallerUnderATagRuleNamesOnlyFilesItMaySee(TestNamespace ns)
-      throws Exception {
-    Runnable restoreListApis =
+  void testPagingTheDocumentListingForACallerUnderATagRuleNamesOnlyFilesItMaySee(
+      final TestNamespace ns) throws Exception {
+    final Runnable restoreListApis =
         RbacPreferencesFixture.enforceUntilRestored(
             SdkClients.adminClient(), RbacPreferencesFixture.Surface.LIST_APIS);
     try {
-      User restricted =
+      final User restricted =
           userSeeingOnlyDocuments(ns, "TagPaging", "matchAnyTag('" + TIER_1 + "')", List.of());
       assertPagingNamesOnlySeenFiles(
           cursorFixture(ns, RULE_LAYOUT, restricted), Set.of(PRIVATE_KIND, TAGGED_KIND));
@@ -1041,10 +1042,12 @@ class ContextFileIT {
   }
 
   @Test
-  void testPagingTheDocumentListingForABotNamesOnlyFilesItMaySee(TestNamespace ns)
+  void testPagingTheDocumentListingForABotNamesOnlyFilesItMaySee(final TestNamespace ns)
       throws Exception {
-    CursorFixture fixture = cursorFixture(ns, RULE_LAYOUT, DriveTestUsers.createUser(ns, "r-bot"));
-    RestClient bot = RestClient.forUser("ingestion-bot@open-metadata.org", new String[] {"bot"});
+    final CursorFixture fixture =
+        cursorFixture(ns, RULE_LAYOUT, DriveTestUsers.createUser(ns, "r-bot"));
+    final RestClient bot =
+        RestClient.forUser("ingestion-bot@open-metadata.org", new String[] {"bot"});
     assertPagingNamesOnlySeenFiles(fixture.readBy(bot), Set.of(PRIVATE_KIND));
   }
 
@@ -1052,20 +1055,20 @@ class ContextFileIT {
   @ResourceLock(value = SharedResourceLocks.RBAC_LIST_APIS, mode = ResourceAccessMode.READ_WRITE)
   void testPagingTheDocumentListingForABotActingAsTheReaderNamesOnlyTheReadersFiles(
       TestNamespace ns) throws Exception {
-    Runnable restoreListApis =
+    final Runnable restoreListApis =
         RbacPreferencesFixture.enforceUntilRestored(
             SdkClients.adminClient(), RbacPreferencesFixture.Surface.LIST_APIS);
     try {
-      User restricted =
+      final User restricted =
           userSeeingOnlyDocuments(ns, "ActingAs", "matchAnyTag('" + TIER_1 + "')", List.of());
-      CursorFixture fixture = cursorFixture(ns, RULE_LAYOUT, restricted);
-      RestClient acting =
+      final CursorFixture fixture = cursorFixture(ns, RULE_LAYOUT, restricted);
+      final RestClient acting =
           RestClient.forToken(ImpersonatingClients.impersonatingBotToken(ns.shortPrefix()))
               .withHeader(ImpersonatingClients.IMPERSONATE_HEADER, restricted.getName());
-      CursorFixture asReader = fixture.readBy(acting);
+      final CursorFixture asReader = fixture.readBy(acting);
       assertPagingNamesOnlySeenFiles(asReader, Set.of(PRIVATE_KIND, TAGGED_KIND));
 
-      String plain = ListCursors.unseal(pagingOf(asReader, "&limit=2", "after"));
+      final String plain = ListCursors.unseal(pagingOf(asReader, "&limit=2", "after"));
       try (Response response = acting.rawGet(fixture.path() + "&limit=2&after=" + encode(plain))) {
         assertEquals(400, response.getStatus(), "a plain cursor is refused");
       }
@@ -1076,26 +1079,26 @@ class ContextFileIT {
 
   @Test
   @ResourceLock(value = SharedResourceLocks.RBAC_LIST_APIS, mode = ResourceAccessMode.READ_WRITE)
-  void testHistoryKeepsTheVersionsOfAFileTheCallerMayReadNowWhateverItsRules(TestNamespace ns)
+  void testHistoryKeepsTheVersionsOfAFileTheCallerMayReadNowWhateverItsRules(final TestNamespace ns)
       throws Exception {
-    Runnable restoreListApis =
+    final Runnable restoreListApis =
         RbacPreferencesFixture.enforceUntilRestored(
             SdkClients.adminClient(), RbacPreferencesFixture.Surface.LIST_APIS);
     try {
-      RestClient admin = RestClient.admin();
-      User owner = DriveTestUsers.createUser(ns, "o-history");
-      User withRules =
+      final RestClient admin = RestClient.admin();
+      final User owner = DriveTestUsers.createUser(ns, "o-history");
+      final User withRules =
           userSeeingOnlyDocuments(ns, "HistoryRules", "matchAnyTag('" + TIER_1 + "')", List.of());
-      User withoutRules = DriveTestUsers.createUser(ns, "r-history");
-      ContextFile file =
+      final User withoutRules = DriveTestUsers.createUser(ns, "r-history");
+      final ContextFile file =
           createFile(
               admin,
               uploadedFile(ns.prefix("history")).withOwners(List.of(owner.getEntityReference())));
-      long since = file.getUpdatedAt() - 1;
-      ContextFile restricted =
+      final long since = file.getUpdatedAt() - 1;
+      final ContextFile restricted =
           shareWith(admin, file, new MemoryShareConfig().withVisibility(MemoryVisibility.PRIVATE));
-      String restrictedJson = JsonUtils.pojoToJson(restricted);
-      ContextFile described =
+      final String restrictedJson = JsonUtils.pojoToJson(restricted);
+      final ContextFile described =
           RestClient.forUser(owner.getEmail(), new String[] {})
               .patch(
                   FILE_PATH,
@@ -1106,17 +1109,17 @@ class ContextFileIT {
       assertNotEquals(restricted.getVersion(), described.getVersion());
       shareWith(admin, described, new MemoryShareConfig().withVisibility(MemoryVisibility.ENTITY));
 
-      String path =
+      final String path =
           FILE_PATH
               + "/history?limit=500&startTs="
               + since
               + "&endTs="
               + (System.currentTimeMillis() + 60_000);
-      List<String> plainVersions =
+      final List<String> plainVersions =
           versionsOf(
               readListing(RestClient.forUser(withoutRules.getEmail(), new String[] {}), path),
               file);
-      List<String> ruleVersions =
+      final List<String> ruleVersions =
           versionsOf(
               readListing(RestClient.forUser(withRules.getEmail(), new String[] {}), path), file);
       assertTrue(plainVersions.contains(restricted.getVersion().toString()), plainVersions + "");
@@ -1126,15 +1129,16 @@ class ContextFileIT {
     }
   }
 
-  private static ContextFile shareWith(RestClient admin, ContextFile file, MemoryShareConfig share)
+  private static ContextFile shareWith(
+      final RestClient admin, final ContextFile file, final MemoryShareConfig share)
       throws HttpResponseException {
-    String original = JsonUtils.pojoToJson(file);
+    final String original = JsonUtils.pojoToJson(file);
     file.withShareConfig(share);
     return admin.patch(FILE_PATH, file.getId(), original, file, ContextFile.class);
   }
 
-  private static List<String> versionsOf(JsonNode history, ContextFile file) {
-    List<String> versions = new ArrayList<>();
+  private static List<String> versionsOf(final JsonNode history, final ContextFile file) {
+    final List<String> versions = new ArrayList<>();
     history
         .path("data")
         .forEach(
@@ -1146,22 +1150,24 @@ class ContextFileIT {
     return versions.stream().sorted().toList();
   }
 
-  private static String pagingOf(CursorFixture fixture, String query, String cursor) {
-    JsonNode page = readListing(fixture.reader(), fixture.path() + query);
-    String value = page.path("paging").path(cursor).asText(null);
+  private static String pagingOf(
+      final CursorFixture fixture, final String query, final String cursor) {
+    final JsonNode page = readListing(fixture.reader(), fixture.path() + query);
+    final String value = page.path("paging").path(cursor).asText(null);
     assertNotNull(value, page.toString());
     return value;
   }
 
   /** Cursors, refill and total of the listing in both orders, for a caller who may not see all. */
-  private void assertPagingNamesOnlySeenFiles(CursorFixture fixture, Set<String> hiddenKinds) {
+  private void assertPagingNamesOnlySeenFiles(
+      final CursorFixture fixture, final Set<String> hiddenKinds) {
     assertTrue(ListCursors.sealsCursors(), "the test server seals cursors");
-    CursorFixture seen = fixture.hiding(hiddenKinds);
-    for (String order : List.of("", "&orderBy=DESC")) {
-      for (int limit : List.of(1, 2)) {
+    final CursorFixture seen = fixture.hiding(hiddenKinds);
+    for (final String order : List.of("", "&orderBy=DESC")) {
+      for (final int limit : List.of(1, 2)) {
         assertCursorsNameOnlySeenFiles(seen, order, limit);
       }
-      JsonNode everything = readListing(seen.reader(), seen.path() + "&limit=100" + order);
+      final JsonNode everything = readListing(seen.reader(), seen.path() + "&limit=100" + order);
       assertEquals(
           seen.seenIds().size(),
           everything.path("paging").path("total").asInt(),
@@ -1169,32 +1175,33 @@ class ContextFileIT {
     }
   }
 
-  private void assertCursorsNameOnlySeenFiles(CursorFixture fixture, String order, int limit) {
-    String base = fixture.path() + "&limit=" + limit + order;
-    List<List<String>> pages = new ArrayList<>();
-    List<String> befores = new ArrayList<>();
+  private void assertCursorsNameOnlySeenFiles(
+      final CursorFixture fixture, final String order, final int limit) {
+    final String base = fixture.path() + "&limit=" + limit + order;
+    final List<List<String>> pages = new ArrayList<>();
+    final List<String> befores = new ArrayList<>();
     JsonNode page = readListing(fixture.reader(), base);
     pages.add(idsOf(page));
     befores.add(page.path("paging").path("before").asText(null));
     while (page.path("paging").hasNonNull("after")) {
-      String after = page.path("paging").path("after").asText();
+      final String after = page.path("paging").path("after").asText();
       assertCursorNamesNoHiddenFile(fixture, after);
       page = readListing(fixture.reader(), base + "&after=" + encode(after));
       pages.add(idsOf(page));
       befores.add(page.path("paging").path("before").asText(null));
     }
-    int lastPage = pages.size() - (pages.getLast().isEmpty() ? 2 : 1);
+    final int lastPage = pages.size() - (pages.getLast().isEmpty() ? 2 : 1);
     for (int i = 0; i < lastPage; i++) {
       assertEquals(limit, pages.get(i).size(), "page " + i + " is filled to the limit" + order);
     }
-    List<String> walked = pages.stream().flatMap(List::stream).toList();
+    final List<String> walked = pages.stream().flatMap(List::stream).toList();
     assertEquals(
         idsOf(readListing(fixture.reader(), fixture.path() + "&limit=100" + order)),
         walked,
         "paging forward by " + limit + order);
     assertEquals(Set.copyOf(fixture.seenIds()), Set.copyOf(walked));
 
-    int lastWithFiles = pages.size() - (pages.getLast().isEmpty() ? 2 : 1);
+    final int lastWithFiles = pages.size() - (pages.getLast().isEmpty() ? 2 : 1);
     for (int i = lastWithFiles; i >= 1; i--) {
       assertNotNull(befores.get(i), "page " + i + " offers the page before it" + order);
       assertCursorNamesNoHiddenFile(fixture, befores.get(i));
@@ -1203,18 +1210,19 @@ class ContextFileIT {
     }
   }
 
-  private static void assertCursorNamesNoHiddenFile(CursorFixture fixture, String cursor) {
-    String plain =
+  private static void assertCursorNamesNoHiddenFile(
+      final CursorFixture fixture, final String cursor) {
+    final String plain =
         new String(
             Base64.getUrlDecoder().decode(ListCursors.unseal(cursor)), StandardCharsets.UTF_8);
-    for (String hidden : fixture.hiddenNamesAndIds()) {
+    for (final String hidden : fixture.hiddenNamesAndIds()) {
       assertFalse(
           plain.contains(hidden), "cursor " + plain + " stands on a file the reader cannot see");
     }
   }
 
-  private static List<String> idsOf(JsonNode page) {
-    List<String> ids = new ArrayList<>();
+  private static List<String> idsOf(final JsonNode page) {
+    final List<String> ids = new ArrayList<>();
     page.path("data").forEach(node -> ids.add(node.path("id").asText()));
     return ids;
   }
@@ -1226,15 +1234,15 @@ class ContextFileIT {
       List<String> seenIds,
       List<String> hiddenNamesAndIds,
       List<LayoutFile> files) {
-    CursorFixture readBy(RestClient other) {
+    CursorFixture readBy(final RestClient other) {
       return new CursorFixture(other, path, allIds, seenIds, hiddenNamesAndIds, files);
     }
 
     /** The fixture as a caller sees it who may not read the files of these kinds. */
-    CursorFixture hiding(Set<String> kinds) {
-      List<String> seen =
+    CursorFixture hiding(final Set<String> kinds) {
+      final List<String> seen =
           files.stream().filter(f -> !kinds.contains(f.kind())).map(LayoutFile::id).toList();
-      List<String> hidden = new ArrayList<>();
+      final List<String> hidden = new ArrayList<>();
       files.stream()
           .filter(f -> kinds.contains(f.kind()))
           .forEach(
@@ -1249,29 +1257,30 @@ class ContextFileIT {
   private record LayoutFile(String id, String name, String kind) {}
 
   /** Files linked to one asset, in name order; {@code hid} ones are private to someone else. */
-  private CursorFixture cursorFixture(TestNamespace ns, String layout) throws Exception {
+  private CursorFixture cursorFixture(final TestNamespace ns, final String layout)
+      throws Exception {
     return cursorFixture(ns, layout, DriveTestUsers.createUser(ns, "r-cursor"));
   }
 
   /** As above; {@code tag} files carry the tag a rule can deny. */
-  private CursorFixture cursorFixture(TestNamespace ns, String layout, User reader)
-      throws Exception {
-    RestClient admin = RestClient.admin();
-    User owner = DriveTestUsers.createUser(ns, "o-cursor");
-    Table asset = createTable(ns);
-    List<String> all = new ArrayList<>();
-    List<LayoutFile> files = new ArrayList<>();
-    String[] kinds = layout.split(" ");
+  private CursorFixture cursorFixture(
+      final TestNamespace ns, final String layout, final User reader) throws Exception {
+    final RestClient admin = RestClient.admin();
+    final User owner = DriveTestUsers.createUser(ns, "o-cursor");
+    final Table asset = createTable(ns);
+    final List<String> all = new ArrayList<>();
+    final List<LayoutFile> files = new ArrayList<>();
+    final String[] kinds = layout.split(" ");
     for (int i = 0; i < kinds.length; i++) {
-      boolean hid = kinds[i].equals(PRIVATE_KIND);
-      CreateContextFile request =
+      final boolean hid = kinds[i].equals(PRIVATE_KIND);
+      final CreateContextFile request =
           uploadedFile(ns.prefix(String.format("c%02d-%s", i, kinds[i])))
               .withOwners(List.of(owner.getEntityReference()));
       if (kinds[i].equals(TAGGED_KIND)) {
         request.withTags(List.of(classificationTag(TIER_1)));
       }
-      ContextFile file = createFile(admin, request);
-      String original = JsonUtils.pojoToJson(file);
+      final ContextFile file = createFile(admin, request);
+      final String original = JsonUtils.pojoToJson(file);
       file.withRelatedEntities(List.of(asset.getEntityReference()));
       if (hid) {
         file.withShareConfig(new MemoryShareConfig().withVisibility(MemoryVisibility.PRIVATE));

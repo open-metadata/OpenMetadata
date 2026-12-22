@@ -71,26 +71,26 @@ public class ListCursorReadableRowsIT {
   private static final String READABLE_TAIL = "hid vis vis hid vis vis vis vis";
 
   @Test
-  void everyCursorOfARowFilteredListingNamesOnlyRowsTheCallerMayRead(TestNamespace ns)
+  void everyCursorOfARowFilteredListingNamesOnlyRowsTheCallerMayRead(final TestNamespace ns)
       throws Exception {
     assertTrue(ListCursors.sealsCursors(), "the test server seals cursors");
     assertCursorsOfLayout(fixture(ns, LAYOUT));
   }
 
   @Test
-  void aLastPageCutToTheLimitStillOffersTheRowsLeftOut(TestNamespace ns) throws Exception {
+  void aLastPageCutToTheLimitStillOffersTheRowsLeftOut(final TestNamespace ns) throws Exception {
     assertCursorsOfLayout(fixture(ns, READABLE_TAIL));
   }
 
   @Test
-  void aBotActingAsTheRestrictedUserSeesTheCursorsOfTheRestrictedUser(TestNamespace ns)
+  void aBotActingAsTheRestrictedUserSeesTheCursorsOfTheRestrictedUser(final TestNamespace ns)
       throws Exception {
-    Fixture fixture = fixture(ns, LAYOUT);
-    Fixture impersonated =
+    final Fixture fixture = fixture(ns, LAYOUT);
+    final Fixture impersonated =
         fixture.withClient(ImpersonatingClients.actingAs(ns, fixture.restrictedUserName()));
 
     assertCursorsOfLayout(impersonated);
-    String plain = plainCursorOfFirstPage(impersonated);
+    final String plain = plainCursorOfFirstPage(impersonated);
     assertEquals(
         400,
         assertThrows(
@@ -102,11 +102,11 @@ public class ListCursorReadableRowsIT {
   }
 
   @Test
-  void theIngestionBotPagesEveryRowInBothDirections(TestNamespace ns) throws Exception {
-    Fixture fixture = fixture(ns, LAYOUT).withClient(SdkClients.ingestionBotClient());
-    List<JsonNode> pages = walkForward(fixture, 5);
+  void theIngestionBotPagesEveryRowInBothDirections(final TestNamespace ns) throws Exception {
+    final Fixture fixture = fixture(ns, LAYOUT).withClient(SdkClients.ingestionBotClient());
+    final List<JsonNode> pages = walkForward(fixture, 5);
     assertEquals(allRows(), rows(pages));
-    String before = pages.get(2).path("paging").path("before").asText(null);
+    final String before = pages.get(2).path("paging").path("before").asText(null);
     assertNotNull(before, pages.get(2).toString());
     assertEquals(
         names(pages.get(1)),
@@ -114,18 +114,18 @@ public class ListCursorReadableRowsIT {
   }
 
   @Test
-  void aListingWithNothingReadableEndsWithNoCursor(TestNamespace ns) throws Exception {
-    Fixture fixture = fixture(ns, ALL_UNREADABLE);
+  void aListingWithNothingReadableEndsWithNoCursor(final TestNamespace ns) throws Exception {
+    final Fixture fixture = fixture(ns, ALL_UNREADABLE);
 
-    JsonNode page = listTables(fixture.client, fixture.schema, "&limit=2");
+    final JsonNode page = listTables(fixture.client, fixture.schema, "&limit=2");
 
     assertEquals(List.of(), names(page));
     assertFalse(page.path("paging").hasNonNull("after"), page.toString());
   }
 
-  private static String plainCursorOfFirstPage(Fixture fixture) throws Exception {
-    JsonNode first = listTables(fixture.client, fixture.schema, "&limit=2");
-    String sealed = first.path("paging").path("after").asText(null);
+  private static String plainCursorOfFirstPage(final Fixture fixture) throws Exception {
+    final JsonNode first = listTables(fixture.client, fixture.schema, "&limit=2");
+    final String sealed = first.path("paging").path("after").asText(null);
     assertNotNull(sealed, first.toString());
     return ListCursors.unseal(sealed);
   }
@@ -139,38 +139,38 @@ public class ListCursorReadableRowsIT {
     return every;
   }
 
-  private static void assertCursorsOfLayout(Fixture fixture) throws Exception {
-    for (int limit : List.of(1, 2, 3, 4, 7)) {
-      List<JsonNode> forward = walkForward(fixture, limit);
+  private static void assertCursorsOfLayout(final Fixture fixture) throws Exception {
+    for (final int limit : List.of(1, 2, 3, 4, 7)) {
+      final List<JsonNode> forward = walkForward(fixture, limit);
       assertEquals(fixture.visible, rows(forward), "forward pages with limit " + limit);
       assertCursorsNameOnlyReadableRows(forward);
 
-      List<JsonNode> nonEmpty = forward.stream().filter(p -> !names(p).isEmpty()).toList();
-      JsonNode last = nonEmpty.getLast();
-      List<JsonNode> backward = walkBackward(fixture, limit, last);
+      final List<JsonNode> nonEmpty = forward.stream().filter(p -> !names(p).isEmpty()).toList();
+      final JsonNode last = nonEmpty.getLast();
+      final List<JsonNode> backward = walkBackward(fixture, limit, last);
       assertCursorsNameOnlyReadableRows(backward);
-      List<String> expectedBack =
+      final List<String> expectedBack =
           fixture.visible.subList(0, fixture.visible.size() - names(last).size());
       assertEquals(expectedBack, inListingOrder(backward), "backward pages with limit " + limit);
     }
   }
 
   @Test
-  void aPlainCursorIsRefusedWhenCursorsAreSealed(TestNamespace ns) throws Exception {
-    Fixture fixture = fixture(ns, LAYOUT);
-    JsonNode first = listTables(fixture.client, fixture.schema, "&limit=2");
-    String sealed = first.path("paging").path("after").asText(null);
+  void aPlainCursorIsRefusedWhenCursorsAreSealed(final TestNamespace ns) throws Exception {
+    final Fixture fixture = fixture(ns, LAYOUT);
+    final JsonNode first = listTables(fixture.client, fixture.schema, "&limit=2");
+    final String sealed = first.path("paging").path("after").asText(null);
     assertNotNull(sealed, first.toString());
     assertTrue(ListCursors.isSealed(sealed), sealed);
-    String plain = ListCursors.unseal(sealed);
+    final String plain = ListCursors.unseal(sealed);
     assertFalse(ListCursors.isSealed(plain));
 
-    InvalidRequestException refusedAfter =
+    final InvalidRequestException refusedAfter =
         assertThrows(
             InvalidRequestException.class,
             () -> listTables(fixture.client, fixture.schema, "&limit=2&after=" + enc(plain)));
     assertEquals(400, refusedAfter.getStatusCode());
-    InvalidRequestException refusedBefore =
+    final InvalidRequestException refusedBefore =
         assertThrows(
             InvalidRequestException.class,
             () -> listTables(fixture.client, fixture.schema, "&limit=2&before=" + enc(plain)));
@@ -181,29 +181,30 @@ public class ListCursorReadableRowsIT {
   }
 
   @Test
-  void anAdminAndAnUnrestrictedUserPageEveryRow(TestNamespace ns) throws Exception {
-    Fixture fixture = fixture(ns, LAYOUT);
-    List<String> every = allRows();
-    OpenMetadataClient admin = SdkClients.adminClient();
-    for (OpenMetadataClient client : List.of(admin, unrestrictedUser(ns))) {
-      List<JsonNode> pages = walkForward(fixture.withClient(client), 5);
+  void anAdminAndAnUnrestrictedUserPageEveryRow(final TestNamespace ns) throws Exception {
+    final Fixture fixture = fixture(ns, LAYOUT);
+    final List<String> every = allRows();
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    for (final OpenMetadataClient client : List.of(admin, unrestrictedUser(ns))) {
+      final List<JsonNode> pages = walkForward(fixture.withClient(client), 5);
       assertEquals(every, rows(pages));
-      JsonNode secondPage = pages.get(1);
-      String before = secondPage.path("paging").path("before").asText(null);
+      final JsonNode secondPage = pages.get(1);
+      final String before = secondPage.path("paging").path("before").asText(null);
       assertNotNull(before, secondPage.toString());
       if (client == admin) {
         assertFalse(ListCursors.isSealed(before), "an exact listing keeps plain cursors");
       }
-      JsonNode back = listTables(client, fixture.schema, "&limit=5&before=" + enc(before));
+      final JsonNode back = listTables(client, fixture.schema, "&limit=5&before=" + enc(before));
       assertEquals(names(pages.get(0)), names(back));
     }
   }
 
-  private static List<JsonNode> walkForward(Fixture fixture, int limit) throws Exception {
-    List<JsonNode> pages = new ArrayList<>();
+  private static List<JsonNode> walkForward(final Fixture fixture, final int limit)
+      throws Exception {
+    final List<JsonNode> pages = new ArrayList<>();
     String after = null;
     do {
-      JsonNode page =
+      final JsonNode page =
           listTables(
               fixture.client,
               fixture.schema,
@@ -215,12 +216,12 @@ public class ListCursorReadableRowsIT {
     return pages;
   }
 
-  private static List<JsonNode> walkBackward(Fixture fixture, int limit, JsonNode from)
-      throws Exception {
-    List<JsonNode> pages = new ArrayList<>();
+  private static List<JsonNode> walkBackward(
+      final Fixture fixture, final int limit, final JsonNode from) throws Exception {
+    final List<JsonNode> pages = new ArrayList<>();
     String before = from.path("paging").path("before").asText(null);
     while (before != null) {
-      JsonNode page =
+      final JsonNode page =
           listTables(fixture.client, fixture.schema, "&limit=" + limit + "&before=" + enc(before));
       pages.add(page);
       before = page.path("paging").path("before").asText(null);
@@ -230,25 +231,25 @@ public class ListCursorReadableRowsIT {
   }
 
   /** The rows of backward pages, last page first, in listing order. */
-  private static List<String> inListingOrder(List<JsonNode> backward) {
-    List<String> ordered = new ArrayList<>();
+  private static List<String> inListingOrder(final List<JsonNode> backward) {
+    final List<String> ordered = new ArrayList<>();
     for (int i = backward.size() - 1; i >= 0; i--) {
       ordered.addAll(names(backward.get(i)));
     }
     return ordered;
   }
 
-  private static void assertCursorsNameOnlyReadableRows(List<JsonNode> pages) {
-    for (JsonNode page : pages) {
-      for (String direction : List.of("before", "after")) {
-        String cursor = page.path("paging").path(direction).asText(null);
+  private static void assertCursorsNameOnlyReadableRows(final List<JsonNode> pages) {
+    for (final JsonNode page : pages) {
+      for (final String direction : List.of("before", "after")) {
+        final String cursor = page.path("paging").path(direction).asText(null);
         if (cursor != null) {
           assertTrue(ListCursors.isSealed(cursor), cursor);
-          String text =
+          final String text =
               new String(
                   Base64.getUrlDecoder().decode(ListCursors.unseal(cursor)),
                   StandardCharsets.UTF_8);
-          Matcher named = ROW_NAME.matcher(text);
+          final Matcher named = ROW_NAME.matcher(text);
           assertTrue(named.find(), "cursor names no row: " + text);
           do {
             assertTrue(named.group().endsWith("_vis"), direction + " cursor names " + text);
@@ -258,16 +259,16 @@ public class ListCursorReadableRowsIT {
     }
   }
 
-  private static Fixture fixture(TestNamespace ns, String layout) {
-    OpenMetadataClient admin = SdkClients.adminClient();
-    String tagFqn = restrictedTag(ns);
-    TestUser restricted = restrictedUser(ns, tagFqn);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
-    String[] kinds = layout.split(" ");
-    List<String> visible = new ArrayList<>();
+  private static Fixture fixture(final TestNamespace ns, final String layout) {
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final String tagFqn = restrictedTag(ns);
+    final TestUser restricted = restrictedUser(ns, tagFqn);
+    final DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    final String[] kinds = layout.split(" ");
+    final List<String> visible = new ArrayList<>();
     for (int i = 0; i < kinds.length; i++) {
-      boolean hidden = kinds[i].equals(UNREADABLE);
-      String name = rowName(i, kinds[i]);
+      final boolean hidden = kinds[i].equals(UNREADABLE);
+      final String name = rowName(i, kinds[i]);
       admin
           .tables()
           .create(
@@ -284,7 +285,7 @@ public class ListCursorReadableRowsIT {
     return new Fixture(restricted.client(), schema, visible, restricted.name());
   }
 
-  private static String rowName(int index, String kind) {
+  private static String rowName(final int index, final String kind) {
     return String.format("t%02d_%s", index, kind);
   }
 
@@ -293,16 +294,16 @@ public class ListCursorReadableRowsIT {
       DatabaseSchema schema,
       List<String> visible,
       String restrictedUserName) {
-    Fixture withClient(OpenMetadataClient other) {
+    Fixture withClient(final OpenMetadataClient other) {
       return new Fixture(other, schema, visible, restrictedUserName);
     }
   }
 
   private record TestUser(String name, OpenMetadataClient client) {}
 
-  private static String restrictedTag(TestNamespace ns) {
-    OpenMetadataClient admin = SdkClients.adminClient();
-    Classification classification =
+  private static String restrictedTag(final TestNamespace ns) {
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Classification classification =
         admin
             .classifications()
             .create(
@@ -310,7 +311,7 @@ public class ListCursorReadableRowsIT {
                     .withName("lcr_" + UUID.randomUUID().toString().substring(0, 8))
                     .withDescription("Classification for list cursor tests"));
     ns.trackRoot(Entity.CLASSIFICATION, classification);
-    Tag tag =
+    final Tag tag =
         admin
             .tags()
             .create(
@@ -321,9 +322,9 @@ public class ListCursorReadableRowsIT {
     return tag.getFullyQualifiedName();
   }
 
-  private static TestUser restrictedUser(TestNamespace ns, String restrictedTag) {
-    OpenMetadataClient admin = SdkClients.adminClient();
-    Policy policy =
+  private static TestUser restrictedUser(final TestNamespace ns, final String restrictedTag) {
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Policy policy =
         admin
             .policies()
             .create(
@@ -339,7 +340,7 @@ public class ListCursorReadableRowsIT {
                                 .withEffect(Rule.Effect.DENY)
                                 .withCondition("matchAnyTag('" + restrictedTag + "')"))));
     ns.trackRoot(Entity.POLICY, policy);
-    Role role =
+    final Role role =
         admin
             .roles()
             .create(
@@ -351,13 +352,14 @@ public class ListCursorReadableRowsIT {
     return user(ns, "restricted", List.of(role.getId()));
   }
 
-  private static OpenMetadataClient unrestrictedUser(TestNamespace ns) {
+  private static OpenMetadataClient unrestrictedUser(final TestNamespace ns) {
     return user(ns, "unrestricted", List.of()).client();
   }
 
-  private static TestUser user(TestNamespace ns, String suffix, List<UUID> roles) {
-    String name = "lcr_" + suffix + "_" + UUID.randomUUID().toString().substring(0, 8);
-    String email = name + "@test.openmetadata.org";
+  private static TestUser user(
+      final TestNamespace ns, final String suffix, final List<UUID> roles) {
+    final String name = "lcr_" + suffix + "_" + UUID.randomUUID().toString().substring(0, 8);
+    final String email = name + "@test.openmetadata.org";
     ns.trackRoot(
         Entity.USER,
         SdkClients.adminClient()
@@ -366,7 +368,7 @@ public class ListCursorReadableRowsIT {
     return new TestUser(name, SdkClients.createClient(email, email, new String[] {}));
   }
 
-  private static TagLabel tag(String fqn) {
+  private static TagLabel tag(final String fqn) {
     return new TagLabel()
         .withTagFQN(fqn)
         .withSource(TagLabel.TagSource.CLASSIFICATION)
@@ -374,24 +376,25 @@ public class ListCursorReadableRowsIT {
         .withState(TagLabel.State.CONFIRMED);
   }
 
-  private static JsonNode listTables(OpenMetadataClient client, DatabaseSchema schema, String query)
+  private static JsonNode listTables(
+      final OpenMetadataClient client, final DatabaseSchema schema, final String query)
       throws Exception {
-    String path = "/v1/tables?databaseSchema=" + enc(schema.getFullyQualifiedName()) + query;
+    final String path = "/v1/tables?databaseSchema=" + enc(schema.getFullyQualifiedName()) + query;
     return JsonUtils.readTree(client.getHttpClient().executeForString(HttpMethod.GET, path, null));
   }
 
-  private static String enc(String value) {
+  private static String enc(final String value) {
     return URLEncoder.encode(value, StandardCharsets.UTF_8);
   }
 
-  private static List<String> names(JsonNode page) {
-    List<String> names = new ArrayList<>();
+  private static List<String> names(final JsonNode page) {
+    final List<String> names = new ArrayList<>();
     page.path("data").forEach(row -> names.add(row.path("name").asText()));
     return names;
   }
 
-  private static List<String> rows(List<JsonNode> pages) {
-    List<String> rows = new ArrayList<>();
+  private static List<String> rows(final List<JsonNode> pages) {
+    final List<String> rows = new ArrayList<>();
     pages.forEach(page -> rows.addAll(names(page)));
     return rows;
   }

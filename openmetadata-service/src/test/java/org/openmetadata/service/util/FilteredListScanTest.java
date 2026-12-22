@@ -21,14 +21,14 @@ class FilteredListScanTest {
     final List<Integer> sizes = new ArrayList<>();
     int scanned;
 
-    Listing(int rows) {
+    Listing(final int rows) {
       this.rows = rows;
     }
 
-    ResultList<Integer> read(int size, String cursor) {
-      int from = cursor == null ? 0 : Integer.parseInt(decoded(cursor));
-      int to = Math.min(rows, from + size);
-      List<Integer> data = new ArrayList<>();
+    ResultList<Integer> read(final int size, final String cursor) {
+      final int from = cursor == null ? 0 : Integer.parseInt(decoded(cursor));
+      final int to = Math.min(rows, from + size);
+      final List<Integer> data = new ArrayList<>();
       for (int i = from; i < to; i++) {
         data.add(i);
       }
@@ -39,11 +39,12 @@ class FilteredListScanTest {
   }
 
   /** {@code ResultList} offers its cursors base64 encoded. */
-  private static String decoded(String cursor) {
+  private static String decoded(final String cursor) {
     return new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8);
   }
 
-  private static FilteredListScan.Scan<Integer> scan(Listing listing, IntPredicate readable) {
+  private static FilteredListScan.Scan<Integer> scan(
+      final Listing listing, final IntPredicate readable) {
     return FilteredListScan.scan(
         false,
         LIMIT,
@@ -54,9 +55,9 @@ class FilteredListScanTest {
 
   @Test
   void aListingOfUnreadableRowsLongerThanTheCapEndsWithNoOnwardCursor() {
-    Listing listing = new Listing(5 * FilteredListScan.MAX_ROWS_SCANNED_FOR_A_FIRST_ROW);
+    final Listing listing = new Listing(5 * FilteredListScan.MAX_ROWS_SCANNED_FOR_A_FIRST_ROW);
 
-    FilteredListScan.Scan<Integer> result = scan(listing, row -> false);
+    final FilteredListScan.Scan<Integer> result = scan(listing, row -> false);
 
     assertTrue(result.kept().isEmpty());
     assertNull(result.onward());
@@ -65,7 +66,7 @@ class FilteredListScanTest {
 
   @Test
   void aPageWithNoReadableRowReadsInLargeBatchesAfterTheFirstRead() {
-    Listing listing = new Listing(1_000);
+    final Listing listing = new Listing(1_000);
 
     scan(listing, row -> false);
 
@@ -77,9 +78,9 @@ class FilteredListScanTest {
 
   @Test
   void aReadableRowBeyondTheOldBudgetButWithinTheCapIsFound() {
-    Listing listing = new Listing(50_000);
+    final Listing listing = new Listing(50_000);
 
-    FilteredListScan.Scan<Integer> result = scan(listing, row -> row == 4_321);
+    final FilteredListScan.Scan<Integer> result = scan(listing, row -> row == 4_321);
 
     assertEquals(List.of(4_321), result.kept());
     assertEquals(
@@ -90,9 +91,9 @@ class FilteredListScanTest {
 
   @Test
   void aPageWithReadableRowsKeepsTheSmallBudget() {
-    Listing listing = new Listing(50_000);
+    final Listing listing = new Listing(50_000);
 
-    FilteredListScan.Scan<Integer> result = scan(listing, row -> row % 1_000 == 0);
+    final FilteredListScan.Scan<Integer> result = scan(listing, row -> row % 1_000 == 0);
 
     assertEquals(1, result.kept().size());
     assertTrue(listing.scanned <= FilteredListScan.MAX_ROWS_SCANNED + LIMIT, "" + listing.scanned);
@@ -100,7 +101,7 @@ class FilteredListScanTest {
 
   @Test
   void theSmallBudgetStartsAtTheReadThatFindsTheFirstReadableRow() {
-    Listing listing = new Listing(50_000);
+    final Listing listing = new Listing(50_000);
 
     scan(listing, row -> row == 4_321 || (row > 4_321 && row % 20 == 0));
 
@@ -112,9 +113,9 @@ class FilteredListScanTest {
 
   @Test
   void aReadThatReturnsNoRowsEndsTheScan() {
-    ResultList<Integer> first = new ResultList<>(List.of(), null, "7", 10);
+    final ResultList<Integer> first = new ResultList<>(List.of(), null, "7", 10);
 
-    FilteredListScan.Scan<Integer> result =
+    final FilteredListScan.Scan<Integer> result =
         FilteredListScan.scan(
             false,
             LIMIT,

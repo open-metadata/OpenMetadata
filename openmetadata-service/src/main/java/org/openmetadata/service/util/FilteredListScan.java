@@ -70,11 +70,11 @@ public final class FilteredListScan {
     private int reads;
     private int scanned;
 
-    Progress(boolean backward) {
+    Progress(final boolean backward) {
       this.backward = backward;
     }
 
-    void add(ResultList<T> read, List<T> found) {
+    void add(final ResultList<T> read, final List<T> found) {
       if (kept.isEmpty() && !found.isEmpty()) {
         reads = 0;
         scanned = 0;
@@ -88,26 +88,27 @@ public final class FilteredListScan {
               : backward ? read.getPaging().getBefore() : read.getPaging().getAfter();
     }
 
-    private boolean endsListing(ResultList<T> read) {
+    private boolean endsListing(final ResultList<T> read) {
       return read.getData().isEmpty()
           || (kept.isEmpty() && scanned >= MAX_ROWS_SCANNED_FOR_A_FIRST_ROW);
     }
 
-    boolean goesOn(int limit) {
+    boolean goesOn(final int limit) {
       return onward != null && (kept.isEmpty() || !isFull(kept.size(), limit, reads, scanned));
     }
 
-    int nextReadSize(int limit) {
+    int nextReadSize(final int limit) {
       return kept.isEmpty() ? readSize(limit, scanned) : limit;
     }
   }
 
-  private static boolean isFull(int kept, int limit, int reads, int scanned) {
+  private static boolean isFull(
+      final int kept, final int limit, final int reads, final int scanned) {
     return kept >= limit || reads >= MAX_PAGE_READS || scanned >= MAX_ROWS_SCANNED;
   }
 
   /** A batch for a page with no readable row, cut so the scan ends exactly at its cap. */
-  private static int readSize(int limit, int scanned) {
+  private static int readSize(final int limit, final int scanned) {
     return Math.min(
         Math.max(limit, ROWS_PER_READ_FOR_A_FIRST_ROW), MAX_ROWS_SCANNED_FOR_A_FIRST_ROW - scanned);
   }

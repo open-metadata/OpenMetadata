@@ -46,7 +46,7 @@ class ListCursorsTest {
 
   @Test
   void aListingThatSealsRefusesACursorItDidNotSeal() {
-    String sealed = ListCursors.seal(CURSOR);
+    final String sealed = ListCursors.seal(CURSOR);
 
     assertEquals(CURSOR, ListCursors.unsealIssued(sealed));
     assertNull(ListCursors.unsealIssued(null));
