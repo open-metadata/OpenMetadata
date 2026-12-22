@@ -41,6 +41,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -467,6 +468,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
         duplicateNameRows =
             rowsReusingNames(
                 csvRecords,
+                HEADERS.size(),
                 glossary.getFullyQualifiedName(),
                 fqn -> repository.findByNameOrNull(fqn, Include.ALL) != null);
       }
@@ -553,28 +555,47 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     }
 
     /**
-     * The record numbers of the rows that reuse the name of an earlier row, ignoring case, for a term
-     * that is neither that earlier one nor already stored. Read from the file alone before any row is
-     * imported, so a dry run and a real import reject the same rows.
+     * The record numbers of the rows that would give a term a name, ignoring case, that the file
+     * also gives a different term. Where one of those terms is stored, the rows of the others fail;
+     * otherwise the rows of all but the first fail. Read from the whole file before any row is
+     * imported, so a dry run and a real import reject the same rows whatever their order.
      */
     public static Set<Long> rowsReusingNames(
-        List<CSVRecord> csvRecords, String glossaryFqn, Predicate<String> isStored) {
-      Map<String, String> firstFqnByName = new HashMap<>();
-      Set<Long> rows = new HashSet<>();
-      // The first record is the header
-      for (CSVRecord csvRecord : csvRecords.subList(1, csvRecords.size())) {
-        if (csvRecord.size() > 1 && !nullOrEmpty(csvRecord.get(1))) {
-          String fqn = termFqn(glossaryFqn, csvRecord);
-          String first = firstFqnByName.putIfAbsent(csvRecord.get(1).toLowerCase(Locale.ROOT), fqn);
-          if (first != null && !first.equals(fqn) && !isStored.test(fqn)) {
-            rows.add(csvRecord.getRecordNumber());
-          }
+        final List<CSVRecord> csvRecords,
+        final int columnCount,
+        final String glossaryFqn,
+        final Predicate<String> isStored) {
+      final Map<String, Map<String, List<Long>>> rowsByFqnByName = new HashMap<>();
+      // The first record is the header; a row with the wrong column count is left to getNextRecord
+      for (final CSVRecord csvRecord : csvRecords.subList(1, csvRecords.size())) {
+        if (csvRecord.size() == columnCount && !nullOrEmpty(csvRecord.get(1))) {
+          rowsByFqnByName
+              .computeIfAbsent(
+                  csvRecord.get(1).toLowerCase(Locale.ROOT), n -> new LinkedHashMap<>())
+              .computeIfAbsent(termFqn(glossaryFqn, csvRecord), fqn -> new ArrayList<>())
+              .add(csvRecord.getRecordNumber());
         }
       }
-      return rows;
+      return rowsByFqnByName.values().stream()
+          .filter(rowsByFqn -> rowsByFqn.size() > 1)
+          .flatMap(rowsByFqn -> rowsOfOtherTerms(rowsByFqn, isStored).stream())
+          .collect(Collectors.toSet());
     }
 
-    private static String termFqn(String glossaryFqn, CSVRecord csvRecord) {
+    /** The rows of the terms sharing one name other than the stored ones, or else the first. */
+    private static List<Long> rowsOfOtherTerms(
+        final Map<String, List<Long>> rowsByFqn, final Predicate<String> isStored) {
+      final Set<String> stored =
+          rowsByFqn.keySet().stream().filter(isStored).collect(Collectors.toSet());
+      final Set<String> kept =
+          stored.isEmpty() ? Set.of(rowsByFqn.keySet().iterator().next()) : stored;
+      return rowsByFqn.entrySet().stream()
+          .filter(entry -> !kept.contains(entry.getKey()))
+          .flatMap(entry -> entry.getValue().stream())
+          .toList();
+    }
+
+    private static String termFqn(final String glossaryFqn, final CSVRecord csvRecord) {
       return nullOrEmpty(csvRecord.get(0))
           ? FullyQualifiedName.build(glossaryFqn, csvRecord.get(1))
           : FullyQualifiedName.add(csvRecord.get(0), csvRecord.get(1));

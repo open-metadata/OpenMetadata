@@ -19,13 +19,36 @@ class GlossaryCsvDuplicateNameTest {
 
   @Test
   void allowsStoredTermsAndRepeatedRows() throws IOException {
-    String csv = "parent,name\n,Rate\nFinance.Loan,Rate\n,Rate\n";
+    final String csv = "parent,name\n,Rate\nFinance.Loan,Rate\n,Rate\n";
 
-    assertEquals(Set.of(), rejected(csv, Set.of("Finance.Loan.Rate")));
+    assertEquals(Set.of(), rejected(csv, Set.of("Finance.Rate", "Finance.Loan.Rate")));
   }
 
-  private static Set<Long> rejected(String csv, Set<String> storedFqns) throws IOException {
-    List<CSVRecord> records = CSVFormat.DEFAULT.parse(new StringReader(csv)).getRecords();
-    return GlossaryCsv.rowsReusingNames(records, "Finance", storedFqns::contains);
+  @Test
+  void rejectsNewTermWhenAStoredTermOfThatNameComesLater() throws IOException {
+    final String csv = "parent,name\n,Rate\nFinance.Loan,Rate\n";
+
+    assertEquals(Set.of(2L), rejected(csv, Set.of("Finance.Loan.Rate")));
+  }
+
+  @Test
+  void rejectsNewTermWhenAStoredTermOfThatNameComesFirst() throws IOException {
+    final String csv = "parent,name\n,Rate\nFinance.Loan,Rate\n";
+
+    assertEquals(Set.of(3L), rejected(csv, Set.of("Finance.Rate")));
+  }
+
+  @Test
+  void leavesRowsWithTheWrongColumnCountToTheRowCheck() throws IOException {
+    final String csv = "parent,name,displayName\n,\"Multi\nLine\"\n,Rate,Rate\n";
+
+    assertEquals(Set.of(), rejected(csv, Set.of()));
+  }
+
+  private static Set<Long> rejected(final String csv, final Set<String> storedFqns)
+      throws IOException {
+    final List<CSVRecord> records = CSVFormat.DEFAULT.parse(new StringReader(csv)).getRecords();
+    return GlossaryCsv.rowsReusingNames(
+        records, records.getFirst().size(), "Finance", storedFqns::contains);
   }
 }
