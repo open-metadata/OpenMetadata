@@ -16,11 +16,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.util.RestrictedCallers;
 import org.openmetadata.it.util.RestrictedCallers.Caller;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreatePipeline;
@@ -57,9 +60,14 @@ import org.openmetadata.service.Entity;
  * root -> deniedFeed -> shared
  * allowed -> shared
  * </pre>
+ *
+ * <p>The analysis reads each failing asset's test results with the caller's search access, which
+ * follows the Search enforcement switch, so the class holds that switch for reading: no class that
+ * switches it runs at the same time.
  */
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.CONCURRENT)
+@ResourceLock(value = SharedResourceLocks.SEARCH_SETTINGS, mode = ResourceAccessMode.READ)
 class RootCauseAnalysisVisibilityIT extends McpTestBase {
 
   private static final String PII_SENSITIVE = "PII.Sensitive";
