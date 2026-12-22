@@ -69,6 +69,7 @@ public final class RdfActivityMapper {
     // informed by" its pipeline definition (the template Activity). Previously this used
     // prov:wasGeneratedBy, which has domain prov:Entity and range prov:Activity — inverted.
     activity.addProperty(model.createProperty(PROV_NS, "wasInformedBy"), pipelineResource);
+    activity.addProperty(model.createProperty(OM_NS, "belongsToEntity"), pipelineResource);
     pipelineResource.addProperty(model.createProperty(OM_NS, "hasExecution"), activity);
 
     ActivityContext context = new ActivityContext(activity, baseUri, model);

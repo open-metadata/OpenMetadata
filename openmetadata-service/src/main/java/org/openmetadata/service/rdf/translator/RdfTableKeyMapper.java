@@ -118,6 +118,7 @@ final class RdfTableKeyMapper {
     constraint.addProperty(RDF.type, model.createResource(OM_NS + "TableConstraint"));
     constraint.addProperty(model.createProperty(OM_NS, "constraintType"), key.type());
     table.addProperty(model.createProperty(OM_NS, "hasConstraint"), constraint);
+    constraint.addProperty(model.createProperty(OM_NS, "belongsToEntity"), table);
     if (!nullOrEmpty(key.relationshipType())) {
       constraint.addProperty(
           model.createProperty(OM_NS, "relationshipType"), key.relationshipType());
@@ -137,22 +138,25 @@ final class RdfTableKeyMapper {
     referred.forEach(
         column -> constraint.addProperty(model.createProperty(OM_NS, "hasReferredColumn"), column));
     final List<Resource> pairedColumns = columns.size() == referred.size() ? referred : List.of();
-    emitMembers(constraint, columns, pairedColumns, model);
+    emitMembers(constraint, table, columns, pairedColumns, model);
     flagColumns(key, columns, model);
   }
 
   /** Members are numbered from 1 in declared order. Only complete pairings state join edges. */
   private static void emitMembers(
       final Resource constraint,
+      final Resource table,
       final List<Resource> columns,
       final List<Resource> referred,
       final Model model) {
     final Property hasMember = model.createProperty(OM_NS, "hasConstraintMember");
+    final Property belongsToEntity = model.createProperty(OM_NS, "belongsToEntity");
     final Property references = model.createProperty(OM_NS, "references");
     for (int index = 0; index < columns.size(); index++) {
       final Resource member =
           model.createResource(constraint.getURI() + MEMBER_SEGMENT + (index + 1));
       member.addProperty(RDF.type, model.createResource(OM_NS + "ConstraintMember"));
+      member.addProperty(belongsToEntity, table);
       member.addProperty(
           model.createProperty(OM_NS, "memberPosition"), model.createTypedLiteral(index + 1));
       final Resource column = columns.get(index);

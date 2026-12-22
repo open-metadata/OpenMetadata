@@ -892,28 +892,39 @@ public class RdfPropertyMapper {
    * last accessed before date X" or "Find entities created by user Y"
    */
   private void addLifeCycle(JsonNode lifeCycle, Resource entityResource, Model model) {
-    // Create a resource for lifecycle
+    // Create a resource for lifecycle (use entityId so numeric-leading UUIDs don't truncate)
     String lifeCycleUri = baseUri + "lifecycle/" + entityId(entityResource);
     Resource lifeCycleNode = model.createResource(lifeCycleUri);
 
     // Link entity to lifecycle
     Property hasLifeCycle = model.createProperty(OM_NS, "hasLifeCycle");
+    Property belongsToEntity = model.createProperty(OM_NS, "belongsToEntity");
     entityResource.addProperty(hasLifeCycle, lifeCycleNode);
+    lifeCycleNode.addProperty(belongsToEntity, entityResource);
 
     // Add type
     lifeCycleNode.addProperty(RDF.type, model.createResource(OM_NS + "LifeCycle"));
 
     // Add created access details
     RdfJsonNode.object(lifeCycle, "created")
-        .ifPresent(details -> addAccessDetails(details, lifeCycleNode, "lifecycleCreated", model));
+        .ifPresent(
+            details ->
+                addAccessDetails(
+                    details, lifeCycleNode, entityResource, "lifecycleCreated", model));
 
     // Add updated access details
     RdfJsonNode.object(lifeCycle, "updated")
-        .ifPresent(details -> addAccessDetails(details, lifeCycleNode, "lifecycleUpdated", model));
+        .ifPresent(
+            details ->
+                addAccessDetails(
+                    details, lifeCycleNode, entityResource, "lifecycleUpdated", model));
 
     // Add accessed details
     RdfJsonNode.object(lifeCycle, "accessed")
-        .ifPresent(details -> addAccessDetails(details, lifeCycleNode, "lifecycleAccessed", model));
+        .ifPresent(
+            details ->
+                addAccessDetails(
+                    details, lifeCycleNode, entityResource, "lifecycleAccessed", model));
   }
 
   /**
@@ -921,13 +932,28 @@ public class RdfPropertyMapper {
    */
   private void addAccessDetails(
       JsonNode accessDetails, Resource lifeCycleNode, String propertyName, Model model) {
+    addAccessDetails(accessDetails, lifeCycleNode, null, propertyName, model);
+  }
+
+  private void addAccessDetails(
+      JsonNode accessDetails,
+      Resource lifeCycleNode,
+      Resource entityResource,
+      String propertyName,
+      Model model) {
+    if (accessDetails == null || accessDetails.isNull()) {
+      return;
+    }
     // Create access details node
     String accessUri = lifeCycleNode.getURI() + "/" + propertyName;
     Resource accessNode = model.createResource(accessUri);
 
-    // Link lifecycle to access details
+    // Link lifecycle to access details and materialize 1-hop ownership to entity
     Property accessProp = model.createProperty(OM_NS, propertyName);
     lifeCycleNode.addProperty(accessProp, accessNode);
+    if (entityResource != null) {
+      accessNode.addProperty(model.createProperty(OM_NS, "belongsToEntity"), entityResource);
+    }
 
     // Add type
     accessNode.addProperty(RDF.type, model.createResource(OM_NS + "AccessDetails"));
@@ -976,6 +1002,7 @@ public class RdfPropertyMapper {
     Resource propNode = model.createResource(propUri);
 
     entityResource.addProperty(linkProperty, propNode);
+    propNode.addProperty(model.createProperty(OM_NS, "belongsToEntity"), entityResource);
     propNode.addProperty(RDF.type, model.createResource(OM_NS + "CustomProperty"));
     propNode.addProperty(model.createProperty(OM_NS, "propertyName"), propertyName);
 
@@ -1011,11 +1038,14 @@ public class RdfPropertyMapper {
     // Link entity to extension
     Property hasExtension = model.createProperty(OM_NS, "hasExtension");
     entityResource.addProperty(hasExtension, extNode);
+    extNode.addProperty(model.createProperty(OM_NS, "belongsToEntity"), entityResource);
 
     // Add type
     extNode.addProperty(RDF.type, model.createResource(OM_NS + "Extension"));
 
-    extension.fields().forEachRemaining(field -> addExtensionValue(extNode, field, model));
+    extension
+        .fields()
+        .forEachRemaining(field -> addExtensionValue(extNode, entityResource, field, model));
   }
 
   private static String entityId(Resource entityResource) {
@@ -1025,11 +1055,12 @@ public class RdfPropertyMapper {
   }
 
   private void addExtensionValue(
-      Resource extension, Map.Entry<String, JsonNode> field, Model model) {
+      Resource extension, Resource entityResource, Map.Entry<String, JsonNode> field, Model model) {
     // User-defined keys are data, not additions to the OpenMetadata vocabulary.
     String key = URLEncoder.encode(field.getKey(), StandardCharsets.UTF_8);
     Resource entry = model.createResource(extension.getURI() + "/property/" + key);
     extension.addProperty(model.createProperty(OM_NS, "hasExtensionProperty"), entry);
+    entry.addProperty(model.createProperty(OM_NS, "belongsToEntity"), entityResource);
     entry.addProperty(RDF.type, model.createResource(OM_NS + "ExtensionProperty"));
     entry.addProperty(model.createProperty(OM_NS, "extensionKey"), field.getKey());
     Property valueProperty = model.createProperty(OM_NS, "extensionValue");
@@ -1399,28 +1430,34 @@ public class RdfPropertyMapper {
   }
 
   /**
-   * Emit each Column in a Table.columns array as a first-class named resource and link the table
-   * to it via om:hasColumn. URIs are derived from the Column's FQN so that lineage edges
-   * (om:fromColumn / om:toColumn) resolve to the same resource.
+   * Emit each Column in an entity's columns array (Table, DashboardDataModel, Worksheet, etc.) as
+   * a first-class named resource and link the owning entity to it via om:hasColumn, plus a direct
+   * 1-hop om:belongsToEntity edge from every column (and nested child column at any depth) back to
+   * the owning entity for O(1) ownership and visibility resolution. URIs are derived from the
+   * Column's FQN so that lineage edges (om:fromColumn / om:toColumn) resolve to the same resource.
    */
-  private void emitColumns(JsonNode columns, Resource tableResource, Model model) {
+  private void emitColumns(JsonNode columns, Resource entityResource, Model model) {
     Property hasColumn = model.createProperty(OM_NS, "hasColumn");
+    Property belongsToEntity = model.createProperty(OM_NS, "belongsToEntity");
     for (JsonNode column : columns) {
       if (!column.isObject() || !column.has("fullyQualifiedName")) {
         continue;
       }
       Resource columnResource = buildColumnResource(column, model);
       if (columnResource != null) {
-        tableResource.addProperty(hasColumn, columnResource);
+        entityResource.addProperty(hasColumn, columnResource);
+        columnResource.addProperty(belongsToEntity, entityResource);
         if (column.has("children") && column.get("children").isArray()) {
-          emitColumnChildren(column.get("children"), columnResource, model);
+          emitColumnChildren(column.get("children"), columnResource, entityResource, model);
         }
       }
     }
   }
 
-  private void emitColumnChildren(JsonNode children, Resource parentColumn, Model model) {
+  private void emitColumnChildren(
+      JsonNode children, Resource parentColumn, Resource entityResource, Model model) {
     Property hasChild = model.createProperty(OM_NS, "hasChildColumn");
+    Property belongsToEntity = model.createProperty(OM_NS, "belongsToEntity");
     for (JsonNode child : children) {
       if (!child.isObject() || !child.has("fullyQualifiedName")) {
         continue;
@@ -1428,8 +1465,9 @@ public class RdfPropertyMapper {
       Resource childResource = buildColumnResource(child, model);
       if (childResource != null) {
         parentColumn.addProperty(hasChild, childResource);
+        childResource.addProperty(belongsToEntity, entityResource);
         if (child.has("children") && child.get("children").isArray()) {
-          emitColumnChildren(child.get("children"), childResource, model);
+          emitColumnChildren(child.get("children"), childResource, entityResource, model);
         }
       }
     }

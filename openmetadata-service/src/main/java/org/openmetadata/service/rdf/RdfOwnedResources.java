@@ -16,7 +16,10 @@ import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.graph.Triple;
 import org.apache.jena.vocabulary.RDF;
 
-/** Owned subresources must be replaced along with the entity links that identify them. */
+/**
+ * Owned subresources must be replaced along with the entity links that identify them
+ * (ADR:2026-12-21-entity-subresources-carry-1-hop-belongs-to-entity).
+ */
 public final class RdfOwnedResources {
   private static final String OM_NS = "https://open-metadata.org/ontology/";
   private static final String LIST_CELL_SEGMENT = "/list/";
@@ -27,6 +30,7 @@ public final class RdfOwnedResources {
       NodeFactory.createURI(OM_NS + "hasExtensionProperty");
   private static final Node HAS_COLUMN = NodeFactory.createURI(OM_NS + "hasColumn");
   private static final Node HAS_CHILD_COLUMN = NodeFactory.createURI(OM_NS + "hasChildColumn");
+  private static final Node BELONGS_TO_ENTITY = NodeFactory.createURI(OM_NS + "belongsToEntity");
   private static final Node HAS_CONSTRAINT = NodeFactory.createURI(OM_NS + "hasConstraint");
   private static final Node HAS_QUALITY_MEASUREMENT =
       NodeFactory.createURI("http://www.w3.org/ns/dqv#hasQualityMeasurement");
@@ -55,6 +59,10 @@ public final class RdfOwnedResources {
   public static String ownedTriplesPattern() {
     return """
         {
+          ?subject <https://open-metadata.org/ontology/belongsToEntity> ?entity .
+          ?subject ?p ?o
+        }
+        UNION {
           ?entity <https://open-metadata.org/ontology/hasCustomProperty> ?subject .
           ?subject ?p ?o
         }
@@ -175,7 +183,8 @@ public final class RdfOwnedResources {
    * {@code graph}, the entity's own projection, instead of the store.
    */
   public static Set<Node> ownedSubjects(final Graph graph, final Node entity) {
-    final Set<Node> owned = new HashSet<>(objects(graph, entity, HAS_CUSTOM_PROPERTY));
+    final Set<Node> owned = new HashSet<>(subjects(graph, BELONGS_TO_ENTITY, entity));
+    owned.addAll(objects(graph, entity, HAS_CUSTOM_PROPERTY));
     for (Node extension : objects(graph, entity, HAS_EXTENSION)) {
       owned.add(extension);
       owned.addAll(objects(graph, extension, HAS_EXTENSION_PROPERTY));
@@ -270,5 +279,14 @@ public final class RdfOwnedResources {
         .mapWith(Triple::getObject)
         .forEachRemaining(objects::add);
     return objects;
+  }
+
+  private static Set<Node> subjects(final Graph graph, final Node predicate, final Node object) {
+    final Set<Node> subjects = new HashSet<>();
+    graph
+        .find(Node.ANY, predicate, object)
+        .mapWith(Triple::getSubject)
+        .forEachRemaining(subjects::add);
+    return subjects;
   }
 }
