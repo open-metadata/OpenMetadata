@@ -27,10 +27,10 @@ import org.openmetadata.service.migration.utils.IdBatches;
  * else, because no feature ever set it on purpose.
  *
  * <p>No statement touches more than {@link IdBatches#BATCH_SIZE} rows, whatever the size of
- * {@code entity_extension} or of one product's history (ADR:2026-10-09-data-migration-backfills-
- * walk-ids-in-batches). Data product ids are walked in pages; each product's snapshot keys are then
- * walked through the {@code entity_extension} primary key {@code (id, extension)}, so the version
- * rows of every other entity are never read. A prefix {@code LIKE} on {@code extension} alone
+ * {@code entity_extension} or of one product's history
+ * (ADR:2026-10-09-data-migration-backfills-walk-ids-in-batches). Data product ids are walked in
+ * pages; each product's snapshot keys are then walked through the {@code entity_extension} primary
+ * key {@code (id, extension)}, so the version rows of every other entity are never read. A prefix {@code LIKE} on {@code extension} alone
  * cannot use an index on PostgreSQL. Every statement commits on its own and skips rows that no
  * longer carry the key, so a run cut short resumes where it stopped.
  */
