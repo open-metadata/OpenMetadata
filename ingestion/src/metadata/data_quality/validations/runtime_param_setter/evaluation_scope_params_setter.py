@@ -78,6 +78,9 @@ class EvaluationScopeParamsSetter(RuntimeParameterSetter):
     def _compile_partition_predicate(self, partition_details) -> str | None:
         """Render the partition filter as SQL in the sampler's dialect, the way the sampler runs it.
 
+        A table diff against another engine sends data_diff the default rendering instead, so the
+        message can show different quoting than that diff ran.
+
         Only the SQLAlchemy samplers can compile one. Anything else falls back to the
         `partition_details` the message renders from instead.
         """

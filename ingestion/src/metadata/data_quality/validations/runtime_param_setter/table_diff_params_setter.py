@@ -32,12 +32,19 @@ from metadata.data_quality.validations.runtime_param_setter.param_setter import 
     RuntimeParameterSetter,
 )
 from metadata.generated.schema.entity.data.table import Constraint, Table, TableType
-from metadata.generated.schema.entity.services.databaseService import DatabaseConnection, DatabaseService
+from metadata.generated.schema.entity.services.databaseService import (
+    DatabaseConnection,
+    DatabaseService,
+    DatabaseServiceType,
+)
 from metadata.generated.schema.entity.services.serviceType import ServiceType
 from metadata.generated.schema.tests.testCase import TestCase
 from metadata.utils import fqn
 from metadata.utils.collections import CaseInsensitiveList
 from metadata.utils.entity_reference import require_entity_reference_id
+from metadata.utils.logger import test_suite_logger
+
+logger = test_suite_logger()
 
 
 @runtime_checkable
@@ -145,6 +152,12 @@ class TableDiffParamsSetter(RuntimeParameterSetter):
         case_sensitive_columns: bool = (
             utils.get_bool_test_case_param(test_case.parameterValues, "caseSensitiveColumns") or False
         )
+        # A custom connector can be any database, and a service2Url can point table2 at another engine.
+        same_engine = (
+            service1.serviceType == service2.serviceType
+            and service1.serviceType != DatabaseServiceType.CustomDatabase
+            and self.get_parameter(test_case, "service2Url") is None
+        )
 
         return TableDiffRuntimeParameters(
             table_profile_config=self.table_entity.tableProfilerConfig,
@@ -166,7 +179,7 @@ class TableDiffParamsSetter(RuntimeParameterSetter):
             ),
             keyColumns=list(key_columns),
             extraColumns=list(extra_columns),
-            whereClause=self.build_where_clause(test_case, same_engine=service1.serviceType == service2.serviceType),
+            whereClause=self.build_where_clause(test_case, same_engine=same_engine),
         )
 
     def _with_resolved_connection(self, service: DatabaseService) -> DatabaseService:
@@ -184,16 +197,34 @@ class TableDiffParamsSetter(RuntimeParameterSetter):
         partition_where_clause = (
             None
             if not (self.sampler.partition_details and self.sampler.partition_details.enablePartitioning)
-            else self.sampler.get_partitioned_query().whereclause.compile(
-                # data_diff runs this clause on both tables, so table1's dialect only fits a table2 on the same engine
-                dialect=self.sampler.connection.dialect if same_engine else None,
-                compile_kwargs={"literal_binds": True},
-            )
+            else self._compile_partition_filter(same_engine)
         )
         where_clauses = [param_where_clause, partition_where_clause]
         where_clauses = [x for x in where_clauses if x]
         where_clauses = [f"({x})" for x in where_clauses]
         return " AND ".join(where_clauses)
+
+    def _compile_partition_filter(self, same_engine: bool) -> str:
+        """Render the partition filter in table1's dialect when table2 runs on the same engine, else the default one.
+
+        data_diff runs this clause on both tables. A dialect that cannot render it falls back to the default.
+        """
+        where_clause = self.sampler.get_partitioned_query().whereclause
+        compiled = None
+        if same_engine:
+            try:
+                compiled = str(
+                    where_clause.compile(
+                        dialect=self.sampler.connection.dialect, compile_kwargs={"literal_binds": True}
+                    )
+                )
+            except Exception as exc:
+                logger.debug(
+                    "Could not compile the partition filter for %s in its dialect: %s",
+                    self.table_entity.fullyQualifiedName,
+                    exc,
+                )
+        return compiled or str(where_clause.compile(compile_kwargs={"literal_binds": True}))
 
     def get_extra_columns(
         self,
