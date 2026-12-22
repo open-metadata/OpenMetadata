@@ -71,6 +71,7 @@ import {
   hasVotedInCurrentStage,
   isAllowedDecider,
   isTaskPendingFurtherApproval,
+  resolveTaskLink,
 } from '../../../utils/TaskNavigationUtils';
 import { getNormalizedTaskPayload } from '../../../utils/TaskPayloadUtils';
 import {
@@ -201,7 +202,7 @@ const TaskFeedCardFromTask = ({
   }, [fieldPath, t]);
 
   const handleTaskLinkClick = () => {
-    navigate(getTaskDetailPathFromTask(task));
+    navigate(resolveTaskLink(getTaskDetailPathFromTask(task)));
     setActiveTask(task);
   };
 

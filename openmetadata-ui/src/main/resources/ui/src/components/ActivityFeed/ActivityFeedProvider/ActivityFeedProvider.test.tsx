@@ -11,7 +11,14 @@
  *  limitations under the License.
  */
 
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { Profiler } from 'react';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import { Conversation } from '../../../generated/entity/feed/conversation';
@@ -73,8 +80,24 @@ jest.mock('../../../hooks/useDomainStore', () => ({
     mockUseDomainStore(selector),
 }));
 
+let mockIsAiMode = false;
+
+jest.mock('../../../hooks/useAppMode', () => ({
+  useIsAiMode: () => mockIsAiMode,
+}));
+
 jest.mock('../ActivityFeedDrawer/ActivityFeedDrawer', () =>
   jest.fn().mockImplementation(() => <p>ActivityFeedDrawer</p>)
+);
+
+jest.mock('../../activity-feed/ConversationDrawer/ConversationDrawer', () =>
+  jest
+    .fn()
+    .mockImplementation(({ activity, conversation }) => (
+      <p data-testid="conversation-drawer">
+        {activity?.id ?? conversation?.id}
+      </p>
+    ))
 );
 
 jest.mock('../../../rest/activityAPI', () => ({
@@ -153,6 +176,7 @@ const activityReply = {
 describe('ActivityFeedProvider', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockIsAiMode = false;
     mockUseDomainStore.mockImplementation((selector) =>
       selector({ activeDomain: 'All Domains' })
     );
@@ -581,6 +605,7 @@ describe('ActivityFeedProvider', () => {
   // The entity Activity tab's side panel reads the same selection the drawer
   // opens on, so closing the drawer must not empty the panel.
   it('keeps the activity and its replies selected when its drawer closes', async () => {
+    mockIsAiMode = true;
     (listActivityReplies as jest.Mock).mockResolvedValue({
       data: [activityReply],
       paging: { total: 1 },
@@ -600,9 +625,14 @@ describe('ActivityFeedProvider', () => {
       expect(screen.getByTestId('activity-reply-count')).toHaveTextContent('1')
     );
 
+    expect(await screen.findByTestId('conversation-drawer')).toHaveTextContent(
+      activity.id
+    );
+
     fireEvent.click(screen.getByTestId('hide-drawer'));
 
     expect(screen.getByTestId('drawer-open')).toHaveTextContent('false');
+    expect(screen.queryByTestId('conversation-drawer')).not.toBeInTheDocument();
     expect(screen.getByTestId('selected-activity-id')).toHaveTextContent(
       activity.id
     );
@@ -639,8 +669,88 @@ describe('ActivityFeedProvider', () => {
     expect(listActivityReplies).toHaveBeenCalledTimes(2);
   });
 
+  // Each list-mode ConversationDrawer mounts its own provider; a later one
+  // must not reuse the replies an earlier one cached.
+  it('reads the replies again when a newly mounted provider opens the same activity', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    const renderProvider = (key: string) => (
+      <QueryClientProvider client={queryClient}>
+        <ActivityFeedProvider key={key}>
+          <DummyActivityDrawerComponent
+            activity={activity}
+            thread={{ id: 'thread-1' } as Conversation}
+          />
+        </ActivityFeedProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(renderProvider('first'));
+    fireEvent.click(screen.getByTestId('open-activity-drawer'));
+    await waitFor(() => expect(listActivityReplies).toHaveBeenCalledTimes(1));
+
+    rerender(renderProvider('second'));
+    fireEvent.click(screen.getByTestId('open-activity-drawer'));
+
+    await waitFor(() => expect(listActivityReplies).toHaveBeenCalledTimes(2));
+  });
+
+  it.each([
+    [true, 'a task', 'task'],
+    [false, 'a task', 'task'],
+    [false, 'an activity', 'activity'],
+  ])(
+    'opens the feed drawer, not the conversation drawer, for %s (AI mode: %s)',
+    async (isAiMode, _label, kind) => {
+      mockIsAiMode = isAiMode;
+      const Opener = () => {
+        const { showTaskDrawer, showActivityDrawer } = useActivityFeedActions();
+
+        return (
+          <button
+            data-testid="open"
+            onClick={() =>
+              kind === 'task'
+                ? showTaskDrawer({ id: 'task-1' } as Task)
+                : showActivityDrawer(activity)
+            }>
+            open
+          </button>
+        );
+      };
+
+      renderWithQueryClient(
+        <ActivityFeedProvider>
+          <Opener />
+        </ActivityFeedProvider>
+      );
+      fireEvent.click(screen.getByTestId('open'));
+
+      expect(await screen.findByText('ActivityFeedDrawer')).toBeInTheDocument();
+      expect(
+        screen.queryByTestId('conversation-drawer')
+      ).not.toBeInTheDocument();
+    }
+  );
+
+  it('opens the classic feed drawer for a conversation outside AI mode', async () => {
+    renderWithQueryClient(
+      <ActivityFeedProvider>
+        <DummyActivityDrawerComponent
+          activity={activity}
+          thread={{ id: 'thread-1' } as Conversation}
+        />
+      </ActivityFeedProvider>
+    );
+    fireEvent.click(screen.getByTestId('open-thread-drawer'));
+
+    expect(await screen.findByText('ActivityFeedDrawer')).toBeInTheDocument();
+    expect(screen.queryByTestId('conversation-drawer')).not.toBeInTheDocument();
+  });
+
   // The drawer shows an activity ahead of a thread.
   it('drops the selected activity when a conversation drawer opens', async () => {
+    mockIsAiMode = true;
     renderWithQueryClient(
       <ActivityFeedProvider>
         <DummyActivityDrawerComponent
@@ -660,6 +770,9 @@ describe('ActivityFeedProvider', () => {
     );
 
     expect(screen.getByTestId('drawer-open')).toHaveTextContent('true');
+    expect(await screen.findByTestId('conversation-drawer')).toHaveTextContent(
+      'thread-1'
+    );
   });
 
   it("reads a conversation thread's replies page by page", async () => {

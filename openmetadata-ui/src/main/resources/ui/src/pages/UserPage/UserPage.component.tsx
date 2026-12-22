@@ -36,6 +36,7 @@ import {
   getTermQuery,
 } from '../../utils/SearchPureUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
+import { getUpdatedUserFields } from './UserPage.utils';
 const UserPage = () => {
   const navigate = useNavigate();
   const { t } = useTranslation();
@@ -122,23 +123,7 @@ const UserPage = () => {
       try {
         const response = await updateUserDetail(userData.id, jsonPatch);
         if (response) {
-          let updatedKeyData;
-
-          if (key === 'roles') {
-            updatedKeyData = {
-              roles: response.roles,
-              isAdmin: response.isAdmin,
-            };
-          } else if (key === 'teams') {
-            // Handle teams update - this affects inherited domains
-            updatedKeyData = {
-              [key]: response[key],
-              // Also update domains since they are inherited from teams
-              domains: response.domains,
-            };
-          } else {
-            updatedKeyData = { [key]: response[key] };
-          }
+          const updatedKeyData = getUpdatedUserFields(key, response);
           const newCurrentUserData = {
             ...currentUser,
             ...updatedKeyData,

@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.tests.TestSuite;
@@ -76,6 +77,15 @@ public class SearchIndexRetryWorker implements Managed {
   private static final long STALE_RECOVERY_INTERVAL_MS = 60_000;
   private static final long STALE_THRESHOLD_MS = 10 * 60 * 1000;
 
+  /**
+   * How long a claim handed to the chunk refresh thread is renewed, counted from the hand-off, so
+   * time spent waiting in the refresh thread's queue counts. A holder listing takes up to
+   * {@code PAGE_WAIT} (10 minutes) a page and the refresh thread works one change at a time; a
+   * refresh not finished by this limit is taken to have stopped making progress, and its claim is
+   * failed as one attempt.
+   */
+  static final long MAX_HELD_CLAIM_MS = 2 * 60 * 60 * 1000;
+
   private final CollectionDAO collectionDAO;
   private final SearchRepository searchRepository;
   private final AtomicBoolean running = new AtomicBoolean(false);
@@ -83,14 +93,23 @@ public class SearchIndexRetryWorker implements Managed {
   private final Object candidateTypesLock = new Object();
   private final Object staleRecoveryLock = new Object();
 
+  private final LongSupplier clock;
+  private final Set<HeldClaim> heldClaims = ConcurrentHashMap.newKeySet();
+
   private volatile long lastStaleRecoveryAt;
   private volatile long candidateTypesLastRefreshAt;
   private volatile List<String> cachedCandidateEntityTypes = Collections.emptyList();
   private final AtomicInteger consecutiveUnavailableCount = new AtomicInteger();
 
   public SearchIndexRetryWorker(CollectionDAO collectionDAO, SearchRepository searchRepository) {
+    this(collectionDAO, searchRepository, System::currentTimeMillis);
+  }
+
+  SearchIndexRetryWorker(
+      CollectionDAO collectionDAO, SearchRepository searchRepository, LongSupplier clock) {
     this.collectionDAO = collectionDAO;
     this.searchRepository = searchRepository;
+    this.clock = clock;
   }
 
   // ---------------------------------------------------------------------------
@@ -198,31 +217,33 @@ public class SearchIndexRetryWorker implements Managed {
         searchRepository.reindexOntologyTerm(
             new EntityReference().withType(type).withId(UUID.fromString(id)));
         completeClaim(record);
-        return;
+      } else if (isQueuedChunkRefresh(record)) {
+        replayQueuedChunkRefresh(record);
+      } else {
+        processEntityRecord(record);
       }
-      EntityReference root = resolveEntityReference(record);
-      if (root != null) {
-        EntityInterface<?> rootEntity = reindexEntityCascade(root);
-        propagateAfterRetry(rootEntity, record.getFailureReason());
-        removeChunksUnlessEmbedded(normalize(record.getEntityId()), root.getType(), rootEntity);
-        refreshChunkAccess(rootEntity);
-        completeClaim(record);
-        return;
-      }
+    } catch (Exception e) {
+      handleProcessingError(record, e);
+    }
+  }
 
-      String entityId = normalize(record.getEntityId());
-      if (!entityId.isEmpty()) {
-        removeStaleEntityById(entityId, record.getEntityType());
-        completeClaim(record);
-        return;
-      }
-
+  private void processEntityRecord(SearchIndexRetryRecord record) throws Exception {
+    final EntityReference root = resolveEntityReference(record);
+    final String entityId = normalize(record.getEntityId());
+    if (root != null) {
+      EntityInterface<?> rootEntity = reindexEntityCascade(root);
+      propagateAfterRetry(rootEntity, record.getFailureReason());
+      removeChunksUnlessEmbedded(entityId, root.getType(), rootEntity);
+      refreshChunkAccess(rootEntity);
+      completeClaim(record);
+    } else if (!entityId.isEmpty()) {
+      removeStaleEntityById(entityId, record.getEntityType());
+      completeClaim(record);
+    } else {
       recordRetryFailure(
           record,
           "Unable to resolve entity for retry from entityId/entityFqn",
           nextRetryStatus(record.getRetryCount()));
-    } catch (Exception e) {
-      handleProcessingError(record, e);
     }
   }
 
@@ -692,12 +713,12 @@ public class SearchIndexRetryWorker implements Managed {
             .getSearchIndexFactory()
             .buildIndex(entityType, entity)
             .buildSearchIndexDoc();
-    searchRepository
-        .getSearchClient()
-        .createEntity(
-            searchRepository.getWriteIndexName(indexMapping),
-            entity.getId().toString(),
-            JsonUtils.pojoToJson(doc));
+    String docJson = JsonUtils.pojoToJson(doc);
+    for (String indexName : searchRepository.getWriteIndexNames(indexMapping)) {
+      searchRepository
+          .getSearchClient()
+          .createEntity(indexName, entity.getId().toString(), docJson);
+    }
   }
 
   private void addChildrenByRelation(
@@ -743,6 +764,137 @@ public class SearchIndexRetryWorker implements Managed {
       }
     }
     removeChunksOf(entityId, normalizedEntityType);
+  }
+
+  /**
+   * A rename or delete whose chunk refresh could not run is queued under a row of its own, which
+   * names no entity. The refresh is replayed from the queued change alone, without resolving the
+   * row: the entity may have been deleted since, or its name taken by another entity.
+   */
+  boolean isQueuedChunkRefresh(SearchIndexRetryRecord record) {
+    return SearchRepository.hasQueuedChunkRefreshName(record.getEntityFqn())
+        && SearchRepository.carriesChunkRefresh(
+            SearchIndexRetryQueue.getPropagationContext(record.getFailureReason()));
+  }
+
+  /**
+   * Hands the refresh to the chunk refresh thread and keeps the row's claim until it ends: the
+   * claim is completed when it has carried every child, and a failed attempt is recorded on it
+   * when it could not, so the row dead-letters after {@value #MAX_PROCESSING_ATTEMPTS} attempts and
+   * a crash leaves it claimed for the stale recovery to replay.
+   */
+  void replayQueuedChunkRefresh(SearchIndexRetryRecord record) {
+    final String entityId = normalize(record.getEntityId());
+    final ChangeDescription queued =
+        SearchIndexRetryQueue.getPropagationContext(record.getFailureReason());
+    if (queued != null && SearchIndexRetryQueue.isUuid(entityId)) {
+      final HeldClaim held = new HeldClaim(record, clock.getAsLong());
+      heldClaims.add(held);
+      try {
+        searchRepository.replayQueuedChunkRefresh(
+            SearchRepository.QueuedUnder.ofQueuedRow(
+                normalize(record.getEntityType()),
+                UUID.fromString(entityId),
+                normalize(record.getEntityFqn())),
+            queued,
+            new SearchRepository.ReplayClaim(
+                () -> endHold(held, () -> completeClaim(record)),
+                () -> endHold(held, () -> recordChunkRefreshFailure(record)),
+                () -> endHold(held, () -> releaseClaim(record))));
+      } catch (RuntimeException e) {
+        heldClaims.remove(held);
+        throw e;
+      }
+    } else {
+      completeClaim(record);
+    }
+  }
+
+  private void endHold(HeldClaim held, Runnable end) {
+    heldClaims.remove(held);
+    end.run();
+  }
+
+  /**
+   * Gives the row back for another replay, delayed by the longer retry backoff, without counting an
+   * attempt: the refresh did not run, which is not a failure of the work.
+   */
+  boolean releaseClaim(SearchIndexRetryRecord record) {
+    int released =
+        collectionDAO
+            .searchIndexRetryQueueDAO()
+            .releaseClaim(
+                record.getEntityId(),
+                record.getEntityFqn(),
+                STATUS_PENDING_RETRY_2,
+                record.getClaimToken());
+    if (released == 0) {
+      recordSuperseded(record);
+    }
+    return released > 0;
+  }
+
+  /**
+   * Keeps the claims held for chunk refreshes from going stale while the refresh thread works on
+   * them. A claim that is gone (completed, failed or taken over) stops being renewed, and one held
+   * past {@value #MAX_HELD_CLAIM_MS} ms is failed as one attempt.
+   */
+  void renewHeldClaims() {
+    final long now = clock.getAsLong();
+    heldClaims.forEach(held -> renewOrExpire(held, now));
+  }
+
+  private void renewOrExpire(HeldClaim held, long now) {
+    try {
+      if (now - held.heldSince() > MAX_HELD_CLAIM_MS) {
+        if (heldClaims.remove(held)) {
+          LOG.warn(
+              "The chunk refresh of entityId={} entityFqn={} has run longer than {} ms; failing "
+                  + "its claim as one attempt",
+              held.record().getEntityId(),
+              held.record().getEntityFqn(),
+              MAX_HELD_CLAIM_MS);
+          recordChunkRefreshFailure(held.record());
+        }
+      } else if (renewClaim(held.record()) == 0) {
+        heldClaims.remove(held);
+      }
+    } catch (RuntimeException e) {
+      LOG.warn("Failed to renew a held retry claim: {}", e.getMessage());
+    }
+  }
+
+  private int renewClaim(SearchIndexRetryRecord record) {
+    return collectionDAO
+        .searchIndexRetryQueueDAO()
+        .renewClaim(record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
+  }
+
+  private record HeldClaim(SearchIndexRetryRecord record, long heldSince) {
+    // Compared by identity: two holds of equal rows are two refreshes.
+    @Override
+    public boolean equals(Object other) {
+      return this == other;
+    }
+
+    @Override
+    public int hashCode() {
+      return System.identityHashCode(this);
+    }
+  }
+
+  void recordChunkRefreshFailure(SearchIndexRetryRecord record) {
+    final String nextStatus = retryableNextStatus(record.getRetryCount());
+    if (recordRetryFailure(record, ChildChunkAccessRefresh.REQUEUE_REASON, nextStatus)
+        && STATUS_FAILED.equals(nextStatus)) {
+      Metrics.counter("search.retry.processed", "result", "exhausted").increment();
+      LOG.warn(
+          "The chunk refresh of entityId={} entityFqn={} hit the {}-attempt ceiling; "
+              + "dead-lettering to FAILED",
+          record.getEntityId(),
+          record.getEntityFqn(),
+          MAX_PROCESSING_ATTEMPTS);
+    }
   }
 
   /**
@@ -866,18 +1018,19 @@ public class SearchIndexRetryWorker implements Managed {
   // Scheduling
   // ---------------------------------------------------------------------------
 
-  private void recoverStaleInProgressIfNeeded() {
-    long now = System.currentTimeMillis();
+  void recoverStaleInProgressIfNeeded() {
+    long now = clock.getAsLong();
     if (now - lastStaleRecoveryAt < STALE_RECOVERY_INTERVAL_MS) {
       return;
     }
 
     synchronized (staleRecoveryLock) {
-      long currentTime = System.currentTimeMillis();
+      long currentTime = clock.getAsLong();
       if (currentTime - lastStaleRecoveryAt < STALE_RECOVERY_INTERVAL_MS) {
         return;
       }
       lastStaleRecoveryAt = currentTime;
+      renewHeldClaims();
 
       try {
         java.sql.Timestamp cutoff = new java.sql.Timestamp(currentTime - STALE_THRESHOLD_MS);

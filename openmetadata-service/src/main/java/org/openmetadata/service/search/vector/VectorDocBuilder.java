@@ -67,6 +67,35 @@ public class VectorDocBuilder {
   public static final int CHUNK_DOC_VERSION = 9;
 
   public static final String ACCESS_FINGERPRINT_FIELD = "accessFingerprint";
+  private static final String TAGS = "tags";
+  private static final String DOMAINS = "domains";
+  private static final String TIER = "tier";
+  private static final String CERTIFICATION = "certification";
+  private static final String TAG_LABEL = "tagLabel";
+  private static final String TAG_FQN = "tagFQN";
+  private static final String POLICY_TAGS = "policyTags";
+  private static final String REVIEWERS = "reviewers";
+  private static final String ID = "id";
+  private static final String FULLY_QUALIFIED_NAME = "fullyQualifiedName";
+
+  /** The chunk fields, as dotted paths, that hold the names of the domains an entity is in. */
+  public static final List<String> DOMAIN_NAME_FIELDS =
+      List.of(DOMAINS + "." + FULLY_QUALIFIED_NAME);
+
+  /**
+   * The chunk fields, as dotted paths, that hold the names of the tags and glossary terms on an
+   * entity, its tier and certification, and those on its columns.
+   */
+  public static final List<String> LABEL_NAME_FIELDS =
+      List.of(
+          TAGS + "." + TAG_FQN,
+          POLICY_TAGS,
+          TIER + "." + TAG_FQN,
+          CERTIFICATION + "." + TAG_LABEL + "." + TAG_FQN);
+
+  /** The chunk field, as a dotted path, that holds the ids of an entity's reviewers. */
+  public static final String REVIEWER_ID_FIELD = REVIEWERS + "." + ID;
+
   private static final String CONTEXT_SEPARATOR = " | ";
   private static final String CHUNK_FOOTER_FORMAT = " | chunk %d/%d";
 
@@ -438,15 +467,15 @@ public class VectorDocBuilder {
     fields.put("deleted", Boolean.TRUE.equals(entity.getDeleted()));
     fields.put("serviceType", extractServiceType(entity));
     fields.put("service", referenceValue(entity, "getService"));
-    fields.put("tags", nullIfEmpty(tagFqnObjects(entity)));
-    fields.put("domains", nullIfEmpty(domainNameObjects(entity)));
-    fields.put("tier", tier == null ? null : Map.of("tagFQN", tier));
+    fields.put(TAGS, nullIfEmpty(tagFqnObjects(entity)));
+    fields.put(DOMAINS, nullIfEmpty(domainNameObjects(entity)));
+    fields.put(TIER, tier == null ? null : Map.of(TAG_FQN, tier));
     fields.put(
-        "certification",
-        certification == null ? null : Map.of("tagLabel", Map.of("tagFQN", certification)));
+        CERTIFICATION,
+        certification == null ? null : Map.of(TAG_LABEL, Map.of(TAG_FQN, certification)));
     fields.put("owners", nullIfEmpty(ownerNameObjects(entity)));
-    fields.put("reviewers", nullIfEmpty(reviewerIdObjects(entity)));
-    fields.put("policyTags", nullIfEmpty(SearchIndexUtils.policyTagFqns(entity)));
+    fields.put(REVIEWERS, nullIfEmpty(reviewerIdObjects(entity)));
+    fields.put(POLICY_TAGS, nullIfEmpty(SearchIndexUtils.policyTagFqns(entity)));
     if (entity instanceof ContextFile file) {
       fields.putAll(ContextMemoryIndex.shareConfigFields(file.getShareConfig()));
     }
@@ -575,7 +604,7 @@ public class VectorDocBuilder {
         entity.getReviewers() != null ? entity.getReviewers() : Collections.emptyList();
     for (EntityReference reviewer : reviewerRefs) {
       if (reviewer.getId() != null) {
-        reviewers.add(Map.of("id", reviewer.getId().toString()));
+        reviewers.add(Map.of(ID, reviewer.getId().toString()));
       }
     }
     return reviewers;
@@ -629,7 +658,7 @@ public class VectorDocBuilder {
         entity.getTags() != null ? entity.getTags() : Collections.emptyList();
     for (TagLabel tag : tagLabels) {
       if (tag.getTagFQN() != null) {
-        tags.add(Map.of("tagFQN", tag.getTagFQN()));
+        tags.add(Map.of(TAG_FQN, tag.getTagFQN()));
       }
     }
     return tags;
@@ -642,10 +671,10 @@ public class VectorDocBuilder {
     for (EntityReference domain : domainRefs) {
       Map<String, Object> domainFields = new HashMap<>();
       if (domain.getId() != null) {
-        domainFields.put("id", domain.getId().toString());
+        domainFields.put(ID, domain.getId().toString());
       }
       putIfPresent(domainFields, "name", domain.getName());
-      putIfPresent(domainFields, "fullyQualifiedName", domain.getFullyQualifiedName());
+      putIfPresent(domainFields, FULLY_QUALIFIED_NAME, domain.getFullyQualifiedName());
       if (!domainFields.isEmpty()) {
         domains.add(domainFields);
       }

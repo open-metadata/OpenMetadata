@@ -121,6 +121,39 @@ public interface SearchReindexDAOs {
         @Bind("errorMessage") String errorMessage);
 
     /**
+     * {@link #update} only while the job still has {@code expectedStatus}, so a status decided from
+     * an earlier read cannot overwrite one another server wrote since (a write-block failure turned
+     * into PROMOTING by a completion check that read the job first, for instance). Returns the rows
+     * changed: 0 when the status had moved on.
+     */
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE search_index_job SET status = :status, processedRecords = :processedRecords, "
+                + "successRecords = :successRecords, failedRecords = :failedRecords, stats = :stats, "
+                + "startedAt = :startedAt, completedAt = :completedAt, updatedAt = :updatedAt, "
+                + "errorMessage = :errorMessage WHERE id = :id AND status = :expectedStatus",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE search_index_job SET status = :status, processedRecords = :processedRecords, "
+                + "successRecords = :successRecords, failedRecords = :failedRecords, stats = :stats::jsonb, "
+                + "startedAt = :startedAt, completedAt = :completedAt, updatedAt = :updatedAt, "
+                + "errorMessage = :errorMessage WHERE id = :id AND status = :expectedStatus",
+        connectionType = POSTGRES)
+    int updateIfStatus(
+        @Bind("id") String id,
+        @Bind("expectedStatus") String expectedStatus,
+        @Bind("status") String status,
+        @Bind("processedRecords") long processedRecords,
+        @Bind("successRecords") long successRecords,
+        @Bind("failedRecords") long failedRecords,
+        @BindJson("stats") String stats,
+        @Bind("startedAt") Long startedAt,
+        @Bind("completedAt") Long completedAt,
+        @Bind("updatedAt") long updatedAt,
+        @Bind("errorMessage") String errorMessage);
+
+    /**
      * Fails a job only if nothing has written it since the caller read it: its status and updatedAt
      * must still be the ones in {@code read}. Returns 0 otherwise, so a sweep acting on an old read
      * cannot overwrite a job that a coordinator, a worker or another server has moved on.
@@ -270,6 +303,21 @@ public interface SearchReindexDAOs {
 
   /** DAO for distributed search index partitions */
   interface SearchIndexPartitionDAO {
+    /**
+     * Hands a partition back to PENDING only if {@code assignedServer} still processes it, keeping
+     * its cursor and counts and its retry count. A partition that finished, or that another server
+     * reclaimed, since it was read is left alone.
+     */
+    @SqlUpdate(
+        "UPDATE search_index_partition SET status = 'PENDING', assignedServer = NULL, "
+            + "claimedAt = NULL, startedAt = NULL, completedAt = NULL, lastUpdateAt = :lastUpdateAt, "
+            + "lastError = :reason WHERE id = :id AND status = 'PROCESSING' "
+            + "AND assignedServer = :assignedServer")
+    int releaseIfProcessingBy(
+        @Bind("id") String id,
+        @Bind("assignedServer") String assignedServer,
+        @Bind("lastUpdateAt") long lastUpdateAt,
+        @Bind("reason") String reason);
 
     @ConnectionAwareSqlUpdate(
         value =
@@ -1240,6 +1288,25 @@ public interface SearchReindexDAOs {
         "UPDATE search_index_retry_queue SET status = 'PENDING', claimedAt = NULL, claimToken = NULL "
             + "WHERE status = 'IN_PROGRESS' AND claimedAt < :cutoff")
     int recoverStaleInProgress(@Bind("cutoff") java.sql.Timestamp cutoff);
+
+    @SqlUpdate(
+        "UPDATE search_index_retry_queue SET claimedAt = NOW() "
+            + "WHERE entityId = :entityId AND entityFqn = :entityFqn "
+            + "AND status = 'IN_PROGRESS' AND claimToken = :claimToken")
+    int renewClaim(
+        @Bind("entityId") String entityId,
+        @Bind("entityFqn") String entityFqn,
+        @Bind("claimToken") String claimToken);
+
+    @SqlUpdate(
+        "UPDATE search_index_retry_queue SET status = :status, claimedAt = NOW(), claimToken = NULL "
+            + "WHERE entityId = :entityId AND entityFqn = :entityFqn "
+            + "AND status = 'IN_PROGRESS' AND claimToken = :claimToken")
+    int releaseClaim(
+        @Bind("entityId") String entityId,
+        @Bind("entityFqn") String entityFqn,
+        @Bind("status") String status,
+        @Bind("claimToken") String claimToken);
 
     @SqlUpdate(
         "UPDATE search_index_retry_queue SET status = :status, failureReason = :failureReason, "

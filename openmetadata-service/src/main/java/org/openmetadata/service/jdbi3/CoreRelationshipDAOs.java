@@ -200,6 +200,26 @@ public interface CoreRelationshipDAOs {
     @SqlQuery(
         "SELECT id, extension, json, jsonschema "
             + "FROM entity_extension "
+            + "WHERE extension = :extension "
+            + "ORDER BY id")
+    @RegisterRowMapper(ExtensionWithIdAndSchemaRowMapper.class)
+    List<ExtensionWithIdAndSchemaObject> getAllWithExtension(@Bind("extension") String extension);
+
+    @SqlQuery(
+        "SELECT id, extension FROM entity_extension "
+            + "WHERE extension IN (<extensions>) "
+            + "AND (extension, id) > (:afterExtension, :afterId) "
+            + "ORDER BY extension, id LIMIT :limit")
+    @RegisterRowMapper(ExtensionKeyMapper.class)
+    List<ExtensionKey> listExtensionKeys(
+        @BindList("extensions") List<String> extensions,
+        @Bind("afterExtension") String afterExtension,
+        @Bind("afterId") String afterId,
+        @Bind("limit") int limit);
+
+    @SqlQuery(
+        "SELECT id, extension, json, jsonschema "
+            + "FROM entity_extension "
             + "WHERE extension LIKE :extension "
             + "ORDER BY id, extension")
     @RegisterRowMapper(ExtensionWithIdAndSchemaRowMapper.class)
@@ -661,6 +681,15 @@ public interface CoreRelationshipDAOs {
   }
 
   record ExtensionRecord(String extensionName, String extensionJson) {}
+
+  record ExtensionKey(UUID id, String extension) {}
+
+  class ExtensionKeyMapper implements RowMapper<ExtensionKey> {
+    @Override
+    public ExtensionKey map(final ResultSet rs, final StatementContext ctx) throws SQLException {
+      return new ExtensionKey(UUID.fromString(rs.getString("id")), rs.getString("extension"));
+    }
+  }
 
   record ExtensionRecordWithId(UUID id, String extensionName, String extensionJson) {}
 
@@ -1404,6 +1433,20 @@ public interface CoreRelationshipDAOs {
         @Bind("toEntity") String toEntity,
         @Bind("limit") int limit);
 
+    /** A page of {@link #findToIdsWithLimit}, the ids after {@code afterId} in id order. */
+    @SqlQuery(
+        "SELECT toId FROM entity_relationship "
+            + "WHERE fromId = :fromId AND fromEntity = :fromEntity AND relation = :relation "
+            + "AND toEntity = :toEntity AND deleted = FALSE AND toId > :afterId "
+            + "ORDER BY toId LIMIT :limit")
+    List<String> findToIdsAfter(
+        @BindUUID("fromId") UUID fromId,
+        @Bind("fromEntity") String fromEntity,
+        @Bind("relation") int relation,
+        @Bind("toEntity") String toEntity,
+        @Bind("afterId") String afterId,
+        @Bind("limit") int limit);
+
     @SqlQuery(
         "SELECT DISTINCT toId FROM entity_relationship "
             + "WHERE fromId = :tableId AND fromEntity = 'table' AND toEntity = 'query' "
@@ -2118,10 +2161,18 @@ public interface CoreRelationshipDAOs {
       deleteAllTo(id, entity);
     }
 
-    @SqlUpdate("DELETE FROM entity_relationship WHERE fromId = :id AND fromEntity = :entity")
+    // Pin MySQL to the id-leading indexes (same rationale as EntityDAO.deleteByIds): when stats
+    // are stale or an IN-list covers a large share of the table, MySQL falls back to a full scan
+    // on PRIMARY or idx_er_fromEntity_toEntity and locks unrelated entities' rows, causing AB/BA
+    // deadlocks during concurrent bulk hard deletes. PostgreSQL treats /*+ ... */ as a comment.
+    @SqlUpdate(
+        "DELETE /*+ INDEX(entity_relationship PRIMARY) */ FROM entity_relationship "
+            + "WHERE fromId = :id AND fromEntity = :entity")
     void deleteAllFrom(@BindUUID("id") UUID id, @Bind("entity") String entity);
 
-    @SqlUpdate("DELETE FROM entity_relationship WHERE toId = :id AND toEntity = :entity")
+    @SqlUpdate(
+        "DELETE /*+ INDEX(entity_relationship to_entity_type_index) */ FROM entity_relationship "
+            + "WHERE toId = :id AND toEntity = :entity")
     void deleteAllTo(@BindUUID("id") UUID id, @Bind("entity") String entity);
 
     // Batch deletion methods for improved performance
@@ -2146,10 +2197,13 @@ public interface CoreRelationshipDAOs {
     }
 
     @SqlUpdate(
-        "DELETE FROM entity_relationship WHERE fromId IN (<ids>) AND fromEntity = :entityType")
+        "DELETE /*+ INDEX(entity_relationship PRIMARY) */ FROM entity_relationship "
+            + "WHERE fromId IN (<ids>) AND fromEntity = :entityType")
     void batchDeleteFrom(@BindList("ids") List<String> ids, @Bind("entityType") String entityType);
 
-    @SqlUpdate("DELETE FROM entity_relationship WHERE toId IN (<ids>) AND toEntity = :entityType")
+    @SqlUpdate(
+        "DELETE /*+ INDEX(entity_relationship to_entity_type_index) */ FROM entity_relationship "
+            + "WHERE toId IN (<ids>) AND toEntity = :entityType")
     void batchDeleteTo(@BindList("ids") List<String> ids, @Bind("entityType") String entityType);
 
     @SqlUpdate(

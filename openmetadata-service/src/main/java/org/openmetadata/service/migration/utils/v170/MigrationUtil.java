@@ -253,7 +253,11 @@ public class MigrationUtil {
             }
           }
         }
-        workflowDefinition.withConfig(new WorkflowConfiguration());
+        // A forced migration re-runs this step; replacing a stored config wipes what was set
+        // since, such as a lifecycle playbook's metadata and its storeStageStatus.
+        if (workflowDefinition.getConfig() == null) {
+          workflowDefinition.setConfig(new WorkflowConfiguration());
+        }
         repository.createOrUpdate(null, workflowDefinition, ADMIN_USER_NAME);
       }
     } catch (Exception ex) {

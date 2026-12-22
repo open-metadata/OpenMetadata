@@ -106,6 +106,7 @@ import org.openmetadata.service.apps.ApplicationContext;
 import org.openmetadata.service.apps.ApplicationHandler;
 import org.openmetadata.service.apps.McpServerProvider;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.DistributedJobParticipant;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.ReindexControlPlane;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.ServerIdentityResolver;
 import org.openmetadata.service.apps.scheduler.AppScheduler;
 import org.openmetadata.service.audit.AuditLogRepository;
@@ -186,6 +187,7 @@ import org.openmetadata.service.resources.system.IndexResource;
 import org.openmetadata.service.search.SearchIndexRetryWorker;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchRepositoryFactory;
+import org.openmetadata.service.search.TestCaseResultScopeRefreshJob;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.security.AuthCallbackServlet;
@@ -558,6 +560,18 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     environment.lifecycle().manage(new ChangeRequestRecoveryScheduler());
     environment.lifecycle().manage(new GlossaryTermPendingLabels());
 
+    // Reindex lock and heartbeat writes get their own pool before any reindex can start
+    ReindexControlPlane.initialize(catalogConfig.getDataSourceFactory());
+    environment
+        .lifecycle()
+        .manage(
+            new Managed() {
+              @Override
+              public void stop() {
+                ReindexControlPlane.shutdown();
+              }
+            });
+
     // Register Distributed Job Participant for distributed search indexing
     registerDistributedJobParticipant(environment, jdbi);
 
@@ -628,6 +642,7 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     registry.register(new MemoryGlossaryDerivationJobHandler());
     registry.register(new InheritedChangeFanOut());
     registry.register(new DerivedAssigneeRefreshJob());
+    registry.register(new TestCaseResultScopeRefreshJob());
     return registry;
   }
 

@@ -45,11 +45,12 @@ import org.flowable.common.engine.api.FlowableOptimisticLockingException;
 import org.flowable.engine.ManagementService;
 import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.job.api.Job;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.util.OwnedUser;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -79,6 +80,15 @@ import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.CONCURRENT)
 public class WorkflowSuspendOpenTasksIT {
+
+  // The test's own reviewer, who can do everything through a role of its own.
+  private OwnedUser reviewer;
+
+  @BeforeEach
+  void createReviewer(TestNamespace ns) {
+    reviewer = OwnedUser.createAllowAll(ns, "reviewer");
+  }
+
   private static final String WORKFLOWS_PATH = "/v1/governance/workflowDefinitions";
   private static final String APPROVED_EDIT = "approved edit";
   private static final String PENDING_EDIT = "pending edit";
@@ -93,7 +103,7 @@ public class WorkflowSuspendOpenTasksIT {
     Task task = awaitOpenApprovalTask(glossary.getFullyQualifiedName());
 
     suspendWorkflow(workflow);
-    resolve(task.getId(), "approve", TaskResolutionType.Approved);
+    resolve(reviewer.client(), task.getId(), "approve", TaskResolutionType.Approved);
 
     awaitWorkflowInstanceOf(task, WorkflowStatus.FINISHED);
     assertTaskStatus(task, TaskEntityStatus.Approved);
@@ -102,12 +112,12 @@ public class WorkflowSuspendOpenTasksIT {
 
   @Test
   void anOpenTaskOfASuspendedWorkflowIsApprovedAndItsRunFinishes(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     WorkflowDefinition workflow = deploy(ns, glossary, List.of("Review"));
     Task task = openCycle(glossary, PENDING_EDIT);
 
     suspendWorkflow(workflow);
-    resolve(task.getId(), "approve", TaskResolutionType.Approved);
+    resolve(reviewer.client(), task.getId(), "approve", TaskResolutionType.Approved);
 
     awaitWorkflowInstanceOf(task, WorkflowStatus.FINISHED);
     assertTaskStatus(task, TaskEntityStatus.Approved);
@@ -116,13 +126,13 @@ public class WorkflowSuspendOpenTasksIT {
 
   @Test
   void anOpenTaskOfASuspendedWorkflowIsRejectedAndTheEditRollsBack(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     WorkflowDefinition workflow = deploy(ns, glossary, List.of("Review"));
     approveCycle(glossary, APPROVED_EDIT);
     Task task = openCycle(glossary, PENDING_EDIT);
 
     suspendWorkflow(workflow);
-    resolve(task.getId(), "reject", TaskResolutionType.Rejected);
+    resolve(reviewer.client(), task.getId(), "reject", TaskResolutionType.Rejected);
 
     awaitWorkflowInstanceOf(task, WorkflowStatus.FINISHED);
     assertTaskStatus(task, TaskEntityStatus.Rejected);
@@ -131,14 +141,14 @@ public class WorkflowSuspendOpenTasksIT {
 
   @Test
   void aSuspendedWorkflowOpensTheNextStageOfARunItAlreadyStarted(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     WorkflowDefinition workflow = deploy(ns, glossary, List.of("StageOne", "StageTwo"));
     Task stageOne = openCycle(glossary, PENDING_EDIT);
 
     suspendWorkflow(workflow);
-    resolve(stageOne.getId(), "approve", TaskResolutionType.Approved);
+    resolve(reviewer.client(), stageOne.getId(), "approve", TaskResolutionType.Approved);
     Task stageTwo = awaitOtherOpenTask(glossary, stageOne);
-    resolve(stageTwo.getId(), "approve", TaskResolutionType.Approved);
+    resolve(reviewer.client(), stageTwo.getId(), "approve", TaskResolutionType.Approved);
 
     awaitWorkflowInstanceOf(stageTwo, WorkflowStatus.FINISHED);
     awaitStatus(glossary.getId(), EntityStatus.APPROVED);
@@ -146,7 +156,7 @@ public class WorkflowSuspendOpenTasksIT {
 
   @Test
   void aSuspendedWorkflowStartsNoNewRunUntilItResumes(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     WorkflowDefinition workflow = deploy(ns, glossary, List.of("Review"));
     approveCycle(glossary, APPROVED_EDIT);
 
@@ -161,13 +171,13 @@ public class WorkflowSuspendOpenTasksIT {
 
   @Test
   void anOpenTaskOfASoftDeletedWorkflowIsRejectedAndTheEditRollsBack(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     WorkflowDefinition workflow = deploy(ns, glossary, List.of("Review"));
     approveCycle(glossary, APPROVED_EDIT);
     Task task = openCycle(glossary, PENDING_EDIT);
 
     softDelete(workflow);
-    resolve(task.getId(), "reject", TaskResolutionType.Rejected);
+    resolve(reviewer.client(), task.getId(), "reject", TaskResolutionType.Rejected);
 
     assertTaskStatus(task, TaskEntityStatus.Rejected);
     awaitDescription(glossary.getId(), APPROVED_EDIT, "the rejected edit rolls back");
@@ -175,14 +185,14 @@ public class WorkflowSuspendOpenTasksIT {
 
   @Test
   void aSoftDeletedWorkflowOpensTheNextStageAndARestoreTakesNewRuns(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     WorkflowDefinition workflow = deploy(ns, glossary, List.of("StageOne", "StageTwo"));
     Task stageOne = openCycle(glossary, PENDING_EDIT);
 
     softDelete(workflow);
-    resolve(stageOne.getId(), "approve", TaskResolutionType.Approved);
+    resolve(reviewer.client(), stageOne.getId(), "approve", TaskResolutionType.Approved);
     Task stageTwo = awaitOtherOpenTask(glossary, stageOne);
-    resolve(stageTwo.getId(), "approve", TaskResolutionType.Approved);
+    resolve(reviewer.client(), stageTwo.getId(), "approve", TaskResolutionType.Approved);
     awaitStatus(glossary.getId(), EntityStatus.APPROVED);
 
     patchDescription(glossary.getId(), "edited while deleted");
@@ -197,7 +207,7 @@ public class WorkflowSuspendOpenTasksIT {
   // it too, for a periodic trigger's per entity type process as for any other.
   @Test
   void aManualStartOfASuspendedWorkflowIsRefused(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     WorkflowDefinition workflow = deploy(ns, glossary, List.of("Review"));
     suspendWorkflow(workflow);
 
@@ -220,7 +230,7 @@ public class WorkflowSuspendOpenTasksIT {
   // suspended one has had both events too.
   @Test
   void aSuspendedWorkflowRecordsNoRunForTheEventsItIgnores(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     WorkflowDefinition workflow = deploy(ns, glossary, List.of("Review"));
     approveCycle(glossary, APPROVED_EDIT);
     suspendWorkflow(workflow);
@@ -246,7 +256,7 @@ public class WorkflowSuspendOpenTasksIT {
   // and it takes new runs.
   @Test
   void aSoftDeleteWithNoOpenRunUndeploysAndARestoreDeploysAgain(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     WorkflowDefinition workflow = deploy(ns, glossary, List.of("Review"));
     approveCycle(glossary, APPROVED_EDIT);
     Awaitility.await("the approved run of " + workflow.getName() + " to end")
@@ -379,12 +389,12 @@ public class WorkflowSuspendOpenTasksIT {
       }
       """;
 
-  private static Glossary createGlossary(TestNamespace ns, String name) {
+  private Glossary createGlossary(TestNamespace ns, String name) {
     CreateGlossary create =
         new CreateGlossary()
             .withName(name)
             .withDescription("Glossary created under review")
-            .withReviewers(List.of(SharedEntities.get().USER1.getEntityReference()));
+            .withReviewers(List.of(reviewer.ref()));
     return ns.trackRoot(Entity.GLOSSARY, SdkClients.adminClient().glossaries().create(create));
   }
 
@@ -394,9 +404,9 @@ public class WorkflowSuspendOpenTasksIT {
   }
 
   // The reviewer's approval records an approved version for a later rejection to restore.
-  private static void approveCycle(Glossary glossary, String description) {
+  private void approveCycle(Glossary glossary, String description) {
     Task task = openCycle(glossary, description);
-    resolve(task.getId(), "approve", TaskResolutionType.Approved);
+    resolve(reviewer.client(), task.getId(), "approve", TaskResolutionType.Approved);
     awaitWorkflowInstanceOf(task, WorkflowStatus.FINISHED);
     awaitStatus(glossary.getId(), EntityStatus.APPROVED);
   }

@@ -440,13 +440,14 @@ jest.mock('../../../utils/EntityUtilClassBase', () => ({
     .mockImplementation((fqn) => ({ entityFqn: fqn, columnFqn: '' })),
 }));
 
-jest.mock('../../../utils/EntitySortUtils', () => ({
-  getColumnSorter: jest.fn(),
-}));
 jest.mock('../../../utils/EntityPureUtils', () => ({
   getEntityBulkEditPath: jest.fn(),
 }));
 jest.mock('../../../utils/EntityNameUtils', () => ({
+  getColumnDisplayName: jest.requireActual('../../../utils/EntityNameUtils')
+    .getColumnDisplayName,
+  getReadableColumnName: jest.requireActual('../../../utils/EntityNameUtils')
+    .getReadableColumnName,
   getEntityName: jest
     .fn()
     .mockImplementation(({ displayName, name }) => displayName || name || ''),
@@ -490,7 +491,7 @@ describe('Test EntityTable Component', () => {
       );
       expect(getTableColumnsByFQN).not.toHaveBeenCalledWith(
         MOCK_TABLE.fullyQualifiedName,
-        expect.objectContaining({ sortBy: 'name' })
+        expect.objectContaining({ sortBy: 'displayName' })
       );
     } finally {
       useApplicationStore
@@ -514,7 +515,7 @@ describe('Test EntityTable Component', () => {
         fields: 'tags,customMetrics,extension',
         limit: 15,
         offset: 0,
-        sortBy: 'name',
+        sortBy: 'displayName',
         sortOrder: 'asc',
       }
     );
@@ -541,7 +542,7 @@ describe('Test EntityTable Component', () => {
         fields: 'tags,customMetrics,extension',
         limit: 15,
         offset: 0,
-        sortBy: 'name',
+        sortBy: 'displayName',
         sortOrder: 'asc',
       }
     );
@@ -596,6 +597,62 @@ describe('Test EntityTable Component', () => {
     );
 
     expect(emptyPlaceholder).toBeInTheDocument();
+  });
+
+  it('should show a column name stored with reserved keywords as the source shows it', async () => {
+    (getTableColumnsByFQN as jest.Mock).mockResolvedValue({
+      data: [
+        {
+          ...mockColumns[0],
+          name: 'Order Total__reserved__x0b__USD',
+          fullyQualifiedName:
+            'service.db.schema.table."Order Total__reserved__x0b__USD"',
+        },
+      ],
+      paging: { total: 1 },
+    });
+
+    renderWithQueryClient(
+      <MemoryRouter>
+        <SchemaTable />
+      </MemoryRouter>
+    );
+
+    const [columnName] = await screen.findAllByTestId('column-name');
+
+    expect(columnName).toHaveTextContent('Order Total USD');
+    expect(columnName).not.toHaveTextContent('__reserved__');
+    expect(screen.queryByTestId('column-display-name')).not.toBeInTheDocument();
+  });
+
+  it('should show a reserved-keyword column name readably under its display name', async () => {
+    (getTableColumnsByFQN as jest.Mock).mockResolvedValue({
+      data: [
+        {
+          ...mockColumns[0],
+          name: 'Order Total__reserved__x0b__USD',
+          displayName: 'Order Total',
+          fullyQualifiedName:
+            'service.db.schema.table."Order Total__reserved__x0b__USD"',
+        },
+      ],
+      paging: { total: 1 },
+    });
+
+    renderWithQueryClient(
+      <MemoryRouter>
+        <SchemaTable />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId('column-display-name')).toHaveTextContent(
+      'Order Total'
+    );
+
+    const [columnName] = screen.getAllByTestId('column-name');
+
+    expect(columnName).toHaveTextContent('Order Total USD');
+    expect(columnName).not.toHaveTextContent('__reserved__');
   });
 
   it('should not re-merge the loaded page when table columns are unchanged', async () => {

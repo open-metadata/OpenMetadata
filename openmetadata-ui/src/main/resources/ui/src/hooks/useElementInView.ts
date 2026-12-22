@@ -11,12 +11,18 @@
  *  limitations under the License.
  */
 
-import { RefObject, useEffect, useRef, useState } from 'react';
+import { RefCallback, useEffect, useState } from 'react';
 
 export const useElementInView = (
   options: IntersectionObserverInit
-): [RefObject<Element>, boolean] => {
-  const elementRef = useRef<Element>(null);
+): [RefCallback<Element>, boolean] => {
+  // Track the live DOM node in state so the effect re-runs (and re-observes)
+  // whenever a *new* node is attached via the returned callback ref. A plain
+  // `useRef` is unsuitable here: its `.current` is mutated by React without
+  // notifying us, so a sentinel that unmounts and later remounts (a brand-new
+  // DOM node, e.g. when the activity-feed drawer swaps list<->detail view)
+  // would never be re-observed and `isInView` would be stuck at `false`.
+  const [node, setNode] = useState<Element | null>(null);
 
   const [isInView, setIsInView] = useState(false);
 
@@ -28,16 +34,18 @@ export const useElementInView = (
 
   useEffect(() => {
     const observer = new IntersectionObserver(handleObserve, options);
-    if (elementRef.current) {
-      observer.observe(elementRef.current);
+    if (node) {
+      observer.observe(node);
+    } else {
+      // No observer reports on a removed sentinel, so without this a sentinel
+      // unmounted while visible would keep callers loading pages.
+      setIsInView(false);
     }
 
     return () => {
-      if (elementRef.current) {
-        observer.unobserve(elementRef.current);
-      }
+      observer.disconnect();
     };
-  }, [elementRef, options]);
+  }, [node, options]);
 
-  return [elementRef, isInView];
+  return [setNode, isInView];
 };

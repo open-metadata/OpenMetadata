@@ -1424,26 +1424,21 @@ public class TableRepository extends EntityRepository<Table> {
     return table;
   }
 
-  // Takes out of the data model each glossary term that is not Approved and that it newly applies
-  // to the table or a matching stored column, to be kept as pending.
+  // An unresolved model column can still contribute labels through the stored data model.
   private List<HeldTerm> holdUnapprovedModelTerms(Table table, DataModel dataModel) {
-    Map<String, Set<String>> held =
+    final Map<String, List<TagLabel>> stored = glossaryTagsByTarget(table);
+    // Unresolved annotations have no stored target that could already carry the term.
+    stored.remove(null);
+    final Map<String, Set<String>> held =
         ApprovedGlossaryTermGuard.heldTermHashesByTarget(
-            modelTagsByTarget(table, dataModel), glossaryTagsByTarget(table));
+            modelTagsByTarget(table, dataModel), stored);
     List<HeldTerm> heldTerms = new ArrayList<>();
     if (!held.isEmpty()) {
       dataModel.setTags(
           takeHeld(heldTerms, table.getFullyQualifiedName(), dataModel.getTags(), held));
       for (Column modelColumn : listOrEmpty(dataModel.getColumns())) {
-        storedColumn(table, modelColumn)
-            .ifPresent(
-                column ->
-                    modelColumn.setTags(
-                        takeHeld(
-                            heldTerms,
-                            column.getFullyQualifiedName(),
-                            modelColumn.getTags(),
-                            held)));
+        final String target = modelColumnTargetFqn(table, modelColumn);
+        modelColumn.setTags(takeHeld(heldTerms, target, modelColumn.getTags(), held));
       }
     }
     return heldTerms;
@@ -1452,27 +1447,46 @@ public class TableRepository extends EntityRepository<Table> {
   private static List<TagLabel> takeHeld(
       List<HeldTerm> heldTerms, String target, List<TagLabel> tags, Map<String, Set<String>> held) {
     List<TagLabel> remaining = new ArrayList<>(listOrEmpty(tags));
-    ApprovedGlossaryTermGuard.takeTerms(remaining, held.get(target))
-        .forEach(label -> heldTerms.add(new HeldTerm(target, label)));
+    final List<TagLabel> taken = ApprovedGlossaryTermGuard.takeTerms(remaining, held.get(target));
+    if (target != null) {
+      taken.forEach(label -> heldTerms.add(new HeldTerm(target, label)));
+    }
     return tags == null && remaining.isEmpty() ? null : remaining;
   }
 
+  // ADR:2026-12-17-a-column-update-reserves-exact-names-before-case-only-renames
   private static Optional<Column> storedColumn(Table table, Column modelColumn) {
-    return listOrEmpty(table.getColumns()).stream()
-        .filter(column -> EntityUtil.columnNameMatch.test(column, modelColumn))
-        .findAny();
+    final List<Column> columns = listOrEmpty(table.getColumns());
+    final Optional<Column> exact =
+        columns.stream()
+            .filter(column -> column.getName().equals(modelColumn.getName()))
+            .findFirst();
+    return exact.or(
+        () -> {
+          final List<Column> candidates =
+              columns.stream()
+                  .filter(column -> EntityUtil.columnNameMatch.test(column, modelColumn))
+                  .limit(2)
+                  .toList();
+          return candidates.size() == 1 ? Optional.of(candidates.getFirst()) : Optional.empty();
+        });
   }
 
-  // The labels a data model applies, keyed by the table or matching stored column they land on.
+  private static String modelColumnTargetFqn(Table table, Column modelColumn) {
+    return storedColumn(table, modelColumn).map(Column::getFullyQualifiedName).orElse(null);
+  }
+
+  // Group unresolved labels under null so the same approval check covers them in one batch.
   private static Map<String, List<TagLabel>> modelTagsByTarget(Table table, DataModel dataModel) {
     Map<String, List<TagLabel>> tagsByTarget = new HashMap<>();
-    tagsByTarget.put(table.getFullyQualifiedName(), listOrEmpty(dataModel.getTags()));
+    tagsByTarget.put(
+        table.getFullyQualifiedName(), new ArrayList<>(listOrEmpty(dataModel.getTags())));
     for (Column modelColumn : listOrEmpty(dataModel.getColumns())) {
-      storedColumn(table, modelColumn)
-          .ifPresent(
-              column ->
-                  tagsByTarget.put(
-                      column.getFullyQualifiedName(), listOrEmpty(modelColumn.getTags())));
+      final List<TagLabel> tags = listOrEmpty(modelColumn.getTags());
+      if (!tags.isEmpty()) {
+        final String target = modelColumnTargetFqn(table, modelColumn);
+        tagsByTarget.computeIfAbsent(target, ignored -> new ArrayList<>()).addAll(tags);
+      }
     }
     return tagsByTarget;
   }
@@ -1533,14 +1547,9 @@ public class TableRepository extends EntityRepository<Table> {
     table.setTags(mergedTableTags);
     applyTags(table);
 
-    // Carry forward the column description from the model to table columns, if empty
     List<String> updatedColumnFqns = new ArrayList<>();
     for (Column modelColumn : listOrEmpty(dataModel.getColumns())) {
-      Column stored =
-          table.getColumns().stream()
-              .filter(c -> EntityUtil.columnNameMatch.test(c, modelColumn))
-              .findAny()
-              .orElse(null);
+      Column stored = storedColumn(table, modelColumn).orElse(null);
       if (stored == null) {
         continue;
       }
@@ -3989,16 +3998,18 @@ public class TableRepository extends EntityRepository<Table> {
     String docJson = JsonUtils.pojoToJson(doc);
 
     // Use getIndexOrAliasName to get the correct index name with prefix
-    String indexName =
-        searchRepository.routeToStagedIfActive(
+    List<String> indexNames =
+        searchRepository.writeIndexesFor(
             searchRepository.getIndexOrAliasName("pipeline_status_search_index"));
-    searchRepository.getSearchClient().createEntity(indexName, docId, docJson);
+    for (String indexName : indexNames) {
+      searchRepository.getSearchClient().createEntity(indexName, docId, docJson);
+    }
 
     LOG.debug(
-        "Indexed pipeline status for table {} and pipeline {} to index {} with doc ID {}",
+        "Indexed pipeline status for table {} and pipeline {} to {} with doc ID {}",
         table.getFullyQualifiedName(),
         pipelineFqn,
-        indexName,
+        indexNames,
         docId);
   }
 }

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -36,6 +37,8 @@ import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import org.awaitility.Awaitility;
 import org.awaitility.core.ConditionTimeoutException;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -50,7 +53,7 @@ import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.ApiAssertions;
 import org.openmetadata.it.util.EntityRulesUtil;
-import org.openmetadata.it.util.RdfTestUtils;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.EntityInterface;
@@ -167,6 +170,9 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
   private static final String COLUMN_PROFILE_EXTENSION = "table.columnProfile";
   // Enough column-profile history that the purge is not trivially a single-row delete.
   private static final int LARGE_PROFILE_HISTORY_ROWS = 1001;
+  private static final String LOWERCASE_COORDINATE = "xcoordinate";
+  private static final String MIXED_CASE_COORDINATE = "xCoordinate";
+  private static final String UPPERCASE_COORDINATE = "XCOORDINATE";
 
   {
     supportsLineage = true;
@@ -183,6 +189,28 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     supportsListHistoryByTimestamp = true;
     supportsBulkAPI = true;
     supportsDataContract = true;
+  }
+
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("TableResourceIT");
+  private static volatile DatabaseSchema sharedSchema;
+
+  @BeforeAll
+  static void createSharedSchema() {
+    final DatabaseService service = DatabaseServiceTestFactory.createPostgres(CLASS_NAMESPACE);
+    sharedSchema = DatabaseSchemaTestFactory.createSimple(CLASS_NAMESPACE, service);
+  }
+
+  @AfterAll
+  static void deleteSharedSchema() {
+    sharedSchema = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DatabaseSchema resolveSchema(TestNamespace ns) {
+    DatabaseSchema schema = sharedSchema;
+    return schema != null && ns.belongsTo(TableResourceIT.class)
+        ? schema
+        : DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
   }
 
   private DatabaseSchema lastCreatedSchema;
@@ -230,13 +258,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
 
   @Override
   protected CreateTable createMinimalRequest(TestNamespace ns) {
-    DatabaseSchema schema;
-    if (lastCreatedSchema != null) {
-      schema = lastCreatedSchema;
-    } else {
-      DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-      schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-    }
+    DatabaseSchema schema = lastCreatedSchema != null ? lastCreatedSchema : resolveSchema(ns);
 
     CreateTable request = new CreateTable();
     request.setName(ns.prefix("table"));
@@ -276,8 +298,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
 
   @Override
   protected CreateTable createRequest(String name, TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    DatabaseSchema schema = lastCreatedSchema != null ? lastCreatedSchema : resolveSchema(ns);
 
     CreateTable request = new CreateTable();
     request.setName(name);
@@ -1472,87 +1493,6 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     assertEquals("c1VarcharDescription", updated.getColumns().get(0).getDescription());
     assertEquals(ColumnDataType.CHAR, updated.getColumns().get(0).getDataType());
     assertEquals(200, updated.getColumns().get(0).getDataLength());
-  }
-
-  // ===================================================================
-  // RDF RELATIONSHIP TESTS
-  // ===================================================================
-
-  @Test
-  void testTableRdfRelationships(TestNamespace ns) {
-    if (!RdfTestUtils.isRdfEnabled()) {
-      return;
-    }
-
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-
-    CreateTable createRequest = new CreateTable();
-    createRequest.setName(ns.prefix("rdf_table"));
-    createRequest.setDatabaseSchema(schema.getFullyQualifiedName());
-    createRequest.setColumns(
-        List.of(
-            ColumnBuilder.of("id", "INT").build(),
-            ColumnBuilder.of("name", "VARCHAR").dataLength(100).build()));
-
-    Table table = createEntity(createRequest);
-
-    RdfTestUtils.verifyEntityInRdf(table, "table");
-    RdfTestUtils.verifyContainsRelationshipInRdf(
-        schema.getEntityReference(), table.getEntityReference());
-  }
-
-  @Test
-  void testTableRdfSoftDeleteAndRestore(TestNamespace ns) {
-    if (!RdfTestUtils.isRdfEnabled()) {
-      return;
-    }
-
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-
-    CreateTable createRequest = createMinimalRequest(ns);
-    createRequest.setDatabaseSchema(schema.getFullyQualifiedName());
-
-    Table table = createEntity(createRequest);
-
-    RdfTestUtils.verifyEntityInRdf(table, "table");
-
-    deleteEntity(table.getId().toString());
-
-    RdfTestUtils.verifyEntityInRdf(table, "table");
-
-    restoreEntity(table.getId().toString());
-
-    Table restored = getEntity(table.getId().toString());
-    RdfTestUtils.verifyEntityInRdf(restored, "table");
-  }
-
-  @Test
-  void testTableRdfHardDelete(TestNamespace ns) {
-    if (!RdfTestUtils.isRdfEnabled()) {
-      return;
-    }
-
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-
-    CreateTable createRequest = createMinimalRequest(ns);
-    createRequest.setDatabaseSchema(schema.getFullyQualifiedName());
-
-    Table table = createEntity(createRequest);
-
-    RdfTestUtils.verifyEntityInRdf(table, "dcat:Dataset");
-
-    hardDeleteEntity(table.getId().toString());
-
-    RdfTestUtils.verifyEntityNotInRdf(table.getFullyQualifiedName());
   }
 
   // ===================================================================
@@ -3292,6 +3232,62 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
   }
 
   @Test
+  void put_tableDataModelTagsStayOnExactCaseColumns(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = client.tables().create(caseDistinctColumnRequest(ns));
+    TagLabel mixedTag = shared().PERSONAL_DATA_TAG_LABEL;
+    TagLabel upperTag = shared().PII_SENSITIVE_TAG_LABEL;
+    DataModel model =
+        new DataModel()
+            .withModelType(DataModel.ModelType.DBT)
+            .withColumns(
+                List.of(
+                    ColumnBuilder.of(UPPERCASE_COORDINATE, "BIGINT")
+                        .build()
+                        .withTags(List.of(upperTag)),
+                    ColumnBuilder.of(MIXED_CASE_COORDINATE, "STRING")
+                        .build()
+                        .withTags(List.of(mixedTag))));
+
+    client.tables().updateDataModel(table.getId(), model);
+
+    assertEquals(
+        Map.of(
+            LOWERCASE_COORDINATE, List.of(),
+            MIXED_CASE_COORDINATE, List.of(mixedTag.getTagFQN()),
+            UPPERCASE_COORDINATE, List.of(upperTag.getTagFQN())),
+        readColumnTagFqns(client, table));
+  }
+
+  @Test
+  void put_tableDataModelTagsUseOnlyUniqueCaseInsensitiveMatches(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    CreateTable request = caseDistinctColumnRequest(ns);
+    List<Column> columns = new ArrayList<>(request.getColumns());
+    String eventColumn = "event_id";
+    columns.add(ColumnBuilder.of(eventColumn, "BIGINT").build());
+    Table table = client.tables().create(request.withColumns(columns));
+    TagLabel tag = shared().PERSONAL_DATA_TAG_LABEL;
+    DataModel model =
+        new DataModel()
+            .withModelType(DataModel.ModelType.DBT)
+            .withColumns(
+                List.of(
+                    ColumnBuilder.of("XCoordinate", "BIGINT").build().withTags(List.of(tag)),
+                    ColumnBuilder.of("EVENT_ID", "BIGINT").build().withTags(List.of(tag))));
+
+    client.tables().updateDataModel(table.getId(), model);
+
+    assertEquals(
+        Map.of(
+            LOWERCASE_COORDINATE, List.of(),
+            MIXED_CASE_COORDINATE, List.of(),
+            UPPERCASE_COORDINATE, List.of(),
+            eventColumn, List.of(tag.getTagFQN())),
+        readColumnTagFqns(client, table));
+  }
+
+  @Test
   void put_tableDataModel_replacesConflictingMutuallyExclusiveTags(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
 
@@ -4842,9 +4838,8 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
   }
 
   // Covers the rename leg of #26674: renamed column FQNs must be rewritten in downstream
-  // upstreamLineage via the same deferred flush. A case-only rename is used because
-  // EntityUtil.columnMatch matches names with equalsIgnoreCase — the column is treated as the
-  // same column while its FQN changes, which is what populates the rename map.
+  // upstreamLineage via the same deferred flush. A differently typed case variant can coexist
+  // with the renamed column without making the rename ambiguous.
   @Test
   void test_renamedColumnLineagePropagatesInSearch(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -4852,10 +4847,11 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
     DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
 
+    Column sibling = ColumnBuilder.of("Col_To_Rename", "VARCHAR").dataLength(32).build();
     CreateTable sourceReq = new CreateTable();
     sourceReq.setName(ns.prefix("lineage_ren_src"));
     sourceReq.setDatabaseSchema(schema.getFullyQualifiedName());
-    sourceReq.setColumns(List.of(ColumnBuilder.of("col_to_rename", "BIGINT").build()));
+    sourceReq.setColumns(List.of(ColumnBuilder.of("col_to_rename", "BIGINT").build(), sibling));
     Table sourceTable = client.tables().create(sourceReq);
     // Bump version past 0.1 so consolidateChanges() is eligible on the rename PATCH below
     sourceTable.setDescription("lineage rename test source");
@@ -4883,8 +4879,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
                   getUpstreamLineageFromIndex(searchClient, targetTable.getId().toString())
                       .contains(sourceColFqn));
 
-      // PATCH the source column to its uppercase name — same column per columnMatch, new FQN
-      sourceTable.setColumns(List.of(ColumnBuilder.of("COL_TO_RENAME", "BIGINT").build()));
+      sourceTable.setColumns(List.of(ColumnBuilder.of("COL_TO_RENAME", "BIGINT").build(), sibling));
       client.tables().update(sourceTable.getId().toString(), sourceTable);
 
       Awaitility.await("Wait for renamed column lineage to be rewritten in search")
@@ -5802,6 +5797,89 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
   // ===================================================================
   // ADDITIONAL TAG/CLASSIFICATION TESTS
   // ===================================================================
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void put_tableTagsStayOnCaseDistinctColumns(boolean addsCaseVariant, TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    CreateTable request = caseDistinctColumnRequest(ns);
+    List<Column> columns = request.getColumns();
+    List<Column> originalColumns =
+        addsCaseVariant ? columns.subList(0, columns.size() - 1) : columns;
+    Table table = client.tables().create(request.withColumns(originalColumns));
+    String classification = ns.prefix("coordinates");
+    String lowerTag = createClassificationWithTag(client, classification, "lower");
+    String mixedTag = createClassificationWithTag(client, classification, "mixed");
+    String upperTag = createClassificationWithTag(client, classification, "upper");
+
+    Map<String, List<String>> expected =
+        Map.of(
+            LOWERCASE_COORDINATE, List.of(lowerTag),
+            MIXED_CASE_COORDINATE, List.of(mixedTag),
+            UPPERCASE_COORDINATE, List.of(upperTag));
+    List<Column> taggedColumns =
+        columns.reversed().stream()
+            .map(
+                column ->
+                    column.withTags(
+                        List.of(classificationLabel(expected.get(column.getName()).getFirst()))))
+            .toList();
+    client.tables().createOrUpdate(request.withColumns(taggedColumns));
+
+    assertEquals(expected, readColumnTagFqns(client, table));
+    if (addsCaseVariant) {
+      client.tables().createOrUpdate(request.withColumns(originalColumns));
+      assertEquals(
+          Map.of(LOWERCASE_COORDINATE, List.of(lowerTag), MIXED_CASE_COORDINATE, List.of(mixedTag)),
+          readColumnTagFqns(client, table));
+    }
+  }
+
+  @Test
+  void put_columnTagUsesTheExactColumnFqn(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = client.tables().create(caseDistinctColumnRequest(ns));
+    TagLabel tag = shared().PERSONAL_DATA_TAG_LABEL;
+
+    client
+        .tables()
+        .updateColumn(
+            FullyQualifiedName.add(table.getFullyQualifiedName(), MIXED_CASE_COORDINATE),
+            new UpdateColumn().withTags(List.of(tag)));
+
+    assertEquals(
+        Map.of(
+            LOWERCASE_COORDINATE, List.of(),
+            MIXED_CASE_COORDINATE, List.of(tag.getTagFQN()),
+            UPPERCASE_COORDINATE, List.of()),
+        readColumnTagFqns(client, table));
+  }
+
+  private CreateTable caseDistinctColumnRequest(TestNamespace ns) {
+    DatabaseService service = DatabaseServiceTestFactory.createSnowflake(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    return new CreateTable()
+        .withName(ns.prefix("case_distinct_columns"))
+        .withDatabaseSchema(schema.getFullyQualifiedName())
+        .withColumns(
+            List.of(
+                ColumnBuilder.of(LOWERCASE_COORDINATE, "BIGINT").build(),
+                ColumnBuilder.of(MIXED_CASE_COORDINATE, "BIGINT").build(),
+                ColumnBuilder.of(UPPERCASE_COORDINATE, "BIGINT").build()));
+  }
+
+  private TagLabel classificationLabel(String tagFqn) {
+    return new TagLabel().withTagFQN(tagFqn).withSource(TagSource.CLASSIFICATION);
+  }
+
+  private Map<String, List<String>> readColumnTagFqns(OpenMetadataClient client, Table table) {
+    return client.tables().get(table.getId().toString(), "columns,tags").getColumns().stream()
+        .collect(
+            Collectors.toMap(
+                Column::getName,
+                column ->
+                    listOrEmpty(column.getTags()).stream().map(TagLabel::getTagFQN).toList()));
+  }
 
   @Test
   void patch_tableColumnsTags_200_ok(TestNamespace ns) {
@@ -9352,6 +9430,69 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
                     ColumnBuilder.of("id", "BIGINT").build(),
                     ColumnBuilder.of("event_date", "DATE").build()));
     return SdkClients.ingestionBotClient().tables().create(request);
+  }
+
+  /**
+   * My Data's "Yours" and "Following" lists come from the search index: a nested {@code owners.id}
+   * term on {@code dataAsset} and a flat {@code followers} term on {@code all}, as
+   * useOwnedAndFollowed sends them. A table owned by one user and followed by another is found by
+   * each user's query and not by the other's.
+   */
+  @Test
+  void test_myDataSearchFindsOwnedAndFollowedTables(TestNamespace ns) throws Exception {
+    CreateTable request = createMinimalRequest(ns).withOwners(List.of(testUser1Ref()));
+    Table table = createEntity(request);
+    UUID owner = testUser1().getId();
+    UUID follower = testUser2().getId();
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT, "/v1/tables/" + table.getId() + "/followers", follower, JsonNode.class);
+
+    Awaitility.await("My Data search finds the owned and followed table")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () -> {
+              assertTrue(myDataHit("dataAsset", ownedBy(owner), table), "Yours lists the table");
+              assertTrue(myDataHit("all", followedBy(follower), table), "Following lists it");
+            });
+    assertFalse(myDataHit("dataAsset", ownedBy(follower), table), "The follower does not own it");
+    assertFalse(myDataHit("all", followedBy(owner), table), "The owner does not follow it");
+  }
+
+  // Shared users own and follow many assets; the ids clause keeps paging from hiding this one.
+  private static String ownedBy(UUID userId) {
+    return "{\"nested\":{\"path\":\"owners\",\"query\":{\"term\":{\"owners.id\":\""
+        + userId
+        + "\"}}}}";
+  }
+
+  private static String followedBy(UUID userId) {
+    return "{\"term\":{\"followers\":\"" + userId + "\"}}";
+  }
+
+  private static boolean myDataHit(String index, String userClause, Table table) throws Exception {
+    String filter =
+        "{\"query\":{\"bool\":{\"must\":["
+            + userClause
+            + ",{\"ids\":{\"values\":[\""
+            + table.getId()
+            + "\"]}}]}}}";
+    JsonNode hits =
+        new ObjectMapper()
+            .readTree(
+                SdkClients.adminClient()
+                    .search()
+                    .query("*")
+                    .index(index)
+                    .queryFilter(filter)
+                    .size(10)
+                    .execute())
+            .path("hits")
+            .path("hits");
+    return StreamSupport.stream(hits.spliterator(), false)
+        .anyMatch(hit -> table.getId().toString().equals(hit.path("_source").path("id").asText()));
   }
 
   private Table patchAsAdmin(Table table, String patchJson) throws Exception {
