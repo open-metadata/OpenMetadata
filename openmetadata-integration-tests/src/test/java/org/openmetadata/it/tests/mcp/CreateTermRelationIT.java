@@ -121,6 +121,24 @@ class CreateTermRelationIT extends McpTestBase {
     assertThat(relations(source)).isNullOrEmpty();
   }
 
+  @Test
+  void theOppositeOfAStoredRelationIsRefusedNotReportedAsUnchanged(final TestNamespace namespace)
+      throws Exception {
+    final String editor = editorToken(namespace);
+    final Map<String, Object> values = new HashMap<>(relation());
+    values.put("relationType", "broader");
+    call(values, editor);
+    values.put("relationType", "narrower");
+    assertError(values, editor, 400);
+    assertThat(onlyRelation(source).getRelationType()).isEqualTo("broader");
+  }
+
+  @Test
+  void aTermCannotBeRelatedToItself(final TestNamespace namespace) throws Exception {
+    assertError(relation(source, source), editorToken(namespace), 400);
+    assertThat(relations(source)).isNullOrEmpty();
+  }
+
   private static String editorToken(final TestNamespace namespace) {
     return userWithOperations(
         namespace, "editor", MetadataOperation.VIEW_ALL, MetadataOperation.EDIT_ALL);
@@ -227,10 +245,10 @@ class CreateTermRelationIT extends McpTestBase {
 
   private static Map<String, Object> relation(final GlossaryTerm from, final GlossaryTerm to) {
     return Map.of(
-        "sourceTermId",
-        from.getId().toString(),
-        "targetTermId",
-        to.getId().toString(),
+        "sourceTermFqn",
+        from.getFullyQualifiedName(),
+        "targetTermFqn",
+        to.getFullyQualifiedName(),
         "relationType",
         "relatedTo");
   }

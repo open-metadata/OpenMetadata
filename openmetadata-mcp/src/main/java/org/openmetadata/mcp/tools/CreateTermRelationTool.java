@@ -1,148 +1,123 @@
 package org.openmetadata.mcp.tools;
 
-import jakarta.ws.rs.WebApplicationException;
-import jakarta.ws.rs.core.Response;
-import jakarta.ws.rs.core.UriBuilder;
-import jakarta.ws.rs.core.UriInfo;
-import java.net.URI;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
-import org.glassfish.jersey.internal.MapPropertiesDelegate;
-import org.glassfish.jersey.server.ContainerRequest;
-import org.openmetadata.schema.api.configuration.OpenMetadataBaseUrlConfiguration;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
-import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.RelationProvenance;
 import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.OpenMetadataApplicationConfigHolder;
-import org.openmetadata.service.resources.CollectionRegistry;
-import org.openmetadata.service.resources.glossary.GlossaryTermResource;
-import org.openmetadata.service.resources.settings.SettingsCache;
+import org.openmetadata.service.jdbi3.GlossaryTermRepository;
+import org.openmetadata.service.resources.lineage.LineageEdgeAccess;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
+import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.RestUtil;
 
 final class CreateTermRelationTool {
-  private static final Set<String> FIELDS = Set.of("sourceTermId", "targetTermId", "relationType");
+  private static final String SOURCE_TERM_FQN = "sourceTermFqn";
+  private static final String TARGET_TERM_FQN = "targetTermFqn";
+  private static final String RELATION_TYPE = "relationType";
+  private static final Set<String> SUPPORTED_PARAMETERS =
+      Set.of(SOURCE_TERM_FQN, TARGET_TERM_FQN, RELATION_TYPE);
 
   Map<String, Object> execute(
       final Authorizer authorizer,
-      final CatalogSecurityContext context,
-      final Map<String, Object> values) {
-    final Request request = parse(values);
-    final String caller = callerName(context);
-    requireView(authorizer, context, request.source());
-    requireView(authorizer, context, request.target());
-    final GlossaryTermResource resource =
-        CollectionRegistry.getInstance().getResource(GlossaryTermResource.class);
-    try (final Response response =
-        resource.addTermRelation(uriInfo(context), context, request.source(), request.relation())) {
-      return confirmation(response, caller);
+      final CatalogSecurityContext securityContext,
+      final Map<String, Object> params) {
+    CommonUtils.rejectUnsupportedParameters(params, SUPPORTED_PARAMETERS);
+    final McpToolParameters parameters = McpToolParameters.from(params);
+    final String sourceFqn = parameters.requiredString(SOURCE_TERM_FQN);
+    final String targetFqn = parameters.requiredString(TARGET_TERM_FQN);
+    final String relationType = parameters.requiredString(RELATION_TYPE);
+    final EntityReference source = term(sourceFqn);
+    final EntityReference target = term(targetFqn);
+    if (source.getId().equals(target.getId())) {
+      throw new IllegalArgumentException("A term cannot be related to itself");
     }
+    authorize(authorizer, securityContext, source, target);
+    return addRelation(securityContext.getUserPrincipal().getName(), source, target, relationType);
   }
 
-  private record Request(UUID source, UUID target, String type) {
-    TermRelation relation() {
-      return new TermRelation()
-          .withTerm(new EntityReference().withType(Entity.GLOSSARY_TERM).withId(target))
-          .withRelationType(type)
-          .withProvenance(RelationProvenance.AI_SUGGESTED);
-    }
+  private static EntityReference term(final String fqn) {
+    return Entity.getEntityReferenceByName(Entity.GLOSSARY_TERM, fqn, Include.NON_DELETED);
   }
 
-  private static Request parse(final Map<String, Object> values) {
-    if (values == null || !FIELDS.equals(values.keySet())) {
-      throw new IllegalArgumentException(
-          "Provide only sourceTermId, targetTermId and relationType");
-    }
-    final McpToolParameters params = McpToolParameters.from(values);
-    final UUID source = id(params.requiredString("sourceTermId"));
-    final UUID target = id(params.requiredString("targetTermId"));
-    final String type = params.requiredString("relationType");
-    if (!type.matches("[a-zA-Z][a-zA-Z0-9]*")) {
-      throw new IllegalArgumentException("Invalid relationType");
-    }
-    return new Request(source, target, type);
-  }
-
-  private static String callerName(final CatalogSecurityContext context) {
-    if (context == null
-        || context.getUserPrincipal() == null
-        || McpToolParameters.isBlank(context.getUserPrincipal().getName())) {
-      throw new IllegalStateException("A caller is required for a term suggestion");
-    }
-    return context.getUserPrincipal().getName();
-  }
-
-  private static UUID id(final String value) {
-    final UUID id = UUID.fromString(value);
-    if (!id.toString().equalsIgnoreCase(value)) {
-      throw new IllegalArgumentException("Expected a full UUID");
-    }
-    return id;
-  }
-
-  private static void requireView(
-      final Authorizer authorizer, final CatalogSecurityContext context, final UUID id) {
+  // REST checks only the edit on the source. An agent links terms it looked up, so it must also be
+  // able to see both.
+  private static void authorize(
+      final Authorizer authorizer,
+      final CatalogSecurityContext securityContext,
+      final EntityReference source,
+      final EntityReference target) {
+    LineageEdgeAccess.authorizeReference(
+        authorizer, securityContext, source, MetadataOperation.VIEW_ALL);
+    LineageEdgeAccess.authorizeReference(
+        authorizer, securityContext, target, MetadataOperation.VIEW_ALL);
     authorizer.authorize(
-        context,
-        new OperationContext(Entity.GLOSSARY_TERM, MetadataOperation.VIEW_ALL),
-        new ResourceContext<>(Entity.GLOSSARY_TERM, id, null));
+        securityContext,
+        new OperationContext(Entity.GLOSSARY_TERM, MetadataOperation.EDIT_ALL),
+        new ResourceContext<>(
+            Entity.GLOSSARY_TERM, source.getId(), null, ResourceContextInterface.Operation.PUT));
   }
 
-  // Return only the source identity. An existing term can contain other, restricted relations.
-  static Map<String, Object> confirmation(final Response response, final String caller) {
-    if (response.getStatusInfo().getFamily() != Response.Status.Family.SUCCESSFUL) {
-      throw new WebApplicationException(response);
+  private static Map<String, Object> addRelation(
+      final String userName,
+      final EntityReference source,
+      final EntityReference target,
+      final String relationType) {
+    final TermRelation relation =
+        new TermRelation()
+            .withTerm(target)
+            .withRelationType(relationType)
+            .withProvenance(RelationProvenance.AI_SUGGESTED);
+    final GlossaryTermRepository repository =
+        (GlossaryTermRepository) Entity.getEntityRepository(Entity.GLOSSARY_TERM);
+    final RestUtil.PutResponse<GlossaryTerm> response =
+        repository.addTermRelation(null, userName, source.getId(), relation);
+    refuseStoredOpposite(response, relation);
+    McpChangeEventUtil.publishChangeEvent(response.getEntity(), response.getChangeType(), userName);
+    return confirmation(response);
+  }
+
+  // The repository treats a type and its inverse as one relation, so asking for narrower where
+  // broader is stored writes nothing. Answering "unchanged" would say narrower is already there.
+  static void refuseStoredOpposite(
+      final RestUtil.PutResponse<GlossaryTerm> response, final TermRelation requested) {
+    if (EventType.ENTITY_NO_CHANGE.equals(response.getChangeType())
+        && response.getPendingChangeRequestId() == null) {
+      final List<String> stored =
+          listOrEmpty(response.getEntity().getRelatedTerms()).stream()
+              .filter(relation -> requested.getTerm().getId().equals(relation.getTerm().getId()))
+              .map(TermRelation::getRelationType)
+              .toList();
+      if (!stored.contains(requested.getRelationType())) {
+        throw new IllegalArgumentException(
+            "Not added: the terms are already related the opposite way, as %s. Remove that relationship first."
+                .formatted(stored));
+      }
     }
-    final GlossaryTerm term = (GlossaryTerm) response.getEntity();
+  }
+
+  // The term's other relations are left out: the caller may not be allowed to view their terms.
+  static Map<String, Object> confirmation(final RestUtil.PutResponse<GlossaryTerm> response) {
+    final GlossaryTerm term = response.getEntity();
     final Map<String, Object> result = new LinkedHashMap<>();
-    result.put("id", term.getId().toString());
+    result.put("id", term.getId());
+    result.put("fullyQualifiedName", term.getFullyQualifiedName());
     result.put("version", term.getVersion());
-    final String pending = response.getHeaderString(RestUtil.PENDING_CHANGE_HEADER);
-    if (pending != null) {
-      McpResponseUtils.markHeld(result, UUID.fromString(pending));
-    } else {
-      result.put("_operation", appliedOperation(response, term, caller));
-    }
-    return result;
-  }
-
-  static EventType changeType(final Response response) {
-    final String header = response.getHeaderString(RestUtil.CHANGE_CUSTOM_HEADER);
-    return header == null ? EventType.ENTITY_UPDATED : EventType.fromValue(header);
-  }
-
-  private static String appliedOperation(
-      final Response response, final GlossaryTerm term, final String caller) {
-    final EventType event = changeType(response);
-    final boolean unchanged = event == EventType.ENTITY_NO_CHANGE;
-    if (!unchanged) {
-      McpChangeEventUtil.publishChangeEvent(term, event, caller);
-    }
-    return unchanged ? "unchanged" : "updated";
-  }
-
-  private static UriInfo uriInfo(final CatalogSecurityContext context) {
-    final String base =
-        SettingsCache.getSetting(
-                SettingsType.OPEN_METADATA_BASE_URL_CONFIGURATION,
-                OpenMetadataBaseUrlConfiguration.class)
-            .getOpenMetadataUrl();
-    if (base == null || base.isBlank()) {
-      throw new IllegalStateException("OpenMetadata public base URL is not configured");
-    }
-    final String apiRoot = OpenMetadataApplicationConfigHolder.getInstance().getApiRootPath();
-    final URI uri = UriBuilder.fromUri(base).path(apiRoot).path("/").build();
-    return new ContainerRequest(uri, uri, "POST", context, new MapPropertiesDelegate())
-        .getUriInfo();
+    result.put(
+        "_operation",
+        EventType.ENTITY_NO_CHANGE.equals(response.getChangeType()) ? "unchanged" : "updated");
+    return McpResponseUtils.markHeld(result, response.getPendingChangeRequestId());
   }
 }

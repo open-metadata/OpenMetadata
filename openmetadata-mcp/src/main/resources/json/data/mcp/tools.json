@@ -1377,35 +1377,33 @@
     },
     {
       "name": "create_term_relation",
-      "title": "Suggest a typed term relation",
-      "description": "Suggest one typed relationship between glossary terms. Use search_metadata with entityType relationshipType to find the name. Requires ViewAll on both terms and EditAll on the source. The server records AiSuggested. Unless an approval rule holds the change, the relation is saved immediately.",
+      "title": "Create Term Relation",
+      "description": "Add one typed relationship from a glossary term to another, recorded as AI-suggested. The other term shows the inverse, such as hasPart for partOf. Pick relationType from the relationship types that search_metadata lists with entityType='relationshipType'. Requires ViewAll on both terms and EditAll on the source. Writes take effect immediately - confirm the terms and the type with the user before calling. When an approval workflow holds the write instead, the response has _operation \"pendingApproval\" and a changeRequestId, and nothing changes until a reviewer approves: tell the user it was submitted for approval, not applied.",
       "annotations": {
         "readOnlyHint": false,
-        "destructiveHint": true,
-        "idempotentHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
         "openWorldHint": false
       },
       "parameters": {
         "type": "object",
         "properties": {
-          "sourceTermId": {
+          "sourceTermFqn": {
             "type": "string",
-            "format": "uuid"
+            "description": "fullyQualifiedName of the term the relationship starts from. This term is edited."
           },
-          "targetTermId": {
+          "targetTermFqn": {
             "type": "string",
-            "format": "uuid"
+            "description": "fullyQualifiedName of the term it points to."
           },
           "relationType": {
             "type": "string",
-            "minLength": 1,
-            "description": "Exact governed relationshipType name.",
-            "pattern": "^[a-zA-Z][a-zA-Z0-9]*$"
+            "description": "Name of a relationship type, such as partOf. Read as: source partOf target. broader means the target is the broader term."
           }
         },
         "required": [
-          "sourceTermId",
-          "targetTermId",
+          "sourceTermFqn",
+          "targetTermFqn",
           "relationType"
         ],
         "additionalProperties": false
@@ -1414,10 +1412,13 @@
         "type": "object",
         "properties": {
           "_operation": {
-            "description": "updated, unchanged or pendingApproval. A pending suggestion has not been applied."
+            "description": "updated, unchanged when the source already has this relationship to the target, or pendingApproval when it has not been applied."
           },
           "id": {
             "description": "Source term identifier."
+          },
+          "fullyQualifiedName": {
+            "description": "Source term name."
           },
           "version": {
             "description": "Published source version."

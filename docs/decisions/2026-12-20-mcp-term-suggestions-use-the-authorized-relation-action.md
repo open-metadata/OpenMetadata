@@ -8,25 +8,29 @@
 
 ## Context
 
-An agent linking two terms by ID must be able to see both. The glossary relation
-action checks permission to edit the source. Calling the repository directly would
-skip that check. Replacing the full list could overwrite another editor's work.
+An agent could add a relation only by hand-building a JSON Patch on `relatedTerms`, where it also
+chooses the provenance. REST adds one relation with `POST /v1/glossaryTerms/{id}/relations`, which
+checks permission to edit the source and nothing about the target.
 
 ## Decision
 
-Require `ViewAll` on both terms. After resource registration, use
-`CollectionRegistry.getResource` to call `GlossaryTermResource.addTermRelation`
-as the caller. This enforces `EditAll` on the source. If the resource is missing,
-fail instead of constructing another instance and registering permissions again.
-
-Accept only `sourceTermId`, `targetTermId` and `relationType`. Stamp `AiSuggested`
-on the server. Let the repository handle duplicates, inverse relations and review
-holds. Return the source ID, published version and `_operation` without echoing
-other relations. An update returns `updated`. A duplicate returns `unchanged`.
-A held edit returns `pendingApproval` with `changeRequestId`. Only updates
-publish a change event.
+- `create_term_relation` calls `GlossaryTermRepository.addTermRelation`, the write behind that
+  endpoint, so duplicates, inverse relations and review holds behave as they do over REST. Like the
+  other MCP write tools, it authorizes the caller first and calls the repository directly.
+- The caller needs `EditAll` on the source, as over REST, and `ViewAll` on both terms, because an
+  agent links terms it looked up.
+- Terms are named by fully qualified name, which is what search results return. An id would cost a
+  lookup per term.
+- It accepts only the two terms and `relationType`. The server stamps `AiSuggested`, and a term
+  cannot be related to itself.
+- Asking for the opposite of a stored relation, such as `narrower` where `broader` is stored, is an
+  error. The repository counts the two as one relation and writes nothing, so `unchanged` would
+  tell the agent the requested direction is already there.
+- The reply names the source term and `_operation` (`updated`, `unchanged` or `pendingApproval`) and
+  leaves out the term's other relations, which can point to terms the caller cannot view.
 
 ## Consequences
 
-`AiSuggested` records origin. A glossary with no matching review rule can save the
-edge immediately. The tool is a write and is unavailable in read-only mode.
+`AiSuggested` records origin, not approval: without a matching approval workflow the relation is
+live at once, so the tool description asks the agent to confirm with the user first. The tool is a
+write and is unavailable in read-only mode.

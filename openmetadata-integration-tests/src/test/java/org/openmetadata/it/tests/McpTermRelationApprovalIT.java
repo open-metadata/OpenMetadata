@@ -41,8 +41,8 @@ import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
 import org.openmetadata.schema.type.RelationProvenance;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.governance.approval.ChangeRequestService;
 
 /** The MCP relation write must retain the canonical human approval hold and decision path. */
 @Execution(ExecutionMode.CONCURRENT)
@@ -115,7 +115,7 @@ class McpTermRelationApprovalIT extends McpTestBase {
       final GlossaryTerm source, final ChangeRequest request, final boolean approve)
       throws Exception {
     final Task task = awaitOpenApprovalTask(source.getFullyQualifiedName());
-    assertThat(task.getId()).isEqualTo(ChangeRequestService.get(request.getId()).getTaskId());
+    assertThat(task.getId()).isEqualTo(stored(request).getTaskId());
     assertRequesterCannotApprove(task);
     resolveAs(
         SdkClients.createClient(reviewer.getEmail(), reviewer.getEmail(), new String[] {}),
@@ -160,8 +160,8 @@ class McpTermRelationApprovalIT extends McpTestBase {
             McpTestUtils.createToolCallRequest(
                 "create_term_relation",
                 Map.of(
-                    "sourceTermId", source.getId().toString(),
-                    "targetTermId", target.getId().toString(),
+                    "sourceTermFqn", source.getFullyQualifiedName(),
+                    "targetTermFqn", target.getFullyQualifiedName(),
                     "relationType", "relatedTo")),
             token);
     assertThat(response.has("error")).as(response.toString()).isFalse();
@@ -191,10 +191,14 @@ class McpTermRelationApprovalIT extends McpTestBase {
         approve ? ChangeRequestStatus.APPLIED : ChangeRequestStatus.REJECTED;
     Awaitility.await("reviewer decision completes the held relation")
         .atMost(Duration.ofSeconds(120))
-        .untilAsserted(
-            () ->
-                assertThat(ChangeRequestService.get(request.getId()).getStatus())
-                    .isEqualTo(expected));
+        .untilAsserted(() -> assertThat(stored(request).getStatus()).isEqualTo(expected));
+  }
+
+  private static ChangeRequest stored(final ChangeRequest request) {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.GET, "/v1/changeRequests/" + request.getId(), null, ChangeRequest.class);
   }
 
   private static void assertUnpublished(final GlossaryTerm source) {
