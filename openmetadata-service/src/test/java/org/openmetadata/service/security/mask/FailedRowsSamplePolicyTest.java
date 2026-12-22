@@ -1,10 +1,13 @@
 package org.openmetadata.service.security.mask;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -17,6 +20,38 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.service.security.mask.FailedRowsSamplePolicy.TableDiffSettings;
 
 class FailedRowsSamplePolicyTest {
+  @Test
+  void requiresPresentArraysAndRectangularRows() {
+    assertFalse(
+        FailedRowsSamplePolicy.hasValidShape(new TableData().withColumns(null).withRows(List.of())),
+        "Missing columns should be rejected");
+    assertFalse(
+        FailedRowsSamplePolicy.hasValidShape(new TableData().withColumns(List.of()).withRows(null)),
+        "Missing rows should be rejected");
+    assertFalse(
+        FailedRowsSamplePolicy.hasValidShape(
+            new TableData().withColumns(List.of("id")).withRows(Collections.singletonList(null))),
+        "A null row should be rejected");
+    assertFalse(
+        FailedRowsSamplePolicy.hasValidShape(
+            new TableData().withColumns(List.of("id")).withRows(List.of(List.of()))),
+        "A short row should be rejected");
+    assertFalse(
+        FailedRowsSamplePolicy.hasValidShape(
+            new TableData().withColumns(List.of("id")).withRows(List.of(List.of("1", "extra")))),
+        "A long row should be rejected");
+    assertTrue(
+        FailedRowsSamplePolicy.hasValidShape(
+            new TableData()
+                .withColumns(Collections.singletonList(null))
+                .withRows(List.of(Collections.singletonList(null)))),
+        "A null header and a null cell should be accepted");
+    assertTrue(
+        FailedRowsSamplePolicy.hasValidShape(
+            new TableData().withColumns(List.of()).withRows(List.of())),
+        "An empty sample should be accepted");
+  }
+
   @Test
   void showsCurrentPlainAndMasksSensitiveMissingAndComputedOutputs() {
     Table table = table(column("id", false), column("secret", true));

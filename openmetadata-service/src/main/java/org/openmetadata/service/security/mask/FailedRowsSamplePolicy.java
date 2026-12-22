@@ -42,6 +42,14 @@ public final class FailedRowsSamplePolicy {
 
   private record ColumnState(Column column, boolean inheritedSensitive) {}
 
+  public static boolean hasValidShape(TableData data) {
+    final List<String> columns = data.getColumns();
+    final List<List<Object>> rows = data.getRows();
+    return columns != null
+        && rows != null
+        && rows.stream().allMatch(row -> row != null && row.size() == columns.size());
+  }
+
   public static TableData mask(TableData data, Table table) {
     Map<String, List<ColumnState>> columns = columns(table);
     List<Boolean> mask =

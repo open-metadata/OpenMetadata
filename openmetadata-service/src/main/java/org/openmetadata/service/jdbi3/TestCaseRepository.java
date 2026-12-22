@@ -2359,7 +2359,8 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
                 .entityExtensionDAO()
                 .getExtension(testCase.getId(), FAILED_ROWS_SAMPLE_EXTENSION),
             TableData.class);
-    if (sampleData == null) {
+    if (sampleData == null
+        || (!authorizePII && !FailedRowsSamplePolicy.hasValidShape(sampleData))) {
       throw new EntityNotFoundException(
           entityNotFound(FAILED_ROWS_SAMPLE_EXTENSION, testCase.getId()));
     }
