@@ -568,14 +568,10 @@ public class GlossaryTermRelationEdgeIT {
   }
 
   /**
-   * Canonical storage puts the lower id first, so the authoring term is checked from both sides of
-   * that order, and again after the target term re-stores the relation by changing its status. The
-   * ontology data graph only draws relations between terms that tag an asset, so both tag a topic.
-   */
-  /**
    * Authors a relation, approves it by id from the target term, then edits it there without an id:
    * the ontology edge keeps the authored direction throughout. When the target sees another type
-   * it sees the inverse, so the edge reads from the target (e.g. a one-way inverse).
+   * it sees the inverse, so the edge reads from the target (e.g. a one-way inverse). The ontology
+   * data graph only draws relations between terms that tag an asset, so both tag a topic.
    */
   private void assertDirectionSurvivesTargetEdits(
       TestNamespace ns,
