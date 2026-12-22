@@ -456,9 +456,11 @@ const AddLineagePopover = ({
     }
   }, [isSubmitting, onClose]);
 
-  // The description is too long for the header's one-line subtitle, which
-  // would cut off how the connection is saved, so it opens the body instead.
-  const { drawerHeader } = useDrawerHeader({ title, onClose: handleClose });
+  const { drawerHeader } = useDrawerHeader({
+    title,
+    subtitle: t(copy.description),
+    onClose: handleClose,
+  });
 
   const { drawerFooter } = useDrawerFooter({
     secondaryButton: {
@@ -500,13 +502,6 @@ const AddLineagePopover = ({
       onOpenChange={(isPanelOpen) => !isPanelOpen && handleClose()}>
       {drawerHeader}
       <SlideoutMenu.Content className="tw:gap-5" ref={contentRef}>
-        <Typography
-          as="p"
-          color="secondary"
-          data-testid="add-lineage-description"
-          size="text-sm">
-          {t(copy.description, { entity: currentName })}
-        </Typography>
         <LineageEdgePreview
           currentName={currentName}
           isUpstream={isUpstream}

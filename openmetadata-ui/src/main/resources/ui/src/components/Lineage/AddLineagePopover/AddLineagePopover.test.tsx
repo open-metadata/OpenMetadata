@@ -160,20 +160,18 @@ describe('AddLineagePopover', () => {
     expect(screen.getAllByText('label.add-upstream').length).toBeGreaterThan(0);
   });
 
-  // The header's subtitle is one truncated line; the description must wrap so
-  // its last sentence, how the connection is saved, stays readable.
-  it('shows the direction description in the body, not the header', () => {
-    open(LineageDirection.Upstream);
-    const description = screen.getByTestId('add-lineage-description');
+  it.each([
+    [LineageDirection.Upstream, 'message.add-upstream-lineage-description'],
+    [LineageDirection.Downstream, 'message.add-downstream-lineage-description'],
+  ])(
+    'shows the %s description as the header subtitle, not in the body',
+    (direction, description) => {
+      open(direction);
 
-    expect(description).toHaveTextContent(
-      'message.add-upstream-lineage-description'
-    );
-    expect(screen.getByRole('main')).toContainElement(description);
-    expect(screen.getByRole('banner')).not.toHaveTextContent(
-      'message.add-upstream-lineage-description'
-    );
-  });
+      expect(screen.getByRole('banner')).toHaveTextContent(description);
+      expect(screen.getByRole('main')).not.toHaveTextContent(description);
+    }
+  );
 
   it('lists asset types with their counts', async () => {
     open();
