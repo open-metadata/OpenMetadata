@@ -15,6 +15,7 @@ package org.openmetadata.service.openlineage;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
+import jakarta.ws.rs.BadRequestException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
@@ -249,7 +250,7 @@ public class OpenLineageMapper {
     try {
       return OffsetDateTime.parse(eventTime).toInstant().toEpochMilli();
     } catch (DateTimeParseException | ArithmeticException e) {
-      throw new IllegalArgumentException(
+      throw new BadRequestException(
           String.format(
               "Invalid eventTime '%s': expected RFC 3339 date-time with timezone offset",
               eventTime),

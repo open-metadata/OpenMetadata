@@ -19,6 +19,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
@@ -186,7 +187,7 @@ public class OpenLineageResource {
       final OpenLineageResponse body =
           OpenLineageResponses.forEvent(plan, addLineageEdges(securityContext, plan, updatedBy));
       response = Response.status(httpStatus(body.getStatus())).entity(body).build();
-    } catch (IllegalArgumentException e) {
+    } catch (BadRequestException e) {
       response =
           Response.status(Response.Status.BAD_REQUEST)
               .entity(failureResponse(e.getMessage()))

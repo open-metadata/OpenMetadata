@@ -16,6 +16,7 @@ package org.openmetadata.service.openlineage;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import jakarta.ws.rs.BadRequestException;
 import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -1061,25 +1062,23 @@ class OpenLineageMapperTest {
         "",
         "+999999999-12-31T23:59:59Z"
       })
-  void mapRunEvent_unparseableEventTime_throwsIllegalArgumentExceptionNamingValue(
-      String invalidEventTime) {
+  void mapRunEvent_unparseableEventTime_throwsBadRequestNamingValue(String invalidEventTime) {
     OpenLineageRunEvent completeEvent = createBaseEvent(EventType.COMPLETE);
     completeEvent.setEventTime(invalidEventTime);
     completeEvent.setInputs(List.of(createInputDataset("ns", "input_table")));
     completeEvent.setOutputs(List.of(createOutputDataset("ns", "output_table")));
 
-    IllegalArgumentException completeError =
+    BadRequestException completeError =
         assertThrows(
-            IllegalArgumentException.class, () -> mapper.mapRunEvent(completeEvent, UPDATED_BY));
+            BadRequestException.class, () -> mapper.mapRunEvent(completeEvent, UPDATED_BY));
     assertTrue(completeError.getMessage().contains(invalidEventTime), completeError.getMessage());
     verifyNoInteractions(entityResolver);
 
     OpenLineageRunEvent startEvent = createBaseEvent(EventType.START);
     startEvent.setEventTime(invalidEventTime);
 
-    IllegalArgumentException startError =
-        assertThrows(
-            IllegalArgumentException.class, () -> mapper.mapRunEvent(startEvent, UPDATED_BY));
+    BadRequestException startError =
+        assertThrows(BadRequestException.class, () -> mapper.mapRunEvent(startEvent, UPDATED_BY));
     assertTrue(startError.getMessage().contains(invalidEventTime), startError.getMessage());
   }
 
