@@ -58,12 +58,15 @@ from metadata.ingestion.source.mcp.connection import McpConnectionManager
 from metadata.utils.filters import filter_by_server
 from metadata.utils.helpers import retry_with_docker_host
 from metadata.utils.logger import ingestion_logger
-from metadata.utils.service_connection import SERVER_PASSWORD_MASK
 
 if TYPE_CHECKING:
     from metadata.ingestion.connections.connection import BaseConnection
 
 logger = ingestion_logger()
+
+# PasswordEntityMasker.PASSWORD_MASK. main imports it from metadata.utils.service_connection,
+# which 2.1 does not have.
+SERVER_PASSWORD_MASK = "*" * 9
 
 TRANSPORT_TYPE_MAP = {
     "stdio": TransportType.Stdio,
