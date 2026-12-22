@@ -46,7 +46,6 @@ import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.SearchRepository;
-import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageQueryContext;
 import org.openmetadata.service.search.lineage.MissingLineageEntityException;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -1341,9 +1340,9 @@ class OSLineageGraphBuilderTest {
       assertTrue(pageCall >= 0, "one request loads exactly the page's two documents");
       assertEquals(List.of(), includes.getAllValues().get(pageCall), "with the caller's fields");
       assertEquals(
-          AbstractLineageGraphBuilder.LINEAGE_WALK_FIELDS,
+          List.of("fullyQualifiedName"),
           includes.getAllValues().get(0),
-          "the walk reads only what finds the next level");
+          "a downstream hop's search already matched an edge from the frontier, so it reads names");
       assertTrue(
           ((Map<String, Object>) result.getNodes().get(fqnB).getEntity()).containsKey("columns"),
           "a page node is the whole document, not the walk's");
