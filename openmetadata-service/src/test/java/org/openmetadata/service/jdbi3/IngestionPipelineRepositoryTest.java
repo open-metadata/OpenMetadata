@@ -341,10 +341,10 @@ class IngestionPipelineRepositoryTest {
 
   @Test
   void softDeleteAndRestorePauseAndResumeTheScheduleButKeepTheStoredFlag() {
-    IngestionPipeline pipeline = createBasicPipeline().withEnabled(true).withDeployed(true);
-    PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
-    IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
-    ArgumentCaptor<IngestionPipeline> sent = ArgumentCaptor.forClass(IngestionPipeline.class);
+    final IngestionPipeline pipeline = createBasicPipeline().withEnabled(true).withDeployed(true);
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final ArgumentCaptor<IngestionPipeline> sent = ArgumentCaptor.forClass(IngestionPipeline.class);
 
     scheduleRepository.setScheduleRunning(pipeline, false);
     scheduleRepository.setScheduleRunning(pipeline, true);
@@ -357,48 +357,28 @@ class IngestionPipelineRepositoryTest {
 
   @Test
   void aSoftDeleteHandsTheRunnerThePipelineWithItsService() {
-    PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
-    IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
-    IngestionPipeline pipeline =
-        createBasicPipeline()
-            .withId(UUID.randomUUID())
-            .withEnabled(true)
-            .withDeployed(true)
-            .withDeleted(true);
-    doReturn(pipeline)
-        .when(scheduleRepository)
-        .get(
-            isNull(),
-            eq(pipeline.getId()),
-            argThat((Fields fields) -> fields.contains(Entity.FIELD_SERVICE)),
-            any(Include.class),
-            anyBoolean());
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final IngestionPipeline pipeline = pausablePipeline(true);
+    stubLoadWithService(scheduleRepository, pipeline);
 
     scheduleRepository.softDeleteAdditionalChildren(pipeline.getId(), "admin");
 
-    ArgumentCaptor<IngestionPipeline> sent = ArgumentCaptor.forClass(IngestionPipeline.class);
+    final ArgumentCaptor<IngestionPipeline> sent = ArgumentCaptor.forClass(IngestionPipeline.class);
     verify(runner).toggleIngestion(sent.capture());
     assertNotNull(sent.getValue().getService(), "Argo names the schedule after the service");
   }
 
   @Test
   void aRestoreHandsTheRunnerThePipelineWithItsService() {
-    PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
-    IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
-    IngestionPipeline pipeline =
-        createBasicPipeline().withId(UUID.randomUUID()).withEnabled(true).withDeployed(true);
-    doReturn(pipeline)
-        .when(scheduleRepository)
-        .get(
-            isNull(),
-            eq(pipeline.getId()),
-            argThat((Fields fields) -> fields.contains(Entity.FIELD_SERVICE)),
-            any(Include.class),
-            anyBoolean());
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final IngestionPipeline pipeline = pausablePipeline(false);
+    stubLoadWithService(scheduleRepository, pipeline);
 
     scheduleRepository.postRestore(new IngestionPipeline().withId(pipeline.getId()));
 
-    ArgumentCaptor<IngestionPipeline> sent = ArgumentCaptor.forClass(IngestionPipeline.class);
+    final ArgumentCaptor<IngestionPipeline> sent = ArgumentCaptor.forClass(IngestionPipeline.class);
     verify(runner).toggleIngestion(sent.capture());
     assertNotNull(sent.getValue().getService(), "Argo names the schedule after the service");
     assertFalse(sent.getValue().getEnabled(), "a disabled copy is what resumes");
@@ -406,8 +386,8 @@ class IngestionPipelineRepositoryTest {
 
   @Test
   void onlyADeployedEnabledPipelineIsPausedAndARunnerFailureNeverFailsTheDelete() {
-    PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
-    IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
 
     scheduleRepository.setScheduleRunning(
         createBasicPipeline().withEnabled(false).withDeployed(true), false);
@@ -415,7 +395,7 @@ class IngestionPipelineRepositoryTest {
         createBasicPipeline().withEnabled(true).withDeployed(false), false);
     verify(runner, never()).toggleIngestion(any());
 
-    IngestionPipeline deployed = createBasicPipeline().withEnabled(true).withDeployed(true);
+    final IngestionPipeline deployed = createBasicPipeline().withEnabled(true).withDeployed(true);
     doThrow(new IngestionRunnerUnavailableException("runner unavailable"))
         .when(runner)
         .toggleIngestion(any());
@@ -424,9 +404,9 @@ class IngestionPipelineRepositoryTest {
 
   @Test
   void aPauseThatLandsAfterARestoreLeavesTheScheduleRunning() {
-    PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
-    IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
-    IngestionPipeline restored =
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final IngestionPipeline restored =
         createBasicPipeline()
             .withId(UUID.randomUUID())
             .withEnabled(true)
@@ -445,44 +425,86 @@ class IngestionPipelineRepositoryTest {
   void aPauseThatReachesTheRunnerAfterARestoreHasResumedIsUndone() {
     final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
     final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
-    final AtomicReference<IngestionPipeline> stored =
-        new AtomicReference<>(
-            createBasicPipeline()
-                .withId(UUID.randomUUID())
-                .withEnabled(true)
-                .withDeployed(true)
-                .withDeleted(true));
+    final AtomicReference<IngestionPipeline> stored = storedPipeline(scheduleRepository, true);
     final UUID id = stored.get().getId();
-    doAnswer(invocation -> JsonUtils.deepCopy(stored.get(), IngestionPipeline.class))
-        .when(scheduleRepository)
-        .get(isNull(), eq(id), any(Fields.class), any(Include.class), anyBoolean());
     final AtomicBoolean scheduleRunning = new AtomicBoolean(true);
-    final AtomicBoolean pauseInFlight = new AtomicBoolean(true);
-    doAnswer(
-            invocation -> {
-              final boolean resume =
-                  !Boolean.TRUE.equals(invocation.<IngestionPipeline>getArgument(0).getEnabled());
-              if (!resume && pauseInFlight.getAndSet(false)) {
-                // While the pause is at the runner, a restore commits and its resume lands first.
-                stored.set(
-                    JsonUtils.deepCopy(stored.get(), IngestionPipeline.class).withDeleted(false));
-                scheduleRepository.syncSchedule(id, true);
-              }
-              scheduleRunning.set(resume);
-              return new PipelineServiceClientResponse().withCode(200);
-            })
-        .when(runner)
-        .toggleIngestion(any());
+    final Runnable restore =
+        () -> {
+          stored.set(JsonUtils.deepCopy(stored.get(), IngestionPipeline.class).withDeleted(false));
+          scheduleRepository.syncSchedule(id, true);
+        };
+    stubStatefulRunner(runner, scheduleRunning, restore);
 
     scheduleRepository.syncSchedule(id, false);
 
     assertTrue(scheduleRunning.get(), "the restored pipeline's schedule ends up running");
   }
 
+  /** A deployed pipeline the user has enabled, so the schedule is paused and resumed. */
+  private static IngestionPipeline pausablePipeline(final boolean deleted) {
+    return createBasicPipeline()
+        .withId(UUID.randomUUID())
+        .withEnabled(true)
+        .withDeployed(true)
+        .withDeleted(deleted);
+  }
+
+  /** Stubs the load the schedule sync makes, answering only one that asks for the service. */
+  private static void stubLoadWithService(
+      final IngestionPipelineRepository repository, final IngestionPipeline pipeline) {
+    doReturn(pipeline)
+        .when(repository)
+        .get(
+            isNull(),
+            eq(pipeline.getId()),
+            argThat((Fields fields) -> fields.contains(Entity.FIELD_SERVICE)),
+            any(Include.class),
+            anyBoolean());
+  }
+
+  /** Keeps the pipeline the repository loads, so a test can change it between two loads. */
+  private static AtomicReference<IngestionPipeline> storedPipeline(
+      final IngestionPipelineRepository repository, final boolean deleted) {
+    final AtomicReference<IngestionPipeline> stored =
+        new AtomicReference<>(pausablePipeline(deleted));
+    doAnswer(invocation -> JsonUtils.deepCopy(stored.get(), IngestionPipeline.class))
+        .when(repository)
+        .get(
+            isNull(),
+            eq(stored.get().getId()),
+            any(Fields.class),
+            any(Include.class),
+            anyBoolean());
+    return stored;
+  }
+
+  /**
+   * A runner that sets the schedule from the flag it is given, as every runner does, and runs
+   * {@code whileFirstPauseIsInFlight} before its first pause takes effect.
+   */
+  private static void stubStatefulRunner(
+      final PipelineServiceClientInterface runner,
+      final AtomicBoolean scheduleRunning,
+      final Runnable whileFirstPauseIsInFlight) {
+    final AtomicBoolean firstPause = new AtomicBoolean(true);
+    doAnswer(
+            invocation -> {
+              final boolean resume =
+                  !Boolean.TRUE.equals(invocation.<IngestionPipeline>getArgument(0).getEnabled());
+              if (!resume && firstPause.getAndSet(false)) {
+                whileFirstPauseIsInFlight.run();
+              }
+              scheduleRunning.set(resume);
+              return new PipelineServiceClientResponse().withCode(200);
+            })
+        .when(runner)
+        .toggleIngestion(any());
+  }
+
   @Test
   void aNoopRunnerBehindTheMeteredClientIsNeverCalled() {
-    NoopClient noRunner = mock(NoopClient.class);
-    IngestionPipelineRepository scheduleRepository =
+    final NoopClient noRunner = mock(NoopClient.class);
+    final IngestionPipelineRepository scheduleRepository =
         repositoryWithClient(new MeteredPipelineServiceClient(noRunner));
 
     scheduleRepository.setScheduleRunning(
@@ -493,8 +515,8 @@ class IngestionPipelineRepositoryTest {
 
   @Test
   void aServerWithoutARunnerNeverTriesToPause() {
-    NoopClient noRunner = mock(NoopClient.class);
-    IngestionPipelineRepository scheduleRepository = repositoryWithClient(noRunner);
+    final NoopClient noRunner = mock(NoopClient.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(noRunner);
 
     scheduleRepository.setScheduleRunning(
         createBasicPipeline().withEnabled(true).withDeployed(true), false);
@@ -504,8 +526,8 @@ class IngestionPipelineRepositoryTest {
 
   @Test
   void aNamesakeOfADeployedPipelineIsNeverPaused() {
-    PipelineServiceClientInterface airflow = runnerAddressingPipelinesByName(true);
-    IngestionPipelineRepository namesakeRepository = repositoryWithDeployedPipeline(airflow);
+    final PipelineServiceClientInterface airflow = runnerAddressingPipelinesByName(true);
+    final IngestionPipelineRepository namesakeRepository = repositoryWithDeployedPipeline(airflow);
 
     namesakeRepository.setScheduleRunning(
         namesakeOfTheDeployedPipeline().withEnabled(true).withDeployed(true), false);

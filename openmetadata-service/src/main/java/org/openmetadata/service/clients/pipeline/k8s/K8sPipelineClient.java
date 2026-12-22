@@ -785,7 +785,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                         cronOMJob)
                     .execute());
 
-        String newState = resume ? "enabled" : "disabled";
+        final String newState = resume ? "enabled" : "disabled";
         ingestionPipeline.setEnabled(resume);
         LOG.info("Pipeline {} is now {} [correlationId={}]", pipelineName, newState, correlationId);
 
@@ -806,7 +806,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                   .replaceNamespacedCronJob(cronJobName, k8sConfig.getNamespace(), cronJob)
                   .execute());
 
-      String newState = resume ? "enabled" : "disabled";
+      final String newState = resume ? "enabled" : "disabled";
       ingestionPipeline.setEnabled(resume);
       LOG.info("Pipeline {} is now {} [correlationId={}]", pipelineName, newState, correlationId);
 

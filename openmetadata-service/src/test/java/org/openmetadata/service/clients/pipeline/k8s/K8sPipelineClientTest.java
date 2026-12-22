@@ -592,23 +592,18 @@ class K8sPipelineClientTest {
 
   @Test
   void testToggleIngestionSetsSuspendFromTheFlagSoARepeatedPauseKeepsItPaused() throws Exception {
-    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    final IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
     pipeline.setEnabled(true);
 
-    V1CronJob cronJob =
+    final V1CronJob cronJob =
         new V1CronJob()
             .metadata(new V1ObjectMeta().name("om-cronjob-test-pipeline"))
             .spec(new V1CronJobSpec().suspend(true));
-
-    when(batchApi.readNamespacedCronJob(any(), eq(NAMESPACE))).thenReturn(readCronJobRequest);
-    when(readCronJobRequest.execute()).thenReturn(cronJob);
-    when(batchApi.replaceNamespacedCronJob(any(), eq(NAMESPACE), any()))
-        .thenReturn(replaceCronJobRequest);
-    when(replaceCronJobRequest.execute()).thenReturn(cronJob);
+    stubCronJobReadAndReplace(cronJob);
 
     client.toggleIngestion(pipeline);
 
-    ArgumentCaptor<V1CronJob> cronJobCaptor = ArgumentCaptor.forClass(V1CronJob.class);
+    final ArgumentCaptor<V1CronJob> cronJobCaptor = ArgumentCaptor.forClass(V1CronJob.class);
     verify(batchApi).replaceNamespacedCronJob(any(), eq(NAMESPACE), cronJobCaptor.capture());
     assertTrue(
         cronJobCaptor.getValue().getSpec().getSuspend(),
@@ -740,6 +735,14 @@ class K8sPipelineClientTest {
     assertTrue(failure.getMessage().contains("Failed to delete cronjob"));
     verify(coreApi).deleteNamespacedSecret(eq("om-secret-test-pipeline"), eq(NAMESPACE));
     verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
+  }
+
+  private void stubCronJobReadAndReplace(final V1CronJob cronJob) throws ApiException {
+    when(batchApi.readNamespacedCronJob(any(), eq(NAMESPACE))).thenReturn(readCronJobRequest);
+    when(readCronJobRequest.execute()).thenReturn(cronJob);
+    when(batchApi.replaceNamespacedCronJob(any(), eq(NAMESPACE), any()))
+        .thenReturn(replaceCronJobRequest);
+    when(replaceCronJobRequest.execute()).thenReturn(cronJob);
   }
 
   private void stubPipelineJobSecretAndConfigMapDeletion() throws ApiException {
@@ -1828,8 +1831,8 @@ class K8sPipelineClientTest {
   @Test
   void testToggleIngestionWithOMJobOperatorKeepsAPausedCronOMJobPausedOnARepeatedPause()
       throws Exception {
-    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
-    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    final K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    final IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
     pipeline.setEnabled(true);
 
     when(customObjectsApi.getNamespacedCustomObject(
@@ -1853,7 +1856,7 @@ class K8sPipelineClientTest {
 
     clientWithOMJob.toggleIngestion(pipeline);
 
-    ArgumentCaptor<Object> cronOMJobCaptor = ArgumentCaptor.forClass(Object.class);
+    final ArgumentCaptor<Object> cronOMJobCaptor = ArgumentCaptor.forClass(Object.class);
     verify(customObjectsApi)
         .replaceNamespacedCustomObject(
             eq("pipelines.openmetadata.org"),
@@ -1863,7 +1866,7 @@ class K8sPipelineClientTest {
             eq("om-cronomjob-test-pipeline"),
             cronOMJobCaptor.capture());
     @SuppressWarnings("unchecked")
-    Map<String, Object> replacedSpec =
+    final Map<String, Object> replacedSpec =
         (Map<String, Object>) ((Map<String, Object>) cronOMJobCaptor.getValue()).get("spec");
     assertEquals(true, replacedSpec.get("suspend"), "a repeated pause must not resume it");
   }
