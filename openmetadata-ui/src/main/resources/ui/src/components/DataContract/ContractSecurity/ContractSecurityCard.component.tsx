@@ -37,6 +37,7 @@ import {
   splitContractClassification,
 } from '../../../utils/DataContract/DataContractVersionUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
+import { toUniqueKeys } from '../../../utils/StringUtils';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import ContractDiffText from '../../data-contract/ContractDiffText/ContractDiffText';
 
@@ -44,12 +45,18 @@ const getPolicyName = (policy: Policy) => policy.accessPolicy;
 
 const getRowFilterName = (filter: RowFilter) => filter.columnName;
 
-const renderRowFilterValues = (filter: RowFilter) =>
-  filter.values?.map((item, index) => (
-    <span className="row-filter-value tw:mr-1.5 tw:font-semibold">{`${item}${
-      filter.values?.length === index + 1 ? '' : ','
+const renderRowFilterValues = (filter: RowFilter) => {
+  const values = filter.values ?? [];
+  const keys = toUniqueKeys(values);
+
+  return values.map((item, index) => (
+    <span
+      className="row-filter-value tw:mr-1.5 tw:font-semibold"
+      key={keys[index]}>{`${item}${
+      values.length === index + 1 ? '' : ','
     }`}</span>
   ));
+};
 
 const ContractSecurityCard: React.FC<{
   security?: ContractSecurity;

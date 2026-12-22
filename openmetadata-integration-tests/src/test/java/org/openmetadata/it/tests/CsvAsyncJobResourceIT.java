@@ -21,9 +21,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.net.URLEncoder;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -33,6 +43,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.BackgroundJobRows;
 import org.openmetadata.it.util.CsvJobClient;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -40,8 +51,17 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.Metric;
+import org.openmetadata.schema.utils.EntityInterfaceUtil;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.csv.CsvAsyncJob;
+import org.openmetadata.service.csv.CsvAsyncJobArgs;
+import org.openmetadata.service.csv.CsvAsyncJobManager;
 import org.openmetadata.service.csv.CsvExportPayload;
 import org.openmetadata.service.csv.CsvExportSpool;
+import org.openmetadata.service.jobs.BackgroundJobTypes;
+import org.openmetadata.service.jobs.JobDAO;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Integration tests for the CSV async job APIs that back the bulk import/export experience: job
@@ -52,10 +72,14 @@ import org.openmetadata.service.csv.CsvExportSpool;
  * <p>Export results live in the job row rather than on the local disk of whichever server ran the
  * job, so that a download served by any server in the cluster finds them.
  */
-@Execution(ExecutionMode.CONCURRENT)
+// Same-thread: every test submits as the shared admin, and admin's jobs count against the per-user
+// job limit (ADR:2026-12-11-csv-background-jobs-are-capped-per-user-and-overall).
+@Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 public class CsvAsyncJobResourceIT {
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final String METRIC_INDEX = "metric_search_index";
+  private static final String DATA_ASSET_ALIAS = "dataAsset";
   private static final CsvJobClient CLIENT = CsvJobClient.onDefaultServer();
   private static final Duration JOB_TIMEOUT = Duration.ofMinutes(2);
   private static final long TOKEN_TTL_SECONDS = 3600;
@@ -141,6 +165,130 @@ public class CsvAsyncJobResourceIT {
     assertTrue(
         importResult.path("importResultsCsv").asText().contains(metric.getName()),
         "The fetched import result must contain the imported metric: " + result.body());
+  }
+
+  /**
+   * An import needs its uploaded CSV only while it runs. Every jobs-tray refresh reads the user's
+   * recent rows, so a finished import that kept its upload made each refresh load it again.
+   */
+  @Test
+  void test_finishedImportDropsItsUploadedCsv(TestNamespace ns) throws Exception {
+    Metric metric = createMetric(ns, "import-drops-csv");
+    String jobId =
+        startJob(
+            "PUT",
+            "/v1/metrics/name/" + metric.getFullyQualifiedName() + "/importAsync?dryRun=true",
+            exportMetricCsv(metric),
+            adminToken());
+    JsonNode finishedJob = awaitJobStatus(jobId, "COMPLETED");
+
+    assertFalse(
+        BackgroundJobRows.storedJobArgs(Long.parseLong(jobId)).has("csv"),
+        "A finished import must not keep its uploaded CSV in the job row");
+    assertEquals("IMPORT", finishedJob.path("operation").asText());
+    assertEquals("metric", finishedJob.path("entityType").asText());
+    assertEquals(metric.getFullyQualifiedName(), finishedJob.path("targetFqn").asText());
+    assertTrue(finishedJob.path("dryRun").asBoolean());
+  }
+
+  @Test
+  void test_jobReadsLeaveTheStoredCsvOut(TestNamespace ns) {
+    String user = ns.prefix("csv-reader");
+    long id =
+        BackgroundJobRows.insertRunning(
+            BackgroundJobTypes.CSV_IMPORT,
+            importArgs("name\nrow"),
+            user,
+            System.currentTimeMillis());
+    try {
+      JobDAO dao = Entity.getJobDAO();
+      assertImportArgsWithoutCsv(dao.listCsvJobsByUser(user, 50).getFirst().getJobArgs());
+      assertImportArgsWithoutCsv(dao.findCsvJobById(id).getJobArgs());
+      assertTrue(
+          BackgroundJobRows.storedJobArgs(id).has("csv"),
+          "Reads must leave the running job's CSV in its row for the worker");
+    } finally {
+      BackgroundJobRows.delete(id);
+    }
+  }
+
+  @Test
+  void test_failedImportDropsItsUploadedCsv(TestNamespace ns) {
+    long now = System.currentTimeMillis();
+    long id =
+        BackgroundJobRows.insertRunning(
+            BackgroundJobTypes.CSV_IMPORT, importArgs("name\nrow"), ns.prefix("csv-failed"), now);
+    try {
+      Entity.getJobDAO().failJob(id, "FAILED", "boom", "boom", now, now);
+      assertFalse(BackgroundJobRows.storedJobArgs(id).has("csv"));
+    } finally {
+      BackgroundJobRows.delete(id);
+    }
+  }
+
+  @Test
+  void test_cancellingAQueuedJobFreesItsSlotAndDropsItsUploadedCsv(TestNamespace ns) {
+    String user = ns.prefix("csv-cancel");
+    JobDAO dao = Entity.getJobDAO();
+    List<String> types = List.of(BackgroundJobTypes.CSV_IMPORT);
+    long now = System.currentTimeMillis();
+    long queued =
+        BackgroundJobRows.insertPending(
+            BackgroundJobTypes.CSV_IMPORT, importArgs("name\nrow"), user, now + 3_600_000);
+    long running =
+        BackgroundJobRows.insertRunning(
+            BackgroundJobTypes.CSV_IMPORT, importArgs("name\nrow"), user, now);
+    try {
+      assertEquals(1, dao.cancelPendingJob(queued, "cancelled", now));
+      assertEquals(0, dao.cancelPendingJob(running, "cancelled", now));
+
+      assertEquals("CANCELLED", BackgroundJobRows.storedStatus(queued));
+      assertFalse(BackgroundJobRows.storedJobArgs(queued).has("csv"));
+      assertEquals("RUNNING", BackgroundJobRows.storedStatus(running));
+      assertEquals(1, dao.countActiveCsvJobsByUser(user, types));
+    } finally {
+      BackgroundJobRows.delete(queued);
+      BackgroundJobRows.delete(running);
+    }
+  }
+
+  @Test
+  void test_staleImportMarkedFailedDropsItsUploadedCsv(TestNamespace ns) {
+    // A heartbeat older than any live job, so the sweep below fails only this row.
+    long heartbeat = 1_000L;
+    long id =
+        BackgroundJobRows.insertRunning(
+            BackgroundJobTypes.CSV_IMPORT,
+            importArgs("name\nrow"),
+            ns.prefix("csv-stale"),
+            heartbeat);
+    try {
+      Entity.getJobDAO().markStaleRunningJobsFailed(System.currentTimeMillis(), heartbeat + 1);
+      assertEquals("FAILED", BackgroundJobRows.storedStatus(id));
+      assertFalse(BackgroundJobRows.storedJobArgs(id).has("csv"));
+    } finally {
+      BackgroundJobRows.delete(id);
+    }
+  }
+
+  private static String importArgs(String csv) {
+    return JsonUtils.pojoToJson(
+        new CsvAsyncJobArgs()
+            .setOperation(CsvAsyncJob.Operation.IMPORT)
+            .setEntityType("metric")
+            .setTargetFqn("csv_reader_metric")
+            .setDryRun(true)
+            .setRecursive(false)
+            .setCsv(csv));
+  }
+
+  private static void assertImportArgsWithoutCsv(Object jobArgs) {
+    JsonNode args = JsonUtils.valueToTree(jobArgs);
+    assertFalse(args.has("csv"), "Job reads must not load the stored CSV: " + args);
+    assertEquals("IMPORT", args.path("operation").asText());
+    assertEquals("metric", args.path("entityType").asText());
+    assertEquals("csv_reader_metric", args.path("targetFqn").asText());
+    assertTrue(args.path("dryRun").asBoolean());
   }
 
   @Test
@@ -241,6 +389,94 @@ public class CsvAsyncJobResourceIT {
     assertTrue(
         result.body().startsWith("Entity Type,"),
         "Search export CSV must start with the header row: " + firstLine(result.body()));
+  }
+
+  /**
+   * Explore's export sends the visible scope as {@code size}/{@code from} and its filters as
+   * {@code query_filter}; the job's CSV holds exactly those rows. Searching exports from the entity
+   * index; browsing exports from the unified {@code dataAsset} alias, so the paging is checked on
+   * both.
+   */
+  @Test
+  void test_searchExportJobAppliesQueryFilterSizeAndFrom(TestNamespace ns) throws Exception {
+    List<String> names =
+        List.of("search_a", "search_b", "search_c").stream()
+            .map(suffix -> createMetric(ns, suffix).getName())
+            .toList();
+    awaitSearchHits(METRIC_INDEX, nameFilter(names), names.size());
+
+    assertEquals(names, exportedNames(METRIC_INDEX, names, names, ""));
+    assertEquals(
+        List.of(names.getFirst()),
+        exportedNames(METRIC_INDEX, names, List.of(names.getFirst()), ""));
+    // A search's visible export sends size alone: the first rows, no offset.
+    assertEquals(names.subList(0, 2), exportedNames(METRIC_INDEX, names, names, "&size=2"));
+    assertEquals(
+        List.of(names.get(1)), exportedNames(METRIC_INDEX, names, names, "&from=1&size=1"));
+    // The alias's paging rests on every index under it sorting by name.keyword.
+    awaitSearchHits(DATA_ASSET_ALIAS, nameFilter(names), names.size());
+    assertEquals(
+        List.of(names.get(1)), exportedNames(DATA_ASSET_ALIAS, names, names, "&from=1&size=1"));
+  }
+
+  /** Export jobs read the index without waiting, so a doc must be searchable before one starts. */
+  private void awaitSearchHits(String index, String queryFilter, int expected) {
+    String path =
+        "/v1/search/query?index="
+            + index
+            + "&q=*&size=0&query_filter="
+            + URLEncoder.encode(queryFilter, StandardCharsets.UTF_8);
+    Awaitility.await(expected + " hits in " + index)
+        .atMost(JOB_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    expected,
+                    MAPPER
+                        .readTree(request("GET", path, null, adminToken()).body())
+                        .path("hits")
+                        .path("total")
+                        .path("value")
+                        .asInt()));
+  }
+
+  /**
+   * The names from {@code all} that a search export of {@code index} filtered to {@code filtered}
+   * writes, in the order the CSV lists them.
+   */
+  private List<String> exportedNames(
+      String index, List<String> all, List<String> filtered, String paging) throws Exception {
+    String jobId =
+        startJob(
+            "GET",
+            "/v1/search/export/async?index="
+                + index
+                + "&q=*&sort_field=name.keyword&sort_order=asc&query_filter="
+                + URLEncoder.encode(nameFilter(filtered), StandardCharsets.UTF_8)
+                + paging,
+            null,
+            adminToken());
+    awaitJobStatus(jobId, "COMPLETED");
+    String csv = request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, adminToken()).body();
+    List<String> exported =
+        all.stream().filter(csv::contains).sorted(Comparator.comparingInt(csv::indexOf)).toList();
+    // Every data row is one of this test's metrics: an export that ignored the filter would add
+    // other assets' rows even when its first rows happen to be ours.
+    long dataRows = csv.lines().filter(line -> !line.isBlank()).count() - 1;
+    assertEquals(exported.size(), dataRows, csv);
+    return exported;
+  }
+
+  private String nameFilter(List<String> names) {
+    String terms =
+        names.stream()
+            .map(
+                name ->
+                    "{\"term\":{\"name.keyword\":\"%s\"}}".formatted(name.toLowerCase(Locale.ROOT)))
+            .collect(Collectors.joining(","));
+    return "{\"query\":{\"bool\":{\"must\":[{\"bool\":{\"should\":[" + terms + "]}}]}}}";
   }
 
   @Test
@@ -416,7 +652,7 @@ public class CsvAsyncJobResourceIT {
             "GET",
             "/v1/lineage/exportAsync?fqn="
                 + metric.getFullyQualifiedName()
-                + "&entityType=metric&upstreamDepth=1&downstreamDepth=1",
+                + "&type=metric&upstreamDepth=1&downstreamDepth=1",
             null,
             adminToken());
 
@@ -430,6 +666,84 @@ public class CsvAsyncJobResourceIT {
     HttpResponse<String> result =
         request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, adminToken());
     assertEquals(200, result.statusCode(), "Lineage export result must download: " + result.body());
+  }
+
+  @Test
+  void test_concurrentSubmissionsPastTheUserCapAreRefused(TestNamespace ns) throws Exception {
+    Metric metric = createMetric(ns, "user-cap");
+    String userName = ("csvjob_cap_" + ns.shortPrefix()).toLowerCase();
+    String userEmail = userName + "@test.openmetadata.org";
+    SdkClients.adminClient()
+        .users()
+        .create(
+            new CreateUser()
+                .withName(userName)
+                .withEmail(userEmail)
+                .withDescription("CSV async job cap test user"));
+    String token =
+        JwtAuthProvider.tokenFor(
+            userName, userEmail, new String[] {"DataConsumer"}, TOKEN_TTL_SECONDS);
+    String path = "/v1/metrics/name/" + metric.getFullyQualifiedName() + "/exportAsync";
+    List<Long> inFlight = new ArrayList<>();
+    try {
+      for (int i = 1; i < CsvAsyncJobManager.maxActiveJobsPerUser(); i++) {
+        inFlight.add(
+            BackgroundJobRows.insertRunning(
+                BackgroundJobTypes.CSV_EXPORT, "{}", userName, System.currentTimeMillis()));
+      }
+      // Exercise the user-row FOR UPDATE serialization directly through JobDAO.enqueueCsvJob with a
+      // future runAt so neither periodic polling nor wake-ups from concurrent tests can claim and
+      // finish the winning job before the burst and follow-up HTTP 429 check complete.
+      final long futureRunAt = System.currentTimeMillis() + Duration.ofHours(1).toMillis();
+      final JobDAO.CsvJobInsert insert =
+          new JobDAO.CsvJobInsert(
+              BackgroundJobTypes.CSV_EXPORT,
+              CsvAsyncJobManager.CSV_JOB_HANDLER_NAME,
+              "{}",
+              userName,
+              FullyQualifiedName.buildHash(EntityInterfaceUtil.quoteName(userName)),
+              0,
+              "Export queued.");
+      final JobDAO.CsvJobLimits limits =
+          CsvAsyncJobManager.jobLimits(
+              List.of(
+                  BackgroundJobTypes.CSV_IMPORT,
+                  BackgroundJobTypes.CSV_EXPORT,
+                  BackgroundJobTypes.AUDIT_EXPORT));
+      final List<JobDAO.CsvJobEnqueue> results = new ArrayList<>();
+      final CyclicBarrier startTogether = new CyclicBarrier(4);
+      try (ExecutorService tabs = Executors.newVirtualThreadPerTaskExecutor()) {
+        final List<Future<JobDAO.CsvJobEnqueue>> sent = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+          sent.add(
+              tabs.submit(
+                  () -> {
+                    startTogether.await();
+                    return Entity.getJobDAO().enqueueCsvJob(insert, limits, futureRunAt);
+                  }));
+        }
+        for (Future<JobDAO.CsvJobEnqueue> result : sent) {
+          results.add(result.get());
+        }
+      }
+
+      final List<JobDAO.CsvJobEnqueue> accepted =
+          results.stream().filter(r -> r.refusal() == null).toList();
+      accepted.forEach(r -> inFlight.add(r.jobId()));
+      final long refused =
+          results.stream().filter(r -> r.refusal() == JobDAO.CsvJobRefusal.USER_LIMIT).count();
+      assertEquals(1, accepted.size(), "One job fits: " + results);
+      assertEquals(3, refused, "The rest are refused by the user cap: " + results);
+
+      // Now that the user sits at maxActiveJobsPerUser, verify the HTTP endpoint returns 429.
+      final HttpResponse<String> httpRefusal = request("GET", path, null, token);
+      assertEquals(429, httpRefusal.statusCode(), "HTTP export past the cap must return 429");
+      assertTrue(
+          httpRefusal.body().contains("already have"),
+          "The refusal explains the limit: " + httpRefusal.body());
+    } finally {
+      inFlight.forEach(BackgroundJobRows::delete);
+    }
   }
 
   private Metric createMetric(TestNamespace ns, String suffix) {

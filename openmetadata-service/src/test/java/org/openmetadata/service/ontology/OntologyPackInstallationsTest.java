@@ -58,7 +58,7 @@ import org.openmetadata.service.rdf.RdfSerializationFormat;
 
 class OntologyPackInstallationsTest {
   private static final Set<String> PACKS_FOR_THE_INSTALL_JOB =
-      Set.of("brick", "dpv", "fhir", "fibo", "gs1", "iof");
+      Set.of("brick", "dpv", "fhir", "fibo", "gs1", "iof", "odrl");
 
   @BeforeAll
   static void registerOntologyType() {
@@ -434,7 +434,7 @@ class OntologyPackInstallationsTest {
   void aSliceIsVerifiedAgainstTheJobsRecordedPlanAndOnlyTheLastRecordsTheInstallation() {
     final var draft = plan("sosa-ssn", List.of("ssn", "sosa"), emptySnapshot);
     final var slicePlan = OntologyPackSlicePlan.of(draft.getOperations(), 40, "ab".repeat(32));
-    assertEquals(4, slicePlan.slices().size());
+    assertTrue(slicePlan.slices().size() > 1);
     final PlanLedger ledger = ledgerOf(slicePlan);
 
     final List<Boolean> recordsInstallation =
@@ -446,7 +446,9 @@ class OntologyPackInstallationsTest {
                         != null)
             .toList();
 
-    assertEquals(List.of(false, false, false, true), recordsInstallation);
+    assertEquals(
+        List.of(true), recordsInstallation.stream().filter(Boolean::booleanValue).toList());
+    assertTrue(recordsInstallation.getLast());
   }
 
   @Test

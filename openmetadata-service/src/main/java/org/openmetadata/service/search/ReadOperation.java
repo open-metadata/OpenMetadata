@@ -294,9 +294,13 @@ public sealed interface ReadOperation<R> {
       return chartQuery.index();
     }
 
+    /**
+     * A chart reports counts, so live and snapshot charts alike refuse a policy they cannot apply
+     * exactly rather than undercount.
+     */
     @Override
     public boolean needsExactRows() {
-      return chartQuery.live();
+      return true;
     }
   }
 }

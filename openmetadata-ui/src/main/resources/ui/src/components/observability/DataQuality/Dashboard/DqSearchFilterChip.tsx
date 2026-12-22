@@ -29,8 +29,14 @@ const DqSearchFilterChip = ({
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
 }) => {
-  const { options, selectedKeys, onChange, onGetInitialOptions, onSearch } =
-    searchProps;
+  const {
+    options,
+    selectedKeys,
+    onChange,
+    onGetInitialOptions,
+    onSearch,
+    isSuggestionsLoading,
+  } = searchProps;
 
   const handleChange = (values: string[]) => {
     const knownOptions = new Map(
@@ -51,6 +57,7 @@ const DqSearchFilterChip = ({
       showSelectAll
       commitMode="staged"
       data-testid={`search-dropdown-${searchKey}`}
+      isLoading={isSuggestionsLoading}
       isOpen={isOpen}
       label={label}
       options={options.map((option) => ({

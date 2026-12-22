@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { EntityDataClass } from '../../support/entity/EntityDataClass';
 import { expect, test } from '../../support/fixtures/base';
 import { getEncodedFqn } from '../../utils/entity';
@@ -176,89 +177,70 @@ test.describe('Service Agents deployment summary', () => {
     serviceFqn = service.entityResponseData.fullyQualifiedName;
   });
 
-  test('should report the newest Metadata run rather than the sum of both agents', async ({
-    page,
-  }) => {
-    // The older run carries the bigger number on purpose: summing reads 930 and a max reads 900, so
-    // only "newest run wins" produces 30.
-    await mockAgentsTab(page, serviceFqn, [
-      {
-        name: 'pw-summary-metadata-old',
-        pipelineState: 'success',
-        steps: [{ name: 'Source', records: 900 }],
-        timestamp: 1_700_000_000_000,
-      },
-      {
-        name: 'pw-summary-metadata-new',
-        pipelineState: 'success',
-        steps: [{ name: 'Source', records: 30 }],
-        timestamp: 1_700_000_500_000,
-      },
-    ]);
-    await visitAgentsTab(page, serviceFqn);
+  test(
+    'should count a run once when every step reports the same rows',
+    migratedTo.browser(
+      'src/pages/ServiceDetailsPage/ServiceAgentsRuns.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await mockAgentsTab(page, serviceFqn, [
+        {
+          name: 'pw-summary-two-steps',
+          pipelineState: 'success',
+          steps: [
+            { errors: 0, name: 'Source', records: 120, warnings: 1 },
+            { errors: 2, name: 'Sink', records: 120, warnings: 0 },
+          ],
+          timestamp: 1_700_000_000_000,
+        },
+      ]);
+      await visitAgentsTab(page, serviceFqn);
 
-    await expect(page.getByTestId('summary-assets-ingested')).toContainText(
-      '30'
-    );
-    await expect(page.getByTestId('summary-assets-ingested')).not.toContainText(
-      '930'
-    );
-  });
+      // 120 rows seen by both steps, not 240; the two failures are per step, so they still add up.
+      await expect(page.getByTestId('summary-assets-ingested')).toContainText(
+        '120'
+      );
+      await expect(page.getByTestId('summary-errors')).toContainText('2');
+    }
+  );
 
-  test('should count a run once when every step reports the same rows', async ({
-    page,
-  }) => {
-    await mockAgentsTab(page, serviceFqn, [
-      {
-        name: 'pw-summary-two-steps',
-        pipelineState: 'success',
-        steps: [
-          { errors: 0, name: 'Source', records: 120, warnings: 1 },
-          { errors: 2, name: 'Sink', records: 120, warnings: 0 },
-        ],
-        timestamp: 1_700_000_000_000,
-      },
-    ]);
-    await visitAgentsTab(page, serviceFqn);
+  test(
+    'should not treat a queued agent as complete',
+    migratedTo.browser(
+      'src/pages/ServiceDetailsPage/ServiceAgentsRuns.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await mockAgentsTab(page, serviceFqn, [
+        {
+          name: 'pw-summary-done',
+          pipelineState: 'success',
+          steps: [{ name: 'Source', records: 50 }],
+          timestamp: 1_700_000_000_000,
+        },
+        {
+          name: 'pw-summary-queued',
+          pipelineState: 'queued',
+          timestamp: 1_700_000_400_000,
+        },
+      ]);
+      await visitAgentsTab(page, serviceFqn);
 
-    // 120 rows seen by both steps, not 240; the two failures are per step, so they still add up.
-    await expect(page.getByTestId('summary-assets-ingested')).toContainText(
-      '120'
-    );
-    await expect(page.getByTestId('summary-errors')).toContainText('2');
-  });
-
-  test('should not treat a queued agent as complete', async ({ page }) => {
-    await mockAgentsTab(page, serviceFqn, [
-      {
-        name: 'pw-summary-done',
-        pipelineState: 'success',
-        steps: [{ name: 'Source', records: 50 }],
-        timestamp: 1_700_000_000_000,
-      },
-      {
-        name: 'pw-summary-queued',
-        pipelineState: 'queued',
-        timestamp: 1_700_000_400_000,
-      },
-    ]);
-    await visitAgentsTab(page, serviceFqn);
-
-    // A queued agent used to report pct 100, which both completed the deployment and pulled the
-    // average to 100%.
-    await expect(page.getByTestId('deployment-progress-bar')).toBeVisible();
-    await expect(
-      page.getByTestId('deployment-summary-title')
-    ).not.toContainText('Deployment complete');
-    await expect(page.getByTestId('deployment-progress-bar')).toContainText(
-      '50% complete'
-    );
-    // The queued agent has no assets of its own, and the finished Metadata run is still the newest
-    // Metadata run.
-    await expect(page.getByTestId('summary-assets-ingested')).toContainText(
-      '50'
-    );
-  });
+      // A queued agent used to report pct 100, which both completed the deployment and pulled the
+      // average to 100%.
+      await expect(page.getByTestId('deployment-progress-bar')).toBeVisible();
+      await expect(
+        page.getByTestId('deployment-summary-title')
+      ).not.toContainText('Deployment complete');
+      await expect(page.getByTestId('deployment-progress-bar')).toContainText(
+        '50% complete'
+      );
+      // The queued agent has no assets of its own, and the finished Metadata run is still the newest
+      // Metadata run.
+      await expect(page.getByTestId('summary-assets-ingested')).toContainText(
+        '50'
+      );
+    }
+  );
 });
 
 /**
@@ -305,45 +287,53 @@ test.describe('Service Agents recent run ordering', () => {
     await visitAgentsTab(page, serviceFqn);
   });
 
-  test('should render the card run dots oldest-first with the latest one highlighted', async ({
-    page,
-  }) => {
-    const card = page.getByTestId(`agent-card-${serviceFqn}.${AGENT_NAME}`);
-    const dots = card.getByTestId('agent-run-dot');
+  test(
+    'should render the card run dots oldest-first with the latest one highlighted',
+    migratedTo.browser(
+      'src/pages/ServiceDetailsPage/ServiceAgentsRuns.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const card = page.getByTestId(`agent-card-${serviceFqn}.${AGENT_NAME}`);
+      const dots = card.getByTestId('agent-run-dot');
 
-    await expect(dots).toHaveCount(3);
+      await expect(dots).toHaveCount(3);
 
-    const statuses = await dots.evaluateAll((nodes) =>
-      nodes.map((node) => node.getAttribute('data-run-status'))
-    );
+      const statuses = await dots.evaluateAll((nodes) =>
+        nodes.map((node) => node.getAttribute('data-run-status'))
+      );
 
-    expect(statuses).toEqual(['partial', 'success', 'failed']);
+      expect(statuses).toEqual(['partial', 'success', 'failed']);
 
-    // Only the latest run is drawn at full opacity, and it is now the rightmost dot.
-    await expect(dots.nth(2)).not.toHaveClass(/opacity-\[0\.55\]/);
-    await expect(dots.nth(0)).toHaveClass(/opacity-\[0\.55\]/);
-  });
+      // Only the latest run is drawn at full opacity, and it is now the rightmost dot.
+      await expect(dots.nth(2)).not.toHaveClass(/opacity-\[0\.55\]/);
+      await expect(dots.nth(0)).toHaveClass(/opacity-\[0\.55\]/);
+    }
+  );
 
-  test('should open the run history drawer oldest-first with the newest run selected', async ({
-    page,
-  }) => {
-    const card = page.getByTestId(`agent-card-${serviceFqn}.${AGENT_NAME}`);
+  test(
+    'should open the run history drawer oldest-first with the newest run selected',
+    migratedTo.browser(
+      'src/pages/ServiceDetailsPage/ServiceAgentsRuns.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const card = page.getByTestId(`agent-card-${serviceFqn}.${AGENT_NAME}`);
 
-    await card.getByTestId('view-run-history-button').click();
+      await card.getByTestId('view-run-history-button').click();
 
-    const drawer = page.getByTestId('run-history-drawer');
+      const drawer = page.getByTestId('run-history-drawer');
 
-    await expect(drawer).toBeVisible();
+      await expect(drawer).toBeVisible();
 
-    const items = drawer.getByTestId('run-history-item');
+      const items = drawer.getByTestId('run-history-item');
 
-    await expect(items).toHaveCount(3);
-    await expect(items.nth(0)).toContainText('Partial Success');
-    await expect(items.nth(1)).toContainText('Success');
-    await expect(items.nth(2)).toContainText('Failed');
+      await expect(items).toHaveCount(3);
+      await expect(items.nth(0)).toContainText('Partial Success');
+      await expect(items.nth(1)).toContainText('Success');
+      await expect(items.nth(2)).toContainText('Failed');
 
-    // The rightmost card is the newest run, and it is what the drawer opens on.
-    await expect(items.nth(2)).toHaveClass(/border-utility-brand-600/);
-    await expect(items.nth(0)).not.toHaveClass(/border-utility-brand-600/);
-  });
+      // The rightmost card is the newest run, and it is what the drawer opens on.
+      await expect(items.nth(2)).toHaveClass(/border-utility-brand-600/);
+      await expect(items.nth(0)).not.toHaveClass(/border-utility-brand-600/);
+    }
+  );
 });

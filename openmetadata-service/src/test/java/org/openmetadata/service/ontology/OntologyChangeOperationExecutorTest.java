@@ -31,7 +31,9 @@ import java.net.URI;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -43,6 +45,8 @@ import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.type.EventType;
+import org.openmetadata.schema.type.GlossaryTermProperty;
+import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.OntologyChangeOperation;
 import org.openmetadata.schema.type.OntologyChangeOperationType;
@@ -139,6 +143,27 @@ class OntologyChangeOperationExecutorTest {
 
     assertEquals(operation.getTerm().getId(), capturePersistedTerm().getId());
     assertEquals(Set.of(memoryId), operation.getSourceMemoryIds());
+  }
+
+  @Test
+  void upsertTermNeverCarriesPropertyDefinitionsOrValuesFromTheChangeSet() {
+    stubTermUpsertEchoesEntity();
+    final GlossaryTerm proposed =
+        term(UUID.randomUUID())
+            .withPropertyDefinitions(
+                List.of(
+                    new GlossaryTermProperty()
+                        .withName("tier")
+                        .withDatatype(GlossaryTermPropertyDatatype.STRING)))
+            .withPropertyValues(new LinkedHashMap<>(Map.of("tier", List.of("a"))));
+    executor.execute(
+        uriInfo,
+        USER,
+        operation(OntologyChangeOperationType.UPDATE_TERM, proposed.getId()).withTerm(proposed));
+
+    final GlossaryTerm persisted = capturePersistedTerm();
+    assertEquals(null, persisted.getPropertyDefinitions());
+    assertEquals(null, persisted.getPropertyValues());
   }
 
   @Test

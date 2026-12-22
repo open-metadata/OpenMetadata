@@ -100,12 +100,16 @@ import org.openmetadata.service.cache.CacheProvider;
 import org.openmetadata.service.csv.BulkImportVersioning;
 import org.openmetadata.service.csv.CsvAsyncJob;
 import org.openmetadata.service.csv.CsvAsyncJobManager;
+import org.openmetadata.service.events.ChangeEventHandler;
+import org.openmetadata.service.events.RecordedEntity;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ApprovalGate;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.jdbi3.AssetEditService;
 import org.openmetadata.service.jdbi3.ChildFieldPageReader;
+import org.openmetadata.service.jdbi3.EntityPermissionFilteredPage;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
@@ -124,6 +128,7 @@ import org.openmetadata.service.security.PatchRequester;
 import org.openmetadata.service.security.ViewOperations;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.listaccess.CallerScope;
+import org.openmetadata.service.security.listaccess.ListAccess;
 import org.openmetadata.service.security.policyevaluator.BulkFieldHydrator;
 import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -141,7 +146,9 @@ import org.openmetadata.service.util.DeleteEntityResponse;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
+import org.openmetadata.service.util.FilteredListScan;
 import org.openmetadata.service.util.JsonPatchUtils;
+import org.openmetadata.service.util.LineageDomainCoordinator;
 import org.openmetadata.service.util.ListCursors;
 import org.openmetadata.service.util.RestUtil;
 import org.openmetadata.service.util.RestUtil.DeleteResponse;
@@ -164,15 +171,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   protected final Map<String, MetadataOperation> fieldsToViewOperations = new HashMap<>();
   protected final ViewPermissionFilter viewPermissionFilter;
 
-  private static final List<MetadataOperation> VIEW_BASIC_ONLY = List.of(VIEW_BASIC);
   private static final List<MetadataOperation> VIEW_CUSTOM_FIELDS_ONLY =
       List.of(MetadataOperation.VIEW_CUSTOM_FIELDS);
-
-  /** Pages a filtered listing reads to fill one page, the first included. */
-  private static final int MAX_FILTERED_PAGE_READS = 5;
-
-  /** Rows a filtered listing scans for one page before it returns a short page. */
-  private static final int MAX_FILTERED_ROWS_SCANNED = 1000;
 
   protected EntityResource(String entityType, Authorizer authorizer, Limits limits) {
     this.entityType = entityType;
@@ -220,9 +220,11 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       SecurityContext securityContext, UUID entityId, UUID userId) {
     authorizeFollowerMutation(securityContext, userId);
     authorizeView(securityContext, entityId);
-    return repository
-        .addFollower(securityContext.getUserPrincipal().getName(), entityId, userId)
-        .toResponse();
+    return withViewableValues(
+        securityContext,
+        repository
+            .addFollower(securityContext.getUserPrincipal().getName(), entityId, userId)
+            .toResponse());
   }
 
   protected Response deleteFollowerInternal(
@@ -230,18 +232,22 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     authorizeFollowerMutation(securityContext, userId);
     // The response carries the entity, so a follower who has since lost access must not read it.
     authorizeView(securityContext, entityId);
-    return repository
-        .deleteFollower(securityContext.getUserPrincipal().getName(), entityId, userId)
-        .toResponse();
+    return withViewableValues(
+        securityContext,
+        repository
+            .deleteFollower(securityContext.getUserPrincipal().getName(), entityId, userId)
+            .toResponse());
   }
 
   /** The vote response carries the whole entity, so voting takes the same view as reading it. */
   protected Response updateVoteInternal(
       SecurityContext securityContext, UUID entityId, VoteRequest request) {
     authorizeView(securityContext, entityId);
-    return repository
-        .updateVote(securityContext.getUserPrincipal().getName(), entityId, request)
-        .toResponse();
+    return withViewableValues(
+        securityContext,
+        repository
+            .updateVote(securityContext.getUserPrincipal().getName(), entityId, request)
+            .toResponse());
   }
 
   private void authorizeView(SecurityContext securityContext, UUID entityId) {
@@ -293,12 +299,11 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
 
   /** Cursor-paged list inputs, grouped so the paging helper stays within the parameter limit. */
   private record CursorPage(
-      Fields fields,
-      ListFilter filter,
-      int limit,
-      String before,
-      String after,
-      CallerScope scope) {}
+      Fields fields, ListFilter filter, int limit, String before, String after, CallerScope scope) {
+    CursorPage withLimit(final int size) {
+      return new CursorPage(fields, filter, size, before, after, scope);
+    }
+  }
 
   private ResultList<T> listCursorPaged(
       UriInfo uriInfo, SecurityContext securityContext, CursorPage page) {
@@ -311,9 +316,22 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   /** The rows the scope selects, each checked after the query when the scope is not exact. */
   private ResultList<T> readScopedPage(
       UriInfo uriInfo, SecurityContext securityContext, CursorPage page) {
-    return page.scope().exact()
-        ? readPage(uriInfo, page, page.before(), page.after())
-        : readableRowsPage(uriInfo, securityContext, page);
+    ResultList<T> result;
+    if (checksEachRow(securityContext, page.scope())) {
+      result = readableRowsPage(uriInfo, securityContext, page);
+    } else if (page.scope().exact()) {
+      result = readPage(uriInfo, page, page.before(), page.after());
+    } else {
+      final var operations = rowAuthorization(page.fields()).operations();
+      final var reader =
+          new EntityPermissionFilteredPage<>(
+              repository,
+              page.filter(),
+              page.limit(),
+              refs -> viewPermissionFilter.viewableIds(securityContext, operations, refs));
+      result = reader.read(uriInfo, page.fields(), page.before(), page.after());
+    }
+    return result;
   }
 
   /**
@@ -410,11 +428,63 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     }
   }
 
+  /**
+   * Hides, in the entities a read returns, the values that name entities the caller may not view.
+   * For values nested in a field that {@link #viewFilteredReferenceFields} cannot describe. None
+   * by default.
+   */
+  protected void retainViewableValues(
+      SecurityContext securityContext, Fields fields, List<T> entities) {}
+
+  /** The entity as a write response shows it to the caller; the entity itself when nothing hides. */
+  protected T viewableValues(SecurityContext securityContext, T entity) {
+    return entity;
+  }
+
+  /** Adds back to a PUT the stored values the caller was not shown. None by default. */
+  protected void keepHiddenValues(SecurityContext securityContext, T entity, T stored) {}
+
+  /**
+   * The response with the entity it carries shown as a read shows it, whether the entity is the
+   * body or the entity of the change event a vote or a follower change answers with. The change
+   * event of the write still records the entity as it was handed in: the copy is for the caller.
+   */
+  @SuppressWarnings("unchecked")
+  private Response withViewableValues(SecurityContext securityContext, Response response) {
+    Object body = response.getEntity();
+    Response shown = response;
+    if (entityClass.isInstance(body)) {
+      T viewable = viewableValues(securityContext, (T) body);
+      shown = viewable == body ? response : showing(response, viewable);
+    } else if (body instanceof ChangeEvent event && entityClass.isInstance(event.getEntity())) {
+      T viewable = viewableValues(securityContext, (T) event.getEntity());
+      shown =
+          viewable == event.getEntity()
+              ? response
+              : showing(response, ChangeEventHandler.copyChangeEvent(event).withEntity(viewable));
+    }
+    return shown;
+  }
+
+  private static Response showing(Response response, Object callerView) {
+    return Response.fromResponse(response)
+        .entity(RecordedEntity.shownAs(callerView, response.getEntity()))
+        .build();
+  }
+
   /** A reference-list field of {@code E} whose targets are filtered per caller. */
   public record ReferenceListField<E>(
       String name,
       Function<E, List<EntityReference>> getter,
-      BiConsumer<E, List<EntityReference>> setter) {}
+      BiConsumer<E, List<EntityReference>> setter,
+      boolean keepsStoredValueWhenOmitted) {
+    public ReferenceListField(
+        String name,
+        Function<E, List<EntityReference>> getter,
+        BiConsumer<E, List<EntityReference>> setter) {
+      this(name, getter, setter, false);
+    }
+  }
 
   /**
    * Reference-list fields whose targets the caller may not be allowed to view, such as the assets a
@@ -435,6 +505,9 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
 
   protected final void retainViewableReferences(
       SecurityContext securityContext, Fields fields, List<T> entities) {
+    if (fields != null && !nullOrEmpty(entities)) {
+      retainViewableValues(securityContext, fields, entities);
+    }
     List<ReferenceListField<T>> requested =
         viewFilteredReferenceFields().stream()
             .filter(field -> fields != null && fields.contains(field.name()))
@@ -454,31 +527,14 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    */
   private Set<UUID> hiddenReferences(
       SecurityContext securityContext, List<ReferenceListField<T>> lists, List<T> entities) {
-    SubjectContext subject = getSubjectContext(securityContext);
-    Map<String, Boolean> typeMayDiffer = new HashMap<>();
-    List<EntityReference> toCheck =
+    return viewPermissionFilter.hiddenIds(
+        securityContext,
         entities.stream()
             .flatMap(
                 entity ->
                     lists.stream()
                         .flatMap(list -> listOrEmpty(list.getter().apply(entity)).stream()))
-            .filter(
-                ref ->
-                    ref.getType() != null
-                        && ref.getId() != null
-                        && typeMayDiffer.computeIfAbsent(
-                            ref.getType(),
-                            type -> RowDecisionGate.mayDiffer(subject, type, VIEW_BASIC_ONLY)))
-            .toList();
-    Set<UUID> hidden = new HashSet<>();
-    if (!toCheck.isEmpty()) {
-      Set<UUID> viewable = viewPermissionFilter.viewableIds(securityContext, toCheck);
-      toCheck.stream()
-          .map(EntityReference::getId)
-          .filter(id -> !viewable.contains(id))
-          .forEach(hidden::add);
-    }
-    return hidden;
+            .toList());
   }
 
   /**
@@ -486,11 +542,16 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    * filters them. The entity is the one the repository wrote, which handlers that run after the
    * write may still read, so the response carries a filtered copy instead.
    */
-  private Response withViewableReferences(SecurityContext securityContext, Response response) {
-    Object written = response.getEntity();
-    return entityClass.isInstance(written)
-        ? filterWriteResponse(securityContext, response, entityClass.cast(written))
-        : response;
+  private Response withViewableReferences(SecurityContext securityContext, Response sent) {
+    Object written = sent.getEntity();
+    Response response =
+        entityClass.isInstance(written)
+            ? filterWriteResponse(securityContext, sent, entityClass.cast(written))
+            : sent;
+    // Last, so the change event keeps the glossary property values the write stored. Reference
+    // lists and custom property values are recorded as this caller is shown them: the readers of
+    // events filter only glossary property values.
+    return withViewableValues(securityContext, response);
   }
 
   private Response filterWriteResponse(
@@ -534,24 +595,30 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   }
 
   /**
-   * The patch to write for this caller. A reference list the caller was shown without some of its
-   * entries is patched as it was shown and the entries the caller could not see are written back,
-   * so an index means what the caller saw and a PATCH never drops what it was not shown
-   * (ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view). Any other patch is
-   * written as it was sent.
+   * A positional edit of a filtered list addresses the entries the caller can see. Resolve those
+   * positions against the same entity the repository will write, preserving any hidden entries
+   * (ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view).
    */
-  private JsonPatch patchAsShown(
-      SecurityContext securityContext, JsonPatch patch, Supplier<T> storedEntity) {
-    Set<String> patched = JsonUtils.extractPatchedFields(patch);
-    List<ReferenceListField<T>> lists =
-        writtenReferenceLists(repository.getPatchFields()).stream()
-            .filter(list -> patched.contains(list.name()))
-            .toList();
-    if (lists.isEmpty() || getSubjectContext(securityContext).isAdmin()) {
-      return patch;
+  private Optional<Function<T, JsonPatch>> referenceProjection(
+      final SecurityContext securityContext, final JsonPatch patch) {
+    final List<ReferenceListField<T>> writable = writtenReferenceLists(repository.getPatchFields());
+    Optional<Function<T, JsonPatch>> projection = Optional.empty();
+    if (!writable.isEmpty()) {
+      final Set<String> patched = JsonUtils.extractPatchedFields(patch);
+      final var lists = writable.stream().filter(list -> patched.contains(list.name())).toList();
+      if (!lists.isEmpty() && !getSubjectContext(securityContext).isAdmin()) {
+        projection = Optional.of(stored -> patchAsShown(securityContext, patch, stored, lists));
+      }
     }
-    T stored = storedEntity.get();
-    Set<UUID> hidden = hiddenReferences(securityContext, lists, List.of(stored));
+    return projection;
+  }
+
+  private JsonPatch patchAsShown(
+      final SecurityContext securityContext,
+      final JsonPatch patch,
+      final T stored,
+      final List<ReferenceListField<T>> lists) {
+    final Set<UUID> hidden = hiddenReferences(securityContext, lists, List.of(stored));
     return hidden.isEmpty()
         ? patch
         : ShownReferenceLists.patchOfShown(stored, patch, lists, hidden, entityClass);
@@ -563,7 +630,13 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    * (ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view).
    */
   private void keepHiddenReferences(SecurityContext securityContext, T entity, T stored) {
-    List<ReferenceListField<T>> lists = writtenReferenceLists(repository.getPutFields());
+    keepHiddenValues(securityContext, entity, stored);
+    List<ReferenceListField<T>> lists =
+        writtenReferenceLists(repository.getPutFields()).stream()
+            .filter(
+                field ->
+                    !field.keepsStoredValueWhenOmitted() || field.getter().apply(entity) != null)
+            .toList();
     if (lists.isEmpty() || getSubjectContext(securityContext).isAdmin()) {
       return;
     }
@@ -770,10 +843,23 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             fields,
             filter.withAccessScope(scope),
             limit,
-            ListCursors.unseal(before),
-            ListCursors.unseal(after),
+            openCursor(securityContext, scope, before),
+            openCursor(securityContext, scope, after),
             scope);
     return readScopedPage(uriInfo, securityContext, page);
+  }
+
+  /** Whether the listing reads its rows through {@link #readableRowsPage}. */
+  protected boolean checksEachRow(final SecurityContext securityContext, final CallerScope scope) {
+    return !scope.exact() && !ListAccess.isRegistryListing(entityType);
+  }
+
+  /** A listing checked row by row takes back only the cursors it sealed; others take any. */
+  protected final String openCursor(
+      SecurityContext securityContext, CallerScope scope, String cursor) {
+    return checksEachRow(securityContext, scope)
+        ? ListCursors.unsealIssued(cursor)
+        : ListCursors.unseal(cursor);
   }
 
   private ResultList<T> readPage(UriInfo uriInfo, CursorPage page, String before, String after) {
@@ -815,7 +901,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    * type alone cannot see the rows a condition allows. A listing through another entity, such as a
    * service, and a listing the policies refuse keep the check and its error.
    */
-  private void authorizeListing(
+  protected final void authorizeListing(
       SecurityContext securityContext,
       OperationContext operationContext,
       ResourceContextInterface resourceContext,
@@ -851,62 +937,100 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   }
 
   /**
+   * The rows of a batch read for a cursor listing that the caller may read. Only the listings that
+   * refill their pages decide on this; other reads of the entity keep {@link #rowAuthorization}.
+   */
+  protected List<T> listedRows(
+      final SecurityContext securityContext, final Fields fields, final List<T> rows) {
+    return rowAuthorization(fields).readable().apply(securityContext, rows);
+  }
+
+  /**
    * The page as the caller may read it. Rows the caller may not read are dropped and replaced from
-   * the pages that follow, within {@link #MAX_FILTERED_PAGE_READS} reads and
-   * {@link #MAX_FILTERED_ROWS_SCANNED} rows; past that the page comes back short. The total counts
-   * the rows the query's condition selects, including the rows dropped here, and the cursors are
-   * sealed because one may point at a dropped row.
+   * the pages that follow, within the bounds of {@link FilteredListScan}. The total counts the rows the query's
+   * condition selects, including the rows dropped here. The cursors are built from the rows
+   * returned and sealed; an empty page has no onward cursor.
    */
   private ResultList<T> readableRowsPage(
       UriInfo uriInfo, SecurityContext securityContext, CursorPage page) {
     boolean backward = page.before() != null;
-    RowAuthorization<T> rows = rowAuthorization(page.fields());
-    ResultList<T> read = readPage(uriInfo, page, page.before(), page.after());
-    Paging first = read.getPaging();
-    List<T> kept = new ArrayList<>();
-    String onward;
-    int reads = 0;
-    int scanned = 0;
-    while (true) {
-      List<T> readable = rows.readable().apply(securityContext, read.getData());
-      if (backward) {
-        kept.addAll(0, readable);
-      } else {
-        kept.addAll(readable);
-      }
-      reads++;
-      scanned += read.getData().size();
-      onward = backward ? read.getPaging().getBefore() : read.getPaging().getAfter();
-      if (kept.size() >= page.limit()
-          || onward == null
-          || reads >= MAX_FILTERED_PAGE_READS
-          || scanned >= MAX_FILTERED_ROWS_SCANNED) {
-        break;
-      }
-      read =
-          backward ? readPage(uriInfo, page, onward, null) : readPage(uriInfo, page, null, onward);
-    }
-    if (kept.size() > page.limit()) {
-      kept =
-          new ArrayList<>(
-              backward
-                  ? kept.subList(kept.size() - page.limit(), kept.size())
-                  : kept.subList(0, page.limit()));
-      onward = cursorOf(backward ? kept.getFirst() : kept.getLast(), page.filter());
-    }
-    // The repository leaves this cursor null when no page lies that way (the first page); it stays
-    // null, so a client does not offer a page that would come back empty.
-    String repositoryBackAgain = backward ? first.getAfter() : first.getBefore();
-    String backAgain =
-        repositoryBackAgain == null || kept.isEmpty()
-            ? repositoryBackAgain
-            : cursorOf(backward ? kept.getLast() : kept.getFirst(), page.filter());
-    ResultList<T> result = new ResultList<>(kept, null, null, first.getTotal());
+    return filledPage(
+        backward,
+        page.limit(),
+        backward ? page.before() : page.after(),
+        readPage(uriInfo, page, page.before(), page.after()),
+        new RowSource<>(
+            batch -> listedRows(securityContext, page.fields(), batch),
+            (size, cursor) -> {
+              final CursorPage next = page.withLimit(size);
+              return backward
+                  ? readPage(uriInfo, next, cursor, null)
+                  : readPage(uriInfo, next, null, cursor);
+            },
+            row -> cursorOf(row, page.filter())));
+  }
+
+  /**
+   * How a listing checked row by row reads and checks its rows: the rows of a batch the caller may
+   * read, the next batch after a cursor, and the cursor that stands on a returned row.
+   */
+  public record RowSource<E>(
+      UnaryOperator<List<E>> readable,
+      FilteredListScan.Reader<E> reader,
+      Function<E, String> cursorOf) {}
+
+  /**
+   * One page filled from {@code first} and the pages after it, within the bounds of {@link
+   * FilteredListScan}. Both cursors are built from rows returned to the caller and sealed; an empty
+   * page has no onward cursor and offers back the {@code requested} cursor it was given.
+   */
+  protected final ResultList<T> filledPage(
+      boolean backward, int limit, String requested, ResultList<T> first, RowSource<T> source) {
+    final FilteredListScan.Scan<T> scan =
+        FilteredListScan.scan(backward, limit, first, source.readable(), source.reader());
+    final boolean trimmed = scan.kept().size() > limit;
+    final List<T> kept = trimmed ? cutToLimit(scan.kept(), backward, limit) : scan.kept();
+    // Both cursors are built from rows returned to the caller; the repository's own cursors can
+    // stand on a row that was left out. A cursor the repository leaves null stays null: no page
+    // lies that way, and a client does not offer a page that would come back empty.
+    final Paging firstPaging = first.getPaging();
+    final String onwardCursor =
+        kept.isEmpty() || (scan.onward() == null && !trimmed)
+            ? null
+            : source.cursorOf().apply(backward ? kept.getFirst() : kept.getLast());
+    final String backAgain =
+        backCursor(
+            backward ? firstPaging.getAfter() : firstPaging.getBefore(),
+            requested,
+            kept,
+            backward,
+            source);
+    final ResultList<T> result = new ResultList<>(kept, null, null, firstPaging.getTotal());
     result
         .getPaging()
-        .withBefore(ListCursors.seal(backward ? onward : backAgain))
-        .withAfter(ListCursors.seal(backward ? backAgain : onward));
+        .withBefore(ListCursors.seal(backward ? onwardCursor : backAgain))
+        .withAfter(ListCursors.seal(backward ? backAgain : onwardCursor));
     return result;
+  }
+
+  private static <E> List<E> cutToLimit(
+      final List<E> kept, final boolean backward, final int limit) {
+    return new ArrayList<>(
+        backward ? kept.subList(kept.size() - limit, kept.size()) : kept.subList(0, limit));
+  }
+
+  /** The cursor back to where the page came from: null when the repository offered none. */
+  private String backCursor(
+      String repositoryCursor,
+      String requested,
+      List<T> kept,
+      boolean backward,
+      RowSource<T> source) {
+    return repositoryCursor == null
+        ? null
+        : kept.isEmpty()
+            ? requested
+            : source.cursorOf().apply(backward ? kept.getLast() : kept.getFirst());
   }
 
   private String cursorOf(T row, ListFilter filter) {
@@ -982,8 +1106,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             fields,
             filter.withAccessScope(scope),
             limitParam,
-            ListCursors.unseal(before),
-            ListCursors.unseal(after),
+            openCursor(securityContext, scope, before),
+            openCursor(securityContext, scope, after),
             scope));
   }
 
@@ -1015,8 +1139,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             fields,
             filter.withAccessScope(scope),
             limitParam,
-            ListCursors.unseal(before),
-            ListCursors.unseal(after),
+            openCursor(securityContext, scope, before),
+            openCursor(securityContext, scope, after),
             scope));
   }
 
@@ -1493,9 +1617,11 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
           getResourceContextByName(
               entity.getFullyQualifiedName(), ResourceContextInterface.Operation.PUT);
       authorizer.authorize(securityContext, operationContext, resourceContext);
+      // The hidden entries go back first: authorization diffs what is written against what is
+      // stored, and a PUT that returns what the caller was shown must not look like a change.
+      keepHiddenReferences(securityContext, entity, stored);
       authorizeUpdate(securityContext, entity, stored);
       authorizeCustomPropertyWrite(securityContext, entity, resourceContext);
-      keepHiddenReferences(securityContext, entity, stored);
       PutResponse<T> response =
           repository.createOrUpdate(uriInfo, entity, securityContext.getUserPrincipal().getName());
       addHref(uriInfo, response.getEntity());
@@ -1533,9 +1659,11 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       }
       authorizer.authorizeRequests(securityContext, authRequests, authorizationLogic);
       T stored = entityClass.cast(resourceContext.getEntity());
+      // The hidden entries go back first: authorization diffs what is written against what is
+      // stored, and a PUT that returns what the caller was shown must not look like a change.
+      keepHiddenReferences(securityContext, entity, stored);
       authorizeUpdate(securityContext, entity, stored);
       authorizeCustomPropertyWrite(securityContext, entity, resourceContext);
-      keepHiddenReferences(securityContext, entity, stored);
       PutResponse<T> response =
           repository.createOrUpdate(uriInfo, entity, securityContext.getUserPrincipal().getName());
       addHref(uriInfo, response.getEntity());
@@ -1574,27 +1702,13 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       JsonPatch patch,
       ChangeSource changeSource,
       String ifMatchHeader) {
-    OperationContext operationContext = new OperationContext(entityType, patch);
-    authorizer.authorize(
+    JsonPatchUtils.authorize(
+        authorizer,
         securityContext,
-        operationContext,
-        getResourceContextById(id, ResourceContextInterface.Operation.PATCH));
-    String impersonatedBy = ImpersonationContext.getImpersonatedBy();
-    PatchResponse<T> response =
-        repository.patch(
-            uriInfo,
-            id,
-            securityContext.getUserPrincipal().getName(),
-            patchAsShown(securityContext, patch, () -> storedForPatch(id)),
-            changeSource,
-            ifMatchHeader,
-            impersonatedBy);
-    addHref(uriInfo, response.entity());
-    return withViewableReferences(securityContext, response.toResponse());
-  }
-
-  private T storedForPatch(UUID id) {
-    return repository.get(null, id, repository.getPatchFields(), Include.NON_DELETED, false);
+        getResourceContextById(id, ResourceContextInterface.Operation.PATCH),
+        patch);
+    return patchAuthorizedById(
+        id, new PatchCall(uriInfo, securityContext, patch, changeSource, ifMatchHeader));
   }
 
   /**
@@ -1613,18 +1727,48 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     authorizer.authorizeRequests(securityContext, authRequests, authorizationLogic);
     String ifMatchHeader =
         org.openmetadata.service.resources.filters.ETagRequestFilter.getIfMatchHeader();
-    String impersonatedBy = ImpersonationContext.getImpersonatedBy();
-    PatchResponse<T> response =
-        repository.patch(
-            uriInfo,
-            id,
-            securityContext.getUserPrincipal().getName(),
-            patchAsShown(securityContext, patch, () -> storedForPatch(id)),
-            null,
-            ifMatchHeader,
-            impersonatedBy);
-    addHref(uriInfo, response.entity());
-    return withViewableReferences(securityContext, response.toResponse());
+    return patchAuthorizedById(
+        id, new PatchCall(uriInfo, securityContext, patch, null, ifMatchHeader));
+  }
+
+  private record PatchCall(
+      UriInfo uriInfo,
+      SecurityContext securityContext,
+      JsonPatch patch,
+      ChangeSource changeSource,
+      String ifMatchHeader) {}
+
+  private Response patchAuthorizedById(final UUID id, final PatchCall call) {
+    final String user = call.securityContext().getUserPrincipal().getName();
+    final String impersonatedBy = ImpersonationContext.getImpersonatedBy();
+    final var projection = referenceProjection(call.securityContext(), call.patch());
+    final PatchResponse<T> response =
+        projection.isEmpty()
+            ? repository.patch(
+                call.uriInfo(),
+                id,
+                user,
+                call.patch(),
+                call.changeSource(),
+                call.ifMatchHeader(),
+                impersonatedBy)
+            : patchWithReferenceProjection(
+                call.patch(),
+                () -> repository.getDao().findJsonByIdForUpdate(id, Include.NON_DELETED),
+                () ->
+                    repository.get(
+                        null, id, repository.getPatchFields(), Include.NON_DELETED, false),
+                projection.get(),
+                projected ->
+                    repository.patch(
+                        call.uriInfo(),
+                        id,
+                        user,
+                        projected,
+                        call.changeSource(),
+                        call.ifMatchHeader(),
+                        impersonatedBy));
+    return patchResponse(call.uriInfo(), call.securityContext(), response);
   }
 
   public Response patchInternal(
@@ -1651,25 +1795,70 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       JsonPatch patch,
       ChangeSource changeSource,
       String ifMatchHeader) {
-    OperationContext operationContext = new OperationContext(entityType, patch);
-    authorizer.authorize(
+    JsonPatchUtils.authorize(
+        authorizer,
         securityContext,
-        operationContext,
-        getResourceContextByName(fqn, ResourceContextInterface.Operation.PATCH));
-    String impersonatedBy = ImpersonationContext.getImpersonatedBy();
-    Supplier<T> stored =
-        () ->
-            repository.getByName(
-                null, fqn, repository.getPatchFields(), Include.NON_DELETED, false);
-    PatchResponse<T> response =
-        repository.patch(
-            uriInfo,
-            fqn,
-            securityContext.getUserPrincipal().getName(),
-            patchAsShown(securityContext, patch, stored),
-            changeSource,
-            ifMatchHeader,
-            impersonatedBy);
+        getResourceContextByName(fqn, ResourceContextInterface.Operation.PATCH),
+        patch);
+    final String user = securityContext.getUserPrincipal().getName();
+    final String impersonatedBy = ImpersonationContext.getImpersonatedBy();
+    final var projection = referenceProjection(securityContext, patch);
+    final PatchResponse<T> response =
+        projection.isEmpty()
+            ? repository.patch(
+                uriInfo, fqn, user, patch, changeSource, ifMatchHeader, impersonatedBy)
+            : patchWithReferenceProjection(
+                patch,
+                () -> lockByNameForUpdate(fqn),
+                () ->
+                    repository.getByName(
+                        null, fqn, repository.getPatchFields(), Include.NON_DELETED, false),
+                projection.get(),
+                projected ->
+                    repository.patch(
+                        uriInfo,
+                        fqn,
+                        user,
+                        projected,
+                        changeSource,
+                        ifMatchHeader,
+                        impersonatedBy));
+    return patchResponse(uriInfo, securityContext, response);
+  }
+
+  private void lockByNameForUpdate(final String fqn) {
+    final var dao = repository.getDao();
+    dao.findByNameForUpdate(
+        dao.getTableName(), dao.getNameHashColumn(), fqn, dao.getCondition(Include.NON_DELETED));
+  }
+
+  private PatchResponse<T> patchWithReferenceProjection(
+      final JsonPatch patch,
+      final Runnable lockTarget,
+      final Supplier<T> loadTarget,
+      final Function<T, JsonPatch> projection,
+      final Function<JsonPatch, PatchResponse<T>> write) {
+    final PatchResponse<T> response;
+    if (AIAssetApprovalWorkflow.ASSET_TYPES.contains(entityType)) {
+      response =
+          repository.executeInTransaction(
+              () -> {
+                if (JsonUtils.extractPatchedFields(patch).contains(Entity.FIELD_DOMAINS)) {
+                  LineageDomainCoordinator.lockDomainMoves();
+                }
+                lockTarget.run();
+                return write.apply(projection.apply(loadTarget.get()));
+              });
+    } else {
+      response = write.apply(projection.apply(loadTarget.get()));
+    }
+    return response;
+  }
+
+  private Response patchResponse(
+      final UriInfo uriInfo,
+      final SecurityContext securityContext,
+      final PatchResponse<T> response) {
     addHref(uriInfo, response.entity());
     return withViewableReferences(securityContext, response.toResponse());
   }
@@ -1691,7 +1880,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       limits.invalidateCache(entityType);
     }
     addHref(uriInfo, response.entity());
-    return response.toResponse();
+    return withViewableValues(securityContext, response.toResponse());
   }
 
   public Response deleteByIdAsync(
@@ -1784,7 +1973,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         repository.deleteByName(
             securityContext.getUserPrincipal().getName(), name, recursive, hardDelete);
     addHref(uriInfo, response.entity());
-    return response.toResponse();
+    return withViewableValues(securityContext, response.toResponse());
   }
 
   public Response restoreEntity(UriInfo uriInfo, SecurityContext securityContext, UUID id) {
@@ -1821,7 +2010,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         "Restored {}:{}",
         Entity.getEntityTypeFromObject(response.getEntity()),
         response.getEntity().getId());
-    return response.toResponse();
+    return withViewableValues(securityContext, response.toResponse());
   }
 
   /**

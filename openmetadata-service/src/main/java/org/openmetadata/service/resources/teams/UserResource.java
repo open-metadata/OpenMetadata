@@ -110,6 +110,7 @@ import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.teams.UserPreferences;
+import org.openmetadata.schema.api.teams.preferences.AiModeIntroVideoPreference;
 import org.openmetadata.schema.api.teams.preferences.AppModePreference;
 import org.openmetadata.schema.auth.ActiveSession;
 import org.openmetadata.schema.auth.BasicAuthMechanism;
@@ -1574,7 +1575,11 @@ public class UserResource extends EntityResource<User, UserRepository> {
 
   /** Preference {@code type} discriminator -> the concrete POJO it deserializes to. */
   private static final Map<String, Class<?>> PREFERENCE_TYPES =
-      Map.of(AppModePreference.Type.APP_MODE.value(), AppModePreference.class);
+      Map.of(
+          AppModePreference.Type.APP_MODE.value(),
+          AppModePreference.class,
+          AiModeIntroVideoPreference.Type.AI_MODE_INTRO_VIDEO.value(),
+          AiModeIntroVideoPreference.class);
 
   @GET
   @Path("/{userId}/preferences")

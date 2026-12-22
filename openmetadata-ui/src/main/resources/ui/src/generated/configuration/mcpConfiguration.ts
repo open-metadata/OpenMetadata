@@ -15,8 +15,11 @@
  */
 export interface MCPConfiguration {
     /**
-     * List of allowed origins for CORS on OAuth endpoints. Use specific origins for production
-     * security. Wildcard (*) is NOT recommended.
+     * Browser origins allowed to call the MCP server, matched exactly (for example
+     * https://app.example.com). They get CORS headers, and a request to /mcp from any other
+     * origin is refused with 403. The server's own origin is always allowed, and an entry of *
+     * lets any origin through that check. Requests without an Origin header, from desktop and
+     * server-side clients, are not affected.
      */
     allowedOrigins?: string[];
     /**
@@ -41,8 +44,8 @@ export interface MCPConfiguration {
      */
     baseUrl?: string;
     /**
-     * HTTP connection timeout in milliseconds for SSO provider metadata fetching. Default:
-     * 30000ms (30 seconds)
+     * [DEPRECATED: ignored, to be removed in a later release] Calls to the SSO identity
+     * provider use fixed timeouts: 5000 ms to connect and 5000 ms to read.
      */
     connectTimeout?: number;
     /**
@@ -87,11 +90,12 @@ export interface MCPConfiguration {
      */
     offeredTools?: string[];
     /**
-     * Expected origin header URI for validation
+     * Deprecated and ignored. Add the origin to allowedOrigins instead.
      */
     originHeaderUri?: string;
     /**
-     * Enable or disable origin validation for requests
+     * Deprecated and ignored. Every MCP request that carries an Origin header is checked
+     * against allowedOrigins and the server's own origin.
      */
     originValidationEnabled?: boolean;
     /**
@@ -106,8 +110,14 @@ export interface MCPConfiguration {
      */
     readOnly?: boolean;
     /**
-     * HTTP read timeout in milliseconds for SSO provider metadata fetching. Default: 30000ms
-     * (30 seconds)
+     * [DEPRECATED: ignored, to be removed in a later release] Calls to the SSO identity
+     * provider use fixed timeouts: 5000 ms to connect and 5000 ms to read.
      */
     readTimeout?: number;
+    /**
+     * Most MCP tool calls one user can make in a minute on one server. A call over the limit
+     * gets a tool error that says when to retry. Set 0 for no limit. Each server counts its own
+     * calls. A change applies right away, on each server as it reloads the setting.
+     */
+    toolCallsPerMinute?: number;
 }

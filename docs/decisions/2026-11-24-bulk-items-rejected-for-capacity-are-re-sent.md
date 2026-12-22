@@ -1,7 +1,7 @@
 # A bulk item the cluster had no capacity for is re-sent, not recorded as a failed document
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial)
+- **Revisions:** v1 2026-11-24 (initial); v2 2026-12-16 (a cluster write block is not capacity)
 - **Deciders:** Mohit Yadav
 - **Guard:** `itemsRejectedForIndexingCapacityAreReSentInsteadOfRecordedAsFailed`, `itemsStillRejectedWhenTheRetryBudgetRunsOutAreRecordedAsFailed` and `closingWhileItemsAwaitAReSendCountsEachDocumentOnce` in `OpenSearchBulkProcessorConnectionPoolTest` and `ElasticSearchBulkProcessorConnectionPoolTest` drive the real clients against a node that answers 200 with per-item 429s; `BulkRetryPolicyTest` pins which item errors count as capacity
 - **Related:** [ADR:2026-10-27-bulk-requests-never-outnumber-search-connections](2026-10-27-bulk-requests-never-outnumber-search-connections.md)
@@ -56,3 +56,10 @@ a re-send is outstanding, so progress logs stay readable.
 Per-item rejections arrive as HTTP 200 and so do not count towards the bulk circuit breaker, which
 is unchanged: the breaker exists for a cluster that cannot answer, not for one answering that it is
 busy.
+
+## Amendment (v2, 2026-12-16)
+
+A node past the flood-stage disk watermark also answers with a per-item 429, a
+`cluster_block_exception`, but it is not out of capacity: the block stays until disk is freed.
+Such items, and blocks set by hand, are no longer capacity rejections and are never re-sent. See
+[ADR:2026-12-16-a-reindex-stops-on-a-cluster-write-block-and-keeps-its-live-indexes](2026-12-16-a-reindex-stops-on-a-cluster-write-block-and-keeps-its-live-indexes.md).

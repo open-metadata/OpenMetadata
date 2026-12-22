@@ -14,11 +14,9 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   CommonWidgetType,
-  DESCRIPTION_WIDGET,
   TAB_GRID_MAX_COLUMNS,
   TERMS_TABLE_WIDGET,
 } from '../../../../constants/CustomizeWidgets.constants';
-import { WidgetWidths } from '../../../../enums/CustomizablePage.enum';
 import { AddDetailsPageWidgetTabContent } from './AddDetailsPageWidgetTabContent';
 
 const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
@@ -39,12 +37,12 @@ const renderContent = (widget: CommonWidgetType) => {
 };
 
 describe('AddDetailsPageWidgetTabContent', () => {
-  it('adds the Terms table across the whole tab', async () => {
+  it('hides the size picker and adds the single-size Terms table across the whole tab', async () => {
     const { onAdd } = renderContent(TERMS_TABLE_WIDGET);
 
-    expect(screen.getByTestId('full-size-selector')).toHaveTextContent(
-      'label.full-width'
-    );
+    expect(
+      screen.queryByTestId('size-selector-button')
+    ).not.toBeInTheDocument();
 
     await user.click(screen.getByTestId('add-widget-button'));
 
@@ -52,14 +50,5 @@ describe('AddDetailsPageWidgetTabContent', () => {
       TERMS_TABLE_WIDGET,
       TAB_GRID_MAX_COLUMNS
     );
-  });
-
-  it('adds a widget at the size picked', async () => {
-    const { onAdd } = renderContent(DESCRIPTION_WIDGET);
-
-    await user.click(screen.getByTestId('large-size-selector'));
-    await user.click(screen.getByTestId('add-widget-button'));
-
-    expect(onAdd).toHaveBeenCalledWith(DESCRIPTION_WIDGET, WidgetWidths.large);
   });
 });

@@ -877,6 +877,21 @@ class OpenLineageMapperTest {
   }
 
   @Test
+  void mapRunEvent_fieldWithControlCharacter_reachesTheStoredColumn() {
+    String stored = "Order__reserved__x0b__Total";
+
+    ColumnLineage columnLineage =
+        columnLineageBetween(
+            "Order\u000bTotal",
+            List.of(storedColumn(stored, INPUT_FQN + "." + stored)),
+            "Order\u000bTotal",
+            List.of(storedColumn(stored, OUTPUT_FQN + "." + stored)));
+
+    assertEquals(OUTPUT_FQN + "." + stored, columnLineage.getToColumn());
+    assertEquals(List.of(INPUT_FQN + "." + stored), columnLineage.getFromColumns());
+  }
+
+  @Test
   void mapRunEvent_fieldWithDot_reachesTheQuotedColumn() {
     ColumnLineage columnLineage =
         columnLineageBetween(

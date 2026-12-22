@@ -46,7 +46,6 @@ import {
   getOntologyReleaseValidation,
   getRdfEntityDiff,
   installOntologyPack,
-  listInferenceRules,
   listOntologies,
   listOntologyBulkJobs,
   listOntologyChangeSets,
@@ -54,7 +53,6 @@ import {
   listOntologyPacks,
   listOntologyReleases,
   listRelationshipTypes,
-  materializeInferenceRules,
   patchOntologyConcept,
   putOntologyConceptBinding,
   releaseOntologyEditLock,
@@ -63,7 +61,6 @@ import {
   suggestOntologyMappings,
   suggestOntologyRelationships,
   undoOntologyChangeSet,
-  upsertInferenceRule,
 } from './ontologyAPI';
 import { NATIVE_EXPORT_EXTENSIONS } from './ontologyExport.constants';
 
@@ -561,47 +558,6 @@ describe('ontologyAPI', () => {
     expect(mockedApiClient.get).toHaveBeenCalledWith(
       '/rdf/entity/glossaryTerm/entity-id/diff',
       { params: { fromVersion: 0.1, toVersion: 0.2 } }
-    );
-    expect(result).toEqual(response.data);
-  });
-
-  it('lists inference rules with durable materialization state', async () => {
-    const response = { data: { rules: [] } };
-    mockedApiClient.get.mockResolvedValue(response);
-
-    const result = await listInferenceRules();
-
-    expect(mockedApiClient.get).toHaveBeenCalledWith('/rdf/rules');
-    expect(result).toEqual(response.data);
-  });
-
-  it('upserts a typed inference rule by its stable name', async () => {
-    const rule = {
-      name: 'custom-rule',
-      ruleBody: 'CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }',
-    };
-    const response = { data: { dirty: true, rule } };
-    mockedApiClient.put.mockResolvedValue(response);
-
-    const result = await upsertInferenceRule(rule.name, rule);
-
-    expect(mockedApiClient.put).toHaveBeenCalledWith(
-      '/rdf/rules/custom-rule',
-      rule
-    );
-    expect(result).toEqual(response.data);
-  });
-
-  it('materializes one rule with explicit force semantics', async () => {
-    const response = { data: { failedRules: 0, successfulRules: 1 } };
-    mockedApiClient.post.mockResolvedValue(response);
-
-    const result = await materializeInferenceRules(true, 'custom-rule');
-
-    expect(mockedApiClient.post).toHaveBeenCalledWith(
-      '/rdf/rules/materialize',
-      undefined,
-      { params: { force: true, ruleName: 'custom-rule' } }
     );
     expect(result).toEqual(response.data);
   });

@@ -17,8 +17,11 @@
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { PAGE_SIZE_BASE } from '../../../../constants/constants';
 import {
+  Column,
   ColumnProfile,
+  DataType,
   PartitionIntervalTypes,
   TableProfilerConfig,
 } from '../../../../generated/entity/data/table';
@@ -27,6 +30,7 @@ import { queryClient } from '../../../../queryClient';
 import {
   entityConfig,
   mountEntityPage,
+  openPicker,
 } from '../../entity-matrix/entityMatrix';
 import {
   makeTestCase,
@@ -41,8 +45,16 @@ import {
   Persona,
   servePersona,
 } from '../../fixtures/personas';
-import { ALL_COLUMNS, makeTable, TABLE_FQN } from '../../fixtures/table';
-import { worker } from '../../msw';
+import {
+  ALL_COLUMNS,
+  ColumnServer,
+  makeColumn,
+  makeTable,
+  serveColumns,
+  TABLE_FQN,
+} from '../../fixtures/table';
+import { EMPTY_LIST, worker } from '../../msw';
+import { networkIdle } from '../../network';
 import { renderApp } from '../../renderWithApp';
 import { scaled, suiteTimeout } from '../../timeouts';
 
@@ -160,6 +172,293 @@ describe('Profiler › graphs by role', suiteTimeout(150_000), () => {
     }
   );
 });
+
+const CITY: Column = {
+  name: 'city',
+  fullyQualifiedName: `${TABLE_FQN}.address.city`,
+  dataType: DataType.Varchar,
+  dataTypeDisplay: 'varchar(50)',
+  description: 'City the order ships to',
+  tags: [],
+};
+
+const ADDRESS: Column = makeColumn(0, {
+  name: 'address',
+  fullyQualifiedName: `${TABLE_FQN}.address`,
+  dataType: DataType.Struct,
+  dataTypeDisplay: 'struct<city:varchar(50)>',
+  children: [CITY],
+});
+
+/**
+ * Opens a table whose columns are `columns` at `url`. The column profile tab
+ * reads one page of columns, the table itself carries all of them. Returns
+ * each column-list read's query and each column whose profile was read.
+ */
+const openColumnProfile = async (
+  columns: Column[],
+  query = '',
+  profilesOf: (fqn: string) => Promise<ColumnProfile[]> = async () => []
+) => {
+  const table = makeTable({ columns });
+  const profileReads: string[] = [];
+  let columnServer: ColumnServer | undefined;
+  serveTableProfile(table);
+  serveDataQualityReport();
+  worker.use(
+    http.get('/api/v1/tables/:fqn/columnProfile', async ({ params }) => {
+      profileReads.push(String(params.fqn));
+      const data = await profilesOf(String(params.fqn));
+
+      return HttpResponse.json({ data, paging: { total: data.length } });
+    })
+  );
+
+  await mountEntityPage(
+    {
+      ...entityConfig('Table'),
+      url: `/table/${encodeURIComponent(
+        TABLE_FQN
+      )}/profiler/column-profile${query}`,
+      make: () => table,
+      serveExtras: () => {
+        worker.use(
+          http.get('/api/v1/queries', () => HttpResponse.json(EMPTY_LIST))
+        );
+        columnServer = serveColumns('tables', columns);
+      },
+    },
+    ADMIN
+  );
+
+  return { profileReads, columnLists: columnServer?.lists ?? [] };
+};
+
+const expectColumnCards = async (column: Column) => {
+  await expect
+    .element(byTestId('column-picker-menu-button'), {
+      timeout: scaled(30_000),
+    })
+    .toHaveTextContent(column.name);
+  await expect
+    .element(page.getByText(column.description ?? '', { exact: true }))
+    .toBeVisible();
+  await expect.element(byTestId('column-test-total')).toBeVisible();
+};
+
+describe('Profiler › single column view', suiteTimeout(150_000), () => {
+  test('a STRUCT child column shows its summary, test card and picker label', async () => {
+    const { profileReads } = await openColumnProfile([
+      ADDRESS,
+      ...ALL_COLUMNS.slice(0, 3),
+    ]);
+
+    await userEvent.click(
+      page.getByRole('row', { name: /address/ }).getByTestId('expand-icon')
+    );
+    await userEvent.click(
+      page.getByRole('link', { name: 'city', exact: true })
+    );
+
+    await expectColumnCards(CITY);
+
+    await expect.poll(() => profileReads).toContain(CITY.fullyQualifiedName);
+  });
+
+  test('a column past the first page of columns shows its summary and picker label', async () => {
+    const offPage = ALL_COLUMNS[59];
+    const { profileReads, columnLists } = await openColumnProfile(
+      ALL_COLUMNS.slice(0, 60),
+      `?activeColumnFqn=${encodeURIComponent(offPage.fullyQualifiedName ?? '')}`
+    );
+
+    await expectColumnCards(offPage);
+
+    await expect.poll(() => profileReads).toContain(offPage.fullyQualifiedName);
+
+    // The table loaded its first page only, which ends before column 60.
+    await expect.poll(() => columnLists.length).toBeGreaterThan(0);
+
+    const [firstList] = columnLists;
+
+    expect(firstList.get('offset')).toBe('0');
+    expect(firstList.get('limit')).toBe(String(PAGE_SIZE_BASE));
+    expect(
+      Number(firstList.get('offset')) + Number(firstList.get('limit'))
+    ).toBeLessThanOrEqual(59);
+  });
+});
+
+const profileFrom = (column: Column): ColumnProfile => ({
+  ...COLUMN_PROFILE,
+  name: column.name,
+  executionSource: {
+    databaseName: 'db',
+    schemaName: 'schema',
+    tableName: `${column.name}_source`,
+  },
+});
+
+describe(
+  'Profiler › column switch while loading',
+  suiteTimeout(150_000),
+  () => {
+    test("a slower response for the previous column does not replace the selected column's profile", async () => {
+      const [first, second] = ALL_COLUMNS;
+      let releaseFirst: () => void = () => undefined;
+      const firstHeld = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      const served: string[] = [];
+      const { profileReads } = await openColumnProfile(
+        ALL_COLUMNS.slice(0, 3),
+        `?activeColumnFqn=${encodeURIComponent(
+          first.fullyQualifiedName ?? ''
+        )}`,
+        async (fqn) => {
+          if (fqn === first.fullyQualifiedName) {
+            await firstHeld;
+          }
+          served.push(fqn);
+
+          return [
+            profileFrom(fqn === first.fullyQualifiedName ? first : second),
+          ];
+        }
+      );
+      const source = byTestId('latest-profile-execution-source');
+      const secondItem = byTestId(
+        `column-picker-menu-item-${second.fullyQualifiedName}`
+      );
+
+      // Released in finally so a failed assertion does not leave the request
+      // held and stall networkIdle() in the tests after this one.
+      try {
+        await expect
+          .poll(() => profileReads)
+          .toContain(first.fullyQualifiedName);
+
+        await openPicker(byTestId('column-picker-menu-button'), secondItem);
+        await userEvent.click(secondItem);
+
+        await expectColumnCards(second);
+
+        await expect
+          .element(source, { timeout: scaled(30_000) })
+          .toHaveTextContent(`${second.name}_source`);
+      } finally {
+        releaseFirst();
+      }
+
+      await expect.poll(() => served).toContain(first.fullyQualifiedName);
+
+      await networkIdle();
+
+      await expect
+        .element(byTestId('column-picker-menu-button'))
+        .toHaveTextContent(second.name);
+      await expect.element(source).toHaveTextContent(`${second.name}_source`);
+      await expect
+        .element(source)
+        .not.toHaveTextContent(`${first.name}_source`);
+    });
+  }
+);
+
+describe(
+  'Profiler › date range change while loading',
+  suiteTimeout(150_000),
+  () => {
+    test("a slower response for the previous date range does not replace the table's profile", async () => {
+      const DAY = 86_400_000;
+      const previousStart = PROFILE_TIMESTAMP - 30 * DAY;
+      const previousEnd = PROFILE_TIMESTAMP - 10 * DAY;
+      const source = (tableName: string) => ({
+        data: [
+          {
+            timestamp: PROFILE_TIMESTAMP,
+            rowCount: 2,
+            executionSource: {
+              databaseName: 'db',
+              schemaName: 'schema',
+              tableName,
+            },
+          },
+        ],
+        paging: { total: 1 },
+      });
+      let releasePrevious: () => void = () => undefined;
+      const previousHeld = new Promise<void>((resolve) => {
+        releasePrevious = resolve;
+      });
+      const served: string[] = [];
+      const reads: URLSearchParams[] = [];
+      serveTableProfile();
+      serveDataQualityReport();
+      worker.use(
+        http.get('/api/v1/tables/:fqn/tableProfile', async ({ request }) => {
+          const params = new URL(request.url).searchParams;
+          reads.push(params);
+          const isPrevious = params.get('startTs') === String(previousStart);
+          if (isPrevious) {
+            await previousHeld;
+          }
+          served.push(isPrevious ? 'previous' : 'current');
+
+          return HttpResponse.json(
+            source(
+              isPrevious ? 'previous_range_source' : 'current_range_source'
+            )
+          );
+        })
+      );
+      await mountEntityPage(
+        {
+          ...entityConfig('Table'),
+          url: `/table/${encodeURIComponent(
+            TABLE_FQN
+          )}/profiler/table-profile?startTs=${previousStart}&endTs=${previousEnd}&key=custom`,
+        },
+        ADMIN
+      );
+
+      const executionSource = byTestId('latest-profile-execution-source');
+      const lastSevenDays = page.getByRole('menuitem', {
+        name: 'Last 7 days',
+      });
+
+      // Released in finally so a failed assertion does not leave the request
+      // held and stall networkIdle() in the tests after this one.
+      try {
+        await expect
+          .poll(() => reads.map((params) => params.get('startTs')), {
+            timeout: scaled(30_000),
+          })
+          .toContain(String(previousStart));
+
+        await openPicker(byTestId('date-picker-menu'), lastSevenDays);
+        await userEvent.click(lastSevenDays);
+
+        await expect
+          .element(executionSource, { timeout: scaled(30_000) })
+          .toHaveTextContent('current_range_source');
+      } finally {
+        releasePrevious();
+      }
+
+      await expect.poll(() => served).toContain('previous');
+
+      await networkIdle();
+
+      await expect
+        .element(executionSource)
+        .toHaveTextContent('current_range_source');
+      await expect
+        .element(executionSource)
+        .not.toHaveTextContent('previous_range_source');
+    });
+  }
+);
 
 /**
  * GET and PUT `/tables/:id/tableProfilerConfig` as the server keeps them: the

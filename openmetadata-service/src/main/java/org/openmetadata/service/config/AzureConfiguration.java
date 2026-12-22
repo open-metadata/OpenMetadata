@@ -1,11 +1,9 @@
 package org.openmetadata.service.config;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Getter;
 import lombok.Setter;
-import org.apache.commons.lang3.StringUtils;
 
 @Getter
 @Setter
@@ -18,6 +16,8 @@ public class AzureConfiguration {
   @JsonProperty("connectionString")
   private String connectionString;
 
+  // Unread: DefaultAzureCredential authenticates. Kept so configs that still set these keys bind,
+  // since Dropwizard rejects unknown keys.
   @JsonProperty("useManagedIdentity")
   private boolean useManagedIdentity = false;
 
@@ -44,20 +44,4 @@ public class AzureConfiguration {
 
   @JsonProperty("blobEndpoint")
   private String blobEndpoint;
-
-  @AssertTrue(
-      message =
-          "Either useManagedIdentity must be true, or a connectionString must be provided, "
-              + "or all service principal details (clientId, tenantId, clientSecret) must be provided")
-  public boolean isValidAzureCredentials() {
-    if (useManagedIdentity) {
-      return true;
-    } else if (StringUtils.isNotBlank(connectionString)) {
-      return true;
-    } else {
-      return StringUtils.isNotBlank(clientId)
-          && StringUtils.isNotBlank(tenantId)
-          && StringUtils.isNotBlank(clientSecret);
-    }
-  }
 }

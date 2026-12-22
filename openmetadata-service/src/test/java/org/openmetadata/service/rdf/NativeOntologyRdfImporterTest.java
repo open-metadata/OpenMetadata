@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -13,6 +14,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.apache.jena.rdf.model.ModelFactory;
 import org.apache.jena.vocabulary.RDFS;
 import org.apache.jena.vocabulary.SKOS;
 import org.junit.jupiter.api.Test;
@@ -30,8 +32,10 @@ import org.openmetadata.schema.api.data.NativeOntologyImportItemStatus;
 import org.openmetadata.schema.api.data.NativeOntologyImportPreview;
 import org.openmetadata.schema.api.data.NativeOntologyImportSkipped;
 import org.openmetadata.schema.api.data.NativeOntologyImportSummary;
+import org.openmetadata.schema.api.data.OntologyReleaseExportOptions;
 import org.openmetadata.schema.api.data.PreviewNativeOntologyImport;
 import org.openmetadata.schema.entity.data.Ontology;
+import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.type.OntologyAxiomType;
 import org.openmetadata.schema.type.OntologyChangeOperation;
@@ -48,6 +52,11 @@ import org.openmetadata.service.ontology.NativeOntologyDocument;
 import org.openmetadata.service.ontology.OntologyPackCatalog;
 import org.openmetadata.service.ontology.OntologyPackContentLoader;
 import org.openmetadata.service.ontology.OntologyWorkingSnapshot;
+import org.semanticweb.owlapi.apibinding.OWLManager;
+import org.semanticweb.owlapi.io.StringDocumentSource;
+import org.semanticweb.owlapi.model.AxiomType;
+import org.semanticweb.owlapi.model.OWLAxiom;
+import org.semanticweb.owlapi.model.OWLOntologyCreationException;
 
 class NativeOntologyRdfImporterTest {
   private static final URI ROOT_IRI = URI.create("https://example.org/ontology");
@@ -526,7 +535,7 @@ class NativeOntologyRdfImporterTest {
 
     final var byIri =
         document.properties().stream()
-            .collect(java.util.stream.Collectors.toMap(p -> p.getIri().toString(), p -> p));
+            .collect(Collectors.toMap(p -> p.getIri().toString(), p -> p));
     assertEquals(true, byIri.get("https://example.org/name").getIsDisplayName());
     assertNull(byIri.get("https://example.org/code").getIsDisplayName());
   }
@@ -630,23 +639,286 @@ class NativeOntologyRdfImporterTest {
     assertTrue(JsonUtils.pojoToJson(document.skipped()).length() < 400);
   }
 
+  @ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"owx", "omn", "ofn"})
+  void readsActualProtegeSaves(final String extension)
+      throws IOException, OWLOntologyCreationException {
+    final String file = "document." + extension;
+    try (var input = getClass().getResourceAsStream("/ontology/protege/" + file)) {
+      final var contents =
+          new String(
+              Objects.requireNonNull(input).readAllBytes(),
+              java.nio.charset.StandardCharsets.UTF_8);
+      final var source =
+          importer.read(new PreviewNativeOntologyImport().withFileName(file).withData(contents));
+      final var document = source.document();
+      final var preview =
+          importer.preview(source, emptySnapshot(OntologyReleaseExportFixture.ROOT));
+      assertEquals(0, preview.getSummary().getCounts().getSkippedRelations());
+      final var exported = exportPreview(preview);
+      final var expected = logicalAxioms(contents);
+      assertEquals(15, expected.size());
+      assertEquals(expected, logicalAxioms(exported));
+      assertEquals(4, document.concepts().size());
+      assertEquals(4, document.properties().size());
+      assertTrue(
+          document.axioms().stream()
+              .anyMatch(
+                  axiom ->
+                      axiom.getFunctionalSyntax() != null
+                          && axiom.getFunctionalSyntax().contains("sourceVersionIRI")
+                          && axiom
+                              .getFunctionalSyntax()
+                              .contains("https://example.org/studio-interop/v1")));
+      assertTrue(
+          document.axioms().stream()
+              .anyMatch(
+                  axiom ->
+                      axiom.getAxiomType() == OntologyAxiomType.DATA_PROPERTY_ASSERTION
+                          && axiom.getLiteral().getValue().equals("7")));
+    }
+  }
+
+  private static String exportPreview(final NativeOntologyImportPreview preview) {
+    return exportPreview(sealPreview(preview), OntologyExportFormat.RDF_XML);
+  }
+
+  private static OntologyReleaseExportFixture.Sealed sealPreview(
+      final NativeOntologyImportPreview preview) {
+    final var definitions =
+        preview.getChangeSet().getOperations().stream()
+            .map(
+                operation ->
+                    switch (operation.getOperationType()) {
+                      case UPSERT_CONCEPT -> (org.openmetadata.schema.OntologyDefinition)
+                          operation.getConcept();
+                      case UPSERT_PROPERTY -> operation.getProperty();
+                      case UPSERT_AXIOM -> operation.getAxiom();
+                      default -> throw new AssertionError(operation.getOperationType());
+                    })
+            .toList();
+    return OntologyReleaseExportFixture.seal(definitions);
+  }
+
+  private static String exportPreview(
+      final OntologyReleaseExportFixture.Sealed sealed, final OntologyExportFormat format) {
+    return OntologyReleaseExporter.render(
+        sealed.release(),
+        sealed.members(),
+        format,
+        new OntologyReleaseExportOptions().withIncludeInverses(true).withIncludeBoundAssets(false),
+        BoundAssetLinks.NONE);
+  }
+
   @Test
-  void multilingualTextKeepsOneLanguageAndReportsTheRest() {
+  void preservesEveryStandardOwlAxiomKindAndAllSixDeclarationKinds() throws Exception {
+    final String file = "axiom-types.ofn";
+    try (var input = getClass().getResourceAsStream("/ontology/protege/" + file)) {
+      final String contents =
+          new String(
+              Objects.requireNonNull(input).readAllBytes(),
+              java.nio.charset.StandardCharsets.UTF_8);
+      final var manager = OWLManager.createOWLOntologyManager();
+      final var original =
+          manager.loadOntologyFromOntologyDocument(new StringDocumentSource(contents));
+      final var expectedTypes = new java.util.HashSet<>(AxiomType.AXIOM_TYPES);
+      expectedTypes.remove(AxiomType.SWRL_RULE);
+      assertEquals(
+          expectedTypes, original.axioms().map(OWLAxiom::getAxiomType).collect(Collectors.toSet()));
+      assertEquals(
+          6L,
+          original
+              .axioms(AxiomType.DECLARATION)
+              .map(a -> a.getEntity().getEntityType())
+              .distinct()
+              .count());
+      final var profile =
+          new org.semanticweb.owlapi.profiles.OWL2DLProfile().checkOntology(original);
+      assertTrue(profile.isInProfile(), profile::toString);
+      final var source =
+          importer.read(new PreviewNativeOntologyImport().withFileName(file).withData(contents));
+      final var preview =
+          importer.preview(source, emptySnapshot(OntologyReleaseExportFixture.ROOT));
+      assertEquals(0, preview.getSummary().getSkippedStatements().getTotal());
+      assertEquals(0, preview.getSummary().getCounts().getSkippedDefinitions());
+      assertEquals(0, preview.getSummary().getCounts().getSkippedRelations());
+      final var sealed = sealPreview(preview);
+      final var rdfXml = exportPreview(sealed, OntologyExportFormat.RDF_XML);
+      final var result =
+          OWLManager.createOWLOntologyManager()
+              .loadOntologyFromOntologyDocument(new StringDocumentSource(rdfXml));
+      final var rdfGraph =
+          OntologyReleaseExportFixture.parse(rdfXml, org.apache.jena.riot.Lang.RDFXML);
+      final var jsonGraph =
+          OntologyReleaseExportFixture.parse(
+              exportPreview(sealed, OntologyExportFormat.JSON_LD),
+              org.apache.jena.riot.Lang.JSONLD);
+      try {
+        final var groups =
+            rdfGraph
+                .listSubjectsWithProperty(
+                    org.apache.jena.vocabulary.RDF.type,
+                    org.apache.jena.vocabulary.OWL2.AllDisjointClasses)
+                .toList();
+        assertEquals(1, groups.size());
+        assertTrue(groups.getFirst().hasProperty(org.apache.jena.vocabulary.DCTerms.source));
+        final var own = NativeOntologyRdfImporter.read(rdfGraph);
+        assertTrue(
+            own.axioms().stream()
+                .map(OntologyAxiom::getFunctionalSyntax)
+                .filter(Objects::nonNull)
+                .noneMatch(s -> s.contains(sealed.release().getVersionIri() + ":AXIOM:")));
+        assertTrue(
+            rdfGraph.isIsomorphicWith(jsonGraph), "JSON-LD must preserve explicit list cell types");
+      } finally {
+        rdfGraph.close();
+        jsonGraph.close();
+      }
+      final var actual =
+          result
+              .axioms()
+              .map(axiom -> (OWLAxiom) axiom.getAxiomWithoutAnnotations())
+              .collect(Collectors.toSet());
+      final var missing = original.axioms().filter(axiom -> !actual.contains(axiom)).toList();
+      assertTrue(missing.isEmpty(), missing::toString);
+      assertEquals(
+          original.logicalAxioms().collect(Collectors.toSet()),
+          actual.stream().filter(OWLAxiom::isLogicalAxiom).collect(Collectors.toSet()));
+    }
+  }
+
+  static java.util.stream.Stream<OWLAxiom> standardAxioms() throws Exception {
+    try (var input =
+        NativeOntologyRdfImporterTest.class.getResourceAsStream(
+            "/ontology/protege/axiom-types.ofn")) {
+      final var ontology =
+          OWLManager.createOWLOntologyManager()
+              .loadOntologyFromOntologyDocument(Objects.requireNonNull(input));
+      return ontology.axioms().sorted().toList().stream();
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @org.junit.jupiter.params.provider.MethodSource("standardAxioms")
+  void advancedEditorValidatesAndProjectsAnAuthoredAxiomIncludingItsAnnotation(
+      final OWLAxiom original) throws OWLOntologyCreationException {
+    final var factory = OWLManager.getOWLDataFactory();
+    final var annotation =
+        factory.getOWLAnnotation(factory.getRDFSComment(), factory.getOWLLiteral("révisé", "fr"));
+    final OWLAxiom edited = original.getAnnotatedAxiom(Set.of(annotation));
+    final String syntax = OwlSyntaxDocumentReader.canonicalSyntax(edited);
+    final var subject =
+        original
+            .signature()
+            .filter(entity -> !entity.isBuiltIn())
+            .findFirst()
+            .or(() -> original.signature().findFirst())
+            .orElseThrow()
+            .getIRI();
+    final var request =
+        new OntologyAxiom()
+            .withAxiomType(OntologyAxiomType.OWL_AXIOM)
+            .withSubjectIri(subject.toURI())
+            .withFunctionalSyntax(syntax);
+    final var guard = new org.openmetadata.service.ontology.OwlProfileGuard(iri -> null);
+    guard.validateOrThrow(request);
+    final var model = ModelFactory.createDefaultModel();
+    try {
+      OwlSyntaxDocumentReader.writeAxiom(model, syntax);
+      final var rdf = new java.io.StringWriter();
+      org.apache.jena.riot.RDFDataMgr.write(rdf, model, org.apache.jena.riot.Lang.TURTLE);
+      final var exported =
+          OWLManager.createOWLOntologyManager()
+              .loadOntologyFromOntologyDocument(new StringDocumentSource(rdf.toString()));
+      final var reread = NativeOntologyRdfImporter.read(model);
+      assertTrue(
+          reread.axioms().stream()
+              .map(OntologyAxiom::getFunctionalSyntax)
+              .filter(Objects::nonNull)
+              .map(OwlSyntaxDocumentReader::singleAxiom)
+              .anyMatch(edited::equals),
+          () -> "Native import lost " + syntax);
+      if (original.isOfType(AxiomType.INVERSE_OBJECT_PROPERTIES)) {
+        assertTrue(reread.properties().stream().allMatch(p -> p.getInverse() == null));
+      } else {
+        assertTrue(exported.containsAxiom(edited), () -> "Missing annotated axiom " + syntax);
+      }
+    } finally {
+      model.close();
+    }
+  }
+
+  private static Set<OWLAxiom> logicalAxioms(final String source)
+      throws OWLOntologyCreationException {
+    return OWLManager.createOWLOntologyManager()
+        .loadOntologyFromOntologyDocument(new StringDocumentSource(source))
+        .logicalAxioms()
+        .map(axiom -> (OWLAxiom) axiom.getAxiomWithoutAnnotations())
+        .collect(Collectors.toSet());
+  }
+
+  @Test
+  void annotationsKeysAndNegativeAssertionsRemainEditable() {
     final var document =
         readDocument(
             """
-            ex:Loan a owl:Class; rdfs:label "Loan"@en, "Pret"@fr, "Darlehen"@de;
+        ex:A a owl:Class; rdfs:subClassOf ex:B; owl:hasKey (ex:code) .
+        ex:B a owl:Class . ex:code a owl:DatatypeProperty .
+        ex:i a owl:NamedIndividual; owl:sameAs ex:j . ex:j a owl:NamedIndividual .
+        [] a owl:NegativePropertyAssertion; owl:sourceIndividual ex:i; owl:assertionProperty ex:code; owl:targetValue "5" .
+        [] a owl:Axiom; owl:annotatedSource ex:A; owl:annotatedProperty rdfs:subClassOf;
+             owl:annotatedTarget ex:B; rdfs:comment "origine"@fr .
+        """);
+    assertEquals(4, document.axioms().size());
+    assertTrue(
+        document.axioms().stream()
+            .allMatch(axiom -> axiom.getAxiomType() == OntologyAxiomType.OWL_AXIOM));
+    assertTrue(
+        document.axioms().stream()
+            .anyMatch(axiom -> axiom.getFunctionalSyntax().contains("\"origine\"@fr")));
+    assertEquals(0, document.skipped().getTotal());
+  }
+
+  @Test
+  void ontologyAndClassAnnotationsAcceptLiteralAndIriValues() {
+    final var document =
+        readDocument(
+            """
+        ex:meta a owl:Ontology; ex:credit "autrice"@fr; owl:versionInfo "2" .
+        ex:credit a owl:AnnotationProperty .
+        ex:A a owl:Class; rdfs:seeAlso <https://example.org/reference> .
+        """);
+    assertEquals(0, document.skipped().getTotal());
+    final var graph = ModelFactory.createDefaultModel();
+    document
+        .axioms()
+        .forEach(axiom -> OwlSyntaxDocumentReader.writeAxiom(graph, axiom.getFunctionalSyntax()));
+    assertEquals(3, document.axioms().size());
+    assertTrue(
+        graph.contains(null, graph.createProperty("https://example.org/credit"), "autrice", "fr"));
+    assertTrue(
+        graph.contains(null, RDFS.seeAlso, graph.createResource("https://example.org/reference")));
+  }
+
+  @Test
+  void multilingualTextKeepsEveryLanguageAndSelectsOneForDisplay() {
+    final var document =
+        readDocument(
+            """
+            ex:Loan a owl:Class; skos:prefLabel "Bank loan"; rdfs:label "Loan"@en, "Pret"@fr, "Darlehen"@de;
               rdfs:comment "Money lent."@en, "Argent prete."@fr .
             """);
 
     final var concept = document.concepts().getFirst();
-    assertEquals("Loan", concept.getDisplayName());
+    assertEquals("Bank loan", concept.getDisplayName());
     assertEquals("Money lent.", concept.getDescription());
-    assertEquals(
-        "[NON_PREFERRED_LANGUAGE http://www.w3.org/2000/01/rdf-schema#label x2"
-            + " [https://example.org/Loan]; NON_PREFERRED_LANGUAGE"
-            + " http://www.w3.org/2000/01/rdf-schema#comment x1 [https://example.org/Loan]]",
-        skippedGroups(document));
+    assertEquals(5, concept.getTextAnnotations().size());
+    assertEquals(0, document.skipped().getTotal());
+    final var graph = ModelFactory.createDefaultModel();
+    final var subject = graph.createResource(concept.getIri().toString());
+    OntologyTextAnnotations.write(subject, concept.getTextAnnotations());
+    assertTrue(graph.contains(subject, RDFS.label, "Pret", "fr"));
+    assertTrue(graph.contains(subject, RDFS.comment, "Argent prete.", "fr"));
   }
 
   @ParameterizedTest
@@ -774,27 +1046,51 @@ class NativeOntologyRdfImporterTest {
 
     assertEquals(4, document.concepts().size());
     assertEquals(
-        "[UNSUPPORTED_ANNOTATION http://www.w3.org/2000/01/rdf-schema#isDefinedBy x4"
-            + " [https://example.org/A, https://example.org/B, https://example.org/C];"
-            + " UNSUPPORTED_ANNOTATION http://www.w3.org/2004/02/skos/core#scopeNote x4"
+        4,
+        document.axioms().stream()
+            .filter(axiom -> axiom.getFunctionalSyntax().contains(RDFS.isDefinedBy.getURI()))
+            .count());
+    assertEquals(
+        "[UNSUPPORTED_ANNOTATION http://www.w3.org/2004/02/skos/core#scopeNote x4"
             + " [https://example.org/A, https://example.org/B, https://example.org/C];"
             + " UNSUPPORTED_ANNOTATION http://purl.org/dc/terms/issued x1 [https://example.org/D]]",
         skippedGroups(document));
   }
 
   @Test
-  void namedIndividualsAreSkippedAsOneGroupButClassesThatAreAlsoIndividualsStay() {
+  void individualAssertionsAndLabelsAreEditable() {
     final var document =
         readDocument(
             """
             ex:C a owl:Class .
-            ex:i a owl:NamedIndividual, ex:C; rdfs:label "i"; ex:p ex:C .
+            ex:p a owl:ObjectProperty .
+            ex:age a owl:DatatypeProperty .
+            ex:i a owl:NamedIndividual, ex:C; rdfs:label "individu"@fr; ex:p ex:other; ex:age 3 .
+            ex:alone a owl:NamedIndividual .
             ex:Both a owl:Class, owl:NamedIndividual .
             """);
 
     assertEquals(2, document.concepts().size());
-    assertEquals(0, document.axioms().size());
-    assertEquals("[INDIVIDUAL - x4 [https://example.org/i]]", skippedGroups(document));
+    assertEquals(
+        Set.of(
+            OntologyAxiomType.CLASS_ASSERTION,
+            OntologyAxiomType.DATA_PROPERTY_ASSERTION,
+            OntologyAxiomType.OBJECT_PROPERTY_ASSERTION,
+            OntologyAxiomType.OWL_AXIOM),
+        document.axioms().stream().map(OntologyAxiom::getAxiomType).collect(Collectors.toSet()));
+    assertTrue(
+        document.axioms().stream()
+            .anyMatch(
+                axiom ->
+                    axiom.getFunctionalSyntax() != null
+                        && axiom.getFunctionalSyntax().contains("\"individu\"@fr")));
+    assertTrue(
+        document.axioms().stream()
+            .anyMatch(
+                axiom ->
+                    axiom.getFunctionalSyntax() != null
+                        && axiom.getFunctionalSyntax().startsWith("Declaration(NamedIndividual(")));
+    assertEquals(0, document.skipped().getTotal());
   }
 
   @Test
@@ -885,9 +1181,9 @@ class NativeOntologyRdfImporterTest {
             ex:A rdfs:subClassOf ex:B .
             """);
 
-    assertEquals(1, skipped.axioms().size());
+    assertEquals(2, skipped.axioms().size());
     assertEquals(
-        "[UNSUPPORTED_STRUCTURE http://www.w3.org/2000/01/rdf-schema#subClassOf x2"
+        "[UNSUPPORTED_STRUCTURE http://www.w3.org/2000/01/rdf-schema#subClassOf x1"
             + " [https://example.org/A]]",
         skippedGroups(skipped));
     assertThrows(
@@ -899,7 +1195,7 @@ class NativeOntologyRdfImporterTest {
   }
 
   @Test
-  void aNamedEnumerationDatatypeCannotKeepItsIriSoItsRangeIsSkipped() {
+  void aNamedEnumerationDatatypeRetainsItsIriAndRangeAsEditableAxioms() {
     final var document =
         readDocument(
             """
@@ -910,11 +1206,20 @@ class NativeOntologyRdfImporterTest {
 
     assertEquals(List.of(), document.properties().getFirst().getRange());
     assertEquals(List.of(), document.properties().getFirst().getEnumValues());
-    assertEquals(
-        "[UNSUPPORTED_STRUCTURE http://www.w3.org/2000/01/rdf-schema#range x1"
-            + " [https://example.org/q]; UNSUPPORTED_STRUCTURE"
-            + " http://www.w3.org/2002/07/owl#equivalentClass x1 [https://example.org/Colour]]",
-        skippedGroups(document));
+    assertEquals(0, document.skipped().getTotal());
+    assertTrue(
+        document.axioms().stream()
+            .anyMatch(
+                a ->
+                    a.getFunctionalSyntax()
+                        .equals(
+                            "DataPropertyRange(<https://example.org/q> <https://example.org/Colour>)")));
+    assertTrue(
+        document.axioms().stream()
+            .anyMatch(
+                a ->
+                    a.getFunctionalSyntax()
+                        .startsWith("DatatypeDefinition(<https://example.org/Colour> DataOneOf(")));
   }
 
   @Test
@@ -1127,14 +1432,13 @@ class NativeOntologyRdfImporterTest {
   void aPreviewCarriesTheSkippedReportAndANativeCsvCarriesNone() {
     final var source =
         importer.read(
-            turtleRequest(
-                TURTLE_PREFIXES + "ex:A a owl:Class; rdfs:isDefinedBy <https://example.org/> ."));
+            turtleRequest(TURTLE_PREFIXES + "ex:A a owl:Class; dct:issued \"2020-01-01\" ."));
 
     final var summary = importer.summarize(source);
 
     assertEquals(1, summary.getSkippedStatements().getTotal());
     assertEquals(
-        "http://www.w3.org/2000/01/rdf-schema#isDefinedBy",
+        "http://purl.org/dc/terms/issued",
         summary.getSkippedStatements().getGroups().getFirst().getPredicate());
     final var csv =
         new NativeOntologyRdfImporter.Source(

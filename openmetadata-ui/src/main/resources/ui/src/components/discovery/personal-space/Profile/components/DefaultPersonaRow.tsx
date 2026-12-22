@@ -83,11 +83,23 @@ const DefaultPersonaRow: React.FC<DefaultPersonaRowProps> = ({
   return (
     <InlineEditCard
       canEdit={canEdit}
-      description={copy(
-        'message.default-persona-description',
-        'message.default-persona-description-of-user'
-      )}
-      isSaveDisabled={draftDefaultId === userData.defaultPersona?.id}
+      description={
+        // The server marks a default that comes from the user's team, not their own choice.
+        userData.defaultPersona?.inherited
+          ? copy(
+              'message.default-persona-inherited-description',
+              'message.default-persona-inherited-description-of-user'
+            )
+          : copy(
+              'message.default-persona-description',
+              'message.default-persona-description-of-user'
+            )
+      }
+      // Clearing a team default stores nothing, so the team persona would come straight back.
+      isSaveDisabled={
+        draftDefaultId === userData.defaultPersona?.id ||
+        (!draftDefaultId && Boolean(userData.defaultPersona?.inherited))
+      }
       renderEdit={() => (
         <Autocomplete
           aria-label={t('label.default-persona')}

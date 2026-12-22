@@ -77,7 +77,7 @@ import {
   useCursorPageJump,
 } from '../../../../../../hooks/paging/useCursorPageJump';
 import { shouldShowPager } from '../../../../../../utils/PaginationUtils';
-import { getUserRoleRefs } from '../../../../../../utils/UserRoleUtils';
+import { getUserEffectiveRoleRefs } from '../../../../../../utils/UserRoleUtils';
 import { getUserIdentifier } from '../../../../../../utils/UsersPureUtils';
 import type { MembersUsersPanelProps } from './Members.types';
 import { EntityLinksCell, UserNameCell } from './MembersUserColumns';
@@ -390,7 +390,7 @@ const MembersUsersPanel: React.FC<MembersUsersPanelProps> = ({
         <EntityLinksCell
           emptyLabel={t('label.no-entity', { entity: t('label.role') })}
           goTo={goTo}
-          items={getUserRoleRefs(record, t('label.admin-superuser'))}
+          items={getUserEffectiveRoleRefs(record, t('label.admin-superuser'))}
           targetFn={profileHash.role}
           testId="role-link"
         />

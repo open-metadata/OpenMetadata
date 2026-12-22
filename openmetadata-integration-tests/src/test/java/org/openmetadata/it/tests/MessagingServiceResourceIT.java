@@ -495,6 +495,41 @@ public class MessagingServiceResourceIT
         "The stored saslPassword must be gone");
   }
 
+  /**
+   * The edit-connection form sends an empty string when the schema registry topic suffix is
+   * cleared. The server must keep it as "", not drop it back to the schema's "-value" default.
+   */
+  @Test
+  void patch_kafkaTopicSuffixToEmpty_keepsTheEmptyString(TestNamespace ns) {
+    MessagingService service =
+        createEntity(
+            new CreateMessagingService()
+                .withName(ns.prefix("kafka_topic_suffix"))
+                .withServiceType(MessagingServiceType.Kafka)
+                .withConnection(
+                    new MessagingConnection()
+                        .withConfig(
+                            new KafkaConnection()
+                                .withBootstrapServers("localhost:9092")
+                                .withSchemaRegistryURL(URI.create("http://localhost:8081"))
+                                .withSchemaRegistryTopicSuffixName("-value"))));
+    String suffixPath = "/connection/config/schemaRegistryTopicSuffixName";
+
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch.addObject().put("op", "replace").put("path", suffixPath).put("value", "");
+    SdkClients.adminClient().messagingServices().patch(service.getId(), patch);
+
+    assertEquals(
+        "",
+        JsonUtils.valueToTree(
+                SdkClients.adminClient()
+                    .messagingServices()
+                    .getByName(service.getFullyQualifiedName()))
+            .at(suffixPath)
+            .textValue(),
+        "GET after the patch must return the empty topic suffix");
+  }
+
   @Test
   void test_regularUserListMessagingServices_connectionHidden(TestNamespace ns) {
     MessagingService service = createKafkaServiceWithCredentials(ns, "user_list_hidden");

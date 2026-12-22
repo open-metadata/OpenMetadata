@@ -12,10 +12,10 @@
  */
 import { Button, Dropdown } from '@openmetadata/ui-core-components';
 import { ChevronDown } from '@openmetadata/ui-core-components/icons';
-import { find } from 'lodash';
 import { FC, useMemo, useState } from 'react';
 import { Column } from '../../../../generated/entity/data/container';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
+import { findFieldByFQN } from '../../../../utils/TablePureUtils';
 
 interface ColumnPickerMenuProps {
   activeColumnFqn: string;
@@ -30,12 +30,10 @@ const ColumnPickerMenu: FC<ColumnPickerMenuProps> = ({
 }) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
-  const selectedItem = useMemo(() => {
-    return find(
-      columns,
-      (column: Column) => column.fullyQualifiedName === activeColumnFqn
-    );
-  }, [activeColumnFqn, columns]);
+  const selectedItem = useMemo(
+    () => findFieldByFQN(columns, activeColumnFqn),
+    [activeColumnFqn, columns]
+  );
 
   return (
     <div data-testid="column-picker-menu">

@@ -70,11 +70,15 @@ export interface TaskDetailRow {
   value: TaskDetailRowValue;
 }
 
-/** The bordered box that carries the request's rationale, policy or context. */
+export type TaskDetailCalloutTone = 'neutral' | 'error';
+
+/** The box that carries the request's rationale, policy or context. */
 export interface TaskDetailCallout {
-  /** Already translated; rendered uppercase. */
+  /** Already translated. */
   label: string;
   text: string;
+  /** Picks the header icon and its colour; `neutral` when unset. */
+  tone?: TaskDetailCalloutTone;
 }
 
 export interface TaskTypeBadge {

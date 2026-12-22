@@ -71,6 +71,7 @@ class GetPersonaContextToolTest {
       Map<String, Object> result = tool.execute(authorizer, caller, Map.of("format", "json"));
       assertEquals("json", result.get("format"));
       assertEquals("Use company context", result.get("instructions"));
+      ToolOutputSchemas.assertMatchesOutputSchema("get_persona_context", result);
       assertEquals(
           shared.getId().toString(),
           JsonUtils.readTree((String) result.get("content")).at("/persona/id").asText());

@@ -196,6 +196,23 @@ describe('ProfileDetailsPanel', () => {
     expect(screen.getByTestId('domains-row')).toBeInTheDocument();
   });
 
+  it('lists the personas the user inherits from teams, read-only', () => {
+    renderPanel({
+      inheritedPersonas: [
+        {
+          id: 'p1',
+          type: 'persona',
+          name: 'dataSeeker',
+          displayName: 'Data Seeker',
+        },
+      ],
+    });
+
+    expect(screen.getByTestId('inherited-personas')).toHaveTextContent(
+      'Data Seeker'
+    );
+  });
+
   it('falls back to the user name and hides the email badge when they are missing', () => {
     renderPanel({ displayName: undefined, email: undefined });
 
@@ -405,7 +422,7 @@ describe('ProfileDetailsPanel', () => {
   it('shows skeletons instead of the identity rows while loading', () => {
     renderPanel({}, true);
 
-    expect(screen.getAllByTestId('row-skeleton')).toHaveLength(3);
+    expect(screen.getAllByTestId('row-skeleton')).toHaveLength(4);
     expect(screen.queryByTestId('persona-row')).not.toBeInTheDocument();
     expect(screen.queryByTestId('domains-row')).not.toBeInTheDocument();
   });

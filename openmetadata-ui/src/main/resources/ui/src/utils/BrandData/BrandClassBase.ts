@@ -17,10 +17,10 @@ import {
 import logoMonogramOmdSrc from '@openmetadata/ui-core-components/svg/icons-custom/logo-monogram-omd.svg';
 import logoOmdSrc from '@openmetadata/ui-core-components/svg/icons-custom/logo-omd.svg';
 import { createElement } from 'react';
-import UpgradeScreenDarkSrc from '../../assets/img/upgrade-screen-dark.svg';
-import UpgradeScreenLightSrc from '../../assets/img/upgrade-screen-light.svg';
-import WelcomeScreenDarkSrc from '../../assets/img/welcome-screen-dark.svg';
-import WelcomeScreenLightSrc from '../../assets/img/welcome-screen-light.svg';
+import UpgradeScreenDarkSrc from '../../assets/img/upgrade-screen-dark.webp';
+import UpgradeScreenLightSrc from '../../assets/img/upgrade-screen-light.webp';
+import WelcomeScreenDarkSrc from '../../assets/img/welcome-screen-dark.webp';
+import WelcomeScreenLightSrc from '../../assets/img/welcome-screen-light.webp';
 import { Theme } from '../../context/UntitledUIThemeProvider/theme-provider.interface';
 import { t } from '../i18next/LocalUtil';
 
@@ -74,6 +74,16 @@ class BrandClassBase {
    */
   public getSidebarMonogram() {
     return this.getMonogram();
+  }
+
+  /**
+   * Option and trigger icons of the Classic/AI interface switcher, sized by the
+   * caller. Collate replaces this module and has no such method; the switcher
+   * falls back to Collate's marks in AppModeSwitcher.utils.ts.
+   * See ADR:2026-12-21-app-mode-switcher-icons-are-a-brand-class-hook.
+   */
+  public getAppModeIcons() {
+    return { classic: LogoMonogramOmd, ai: LogoMonogramOmd };
   }
 
   public getReleaseLink(version: string) {

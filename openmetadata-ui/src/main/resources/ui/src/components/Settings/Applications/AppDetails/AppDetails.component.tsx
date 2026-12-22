@@ -46,6 +46,7 @@ import {
 import { EntityReference } from '../../../../generated/entity/type';
 import { Include } from '../../../../generated/type/include';
 import { useAuth } from '../../../../hooks/authHooks';
+import { usePaging } from '../../../../hooks/paging/usePaging';
 import { useFqn } from '../../../../hooks/useFqn';
 import {
   configureApp,
@@ -77,6 +78,7 @@ import TabsLabel from '../../../common/TabsLabel/TabsLabel.component';
 import ConfirmationModal from '../../../Modals/ConfirmationModal/ConfirmationModal';
 import PageLayoutV1 from '../../../PageLayoutV1/PageLayoutV1';
 import McpClientsTable from '../../../platform/settings/mcp/McpClientsTable/McpClientsTable';
+import McpConnectionsTable from '../../../platform/settings/mcp/McpConnectionsTable/McpConnectionsTable';
 import { useApplicationsProvider } from '../ApplicationsProvider/ApplicationsProvider';
 import AppLiveIndexing from '../AppLiveIndexing/AppLiveIndexing.component';
 import AppLogo from '../AppLogo/AppLogo.component';
@@ -131,6 +133,7 @@ const AppDetails = () => {
   const { getResourceLimit } = useLimitStore();
   const { plugins } = useApplicationsProvider();
   const { isAdminUser } = useAuth();
+  const connectionsPaging = usePaging();
   const isRuntimeDisabled = useMemo(
     () => appData?.enabled === false && !appData.deleted,
     [appData]
@@ -476,6 +479,16 @@ const AppDetails = () => {
         {
           label: (
             <TabsLabel
+              id={ApplicationTabs.CONNECTIONS}
+              name={t('label.connection-plural')}
+            />
+          ),
+          key: ApplicationTabs.CONNECTIONS,
+          children: <McpConnectionsTable paging={connectionsPaging} />,
+        },
+        {
+          label: (
+            <TabsLabel
               id={ApplicationTabs.REGISTERED_CLIENTS}
               name={t('label.mcp-registered-clients')}
             />
@@ -575,6 +588,7 @@ const AppDetails = () => {
     ];
   }, [
     appData,
+    connectionsPaging,
     isAdminUser,
     isAppUnavailable,
     isRuntimeDisabled,

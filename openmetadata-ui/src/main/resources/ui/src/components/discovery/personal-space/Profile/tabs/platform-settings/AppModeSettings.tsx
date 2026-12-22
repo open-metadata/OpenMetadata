@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { DefaultAppMode } from '../../../../../../generated/api/configuration/appConfiguration';
 import { SettingType } from '../../../../../../generated/settings/settings';
 import { getAppConfiguration } from '../../../../../../rest/settingConfigAPI';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import SettingsSourceBanner from '../../../../../platform/settings/SettingsSourceBanner/SettingsSourceBanner';
 import SettingsSection, { ReadOnlyRow } from '../../components/SettingsSection';
 import { APP_MODE_FIELDS } from './PlatformSettings.constants';
@@ -40,6 +41,7 @@ const AppModeSettings = (props: PlatformSettingsPageProps) => {
   const {
     data: config,
     isLoading,
+    isFetchFailed,
     reload,
   } = useSettingsFetch(getAppConfiguration);
   const {
@@ -53,8 +55,16 @@ const AppModeSettings = (props: PlatformSettingsPageProps) => {
     isLoading || isSourceLoading,
     props,
     undefined,
-    !isFullyManaged
+    !isFullyManaged && !isFetchFailed
   );
+
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
 
   if (isLoading) {
     return <SettingsSkeleton rows={1} />;
