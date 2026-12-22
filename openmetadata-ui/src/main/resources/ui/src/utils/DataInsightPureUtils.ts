@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { AxiosError } from 'axios';
 import {
   first,
   isInteger,
@@ -20,6 +21,7 @@ import {
   toNumber,
 } from 'lodash';
 import { PLACEHOLDER_ROUTE_TAB, ROUTES } from '../constants/constants';
+import { ClientErrors } from '../enums/Axios.enum';
 import { SystemChartType } from '../enums/DataInsight.enum';
 import {
   DataInsightChartType,
@@ -267,3 +269,8 @@ export const getQueryFilterForDataInsightChart = (
     },
   });
 };
+
+/** True when the API refused the chart for the caller (HTTP 403). */
+export const isChartRefusedError = (error: unknown): boolean =>
+  (error as AxiosError | undefined)?.response?.status ===
+  ClientErrors.FORBIDDEN;

@@ -4919,6 +4919,7 @@
     "change-status-description": "از تأییدکنندگان آن بخواهید آن را به وضعیت دیگری منتقل کنند.",
     "change-submitted-for-approval": "تغییر شما برای تأیید ارسال شد. پس از تأیید منتشر خواهد شد.",
     "changes-from-people-across-tasks": "{{changes}} تغییر از {{people}} نفر در {{tasks}} وظیفه",
+    "chart-not-available-for-your-role": "This chart is not available for your role.",
     "check-on-table": "{{check}} در {{table}}",
     "check-spelling-or-try-different-term": "املا را بررسی کنید، یا عبارتی کوتاه‌تر یا کلی‌تر امتحان کنید.",
     "check-spelling-or-try-shorter-term": "املا را بررسی کنید یا از یک عبارت کوتاه‌تر یا کلی‌تر استفاده کنید.",

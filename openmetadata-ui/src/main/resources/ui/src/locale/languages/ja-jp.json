@@ -4919,6 +4919,7 @@
     "change-status-description": "承認者に別のステータスへの移動を依頼します。",
     "change-submitted-for-approval": "変更を承認申請しました。承認されると公開されます。",
     "changes-from-people-across-tasks": "{{tasks}} 件のタスクにわたる {{people}} 人からの {{changes}} 件の変更",
+    "chart-not-available-for-your-role": "This chart is not available for your role.",
     "check-on-table": "{{table}} の {{check}}",
     "check-spelling-or-try-different-term": "スペルを確認するか、より短い、または一般的な語句をお試しください。",
     "check-spelling-or-try-shorter-term": "スペルを確認するか、より短い、または一般的な用語をお試しください。",

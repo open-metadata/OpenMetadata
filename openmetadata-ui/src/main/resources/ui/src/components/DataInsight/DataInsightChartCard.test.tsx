@@ -175,6 +175,48 @@ describe('DataInsightChartCard', () => {
     expect(screen.queryByTestId('progress-bar')).not.toBeInTheDocument();
   });
 
+  it('says the card is not available for the role when its own chart is refused', async () => {
+    (getChartPreviewByName as jest.Mock).mockRejectedValueOnce({
+      response: { status: 403 },
+    });
+    await renderCard({
+      ...props,
+      type: SystemChartType.TotalDataAssetsByTier,
+    });
+
+    expect(
+      screen.getByTestId('chart-not-available-placeholder')
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('no-data-placeholder')).not.toBeInTheDocument();
+  });
+
+  it('says the card is not available for the role when the shared totals were refused', async () => {
+    await renderCard({
+      ...props,
+      type: SystemChartType.PercentageOfDataAssetWithOwner,
+      totalAssets: null,
+      totalAssetsRefused: true,
+    });
+
+    expect(
+      screen.getByTestId('chart-not-available-placeholder')
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('no-data-placeholder')).not.toBeInTheDocument();
+  });
+
+  it('keeps the no data panel when a readable chart has no data', async () => {
+    (getChartPreviewByName as jest.Mock).mockResolvedValueOnce({ results: [] });
+    await renderCard({
+      ...props,
+      type: SystemChartType.TotalDataAssetsByTier,
+    });
+
+    expect(screen.getByTestId('no-data-placeholder')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('chart-not-available-placeholder')
+    ).not.toBeInTheDocument();
+  });
+
   it('draws one line per entity, colours matching the side panel', async () => {
     await renderCard();
 

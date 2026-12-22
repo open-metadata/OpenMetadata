@@ -4919,6 +4919,7 @@
     "change-status-description": "Chiedi ai suoi approvatori di spostarlo in un altro stato.",
     "change-submitted-for-approval": "La tua modifica è stata inviata per l'approvazione. Sarà pubblicata una volta approvata.",
     "changes-from-people-across-tasks": "{{changes}} modifiche da {{people}} persone in {{tasks}} task",
+    "chart-not-available-for-your-role": "This chart is not available for your role.",
     "check-on-table": "{{check}} su {{table}}",
     "check-spelling-or-try-different-term": "Controlla l'ortografia, oppure prova un termine più breve o più generico.",
     "check-spelling-or-try-shorter-term": "Controlla l'ortografia, oppure prova un termine più breve o più generico.",

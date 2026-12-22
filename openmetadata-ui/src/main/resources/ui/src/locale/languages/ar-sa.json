@@ -4919,6 +4919,7 @@
     "change-status-description": "اطلب من المعتمدين نقله إلى حالة أخرى.",
     "change-submitted-for-approval": "تم إرسال تغييرك للموافقة. سيتم نشره بمجرد الموافقة عليه.",
     "changes-from-people-across-tasks": "{{changes}} تغييرات من {{people}} أشخاص عبر {{tasks}} مهام",
+    "chart-not-available-for-your-role": "This chart is not available for your role.",
     "check-on-table": "{{check}} في {{table}}",
     "check-spelling-or-try-different-term": "تحقّق من الإملاء، أو جرّب مصطلحاً أقصر أو أكثر عمومية.",
     "check-spelling-or-try-shorter-term": "تحقق من الإملاء، أو جرّب مصطلحًا أقصر أو أكثر عمومية.",

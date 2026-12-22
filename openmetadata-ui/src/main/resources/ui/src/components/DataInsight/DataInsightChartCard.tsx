@@ -66,6 +66,7 @@ import {
 } from '../../utils/DataInsightChartUtils';
 import {
   getQueryFilterForDataInsightChart,
+  isChartRefusedError,
   isPercentageSystemGraph,
 } from '../../utils/DataInsightPureUtils';
 import { customFormatDateTime } from '../../utils/date-time/DateTimeUtils';
@@ -74,9 +75,9 @@ import searchClassBase from '../../utils/SearchClassBase';
 import { showErrorToast } from '../../utils/ToastUtils';
 import Searchbar from '../common/SearchBarComponent/SearchBar.component';
 import PageHeader from '../PageHeader/PageHeader.component';
+import { ChartEmptyState } from './ChartEmptyState';
 import DataInsightProgressBar from './DataInsightProgressBar';
 import { useDataInsightProvider } from './DataInsightProvider/DataInsightProvider';
-import { EmptyGraphPlaceholder } from './EmptyGraphPlaceholder';
 import EntitySummaryProgressBar from './EntitySummaryProgressBar.component';
 interface DataInsightChartCardProps {
   type: SystemChartType;
@@ -89,6 +90,8 @@ interface DataInsightChartCardProps {
    * the request failed.
    */
   totalAssets?: DataInsightCustomChartResult | null;
+  /** The shared `total_data_assets` request was refused for the caller. */
+  totalAssetsRefused?: boolean;
 }
 
 const EMPTY_CHART_RESULT: DataInsightCustomChartResult = { results: [] };
@@ -303,6 +306,25 @@ const getCardDataState = ({
   };
 };
 
+const isCardRefused = ({
+  type,
+  isOwnChartRefused,
+  totalAssetsRefused,
+}: {
+  type: SystemChartType;
+  isOwnChartRefused: boolean;
+  totalAssetsRefused: boolean;
+}): boolean => {
+  const isTotalAssetsChart = type === SystemChartType.TotalDataAssets;
+  const usesTotalAssets =
+    isTotalAssetsChart || ABSOLUTE_VALUES_CHART[type] !== undefined;
+
+  return (
+    (!isTotalAssetsChart && isOwnChartRefused) ||
+    (usesTotalAssets && totalAssetsRefused)
+  );
+};
+
 const getProgressBarSuffix = (
   isPercentageGraph: boolean,
   type: SystemChartType
@@ -357,6 +379,7 @@ export const DataInsightChartCard = ({
   subHeader,
   listAssets,
   totalAssets,
+  totalAssetsRefused,
 }: DataInsightChartCardProps) => {
   const tabsInfo = searchClassBase.getTabsInfo();
   const isTotalAssetsChart = type === SystemChartType.TotalDataAssets;
@@ -366,6 +389,12 @@ export const DataInsightChartCard = ({
     results: [],
   });
   const [isFetching, setIsFetching] = useState<boolean>(!isTotalAssetsChart);
+  const [isOwnChartRefused, setIsOwnChartRefused] = useState<boolean>(false);
+  const isRefused = isCardRefused({
+    type,
+    isOwnChartRefused,
+    totalAssetsRefused: Boolean(totalAssetsRefused),
+  });
   const { chartData, isLoading } = getCardDataState({
     type,
     totalAssets,
@@ -510,6 +539,7 @@ export const DataInsightChartCard = ({
 
   const fetchData = useCallback(async () => {
     setIsFetching(true);
+    setIsOwnChartRefused(false);
     try {
       const params = {
         start: chartFilter.startTs,
@@ -530,6 +560,8 @@ export const DataInsightChartCard = ({
       }
       setFetchedChartData(response);
     } catch (error) {
+      setFetchedChartData(EMPTY_CHART_RESULT);
+      setIsOwnChartRefused(isChartRefusedError(error));
       showErrorToast(error as AxiosError);
     } finally {
       setIsFetching(false);
@@ -637,7 +669,7 @@ export const DataInsightChartCard = ({
           {isLoading ? (
             <SkeletonParagraph rows={4} />
           ) : (
-            <EmptyGraphPlaceholder />
+            <ChartEmptyState isRefused={isRefused} />
           )}
         </Card.Content>
       </Card>

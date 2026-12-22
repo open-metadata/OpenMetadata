@@ -4919,6 +4919,7 @@
     "change-status-description": "Be dess godkännare att flytta den till en annan status.",
     "change-submitted-for-approval": "Din ändring har skickats för godkännande. Den publiceras när den har godkänts.",
     "changes-from-people-across-tasks": "{{changes}} ändringar från {{people}} personer i {{tasks}} uppgifter",
+    "chart-not-available-for-your-role": "This chart is not available for your role.",
     "check-on-table": "{{check}} i {{table}}",
     "check-spelling-or-try-different-term": "Kontrollera stavningen, eller prova en kortare eller mer generell term.",
     "check-spelling-or-try-shorter-term": "Kontrollera stavningen eller prova en kortare eller mer allmän term.",

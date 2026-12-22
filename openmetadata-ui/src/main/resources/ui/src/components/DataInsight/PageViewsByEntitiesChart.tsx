@@ -41,12 +41,13 @@ import {
 } from '../../utils/DataInsightChartUtils';
 import {
   getGraphDataByEntityType,
+  isChartRefusedError,
   sortEntityByValue,
 } from '../../utils/DataInsightPureUtils';
 import { showErrorToast } from '../../utils/ToastUtils';
 import PageHeader from '../PageHeader/PageHeader.component';
 import './data-insight-detail.less';
-import { EmptyGraphPlaceholder } from './EmptyGraphPlaceholder';
+import { ChartEmptyState } from './ChartEmptyState';
 import TotalEntityInsightSummary from './TotalEntityInsightSummary.component';
 type PageViewsRow = Record<string, number | string>;
 
@@ -60,6 +61,7 @@ const PageViewsByEntitiesChart: FC<Props> = ({ chartFilter, selectedDays }) => {
     useState<PageViewsByEntities[]>();
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isRefused, setIsRefused] = useState<boolean>(false);
   const [activeKeys, setActiveKeys] = useState<string[]>([]);
   const [activeMouseHoverKey, setActiveMouseHoverKey] = useState('');
 
@@ -94,6 +96,7 @@ const PageViewsByEntitiesChart: FC<Props> = ({ chartFilter, selectedDays }) => {
 
   const fetchPageViewsByEntities = async () => {
     setIsLoading(true);
+    setIsRefused(false);
     try {
       const params = {
         ...chartFilter,
@@ -104,6 +107,8 @@ const PageViewsByEntitiesChart: FC<Props> = ({ chartFilter, selectedDays }) => {
 
       setPageViewsByEntities(response.data ?? []);
     } catch (error) {
+      setPageViewsByEntities([]);
+      setIsRefused(isChartRefusedError(error));
       showErrorToast(error as AxiosError);
     } finally {
       setIsLoading(false);
@@ -131,7 +136,7 @@ const PageViewsByEntitiesChart: FC<Props> = ({ chartFilter, selectedDays }) => {
           {isLoading ? (
             <SkeletonParagraph rows={4} />
           ) : (
-            <EmptyGraphPlaceholder />
+            <ChartEmptyState isRefused={isRefused} />
           )}
         </Card.Content>
       </Card>

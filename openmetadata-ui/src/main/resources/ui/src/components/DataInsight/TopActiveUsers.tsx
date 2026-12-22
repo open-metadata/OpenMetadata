@@ -30,13 +30,14 @@ import {
   formatTimeDurationFromSeconds,
 } from '../../utils/date-time/DateTimeUtils';
 import { getColumnSorter } from '../../utils/EntitySortUtils';
+import { isChartRefusedError } from '../../utils/DataInsightPureUtils';
 import { showErrorToast } from '../../utils/ToastUtils';
 import UserPopOverCard from '../common/PopOverCard/UserPopOverCard';
 import { ColumnsType } from '../common/Table/Table.interface';
 import Table from '../common/Table/TableV2';
 import PageHeader from '../PageHeader/PageHeader.component';
 import './data-insight-detail.less';
-import { EmptyGraphPlaceholder } from './EmptyGraphPlaceholder';
+import { ChartEmptyState } from './ChartEmptyState';
 
 interface Props {
   chartFilter: ChartFilter;
@@ -46,11 +47,13 @@ const TopActiveUsers: FC<Props> = ({ chartFilter }) => {
   const [mostActiveUsers, setMostActiveUsers] = useState<MostActiveUsers[]>();
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isRefused, setIsRefused] = useState<boolean>(false);
 
   const { t } = useTranslation();
 
   const fetchMostActiveUsers = async () => {
     setIsLoading(true);
+    setIsRefused(false);
     try {
       const params = {
         ...chartFilter,
@@ -61,6 +64,8 @@ const TopActiveUsers: FC<Props> = ({ chartFilter }) => {
 
       setMostActiveUsers(response.data ?? []);
     } catch (error) {
+      setMostActiveUsers([]);
+      setIsRefused(isChartRefusedError(error));
       showErrorToast(error as AxiosError);
     } finally {
       setIsLoading(false);
@@ -149,7 +154,7 @@ const TopActiveUsers: FC<Props> = ({ chartFilter }) => {
               dataSource={mostActiveUsers}
               loading={isLoading}
               locale={{
-                emptyText: <EmptyGraphPlaceholder />,
+                emptyText: <ChartEmptyState isRefused={isRefused} />,
               }}
               pagination={false}
               size="small"

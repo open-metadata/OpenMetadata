@@ -4919,6 +4919,7 @@
     "change-status-description": "Ask its approvers to move it to another status.",
     "change-submitted-for-approval": "Your change was submitted for approval. It will be published once it is approved.",
     "changes-from-people-across-tasks": "{{changes}} changes from {{people}} people across {{tasks}} tasks",
+    "chart-not-available-for-your-role": "This chart is not available for your role.",
     "check-on-table": "{{check}} on {{table}}",
     "check-spelling-or-try-different-term": "Check the spelling, or try a shorter or more general term.",
     "check-spelling-or-try-shorter-term": "Check the spelling, or try a shorter or more general term.",

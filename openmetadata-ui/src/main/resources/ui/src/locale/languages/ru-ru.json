@@ -4919,6 +4919,7 @@
     "change-status-description": "Попросите утверждающих перевести его в другой статус.",
     "change-submitted-for-approval": "Ваше изменение отправлено на согласование. Оно будет опубликовано после подтверждения.",
     "changes-from-people-across-tasks": "Изменений: {{changes}}, участников: {{people}}, задач: {{tasks}}",
+    "chart-not-available-for-your-role": "This chart is not available for your role.",
     "check-on-table": "{{check}} в {{table}}",
     "check-spelling-or-try-different-term": "Проверьте написание или попробуйте более короткий или общий запрос.",
     "check-spelling-or-try-shorter-term": "Проверьте правописание или попробуйте более короткий или общий запрос.",

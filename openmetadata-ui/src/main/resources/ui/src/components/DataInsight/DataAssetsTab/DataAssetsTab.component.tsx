@@ -21,7 +21,10 @@ import {
   DataInsightCustomChartResult,
   getChartPreviewByName,
 } from '../../../rest/DataInsightAPI';
-import { getQueryFilterForDataInsightChart } from '../../../utils/DataInsightPureUtils';
+import {
+  getQueryFilterForDataInsightChart,
+  isChartRefusedError,
+} from '../../../utils/DataInsightPureUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import Loader from '../../common/Loader/Loader';
 import { DataInsightChartCard } from '../DataInsightChartCard';
@@ -34,6 +37,7 @@ const DataAssetsTab = () => {
   // their change on it, so it is fetched once here instead of once per card.
   const [totalAssets, setTotalAssets] =
     useState<DataInsightCustomChartResult | null>();
+  const [isTotalAssetsRefused, setIsTotalAssetsRefused] = useState(false);
 
   const latestRequestId = useRef(0);
 
@@ -41,6 +45,7 @@ const DataAssetsTab = () => {
     // A filter change can overlap requests; only the newest may set the totals.
     const requestId = ++latestRequestId.current;
     setTotalAssets(undefined);
+    setIsTotalAssetsRefused(false);
     try {
       const response = await getChartPreviewByName(
         SystemChartType.TotalDataAssets,
@@ -60,6 +65,7 @@ const DataAssetsTab = () => {
       if (requestId === latestRequestId.current) {
         showErrorToast(error as AxiosError);
         setTotalAssets(null);
+        setIsTotalAssetsRefused(isChartRefusedError(error));
       }
     }
   }, [
@@ -86,6 +92,7 @@ const DataAssetsTab = () => {
           header={t('label.data-insight-total-entity-summary')}
           subHeader={t('message.total-entity-insight')}
           totalAssets={totalAssets}
+          totalAssetsRefused={isTotalAssetsRefused}
           type={SystemChartType.TotalDataAssets}
         />
       </Grid.Item>
@@ -99,6 +106,7 @@ const DataAssetsTab = () => {
             field: t('label.description-lowercase'),
           })}
           totalAssets={totalAssets}
+          totalAssetsRefused={isTotalAssetsRefused}
           type={SystemChartType.PercentageOfDataAssetWithDescription}
         />
       </Grid.Item>
@@ -112,6 +120,7 @@ const DataAssetsTab = () => {
             field: t('label.owner'),
           })}
           totalAssets={totalAssets}
+          totalAssetsRefused={isTotalAssetsRefused}
           type={SystemChartType.PercentageOfDataAssetWithOwner}
         />
       </Grid.Item>
@@ -124,6 +133,7 @@ const DataAssetsTab = () => {
             field: t('label.description-lowercase'),
           })}
           totalAssets={totalAssets}
+          totalAssetsRefused={isTotalAssetsRefused}
           type={SystemChartType.PercentageOfServiceWithDescription}
         />
       </Grid.Item>
@@ -136,6 +146,7 @@ const DataAssetsTab = () => {
             field: t('label.owner'),
           })}
           totalAssets={totalAssets}
+          totalAssetsRefused={isTotalAssetsRefused}
           type={SystemChartType.PercentageOfServiceWithOwner}
         />
       </Grid.Item>

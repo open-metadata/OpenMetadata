@@ -4919,6 +4919,7 @@
     "change-status-description": "請審核者將其移至其他狀態。",
     "change-submitted-for-approval": "您的變更已提交核准，核准後將會發布。",
     "changes-from-people-across-tasks": "來自 {{people}} 人、涉及 {{tasks}} 個任務的 {{changes}} 項變更",
+    "chart-not-available-for-your-role": "This chart is not available for your role.",
     "check-on-table": "{{table}} 上的{{check}}",
     "check-spelling-or-try-different-term": "請檢查拼字,或嘗試使用更簡短、更通用的詞語。",
     "check-spelling-or-try-shorter-term": "請檢查拼字，或嘗試更簡短或更通用的搜尋字詞。",

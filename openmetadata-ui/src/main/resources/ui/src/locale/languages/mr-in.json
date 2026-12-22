@@ -4919,6 +4919,7 @@
     "change-status-description": "त्याच्या मंजूरकर्त्यांना ते दुसऱ्या स्थितीत हलवण्यास सांगा.",
     "change-submitted-for-approval": "तुमचा बदल मंजुरीसाठी प्रस्तुत केला. मंजूर झाल्यावर तो प्रकाशित होईल.",
     "changes-from-people-across-tasks": "{{tasks}} कार्यांमधील {{people}} लोकांकडून {{changes}} बदल",
+    "chart-not-available-for-your-role": "This chart is not available for your role.",
     "check-on-table": "{{table}} वर {{check}}",
     "check-spelling-or-try-different-term": "शब्दलेखन तपासा, किंवा एखादा छोटा किंवा अधिक सर्वसाधारण शब्द वापरून पहा.",
     "check-spelling-or-try-shorter-term": "स्पेलिंग तपासा किंवा लहान अथवा अधिक सामान्य शब्द वापरून पाहा.",

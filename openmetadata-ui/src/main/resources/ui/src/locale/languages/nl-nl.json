@@ -4919,6 +4919,7 @@
     "change-status-description": "Vraag de goedkeurders om het naar een andere status te verplaatsen.",
     "change-submitted-for-approval": "Je wijziging is ter goedkeuring ingediend. Deze wordt gepubliceerd zodra deze is goedgekeurd.",
     "changes-from-people-across-tasks": "{{changes}} wijzigingen van {{people}} personen in {{tasks}} taken",
+    "chart-not-available-for-your-role": "This chart is not available for your role.",
     "check-on-table": "{{check}} op {{table}}",
     "check-spelling-or-try-different-term": "Controleer de spelling of probeer een kortere of algemenere term.",
     "check-spelling-or-try-shorter-term": "Controleer de spelling of probeer een kortere of algemenere term.",

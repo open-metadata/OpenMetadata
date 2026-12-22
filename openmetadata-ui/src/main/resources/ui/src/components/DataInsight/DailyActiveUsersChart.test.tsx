@@ -11,8 +11,9 @@
  *  limitations under the License.
  */
 import { LineChart } from '@openmetadata/ui-core-components/charts';
-import { act, render } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { ChartFilter } from '../../interface/data-insight.interface';
+import { getAggregateChartData } from '../../rest/DataInsightAPI';
 import DailyActiveUsersChart from './DailyActiveUsersChart';
 
 jest.mock('../../rest/DataInsightAPI', () => ({
@@ -39,5 +40,48 @@ describe('DailyActiveUsersChart', () => {
         legend: { show: false },
       })
     );
+  });
+
+  it('says the chart is not available for the role when the request is refused', async () => {
+    (getAggregateChartData as jest.Mock).mockRejectedValueOnce({
+      response: { status: 403 },
+    });
+    await act(async () => {
+      render(<DailyActiveUsersChart chartFilter={filter} selectedDays={7} />);
+    });
+
+    expect(
+      screen.getByTestId('chart-not-available-placeholder')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('message.chart-not-available-for-your-role')
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('no-data-placeholder')).not.toBeInTheDocument();
+  });
+
+  it('keeps the no data panel for a readable chart without data', async () => {
+    (getAggregateChartData as jest.Mock).mockResolvedValueOnce({ data: [] });
+    await act(async () => {
+      render(<DailyActiveUsersChart chartFilter={filter} selectedDays={7} />);
+    });
+
+    expect(screen.getByTestId('no-data-placeholder')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('chart-not-available-placeholder')
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps the no data panel when the request fails for another reason', async () => {
+    (getAggregateChartData as jest.Mock).mockRejectedValueOnce({
+      response: { status: 500 },
+    });
+    await act(async () => {
+      render(<DailyActiveUsersChart chartFilter={filter} selectedDays={7} />);
+    });
+
+    expect(screen.getByTestId('no-data-placeholder')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('chart-not-available-placeholder')
+    ).not.toBeInTheDocument();
   });
 });

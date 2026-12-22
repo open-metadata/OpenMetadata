@@ -4919,6 +4919,7 @@
     "change-status-description": "Bitten Sie die Genehmiger, es in einen anderen Status zu verschieben.",
     "change-submitted-for-approval": "Ihre Änderung wurde zur Genehmigung eingereicht. Sie wird veröffentlicht, sobald sie genehmigt ist.",
     "changes-from-people-across-tasks": "{{changes}} Änderungen von {{people}} Personen in {{tasks}} Aufgaben",
+    "chart-not-available-for-your-role": "This chart is not available for your role.",
     "check-on-table": "{{check}} in {{table}}",
     "check-spelling-or-try-different-term": "Überprüfen Sie die Schreibweise oder versuchen Sie einen kürzeren oder allgemeineren Begriff.",
     "check-spelling-or-try-shorter-term": "Überprüfen Sie die Schreibweise oder versuchen Sie einen kürzeren oder allgemeineren Begriff.",

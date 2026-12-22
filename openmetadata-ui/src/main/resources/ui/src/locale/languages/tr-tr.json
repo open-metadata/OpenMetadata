@@ -4919,6 +4919,7 @@
     "change-status-description": "Onaylayıcılarından başka bir duruma taşımalarını isteyin.",
     "change-submitted-for-approval": "Değişikliğiniz onaya gönderildi. Onaylandığında yayınlanacak.",
     "changes-from-people-across-tasks": "{{tasks}} görevde {{people}} kişiden {{changes}} değişiklik",
+    "chart-not-available-for-your-role": "This chart is not available for your role.",
     "check-on-table": "{{table}} üzerinde {{check}}",
     "check-spelling-or-try-different-term": "Yazımı kontrol edin veya daha kısa ya da daha genel bir terim deneyin.",
     "check-spelling-or-try-shorter-term": "Yazımı kontrol edin ya da daha kısa veya genel bir terim deneyin.",

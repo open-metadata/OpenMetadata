@@ -16,6 +16,7 @@ import {
 } from '@openmetadata/ui-core-components/charts';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ChartFilter } from '../../interface/data-insight.interface';
+import { getAggregateChartData } from '../../rest/DataInsightAPI';
 import PageViewsByEntitiesChart from './PageViewsByEntitiesChart';
 
 jest.mock('../../rest/DataInsightAPI', () => ({
@@ -79,5 +80,42 @@ describe('PageViewsByEntitiesChart', () => {
     expect(lastLineProps().series.map((s: ChartSeries) => s.key)).toEqual([
       'table',
     ]);
+  });
+
+  it('says the chart is not available for the role when the request is refused', async () => {
+    (getAggregateChartData as jest.Mock).mockRejectedValueOnce({
+      response: { status: 403 },
+    });
+    await renderChart();
+
+    expect(
+      screen.getByTestId('chart-not-available-placeholder')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('message.chart-not-available-for-your-role')
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('no-data-placeholder')).not.toBeInTheDocument();
+  });
+
+  it('keeps the no data panel for a readable chart without data', async () => {
+    (getAggregateChartData as jest.Mock).mockResolvedValueOnce({ data: [] });
+    await renderChart();
+
+    expect(screen.getByTestId('no-data-placeholder')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('chart-not-available-placeholder')
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps the no data panel when the request fails for another reason', async () => {
+    (getAggregateChartData as jest.Mock).mockRejectedValueOnce({
+      response: { status: 500 },
+    });
+    await renderChart();
+
+    expect(screen.getByTestId('no-data-placeholder')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('chart-not-available-placeholder')
+    ).not.toBeInTheDocument();
   });
 });

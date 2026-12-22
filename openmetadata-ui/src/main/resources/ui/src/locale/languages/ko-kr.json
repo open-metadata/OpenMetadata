@@ -4919,6 +4919,7 @@
     "change-status-description": "승인자에게 다른 상태로 이동하도록 요청합니다.",
     "change-submitted-for-approval": "변경 사항이 승인을 위해 제출되었습니다. 승인되면 게시됩니다.",
     "changes-from-people-across-tasks": "{{tasks}}개 작업에 걸쳐 {{people}}명이 제출한 {{changes}}개 변경 사항",
+    "chart-not-available-for-your-role": "This chart is not available for your role.",
     "check-on-table": "{{table}}의 {{check}}",
     "check-spelling-or-try-different-term": "철자를 확인하거나 더 짧거나 일반적인 검색어를 시도해 보세요.",
     "check-spelling-or-try-shorter-term": "철자를 확인하거나 더 짧거나 일반적인 검색어를 사용해 보세요.",

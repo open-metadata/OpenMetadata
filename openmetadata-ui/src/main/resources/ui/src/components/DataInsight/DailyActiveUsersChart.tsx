@@ -35,12 +35,15 @@ import {
   getDataInsightTooltip,
   HIDDEN_CHART_LEGEND,
 } from '../../utils/DataInsightChartUtils';
-import { getFormattedActiveUsersData } from '../../utils/DataInsightPureUtils';
+import {
+  getFormattedActiveUsersData,
+  isChartRefusedError,
+} from '../../utils/DataInsightPureUtils';
 import { showErrorToast } from '../../utils/ToastUtils';
 import PageHeader from '../PageHeader/PageHeader.component';
+import { ChartEmptyState } from './ChartEmptyState';
 import CustomStatistic from './CustomStatistic';
 import './data-insight-detail.less';
-import { EmptyGraphPlaceholder } from './EmptyGraphPlaceholder';
 interface Props {
   chartFilter: ChartFilter;
   selectedDays: number;
@@ -52,6 +55,7 @@ const DailyActiveUsersChart: FC<Props> = ({ chartFilter, selectedDays }) => {
   );
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isRefused, setIsRefused] = useState<boolean>(false);
 
   const { t } = useTranslation();
 
@@ -71,6 +75,7 @@ const DailyActiveUsersChart: FC<Props> = ({ chartFilter, selectedDays }) => {
 
   const fetchPageViewsByEntities = async () => {
     setIsLoading(true);
+    setIsRefused(false);
     try {
       const params = {
         ...chartFilter,
@@ -81,6 +86,8 @@ const DailyActiveUsersChart: FC<Props> = ({ chartFilter, selectedDays }) => {
 
       setDailyActiveUsers(response.data ?? []);
     } catch (error) {
+      setDailyActiveUsers([]);
+      setIsRefused(isChartRefusedError(error));
       showErrorToast(error as AxiosError);
     } finally {
       setIsLoading(false);
@@ -142,7 +149,7 @@ const DailyActiveUsersChart: FC<Props> = ({ chartFilter, selectedDays }) => {
                 </Grid.Item>
               </Grid>
             ) : (
-              <EmptyGraphPlaceholder />
+              <ChartEmptyState isRefused={isRefused} />
             )}
           </>
         )}

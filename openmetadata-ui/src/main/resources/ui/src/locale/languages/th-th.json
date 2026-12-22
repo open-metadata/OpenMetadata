@@ -4919,6 +4919,7 @@
     "change-status-description": "ขอให้ผู้อนุมัติย้ายไปยังสถานะอื่น",
     "change-submitted-for-approval": "ส่งการเปลี่ยนแปลงของคุณเพื่อขออนุมัติแล้ว จะถูกเผยแพร่เมื่อได้รับการอนุมัติ",
     "changes-from-people-across-tasks": "การเปลี่ยนแปลง {{changes}} รายการจาก {{people}} คนใน {{tasks}} งาน",
+    "chart-not-available-for-your-role": "This chart is not available for your role.",
     "check-on-table": "{{check}} ใน {{table}}",
     "check-spelling-or-try-different-term": "ตรวจสอบการสะกดคำ หรือลองใช้คำที่สั้นลงหรือทั่วไปมากขึ้น",
     "check-spelling-or-try-shorter-term": "ตรวจสอบการสะกด หรือลองใช้คำที่สั้นลงหรือทั่วไปมากขึ้น",

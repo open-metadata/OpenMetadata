@@ -4919,6 +4919,7 @@
     "change-status-description": "请审批人将其移至其他状态。",
     "change-submitted-for-approval": "您的更改已提交审批，批准后将发布。",
     "changes-from-people-across-tasks": "来自 {{people}} 人、涉及 {{tasks}} 个任务的 {{changes}} 项更改",
+    "chart-not-available-for-your-role": "This chart is not available for your role.",
     "check-on-table": "{{table}} 上的{{check}}",
     "check-spelling-or-try-different-term": "请检查拼写,或尝试使用更简短、更通用的词语。",
     "check-spelling-or-try-shorter-term": "请检查拼写，或尝试更简短或更通用的搜索词。",

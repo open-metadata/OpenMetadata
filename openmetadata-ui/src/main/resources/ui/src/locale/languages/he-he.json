@@ -4919,6 +4919,7 @@
     "change-status-description": "בקש מהמאשרים להעביר אותו למצב אחר.",
     "change-submitted-for-approval": "השינוי שלך נשלח לאישור. הוא יפורסם לאחר שיאושר.",
     "changes-from-people-across-tasks": "{{changes}} שינויים מ-{{people}} אנשים ב-{{tasks}} משימות",
+    "chart-not-available-for-your-role": "This chart is not available for your role.",
     "check-on-table": "{{check}} ב-{{table}}",
     "check-spelling-or-try-different-term": "בדוק את האיות, או נסה מונח קצר או כללי יותר.",
     "check-spelling-or-try-shorter-term": "בדוק את האיות, או נסה מונח קצר או כללי יותר.",
