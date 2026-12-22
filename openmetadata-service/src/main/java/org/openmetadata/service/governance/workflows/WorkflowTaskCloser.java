@@ -3,9 +3,11 @@ package org.openmetadata.service.governance.workflows;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Predicate;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.engine.TaskService;
 import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.service.jdbi3.TaskRepository;
 
 /**
@@ -40,7 +42,21 @@ public class WorkflowTaskCloser {
 
   /** Cancels each of {@code taskIds} that is not already resolved. */
   public void closeTasks(List<UUID> taskIds, String closedBy, String comment) {
-    taskIds.forEach(taskId -> closeOpenTask(taskId, closedBy, comment));
+    taskIds.forEach(
+        taskId ->
+            closeOpenTask(
+                taskId, closedBy, comment, status -> !TaskRepository.isTerminalStatus(status)));
+  }
+
+  /**
+   * Cancels each of {@code taskIds} that is still undecided, leaving a decided one as it is: an
+   * access request Granted, Approved or awaiting a manual revoke still holds access at its source,
+   * and cancelling it would hide that access.
+   */
+  public void closeUndecidedTasks(List<UUID> taskIds, String closedBy, String comment) {
+    taskIds.forEach(
+        taskId ->
+            closeOpenTask(taskId, closedBy, comment, TaskRepository.OPEN_TASK_STATUSES::contains));
   }
 
   private List<UUID> findTaskIds(String processInstanceId) {
@@ -63,10 +79,11 @@ public class WorkflowTaskCloser {
     return taskIds;
   }
 
-  private void closeOpenTask(UUID taskId, String closedBy, String comment) {
+  private void closeOpenTask(
+      UUID taskId, String closedBy, String comment, Predicate<TaskEntityStatus> isClosable) {
     try {
       Task task = taskRepository.findCommittedTask(taskId);
-      if (task != null && !TaskRepository.isTerminalStatus(task.getStatus())) {
+      if (task != null && isClosable.test(task.getStatus())) {
         taskRepository.closeTask(task, closedBy, comment);
       }
     } catch (RuntimeException e) {

@@ -44,6 +44,8 @@ import org.openmetadata.service.governance.workflows.Workflow;
 import org.openmetadata.service.governance.workflows.WorkflowExpressionValidator;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowTriggeringBots;
+import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
+import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchFilters;
 import org.openmetadata.service.resources.governance.WorkflowDefinitionResource;
 import org.openmetadata.service.secrets.WorkflowSinkSecrets;
 import org.openmetadata.service.secrets.masker.WorkflowDefinitionMasker;
@@ -651,6 +653,26 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     validateBatchExecution(workflowDefinition);
     // Provider capabilities determine the entity types a sink can sync
     validateSinkEntityTypes(workflowDefinition);
+    // A periodic batch filter that is not a search query fails, or matches every entity, on each
+    // run
+    validatePeriodicBatchFilters(workflowDefinition);
+  }
+
+  /**
+   * Checked on write only, like the batch and sink rules: a stored filter that fails it still
+   * deploys, and its run reports the search error.
+   * ADR:2026-12-18-a-periodic-batch-filter-is-a-search-query-checked-on-save
+   */
+  private static void validatePeriodicBatchFilters(WorkflowDefinition workflowDefinition) {
+    if (workflowDefinition.getTrigger() instanceof PeriodicBatchEntityTriggerDefinition periodic
+        && periodic.getConfig() != null) {
+      List<String> invalid = PeriodicBatchFilters.invalidFilters(periodic.getConfig().getFilters());
+      if (!invalid.isEmpty()) {
+        throw BadRequestException.of(
+            "Workflow '%s': trigger %s must be a search query, a JSON object with a top-level \"query\", or empty"
+                .formatted(workflowDefinition.getName(), String.join(", ", invalid)));
+      }
+    }
   }
 
   /**

@@ -2769,7 +2769,7 @@ public class WorkflowDefinitionResourceIT {
     edge.put("to", "end");
 
     Map<String, Object> filters = new HashMap<>();
-    filters.put("table", "{\"and\":[{\"!!\":{\"var\":\"description\"}}]}");
+    filters.put("table", "{\"query\":{\"exists\":{\"field\":\"description\"}}}");
 
     Map<String, Object> triggerConfig = new HashMap<>();
     triggerConfig.put("entityTypes", List.of("table"));
