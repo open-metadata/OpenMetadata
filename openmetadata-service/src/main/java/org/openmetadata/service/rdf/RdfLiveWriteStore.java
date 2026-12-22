@@ -29,7 +29,11 @@ import org.openmetadata.service.rdf.rebuild.RdfLiveWritePause;
 import org.openmetadata.service.rdf.storage.RdfStorageMaintenanceException;
 import org.openmetadata.service.rdf.storage.RdfStorageUnsupportedException;
 
-/** Shared, ordered delivery and health state, with exhausted writes retained for reconciliation. */
+/**
+ * Shared, ordered delivery and health state, with exhausted writes retained for reconciliation.
+ * Writes are delivered first in, first out within their {@link RdfLiveWriteLane}, and a ready
+ * membership write before any ordered one.
+ */
 @Slf4j
 public final class RdfLiveWriteStore {
   private static final long MAX_HEALTHY_LAG_MILLIS = Duration.ofSeconds(30).toMillis();
@@ -110,7 +114,7 @@ public final class RdfLiveWriteStore {
     lockEnqueue(handle);
     long lastId = 0;
     for (final String payload : payloads) {
-      lastId = insert(handle, payload);
+      lastId = insert(handle, payload, RdfLiveWriteLane.ofPayload(payload));
     }
     handle.execute(RECORD_ENQUEUED, lastId);
   }
@@ -121,7 +125,7 @@ public final class RdfLiveWriteStore {
       throw new IllegalStateException("RDF outbox writes require an open metadata transaction");
     }
     lockEnqueue(handle);
-    handle.execute(RECORD_ENQUEUED, insert(handle, payload));
+    handle.execute(RECORD_ENQUEUED, insert(handle, payload, RdfLiveWriteLane.ofPayload(payload)));
   }
 
   /**
@@ -134,7 +138,7 @@ public final class RdfLiveWriteStore {
         TransactionIsolationLevel.READ_COMMITTED,
         handle -> {
           lockEnqueue(handle);
-          final long id = insert(handle, "");
+          final long id = insert(handle, "", RdfLiveWriteLane.ORDERED);
           retire(handle, id);
           return id;
         });
@@ -149,12 +153,14 @@ public final class RdfLiveWriteStore {
         .one();
   }
 
-  private long insert(final Handle handle, final String payload) {
+  private long insert(final Handle handle, final String payload, final RdfLiveWriteLane lane) {
     return handle
         .createUpdate(
-            "INSERT INTO rdf_live_write_queue (payload, createdAt) VALUES (:payload, :createdAt)")
+            "INSERT INTO rdf_live_write_queue (payload, createdAt, lane) "
+                + "VALUES (:payload, :createdAt, :lane)")
         .bind("payload", payload)
         .bind("createdAt", clock.millis())
+        .bind("lane", lane.code())
         .executeAndReturnGeneratedKeys("id")
         .mapTo(Long.class)
         .one();
@@ -243,9 +249,9 @@ public final class RdfLiveWriteStore {
       final Handle handle,
       final Consumer<String> write,
       final Predicate<String> supersededByALaterCopy) {
-    final Entry entry = head(handle);
     final long now = clock.millis();
-    if (entry == null || entry.nextAttemptAt() > now) {
+    final Entry entry = readyHead(handle, now);
+    if (entry == null) {
       return false;
     }
     final long ageMillis = Math.max(0, now - entry.createdAt());
@@ -390,20 +396,11 @@ public final class RdfLiveWriteStore {
                       "SELECT failureVersion > repairedVersion FROM rdf_projection_health WHERE id = 'active'")
                   .mapTo(Boolean.class)
                   .one();
-          final QueueHead head =
-              handle
-                  .createQuery(
-                      "SELECT createdAt, attempts FROM rdf_live_write_queue ORDER BY id LIMIT 1")
-                  .map(
-                      (result, context) ->
-                          new QueueHead(result.getLong("createdAt"), result.getInt("attempts")))
-                  .findOne()
-                  .orElse(null);
           // Writes held back by maintenance are late by design, not failing.
           final boolean lagging =
-              head != null
-                  && (head.attempts() > 0
-                      || clock.millis() - head.createdAt() >= MAX_HEALTHY_LAG_MILLIS)
+              RdfLiveWriteLane.BY_PRIORITY.stream()
+                      .map(lane -> head(handle, lane))
+                      .anyMatch(head -> head != null && isLagging(head))
                   && !RdfLiveWritePause.isPaused(handle, clock.millis());
           return unrepaired || lagging || compactionOverdue(handle);
         });
@@ -453,10 +450,28 @@ public final class RdfLiveWriteStore {
                 .one());
   }
 
-  private static Entry head(final Handle handle) {
+  private boolean isLagging(final Entry head) {
+    return head.attempts() > 0 || clock.millis() - head.createdAt() >= MAX_HEALTHY_LAG_MILLIS;
+  }
+
+  /**
+   * The oldest write of the first lane, in priority order, whose oldest write is due. A lane whose
+   * oldest write waits for a retry holds back only that lane, so each lane keeps its own order.
+   */
+  private static Entry readyHead(final Handle handle, final long now) {
+    return RdfLiveWriteLane.BY_PRIORITY.stream()
+        .map(lane -> head(handle, lane))
+        .filter(head -> head != null && head.nextAttemptAt() <= now)
+        .findFirst()
+        .orElse(null);
+  }
+
+  private static Entry head(final Handle handle, final RdfLiveWriteLane lane) {
     return handle
         .createQuery(
-            "SELECT id, payload, createdAt, attempts, nextAttemptAt FROM rdf_live_write_queue ORDER BY id LIMIT 1")
+            "SELECT id, payload, createdAt, attempts, nextAttemptAt FROM rdf_live_write_queue "
+                + "WHERE lane = :lane ORDER BY id LIMIT 1")
+        .bind("lane", lane.code())
         .map(
             (result, context) ->
                 new Entry(
@@ -470,6 +485,4 @@ public final class RdfLiveWriteStore {
   }
 
   private record Entry(long id, String payload, long createdAt, int attempts, long nextAttemptAt) {}
-
-  private record QueueHead(long createdAt, int attempts) {}
 }

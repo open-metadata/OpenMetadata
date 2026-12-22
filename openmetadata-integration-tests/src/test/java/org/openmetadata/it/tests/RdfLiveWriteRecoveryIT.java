@@ -45,7 +45,11 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.bootstrap.FusekiTestImage;
 import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.schema.type.EntityRelationship;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.rdf.RdfLiveWrite;
 import org.openmetadata.service.rdf.RdfLiveWriteStore;
 import org.openmetadata.service.rdf.rebuild.RdfMutation;
 import org.openmetadata.service.rdf.rebuild.ReleaseGraphs;
@@ -192,6 +196,63 @@ public class RdfLiveWriteRecoveryIT {
       fixture.assertName(entityId, "latest");
       assertFalse(fixture.primary.isDegraded());
       assertFalse(fixture.other.isDegraded());
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(RdfTestDatabase.Backend.class)
+  void aMembershipChangeIsAppliedBeforeEarlierOrderedRowsAndInItsOwnOrder(
+      final RdfTestDatabase.Backend backend) {
+    try (Fixture fixture = new Fixture(backend)) {
+      final List<String> bulk = List.of(testCase(), testCase(), testCase());
+      // A server without lanes enqueues every row, a membership edge too, in the ordered lane.
+      final String olderServerMembership =
+          change(edge(Entity.TEAM, Entity.USER, Relationship.HAS), false);
+      final EntityRelationship membership = edge(Entity.TEAM, Entity.USER, Relationship.HAS);
+      final String added = change(membership, false);
+      final String removed = change(membership, true);
+      fixture.primary.enqueueAll(bulk);
+      fixture.enqueueWithoutRecordingTheWatermark(olderServerMembership);
+      fixture.primary.enqueue(added);
+      fixture.primary.enqueue(removed);
+
+      assertEquals(
+          List.of(added, removed, bulk.get(0), bulk.get(1), bulk.get(2), olderServerMembership),
+          fixture.drain());
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(RdfTestDatabase.Backend.class)
+  void aMembershipWriteAwaitingItsRetryHoldsBackOnlyTheMembershipWritesAfterIt(
+      final RdfTestDatabase.Backend backend) {
+    try (Fixture fixture = new Fixture(backend)) {
+      final String bulk = testCase();
+      final EntityRelationship membership = edge(Entity.TEAM, Entity.USER, Relationship.HAS);
+      final String added = change(membership, false);
+      final String removed = change(membership, true);
+      fixture.primary.enqueue(bulk);
+      fixture.primary.enqueue(added);
+      fixture.primary.enqueue(removed);
+      fixture.deliverOnceFailing(added);
+
+      assertEquals(List.of(bulk), fixture.drain());
+      fixture.clock.advance(1000);
+      assertEquals(List.of(added, removed), fixture.drain());
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(RdfTestDatabase.Backend.class)
+  void aMembershipWriteAwaitingItsRetryReadsAsDegradedBehindAnOlderHealthyWrite(
+      final RdfTestDatabase.Backend backend) {
+    try (Fixture fixture = new Fixture(backend)) {
+      final String membership = change(edge(Entity.TEAM, Entity.USER, Relationship.HAS), false);
+      fixture.primary.enqueue(testCase());
+      fixture.primary.enqueue(membership);
+      fixture.deliverOnceFailing(membership);
+
+      assertTrue(fixture.other.isDegraded());
     }
   }
 
@@ -639,6 +700,24 @@ public class RdfLiveWriteRecoveryIT {
                 + "> \"value\" } }"));
   }
 
+  private static String testCase() {
+    return change(edge(Entity.TEST_SUITE, Entity.TEST_CASE, Relationship.CONTAINS), false);
+  }
+
+  private static EntityRelationship edge(
+      final String fromType, final String toType, final Relationship type) {
+    return new EntityRelationship()
+        .withFromEntity(fromType)
+        .withFromId(UUID.randomUUID())
+        .withToEntity(toType)
+        .withToId(UUID.randomUUID())
+        .withRelationshipType(type);
+  }
+
+  private static String change(final EntityRelationship edge, final boolean remove) {
+    return JsonUtils.pojoToJson(RdfLiveWrite.RelationshipChange.capture(edge, remove));
+  }
+
   private static String entity(final UUID id, final String name) {
     final Model model = ModelFactory.createDefaultModel();
     try {
@@ -707,6 +786,25 @@ public class RdfLiveWriteRecoveryIT {
 
     void apply(final String payload) {
       JsonUtils.readValue(payload, RdfMutation.class).apply(storage, NO_RELEASES);
+    }
+
+    List<String> drain() {
+      final List<String> delivered = new ArrayList<>();
+      boolean more;
+      do {
+        more = other.processNext(delivered::add);
+      } while (more);
+      return delivered;
+    }
+
+    /** Delivers one due write; {@code failing} fails, which queues it for a retry 1 s later. */
+    void deliverOnceFailing(final String failing) {
+      other.processNext(
+          payload -> {
+            if (payload.equals(failing)) {
+              throw new IllegalStateException("Fuseki temporarily unavailable");
+            }
+          });
     }
 
     String lastError() {
