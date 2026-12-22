@@ -31,12 +31,14 @@ import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateGlossary;
@@ -50,6 +52,8 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskEntityType;
+import org.openmetadata.schema.type.TaskResolution;
+import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
@@ -71,6 +75,7 @@ import org.testcontainers.containers.JdbcDatabaseContainer;
  * the test passes there regardless.
  */
 // The lock probe sees every session's waits, so the class runs in the serial global-state lane.
+@Tag(TestLane.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 @Slf4j
@@ -149,6 +154,48 @@ class TaskAssigneeCleanupConcurrentEdgeEditIT {
         extractIds(after.getAssignees()),
         "the only live assignee (the survivor) was concurrently removed, so the task must be "
             + "handed to the asset's owners, not left with zero assignees");
+  }
+
+  @Test
+  void statusApprovalCleanupPreservesACompetingDecision(TestNamespace ns) throws Exception {
+    final User reviewer = createUser(ns, "reviewer");
+    final Glossary glossary = createGlossaryOwnedBy(ns, reviewer);
+    final Task task =
+        SdkClients.adminClient()
+            .tasks()
+            .create(
+                new CreateTask()
+                    .withName(ns.prefix("status_review"))
+                    .withCategory(TaskCategory.Approval)
+                    .withType(TaskEntityType.GlossaryApproval)
+                    .withAbout("<#E::glossary::%s>".formatted(glossary.getFullyQualifiedName()))
+                    .withAssignees(List.of(reviewer.getFullyQualifiedName())));
+    final TaskResolution decision =
+        new TaskResolution()
+            .withType(TaskResolutionType.Approved)
+            .withResolvedBy(reviewer.getEntityReference())
+            .withResolvedAt(System.currentTimeMillis())
+            .withComment("Approved by the reviewer");
+    final TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    final CompletableFuture<?> cleanup =
+        tasks.executeInTransaction(
+            () -> {
+              tasks.resolveTask(task, decision, reviewer.getName());
+              // Cleanup can still see Open until the reviewer's transaction releases the row lock.
+              final var competing =
+                  async(
+                      () ->
+                          tasks.closeApprovalTasksForEntity(
+                              glossary.getEntityReference(), "admin", "Approved the glossary"));
+              awaitBlocked(competing, 1, List.of("task_entity"));
+              return competing;
+            });
+    cleanup.get(COMPLETE_WITHIN.toSeconds(), TimeUnit.SECONDS);
+
+    final Task stored = SdkClients.adminClient().tasks().get(task.getId().toString());
+    assertEquals(TaskEntityStatus.Approved, stored.getStatus());
+    assertEquals(decision.getComment(), stored.getResolution().getComment());
+    assertEquals(reviewer.getId(), stored.getResolution().getResolvedBy().getId());
   }
 
   @Test
@@ -273,7 +320,7 @@ class TaskAssigneeCleanupConcurrentEdgeEditIT {
         .pollInterval(Duration.ofMillis(50))
         .atMost(BLOCKED_WITHIN)
         .until(() -> request.isDone() || lockWaiters(tables) >= waiters);
-    assertFalse(request.isDone(), "the delete must wait for the task row lock");
+    assertFalse(request.isDone(), "cleanup must wait for the task row lock");
   }
 
   private static long lockWaiters(List<String> tables) {

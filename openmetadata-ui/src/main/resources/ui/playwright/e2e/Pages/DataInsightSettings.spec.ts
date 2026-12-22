@@ -26,7 +26,7 @@ test.describe.serial(
       await redirectToHomePage(page);
 
       const appsResponse = page.waitForResponse(
-        `/api/v1/apps?limit=12&include=non-deleted`
+        `/api/v1/apps?limit=48&include=non-deleted`
       );
 
       await settingClick(page, GlobalSettingOptions.APPLICATIONS);

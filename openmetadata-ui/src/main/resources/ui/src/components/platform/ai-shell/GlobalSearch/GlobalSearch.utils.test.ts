@@ -14,6 +14,7 @@ import { EntityFields } from '../../../../enums/AdvancedSearch.enum';
 import {
   getActiveOption,
   getAdjacentFilter,
+  getContributedLabelKeys,
   getExploreParams,
   getFacetQueryFilter,
   getKeyAction,
@@ -359,5 +360,13 @@ describe('getUsableSources', () => {
       ['chats', 'chats'],
       ['notes', 'notes'],
     ]);
+  });
+});
+
+describe('getContributedLabelKeys', () => {
+  it('has no action hint key without a query action', () => {
+    expect(
+      getContributedLabelKeys({ isScoped: false }).actionHint
+    ).toBeUndefined();
   });
 });

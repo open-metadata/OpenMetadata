@@ -1,6 +1,7 @@
 package org.openmetadata.service.search.indexes;
 
 import java.util.Map;
+import java.util.Set;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -21,6 +22,11 @@ public class McpServerIndex implements TaggableIndex, LineageIndex {
   @Override
   public String getEntityTypeName() {
     return Entity.MCP_SERVER;
+  }
+
+  @Override
+  public Set<String> getRetiredFields() {
+    return Set.of("usedByApplications");
   }
 
   public Map<String, Object> buildSearchIndexDocInternal(Map<String, Object> doc) {

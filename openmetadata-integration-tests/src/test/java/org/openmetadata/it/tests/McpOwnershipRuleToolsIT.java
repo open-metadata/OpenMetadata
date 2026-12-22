@@ -41,14 +41,15 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.tests.mcp.McpTestBase;
 import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.mcp.util.PageCursor;
 import org.openmetadata.schema.api.context.CreateContextMemory;
@@ -77,7 +78,8 @@ import org.openmetadata.service.util.ListCursors;
  * reads under test run as they do in production. The callers are those of {@link
  * OwnershipRuleCallers}.
  */
-@Isolated("Temporarily wraps the shared search repository with a fixed vector index")
+// Serial: temporarily wraps the shared search repository with a fixed vector index.
+@Tag(TestLane.SERIAL)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class McpOwnershipRuleToolsIT extends McpTestBase {
   private static final String IMPERSONATE_HEADER = "X-Impersonate-User";

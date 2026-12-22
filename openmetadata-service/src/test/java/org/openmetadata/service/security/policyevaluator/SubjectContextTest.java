@@ -31,6 +31,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.UUID;
 import org.apache.commons.lang3.tuple.ImmutablePair;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -182,6 +183,11 @@ public class SubjectContextTest {
   public void resetCache() {
     // Clear SubjectCache before each test to ensure clean state
     SubjectCache.invalidateAll();
+  }
+
+  @AfterAll
+  static void tearDownAll() {
+    TeamGraphFixture.uninstall();
   }
 
   @Test

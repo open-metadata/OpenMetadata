@@ -41,7 +41,18 @@ import { Hyperlink } from '../../../generated/type/customProperties/complexTypes
 import { KnowledgePage } from '../../../interface/knowledge-center.interface';
 import type { CustomPropertiesWidgetSettings } from './CustomPropertiesWidget/CustomPropertiesWidget.interface';
 
+import type { AIApplication } from '../../../generated/entity/ai/aiApplication';
+import type { AISkill } from '../../../generated/entity/ai/aiSkill';
+import type { LlmModel } from '../../../generated/entity/ai/llmModel';
+import type { MCPServer } from '../../../generated/entity/ai/mcpServer';
+import type { PromptTemplate } from '../../../generated/entity/ai/promptTemplate';
+
 export type ExtentionEntities = {
+  [EntityType.AI_APPLICATION]: AIApplication;
+  [EntityType.AI_SKILL]: AISkill;
+  [EntityType.LLM_MODEL]: LlmModel;
+  [EntityType.MCP_SERVER]: MCPServer;
+  [EntityType.PROMPT_TEMPLATE]: PromptTemplate;
   [EntityType.TABLE]: Table;
   [EntityType.TOPIC]: Topic;
   [EntityType.DASHBOARD]: Dashboard;
