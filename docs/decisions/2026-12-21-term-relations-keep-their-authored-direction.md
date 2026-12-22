@@ -39,19 +39,30 @@ from the wrong side.
     unrelated edit merged into an earlier same-session edit cannot re-author the relation from
     the editing term and reverse it.
   - Restore: the stored row's id, `createdBy`/`createdAt`, stored type, `sourceTermId` and
-    `authoredRelationType` are kept exactly; only status and provenance take the edited values. An
-    update carrying the stored relation id that omits status or provenance, including a PATCH, keeps
-    the stored values instead of the prepare-time defaults; an id-less relation takes the defaults.
+    `authoredRelationType` are kept exactly; only status and provenance take the edited values.
     The relation returned to the caller carries the restored id and audit fields, so an id-less edit
-    does not hand back an id that was never stored. A legacy row missing id or audit fields adopts
-    the prepared values, or the editing user and current time when there are none, so storage and
-    response agree.
-  - A restored relation is not a new addition for cardinality: approving an incoming relation from
-    its target does not count as a second outgoing relation of the presented type. A restored
-    relation whose deleted counterpart was already removed is seeded into the count as baseline when
-    the editing term is its source term, so a genuinely new relation of the same authored type still
-    counts against the limit; a restored relation without a deleted counterpart is not seeded,
-    because its stored row is still counted.
+    does not hand back an id that was never stored. A legacy row missing id or audit fields
+    adopts the prepared values, or the editing user and current time when there are none, so
+    storage and response agree.
+  - Omitted status or provenance: at prepare time on an update, including a PATCH, a relation
+    carrying a stored row's id towards the same other term under a compatible type (the stored
+    type, or its inverse in either direction) keeps the stored value for each of status and
+    provenance it omits, so defaulting cannot reset an approved relation before restore matching
+    sees it; a value carried explicitly wins. A relation with no id, a regenerated or non-matching id, a
+    different other term, or an incompatible type takes the prepare-time defaults for omitted
+    fields, even if it later restores a stored row by deleted-counterpart matching, so omission
+    without the stored id does not preserve stored status or provenance.
+  - Cardinality: a restored relation is an edit of a stored row, not a new addition, so it is
+    skipped when counting additions against both `sourceMax` and `targetMax`; approving an
+    incoming relation from its target does not count as a second outgoing relation of the
+    presented type. Deleted-counterpart rows are already deleted when cardinality is validated,
+    so a restored relation that had a deleted counterpart and was authored from the editing term
+    is seeded once into the outgoing baseline under its `authoredRelationType`, or its stored
+    type when that is absent (rows backfilled by 2.1.0), and a genuinely new outgoing relation
+    of that type in the same update still counts against `sourceMax`. An
+    added-only restored relation (matched by id, no deleted counterpart) is not seeded: its row
+    is still stored, so the existing count already includes it. No target-side baseline is
+    seeded, and a legacy row without `sourceTermId` is never seeded.
   - The RDF replay check accepts a stored row's authored triple (and its inverse form) as well
     as the stored label, so adding an inverse to a type later does not drop a relation stored
     under its authored label before the inverse existed.
