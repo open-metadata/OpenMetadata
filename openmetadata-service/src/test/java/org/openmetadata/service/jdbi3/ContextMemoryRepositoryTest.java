@@ -270,7 +270,7 @@ class ContextMemoryRepositoryTest {
         });
   }
 
-  /** Memory Reconciliation records disputes as admin, on such an install too. */
+  /** A reconciler may record disputes in-process as the system, on such an install too. */
   @Test
   void theSystemWriterResolvesTheMemoryItDisputesWhenNoAdminUserExists() {
     ContextMemory someonesPrivateMemory = memory(MemoryVisibility.PRIVATE);

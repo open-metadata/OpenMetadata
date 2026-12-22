@@ -25,9 +25,10 @@ under it would gain some of its rights.
 - No other owner is guessed. The document's owner is not one: owning the memory would keep it
   readable after the document changes hands, which the 2026-11-03 record rules out.
 - Any other writer must be a user, and an unknown one is still refused.
-- In `disputes` and `supersededBy` the system may name any memory while no user has its name:
-  Memory Reconciliation records disputes as an admin (the 2026-10-13 record). Once a user has the
-  name, that user's admin flag decides.
+- In `disputes` and `supersededBy` the system may name any memory while no user has its name. Once
+  a user has it, that user's admin flag decides. Nothing in this repository writes those fields as
+  `admin`; the rule is for a reconciler outside it, which the 2026-10-13 record has writing them as
+  an admin.
 - A soft-deleted account does not count as a user in either rule, unlike in
   `EntityRepository.answersForWrite`. It has no rights until it is restored, and counting it would
   fail extraction again on an install that deleted its `admin` user.
@@ -37,9 +38,10 @@ other reference, for owners and for provenance.
 
 ## Consequences
 Extraction works without an `admin` account, and installs that have one see no change. An ownerless
-extracted memory keeps `Entity` visibility, so listings and search show it to the document's readers
-once it is approved. An admin approves it, or the document's owner does from the document. With no
-owner, changing its content or deleting it takes an admin or a bot, while readers keep the
-description and tag edits their policies grant. A policy condition on `noOwner()` matches it. A
+extracted memory keeps `Entity` visibility, so Context Center listings show it to the document's
+readers once it is approved. A search over several indexes finds it for a non-admin only when it
+pins the document, as before. An admin approves it, or the document's owner does from the document.
+Under the seeded policies, changing its content or deleting it takes an admin or a bot, while
+readers keep their description and tag edits. A policy condition on `noOwner()` matches it. A
 conflict review whose memories and documents all lack owners opens with no assignee, and an admin
 resolves it. Revisit if the server gets a system account of its own that always exists.
