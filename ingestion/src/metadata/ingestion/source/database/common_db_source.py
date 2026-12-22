@@ -703,11 +703,8 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
             return None
         referred_column_fqns = []
         for referred_column in referred_columns:
-            col_fqn = fqn._build(  # pylint: disable=protected-access
-                referred_table_fqn, referred_column, quote=False
-            )
-            if col_fqn:
-                referred_column_fqns.append(FullyQualifiedEntityName(col_fqn))
+            column_segment = fqn.quote_name(replace_separators(referred_column))
+            referred_column_fqns.append(FullyQualifiedEntityName(f"{referred_table_fqn}.{column_segment}"))
         relationship_type = get_relationship_type(
             {**column, "referred_columns": referred_columns},
             referred_table.columns,  # referred table columns
