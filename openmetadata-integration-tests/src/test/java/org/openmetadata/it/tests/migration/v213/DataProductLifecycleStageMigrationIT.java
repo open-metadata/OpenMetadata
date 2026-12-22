@@ -22,7 +22,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.jdbi.v3.core.Handle;
+import org.jdbi.v3.core.statement.PreparedBatch;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.ScratchDatabase;
@@ -74,7 +76,7 @@ class DataProductLifecycleStageMigrationIT {
           String storedVersion = readExtension(handle, id, versionKey);
           writeEntity(handle, id, withStage(storedEntity, "DEPRECATED"));
           writeExtension(handle, id, versionKey, withStage(storedVersion, "PRODUCTION"));
-          insertOtherTypeVersion(handle, id, withStage(storedVersion, "PRODUCTION"));
+          insertVersion(handle, id, OTHER_TYPE_VERSION, withStage(storedVersion, "PRODUCTION"));
           assertThrows(
               RuntimeException.class,
               () -> JsonUtils.readValue(readEntity(handle, id), DataProduct.class),
@@ -95,6 +97,28 @@ class DataProductLifecycleStageMigrationIT {
               DataProductLifecycleStageRemoval.removeAll(handle, ScratchDatabase.dialect()),
               "a second run finds nothing left to delete");
           assertRestoredToStoredForm(handle, id, versionKey, storedEntity, storedVersion);
+        });
+  }
+
+  @Test
+  void upgradeWalksAProductWhoseHistoryIsLongerThanOneBatch(TestNamespace ns) {
+    String id = productWithAVersion(ns).getId().toString();
+
+    ScratchDatabase.withDatabase(
+        handle -> {
+          ScratchTables.create(handle, ENTITY_TABLE, EXTENSION_TABLE);
+          ScratchTables.copyRows(handle, ENTITY_TABLE, "id", List.of(id));
+          ScratchTables.copyRows(handle, EXTENSION_TABLE, "id", List.of(id));
+          String versionKey = onlyVersionKey(handle, id);
+          String staged = withStage(readExtension(handle, id, versionKey), "PRODUCTION");
+          writeExtension(handle, id, versionKey, staged);
+          insertMoreVersions(handle, id, staged, 1200);
+
+          assertEquals(
+              1201,
+              DataProductLifecycleStageRemoval.removeAll(handle, ScratchDatabase.dialect()),
+              "all 1201 snapshots are cleaned across three pages of 500 keys");
+          assertEquals(0, countWithStage(handle, id), "no snapshot of the product keeps the key");
         });
   }
 
@@ -201,16 +225,49 @@ class DataProductLifecycleStageMigrationIT {
         .execute();
   }
 
-  private static void insertOtherTypeVersion(Handle handle, String id, String json) {
+  private static void insertVersion(Handle handle, String id, String extension, String json) {
     handle
         .createUpdate(
             "INSERT INTO %s (id, extension, jsonSchema, json) VALUES (:id, :extension, :schema, %s)"
                 .formatted(EXTENSION_TABLE, jsonBind()))
         .bind("id", id)
-        .bind("extension", OTHER_TYPE_VERSION)
-        .bind("schema", "glossaryTerm")
+        .bind("extension", extension)
+        .bind("schema", extension.substring(0, extension.indexOf('.')))
         .bind("json", json)
         .execute();
+  }
+
+  /** Copies of the snapshot under keys {@code dataProduct.version.1.0 .. 1.<count-1>}. */
+  private static void insertMoreVersions(Handle handle, String id, String json, int count) {
+    PreparedBatch batch =
+        handle.prepareBatch(
+            "INSERT INTO %s (id, extension, jsonSchema, json) VALUES (:id, :extension, :schema, %s)"
+                .formatted(EXTENSION_TABLE, jsonBind()));
+    IntStream.range(0, count)
+        .forEach(
+            i ->
+                batch
+                    .bind("id", id)
+                    .bind("extension", VERSION_PREFIX + "1." + i)
+                    .bind("schema", "dataProduct")
+                    .bind("json", json)
+                    .add());
+    batch.execute();
+  }
+
+  private static int countWithStage(Handle handle, String id) {
+    String hasKey =
+        ScratchDatabase.dialect() == ConnectionType.POSTGRES
+            ? "json::jsonb #> '{lifecycleStage}' IS NOT NULL"
+            : "JSON_CONTAINS_PATH(json, 'one', '$.lifecycleStage')";
+    return handle
+        .createQuery(
+            "SELECT COUNT(*) FROM %s WHERE id = :id AND extension LIKE :prefix AND %s"
+                .formatted(EXTENSION_TABLE, hasKey))
+        .bind("id", id)
+        .bind("prefix", VERSION_PREFIX + "%")
+        .mapTo(Integer.class)
+        .one();
   }
 
   private static String jsonBind() {

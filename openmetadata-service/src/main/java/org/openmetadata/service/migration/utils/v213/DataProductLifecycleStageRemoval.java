@@ -26,12 +26,13 @@ import org.openmetadata.service.migration.utils.IdBatches;
  * version history. Only the key goes: its value is not copied into {@code entityStatus} or anywhere
  * else, because no feature ever set it on purpose.
  *
- * <p>The step walks data product ids in pages (ADR:2026-10-09-data-migration-backfills-walk-ids-
- * in-batches). Each page's snapshots are reached through the {@code entity_extension} primary key
- * {@code (id, extension)}, so the version rows of every other entity are never read; a prefix
- * {@code LIKE} on {@code extension} alone cannot use an index on PostgreSQL. Every statement
- * commits on its own and skips rows that no longer carry the key, so a run cut short resumes where
- * it stopped.
+ * <p>No statement touches more than {@link IdBatches#BATCH_SIZE} rows, whatever the size of
+ * {@code entity_extension} or of one product's history (ADR:2026-10-09-data-migration-backfills-
+ * walk-ids-in-batches). Data product ids are walked in pages; each product's snapshot keys are then
+ * walked through the {@code entity_extension} primary key {@code (id, extension)}, so the version
+ * rows of every other entity are never read. A prefix {@code LIKE} on {@code extension} alone
+ * cannot use an index on PostgreSQL. Every statement commits on its own and skips rows that no
+ * longer carry the key, so a run cut short resumes where it stopped.
  */
 @Slf4j
 public final class DataProductLifecycleStageRemoval {
@@ -47,7 +48,7 @@ public final class DataProductLifecycleStageRemoval {
   private static final String MYSQL_VERSIONS =
       """
       UPDATE entity_extension SET json = JSON_REMOVE(json, '$.lifecycleStage')
-      WHERE id IN (<ids>) AND extension LIKE :prefix
+      WHERE id = :id AND extension IN (<keys>)
         AND JSON_CONTAINS_PATH(json, 'one', '$.lifecycleStage')
       """;
   private static final String POSTGRES_LIVE =
@@ -58,8 +59,15 @@ public final class DataProductLifecycleStageRemoval {
   private static final String POSTGRES_VERSIONS =
       """
       UPDATE entity_extension SET json = json::jsonb #- '{lifecycleStage}'
-      WHERE id IN (<ids>) AND extension LIKE :prefix
+      WHERE id = :id AND extension IN (<keys>)
         AND json::jsonb #> '{lifecycleStage}' IS NOT NULL
+      """;
+  // Keyset over the primary key: one product's snapshot keys after the last one handled.
+  private static final String NEXT_VERSION_KEYS =
+      """
+      SELECT extension FROM entity_extension
+      WHERE id = :id AND extension > :after AND extension LIKE :prefix
+      ORDER BY extension LIMIT :limit
       """;
 
   private DataProductLifecycleStageRemoval() {}
@@ -79,14 +87,37 @@ public final class DataProductLifecycleStageRemoval {
   private static int removeFromPage(
       final Handle handle, final ConnectionType database, final List<String> ids) {
     final boolean mysql = database == ConnectionType.MYSQL;
-    final int live =
+    int removed =
         handle.createUpdate(mysql ? MYSQL_LIVE : POSTGRES_LIVE).bindList("ids", ids).execute();
-    final int versions =
-        handle
-            .createUpdate(mysql ? MYSQL_VERSIONS : POSTGRES_VERSIONS)
-            .bindList("ids", ids)
-            .bind("prefix", VERSION_PREFIX)
-            .execute();
-    return live + versions;
+    for (final String id : ids) {
+      removed += removeFromVersions(handle, mysql ? MYSQL_VERSIONS : POSTGRES_VERSIONS, id);
+    }
+    return removed;
+  }
+
+  private static int removeFromVersions(
+      final Handle handle, final String versionUpdate, final String id) {
+    int removed = 0;
+    List<String> keys = nextVersionKeys(handle, id, "");
+    while (!keys.isEmpty()) {
+      removed += handle.createUpdate(versionUpdate).bind("id", id).bindList("keys", keys).execute();
+      keys =
+          keys.size() < IdBatches.BATCH_SIZE
+              ? List.of()
+              : nextVersionKeys(handle, id, keys.getLast());
+    }
+    return removed;
+  }
+
+  private static List<String> nextVersionKeys(
+      final Handle handle, final String id, final String after) {
+    return handle
+        .createQuery(NEXT_VERSION_KEYS)
+        .bind("id", id)
+        .bind("after", after)
+        .bind("prefix", VERSION_PREFIX)
+        .bind("limit", IdBatches.BATCH_SIZE)
+        .mapTo(String.class)
+        .list();
   }
 }
