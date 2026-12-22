@@ -1761,6 +1761,7 @@
     "grid": "Grid",
     "group": "Group",
     "group-by": "Group by",
+    "group-by-layer": "Group by layer",
     "group-count_few": "<0>{{count}}</0> groups",
     "group-count_many": "<0>{{count}}</0> groups",
     "group-count_one": "<0>{{count}}</0> group",

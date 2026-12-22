@@ -1761,6 +1761,7 @@
     "grid": "Izgara",
     "group": "Grup",
     "group-by": "Şuna göre grupla",
+    "group-by-layer": "Katmana göre grupla",
     "group-count_few": "<0>{{count}}</0> grup",
     "group-count_many": "<0>{{count}}</0> grup",
     "group-count_one": "<0>{{count}}</0> grup",

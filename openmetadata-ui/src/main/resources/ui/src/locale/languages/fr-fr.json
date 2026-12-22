@@ -1761,6 +1761,7 @@
     "grid": "Grille",
     "group": "Groupe",
     "group-by": "Grouper par",
+    "group-by-layer": "Grouper par couche",
     "group-count_few": "<0>{{count}}</0> groupes",
     "group-count_many": "<0>{{count}}</0> de groupes",
     "group-count_one": "<0>{{count}}</0> groupe",

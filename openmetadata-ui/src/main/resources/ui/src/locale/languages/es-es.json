@@ -1761,6 +1761,7 @@
     "grid": "Cuadrícula",
     "group": "Grupo",
     "group-by": "Agrupar por",
+    "group-by-layer": "Agrupar por capa",
     "group-count_few": "<0>{{count}}</0> grupos",
     "group-count_many": "<0>{{count}}</0> de grupos",
     "group-count_one": "<0>{{count}}</0> grupo",

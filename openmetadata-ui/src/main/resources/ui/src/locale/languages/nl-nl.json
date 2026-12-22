@@ -1761,6 +1761,7 @@
     "grid": "Raster",
     "group": "Groep",
     "group-by": "Groeperen op",
+    "group-by-layer": "Groeperen per laag",
     "group-count_few": "<0>{{count}}</0> groepen",
     "group-count_many": "<0>{{count}}</0> groepen",
     "group-count_one": "<0>{{count}}</0> groep",

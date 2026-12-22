@@ -1761,6 +1761,7 @@
     "grid": "شبکه",
     "group": "گروه",
     "group-by": "گروه‌بندی بر اساس",
+    "group-by-layer": "گروه‌بندی بر اساس لایه",
     "group-count_few": "<0>{{count}}</0> گروه",
     "group-count_many": "<0>{{count}}</0> گروه",
     "group-count_one": "<0>{{count}}</0> گروه",
