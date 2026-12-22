@@ -6931,23 +6931,6 @@
                       "type": "string",
                       "default": "us"
                     },
-                    "systemMetricsJobProjectIds": {
-                      "title": "System Metrics Jobs Project IDs",
-                      "description": "Additional projects to query for BigQuery DML job history when collecting profiler system metrics. The billing project, or the profiled table's project when no billing project is configured, is always included.",
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "maxItems": 10
-                    },
-                    "systemMetricsLookbackDays": {
-                      "title": "System Metrics Lookback Days",
-                      "description": "Number of UTC calendar dates of BigQuery DML job history to collect for profiler system metrics, including the date the profiler run starts.",
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 30,
-                      "default": 2
-                    },
                     "connectionOptions": {
                       "title": "Connection Options",
                       "javaType": "org.openmetadata.schema.services.connections.database.ConnectionOptions",
@@ -38681,7 +38664,7 @@
                     },
                     "driveId": {
                       "title": "Drive ID",
-                      "description": "SharePoint drive ID. If not provided, default document library will be used",
+                      "description": "SharePoint drive (document library) ID. If not provided, every document library of the site is ingested.",
                       "type": "string"
                     },
                     "connectionOptions": {
@@ -46415,23 +46398,6 @@
                       "type": "string",
                       "default": "us"
                     },
-                    "systemMetricsJobProjectIds": {
-                      "title": "System Metrics Jobs Project IDs",
-                      "description": "Additional projects to query for BigQuery DML job history when collecting profiler system metrics. The billing project, or the profiled table's project when no billing project is configured, is always included.",
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "maxItems": 10
-                    },
-                    "systemMetricsLookbackDays": {
-                      "title": "System Metrics Lookback Days",
-                      "description": "Number of UTC calendar dates of BigQuery DML job history to collect for profiler system metrics, including the date the profiler run starts.",
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 30,
-                      "default": 2
-                    },
                     "connectionOptions": {
                       "title": "Connection Options",
                       "javaType": "org.openmetadata.schema.services.connections.database.ConnectionOptions",
@@ -78165,7 +78131,7 @@
                     },
                     "driveId": {
                       "title": "Drive ID",
-                      "description": "SharePoint drive ID. If not provided, default document library will be used",
+                      "description": "SharePoint drive (document library) ID. If not provided, every document library of the site is ingested.",
                       "type": "string"
                     },
                     "connectionOptions": {

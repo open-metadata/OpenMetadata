@@ -741,17 +741,6 @@ export interface AirflowConnectionObject {
      */
     supportsUsageExtraction?: boolean;
     /**
-     * Additional projects to query for BigQuery DML job history when collecting profiler system
-     * metrics. The billing project, or the profiled table's project when no billing project is
-     * configured, is always included.
-     */
-    systemMetricsJobProjectIds?: string[];
-    /**
-     * Number of UTC calendar dates of BigQuery DML job history to collect for profiler system
-     * metrics, including the date the profiler run starts.
-     */
-    systemMetricsLookbackDays?: number;
-    /**
      * Regex to only include/exclude tables that matches the pattern.
      *
      * Regex to only include or exclude matching tables.
@@ -2694,7 +2683,8 @@ export interface AirflowConnectionObject {
     /**
      * Specific shared drive ID to connect to
      *
-     * SharePoint drive ID. If not provided, default document library will be used
+     * SharePoint drive (document library) ID. If not provided, every document library of the
+     * site is ingested.
      */
     driveId?: string;
     /**

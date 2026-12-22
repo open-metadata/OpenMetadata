@@ -187,6 +187,7 @@ export const BETA_SERVICES = [
   DatabaseServiceType.StarRocks,
   DriveServiceType.SFTP,
   DriveServiceType.GoogleDrive,
+  DriveServiceType.SharePoint,
   DatabaseServiceType.Informix,
   DatabaseServiceType.MicrosoftAccess,
   DatabaseServiceType.QuestDB,

@@ -12,6 +12,7 @@
  */
 
 import { expect, Page, test } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { AlertClass } from '../../../support/entity/AlertClass';
 import { performAdminLogin } from '../../../utils/admin';
 import { uuid } from '../../../utils/common';
@@ -89,41 +90,51 @@ test.describe('AI mode — notification alerts live in the settings modal', () =
   });
 
   for (const theme of THEMES) {
-    test(`a notification alert opens from the modal list (${theme})`, async ({
-      page,
-    }) => {
-      await seedTheme(page, theme);
-      await openAlertsList(page);
+    test(
+      `a notification alert opens from the modal list (${theme})`,
+      migratedTo.browser(
+        'src/test/browser/alerts/ProfileNotificationAlerts.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await seedTheme(page, theme);
+        await openAlertsList(page);
 
-      const modal = page.getByTestId('ai-profile-page');
-      const row = page.getByTestId(`alert-${alert.responseData.displayName}`);
+        const modal = page.getByTestId('ai-profile-page');
+        const row = page.getByTestId(`alert-${alert.responseData.displayName}`);
 
-      await expect(row).toBeVisible();
-      await expect(
-        page.getByTestId(`alert-delete-${alert.responseData.displayName}`)
-      ).toBeEnabled();
+        await expect(row).toBeVisible();
+        await expect(
+          page.getByTestId(`alert-delete-${alert.responseData.displayName}`)
+        ).toBeEnabled();
 
-      await openAlertDetail(page, alert);
+        await openAlertDetail(page, alert);
 
-      await expect(page).toHaveURL(/\/my-data#notification\/alerts\/.+/);
-      await expect(page.getByTestId('edit-alert-btn')).toBeVisible();
-      await expect(page.getByTestId('delete-alert-btn')).toBeVisible();
+        await expect(page).toHaveURL(/\/my-data#notification\/alerts\/.+/);
+        await expect(page.getByTestId('edit-alert-btn')).toBeVisible();
+        await expect(page.getByTestId('delete-alert-btn')).toBeVisible();
 
-      await expectTheme(page, theme);
-      await expectSurfaceTheme(modal, theme);
-    });
+        await expectTheme(page, theme);
+        await expectSurfaceTheme(modal, theme);
+      }
+    );
   }
 
-  test('the classic notification alert URLs are not served', async ({
-    page,
-  }) => {
-    await page.goto('/settings/notifications/alerts', {
-      waitUntil: 'domcontentloaded',
-    });
+  test(
+    'the classic notification alert URLs are not served',
+    migratedTo.browser(
+      'src/test/browser/app-mode/AppModeShell.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await page.goto('/settings/notifications/alerts', {
+        waitUntil: 'domcontentloaded',
+      });
 
-    await expect(page.getByTestId('ai-not-found-page')).toBeVisible();
-    await expect(page.getByTestId('alerts-list-container')).not.toBeAttached();
-  });
+      await expect(page.getByTestId('ai-not-found-page')).toBeVisible();
+      await expect(
+        page.getByTestId('alerts-list-container')
+      ).not.toBeAttached();
+    }
+  );
 
   test('deletes a notification alert from the modal details view', async ({
     browser,

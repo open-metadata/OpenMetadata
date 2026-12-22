@@ -26,6 +26,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.bootstrap.ForkedServerNode;
 import org.openmetadata.it.bootstrap.ForkedServerNode.Settings;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.teams.User;
@@ -36,7 +37,7 @@ import org.openmetadata.service.security.credentials.CredentialSourceTestSupport
  * server rejects the token: the first request sent to server B, a second server in its own JVM,
  * after the response arrives is 401 with no polling, and the call took at least {@code maxStaleness}.
  */
-@Tag("multi-node")
+@Tag(TestLane.MULTI_NODE)
 @ExtendWith(TestNamespaceExtension.class)
 class RevokeWaitForPropagationIT {
   private static ForkedServerNode nodeB;
