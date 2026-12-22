@@ -189,7 +189,6 @@ const TagsPage = () => {
 
   const fetchCurrentClassification = async (fqn: string) => {
     setIsClassificationLoading(true);
-    setClassificationError('');
     try {
       const currentClassification = await getClassificationByName(fqn, {
         fields: tagClassBase.getClassificationFields(),
@@ -527,6 +526,7 @@ const TagsPage = () => {
   }, []);
 
   useEffect(() => {
+    setClassificationError('');
     /**
      * If ClassificationName is present then fetch that category
      */
@@ -871,6 +871,8 @@ const TagsPage = () => {
     </div>
   );
 
+  const deleteTagName = deleteTags.data?.name ?? '';
+
   if (isLoading) {
     return <Loader />;
   }
@@ -880,7 +882,7 @@ const TagsPage = () => {
 
   return (
     <div>
-      {classifications.length === 0 ? (
+      {classifications.length === 0 && !classificationError ? (
         classificationEmptyState
       ) : (
         <ResizableLeftPanels
@@ -900,31 +902,36 @@ const TagsPage = () => {
           secondPanel={{
             children: (
               <>
-                {classificationError && renderLoadError(classificationError)}
-                <ClassificationDetails
-                  classificationPermissions={classificationPermissions}
-                  currentClassification={currentClassification}
-                  deleteTags={deleteTags}
-                  disableEditButton={disableEditButton}
-                  handleActionDeleteTag={handleActionDeleteTag}
-                  handleAddNewTagClick={handleAddNewTagClick}
-                  handleAfterDeleteAction={handleAfterDeleteAction}
-                  handleClassificationDomainsUpdate={
-                    handleClassificationDomainsUpdate
-                  }
-                  handleEditClassificationClick={handleEditClassificationClick}
-                  handleEditTagClick={handleEditTagClick}
-                  handleToggleDisable={handleToggleDisable}
-                  handleUpdateClassification={handleUpdateClassification}
-                  isAddingTag={false}
-                  isClassificationLoading={isClassificationLoading}
-                  ref={classificationDetailsRef}
-                />
+                {classificationError ? (
+                  renderLoadError(classificationError)
+                ) : (
+                  <ClassificationDetails
+                    classificationPermissions={classificationPermissions}
+                    currentClassification={currentClassification}
+                    deleteTags={deleteTags}
+                    disableEditButton={disableEditButton}
+                    handleActionDeleteTag={handleActionDeleteTag}
+                    handleAddNewTagClick={handleAddNewTagClick}
+                    handleAfterDeleteAction={handleAfterDeleteAction}
+                    handleClassificationDomainsUpdate={
+                      handleClassificationDomainsUpdate
+                    }
+                    handleEditClassificationClick={
+                      handleEditClassificationClick
+                    }
+                    handleEditTagClick={handleEditTagClick}
+                    handleToggleDisable={handleToggleDisable}
+                    handleUpdateClassification={handleUpdateClassification}
+                    isAddingTag={false}
+                    isClassificationLoading={isClassificationLoading}
+                    ref={classificationDetailsRef}
+                  />
+                )}
 
                 <DeleteModal
-                  entityTitle={deleteTags.data?.name ?? ''}
+                  entityTitle={deleteTagName}
                   message={t('message.delete-entity-message', {
-                    entity: deleteTags.data?.name ?? '',
+                    entity: deleteTagName,
                   })}
                   open={deleteTags.state}
                   onCancel={handleCancelClassificationDelete}
