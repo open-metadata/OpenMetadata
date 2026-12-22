@@ -729,7 +729,12 @@ describe('TaskDetailPanel', () => {
     const loaded = { ...TASK, updatedAt: 1 };
     mockGetTaskById.mockResolvedValue({ data: loaded });
     const { rerender } = await act(async () =>
-      render(<TaskDetailPanel fallbackTask={loaded as unknown as Task} taskId="task-1" />)
+      render(
+        <TaskDetailPanel
+          fallbackTask={loaded as unknown as Task}
+          taskId="task-1"
+        />
+      )
     );
 
     expect(mockGetTaskById).toHaveBeenCalledTimes(1);
@@ -748,16 +753,65 @@ describe('TaskDetailPanel', () => {
     expect(mockGetTaskById).toHaveBeenCalledTimes(2);
   });
 
-  it('does not reload for a copy of the task it already has', async () => {
-    const loaded = { ...TASK, updatedAt: 1 };
-    mockGetTaskById.mockResolvedValue({ data: loaded });
+  // Two header changes can land during one reload. The first answer is already
+  // behind the second change, so the panel has to read again.
+  it('reloads again when a reload answers with an outdated copy', async () => {
+    const copyAt = (updatedAt: number, displayName: string) =>
+      ({ ...TASK, displayName, updatedAt } as unknown as Task);
+    const answers: Array<(task: Task) => void> = [];
+    mockGetTaskById.mockResolvedValueOnce({ data: copyAt(1, 'Loaded') });
     const { rerender } = await act(async () =>
-      render(<TaskDetailPanel fallbackTask={loaded as unknown as Task} taskId="task-1" />)
+      render(
+        <TaskDetailPanel fallbackTask={copyAt(1, 'Loaded')} taskId="task-1" />
+      )
+    );
+    mockGetTaskById.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answers.push((data) => resolve({ data }));
+        })
     );
 
     await act(async () =>
       rerender(
-        <TaskDetailPanel fallbackTask={{ ...loaded } as unknown as Task} taskId="task-1" />
+        <TaskDetailPanel fallbackTask={copyAt(2, 'First')} taskId="task-1" />
+      )
+    );
+    await act(async () =>
+      rerender(
+        <TaskDetailPanel fallbackTask={copyAt(3, 'Second')} taskId="task-1" />
+      )
+    );
+    // Every read in flight answers with the first change only.
+    await act(async () => {
+      answers.splice(0).forEach((answer) => answer(copyAt(2, 'First')));
+    });
+    await act(async () => {
+      answers.splice(0).forEach((answer) => answer(copyAt(3, 'Second')));
+    });
+
+    expect(screen.getByText('Second')).toBeInTheDocument();
+    expect(screen.queryByText('First')).not.toBeInTheDocument();
+  });
+
+  it('does not reload for a copy of the task it already has', async () => {
+    const loaded = { ...TASK, updatedAt: 1 };
+    mockGetTaskById.mockResolvedValue({ data: loaded });
+    const { rerender } = await act(async () =>
+      render(
+        <TaskDetailPanel
+          fallbackTask={loaded as unknown as Task}
+          taskId="task-1"
+        />
+      )
+    );
+
+    await act(async () =>
+      rerender(
+        <TaskDetailPanel
+          fallbackTask={{ ...loaded } as unknown as Task}
+          taskId="task-1"
+        />
       )
     );
 

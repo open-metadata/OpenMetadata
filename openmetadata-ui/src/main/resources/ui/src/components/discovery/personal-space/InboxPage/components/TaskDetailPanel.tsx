@@ -57,7 +57,7 @@ import {
 } from '../../../../../utils/ExtensionPointTypes';
 import ontologyExplorerClassBase from '../../../../../utils/OntologyExplorerClassBase';
 import { getPermissionErrorText } from '../../../../../utils/StringUtils';
-import { isNewerTask } from '../../../../../utils/TaskListPureUtils';
+import { isLaterUpdate } from '../../../../../utils/TaskListPureUtils';
 import {
   getTaskAboutPath,
   hasVotedInCurrentStage,
@@ -488,17 +488,29 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
 
   // Another surface can change the task while it is open here (the incident
   // page header assigns or acknowledges it). A newer copy handed in reloads the
-  // full record, so the actions shown match the workflow's stage.
-  const hasNewerFallback = isNewerTask(fallbackTask, loadedTask);
+  // full record, so the actions shown match the workflow's stage. Keyed on both
+  // timestamps, not on "is behind": a second change during a reload leaves the
+  // panel behind throughout, and must still reload.
+  const fallbackUpdatedAt = fallbackTask?.updatedAt;
+  const loadedUpdatedAt = loadedTask?.updatedAt;
   useEffect(() => {
-    if (hasNewerFallback && !isSyncingTransitions) {
+    if (
+      isLaterUpdate(fallbackUpdatedAt, loadedUpdatedAt) &&
+      !isSyncingTransitions
+    ) {
       loadTask();
       // The timeline reads the incident history from the about-entity query.
       void queryClient.invalidateQueries({
         queryKey: [TASK_ABOUT_ENTITY_QUERY_KEY],
       });
     }
-  }, [hasNewerFallback, isSyncingTransitions, loadTask, queryClient]);
+  }, [
+    fallbackUpdatedAt,
+    isSyncingTransitions,
+    loadTask,
+    loadedUpdatedAt,
+    queryClient,
+  ]);
 
   // The endpoint evaluates policy conditions (isTaskFiler) against this task, so
   // a requester who is also an assignee resolves false on their own request.
