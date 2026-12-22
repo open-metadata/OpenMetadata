@@ -174,6 +174,21 @@ describe('useAssetSelectionState', () => {
     });
   });
 
+  it('gives the quick filters the caller exclusions and the list index', () => {
+    const excludeGlossaryTerms = {
+      query: {
+        bool: { must_not: [{ term: { entityType: 'glossaryTerm' } }] },
+      },
+    };
+    const { result } = renderAssetSelectionState({
+      type: AssetsOfEntity.GLOSSARY,
+      queryFilter: excludeGlossaryTerms,
+    });
+
+    expect(result.current.assetsFilter).toEqual(excludeGlossaryTerms);
+    expect(result.current.activeFilter).toBe(SearchIndex.DATA_ASSET);
+  });
+
   it.each([
     AssetsOfEntity.DATA_PRODUCT_INPUT_PORT,
     AssetsOfEntity.DATA_PRODUCT_OUTPUT_PORT,

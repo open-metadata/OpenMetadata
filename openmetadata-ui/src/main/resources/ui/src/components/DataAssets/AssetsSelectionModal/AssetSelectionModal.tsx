@@ -53,6 +53,7 @@ export const AssetSelectionModal = ({
           onClose={onCancel}>
           <Dialog.Content>
             <AssetSelectionContentBody
+              activeFilter={state.activeFilter}
               aggregations={state.aggregations}
               assetJobResponse={state.assetJobResponse}
               assetsFilter={state.assetsFilter}
