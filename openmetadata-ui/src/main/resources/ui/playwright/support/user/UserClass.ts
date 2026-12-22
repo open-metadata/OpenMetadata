@@ -18,6 +18,7 @@ import {
   SYSTEM_POLICY_NAMES,
 } from '../../constant/permission';
 import {
+  assertFulfilled,
   deleteFixtureEntity,
   okJson,
   withNotFoundRetry,
@@ -254,8 +255,10 @@ export class UserClass {
   }
 
   async delete(apiContext: APIRequestContext, hardDelete = true) {
+    // One failed delete must not strand the rest, or the user.
+    const results: PromiseSettledResult<unknown>[] = [];
     for (const entity of this.accessControlEntities) {
-      await entity.delete(apiContext);
+      results.push(...(await Promise.allSettled([entity.delete(apiContext)])));
     }
     this.accessControlEntities = [];
 
@@ -263,6 +266,7 @@ export class UserClass {
       apiContext,
       `/api/v1/users/${this.responseData.id}?recursive=false&hardDelete=${hardDelete}`
     );
+    assertFulfilled(results);
 
     return response.body;
   }
