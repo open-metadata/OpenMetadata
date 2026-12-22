@@ -70,6 +70,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Lists;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.Tags;
@@ -4163,12 +4164,12 @@ public class SearchRepository {
         .withFieldsDeleted(listOrEmpty(change.getFieldsDeleted()).stream().filter(kept).toList());
   }
 
-  @com.google.common.annotations.VisibleForTesting
+  @VisibleForTesting
   void useInheritedReferences(final InheritedReferenceReconciler reconciler) {
     inheritedReferences = reconciler;
   }
 
-  @com.google.common.annotations.VisibleForTesting
+  @VisibleForTesting
   void useChildChunkAccess(final ChildChunkAccessRefresh refresh) {
     childChunkAccess = refresh;
   }
@@ -4181,7 +4182,7 @@ public class SearchRepository {
   // A nested glossary term is matched by no parent field of a term above its parent, so the chunk
   // refresh that lists a parent's children misses it; its chunks are refreshed from the pages the
   // reconcile wrote. The other hierarchies' children carry every ancestor's id.
-  @com.google.common.annotations.VisibleForTesting
+  @VisibleForTesting
   Consumer<List<EntityReference>> nestedChunkRefresh(
       final InheritedReferenceReconciler.Reconcile reconcile) {
     return Entity.GLOSSARY_TERM.equals(reconcile.parentType())
