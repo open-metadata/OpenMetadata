@@ -14,10 +14,10 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.sso.MockHttp;
@@ -29,6 +29,7 @@ import org.openmetadata.it.sso.config.SsoServer;
 import org.openmetadata.it.sso.oidc.MockOidcIdentity;
 import org.openmetadata.it.sso.oidc.MockOidcProvider;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.security.ClientType;
@@ -45,7 +46,7 @@ import org.openmetadata.service.security.saml.MockSamlIdp;
  * Nothing is written to the database on the client's behalf. The same connection is made with the
  * server's password form, through an LDAP directory and through a SAML identity provider.
  */
-@Isolated
+@Tag(TestLane.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 class SsoMcpClientProfilesIT extends McpSignInTestBase {

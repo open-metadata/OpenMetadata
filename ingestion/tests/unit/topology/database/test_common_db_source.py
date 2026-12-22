@@ -279,35 +279,38 @@ class TestPrepareForeignConstraintsReferredSchema:
         assert result is None
         assert len(source.context.get_global.return_value.foreign_tables) == 1
 
-    def test_referred_table_with_dot_is_looked_up_by_its_quoted_fqn(self, source):
-        """A Postgres table named "my.parent" is stored as svc.db.public."my.parent", so the
-        lookup and the referred column FQN must quote the table name."""
+    @pytest.mark.parametrize(
+        ("referred_table", "catalog_table_segment"),
+        [
+            ("my.parent", '"my.parent"'),
+            ('a"b', "a__reserved__quote__b"),
+            ('a."b"', '"a.__reserved__quote__b__reserved__quote__"'),
+        ],
+        ids=["dot", "quote", "dot-and-quotes"],
+    )
+    def test_foreign_key_resolves_catalog_table_name(self, source, referred_table, catalog_table_segment):
+        catalog_fqn = f"test_service.test_db.public.{catalog_table_segment}"
         mock_referred_table = MagicMock(spec=Table)
         mock_referred_table.columns = [Column(name="id", dataType=DataType.INT)]
-        source.metadata.get_by_name.return_value = mock_referred_table
+        catalog = {catalog_fqn: mock_referred_table}
+        source.metadata.get_by_name.side_effect = lambda **kwargs: catalog.get(kwargs["fqn"])
 
-        with patch(
-            "metadata.ingestion.source.database.common_db_source.get_relationship_type",
-            return_value=None,
-        ):
-            result = source._prepare_foreign_constraints(
-                supports_database=False,
-                column={
-                    "referred_schema": "public",
-                    "referred_table": "my.parent",
-                    "referred_columns": ["id"],
-                    "constrained_columns": ["parent_id"],
-                },
-                table_name="child",
-                schema_name="public",
-                db_name="test_db",
-                columns=MOCK_COLUMNS,
-            )
+        result = source._prepare_foreign_constraints(
+            supports_database=False,
+            column={
+                "referred_schema": "public",
+                "referred_table": referred_table,
+                "referred_columns": ["id"],
+                "constrained_columns": ["id"],
+            },
+            table_name="child",
+            schema_name="public",
+            db_name="test_db",
+            columns=MOCK_COLUMNS,
+        )
 
-        source.metadata.get_by_name.assert_called_once_with(entity=Table, fqn='test_service.test_db.public."my.parent"')
-        assert [model_str(column) for column in result.referredColumns] == [
-            'test_service.test_db.public."my.parent".id'
-        ]
+        assert result is not None
+        assert [model_str(column) for column in result.referredColumns] == [f"{catalog_fqn}.id"]
 
 
 LIMITS_COLUMNS = [
