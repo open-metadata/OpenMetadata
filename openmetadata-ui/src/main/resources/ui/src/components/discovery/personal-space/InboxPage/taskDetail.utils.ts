@@ -366,7 +366,11 @@ const describeIncident = (
     // Severity sits in the asset card's tiles, beside the failing test.
     rows: getCommonRows(task, t),
     callout: payload.failureReason
-      ? { label: t('label.failure-comment'), text: payload.failureReason }
+      ? {
+          label: t('label.failure-comment'),
+          text: payload.failureReason,
+          tone: 'error',
+        }
       : undefined,
   };
 };

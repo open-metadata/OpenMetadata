@@ -187,20 +187,6 @@ Location used to query job history for usage and profiler system metrics. Enter 
 $$
 
 $$section
-### System Metrics Jobs Project IDs $(id="systemMetricsJobProjectIds")
-
-Add up to 10 projects that submit DML to tables profiled by this service. The billing project is always queried, or the table's project when no billing project is set. An empty list keeps this default. Duplicate projects are queried once. Jobs submitted in other regions are outside this scope.
-
-The profiler identity needs `bigquery.jobs.listAll` in every project it reads and `bigquery.jobs.create` in the project where it runs the query. The configured billing project and service account impersonation continue to control query execution. [BigQuery JOBS view permissions](https://cloud.google.com/bigquery/docs/information-schema-jobs#required_permissions)
-$$
-
-$$section
-### System Metrics Lookback Days $(id="systemMetricsLookbackDays")
-
-Number of UTC calendar dates, from 1 to 30, to scan for DML jobs when computing system metrics. The default is 2, which covers the current UTC date and the one before it. Use a longer window if you profile less often.
-$$
-
-$$section
 ### Cost Per TiB $(id="costPerTB")
 
 The cost (in USD) per tebibyte (TiB) of data processed during BigQuery usage analysis. This value is used to estimate query costs when analyzing usage metrics from `INFORMATION_SCHEMA.JOBS_BY_PROJECT`.
