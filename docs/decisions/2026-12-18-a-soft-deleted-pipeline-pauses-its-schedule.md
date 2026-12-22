@@ -29,7 +29,9 @@ the schedule from the flag it is given. Airflow and Argo already did; the Kubern
 the CronJob's current state, so it now sets `suspend` from the flag too. The pipeline is loaded
 after the commit, so a restore that also disables it keeps it paused. A pause only applies to a
 pipeline that is still deleted when it is loaded, and a resume to one that is not, so a late call
-from an earlier request rarely undoes a later one; one already at the runner can still land last.
+from an earlier request is skipped. One already at the runner can still land after a later
+delete or restore's own call, so after every runner call the pipeline is loaded again and, if its
+deleted state changed meanwhile, the schedule is set to match it.
 
 ## Consequences
 

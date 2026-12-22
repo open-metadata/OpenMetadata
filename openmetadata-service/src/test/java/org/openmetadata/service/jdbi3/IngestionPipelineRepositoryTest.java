@@ -36,6 +36,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -79,6 +81,7 @@ import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.sdk.RunOptions;
 import org.openmetadata.sdk.exception.IngestionRunnerUnavailableException;
@@ -436,6 +439,44 @@ class IngestionPipelineRepositoryTest {
     scheduleRepository.syncSchedule(restored.getId(), false);
 
     verify(runner, never()).toggleIngestion(any());
+  }
+
+  @Test
+  void aPauseThatReachesTheRunnerAfterARestoreHasResumedIsUndone() {
+    final PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    final IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    final AtomicReference<IngestionPipeline> stored =
+        new AtomicReference<>(
+            createBasicPipeline()
+                .withId(UUID.randomUUID())
+                .withEnabled(true)
+                .withDeployed(true)
+                .withDeleted(true));
+    final UUID id = stored.get().getId();
+    doAnswer(invocation -> JsonUtils.deepCopy(stored.get(), IngestionPipeline.class))
+        .when(scheduleRepository)
+        .get(isNull(), eq(id), any(Fields.class), any(Include.class), anyBoolean());
+    final AtomicBoolean scheduleRunning = new AtomicBoolean(true);
+    final AtomicBoolean pauseInFlight = new AtomicBoolean(true);
+    doAnswer(
+            invocation -> {
+              final boolean resume =
+                  !Boolean.TRUE.equals(invocation.<IngestionPipeline>getArgument(0).getEnabled());
+              if (!resume && pauseInFlight.getAndSet(false)) {
+                // While the pause is at the runner, a restore commits and its resume lands first.
+                stored.set(
+                    JsonUtils.deepCopy(stored.get(), IngestionPipeline.class).withDeleted(false));
+                scheduleRepository.syncSchedule(id, true);
+              }
+              scheduleRunning.set(resume);
+              return new PipelineServiceClientResponse().withCode(200);
+            })
+        .when(runner)
+        .toggleIngestion(any());
+
+    scheduleRepository.syncSchedule(id, false);
+
+    assertTrue(scheduleRunning.get(), "the restored pipeline's schedule ends up running");
   }
 
   @Test

@@ -770,7 +770,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
           cronOMJob.put("spec", spec);
         }
         // Set from the flag given, not flipped from the job's state, so a repeat is a no-op.
-        boolean resume = !Boolean.TRUE.equals(ingestionPipeline.getEnabled());
+        final boolean resume = !Boolean.TRUE.equals(ingestionPipeline.getEnabled());
         spec.put("suspend", !resume);
 
         executeWithRetry(
@@ -797,7 +797,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
               () ->
                   batchApi.readNamespacedCronJob(cronJobName, k8sConfig.getNamespace()).execute());
 
-      boolean resume = !Boolean.TRUE.equals(ingestionPipeline.getEnabled());
+      final boolean resume = !Boolean.TRUE.equals(ingestionPipeline.getEnabled());
       cronJob.getSpec().setSuspend(!resume);
 
       executeWithRetry(

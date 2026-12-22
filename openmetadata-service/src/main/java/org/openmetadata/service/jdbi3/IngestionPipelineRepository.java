@@ -1196,25 +1196,27 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   @Override
   protected void postRestore(IngestionPipeline entity) {
     super.postRestore(entity);
-    UUID id = entity.getId();
+    final UUID id = entity.getId();
     PostCommitActionQueue.runOrDefer(() -> syncSchedule(id, true));
   }
 
   /**
    * Loads the pipeline as written, so a restore that also disables it sees the new flag, and with
    * its service, which runners like Argo name the schedule after. A pause that starts after a later
-   * restore, or a resume after a later delete, finds the other state and does nothing; one already
-   * at the runner can still land last. A load that fails is logged and never fails the delete or
-   * the restore.
+   * restore, or a resume after a later delete, finds the other state and does nothing. A call made
+   * is followed by another load: a delete or restore that committed while it was at the runner may
+   * have had its own call land first, so the other state is set again. A load that fails is logged
+   * and never fails the delete or the restore.
    * ADR:2026-12-18-a-soft-deleted-pipeline-pauses-its-schedule
    */
   void syncSchedule(UUID id, boolean running) {
     if (hasRunner()) {
       try {
-        IngestionPipeline pipeline =
+        final IngestionPipeline pipeline =
             get(null, id, new Fields(Set.of(Entity.FIELD_SERVICE)), Include.ALL, false);
-        if (running != Boolean.TRUE.equals(pipeline.getDeleted())) {
-          setScheduleRunning(pipeline, running);
+        if (running != Boolean.TRUE.equals(pipeline.getDeleted())
+            && setScheduleRunning(pipeline, running)) {
+          syncSchedule(id, !running);
         }
       } catch (RuntimeException e) {
         // Broad on purpose: any failure here, even a bug in a runner client, must not fail the
@@ -1233,11 +1235,12 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
    * enabled} flag is left as it is, so a restore knows to resume; a runner that is down or does not
    * know the pipeline leaves the schedule as it was. A cascade calls this again for pipelines
    * already paused or restored; every runner sets the schedule from the flag it is given, so a
-   * repeat changes nothing.
+   * repeat changes nothing. Returns whether the runner was called.
    */
-  void setScheduleRunning(IngestionPipeline pipeline, boolean running) {
-    if (isPausable(pipeline)) {
-      String failure = toggleSchedule(pipeline, running);
+  boolean setScheduleRunning(IngestionPipeline pipeline, boolean running) {
+    final boolean pausable = isPausable(pipeline);
+    if (pausable) {
+      final String failure = toggleSchedule(pipeline, running);
       if (failure != null) {
         LOG.warn(
             "Could not {} the schedule of ingestion pipeline [{}]: {}",
@@ -1246,11 +1249,12 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
             failure);
       }
     }
+    return pausable;
   }
 
   private boolean hasRunner() {
     // The factory wraps every client, the no-op one included, in a metered client.
-    PipelineServiceClientInterface client =
+    final PipelineServiceClientInterface client =
         pipelineServiceClient instanceof MeteredPipelineServiceClient metered
             ? metered.getDecoratedClient()
             : pipelineServiceClient;
@@ -1269,10 +1273,10 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     String failure;
     try {
       // toggleIngestion sets the schedule from the enabled flag it is given, so give it a copy.
-      PipelineServiceClientResponse response =
+      final PipelineServiceClientResponse response =
           pipelineServiceClient.toggleIngestion(
               JsonUtils.deepCopy(pipeline, IngestionPipeline.class).withEnabled(!running));
-      boolean ok = response != null && Integer.valueOf(200).equals(response.getCode());
+      final boolean ok = response != null && Integer.valueOf(200).equals(response.getCode());
       failure = ok ? null : "runner replied " + (response == null ? null : response.getReason());
     } catch (RuntimeException e) {
       failure = e.toString();
