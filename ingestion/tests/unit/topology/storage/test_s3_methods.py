@@ -329,6 +329,25 @@ class TestGetSampleFilePath:
         assert len(result) == MAX_SAMPLE_FILES
         assert set(result) <= set(keys)
 
+    @pytest.mark.parametrize(
+        "first_size, expected",
+        [(0, ["data/full.json.gz"]), (20, ["data/first.json", "data/full.json.gz"])],
+    )
+    def test_skips_unrelated_page_and_resumes_matching_exports(self, first_size, expected):
+        source = _make_s3_source()
+        entry = MetadataEntry(dataPath="data", structureFormat="json")
+        source.s3_client.list_objects_v2.side_effect = [
+            {
+                "Contents": [{"Key": "data/first.json", "Size": first_size}],
+                "IsTruncated": True,
+                "NextContinuationToken": "two",
+            },
+            {"Contents": [{"Key": "data/events.log"}], "IsTruncated": True, "NextContinuationToken": "three"},
+            {"Contents": [{"Key": "data/full.json.gz"}]},
+        ]
+
+        assert list(source._get_sample_file_paths("bucket", entry)) == expected
+
 
 class TestGetColumnsFromSamples:
     """StorageServiceSource._get_columns_from_samples — reads the first sample that yields columns."""

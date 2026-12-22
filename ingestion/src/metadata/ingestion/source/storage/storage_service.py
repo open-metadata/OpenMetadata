@@ -106,15 +106,28 @@ def iter_schema_sample_keys(
     """Select samples from bounded listing batches and fetch later batches only on demand."""
     continuation = None
     found_samples = False
+    seen_format_match = False
     try:
         for _ in range(max_batches):
             objects, continuation = fetch_batch(continuation)
-            eligible = [
-                key
-                for key, size in objects
-                if key and size != 0 and not key.endswith(KEY_SEPARATOR) and not is_excluded_artifact(key)
-            ]
-            candidates = sample_key_candidates(eligible, structure_format)
+            eligible: list[str] = []
+            empty: list[str] = []
+            for key, size in objects:
+                if not key or key.endswith(KEY_SEPARATOR) or is_excluded_artifact(key):
+                    continue
+                if size == 0:
+                    empty.append(key)
+                else:
+                    eligible.append(key)
+
+            # Empty exports identify the format even though they cannot supply columns.
+            # Once a match exists, a later log must not define the table's schema.
+            matches = sample_key_candidates(eligible, structure_format, allow_fallback=False)
+            if not seen_format_match:
+                seen_format_match = bool(
+                    matches or sample_key_candidates(empty, structure_format, allow_fallback=False)
+                )
+            candidates = matches if seen_format_match else eligible
             if candidates:
                 found_samples = True
                 yield from pick_sample_keys(candidates)

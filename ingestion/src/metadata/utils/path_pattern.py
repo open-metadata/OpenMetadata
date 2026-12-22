@@ -67,15 +67,14 @@ def infer_structure_format(key: str) -> str | None:
     return None
 
 
-def sample_key_candidates(keys: list[str], structure_format: str | None) -> list[str]:
-    """Keys to sample a schema from: those with the exact extension, else those of the
-    same format (a glob infers "json" for *.json.gz), else all keys."""
+def sample_key_candidates(keys: list[str], structure_format: str | None, *, allow_fallback: bool = True) -> list[str]:
+    """Prefer the exact extension, then the same format (e.g. *.json.gz), then optionally all keys."""
+    fallback = keys if allow_fallback else []
     fmt = (structure_format or "").strip().lower()
     if not fmt:
-        return keys
+        return fallback
     exact = [key for key in keys if key.lower().endswith(f".{fmt}")]
-    same_format = [key for key in keys if infer_structure_format(key) == fmt]
-    return exact or same_format or keys
+    return exact or [key for key in keys if infer_structure_format(key) == fmt] or fallback
 
 
 def pick_sample_keys(keys: list[str]) -> list[str]:

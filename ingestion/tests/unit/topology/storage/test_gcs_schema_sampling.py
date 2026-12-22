@@ -37,7 +37,12 @@ EXPECTED_COLUMNS = ["year", "order_id", "amount"]
 
 
 @pytest.fixture
-def sample_schema(monkeypatch):
+def opened_keys():
+    return []
+
+
+@pytest.fixture
+def sample_schema(monkeypatch, opened_keys):
     client = Client(project=PROJECT, credentials=AnonymousCredentials())
     source = GcsSource.__new__(GcsSource)
     source.gcs_clients = SimpleNamespace(storage_client=SimpleNamespace(clients={PROJECT: client}))
@@ -76,7 +81,9 @@ def sample_schema(monkeypatch):
         def open_object(path, mode):
             assert mode == "rb"
             assert path.startswith(f"gs://{BUCKET}/")
-            return BytesIO(objects[path.removeprefix(f"gs://{BUCKET}/")])
+            key = path.removeprefix(f"gs://{BUCKET}/")
+            opened_keys.append(key)
+            return BytesIO(objects[key])
 
         monkeypatch.setattr(client._connection, "api_request", list_objects)
         monkeypatch.setattr("gcsfs.GCSFileSystem", lambda **_: SimpleNamespace(open=open_object))
@@ -116,6 +123,35 @@ def test_gcs_sampling_recovers_columns_after_initial_window(sample_schema, page_
 
 def test_gcs_sampling_recovers_when_initial_window_has_no_candidates(sample_schema):
     objects = {**success_markers(1000), POPULATED_KEY: POPULATED_EXPORT}
+
+    columns, offsets, source = sample_schema(objects, 1000)
+
+    assert columns == EXPECTED_COLUMNS
+    assert offsets == [0, 1000]
+    assert not source.status.warnings
+
+
+def test_gcs_sampling_ignores_json_log_after_empty_matching_exports(sample_schema, opened_keys):
+    log_key = "orders/year=2026/debug.log"
+    objects = {**empty_exports_and_markers(500), log_key: b'{"log_only": true}\n'}
+
+    columns, offsets, source = sample_schema(objects, 1000)
+
+    assert columns == ["year"]
+    assert offsets == [0, 1000]
+    assert opened_keys and log_key not in opened_keys
+    assert not source._listing_incomplete
+    assert any(
+        "No columns could be inferred" in warning.get(f"{BUCKET}/orders", "") for warning in source.status.warnings
+    )
+
+
+def test_gcs_sampling_keeps_fallback_when_no_export_matches(sample_schema):
+    objects = {
+        **success_markers(999),
+        "orders/year=2022/empty.log.gz": EMPTY_EXPORT,
+        "orders/year=2026/export.log": b'{"order_id": 42, "amount": 12.50}\n',
+    }
 
     columns, offsets, source = sample_schema(objects, 1000)
 
