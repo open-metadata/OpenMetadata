@@ -1,13 +1,20 @@
-import type { ReactNode } from 'react';
+import type {
+  ButtonHTMLAttributes,
+  ReactElement,
+  ReactNode,
+  Ref,
+  RefAttributes,
+} from 'react';
 import type { Placement } from 'react-aria';
-import { useFocusable } from 'react-aria';
+import { mergeProps, useFocusable } from 'react-aria';
 import type {
   ButtonProps as AriaButtonProps,
   PressEvent,
   TooltipProps as AriaTooltipProps,
   TooltipTriggerComponentProps as AriaTooltipTriggerComponentProps,
 } from 'react-aria-components';
-import { forwardRef, isValidElement, useRef } from 'react';
+import { mergeRefs } from '@react-aria/utils';
+import { cloneElement, forwardRef, isValidElement, useRef } from 'react';
 import {
   Button as AriaButton,
   OverlayArrow as AriaOverlayArrow,
@@ -21,9 +28,9 @@ import { cx } from '@/utils/cx';
 // a <div> containing a <button>). Tooltip only inspects the top-level element type;
 // wrapping such a container would produce a button-in-button (invalid HTML / a11y).
 // The caller is responsible for ensuring the direct child has no interactive descendants.
-// 'button' is intentionally excluded: react-aria's hover system attaches via
-// cloneElement and does not reliably fire on native buttons. Wrapping in an
-// AriaButton ensures the tooltip trigger uses react-aria's own useHover/usePress.
+// 'button' is excluded: a native button gets the trigger's hover and focus
+// handlers through NativeButtonTrigger instead of a wrapping AriaButton, which
+// would nest one button inside another.
 const NATIVELY_FOCUSABLE_HTML = new Set([
   'a',
   'details',
@@ -134,7 +141,7 @@ interface TooltipProps
 // development-only check calls getComputedStyle and throws when the span is
 // rendered into a collection's window-less document (a disabled button in the
 // Tabs `actions` slot). Unfocusable spans drop the tabIndex so nothing,
-// including antd FocusTrap.restoreFocus(), can reach them.
+// including a focus trap restoring focus, can reach them.
 const SpanTrigger = ({
   children,
   className,
@@ -158,6 +165,28 @@ const SpanTrigger = ({
       {children}
     </span>
   );
+};
+
+// A native <button> child is the trigger itself: useFocusable reads
+// TooltipTrigger's FocusableContext (hover, focus, aria, ref) and the handlers
+// are merged onto the button, chained with its own. Wrapping it in an
+// AriaButton instead would nest a button inside a button.
+type NativeButtonProps = ButtonHTMLAttributes<HTMLButtonElement> &
+  RefAttributes<HTMLButtonElement>;
+
+const NativeButtonTrigger = ({
+  children,
+}: {
+  children: ReactElement<NativeButtonProps>;
+}) => {
+  const ref = useRef<HTMLButtonElement>(null);
+  const { focusableProps } = useFocusable({}, ref);
+  const childRef = (children as { ref?: Ref<HTMLButtonElement> }).ref;
+
+  return cloneElement(children, {
+    ...mergeProps(focusableProps, children.props),
+    ref: mergeRefs(ref, childRef),
+  });
 };
 
 /**
@@ -198,8 +227,8 @@ export const Tooltip = ({
 
   // A disabled control fires no pointer or focus events, so react-aria never
   // opens the tooltip on it - precisely backwards for the common case, where
-  // the tooltip exists to explain *why* the control is disabled. antd wrapped
-  // disabled children in its own listener element for this reason.
+  // the tooltip exists to explain *why* the control is disabled. The span
+  // wrapper below gives disabled children a listener element for this reason.
   const isDisabledChild =
     isValidElement<{ isDisabled?: boolean; disabled?: boolean }>(children) &&
     Boolean(children.props.isDisabled ?? children.props.disabled);
@@ -221,8 +250,19 @@ export const Tooltip = ({
     }
     const type = children.type;
 
-    return typeof type === 'string' && !NATIVELY_FOCUSABLE_HTML.has(type);
+    return (
+      typeof type === 'string' &&
+      type !== 'button' &&
+      !NATIVELY_FOCUSABLE_HTML.has(type)
+    );
   })();
+
+  const nativeButtonChild =
+    !shouldWrap &&
+    isValidElement<NativeButtonProps>(children) &&
+    children.type === 'button'
+      ? children
+      : null;
 
   const disabledWrapClassName =
     // No `w-max`: that pinned the wrapper to max-content, so a disabled
@@ -266,6 +306,8 @@ export const Tooltip = ({
         {children}
       </AriaButton>
     )
+  ) : nativeButtonChild ? (
+    <NativeButtonTrigger>{nativeButtonChild}</NativeButtonTrigger>
   ) : (
     children
   );

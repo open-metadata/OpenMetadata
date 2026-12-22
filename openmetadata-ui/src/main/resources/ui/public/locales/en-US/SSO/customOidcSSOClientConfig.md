@@ -27,7 +27,7 @@ $$section
 - **Example:** https://auth.yourcompany.com or https://login.microsoftonline.com/tenant-id
 - **Why it matters:** OpenMetadata uses this to discover OIDC endpoints and validate tokens.
 - **Required:** Yes
-- **Note:** Must be publicly accessible and return valid OIDC discovery document at `/.well-known/openid_configuration`
+- **Note:** Must be publicly accessible and return valid OIDC discovery document at `/.well-known/openid-configuration`
 $$
 
 $$section

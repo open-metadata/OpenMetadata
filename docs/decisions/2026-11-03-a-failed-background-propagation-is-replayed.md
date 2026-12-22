@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-03 (initial) · v2 2026-12-10 (a script error is not replayed) · v3 2026-12-14 (a task that skipped documents on version conflicts, or was cancelled, is replayed; what a replay is built from; what is bounded)
 - **Deciders:** Ram Narayan Balaji
-- **Guard:** `InheritedFieldPropagationCheckTest`, `ElasticSearchChildUpdateStatusTest`, `OpenSearchChildUpdateStatusTest`, `SearchRepositoryBehaviorTest`, `InheritedFieldPropagationRecoveryIT`, `InheritedFieldPropagationConflictIT`
+- **Guard:** `InheritedFieldPropagationCheckTest`, `ElasticSearchChildUpdateStatusTest`, `OpenSearchChildUpdateStatusTest`, `SearchRepositoryBehaviorTest`, `InheritedFieldPropagationRecoveryIT`, `InheritedFieldPropagationConflictIT`, `InheritedDomainReplayVisibilityIT`
 - **Related:** #31112 (inherited-field propagation runs as a background update-by-query), #40249 (a blank script replayed into the compile-rate limit)
 
 ## Context

@@ -17,7 +17,6 @@ import {
   FeaturedIcon,
   Owner,
   Tooltip,
-  TooltipTrigger,
 } from '@openmetadata/ui-core-components';
 import {
   Activity,
@@ -115,6 +114,7 @@ import RetentionPeriod, {
 import ContractLatestResultBadge from '../../DataContract/ContractLatestResultBadge/ContractLatestResultBadge';
 import { EntityPageTitle } from '../../Entity/EntityPageTitle/EntityPageTitle';
 import { EntityStatusBadge } from '../../Entity/EntityStatusBadge/EntityStatusBadge.component';
+import { useLifecycleManageMenu } from '../../Entity/EntityStatusBadge/useLifecycleManageMenu';
 import { LearningIcon } from '../../Learning/LearningIcon/LearningIcon.component';
 import IconColorModal from '../../Modals/IconColorModal/IconColorModal';
 import ChangeRequestsIndicator from '../../PendingChanges/ChangeRequestsIndicator.component';
@@ -132,6 +132,11 @@ import {
   DataAssetsWithFollowersField,
   EntitiesWithDomainField,
 } from './DataAssetsHeader.interface';
+import {
+  lifecycleRequestsOrNone,
+  lifecycleStatusOf,
+  listOrEmpty,
+} from './DataAssetsHeader.utils';
 import { FollowStarIcon } from './FollowStarIcon.component';
 import { StatItem } from './StatItem.component';
 import { TableUsageStrip } from './TableUsageStrip';
@@ -181,6 +186,7 @@ export const DataAssetsHeader = ({
   onProfilerSettingUpdate,
   onUpdateRetentionPeriod,
   extraDropdownContent,
+  lifecycleRequests,
   badge,
   headerActions,
   isDqAlertSupported = false,
@@ -317,11 +323,21 @@ export const DataAssetsHeader = ({
         entityId={dataAsset.id}
         entityType={entityType}
         fqn={dataAsset.fullyQualifiedName}
+        requestTaskId={lifecycleRequests?.pending?.taskId}
+        requestedStage={lifecycleRequests?.pending?.stage}
         showDivider={false}
         status={entityStatus}
       />
     ) : null;
-  }, [entityType, dataAsset]);
+  }, [entityType, dataAsset, lifecycleRequests]);
+
+  // The menu closes itself on an action, so the hook has nothing to close.
+  const lifecycleMenu = useLifecycleManageMenu(
+    lifecycleStatusOf(dataAsset),
+    lifecycleRequestsOrNone(lifecycleRequests),
+    noop,
+    getEntityName(dataAsset)
+  );
 
   const dqFailureAlert = useMemo(() => {
     const shouldRender =
@@ -685,18 +701,16 @@ export const DataAssetsHeader = ({
           disableRunAgentsButtonMessage ??
           t('message.trigger-auto-pilot-application')
         }>
-        <TooltipTrigger>
-          <Button
-            color="primary"
-            data-testid="trigger-auto-pilot-application-button"
-            iconLeading={Trigger}
-            isDisabled={disableRunAgentsButton}
-            isLoading={isLoading}
-            size="sm"
-            onPress={triggerTheAutoPilotApplication}>
-            {t('label.trigger-entity', { entity: t('label.auto-pilot') })}
-          </Button>
-        </TooltipTrigger>
+        <Button
+          color="primary"
+          data-testid="trigger-auto-pilot-application-button"
+          iconLeading={Trigger}
+          isDisabled={disableRunAgentsButton}
+          isLoading={isLoading}
+          size="sm"
+          onPress={triggerTheAutoPilotApplication}>
+          {t('label.trigger-entity', { entity: t('label.auto-pilot') })}
+        </Button>
       </Tooltip>
     );
   }, [
@@ -719,22 +733,20 @@ export const DataAssetsHeader = ({
     }
 
     return (
-      <Tooltip placement="bottom" title={t('label.source-url')}>
-        <TooltipTrigger>
-          <Button
-            color="secondary"
-            data-testid="source-url-button"
-            href={sourceUrl}
-            iconLeading={LinkExternal01}
-            rel="noopener noreferrer"
-            size="sm"
-            target="_blank">
-            {t('label.view-in-service-type', {
-              serviceType: get(dataAsset, 'serviceType', ''),
-            })}
-          </Button>
-        </TooltipTrigger>
-      </Tooltip>
+      <Button
+        color="secondary"
+        data-testid="source-url-button"
+        href={sourceUrl}
+        iconLeading={LinkExternal01}
+        rel="noopener noreferrer"
+        size="sm"
+        target="_blank"
+        tooltip={t('label.source-url')}
+        tooltipPlacement="bottom">
+        {t('label.view-in-service-type', {
+          serviceType: get(dataAsset, 'serviceType', ''),
+        })}
+      </Button>
     );
   }, [dataAsset, t]);
 
@@ -880,7 +892,10 @@ export const DataAssetsHeader = ({
       entityId={dataAsset.id}
       entityName={dataAsset.name}
       entityType={entityType}
-      extraDropdownContent={extraDropdownContent}
+      extraDropdownContent={[
+        ...listOrEmpty(extraDropdownContent),
+        ...lifecycleMenu.items,
+      ]}
       hardDeleteMessagePostFix={hardDeleteMessagePostFix}
       isRecursiveDelete={isRecursiveDelete}
       softDeleteMessagePostFix={softDeleteMessagePostFix}
@@ -1113,6 +1128,7 @@ export const DataAssetsHeader = ({
 
   return (
     <>
+      {lifecycleMenu.modals}
       <div
         className={classNames(
           'tw:relative tw:flex tw:flex-col tw:gap-5 tw:rounded-xl tw:border tw:border-border-secondary tw:bg-surface tw:p-5',

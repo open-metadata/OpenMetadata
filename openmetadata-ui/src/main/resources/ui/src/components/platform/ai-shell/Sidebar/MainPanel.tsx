@@ -55,7 +55,9 @@ const MainPanel: React.FC<MainPanelProps> = ({ onCollapse, nodes }) => {
   );
 
   return (
-    <div className="ask-main-panel" data-testid="ask-main-panel">
+    <div
+      className="ask-main-panel tw:max-md:min-w-0! tw:max-md:shrink!"
+      data-testid="ask-main-panel">
       <header className="ask-main-panel__header">
         <div className="ask-main-panel__header-brand">
           {headerSlots.length > 0 ? (
@@ -66,7 +68,7 @@ const MainPanel: React.FC<MainPanelProps> = ({ onCollapse, nodes }) => {
         </div>
         <div className="ask-main-panel__header-actions">
           <ButtonUtility
-            className="ask-main-panel__collapse-btn"
+            className="ask-main-panel__collapse-btn tw:max-md:opacity-100!"
             data-testid="ask-collapse-btn"
             icon={CollapsePanel}
             size="lg"

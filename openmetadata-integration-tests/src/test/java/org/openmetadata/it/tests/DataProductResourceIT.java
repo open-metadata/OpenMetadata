@@ -29,16 +29,22 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.factories.AIRegistryAssetTestFactory;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.util.EntityRulesUtil;
 import org.openmetadata.it.util.EntityValidation;
 import org.openmetadata.it.util.GovernanceWorkflowActions;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateDashboard;
@@ -92,6 +98,7 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
 
 /**
  * Integration tests for DataProduct entity operations.
@@ -103,6 +110,34 @@ import org.openmetadata.sdk.network.RequestOptions;
  */
 @Execution(ExecutionMode.CONCURRENT)
 public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataProduct> {
+
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("DataProductResourceIT");
+  private static volatile Domain sharedDomain;
+
+  @BeforeAll
+  static void createSharedDomain() {
+    final CreateDomain createDomain =
+        new CreateDomain()
+            .withName(CLASS_NAMESPACE.prefix("shared_domain"))
+            .withDescription("Shared test domain for DataProductResourceIT")
+            .withDomainType(DomainType.AGGREGATE);
+    sharedDomain =
+        CLASS_NAMESPACE.trackRoot(
+            Entity.DOMAIN, SdkClients.adminClient().domains().create(createDomain));
+  }
+
+  @AfterAll
+  static void deleteSharedDomain() {
+    sharedDomain = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private Domain resolveDomain(final TestNamespace ns) {
+    final Domain domain = sharedDomain;
+    return domain != null && ns.belongsTo(DataProductResourceIT.class)
+        ? domain
+        : getOrCreateDomain(ns);
+  }
 
   // DataProduct is itself a data product, so this field doesn't apply to it
   // DataProduct API doesn't expose include parameter for soft delete operations
@@ -119,23 +154,19 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
   // ===================================================================
 
   @Override
-  protected CreateDataProduct createMinimalRequest(TestNamespace ns) {
-    Domain domain = getOrCreateDomain(ns);
-
+  protected CreateDataProduct createMinimalRequest(final TestNamespace ns) {
     return new CreateDataProduct()
         .withName(ns.prefix("dataproduct"))
         .withDescription("Test data product created by integration test")
-        .withDomains(List.of(domain.getFullyQualifiedName()));
+        .withDomains(List.of(resolveDomain(ns).getFullyQualifiedName()));
   }
 
   @Override
-  protected CreateDataProduct createRequest(String name, TestNamespace ns) {
-    Domain domain = getOrCreateDomain(ns);
-
+  protected CreateDataProduct createRequest(final String name, final TestNamespace ns) {
     return new CreateDataProduct()
         .withName(name)
         .withDescription("Test data product")
-        .withDomains(List.of(domain.getFullyQualifiedName()));
+        .withDomains(List.of(resolveDomain(ns).getFullyQualifiedName()));
   }
 
   @Test
@@ -209,16 +240,18 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
   private Domain getOrCreateDomain(TestNamespace ns) {
     String domainName = ns.prefix("domain");
+    Domain domain;
     try {
-      return SdkClients.adminClient().domains().getByName(domainName);
+      domain = SdkClients.adminClient().domains().getByName(domainName);
     } catch (Exception e) {
       CreateDomain createDomain =
           new CreateDomain()
               .withName(domainName)
               .withDescription("Test domain for data products")
               .withDomainType(DomainType.AGGREGATE);
-      return SdkClients.adminClient().domains().create(createDomain);
+      domain = ns.trackRoot(Entity.DOMAIN, SdkClients.adminClient().domains().create(createDomain));
     }
+    return domain;
   }
 
   @Override
@@ -524,6 +557,76 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     }
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    "aiApplication, aiApplications, Copilot",
+    "aiApplication, aiApplications, Agent",
+    "llmModel, llmModels,",
+    "mcpServer, mcpServers,",
+    "promptTemplate, promptTemplates,",
+    "aiSkill, aiSkills,"
+  })
+  void registryAssetAppearsInExploreAndCanJoinAndLeaveDataProduct(
+      String type, String collection, String applicationType, TestNamespace ns) throws Exception {
+    final String domain =
+        ns.trackRoot(Entity.DOMAIN, createTestDomain(ns, ns.shortPrefix("domain")))
+            .getFullyQualifiedName();
+    final DataProduct product =
+        ns.trackRoot(
+            Entity.DATA_PRODUCT,
+            createEntity(
+                new CreateDataProduct()
+                    .withName(ns.shortPrefix("product"))
+                    .withDescription("Data product containing a registry asset")
+                    .withDomains(List.of(domain))));
+    final String name = "registry" + ns.shortPrefix();
+    final var request = AIRegistryAssetTestFactory.createRequest(type, name, ns);
+    request.put("domains", List.of(domain));
+    request.put("tags", List.of(new TagLabel().withTagFQN("PII.Sensitive")));
+    if (applicationType != null) {
+      request.put("applicationType", applicationType);
+    }
+    final var client = SdkClients.adminClient();
+    final String path = "/v1/" + collection;
+    final JsonNode created =
+        client.getHttpClient().execute(HttpMethod.POST, path, request, JsonNode.class);
+    final UUID id = UUID.fromString(created.path("id").asText());
+    ns.trackRoot(type, id);
+    final var asset = new EntityReference().withType(type).withId(id);
+    final BulkAssets selection = new BulkAssets().withAssets(List.of(asset));
+    for (String index :
+        List.of("all", "dataAsset", "aiApplication,llmModel,mcpServer,promptTemplate,aiSkill")) {
+      Awaitility.await("registry asset in " + index)
+          .atMost(Duration.ofSeconds(45))
+          .untilAsserted(
+              () -> {
+                String response = client.search().query(name).index(index).execute();
+                JsonNode hits = JsonUtils.readTree(response).path("hits").path("hits");
+                assertTrue(
+                    hits.valueStream()
+                        .anyMatch(
+                            hit -> id.toString().equals(hit.path("_source").path("id").asText())));
+              });
+    }
+
+    final String membershipPath = path + "/" + id + "?fields=dataProducts";
+    bulkAddAssets(product.getFullyQualifiedName(), selection);
+    awaitOnlyAsset(product.getId(), id);
+    JsonNode added =
+        client.getHttpClient().execute(HttpMethod.GET, membershipPath, null, JsonNode.class);
+    assertEquals(
+        List.of(product.getId().toString()), added.path("dataProducts").findValuesAsText("id"));
+
+    bulkRemoveAssets(product.getFullyQualifiedName(), selection);
+    Awaitility.await("registry asset removed from data product")
+        .atMost(Duration.ofSeconds(30))
+        .untilAsserted(
+            () -> assertEquals(0, getAssets(product.getId(), 10, 0).getPaging().getTotal()));
+    JsonNode removed =
+        client.getHttpClient().execute(HttpMethod.GET, membershipPath, null, JsonNode.class);
+    assertTrue(removed.path("dataProducts").findValuesAsText("id").isEmpty());
+  }
+
   @Test
   void testDataProductExperts(TestNamespace ns) throws Exception {
     SharedEntities shared = SharedEntities.get();
@@ -772,7 +875,19 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     bulkAddAssets(
         stayingProduct.getFullyQualifiedName(), new BulkAssets().withAssets(List.of(schemaRef)));
 
+    var products = SdkClients.adminClient().dataProducts();
+    var port = new BulkAssets().withAssets(List.of(schemaRef));
+    products.outputPorts(movingProduct.getFullyQualifiedName()).add(port);
+    products.outputPorts(stayingProduct.getFullyQualifiedName()).add(port);
+    assertEquals(1, getOutputPorts(movingProduct.getId(), 10, 0).getPaging().getTotal());
+    assertEquals(1, getOutputPorts(stayingProduct.getId(), 10, 0).getPaging().getTotal());
+
     moveDataProductDomain(movingProduct, hr);
+
+    assertEquals(0, getOutputPorts(stayingProduct.getId(), 10, 0).getPaging().getTotal());
+    assertEquals(
+        schema.getId(),
+        getEntityId(getOutputPorts(movingProduct.getId(), 10, 0).getData().getFirst()));
 
     List<EntityReference> schemaDataProducts =
         SdkClients.adminClient()
@@ -902,14 +1017,14 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
                 List.of(emeaTable.getEntityReference(), inheritingTable.getEntityReference())));
     Awaitility.await("inheriting asset indexed under the subdomain")
         .atMost(Duration.ofSeconds(30))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollInterval(Duration.ofMillis(250))
         .untilAsserted(() -> assertTrue(domainAssetsContain(emea, inheritingTable.getId())));
 
     moveDataProductDomain(product, marketing);
 
     Awaitility.await("inheriting asset re-indexed out of the old subdomain")
         .atMost(Duration.ofSeconds(30))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {
               assertFalse(domainAssetsContain(emea, inheritingTable.getId()));
@@ -1034,8 +1149,19 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
                 List.of(emeaTable.getEntityReference(), inheritingTable.getEntityReference())));
 
     SdkClients.adminClient()
+        .dataProducts()
+        .outputPorts(product.getFullyQualifiedName())
+        .add(
+            new BulkAssets()
+                .withAssets(
+                    List.of(emeaTable.getEntityReference(), inheritingTable.getEntityReference())));
+    assertEquals(2, getOutputPorts(product.getId(), 10, 0).getPaging().getTotal());
+
+    SdkClients.adminClient()
         .domains()
         .delete(emea.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    assertEquals(0, getOutputPorts(product.getId(), 10, 0).getPaging().getTotal());
 
     Table orphan =
         SdkClients.adminClient().tables().get(emeaTable.getId().toString(), "domains,dataProducts");
@@ -2541,7 +2667,7 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
     // Verify asset is linked
     Awaitility.await("Wait for asset to be linked")
-        .pollInterval(Duration.ofSeconds(1))
+        .pollInterval(Duration.ofMillis(250))
         .atMost(Duration.ofSeconds(15))
         .untilAsserted(
             () -> {
@@ -2591,8 +2717,8 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
     Awaitility.await("Wait for search index to reflect domain migration")
         .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -2649,7 +2775,7 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
         new BulkAssets().withAssets(List.of(schema.getEntityReference())));
 
     Awaitility.await("Wait for schema asset to be linked")
-        .pollInterval(Duration.ofSeconds(1))
+        .pollInterval(Duration.ofMillis(250))
         .atMost(Duration.ofSeconds(15))
         .untilAsserted(
             () -> assertEquals(1, getAssets(dataProduct.getId(), 10, 0).getPaging().getTotal()));
@@ -2660,8 +2786,8 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
     Awaitility.await("Wait for inherited-domain search propagation to child tables")
         .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -2708,7 +2834,7 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
         new BulkAssets().withAssets(List.of(database.getEntityReference())));
 
     Awaitility.await("Wait for database asset to be linked")
-        .pollInterval(Duration.ofSeconds(1))
+        .pollInterval(Duration.ofMillis(250))
         .atMost(Duration.ofSeconds(15))
         .untilAsserted(
             () -> assertEquals(1, getAssets(dataProduct.getId(), 10, 0).getPaging().getTotal()));
@@ -2718,8 +2844,8 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
     Awaitility.await("Wait for multi-level inherited-domain search propagation")
         .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -2770,7 +2896,7 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
     // Verify all assets are linked
     Awaitility.await("Wait for all assets to be linked")
-        .pollInterval(Duration.ofSeconds(1))
+        .pollInterval(Duration.ofMillis(250))
         .atMost(Duration.ofSeconds(15))
         .untilAsserted(
             () -> {
@@ -3006,8 +3132,8 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
     Awaitility.await("Wait for search index to reflect domain consolidation")
         .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -4461,7 +4587,7 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
     Awaitility.await("Output port picker lists the data product's assets")
         .atMost(Duration.ofSeconds(30))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -4914,8 +5040,8 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
       OpenMetadataClient client, ObjectMapper mapper, String tableId, String expectedDpFqn) {
     Awaitility.await("asset " + tableId + " carries data product " + expectedDpFqn + " in search")
         .atMost(Duration.ofSeconds(60))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {

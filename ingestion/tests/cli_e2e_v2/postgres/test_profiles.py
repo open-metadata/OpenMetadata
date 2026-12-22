@@ -43,3 +43,18 @@ def test_profiler_metrics(cli, postgres):
             sum=3400,
         )
     )
+
+
+@pytest.mark.e2e_contract("profile.views")
+def test_profiler_includes_views(cli, postgres):
+    """v1 profiled views too; `includeViews` is off by default, so this run turns it on."""
+    filters = {"tableFilterPattern": {"includes": ["^view_all_datatypes$"]}}
+    cli.run(postgres.invocation(MetadataPipeline(), filters=filters))
+    expect.poll(postgres.table_query("view_all_datatypes")).satisfies(entity_exists)
+    cli.run(postgres.invocation(ProfilerPipeline(useStatistics=False, includeViews=True), filters=filters))
+
+    def check(profiled):
+        table_has_row_count(1)(profiled)
+        column_has_metrics("column10", valuesCount=1, nullCount=0, min=1234567890, max=1234567890)(profiled)
+
+    expect.poll(postgres.profile_query("view_all_datatypes")).satisfies(check)

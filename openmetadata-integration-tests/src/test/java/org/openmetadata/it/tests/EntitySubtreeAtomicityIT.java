@@ -8,15 +8,16 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
-import org.openmetadata.it.tests.EntityTransactionBoundaryIT.TransactionCounter;
 import org.openmetadata.it.tests.EntityTransactionBoundaryIT.UnregisteredChartRepository;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TransactionCounter;
 import org.openmetadata.schema.entity.data.Chart;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -24,7 +25,7 @@ import org.openmetadata.service.jdbi3.ChartRepository;
 import org.openmetadata.service.util.EntityUtil;
 
 @ExtendWith(TestNamespaceExtension.class)
-@Isolated("Counts transaction commits around an enclosing bulk state change")
+@Execution(ExecutionMode.CONCURRENT)
 class EntitySubtreeAtomicityIT {
   @BeforeAll
   static void initialize() {
