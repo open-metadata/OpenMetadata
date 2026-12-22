@@ -12,7 +12,6 @@
  */
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { Operation } from '../../../generated/entity/policies/policy';
 import { Status, TypedEvent } from '../../../generated/events/api/typedEvent';
 import {
   AlertType,
@@ -22,54 +21,17 @@ import {
 } from '../../../generated/events/eventSubscription';
 // Registers the `getByCSS` locator.
 import '../entity-matrix/entityMatrix';
-import { makeAlert, serveAlerts } from '../fixtures/alerts';
-import { DATA_CONSUMER, Persona, servePersona } from '../fixtures/personas';
+import {
+  makeAlert,
+  serveAlerts,
+  WITHOUT_PERMISSION,
+  WITH_PERMISSION,
+} from '../fixtures/alerts';
+import { Persona, servePersona } from '../fixtures/personas';
 import { serveSearch } from '../fixtures/search';
 import { currentUrl } from '../renderWithApp';
 import { renderWithToasts } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
-
-const user = (n: number, name: string) => ({
-  ...DATA_CONSUMER.user,
-  id: `0a8f0c1e-0000-4000-8000-0000000004${String(n).padStart(2, '0')}`,
-  name,
-  displayName: name,
-  fullyQualifiedName: name,
-  email: `${name}@open-metadata.org`,
-});
-
-// The two users of playwright/constant/alert.ts: an alert role on top of what every user inherits.
-const WITH_PERMISSION: Persona = {
-  ...DATA_CONSUMER,
-  user: user(1, 'pw_alert_editor'),
-  allowedOn: {
-    ...DATA_CONSUMER.allowedOn,
-    eventsubscription: [
-      Operation.Create,
-      Operation.EditAll,
-      Operation.ViewAll,
-      Operation.Delete,
-    ],
-  },
-};
-
-const WITHOUT_PERMISSION: Persona = {
-  ...DATA_CONSUMER,
-  user: user(2, 'pw_alert_viewer'),
-  allowedOn: {
-    ...DATA_CONSUMER.allowedOn,
-    eventsubscription: [Operation.ViewAll],
-  },
-  deniedOn: {
-    eventsubscription: [
-      Operation.Create,
-      Operation.EditAll,
-      Operation.Delete,
-      Operation.EditOwners,
-      Operation.EditDescription,
-    ],
-  },
-};
 
 const NEW_OWNER = {
   id: '0a8f0c1e-0000-4000-8000-000000000410',
