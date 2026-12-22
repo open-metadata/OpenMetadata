@@ -14,7 +14,6 @@ package org.openmetadata.service.rdf;
 
 import java.util.List;
 import java.util.Set;
-import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.type.EntityRelationship;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -66,7 +65,7 @@ public enum RdfLiveWriteLane {
     try {
       final RdfLiveWrite write = JsonUtils.readValue(payload, RdfLiveWrite.class);
       lane = write == null ? ORDERED : of(write);
-    } catch (JsonParsingException unreadable) {
+    } catch (RuntimeException unreadable) {
       lane = ORDERED;
     }
     return lane;
@@ -74,8 +73,11 @@ public enum RdfLiveWriteLane {
 
   private static boolean isMembershipEdge(final RdfLiveWrite.RelationshipChange change) {
     final EntityRelationship relationship =
-        JsonUtils.readValue(change.relationshipJson(), EntityRelationship.class);
-    return relationship.getRelationshipType() == Relationship.HAS
+        change.relationshipJson() == null
+            ? null
+            : JsonUtils.readValue(change.relationshipJson(), EntityRelationship.class);
+    return relationship != null
+        && relationship.getRelationshipType() == Relationship.HAS
         && Entity.TEAM.equals(relationship.getFromEntity())
         && Entity.USER.equals(relationship.getToEntity());
   }

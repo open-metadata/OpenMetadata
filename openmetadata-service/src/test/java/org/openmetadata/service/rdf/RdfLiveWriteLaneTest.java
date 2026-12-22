@@ -47,12 +47,20 @@ class RdfLiveWriteLaneTest {
             JsonUtils.pojoToJson(edge(Entity.TEAM, Entity.USER, Relationship.HAS, false)),
             RdfLiveWriteLane.MEMBERSHIP),
         Arguments.of("empty", "", RdfLiveWriteLane.ORDERED),
-        Arguments.of("unknown operation", "{\"operation\":\"sparql\"}", RdfLiveWriteLane.ORDERED));
+        Arguments.of("unknown operation", "{\"operation\":\"sparql\"}", RdfLiveWriteLane.ORDERED),
+        Arguments.of(
+            "relationship that does not parse",
+            JsonUtils.pojoToJson(new RdfLiveWrite.RelationshipChange("not json", false)),
+            RdfLiveWriteLane.ORDERED));
   }
 
   static Stream<Arguments> writes() {
     return Stream.of(
         lane("team has user, added", edge(Entity.TEAM, Entity.USER, Relationship.HAS, false), true),
+        lane(
+            "relationship without its JSON",
+            new RdfLiveWrite.RelationshipChange(null, false),
+            false),
         lane(
             "team has user, removed", edge(Entity.TEAM, Entity.USER, Relationship.HAS, true), true),
         lane("team deleted", new RdfLiveWrite.EntityDelete(Entity.TEAM, UUID.randomUUID()), true),
