@@ -121,6 +121,9 @@ const chooseSource = async (name: string) => {
 const searchAndPick = async (testId: string, text: string, option: string) => {
   const field = byTestId(testId);
   const input = field.getByRole('combobox');
+  const chip = field
+    .getByTestId('autocomplete-selected-item')
+    .getByText(option, { exact: true });
   await userEvent.fill(input, text);
 
   // The field's 500 ms debounced search re-renders the list when it lands, and a
@@ -129,7 +132,7 @@ const searchAndPick = async (testId: string, text: string, option: string) => {
   await expect
     .poll(
       async () => {
-        if (!field.element().textContent?.includes(option)) {
+        if (!chip.query()) {
           await userEvent
             .click(page.getByRole('option', { name: option, exact: true }), {
               timeout: 2_000,
@@ -139,7 +142,7 @@ const searchAndPick = async (testId: string, text: string, option: string) => {
             });
         }
 
-        return field.element().textContent?.includes(option);
+        return chip.query() !== null;
       },
       { timeout: 10_000, interval: 300 }
     )
