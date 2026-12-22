@@ -217,8 +217,18 @@ def test_partitioned_where_clause(input, expected):
         assert setter.build_where_clause(test_case) == expected
 
 
-def test_partitioned_where_clause_uses_the_sampler_dialect():
-    """BigQuery reads a double-quoted name as a string, so the partition column must be backtick-quoted."""
+@pytest.mark.parametrize(
+    "same_engine,expected",
+    [
+        (True, "(`event_date` IN ('2024-01-01'))"),
+        (False, "(event_date IN ('2024-01-01'))"),
+    ],
+)
+def test_partitioned_where_clause_uses_the_sampler_dialect(same_engine, expected):
+    """BigQuery reads a double-quoted name as a string, so a BigQuery-only diff backtick-quotes the partition column.
+
+    data_diff runs the clause on both tables, so a diff against another engine keeps the dialect-neutral form.
+    """
     engine = create_engine("sqlite://")
     session = create_and_bind_session(engine)
     metadata_obj = MetaData()
@@ -229,7 +239,7 @@ def test_partitioned_where_clause_uses_the_sampler_dialect():
     class MyTable(Base):
         __tablename__ = "events"
         id = SAColumn(String(30), primary_key=True)
-        Event_Date = SAColumn(String(30))
+        event_date = SAColumn(String(30))
 
     with (
         patch.object(SQASampler, "get_client", return_value=session),
@@ -244,7 +254,7 @@ def test_partitioned_where_clause_uses_the_sampler_dialect():
         sampler.partition_details = PartitionProfilerConfig(
             enablePartitioning=True,
             partitionIntervalType=PartitionIntervalTypes.COLUMN_VALUE,
-            partitionColumnName="Event_Date",
+            partitionColumnName="event_date",
             partitionValues=["2024-01-01"],
         )
         setter = TableDiffParamsSetter(None, None, MOCK_TABLE, sampler)
@@ -255,4 +265,4 @@ def test_partitioned_where_clause_uses_the_sampler_dialect():
             entityLink=EntityLink(root="<#E::table::BIGQUERY_SERVICE.project.dataset.events>"),
             parameterValues=[],
         )
-        assert setter.build_where_clause(test_case) == "(`Event_Date` IN ('2024-01-01'))"
+        assert setter.build_where_clause(test_case, same_engine=same_engine) == expected

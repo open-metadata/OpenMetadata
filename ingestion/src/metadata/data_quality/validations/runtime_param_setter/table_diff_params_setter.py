@@ -166,7 +166,7 @@ class TableDiffParamsSetter(RuntimeParameterSetter):
             ),
             keyColumns=list(key_columns),
             extraColumns=list(extra_columns),
-            whereClause=self.build_where_clause(test_case),
+            whereClause=self.build_where_clause(test_case, same_engine=service1.serviceType == service2.serviceType),
         )
 
     def _with_resolved_connection(self, service: DatabaseService) -> DatabaseService:
@@ -179,13 +179,14 @@ class TableDiffParamsSetter(RuntimeParameterSetter):
             return service
         return service.model_copy(update={"connection": DatabaseConnection(config=self.service_connection_config)})
 
-    def build_where_clause(self, test_case) -> str | None:
+    def build_where_clause(self, test_case, same_engine: bool = False) -> str | None:
         param_where_clause = self.get_parameter(test_case, "where", None)
         partition_where_clause = (
             None
             if not (self.sampler.partition_details and self.sampler.partition_details.enablePartitioning)
             else self.sampler.get_partitioned_query().whereclause.compile(
-                dialect=self.sampler.connection.dialect,
+                # data_diff runs this clause on both tables, so table1's dialect only fits a table2 on the same engine
+                dialect=self.sampler.connection.dialect if same_engine else None,
                 compile_kwargs={"literal_binds": True},
             )
         )

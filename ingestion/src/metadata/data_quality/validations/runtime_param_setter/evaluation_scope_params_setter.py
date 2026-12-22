@@ -76,7 +76,7 @@ class EvaluationScopeParamsSetter(RuntimeParameterSetter):
             return False
 
     def _compile_partition_predicate(self, partition_details) -> str | None:
-        """Render the partition filter as SQL, the way `TableDiffParamsSetter` does.
+        """Render the partition filter as SQL in the sampler's dialect, the way the sampler runs it.
 
         Only the SQLAlchemy samplers can compile one. Anything else falls back to the
         `partition_details` the message renders from instead.
@@ -86,7 +86,9 @@ class EvaluationScopeParamsSetter(RuntimeParameterSetter):
 
         try:
             where_clause = self.sampler.get_partitioned_query().whereclause
-            return str(where_clause.compile(compile_kwargs={"literal_binds": True}))
+            return str(
+                where_clause.compile(dialect=self.sampler.connection.dialect, compile_kwargs={"literal_binds": True})
+            )
         except Exception as exc:
             logger.debug(
                 "Could not compile the partition predicate for %s: %s", self.table_entity.fullyQualifiedName, exc
