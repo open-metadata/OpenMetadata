@@ -191,6 +191,7 @@ import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.IntakeFormValidator;
 import org.openmetadata.service.util.PostCommitActionQueue;
+import org.openmetadata.service.util.RequestEntityCache;
 import org.openmetadata.service.util.RestUtil;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 
@@ -4261,27 +4262,58 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
                         .getFullyQualifiedName()
                         .equals(updates.get(i).getFullyQualifiedName()));
     return renamesTerms
-        ? updateEachForImport(updates, updatedBy, impersonatedBy)
+        ? updateEachForImport(originals, updates, updatedBy, impersonatedBy)
         : super.updateManyEntitiesForImport(originals, updates, updatedBy, impersonatedBy);
   }
 
-  // An earlier row may have renamed this row's term or parent, so both are read again.
   private List<GlossaryTerm> updateEachForImport(
-      final List<GlossaryTerm> updates, final String updatedBy, final String impersonatedBy) {
+      final List<GlossaryTerm> originals,
+      final List<GlossaryTerm> updates,
+      final String updatedBy,
+      final String impersonatedBy) {
     checkModificationsAllowed(updates);
+    authorizeImportedDomains(originals, updates, ChangeActor.recorded(updatedBy, impersonatedBy));
     final List<GlossaryTerm> changed = new ArrayList<>();
     for (final GlossaryTerm update : updates) {
-      final GlossaryTerm original = find(update.getId(), Include.ALL, false);
-      final Double storedVersion = original.getVersion();
-      prepareInternal(update, true);
-      update.setTags(new ArrayList<>(listOrEmpty(update.getTags())));
-      final GlossaryTerm written =
-          updateForImport(null, original, update, updatedBy, impersonatedBy).getEntity();
-      if (!Objects.equals(storedVersion, written.getVersion())) {
-        changed.add(written);
+      final Double storedVersion = find(update.getId(), Include.ALL, false).getVersion();
+      updateOneForImport(update, updatedBy, impersonatedBy);
+      if (!Objects.equals(storedVersion, update.getVersion())) {
+        changed.add(update);
       }
     }
     return changed;
+  }
+
+  /** Written as a PATCH, because a PUT keeps the stored value of a cell the file leaves empty. */
+  private void updateOneForImport(
+      final GlossaryTerm update, final String updatedBy, final String impersonatedBy) {
+    // An earlier row may have renamed this row's term or parent, so both are read again.
+    final GlossaryTerm original = findForImport(update.getId(), updatedBy);
+    final String storedFqn = original.getFullyQualifiedName();
+    prepareInternal(update, true);
+    update
+        .withTags(new ArrayList<>(listOrEmpty(update.getTags())))
+        .withVotes(original.getVotes())
+        .withUpdatedBy(updatedBy)
+        .withUpdatedAt(System.currentTimeMillis())
+        .withImpersonatedBy(impersonatedBy);
+    final EntityUpdater updater = getUpdater(original, update, Operation.PATCH, null);
+    updater.updateForImport();
+    update.setChangeDescription(updater.getIncrementalChangeDescription());
+    if (!storedFqn.equals(update.getFullyQualifiedName())) {
+      // The rows of one file share a request, whose cache still holds the old names of descendants.
+      RequestEntityCache.clear();
+    }
+  }
+
+  private GlossaryTerm findForImport(final UUID id, final String updatedBy) {
+    GlossaryTerm stored = find(id, Include.ALL, false);
+    if (Boolean.TRUE.equals(stored.getDeleted())) {
+      restoreEntity(updatedBy, id);
+      stored = find(id, Include.ALL, false);
+    }
+    setFieldsInBulk(putFields, List.of(stored));
+    return stored;
   }
 
   @Override

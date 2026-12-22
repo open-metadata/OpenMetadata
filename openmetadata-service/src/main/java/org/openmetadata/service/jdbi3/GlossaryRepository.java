@@ -489,9 +489,6 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
                   .withName(csvRecord.get(1))
                   .withFullyQualifiedName(glossaryTermFqn));
       String storedFqn = glossaryTerm.getFullyQualifiedName();
-      if (!glossaryTermFqn.equals(storedFqn)) {
-        movedTerms.put(storedFqn, glossaryTermFqn);
-      }
 
       glossaryTerm
           .withParent(parentRef)
@@ -546,7 +543,17 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
 
       if (processRecord) {
         createEntity(printer, csvRecord, glossaryTerm, GLOSSARY_TERM);
+        if (!glossaryTermFqn.equals(storedFqn) && isAccepted(glossaryTermFqn)) {
+          movedTerms.put(storedFqn, glossaryTermFqn);
+        }
       }
+    }
+
+    // A row that failed or is held for approval moves nothing.
+    private boolean isAccepted(String fqn) {
+      return Boolean.TRUE.equals(importResult.getDryRun())
+          ? dryRunCreatedEntities.containsKey(fqn)
+          : pendingEntityFQNs.contains(fqn);
     }
 
     // Rules check data products against the domains a term has or inherits. The import drops the
@@ -568,16 +575,18 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       } else {
         // A row of this file may not be stored yet, so it has not inherited either.
         String parentFqn = parentRef.getFullyQualifiedName();
-        GlossaryTerm parent = dryRunCreatedEntities.get(parentFqn);
+        GlossaryTerm parent = dryRunCreatedEntities.get(currentFqn(parentFqn));
         if (parent == null) {
           parent =
               getEntityWithDependencyResolution(
                   GLOSSARY_TERM, parentFqn, "parent,domains", Include.NON_DELETED);
         }
-        domains =
-            nullOrEmpty(parent.getDomains())
-                ? inheritedDomains(parent.getParent())
-                : parent.getDomains();
+        // What the stored parent inherits may change with a row that moves one of its ancestors.
+        List<EntityReference> ownDomains =
+            listOrEmpty(parent.getDomains()).stream()
+                .filter(domain -> !Boolean.TRUE.equals(domain.getInherited()))
+                .toList();
+        domains = ownDomains.isEmpty() ? inheritedDomains(parent.getParent()) : ownDomains;
       }
       return listOrEmpty(domains).stream()
           .map(domain -> JsonUtils.deepCopy(domain, EntityReference.class).withInherited(true))

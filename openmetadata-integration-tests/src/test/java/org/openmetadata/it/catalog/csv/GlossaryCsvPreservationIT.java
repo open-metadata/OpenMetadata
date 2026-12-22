@@ -14,17 +14,25 @@
 package org.openmetadata.it.catalog.csv;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.it.catalog.csv.GlossaryCsvTestSupport.MAPPER;
+import static org.openmetadata.it.catalog.csv.GlossaryCsvTestSupport.createTable;
+import static org.openmetadata.it.catalog.csv.GlossaryCsvTestSupport.createTerm;
+import static org.openmetadata.it.catalog.csv.GlossaryCsvTestSupport.findRow;
+import static org.openmetadata.it.catalog.csv.GlossaryCsvTestSupport.get;
+import static org.openmetadata.it.catalog.csv.GlossaryCsvTestSupport.id;
+import static org.openmetadata.it.catalog.csv.GlossaryCsvTestSupport.importCsv;
+import static org.openmetadata.it.catalog.csv.GlossaryCsvTestSupport.json;
+import static org.openmetadata.it.catalog.csv.GlossaryCsvTestSupport.label;
+import static org.openmetadata.it.catalog.csv.GlossaryCsvTestSupport.patch;
+import static org.openmetadata.it.catalog.csv.GlossaryCsvTestSupport.post;
+import static org.openmetadata.it.catalog.csv.GlossaryCsvTestSupport.send;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -36,11 +44,9 @@ import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -56,11 +62,8 @@ import org.openmetadata.sdk.network.HttpMethod;
  */
 @ExtendWith(TestNamespaceExtension.class)
 class GlossaryCsvPreservationIT {
-  private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final String BEFORE = "description before the import";
   private static final String AFTER = "description after the import";
-
-  private static final int ROWS_IN_A_BATCH = 100;
 
   /** Fields every write changes, and links built from the request. */
   private static final Set<String> WRITE_METADATA =
@@ -133,140 +136,12 @@ class GlossaryCsvPreservationIT {
             : "/v1/glossaries/name/" + fixture.glossary();
 
     final String csv = editTermRow(send(HttpMethod.GET, scope + "/export", null), edit, fixture);
-    final JsonNode result =
-        MAPPER.readTree(send(HttpMethod.PUT, scope + "/import?dryRun=false", csv));
+    final JsonNode result = importCsv(scope, csv, false);
 
     assertEquals("success", result.path("status").asText(), result.toString());
     final Set<String> changed = new TreeSet<>();
     collectChanges("", expected(before, edit, fixture), comparable(read(fixture)), changed);
     assertEquals(Set.of(), changed, "fields that are not as expected");
-  }
-
-  /** The rows between the two put them in different write batches. */
-  @Test
-  void childRowMayStillNameTheOldPathOfAMovedParent(final TestNamespace ns) throws IOException {
-    final Fixture fixture = createFixture(ns);
-    final String glossary = fixture.glossary();
-    final String scope = "/v1/glossaries/name/" + glossary;
-    final StringWriter file = new StringWriter();
-    try (CSVParser parser =
-            CSVParser.parse(
-                new StringReader(send(HttpMethod.GET, scope + "/export", null)),
-                CSVFormat.DEFAULT);
-        CSVPrinter printer = new CSVPrinter(file, CSVFormat.DEFAULT)) {
-      final List<CSVRecord> rows = parser.getRecords();
-      final List<String> term = new ArrayList<>(findRow(rows, "term").toList());
-      term.set(0, glossary + ".newParent");
-      printer.printRecord(rows.get(0));
-      printer.printRecord(term);
-      for (int i = 0; i < ROWS_IN_A_BATCH; i++) {
-        final List<String> filler = new ArrayList<>(Collections.nCopies(term.size(), ""));
-        filler.set(1, "filler" + i);
-        filler.set(3, "d");
-        printer.printRecord(filler);
-      }
-      printer.printRecord(findRow(rows, "child"));
-    }
-
-    final JsonNode result =
-        MAPPER.readTree(send(HttpMethod.PUT, scope + "/import?dryRun=false", file.toString()));
-
-    assertEquals("success", result.path("status").asText(), result.toString());
-    final JsonNode state = read(fixture);
-    final String newFqn = glossary + ".newParent.term";
-    assertEquals(newFqn, state.at("/term/fullyQualifiedName").asText());
-    assertEquals(newFqn + ".child", state.at("/child/fullyQualifiedName").asText());
-    assertEquals(newFqn, state.at("/child/parent/fullyQualifiedName").asText());
-    assertEquals(newFqn, state.at("/table/tags/0/tagFQN").asText());
-    assertEquals(newFqn, state.at("/table/columns/0/tags/0/tagFQN").asText());
-  }
-
-  @Test
-  void moveThatIsNotPossibleFailsOnlyItsOwnRow(final TestNamespace ns) throws IOException {
-    final Fixture fixture = createFixture(ns);
-    final String glossary = fixture.glossary();
-    post("/v1/glossaryTerms", "{'name':'top','description':'d','glossary':'%s'}", glossary);
-    post(
-        "/v1/glossaryTerms",
-        "{'name':'below','description':'d','glossary':'%s','parent':'%s.top'}",
-        glossary,
-        glossary);
-    final String scope = "/v1/glossaries/name/" + glossary;
-    final String file =
-        editTermRow(send(HttpMethod.GET, scope + "/export", null), Edit.PARENT, fixture)
-            + glossary
-            + ".top.below,top,,d,,,,,,,Approved,,,,,\n";
-
-    final JsonNode result =
-        MAPPER.readTree(send(HttpMethod.PUT, scope + "/import?dryRun=false", file));
-
-    assertEquals("partialSuccess", result.path("status").asText(), result.toString());
-    assertEquals(1, result.path("numberOfRowsFailed").asInt(), result.toString());
-    final JsonNode state = read(fixture);
-    final String newFqn = glossary + ".newParent.term";
-    assertEquals(newFqn, state.at("/term/fullyQualifiedName").asText());
-    assertEquals(newFqn, state.at("/table/tags/0/tagFQN").asText());
-    assertEquals(
-        glossary + ".top",
-        get("/v1/glossaryTerms/name/" + glossary + ".top").path("fullyQualifiedName").asText());
-  }
-
-  @Test
-  void importRestoresADeletedTerm(final TestNamespace ns) throws IOException {
-    final Fixture fixture = createFixture(ns);
-    final String scope = "/v1/glossaries/name/" + fixture.glossary();
-    final String csv =
-        editTermRow(send(HttpMethod.GET, scope + "/export", null), Edit.DESCRIPTION, fixture);
-    send(HttpMethod.DELETE, "/v1/glossaryTerms/" + fixture.termId() + "?recursive=true", null);
-
-    final JsonNode result =
-        MAPPER.readTree(send(HttpMethod.PUT, scope + "/import?dryRun=false", csv));
-
-    assertEquals("success", result.path("status").asText(), result.toString());
-    final JsonNode term = get("/v1/glossaryTerms/" + fixture.termId());
-    assertEquals(AFTER, term.path("description").asText());
-    assertEquals(false, term.path("deleted").asBoolean());
-  }
-
-  @ParameterizedTest
-  @ValueSource(strings = {"", ".addedParent"})
-  void dataProductOfAnInheritedDomainIsKept(final String newParent, final TestNamespace ns)
-      throws IOException {
-    final Fixture fixture = createFixture(ns);
-    final String glossary = fixture.glossary();
-    final String suffix = glossary.substring("glossary".length());
-    final String term =
-        post("/v1/glossaryTerms", "{'name':'heir','description':'d','glossary':'%s'}", glossary)
-            .path("id")
-            .asText();
-    final String product = get("/v1/dataProducts/name/product" + suffix).path("id").asText();
-    patch(
-        "/v1/glossaryTerms/" + term, "dataProducts", "[{'id':'%s','type':'dataProduct'}]", product);
-    final String scope = "/v1/glossaries/name/" + glossary;
-    final String header = send(HttpMethod.GET, scope + "/export", null).lines().findFirst().get();
-    final String file =
-        header
-            + "\n,addedParent,,d,,,,,,,Approved,,,,,\n"
-            + (newParent.isEmpty() ? "" : glossary + newParent)
-            + ",heir,,d,,,,,,,Approved,,,,,\n";
-
-    for (final boolean isDryRun : List.of(true, false)) {
-      final JsonNode result =
-          MAPPER.readTree(send(HttpMethod.PUT, scope + "/import?dryRun=" + isDryRun, file));
-      assertEquals("success", result.path("status").asText(), result.toString());
-    }
-
-    final JsonNode stored = get("/v1/glossaryTerms/" + term + "?fields=domains,dataProducts");
-    assertEquals(glossary + newParent + ".heir", stored.path("fullyQualifiedName").asText());
-    assertEquals(product, stored.at("/dataProducts/0/id").asText());
-    assertTrue(stored.at("/domains/0/inherited").asBoolean(), stored.toString());
-  }
-
-  private static CSVRecord findRow(final List<CSVRecord> rows, final String name) {
-    return rows.stream()
-        .filter(row -> row.get(1).equals(name))
-        .findFirst()
-        .orElseThrow(() -> new AssertionError("no row for " + name + " in " + rows));
   }
 
   private static JsonNode read(final Fixture fixture) throws IOException {
@@ -458,73 +333,5 @@ class GlossaryCsvPreservationIT {
     final JsonNode table = createTable(suffix, label(glossary + ".oldParent.term", "Glossary"));
     return new Fixture(
         glossary, id(created), id(oldParent), id(newParent), id(term), id(child), id(table));
-  }
-
-  private static JsonNode createTerm(final String glossary, final String parent, final String name)
-      throws IOException {
-    return post(
-        "/v1/glossaryTerms",
-        "{'name':'%s',%s'description':'d','glossary':'%s'}",
-        name,
-        parent,
-        glossary);
-  }
-
-  private static JsonNode createTable(final String suffix, final String label) throws IOException {
-    post(
-        "/v1/services/databaseServices",
-        """
-        {'name':'service%s','serviceType':'Mysql','connection':{'config':{'type':'Mysql',
-         'username':'u','hostPort':'h:1','authType':{'password':'p'}}}}""",
-        suffix);
-    post("/v1/databases", "{'name':'db','service':'service%s'}", suffix);
-    post("/v1/databaseSchemas", "{'name':'schema','database':'service%s.db'}", suffix);
-    return post(
-        "/v1/tables",
-        """
-        {'name':'table','databaseSchema':'service%s.db.schema','tags':[%s],
-         'columns':[{'name':'c1','dataType':'INT','tags':[%s]}]}""",
-        suffix,
-        label,
-        label);
-  }
-
-  private static String label(final String tagFqn, final String source) {
-    return json(
-        "{'tagFQN':'%s','source':'%s','labelType':'Manual','state':'Confirmed'}", tagFqn, source);
-  }
-
-  private static String id(final JsonNode entity) {
-    return entity.path("id").asText();
-  }
-
-  /** Single quotes stand for double quotes, so the payloads above stay readable. */
-  private static String json(final String template, final Object... values) {
-    return template.formatted(values).replace('\'', '"');
-  }
-
-  private static JsonNode get(final String path) throws IOException {
-    return MAPPER.readTree(send(HttpMethod.GET, path, null));
-  }
-
-  private static JsonNode post(final String path, final String template, final Object... values)
-      throws IOException {
-    return MAPPER.readTree(send(HttpMethod.POST, path, json(template, values)));
-  }
-
-  private static void patch(
-      final String path, final String field, final String template, final Object... values)
-      throws IOException {
-    final ArrayNode operations = MAPPER.createArrayNode();
-    operations
-        .addObject()
-        .put("op", "add")
-        .put("path", "/" + field)
-        .set("value", MAPPER.readTree(json(template, values)));
-    send(HttpMethod.PATCH, path, operations);
-  }
-
-  private static String send(final HttpMethod method, final String path, final Object body) {
-    return SdkClients.adminClient().getHttpClient().executeForString(method, path, body);
   }
 }
