@@ -26,6 +26,7 @@ import static org.openmetadata.service.openlineage.OpenLineageResolution.unresol
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
@@ -55,6 +56,7 @@ public class OpenLineageEntityResolver {
   private final Map<String, EntityReference> pipelineCache = new ConcurrentHashMap<>();
   private final Map<String, EntityReference> containerCache = new ConcurrentHashMap<>();
   private final boolean autoCreateEntities;
+  private final boolean restrictMatchToNamedDatabase;
   private final String defaultPipelineService;
   private final OpenLineageNamespaceMapping namespaceMapping;
   private final OpenLineageEntityCreator entityCreator;
@@ -81,7 +83,27 @@ public class OpenLineageEntityResolver {
       String defaultPipelineService,
       Map<String, String> namespaceToServiceMapping,
       OpenLineageEntityCreator entityCreator) {
+    this(
+        autoCreateEntities,
+        false,
+        defaultPipelineService,
+        namespaceToServiceMapping,
+        entityCreator);
+  }
+
+  /**
+   * With {@code restrictMatchToNamedDatabase} a catalog.schema.table name resolves only in the
+   * database it names. Without it, the lookups that ignore the database still run for such a name,
+   * so a producer whose catalog is named differently from the ingested database keeps matching.
+   */
+  public OpenLineageEntityResolver(
+      boolean autoCreateEntities,
+      boolean restrictMatchToNamedDatabase,
+      String defaultPipelineService,
+      Map<String, String> namespaceToServiceMapping,
+      OpenLineageEntityCreator entityCreator) {
     this.autoCreateEntities = autoCreateEntities;
+    this.restrictMatchToNamedDatabase = restrictMatchToNamedDatabase;
     this.defaultPipelineService = defaultPipelineService;
     this.namespaceMapping = new OpenLineageNamespaceMapping(namespaceToServiceMapping);
     this.entityCreator = entityCreator;
@@ -91,39 +113,53 @@ public class OpenLineageEntityResolver {
     if (dataset == null) {
       return null;
     }
-    return resolveTableInternal(dataset.getNamespace(), dataset.getName(), dataset.getFacets());
+    return resolveTableInternal(
+        dataset.getNamespace(), dataset.getName(), dataset.getFacets(), Set.of());
   }
 
   public EntityReference resolveTable(OpenLineageOutputDataset dataset) {
     if (dataset == null) {
       return null;
     }
-    return resolveTableInternal(dataset.getNamespace(), dataset.getName(), dataset.getFacets());
+    return resolveTableInternal(
+        dataset.getNamespace(), dataset.getName(), dataset.getFacets(), Set.of());
   }
 
+  /**
+   * {@code takenFqns} are the tables that differently named datasets of the same event resolved to.
+   * A cached match on one of them may have come from a lookup that ignores the database, so it is
+   * looked up again under the guard instead of being reused.
+   */
   private EntityReference resolveTableInternal(
-      String namespace, String name, DatasetFacets facets) {
-    String cacheKey = buildCacheKey(namespace, name);
-    EntityReference cached = tableCache.get(cacheKey);
-    if (cached != null) {
-      return cached;
-    }
-
-    String tableFqn = resolveTableFqn(namespace, name, facets);
-    if (tableFqn == null) {
-      return null;
-    }
-
-    try {
-      EntityReference ref = Entity.getEntityReferenceByName(Entity.TABLE, tableFqn, NON_DELETED);
-      if (ref != null) {
-        tableCache.put(cacheKey, ref);
+      final String namespace,
+      final String name,
+      final DatasetFacets facets,
+      final Set<String> takenFqns) {
+    final String cacheKey = buildCacheKey(namespace, name);
+    final EntityReference cached = tableCache.get(cacheKey);
+    EntityReference result = null;
+    if (cached != null && !takenFqns.contains(cached.getFullyQualifiedName())) {
+      result = cached;
+    } else {
+      final String tableFqn = resolveTableFqn(namespace, name, facets, takenFqns);
+      if (tableFqn != null) {
+        result = lookUpTable(tableFqn);
       }
-      return ref;
+      if (result != null) {
+        tableCache.put(cacheKey, result);
+      }
+    }
+    return result;
+  }
+
+  private EntityReference lookUpTable(final String tableFqn) {
+    EntityReference ref = null;
+    try {
+      ref = Entity.getEntityReferenceByName(Entity.TABLE, tableFqn, NON_DELETED);
     } catch (EntityNotFoundException e) {
       LOG.debug("Table not found: {}", tableFqn);
-      return null;
     }
+    return ref;
   }
 
   /** Field names are only matched on tables: other datasets keep the field as the event sent it. */
@@ -139,12 +175,22 @@ public class OpenLineageEntityResolver {
 
   public OpenLineageResolution resolveDataset(OpenLineageInputDataset dataset, String updatedBy) {
     return resolveDataset(
-        dataset.getNamespace(), dataset.getName(), dataset.getFacets(), updatedBy);
+        dataset.getNamespace(), dataset.getName(), dataset.getFacets(), updatedBy, Set.of());
   }
 
   public OpenLineageResolution resolveDataset(OpenLineageOutputDataset dataset, String updatedBy) {
+    return resolveDataset(dataset, updatedBy, Set.of());
+  }
+
+  /**
+   * Resolves an output. {@code takenFqns} holds the tables that differently named datasets of the
+   * same event resolved to: a catalog.schema.table output that misses its named catalog does not
+   * fall back onto one of them, so an output is not matched to the event's own input.
+   */
+  public OpenLineageResolution resolveDataset(
+      final OpenLineageOutputDataset dataset, final String updatedBy, final Set<String> takenFqns) {
     return resolveDataset(
-        dataset.getNamespace(), dataset.getName(), dataset.getFacets(), updatedBy);
+        dataset.getNamespace(), dataset.getName(), dataset.getFacets(), updatedBy, takenFqns);
   }
 
   /**
@@ -153,10 +199,14 @@ public class OpenLineageEntityResolver {
    * table.
    */
   private OpenLineageResolution resolveDataset(
-      String namespace, String name, DatasetFacets facets, String updatedBy) {
+      final String namespace,
+      final String name,
+      final DatasetFacets facets,
+      final String updatedBy,
+      final Set<String> takenFqns) {
     return OpenLineageTopicResolver.isKafkaNamespace(namespace)
         ? topicResolver.resolve(namespace, name)
-        : resolveTableOrContainer(namespace, name, facets, updatedBy);
+        : resolveTableOrContainer(namespace, name, facets, updatedBy, takenFqns);
   }
 
   /**
@@ -165,15 +215,23 @@ public class OpenLineageEntityResolver {
    * learns about it instead of the edge silently disappearing.
    */
   private OpenLineageResolution resolveTableOrContainer(
-      String namespace, String name, DatasetFacets facets, String updatedBy) {
-    EntityReference existing = resolveExisting(namespace, name, facets);
+      final String namespace,
+      final String name,
+      final DatasetFacets facets,
+      final String updatedBy,
+      final Set<String> takenFqns) {
+    final EntityReference existing = resolveExisting(namespace, name, facets, takenFqns);
     return existing != null
         ? resolved(existing)
         : createMissingTable(namespace, name, facets, updatedBy);
   }
 
-  private EntityReference resolveExisting(String namespace, String name, DatasetFacets facets) {
-    EntityReference table = resolveTableInternal(namespace, name, facets);
+  private EntityReference resolveExisting(
+      final String namespace,
+      final String name,
+      final DatasetFacets facets,
+      final Set<String> takenFqns) {
+    final EntityReference table = resolveTableInternal(namespace, name, facets, takenFqns);
     return table == null && isStorageDataset(namespace) ? resolveContainer(namespace, name) : table;
   }
 
@@ -342,13 +400,19 @@ public class OpenLineageEntityResolver {
     return pipeline;
   }
 
-  private String resolveTableFqn(String namespace, String datasetName, DatasetFacets facets) {
+  private String resolveTableFqn(
+      final String namespace,
+      final String datasetName,
+      final DatasetFacets facets,
+      final Set<String> takenFqns) {
     List<DatasetCandidate> candidates =
         OpenLineageDatasetNameNormalizer.extractCandidates(namespace, datasetName, facets);
     String datasourceName = extractDatasourceName(facets);
     String result = null;
     for (DatasetCandidate candidate : candidates) {
-      result = resolveCandidateFqn(candidate.namespace(), datasourceName, candidate.tableName());
+      result =
+          resolveCandidateFqn(
+              candidate.namespace(), datasourceName, candidate.tableName(), takenFqns);
       if (result != null) {
         break;
       }
@@ -449,33 +513,66 @@ public class OpenLineageEntityResolver {
     return result;
   }
 
-  private String resolveCandidateFqn(String namespace, String datasourceName, String candidate) {
-    String[] parts = candidate.split("\\.");
+  private String resolveCandidateFqn(
+      final String namespace,
+      final String datasourceName,
+      final String candidate,
+      final Set<String> takenFqns) {
+    final String[] parts = candidate.split("\\.");
     String database = parts.length >= 3 ? parts[parts.length - 3] : null;
-    String schema = parts[parts.length - 2];
-    String table = parts[parts.length - 1];
-    // A catalog.schema.table name says which database the table is in, so a table with the same
-    // schema and name in another database is a different table. Matching it would point lineage
-    // at the wrong table, or at the input itself, instead of letting the missing one be created.
-    boolean databaseNamed = database != null;
+    final String schema = parts[parts.length - 2];
+    final String table = parts[parts.length - 1];
+    // A catalog.schema.table name says which database the table is in. The lookups that ignore the
+    // database may still match it in another one, because a producer's catalog is not always named
+    // like the database it was ingested as; see CatalogBlindMatch for what they may not land on.
+    final CatalogBlindMatch catalogBlind =
+        new CatalogBlindMatch(database != null, restrictMatchToNamedDatabase, takenFqns);
     if (database == null) {
       database = OpenLineageDatasetNameNormalizer.extractGlueCatalogId(namespace);
     }
 
-    String result = resolveViaNamespaceMapping(namespace, database, schema, table, databaseNamed);
+    String result = resolveViaNamespaceMapping(namespace, database, schema, table, catalogBlind);
     if (result == null) {
       result = resolveViaDatasource(datasourceName, database, schema, table);
     }
     if (result == null && database != null) {
       result = searchTableByFqnSuffix(database + "." + schema + "." + table);
     }
-    if (result == null && datasourceName != null && !databaseNamed) {
-      result = searchTableByFqnPattern(datasourceName + ".%." + schema + "." + table);
+    if (result == null && datasourceName != null && catalogBlind.allowed()) {
+      result =
+          catalogBlind.accept(
+              searchTableByFqnPattern(datasourceName + ".%." + schema + "." + table));
     }
-    if (result == null && !databaseNamed) {
-      result = searchTableByFqnSuffix(schema + "." + table);
+    if (result == null && catalogBlind.allowed()) {
+      result = catalogBlind.accept(searchTableByFqnSuffix(schema + "." + table));
     }
     return result;
+  }
+
+  /**
+   * Whether a lookup that ignores the database may run for one dataset name, and which of its
+   * matches it may keep. For a name without a database segment it always runs and keeps every
+   * match. For a catalog.schema.table name it does not run in strict mode; otherwise it may not
+   * land on a table that a differently named dataset of the same event resolved to, which would
+   * draw an edge from the event's input to itself instead of creating the missing output.
+   */
+  private record CatalogBlindMatch(
+      boolean databaseNamed, boolean restrictToNamedDatabase, Set<String> takenFqns) {
+
+    boolean allowed() {
+      return !(databaseNamed && restrictToNamedDatabase);
+    }
+
+    String accept(final String fqn) {
+      String result = fqn;
+      if (databaseNamed && fqn != null && takenFqns.contains(fqn)) {
+        LOG.debug(
+            "Not matching {} across catalogs: another dataset of the same event resolved to it",
+            fqn);
+        result = null;
+      }
+      return result;
+    }
   }
 
   private String resolveViaDatasource(
@@ -489,7 +586,11 @@ public class OpenLineageEntityResolver {
   }
 
   private String resolveViaNamespaceMapping(
-      String namespace, String database, String schema, String table, boolean databaseNamed) {
+      final String namespace,
+      final String database,
+      final String schema,
+      final String table,
+      final CatalogBlindMatch catalogBlind) {
     String result = null;
     String mappedService = lookupServiceFromNamespace(namespace);
     if (mappedService != null) {
@@ -497,8 +598,10 @@ public class OpenLineageEntityResolver {
         result =
             searchTableByFqnPattern(mappedService + "." + database + "." + schema + "." + table);
       }
-      if (result == null && !databaseNamed) {
-        result = searchTableByFqnPattern(mappedService + ".%.%" + schema + "." + table);
+      if (result == null && catalogBlind.allowed()) {
+        result =
+            catalogBlind.accept(
+                searchTableByFqnPattern(mappedService + ".%.%" + schema + "." + table));
       }
       if (result != null) {
         LOG.debug(

@@ -103,9 +103,13 @@ public class OpenLineageResource {
             ? settings.getNamespaceToServiceMapping().getAdditionalProperties()
             : null;
 
+    boolean restrictMatchToNamedDatabase =
+        Boolean.TRUE.equals(settings.getRestrictMatchToNamedDatabase());
+
     OpenLineageEntityResolver entityResolver =
         new OpenLineageEntityResolver(
             autoCreate,
+            restrictMatchToNamedDatabase,
             pipelineService,
             namespaceMapping,
             new OpenLineageEntityCreator(

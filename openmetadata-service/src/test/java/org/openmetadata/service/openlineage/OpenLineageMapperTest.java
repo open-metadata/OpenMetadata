@@ -20,6 +20,7 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -156,7 +157,8 @@ class OpenLineageMapperTest {
         createEntityReference("output-table-id", "service.db.schema.output_table");
     EntityReference pipelineRef = createPipelineReference("pipeline-id", "service.pipeline");
 
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(outputRef));
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
     when(entityResolver.resolvePipeline(anyString(), anyString()))
         .thenReturn(pipeline(pipelineRef));
@@ -173,6 +175,38 @@ class OpenLineageMapperTest {
   }
 
   @Test
+  void mapRunEvent_outputIsResolvedAwayFromTablesOfDifferentlyNamedInputs() {
+    OpenLineageRunEvent event = createBaseEvent(EventType.COMPLETE);
+    OpenLineageInputDataset otherInput =
+        createInputDataset("trino://trino:8080", "catalog_a.first_schema.table");
+    OpenLineageInputDataset sameNameInput =
+        createInputDataset("trino://trino:8080", "catalog_b.first_schema.table");
+    OpenLineageOutputDataset output =
+        createOutputDataset("trino://trino:8080", "catalog_b.first_schema.table");
+    event.setInputs(List.of(otherInput, sameNameInput));
+    event.setOutputs(List.of(output));
+
+    EntityReference otherRef =
+        createEntityReference("other-id", "trino.catalog_a.first_schema.table");
+    EntityReference sameNameRef =
+        createEntityReference("same-id", "trino.catalog_b.first_schema.table");
+    when(entityResolver.resolveDataset(eq(otherInput), eq(UPDATED_BY)))
+        .thenReturn(dataset(otherRef));
+    when(entityResolver.resolveDataset(eq(sameNameInput), eq(UPDATED_BY)))
+        .thenReturn(dataset(sameNameRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(sameNameRef));
+    when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
+
+    mapper.mapRunEvent(event, UPDATED_BY);
+
+    // The input with the output's own name is the table being read and rewritten, so only the
+    // other input's table is kept away from the output.
+    verify(entityResolver)
+        .resolveDataset(output, UPDATED_BY, Set.of("trino.catalog_a.first_schema.table"));
+  }
+
+  @Test
   void mapRunEvent_nullEventType_processedAsComplete() {
     OpenLineageRunEvent event = createBaseEvent(null);
     OpenLineageInputDataset input = createInputDataset("input-ns", "input_table");
@@ -185,7 +219,8 @@ class OpenLineageMapperTest {
     EntityReference outputRef =
         createEntityReference("output-table-id", "service.db.schema.output_table");
 
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(outputRef));
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
     when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
 
@@ -209,9 +244,9 @@ class OpenLineageMapperTest {
     EntityReference outputRef1 = createEntityReference("o1", "service.db.schema.output1");
     EntityReference outputRef2 = createEntityReference("o2", "service.db.schema.output2");
 
-    when(entityResolver.resolveDataset(eq(output1), eq(UPDATED_BY)))
+    when(entityResolver.resolveDataset(eq(output1), eq(UPDATED_BY), any()))
         .thenReturn(dataset(outputRef1));
-    when(entityResolver.resolveDataset(eq(output2), eq(UPDATED_BY)))
+    when(entityResolver.resolveDataset(eq(output2), eq(UPDATED_BY), any()))
         .thenReturn(dataset(outputRef2));
     when(entityResolver.resolveDataset(eq(input1), eq(UPDATED_BY))).thenReturn(dataset(inputRef1));
     when(entityResolver.resolveDataset(eq(input2), eq(UPDATED_BY))).thenReturn(dataset(inputRef2));
@@ -232,7 +267,7 @@ class OpenLineageMapperTest {
     event.setOutputs(List.of(output));
 
     EntityReference inputRef = createEntityReference("i1", "service.db.schema.input_table");
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY)))
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
         .thenReturn(
             OpenLineageResolution.unresolved(UnresolvedReason.NAMESPACE_NOT_MAPPED, "no mapping"));
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
@@ -261,7 +296,8 @@ class OpenLineageMapperTest {
     EntityReference inputRef = createEntityReference("i1", "service.db.schema.input_table");
     EntityReference outputRef = createEntityReference("o1", "service.db.schema.output_table");
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(outputRef));
     when(entityResolver.resolvePipeline("test-namespace", "test-job")).thenReturn(pipeline(null));
 
     OpenLineageEventPlan plan = mapper.mapRunEvent(event, UPDATED_BY);
@@ -285,7 +321,8 @@ class OpenLineageMapperTest {
     event.setOutputs(List.of(output));
 
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(null));
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(null));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(null));
     when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
 
     OpenLineageEventPlan plan = mapper.mapRunEvent(event, UPDATED_BY);
@@ -317,7 +354,8 @@ class OpenLineageMapperTest {
     event.setOutputs(List.of(output));
 
     EntityReference outputRef = createEntityReference("o1", "service.db.schema.output_table");
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(outputRef));
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(null));
     when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
 
@@ -340,7 +378,8 @@ class OpenLineageMapperTest {
     EntityReference inputRef = createEntityReference("i1", "service.db.schema.input_table");
     EntityReference outputRef = createEntityReference("o1", "service.db.schema.output_table");
 
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(outputRef));
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
     when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
 
@@ -368,7 +407,8 @@ class OpenLineageMapperTest {
     EntityReference parentPipelineRef =
         createPipelineReference("parent-pipe-id", "service.parent-namespace_parent-job");
 
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(outputRef));
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
     when(entityResolver.resolvePipeline("parent-namespace", "parent-job"))
         .thenReturn(pipeline(parentPipelineRef));
@@ -414,7 +454,8 @@ class OpenLineageMapperTest {
     EntityReference inputRef = createEntityReference("i1", "service.db.schema.input_table");
     EntityReference outputRef = createEntityReference("o1", "service.db.schema.output_table");
 
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(outputRef));
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
     when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
 
@@ -457,7 +498,7 @@ class OpenLineageMapperTest {
             OpenLineageRunEvent.class);
     when(entityResolver.resolveDataset(event.getInputs().getFirst(), UPDATED_BY))
         .thenReturn(dataset(createEntityReference("i1", INPUT_FQN)));
-    when(entityResolver.resolveDataset(event.getOutputs().getFirst(), UPDATED_BY))
+    when(entityResolver.resolveDataset(eq(event.getOutputs().getFirst()), eq(UPDATED_BY), any()))
         .thenReturn(dataset(createEntityReference("o1", OUTPUT_FQN)));
 
     when(entityResolver.resolvePipeline("ns", "totals")).thenReturn(pipeline(null));
@@ -527,7 +568,8 @@ class OpenLineageMapperTest {
     EntityReference inputRef = createEntityReference("i1", "service.db.schema.input_table");
     EntityReference outputRef = createEntityReference("o1", "service.db.schema.output_table");
 
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(outputRef));
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
     when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
 
@@ -584,7 +626,8 @@ class OpenLineageMapperTest {
     EntityReference inputRef2 = createEntityReference("i2", "svc.db.schema.table2");
     EntityReference outputRef = createEntityReference("o1", "svc.db.schema.output_table");
 
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(outputRef));
     when(entityResolver.resolveDataset(eq(input1), eq(UPDATED_BY))).thenReturn(dataset(inputRef1));
     when(entityResolver.resolveDataset(eq(input2), eq(UPDATED_BY))).thenReturn(dataset(inputRef2));
     when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
@@ -624,7 +667,8 @@ class OpenLineageMapperTest {
     EntityReference inputRef = createEntityReference("i1", "svc.db.schema.input_table");
     EntityReference outputRef = createEntityReference("o1", "svc.db.schema.output_table");
 
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(outputRef));
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
     when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
 
@@ -660,7 +704,8 @@ class OpenLineageMapperTest {
     EntityReference inputRef = createEntityReference("i1", "svc.db.schema.input_table");
     EntityReference outputRef = createEntityReference("o1", "svc.db.schema.output_table");
 
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(outputRef));
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
     when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
 
@@ -692,7 +737,8 @@ class OpenLineageMapperTest {
     EntityReference inputRef = createEntityReference("i1", "svc.db.schema.input_table");
     EntityReference outputRef = createEntityReference("o1", "svc.db.schema.output_table");
 
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(outputRef));
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
     when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
 
@@ -724,7 +770,7 @@ class OpenLineageMapperTest {
             .withType("container")
             .withFullyQualifiedName("storage.my-bucket.data_output");
 
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY)))
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
         .thenReturn(dataset(containerRef));
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
     when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
@@ -753,7 +799,8 @@ class OpenLineageMapperTest {
             .withType("container")
             .withFullyQualifiedName("storage.my-bucket.data_input");
 
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(outputRef));
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY)))
         .thenReturn(dataset(containerRef));
     when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
@@ -801,7 +848,8 @@ class OpenLineageMapperTest {
     EntityReference inputRef = createEntityReference("i1", "service.db.schema.input_table");
     EntityReference outputRef = createEntityReference("o1", "service.db.schema.output_table");
 
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(outputRef));
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
     when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
 
@@ -901,9 +949,9 @@ class OpenLineageMapperTest {
         .thenReturn(dataset(referencedRef));
     when(entityResolver.resolveDataset(eq(unreferenced), eq(UPDATED_BY)))
         .thenReturn(dataset(unreferencedRef));
-    when(entityResolver.resolveDataset(eq(first), eq(UPDATED_BY)))
+    when(entityResolver.resolveDataset(eq(first), eq(UPDATED_BY), any()))
         .thenReturn(dataset(createEntityReference("o1", "svc.db.schema.first")));
-    when(entityResolver.resolveDataset(eq(second), eq(UPDATED_BY)))
+    when(entityResolver.resolveDataset(eq(second), eq(UPDATED_BY), any()))
         .thenReturn(dataset(createEntityReference("o2", "svc.db.schema.second")));
     when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
 
@@ -924,7 +972,8 @@ class OpenLineageMapperTest {
     EntityReference inputRef = createEntityReference("i1", "svc.db.schema.input_table");
     EntityReference outputRef = createEntityReference("o1", "svc.db.schema.output_table");
 
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(outputRef));
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
     when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
 
@@ -962,7 +1011,8 @@ class OpenLineageMapperTest {
     EntityReference inputRef = createEntityReference("i1", INPUT_FQN);
     EntityReference outputRef = createEntityReference("o1", OUTPUT_FQN);
     when(entityResolver.resolveDataset(eq(input), eq(UPDATED_BY))).thenReturn(dataset(inputRef));
-    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY))).thenReturn(dataset(outputRef));
+    when(entityResolver.resolveDataset(eq(output), eq(UPDATED_BY), any()))
+        .thenReturn(dataset(outputRef));
     when(entityResolver.resolvePipeline(anyString(), anyString())).thenReturn(pipeline(null));
     when(entityResolver.storedColumns(inputRef)).thenReturn(inputColumns);
     when(entityResolver.storedColumns(outputRef)).thenReturn(outputColumns);

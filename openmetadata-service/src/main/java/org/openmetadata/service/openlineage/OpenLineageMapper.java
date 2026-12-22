@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -127,10 +128,16 @@ public class OpenLineageMapper {
             input -> entityResolver.resolveDataset(input, updatedBy),
             input -> new OpenLineageName(input.getNamespace(), input.getName()),
             unresolvedDatasets);
+    Map<OpenLineageName, String> inputFqns = fqnsByName(inputs);
     Map<OpenLineageOutputDataset, EntityReference> outputs =
         resolveDatasets(
             event.getOutputs(),
-            output -> entityResolver.resolveDataset(output, updatedBy),
+            output ->
+                entityResolver.resolveDataset(
+                    output,
+                    updatedBy,
+                    fqnsOfOtherNames(
+                        inputFqns, new OpenLineageName(output.getNamespace(), output.getName()))),
             output -> new OpenLineageName(output.getNamespace(), output.getName()),
             unresolvedDatasets);
     List<UnresolvedEntity> unresolvedJobs = new ArrayList<>();
@@ -140,6 +147,33 @@ public class OpenLineageMapper {
         buildEdges(details, inputs, outputs),
         List.copyOf(unresolvedDatasets.values()),
         unresolvedJobs);
+  }
+
+  private static Map<OpenLineageName, String> fqnsByName(
+      final Map<OpenLineageInputDataset, EntityReference> inputs) {
+    final Map<OpenLineageName, String> fqns = new LinkedHashMap<>();
+    inputs.forEach(
+        (input, ref) ->
+            fqns.put(
+                new OpenLineageName(input.getNamespace(), input.getName()),
+                ref.getFullyQualifiedName()));
+    return fqns;
+  }
+
+  /**
+   * The tables that inputs named differently from this output resolved to. An input with the
+   * output's own name is the same dataset read and written, so its table stays a valid match.
+   */
+  private static Set<String> fqnsOfOtherNames(
+      final Map<OpenLineageName, String> inputFqns, final OpenLineageName outputName) {
+    final Set<String> fqns = new HashSet<>();
+    inputFqns.forEach(
+        (name, fqn) -> {
+          if (fqn != null && !name.equals(outputName)) {
+            fqns.add(fqn);
+          }
+        });
+    return fqns;
   }
 
   private static <D> Map<D, EntityReference> resolveDatasets(
