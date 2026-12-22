@@ -18,6 +18,7 @@ import { KnowledgeCenterClass } from '../../support/entity/KnowledgeCenterClass'
 import { expect, test as base } from '../../support/fixtures/base';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
+import { settleAll } from '../../utils/apiResponse';
 import {
   getApiContext,
   getDefaultAdminAPIContext,
@@ -384,6 +385,29 @@ test.describe('Context Center Permissions', () => {
     ]);
 
     await afterAction();
+  });
+
+  test.afterAll(async ({ browser }) => {
+    const { apiContext, afterAction } = await getDefaultAdminAPIContext(
+      browser
+    );
+    try {
+      await settleAll(
+        [
+          viewOnlyUser,
+          createAllUser,
+          editAllUser,
+          deleteAllUser,
+          allPermissionUser,
+          earlyAlphabetUser,
+        ]
+          // beforeAll can fail before it reaches every user.
+          .filter((user) => user?.responseData.id)
+          .map((user) => user.delete(apiContext))
+      );
+    } finally {
+      await afterAction();
+    }
   });
 
   // ─── Dashboard Permissions ──────────────────────────────────────────────
