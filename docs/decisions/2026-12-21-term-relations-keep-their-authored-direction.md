@@ -39,15 +39,19 @@ from the wrong side.
     unrelated edit merged into an earlier same-session edit cannot re-author the relation from
     the editing term and reverse it.
   - Restore: the stored row's id, `createdBy`/`createdAt`, stored type, `sourceTermId` and
-    `authoredRelationType` are kept exactly; only status and provenance take the edited values.
-    An update carrying the stored relation id that omits status or provenance keeps the stored
-    values instead of the prepare-time defaults; an id-less relation takes the defaults. The
-    relation returned to the caller carries the restored id and audit fields, so an id-less edit
-    does not hand back an id that was never stored. A legacy row missing id or audit fields
-    adopts the prepared values, or the editing user and current time when there are none, so
-    storage and response agree.
-  - A restored relation is not a new addition for cardinality: approving an incoming relation
-    from its target does not count as a second outgoing relation of the presented type.
+    `authoredRelationType` are kept exactly; only status and provenance take the edited values. An
+    update carrying the stored relation id that omits status or provenance, including a PATCH, keeps
+    the stored values instead of the prepare-time defaults; an id-less relation takes the defaults.
+    The relation returned to the caller carries the restored id and audit fields, so an id-less edit
+    does not hand back an id that was never stored. A legacy row missing id or audit fields adopts
+    the prepared values, or the editing user and current time when there are none, so storage and
+    response agree.
+  - A restored relation is not a new addition for cardinality: approving an incoming relation from
+    its target does not count as a second outgoing relation of the presented type. A restored
+    relation whose deleted counterpart was already removed is seeded into the count as baseline when
+    the editing term is its source term, so a genuinely new relation of the same authored type still
+    counts against the limit; a restored relation without a deleted counterpart is not seeded,
+    because its stored row is still counted.
   - The RDF replay check accepts a stored row's authored triple (and its inverse form) as well
     as the stored label, so adding an inverse to a type later does not drop a relation stored
     under its authored label before the inverse existed.
