@@ -136,15 +136,13 @@ RE_METRICS_STATIC_IMPORT = re.compile(
 )
 # Read from the source, not the bytecode: javac copies a constant such as Entity.TABLE into the
 # class that uses it, so the compiled class no longer names Entity. Entity's constants are type and
-# field names and are allowed; any other import from the server, or a call on Entity, is not.
-RE_SERVICE_LINE = re.compile(
-    r"^\s*(?:import\s+(?:static\s+)?|package\s+)org\.openmetadata\.service[.;]"
+# field names and are allowed, by import or by full name; any other reference to the server, or a
+# call or method reference on Entity, is not. Matched on code with comments and strings removed.
+RE_SERVICE_REF = re.compile(r"\borg\.openmetadata\.service\b(?!\.Entity\s*(?:;|\.[A-Z]))")
+RE_ENTITY_IMPORT = re.compile(
+    r"^\s*import\s+org\.openmetadata\.service\.Entity\s*;", re.MULTILINE
 )
-RE_ENTITY_CONSTANTS_IMPORT = re.compile(
-    r"^\s*import\s+(?:org\.openmetadata\.service\.Entity"
-    r"|static\s+org\.openmetadata\.service\.Entity\.[A-Z][A-Z0-9_]*)\s*;"
-)
-RE_ENTITY_CALL = re.compile(r"\bEntity\s*\.\s*[a-z]\w*\s*\(")
+RE_ENTITY_CALL = re.compile(r"\bEntity\s*(?:\.\s*[a-z]\w*\s*\(|::)")
 RE_MOCK_STATIC = re.compile(r"\bmockStatic\s*\(")
 RE_ISOLATED_LOCK = re.compile(
     r"@(?:org\.junit\.jupiter\.api\.parallel\.)?(?:Isolated|ResourceLock|ResourceLocks)\b"
@@ -306,12 +304,10 @@ def has_global_metrics(stripped: str) -> bool:
     )
 
 
-def uses_service_internals(raw: str) -> bool:
-    """Names the server beyond Entity's constants (R2): see RE_SERVICE_LINE."""
-    service_lines = [line for line in raw.splitlines() if RE_SERVICE_LINE.match(line)]
-    if any(not RE_ENTITY_CONSTANTS_IMPORT.match(line) for line in service_lines):
-        return True
-    return bool(service_lines) and RE_ENTITY_CALL.search(raw) is not None
+def uses_service_internals(stripped: str) -> bool:
+    """Names the server beyond Entity's constants (R2): see RE_SERVICE_REF."""
+    calls_entity = RE_ENTITY_IMPORT.search(stripped) and RE_ENTITY_CALL.search(stripped)
+    return bool(RE_SERVICE_REF.search(stripped) or calls_entity)
 
 
 def shared_lock_names(it_root: Path) -> frozenset[str]:
@@ -520,7 +516,7 @@ def scan_it_tests(
             findings["no_shared_entities"].add(fqcn)
         if fqcn.startswith("org.openmetadata.service."):
             findings["no_it_in_service_package"].add(fqcn)
-        if uses_service_internals(raw):
+        if uses_service_internals(stripped):
             findings["no_service_internals"].add(fqcn)
         if '"/v1/rdf/sparql/agent"' in raw and not has_top_level_lane_tags(
             stripped, java_file.stem, RUNS_ALONE_WITH_RDF

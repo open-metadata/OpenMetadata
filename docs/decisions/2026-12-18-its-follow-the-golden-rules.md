@@ -162,7 +162,7 @@ Sources: Google, *Software Engineering at Google*, chapters [11](https://abseil.
   the author answers each line or branch in the test plan, and the reviewer reads the list against
   the plan. Built.
 
-All rules block the PR. Frozen baselines today: 346 files with `MockedStatic`, 137 with `setAccessible(true)`, 37 with `Thread.sleep`, 181 with `@Isolated`, 176 classes that lock the shared server, 505 IT classes reaching into the server beyond `Entity`'s constants, 22 test files in production package names, 63 `BaseEntityIT` subclasses, 102 files using `SharedEntities`, 16 `*ForTest` setters, 48 `getInstance()` singletons, 16 `@VisibleForTesting` uses on public, protected or private members (the other 65 sit on package-private members, as U5 allows).
+All rules block the PR. Frozen baselines today: 346 files with `MockedStatic`, 137 with `setAccessible(true)`, 37 with `Thread.sleep`, 181 with `@Isolated`, 176 classes that lock the shared server, 504 IT classes reaching into the server beyond `Entity`'s constants, 22 test files in production package names, 63 `BaseEntityIT` subclasses, 102 files using `SharedEntities`, 16 `*ForTest` setters, 48 `getInstance()` singletons, 16 `@VisibleForTesting` uses on public, protected or private members (the other 65 sit on package-private members, as U5 allows).
 
 ## Consequences
 
@@ -188,7 +188,7 @@ v2 (2026-12-22): R2 gains a third exception, R2c (what a request costs).
 - Interim, until the kit has `QueryCounter`: `SqlQueryCounter.forRequests(fragment)` and
   `ServerCaches.evict`, for the test's own ids. Both live in `org.openmetadata.it.util`, so a test
   that uses them imports nothing from the server.
-- R2 is now enforced: the guardrail's `no_service_internals` rule freezes the 505 IT classes that
+- R2 is now enforced: the guardrail's `no_service_internals` rule freezes the 504 IT classes that
   reach into the server today, and fails any new one. `Entity`'s constants stay allowed until the
   kit has its own, because they are type and field names, not internals. The record said 564
   files were frozen before any check froze them; the count is now the guardrail's.

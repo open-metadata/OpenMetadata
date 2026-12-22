@@ -104,7 +104,8 @@ until the kit exists, the I rules say how to meet them on the shared server. Kit
   drives a scheduler, consumer or Quartz job directly; or needs neither database nor server. R2a,
   R2b, R2c and the I10 migration interim are the only exceptions. Until the kit has its own,
   `Entity`'s constants (`Entity.TABLE`) are allowed. The guardrail's `no_service_internals` rule
-  fails any other server import or `Entity` call in a class the baseline does not list.
+  fails any other reference to the server, by import or full name, or call on `Entity`, in a
+  class the baseline does not list.
 - I21. (E3, R8, interim) Until the conformance check exists (3.4), the behaviour every entity shares
   lives in `BaseEntityIT`, and no class copies it.
 - I22. (E10, interim) Until the test cost report exists, the test plan states for each IT how much

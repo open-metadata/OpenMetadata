@@ -64,13 +64,15 @@ test code.
 
 6. **An IT does not reach into the server** (R2 of `.claude/rules/java-it.md`,
    ADR:2026-12-18-its-follow-the-golden-rules). `no_service_internals` flags an `*IT` class that
-   imports anything from `org.openmetadata.service..`, calls a method on `Entity`, or sits in that
-   package. `Entity`'s constants (`Entity.TABLE`) are allowed until the kit has its own: they are
-   type and field names, not internals. Both checks read this rule from the source, with the same
-   three patterns, because javac copies a constant into the class that uses it, so the bytecode no
-   longer names `Entity`. The interim calls that R2a and R2c allow live in
-   `org.openmetadata.it.util` (`SqlQueryCounter.forRequests(fragment)`, `ServerCaches.evict`), so a
-   new test that needs them adds no entry. On 22 Dec 2026 the baseline held 505 classes.
+   names anything in `org.openmetadata.service..`, by import or by full name, calls or references
+   a method on `Entity` (`Entity.getJdbi()`, `Entity::getJdbi`), or sits in that package.
+   `Entity`'s constants (`Entity.TABLE`) are allowed until the kit has its own: they are type and
+   field names, not internals. Both checks read this rule from the source, with comments and
+   strings removed and the same three patterns, because javac copies a constant into the class
+   that uses it, so the bytecode no longer names `Entity`. The interim calls that R2a and R2c allow
+   live in `org.openmetadata.it.util` (`SqlQueryCounter.forRequests(fragment)`,
+   `ServerCaches.evict`), so a new test that needs them adds no entry. On 22 Dec 2026 the baseline
+   held 504 classes.
 
 ## Consequences
 

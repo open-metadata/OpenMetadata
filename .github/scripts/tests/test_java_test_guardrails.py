@@ -302,6 +302,17 @@ def test_it_may_use_entity_constants_but_nothing_else_from_the_server(
         "RepositoryIT": "import org.openmetadata.service.jdbi3.EntityRepository;\n"
         "class RepositoryIT {}",
         "WildcardIT": "import org.openmetadata.service.*;\nclass WildcardIT {}",
+        "FullNameCallIT": "class FullNameCallIT {\n"
+        "  Object jdbi = org.openmetadata.service.Entity.getJdbi(); }",
+        "FullNameConstantIT": "class FullNameConstantIT {\n"
+        "  String type = org.openmetadata.service.Entity.TABLE; }",
+        "MethodReferenceIT": "import org.openmetadata.service.Entity;\n"
+        "class MethodReferenceIT { Supplier<?> jdbi = Entity::getJdbi; }",
+        "CommentOnlyIT": "import org.openmetadata.service.Entity;\n"
+        "class CommentOnlyIT {\n"
+        "  // Entity.getSearchRepository() is null here, see org.openmetadata.service.jdbi3\n"
+        "  String note = \"org.openmetadata.service.Entity.getJdbi()\";\n"
+        "  String type = Entity.TABLE; }",
     }
     for name, body in classes.items():
         _write(tmp_path, f"org/openmetadata/it/tests/{name}.java", header + body)
@@ -316,6 +327,8 @@ def test_it_may_use_entity_constants_but_nothing_else_from_the_server(
     assert findings["no_service_internals"] == {
         "org.openmetadata.it.tests.EntityCallIT",
         "org.openmetadata.it.tests.EntityMethodImportIT",
+        "org.openmetadata.it.tests.FullNameCallIT",
+        "org.openmetadata.it.tests.MethodReferenceIT",
         "org.openmetadata.it.tests.RepositoryIT",
         "org.openmetadata.it.tests.WildcardIT",
         "org.openmetadata.service.jdbi3.InServicePackageIT",

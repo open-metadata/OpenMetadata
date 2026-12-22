@@ -24,7 +24,6 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -61,17 +60,20 @@ class IntegrationTestArchitectureTest {
   private static final String SERIAL_LANE_RULE = "serial_lane";
   private static final String SERVICE_INTERNALS_RULE = "no_service_internals";
   // Read from the source, not the bytecode: javac copies a constant such as Entity.TABLE into the
-  // class that uses it. Entity's constants are allowed; any other server import, or a call on
-  // Entity, is not. check_java_test_guardrails.py applies the same three patterns.
-  private static final Pattern SERVICE_LINE =
+  // class that uses it. Entity's constants are allowed, by import or by full name; any other
+  // reference to the server, or a call or method reference on Entity, is not. Matched on code with
+  // comments and strings removed; check_java_test_guardrails.py applies the same three patterns.
+  private static final Pattern SERVICE_REF =
+      Pattern.compile("\\borg\\.openmetadata\\.service\\b(?!\\.Entity\\s*(?:;|\\.[A-Z]))");
+  private static final Pattern ENTITY_IMPORT =
       Pattern.compile(
-          "^\\s*(?:import\\s+(?:static\\s+)?|package\\s+)org\\.openmetadata\\.service[.;]");
-  private static final Pattern ENTITY_CONSTANTS_IMPORT =
-      Pattern.compile(
-          "^\\s*import\\s+(?:org\\.openmetadata\\.service\\.Entity"
-              + "|static\\s+org\\.openmetadata\\.service\\.Entity\\.[A-Z][A-Z0-9_]*)\\s*;");
+          "^\\s*import\\s+org\\.openmetadata\\.service\\.Entity\\s*;", Pattern.MULTILINE);
   private static final Pattern ENTITY_CALL =
-      Pattern.compile("\\bEntity\\s*\\.\\s*[a-z]\\w*\\s*\\(");
+      Pattern.compile("\\bEntity\\s*(?:\\.\\s*[a-z]\\w*\\s*\\(|::)");
+  private static final String LINE_COMMENT = "//";
+  private static final String BLOCK_COMMENT_OPEN = "/*";
+  private static final String BLOCK_COMMENT_CLOSE = "*/";
+  private static final String TEXT_BLOCK = "\"\"\"";
   private static final Set<String> EXCLUDED =
       Set.of(IntegrationTestArchitectureTest.class.getName());
   private static final JavaClasses CLASSES =
@@ -316,11 +318,66 @@ class IntegrationTestArchitectureTest {
   }
 
   private static boolean usesServiceInternals(final String content) {
-    final List<String> serviceLines =
-        content.lines().filter(line -> SERVICE_LINE.matcher(line).find()).toList();
-    final boolean beyondConstants =
-        serviceLines.stream().anyMatch(line -> !ENTITY_CONSTANTS_IMPORT.matcher(line).find());
-    return beyondConstants || (!serviceLines.isEmpty() && ENTITY_CALL.matcher(content).find());
+    final String code = stripCommentsAndStrings(content);
+    final boolean callsEntity =
+        ENTITY_IMPORT.matcher(code).find() && ENTITY_CALL.matcher(code).find();
+    return SERVICE_REF.matcher(code).find() || callsEntity;
+  }
+
+  /** The source with comments and literal bodies blanked, as the Python scan's stripper does. */
+  private static String stripCommentsAndStrings(final String source) {
+    final StringBuilder out = new StringBuilder(source.length());
+    int next = 0;
+    while (next < source.length()) {
+      next = copyOrSkip(source, next, out);
+    }
+    return out.toString();
+  }
+
+  /** Copies the code at {@code at}, or skips the comment or literal starting there. */
+  private static int copyOrSkip(final String source, final int at, final StringBuilder out) {
+    if (source.startsWith(LINE_COMMENT, at)) {
+      final int lineEnd = source.indexOf('\n', at);
+      return lineEnd < 0 ? source.length() : lineEnd;
+    }
+    if (source.startsWith(BLOCK_COMMENT_OPEN, at)) {
+      return skipTo(source, at + BLOCK_COMMENT_OPEN.length(), BLOCK_COMMENT_CLOSE, out);
+    }
+    if (source.startsWith(TEXT_BLOCK, at)) {
+      out.append("\"\"");
+      return skipTo(source, at + TEXT_BLOCK.length(), TEXT_BLOCK, out);
+    }
+    final char ch = source.charAt(at);
+    if (ch == '"' || ch == '\'') {
+      return skipLiteral(source, at, ch, out);
+    }
+    out.append(ch);
+    return at + 1;
+  }
+
+  /** Skips past {@code end}, keeping the newlines so line numbers still match. */
+  private static int skipTo(
+      final String source, final int from, final String end, final StringBuilder out) {
+    final int close = source.indexOf(end, from);
+    final int stop = close < 0 ? source.length() : close;
+    source.substring(from, stop).chars().filter(c -> c == '\n').forEach(c -> out.append('\n'));
+    return close < 0 ? source.length() : close + end.length();
+  }
+
+  private static int skipLiteral(
+      final String source, final int open, final char quote, final StringBuilder out) {
+    out.append(quote);
+    int at = open + 1;
+    while (at < source.length() && source.charAt(at) != quote) {
+      if (source.charAt(at) == '\n') {
+        out.append('\n');
+      }
+      at += source.charAt(at) == '\\' ? 2 : 1;
+    }
+    if (at < source.length()) {
+      out.append(quote);
+    }
+    return at + 1;
   }
 
   /** The IT classes, by source file, whose source content matches {@code matches}. */
