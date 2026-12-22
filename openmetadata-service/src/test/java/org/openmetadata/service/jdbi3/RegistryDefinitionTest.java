@@ -24,6 +24,7 @@ import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.entity.ai.DataClassification;
 import org.openmetadata.schema.entity.ai.GovernanceMetadata;
 import org.openmetadata.schema.entity.ai.LLMModel;
+import org.openmetadata.schema.entity.ai.McpDataAccessSummary;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.entity.ai.PromptTemplate;
 import org.openmetadata.schema.type.EntityReference;
@@ -99,6 +100,19 @@ class RegistryDefinitionTest {
         RegistryDefinition.outdatesApproval(Entity.MCP_SERVER, server(reviewed), server(widened)));
     assertFalse(
         RegistryDefinition.outdatesApproval(Entity.MCP_SERVER, server(reviewed), server(reviewed)));
+  }
+
+  @Test
+  void usageAndRiskOfAToolAreNotReviewedAndDeclaredDataAccessIs() {
+    final McpServer approved = server(Map.of("type", "object"));
+    final McpServer assessed = server(Map.of("type", "object"));
+    assessed.getTools().getFirst().withUsageCount(7).withRiskFactors(List.of("Writes data"));
+    assertFalse(RegistryDefinition.outdatesApproval(Entity.MCP_SERVER, approved, assessed));
+    final McpServer widened =
+        server(Map.of("type", "object"))
+            .withDataAccessSummary(
+                JsonUtils.convertValue(Map.of("piiAccess", true), McpDataAccessSummary.class));
+    assertTrue(RegistryDefinition.outdatesApproval(Entity.MCP_SERVER, approved, widened));
   }
 
   private static McpServer server(Map<String, Object> schema) {

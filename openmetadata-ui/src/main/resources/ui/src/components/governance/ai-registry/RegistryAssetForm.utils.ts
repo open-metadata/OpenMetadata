@@ -26,6 +26,7 @@ import type {
   RegistryAsset,
   RegistryAssetType,
 } from '../../../rest/aiRegistryAPI';
+import { getDomainFqnsWithAncestors } from '../../../utils/DomainFilterUtils';
 import type { DerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import {
   CONFIGURATION_TITLES,
@@ -424,6 +425,13 @@ export const selectedDomainFqns = (values: RegistryValues): string[] =>
     ({ fullyQualifiedName }) => fullyQualifiedName ?? []
   );
 
+/** A domain's data products also accept assets that move into one of its subdomains. */
+export const keepsDataProducts = (before: string[], after: string[]) => {
+  const reachable = getDomainFqnsWithAncestors(after);
+
+  return before.length > 0 && before.every((fqn) => reachable.includes(fqn));
+};
+
 type AssignmentCheck = (
   selected: EntityReference[],
   rules: DataAssetRuleValidation,
@@ -469,6 +477,8 @@ export const canRequestRegistryReview = (
       permissions.canEditTags,
       permissions.canEditGlossaryTerms,
       permissions.canEditTier,
+      permissions.canEditCustomFields,
+      permissions.can(Operation.EditCertification),
     ].some(Boolean) || hasRegistryEditAccess(type, permissions);
 
   return editsSomething && !statusDenied;

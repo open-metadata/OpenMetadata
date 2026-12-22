@@ -70,6 +70,7 @@ final class RegistryDefinition {
               "/tools",
               "/resources",
               "/prompts",
+              "/dataAccessSummary",
               "/sourceCode",
               "/deploymentUrl",
               "/governanceMetadata/dataClassification"),
@@ -93,7 +94,24 @@ final class RegistryDefinition {
           "/knowledgeBases",
           "/upstreamApplications",
           "/downstreamApplications",
-          "/resources/sourceEntity");
+          "/resources/sourceEntity",
+          "/dataAccessSummary/dataSources");
+
+  /** Usage counters, catalog tags and risk assessments kept inside a reviewed list. */
+  private static final Set<String> NOT_REVIEWED =
+      Set.of(
+          "/tools/usageCount",
+          "/tools/lastUsedAt",
+          "/tools/tags",
+          "/tools/riskLevel",
+          "/tools/riskFactors",
+          "/resources/size",
+          "/resources/lastModified",
+          "/resources/accessCount",
+          "/resources/tags",
+          "/prompts/usageCount",
+          "/prompts/lastUsedAt",
+          "/prompts/tags");
 
   private static final Set<String> FREE_FORM =
       Set.of(
@@ -111,6 +129,29 @@ final class RegistryDefinition {
     return original.getEntityStatus() == EntityStatus.APPROVED
         && updated.getEntityStatus() == EntityStatus.APPROVED
         && !of(entityType, original).equals(of(entityType, updated));
+  }
+
+  /**
+   * Gives a PUT back the reviewed fields it omits. A connector that could not reach its server, or
+   * that never sends a field a person filled in, must not erase the definition that was approved.
+   */
+  static void keepOmitted(
+      String entityType, EntityInterface<?> original, EntityInterface<?> updated) {
+    final JsonNode stored = JsonUtils.valueToTree(original);
+    final JsonNode sent = JsonUtils.valueToTree(updated);
+    final ObjectNode kept = JsonNodeFactory.instance.objectNode();
+    for (String pointer : POINTERS.get(entityType)) {
+      final String[] path = pointer.substring(1).split("/");
+      final JsonNode parent = sent.path(path[0]);
+      if (isAbsent(parent) && stored.hasNonNull(path[0])) {
+        kept.set(path[0], stored.get(path[0]));
+      } else if (parent.isObject() && isAbsent(sent.at(pointer)) && !isAbsent(stored.at(pointer))) {
+        kept.set(path[0], ((ObjectNode) parent).set(path[1], stored.at(pointer)));
+      }
+    }
+    if (!kept.isEmpty()) {
+      JsonUtils.overwriteFromTokenBuffer(updated, JsonUtils.toTokenBuffer(kept));
+    }
   }
 
   private static ObjectNode of(String entityType, EntityInterface<?> asset) {
@@ -143,7 +184,7 @@ final class RegistryDefinition {
           .forEach(
               field -> {
                 final JsonNode child = comparable(path + "/" + field.getKey(), field.getValue());
-                if (!isBlank(child)) {
+                if (!isBlank(child) && !NOT_REVIEWED.contains(path + "/" + field.getKey())) {
                   fields.set(field.getKey(), child);
                 }
               });
@@ -158,7 +199,11 @@ final class RegistryDefinition {
     return result;
   }
 
+  private static boolean isAbsent(JsonNode value) {
+    return value.isMissingNode() || value.isNull();
+  }
+
   private static boolean isBlank(JsonNode value) {
-    return value.isMissingNode() || value.isNull() || (value.isContainerNode() && value.isEmpty());
+    return isAbsent(value) || (value.isContainerNode() && value.isEmpty());
   }
 }

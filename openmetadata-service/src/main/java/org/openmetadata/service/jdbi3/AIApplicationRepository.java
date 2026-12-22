@@ -388,6 +388,9 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
 
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      if (operation.isPut() && !consolidatingChanges) {
+        RegistryDefinition.keepOmitted(entityType, original, updated);
+      }
       returnChangedDefinitionToDraft();
       compareAndUpdate(
           "applicationType",
@@ -452,12 +455,14 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
       compareAndUpdate(
           "framework",
           () -> recordChange("framework", original.getFramework(), updated.getFramework(), true));
-      // Compared on every patch: withdrawing an approval changes it too.
-      recordChange(
+      compareAndUpdate(
           "governanceMetadata",
-          original.getGovernanceMetadata(),
-          updated.getGovernanceMetadata(),
-          true);
+          () ->
+              recordChange(
+                  "governanceMetadata",
+                  original.getGovernanceMetadata(),
+                  updated.getGovernanceMetadata(),
+                  true));
       compareAndUpdate(
           "biasMetrics",
           () ->

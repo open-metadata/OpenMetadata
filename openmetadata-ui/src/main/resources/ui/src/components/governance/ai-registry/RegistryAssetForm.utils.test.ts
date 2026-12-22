@@ -28,6 +28,7 @@ import {
   buildRegistryPatch,
   getRegistryFormDefaults,
   getRegistryLifecycle,
+  keepsDataProducts,
 } from './RegistryAssetForm.utils';
 
 describe('registry authoring', () => {
@@ -324,6 +325,13 @@ describe('registry authoring', () => {
       REGISTRY_CONFIGURATION.llmModel.find(({ path }) => path === 'modelType')
         ?.required
     ).toBe(true);
+  });
+
+  it('keeps data products only while the asset stays inside their domain', () => {
+    expect(keepsDataProducts(['Sales'], ['Sales.Retail'])).toBe(true);
+    expect(keepsDataProducts(['Sales.Retail'], ['Sales'])).toBe(false);
+    expect(keepsDataProducts(['Sales'], ['Finance'])).toBe(false);
+    expect(keepsDataProducts(['Sales'], [])).toBe(false);
   });
 
   describe('assignment rules', () => {

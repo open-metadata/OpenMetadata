@@ -11,17 +11,25 @@
  *  limitations under the License.
  */
 import { AxiosError } from 'axios';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { UseFormReturn } from 'react-hook-form';
 import { REGISTRY_ENTITY_TYPES } from '../../../constants/aiRegistryPermissions.constants';
 import { useEntityRules } from '../../../hooks/useEntityRules';
 import {
+  RegistryAsset,
   RegistryAssetType,
   searchRegistryReferences,
 } from '../../../rest/aiRegistryAPI';
+import type { DerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast } from '../../../utils/ToastUtils';
-import type { RegistryField, RegistryOption } from './RegistryAssetForm.types';
+import type {
+  RegistryField,
+  RegistryOption,
+  RegistryValues,
+} from './RegistryAssetForm.types';
 import {
   brokenAssignmentRule,
+  keepsDataProducts,
   referenceOption,
 } from './RegistryAssetForm.utils';
 
@@ -85,4 +93,30 @@ export const useRegistryReferences = (
     options: needsDomain ? [] : options,
     setQuery,
   };
+};
+
+/** Data products are offered from the chosen domain, so leaving that domain needs a new choice. */
+export const useDomainScopedDataProducts = (
+  form: UseFormReturn<RegistryValues>,
+  type: RegistryAssetType,
+  domainFqns: string[],
+  permissions: DerivedPermissionFlags,
+  asset?: RegistryAsset
+) => {
+  const { requireDomainForDataProduct } = useEntityRules(
+    REGISTRY_ENTITY_TYPES[type]
+  ).entityRules;
+  const clears =
+    requireDomainForDataProduct && (!asset || permissions.canEditAll);
+  const domainKey = JSON.stringify(domainFqns);
+  const previousKey = useRef(domainKey);
+
+  useEffect(() => {
+    const moved = previousKey.current !== domainKey;
+    const before: string[] = JSON.parse(previousKey.current);
+    previousKey.current = domainKey;
+    if (moved && clears && !keepsDataProducts(before, JSON.parse(domainKey))) {
+      form.setValue('dataProducts', [], { shouldValidate: true });
+    }
+  }, [clears, domainKey, form]);
 };

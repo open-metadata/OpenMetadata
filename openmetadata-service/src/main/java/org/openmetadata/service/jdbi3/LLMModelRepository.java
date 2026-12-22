@@ -260,6 +260,9 @@ public class LLMModelRepository extends AIApplicationConsumerRepository<LLMModel
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
       super.entitySpecificUpdate(consolidatingChanges);
+      if (operation.isPut() && !consolidatingChanges) {
+        RegistryDefinition.keepOmitted(entityType, original, updated);
+      }
       returnChangedDefinitionToDraft();
       compareAndUpdate(
           "baseModel",
@@ -312,9 +315,13 @@ public class LLMModelRepository extends AIApplicationConsumerRepository<LLMModel
                   original.getDeploymentInfo(),
                   updated.getDeploymentInfo(),
                   true));
-      // Compared on every patch: withdrawing an approval changes it too.
-      recordChange(
-          "governanceStatus", original.getGovernanceStatus(), updated.getGovernanceStatus());
+      compareAndUpdate(
+          "governanceStatus",
+          () ->
+              recordChange(
+                  "governanceStatus",
+                  original.getGovernanceStatus(),
+                  updated.getGovernanceStatus()));
       updateGovernanceEvidence();
       updateCompliance();
     }

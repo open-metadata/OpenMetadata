@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -179,6 +180,41 @@ class AIRegistryApprovalIT {
     http(HttpMethod.POST, "/v1/aiGovernance/" + type + "/" + id + "/submitForReview", null);
     approveFromAssignedInbox(id, SharedEntities.get().USER3.getId(), null);
     awaitStoredApproval(type, path, reviewer);
+  }
+
+  /** What the MCP connector sends after it could not reach the server. */
+  @Test
+  void aPutThatOmitsTheDefinitionKeepsItAndTheApproval(TestNamespace ns) {
+    final UUID id =
+        submitForReview("mcpServer", "mcpServers", ns.shortPrefix("outage"), ns).getAbout().getId();
+    final String path = "/v1/mcpServers/" + id;
+    final var described =
+        List.of(
+            Map.of("op", "add", "path", "/tools", "value", List.of(Map.of("name", "query"))),
+            Map.of("op", "add", "path", "/deploymentUrl", "value", "https://mcp.example.org"));
+    http(HttpMethod.PATCH, path, JsonUtils.valueToTree(described));
+    final String reviewer = SharedEntities.get().USER3.getName();
+    approveFromAssignedInbox(id, SharedEntities.get().USER3.getId(), null);
+    awaitStoredApproval("mcpServer", path, reviewer);
+    final JsonNode approved = http(HttpMethod.GET, path, null);
+
+    final Map<String, Object> outage =
+        Map.of(
+            "name", approved.path("name").asText(),
+            "service", approved.at("/service/fullyQualifiedName").asText(),
+            "serverType", approved.path("serverType").asText());
+    http(HttpMethod.PUT, "/v1/mcpServers", outage);
+    final JsonNode kept = http(HttpMethod.GET, path, null);
+    assertEquals("query", kept.at("/tools/0/name").asText());
+    assertEquals("https://mcp.example.org", kept.path("deploymentUrl").asText());
+    assertStoredApproval("mcpServer", path, reviewer);
+
+    final Map<String, Object> emptied = new HashMap<>(outage);
+    emptied.put("tools", List.of());
+    http(HttpMethod.PUT, "/v1/mcpServers", emptied);
+    final JsonNode changed = http(HttpMethod.GET, path, null);
+    assertTrue(changed.path("tools").isEmpty());
+    assertEquals("Draft", changed.path("entityStatus").asText());
   }
 
   private void awaitStoredApproval(String type, String path, String reviewer) {

@@ -216,6 +216,9 @@ public class McpServerRepository extends AIApplicationConsumerRepository<McpServ
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
       super.entitySpecificUpdate(consolidatingChanges);
+      if (operation.isPut() && !consolidatingChanges) {
+        RegistryDefinition.keepOmitted(entityType, original, updated);
+      }
       returnChangedDefinitionToDraft();
       recordChange("serverType", original.getServerType(), updated.getServerType());
       recordChange("transportType", original.getTransportType(), updated.getTransportType());

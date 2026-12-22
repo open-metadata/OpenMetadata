@@ -18,11 +18,19 @@ import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.policies.CreatePolicy;
+import org.openmetadata.schema.api.teams.CreateRole;
+import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.entity.policies.Policy;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.Entity;
 
 @ExtendWith(TestNamespaceExtension.class)
 class AIRegistryWriteContractIT {
@@ -270,6 +278,77 @@ class AIRegistryWriteContractIT {
             null,
             JsonNode.class);
     assertEquals("In Review", submitted.path("entityStatus").asText());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "stage,EditStatus",
+    "view,ViewAll;ViewBasic",
+    "task_only,EditAll;EditDescription;EditTags;EditGlossaryTerms;EditTier;EditCertification"
+  })
+  void aDeniedUserCannotRequestAReview(String label, String denied, TestNamespace ns) {
+    final Map<String, Object> request =
+        new HashMap<>(
+            AIRegistryAssetTestFactory.createRequest("aiSkill", ns.shortPrefix(label), ns));
+    request.put(
+        "reviewers",
+        List.of(Map.of("id", UserTestFactory.createUser(ns, "reviewer").getId(), "type", "user")));
+    final String id = create("aiSkill", "/v1/aiSkills", request, ns).path("id").asText();
+    final User user = userDenied(ns, label, List.of(denied.split(";")));
+    final var caller =
+        SdkClients.createClient(user.getName(), user.getEmail(), new String[] {}).getHttpClient();
+
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            caller.execute(
+                HttpMethod.POST,
+                "/v1/aiGovernance/aiSkill/" + id + "/submitForReview",
+                null,
+                JsonNode.class));
+    assertEquals(
+        "Draft", http(HttpMethod.GET, "/v1/aiSkills/" + id, null).path("entityStatus").asText());
+  }
+
+  private static User userDenied(TestNamespace ns, String label, List<String> operations) {
+    final var admin = SdkClients.adminClient();
+    final Policy policy =
+        ns.trackRoot(
+            Entity.POLICY,
+            admin
+                .policies()
+                .create(
+                    new CreatePolicy()
+                        .withName(ns.shortPrefix(label + "_policy"))
+                        .withRules(
+                            List.of(
+                                new Rule()
+                                    .withName("deny")
+                                    .withResources(List.of(Entity.AI_SKILL))
+                                    .withOperations(
+                                        operations.stream()
+                                            .map(MetadataOperation::fromValue)
+                                            .toList())
+                                    .withEffect(Rule.Effect.DENY)))));
+    final Role role =
+        ns.trackRoot(
+            Entity.ROLE,
+            admin
+                .roles()
+                .create(
+                    new CreateRole()
+                        .withName(ns.shortPrefix(label + "_role"))
+                        .withPolicies(List.of(policy.getFullyQualifiedName()))));
+    final String name = label + "_" + UUID.randomUUID().toString().substring(0, 8);
+    return ns.trackRoot(
+        Entity.USER,
+        admin
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(name)
+                    .withEmail(name + "@test.om.org")
+                    .withRoles(List.of(role.getId()))));
   }
 
   @ParameterizedTest

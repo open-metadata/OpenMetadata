@@ -304,6 +304,23 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
     await page.getByRole('option', { name: /Sales Order 360/ }).click();
     await userEvent.keyboard('{Escape}');
 
+    const selected = page.getByText('Sales Order 360', { exact: true });
+
+    await expect.element(selected).toBeVisible();
+
+    const domains = page.getByRole('combobox', { name: 'Domains' });
+    await page
+      .getByRole('button', { name: /remove/i })
+      .first()
+      .click();
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(selected).not.toBeInTheDocument();
+
+    await domains.click();
+    await page.getByRole('option', { name: /Automotive Market/ }).click();
+    await userEvent.keyboard('{Escape}');
+
     expect(productFilters.length).toBeGreaterThan(0);
     expect(
       productFilters.every((filter) => filter.includes('"automotive"'))

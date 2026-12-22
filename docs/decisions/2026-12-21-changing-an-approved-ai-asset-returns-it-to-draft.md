@@ -20,4 +20,4 @@ The move also withdraws the registration status and the approver, so the next ap
 
 ## Consequences
 
-An MCP server whose ingested tools change needs another review. An asset under review keeps its stage: the edit opens a new review task, which replaces the current one a moment later. A decision on the current task before then still applies to the edited asset; skills refuse it, because they check the submitted version. A new field that alters behavior or data access must be added to `RegistryDefinition`.
+An MCP server whose ingested tools change needs another review. A PUT that omits a definition field keeps the stored value, so a connector that could not reach the server withdraws nothing; an empty list is a change. An asset under review keeps its stage: the edit opens a new review task, which replaces the current one a moment later. A decision on the current task before then still applies to the edited asset; skills refuse it, because they check the submitted version. A new field that alters behavior or data access must be added to `RegistryDefinition`.

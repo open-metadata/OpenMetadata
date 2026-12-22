@@ -25,18 +25,14 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { pick } from 'lodash';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
-import {
-  REGISTRY_ENTITY_TYPES,
-  REGISTRY_RESOURCES,
-} from '../../../constants/aiRegistryPermissions.constants';
+import { REGISTRY_RESOURCES } from '../../../constants/aiRegistryPermissions.constants';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { ApplicationType } from '../../../generated/api/ai/createAIApplication';
 import { useRegistryCreateTypes } from '../../../hooks/governance/useRegistryCreateTypes';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
-import { useEntityRules } from '../../../hooks/useEntityRules';
 import {
   createRegistryAsset,
   patchRegistryAsset,
@@ -76,6 +72,7 @@ import RegistryIntakeDialog from './RegistryIntakeDialog';
 import RegistryIntakeSummary from './RegistryIntakeSummary';
 import RegistryPackageFields from './RegistryPackageFields';
 import RegistrySkillSource from './RegistrySkillSource';
+import { useDomainScopedDataProducts } from './useRegistryReferences';
 
 export default function RegistryAssetForm({
   asset,
@@ -123,19 +120,7 @@ export default function RegistryAssetForm({
   const kind = form.watch('assetKind') as { id: RegistryAssetType | 'agent' };
   const isAgent = registryIsAgent(type, kind.id, form.watch('applicationType'));
   const domainFqns = selectedDomainFqns({ domains: form.watch('domains') });
-  const domainKey = domainFqns.join('\n');
-  const previousDomainKey = useRef(domainKey);
-  const requiresMatchingDomain = useEntityRules(REGISTRY_ENTITY_TYPES[type])
-    .entityRules.requireDomainForDataProduct;
-  // Data products are offered from the chosen domain, so a new domain needs a new choice.
-  useEffect(() => {
-    if (previousDomainKey.current !== domainKey) {
-      previousDomainKey.current = domainKey;
-      if (requiresMatchingDomain) {
-        form.setValue('dataProducts', [], { shouldValidate: true });
-      }
-    }
-  }, [domainKey, form, requiresMatchingDomain]);
+  useDomainScopedDataProducts(form, type, domainFqns, permissions, asset);
   const steps = getRegistrySteps(type, isAgent, metadataOnly);
   const final = step === steps.length - 1;
   const current = steps[step];

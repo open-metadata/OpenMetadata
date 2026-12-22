@@ -115,6 +115,9 @@ public class PromptTemplateRepository extends AIApplicationConsumerRepository<Pr
 
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      if (operation.isPut() && !consolidatingChanges) {
+        RegistryDefinition.keepOmitted(entityType, original, updated);
+      }
       returnChangedDefinitionToDraft();
       compareAndUpdate(
           "parentTemplate",
