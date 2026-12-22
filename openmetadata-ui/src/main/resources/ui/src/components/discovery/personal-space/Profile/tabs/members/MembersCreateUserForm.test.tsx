@@ -13,13 +13,15 @@
 import {
   act,
   fireEvent,
-  render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { AuthProvider } from '../../../../../../generated/settings/settings';
 import { generateRandomPwd } from '../../../../../../rest/auth-API';
+import { searchRoles } from '../../../../../../rest/rolesAPIV1';
 import { createUser } from '../../../../../../rest/userAPI';
+import { renderWithQueryClient } from '../../../../../../test/unit/test-utils';
 import { showErrorToast } from '../../../../../../utils/ToastUtils';
 import MembersCreateUserForm from './MembersCreateUserForm';
 
@@ -81,7 +83,7 @@ jest.mock('../../../../../common/RichTextEditor/RichTextEditor', () => ({
 
 describe('MembersCreateUserForm', () => {
   it('renders the create-user form with email field and footer actions', async () => {
-    render(<MembersCreateUserForm onNavigate={jest.fn()} />);
+    renderWithQueryClient(<MembersCreateUserForm onNavigate={jest.fn()} />);
 
     expect(
       await screen.findByTestId('create-user-container')
@@ -93,7 +95,7 @@ describe('MembersCreateUserForm', () => {
 
   it('cancels back to the users list for a regular user', async () => {
     const onNavigate = jest.fn();
-    render(<MembersCreateUserForm onNavigate={onNavigate} />);
+    renderWithQueryClient(<MembersCreateUserForm onNavigate={onNavigate} />);
 
     fireEvent.click(await screen.findByTestId('cancel-user'));
 
@@ -102,7 +104,9 @@ describe('MembersCreateUserForm', () => {
 
   it('cancels back to the admins list and shows the admin toggle when creating an admin', async () => {
     const onNavigate = jest.fn();
-    render(<MembersCreateUserForm isAdmin onNavigate={onNavigate} />);
+    renderWithQueryClient(
+      <MembersCreateUserForm isAdmin onNavigate={onNavigate} />
+    );
 
     expect(await screen.findByTestId('admin')).toBeInTheDocument();
 
@@ -112,7 +116,7 @@ describe('MembersCreateUserForm', () => {
   });
 
   it('does not emit a create request before the form is submitted', async () => {
-    render(<MembersCreateUserForm onNavigate={jest.fn()} />);
+    renderWithQueryClient(<MembersCreateUserForm onNavigate={jest.fn()} />);
 
     await screen.findByTestId('create-user-container');
 
@@ -122,7 +126,7 @@ describe('MembersCreateUserForm', () => {
   it('submits the create-user payload derived from the email', async () => {
     (createUser as jest.Mock).mockResolvedValueOnce({ id: '1' });
     const onNavigate = jest.fn();
-    render(<MembersCreateUserForm onNavigate={onNavigate} />);
+    renderWithQueryClient(<MembersCreateUserForm onNavigate={onNavigate} />);
 
     const emailInput = (await screen.findByTestId('email')).querySelector(
       'input'
@@ -144,7 +148,9 @@ describe('MembersCreateUserForm', () => {
 
   it('sets isAdmin on the payload when creating an admin', async () => {
     (createUser as jest.Mock).mockResolvedValueOnce({ id: '2' });
-    render(<MembersCreateUserForm isAdmin onNavigate={jest.fn()} />);
+    renderWithQueryClient(
+      <MembersCreateUserForm isAdmin onNavigate={jest.fn()} />
+    );
 
     const emailInput = (await screen.findByTestId('email')).querySelector(
       'input'
@@ -163,7 +169,7 @@ describe('MembersCreateUserForm', () => {
     (createUser as jest.Mock).mockRejectedValueOnce({
       response: { status: 409 },
     });
-    render(<MembersCreateUserForm onNavigate={jest.fn()} />);
+    renderWithQueryClient(<MembersCreateUserForm onNavigate={jest.fn()} />);
 
     const emailInput = (await screen.findByTestId('email')).querySelector(
       'input'
@@ -185,7 +191,9 @@ describe('MembersCreateUserForm', () => {
     (createUser as jest.Mock).mockClear().mockResolvedValueOnce({ id: '3' });
 
     try {
-      render(<MembersCreateUserForm isAdmin onNavigate={jest.fn()} />);
+      renderWithQueryClient(
+        <MembersCreateUserForm isAdmin onNavigate={jest.fn()} />
+      );
 
       const emailInput = (await screen.findByTestId('email')).querySelector(
         'input'
@@ -212,5 +220,44 @@ describe('MembersCreateUserForm', () => {
     } finally {
       mockAuthConfig = {};
     }
+  });
+
+  it('searches roles on the server, showing loading instead of the previous roles', async () => {
+    let answerSearch: () => void = () => undefined;
+    (searchRoles as jest.Mock).mockImplementation((query: string) =>
+      query
+        ? new Promise((resolve) => {
+            answerSearch = () =>
+              resolve([{ id: 'r2', name: 'Steward', displayName: 'Steward' }]);
+          })
+        : Promise.resolve([
+            { id: 'r1', name: 'Analyst', displayName: 'Analyst' },
+          ])
+    );
+    renderWithQueryClient(<MembersCreateUserForm onNavigate={jest.fn()} />);
+    const input = within(await screen.findByTestId('roles-dropdown')).getByRole(
+      'combobox'
+    );
+
+    fireEvent.focus(input);
+    fireEvent.mouseDown(input);
+
+    expect(await screen.findByText('Analyst')).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: 'ste' } });
+
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('Analyst')).not.toBeInTheDocument();
+
+    await act(async () => {
+      jest.advanceTimersByTime(250);
+    });
+
+    expect(searchRoles).toHaveBeenLastCalledWith('ste', 50);
+
+    await act(async () => answerSearch());
+
+    expect(await screen.findByText('Steward')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });
