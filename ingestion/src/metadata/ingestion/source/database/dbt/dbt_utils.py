@@ -879,8 +879,9 @@ def _stored_column_path(table_fqn: str, column: Column, supplied_path: str, dept
 def _find_legacy_test_case(
     metadata: OpenMetadata, table: Table, column: Column, column_name: str, test_name: str
 ) -> TestCase | None:
-    if any(char in column_name for char in _ENTITY_LINK_FORBIDDEN_CHARS) or not all(
-        fqn.is_valid_entity_name(fqn.unquote_name(segment)) for segment in fqn.split_raw_name(column_name)
+    segments = (fqn.unquote_name(segment) for segment in fqn.split_raw_name(column_name))
+    if any(char in column_name for char in _ENTITY_LINK_FORBIDDEN_CHARS) or any(
+        not segment or replace_separators(segment) != segment for segment in segments
     ):
         return None
 

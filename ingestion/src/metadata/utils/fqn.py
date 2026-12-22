@@ -66,8 +66,6 @@ logger = utils_logger()
 T = TypeVar("T", bound=BaseModel)
 
 FQN_SEPARATOR: str = "."
-ENTITY_NAME_MAX_LENGTH = 256
-_ENTITY_NAME_PATTERN = re.compile(r'^((?!::)[^>"\x00-\x1f])*$')
 fqn_build_registry = class_register()
 
 
@@ -150,11 +148,6 @@ def _build(*args, quote: bool = True) -> str:
 
 def unquote_name(name: str) -> str:
     return name[1:-1] if name and name[0] == '"' and name[-1] == '"' else name
-
-
-def is_valid_entity_name(name: str) -> bool:
-    """Whether the server accepts the name as an entity name."""
-    return 0 < len(name) <= ENTITY_NAME_MAX_LENGTH and _ENTITY_NAME_PATTERN.fullmatch(name) is not None
 
 
 def quote_name(name: str) -> str:
