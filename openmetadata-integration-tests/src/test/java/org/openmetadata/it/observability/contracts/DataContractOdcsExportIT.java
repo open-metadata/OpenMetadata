@@ -25,6 +25,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -53,6 +54,7 @@ import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.StorageService;
 import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
@@ -285,15 +287,6 @@ public class DataContractOdcsExportIT {
         original.at("/schema/0/properties/0/customProperties"),
         byId.at("/schema/0/properties/0/customProperties"));
     assertEquals(byId, byName);
-    JsonNode withFields =
-        mapper.readTree(
-            SdkClients.adminClient()
-                .getHttpClient()
-                .executeForString(
-                    HttpMethod.GET,
-                    "/v1/dataContracts/" + imported.getId() + "/odcs/yaml?fields=schema",
-                    null));
-    assertEquals(byId, withFields, "a fields parameter adds to the export, it never narrows it");
     ODCSDataContract jsonById =
         SdkClients.adminClient().dataContracts().exportToODCS(imported.getId());
     ODCSDataContract jsonByName =
@@ -531,6 +524,37 @@ public class DataContractOdcsExportIT {
 
     assertEquals(governed.product().getName(), exported.path("dataProduct").asText());
     assertEquals(governed.domain().getName(), exported.path("domain").asText());
+  }
+
+  /**
+   * A fields parameter adds to what an export loads and never narrows it: the owners, which only
+   * load when asked for, still come out. The four export routes build their fields the same way,
+   * so one route is enough.
+   */
+  @Test
+  void testODCSExportWithAFieldsParameterKeepsTheWholeDocument(TestNamespace ns) {
+    User owner = UserTestFactory.createUser(ns, "odcs_fields_owner");
+    DataContract contract =
+        SdkClients.adminClient()
+            .dataContracts()
+            .create(
+                new CreateDataContract()
+                    .withName(ns.prefix("odcs_fields"))
+                    .withEntity(table(ns).getEntityReference())
+                    .withOwners(List.of(owner.getEntityReference()))
+                    .withSla(hourlyRefresh(12)));
+
+    JsonNode withFields =
+        JsonUtils.readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.GET,
+                    "/v1/dataContracts/" + contract.getId() + "/odcs?fields=schema",
+                    null));
+
+    assertTrue(withFields.toString().contains(owner.getName()), withFields::toString);
+    assertEquals(exportOdcs(contract), withFields);
   }
 
   /** Other asset types export too; a container in no data product or domain has neither label. */
