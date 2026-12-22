@@ -7213,6 +7213,7 @@
     "select-glossary-to-import-export": "İçe veya dışa aktarmak için bir sözlük seçin.",
     "select-interval-type": "Aralık türünü seçin",
     "select-interval-unit": "Aralık birimini seçin",
+    "select-only-one-domain": "Yalnızca bir alan adı seçin.",
     "select-schema-object-to-import": "Bu sözleşmeden içe aktarmak istediğiniz şema nesnesini seçin",
     "select-target-glossary-to-import": "İçe aktarmak için yukarıdan bir hedef sözlük seçin.",
     "select-team": "Lütfen bir takım türü seçin",

@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { ToastProvider } from '@openmetadata/ui-core-components';
 import { applyPatch, type Operation as PatchOperation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
@@ -222,6 +223,101 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
     }
   });
 
+  it('offers data products of the chosen domain and shows why the server refused the asset', async () => {
+    const domain = {
+      id: 'automotive-id',
+      name: 'automotive',
+      fullyQualifiedName: 'automotive',
+      displayName: 'Automotive Market',
+      entityType: 'domain',
+    };
+    const product = {
+      id: 'orders-id',
+      name: 'orders',
+      fullyQualifiedName: 'orders',
+      displayName: 'Sales Order 360',
+      entityType: 'dataProduct',
+    };
+    const productFilters: string[] = [];
+    const refusal = 'Rule [Data Product Domain Validation] validation failed';
+    worker.use(
+      http.get('/api/v1/system/settings/entityRulesSettings/*', () =>
+        HttpResponse.json([
+          {
+            name: 'Data Product Domain Validation',
+            description: '',
+            rule: '{"validateDataProductDomainMatch":[{"var":"dataProducts"},{"var":"domains"}]}',
+            enabled: true,
+            ignoredEntities: [],
+            provider: 'system',
+          },
+        ])
+      ),
+      http.get('/api/v1/search/query', ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        const searchesProducts = params.get('index') === 'dataProduct';
+        if (searchesProducts) {
+          productFilters.push(params.get('query_filter') ?? '');
+        }
+
+        return HttpResponse.json({
+          hits: {
+            total: { value: 1 },
+            hits: [{ _source: searchesProducts ? product : domain }],
+          },
+        });
+      }),
+      http.post('/api/v1/promptTemplates', () =>
+        HttpResponse.json(
+          { message: refusal, errorType: 'RULE_VIOLATION' },
+          { status: 400 }
+        )
+      )
+    );
+    await renderApp('/ai-registry', undefined, {
+      router: (
+        <>
+          <RegistryAssetForm
+            type="promptTemplate"
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+          />
+          <ToastProvider />
+        </>
+      ),
+    });
+    await page
+      .getByRole('textbox', { name: 'Name', exact: true })
+      .fill('orders-prompt');
+    const products = page.getByRole('combobox', { name: 'Data Products' });
+
+    await expect
+      .element(products)
+      .toHaveAttribute('placeholder', 'Select a domain to add data product.');
+
+    await products.click();
+    await userEvent.keyboard('{Escape}');
+    await page.getByRole('combobox', { name: 'Domains' }).click();
+    await page.getByRole('option', { name: /Automotive Market/ }).click();
+    await userEvent.keyboard('{Escape}');
+    await products.click();
+    await page.getByRole('option', { name: /Sales Order 360/ }).click();
+    await userEvent.keyboard('{Escape}');
+
+    expect(productFilters.length).toBeGreaterThan(0);
+    expect(
+      productFilters.every((filter) => filter.includes('"automotive"'))
+    ).toBe(true);
+
+    const next = page.getByRole('button', { name: 'Continue', exact: true });
+    await next.click();
+    await page.getByRole('textbox', { name: 'Template content' }).fill('Hi');
+    await next.click();
+    await page.getByRole('button', { name: 'Save as draft' }).click();
+
+    await expect.element(page.getByText(refusal)).toBeVisible();
+  });
+
   it('edits template text with a version precondition and leaves the remaining metadata intact', async () => {
     const original = {
       id: 'prompt-id',
@@ -423,7 +519,7 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
       collection: 'llmModels',
       serviceType: 'llmService',
       label: 'LLM service',
-      specific: { baseModel: 'base-v1' },
+      specific: { baseModel: 'base-v1', modelType: 'BaseModel' },
     },
     {
       type: 'mcpServer' as const,

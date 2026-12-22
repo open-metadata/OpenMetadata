@@ -25,14 +25,18 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { pick } from 'lodash';
-import { Fragment, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
-import { REGISTRY_RESOURCES } from '../../../constants/aiRegistryPermissions.constants';
+import {
+  REGISTRY_ENTITY_TYPES,
+  REGISTRY_RESOURCES,
+} from '../../../constants/aiRegistryPermissions.constants';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { ApplicationType } from '../../../generated/api/ai/createAIApplication';
 import { useRegistryCreateTypes } from '../../../hooks/governance/useRegistryCreateTypes';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
+import { useEntityRules } from '../../../hooks/useEntityRules';
 import {
   createRegistryAsset,
   patchRegistryAsset,
@@ -57,6 +61,7 @@ import {
   buildRegistryCreate,
   buildRegistryPatch,
   canEditRegistryField,
+  canRequestRegistryReview,
   getRegistryFormDefaults,
   getRegistrySteps,
   hasRegistryEditAccess,
@@ -65,6 +70,7 @@ import {
   registryDefaultKind,
   registryFieldName,
   registryIsAgent,
+  selectedDomainFqns,
 } from './RegistryAssetForm.utils';
 import RegistryIntakeDialog from './RegistryIntakeDialog';
 import RegistryIntakeSummary from './RegistryIntakeSummary';
@@ -100,9 +106,12 @@ export default function RegistryAssetForm({
   });
   const { permissions: resourcePermissions, getEntityPermission } =
     usePermissionProvider();
-  const canRequestReview = getDerivedPermissionFlags(
-    resourcePermissions[REGISTRY_RESOURCES[type]] ?? resourcePermissions.all
-  ).canEditStatus;
+  const canRequestReview = canRequestRegistryReview(
+    type,
+    getDerivedPermissionFlags(
+      resourcePermissions[REGISTRY_RESOURCES[type]] ?? resourcePermissions.all
+    )
+  );
   const permissions = useEntityPermissions(
     REGISTRY_RESOURCES[type],
     { id: asset?.id ?? '' },
@@ -113,6 +122,20 @@ export default function RegistryAssetForm({
     : allowedTypes.includes(type);
   const kind = form.watch('assetKind') as { id: RegistryAssetType | 'agent' };
   const isAgent = registryIsAgent(type, kind.id, form.watch('applicationType'));
+  const domainFqns = selectedDomainFqns({ domains: form.watch('domains') });
+  const domainKey = domainFqns.join('\n');
+  const previousDomainKey = useRef(domainKey);
+  const requiresMatchingDomain = useEntityRules(REGISTRY_ENTITY_TYPES[type])
+    .entityRules.requireDomainForDataProduct;
+  // Data products are offered from the chosen domain, so a new domain needs a new choice.
+  useEffect(() => {
+    if (previousDomainKey.current !== domainKey) {
+      previousDomainKey.current = domainKey;
+      if (requiresMatchingDomain) {
+        form.setValue('dataProducts', [], { shouldValidate: true });
+      }
+    }
+  }, [domainKey, form, requiresMatchingDomain]);
   const steps = getRegistrySteps(type, isAgent, metadataOnly);
   const final = step === steps.length - 1;
   const current = steps[step];
@@ -207,7 +230,7 @@ export default function RegistryAssetForm({
           await getEntityPermission(REGISTRY_RESOURCES[type], saved.id),
           saved.deleted
         );
-        if (!access.canEditStatus) {
+        if (!canRequestRegistryReview(type, access)) {
           showErrorToast(t('message.no-permission-for-action'));
 
           return;
@@ -222,7 +245,7 @@ export default function RegistryAssetForm({
       }
       finish(saved);
     } catch (error) {
-      showErrorToast(AxiosError.from(error));
+      showErrorToast(error as AxiosError);
     } finally {
       saving.current = false;
       setBusy(false);
@@ -342,7 +365,9 @@ export default function RegistryAssetForm({
     return (
       <RegistryAssetField
         disabled={disabled}
+        domainFqns={domainFqns}
         field={field}
+        type={type}
         onChoiceChange={
           !asset && field.path === 'applicationType'
             ? (key) =>

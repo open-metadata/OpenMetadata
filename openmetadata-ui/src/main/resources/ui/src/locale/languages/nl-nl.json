@@ -7213,6 +7213,7 @@
     "select-glossary-to-import-export": "Selecteer een woordenlijst om te importeren of exporteren.",
     "select-interval-type": "Selecteer intervaltype",
     "select-interval-unit": "Selecteer interval eenheid",
+    "select-only-one-domain": "Selecteer slechts één domein.",
     "select-schema-object-to-import": "Selecteer welk schemaobject u uit dit contract wilt importeren",
     "select-target-glossary-to-import": "Selecteer hierboven een doelwoordenboek om naar te importeren.",
     "select-team": "Selecteer het teamtype",

@@ -7213,6 +7213,7 @@
     "select-glossary-to-import-export": "가져오거나 내보낼 용어집을 선택하세요.",
     "select-interval-type": "간격 유형을 선택하세요.",
     "select-interval-unit": "간격 단위를 선택하세요.",
+    "select-only-one-domain": "도메인을 하나만 선택하세요.",
     "select-schema-object-to-import": "이 계약에서 가져올 스키마 객체를 선택하세요",
     "select-target-glossary-to-import": "가져올 대상 용어집을 위에서 선택하세요.",
     "select-team": "팀 유형을 선택하세요.",

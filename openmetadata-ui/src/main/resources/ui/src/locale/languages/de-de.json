@@ -7213,6 +7213,7 @@
     "select-glossary-to-import-export": "Wählen Sie ein Glossar zum Importieren oder Exportieren.",
     "select-interval-type": "Wählen Sie den Intervalltyp aus",
     "select-interval-unit": "Wählen Sie die Intervalleinheit aus",
+    "select-only-one-domain": "Wählen Sie nur eine Domäne aus.",
     "select-schema-object-to-import": "Wählen Sie aus, welches Schemaobjekt aus diesem Vertrag importiert werden soll.",
     "select-target-glossary-to-import": "Wählen Sie oben ein Zielglossar für den Import aus.",
     "select-team": "Bitte wählen Sie einen Teamtyp aus",

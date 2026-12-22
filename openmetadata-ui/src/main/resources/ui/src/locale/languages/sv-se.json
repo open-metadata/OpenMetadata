@@ -7213,6 +7213,7 @@
     "select-glossary-to-import-export": "Välj en ordlista att importera eller exportera.",
     "select-interval-type": "Välj intervalltyp",
     "select-interval-unit": "Välj intervallenhet",
+    "select-only-one-domain": "Välj bara en domän.",
     "select-schema-object-to-import": "Välj vilket schemaobjekt som ska importeras från detta kontrakt",
     "select-target-glossary-to-import": "Välj en målordlista ovan att importera till.",
     "select-team": "Välj en teamtyp",

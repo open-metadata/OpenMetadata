@@ -7213,6 +7213,7 @@
     "select-glossary-to-import-export": "בחר מילון מונחים לייבוא או ייצוא.",
     "select-interval-type": "בחר סוג מרווח",
     "select-interval-unit": "בחר יחידת מרווח",
+    "select-only-one-domain": "בחר תחום אחד בלבד.",
     "select-schema-object-to-import": "בחר אובייקט סכמה לייבוא מחוזה זה",
     "select-target-glossary-to-import": "בחר למעלה מילון מונחים יעד לייבוא אליו.",
     "select-team": "יש לבחור סוג צוות",
