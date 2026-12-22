@@ -35,114 +35,108 @@ test.beforeEach(async ({ page }) => {
   await stubUserPreferencesAppMode(page, 'classic');
 });
 
-test(
-  'Table custom metric',
-  async ({ page }) => {
-    const table = new TableClass();
-    await redirectToHomePage(page);
-    const { afterAction, apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+test('Table custom metric', async ({ page }) => {
+  const table = new TableClass();
+  await redirectToHomePage(page);
+  const { afterAction, apiContext } = await getApiContext(page);
+  await table.create(apiContext);
 
-    const TABLE_CUSTOM_METRIC = {
-      name: `tableCustomMetric-${uuid()}`,
-      expression: `SELECT * FROM ${table.entity.name}`,
-    };
+  const TABLE_CUSTOM_METRIC = {
+    name: `tableCustomMetric-${uuid()}`,
+    expression: `SELECT * FROM ${table.entity.name}`,
+  };
 
-    await test.step('Create', async () => {
-      const profilerResponse = page.waitForResponse(
-        `/api/v1/tables/${table.entityResponseData?.['fullyQualifiedName']}/tableProfile/latest?includeColumnProfile=false`
-      );
-      await table.visitEntityPage(page);
+  await test.step('Create', async () => {
+    const profilerResponse = page.waitForResponse(
+      `/api/v1/tables/${table.entityResponseData?.['fullyQualifiedName']}/tableProfile/latest?includeColumnProfile=false`
+    );
+    await table.visitEntityPage(page);
 
-      await waitForAllLoadersToDisappear(page);
+    await waitForAllLoadersToDisappear(page);
 
-      await page.click('[data-testid="profiler"]');
-      await profilerResponse;
-      await page
-        .getByTestId('profiler-add-table-test-btn')
-        .waitFor({ state: 'visible' });
-      await createCustomMetric({
-        page,
-        metric: TABLE_CUSTOM_METRIC,
-      });
+    await page.click('[data-testid="profiler"]');
+    await profilerResponse;
+    await page
+      .getByTestId('profiler-add-table-test-btn')
+      .waitFor({ state: 'visible' });
+    await createCustomMetric({
+      page,
+      metric: TABLE_CUSTOM_METRIC,
     });
+  });
 
-    await test.step('Edit', async () => {
-      await editCustomMetric({
-        page,
-        metric: {
-          ...TABLE_CUSTOM_METRIC,
-          expression: `SELECT COUNT(*) FROM ${table.entity.name}`,
-        },
-      });
+  await test.step('Edit', async () => {
+    await editCustomMetric({
+      page,
+      metric: {
+        ...TABLE_CUSTOM_METRIC,
+        expression: `SELECT COUNT(*) FROM ${table.entity.name}`,
+      },
     });
+  });
 
-    await test.step('Delete', async () => {
-      await deleteCustomMetric({
-        page,
-        metric: TABLE_CUSTOM_METRIC,
-      });
+  await test.step('Delete', async () => {
+    await deleteCustomMetric({
+      page,
+      metric: TABLE_CUSTOM_METRIC,
     });
+  });
 
-    await table.delete(apiContext);
-    await afterAction();
-  }
-);
+  await table.delete(apiContext);
+  await afterAction();
+});
 
-test(
-  'Column custom metric',
-  async ({ page }) => {
-    const table = new TableClass();
-    await redirectToHomePage(page);
-    const { afterAction, apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+test('Column custom metric', async ({ page }) => {
+  const table = new TableClass();
+  await redirectToHomePage(page);
+  const { afterAction, apiContext } = await getApiContext(page);
+  await table.create(apiContext);
 
-    const COLUMN_CUSTOM_METRIC = {
-      name: `columnCustomMetric-${uuid()}`,
-      column: table.entity.columns[0].name,
-      expression: `SELECT * FROM ${table.entity.name}`,
-    };
+  const COLUMN_CUSTOM_METRIC = {
+    name: `columnCustomMetric-${uuid()}`,
+    column: table.entity.columns[0].name,
+    expression: `SELECT * FROM ${table.entity.name}`,
+  };
 
-    await test.step('Create', async () => {
-      const profilerResponse = page.waitForResponse(
-        `/api/v1/tables/${table.entityResponseData?.['fullyQualifiedName']}/tableProfile/latest?includeColumnProfile=false`
-      );
-      await table.visitEntityPage(page);
-      await page.click('[data-testid="profiler"]');
-      await profilerResponse;
-      await page
-        .getByTestId('profiler-add-table-test-btn')
-        .waitFor({ state: 'visible' });
-      await createCustomMetric({
-        page,
-        metric: COLUMN_CUSTOM_METRIC,
-        isColumnMetric: true,
-      });
+  await test.step('Create', async () => {
+    const profilerResponse = page.waitForResponse(
+      `/api/v1/tables/${table.entityResponseData?.['fullyQualifiedName']}/tableProfile/latest?includeColumnProfile=false`
+    );
+    await table.visitEntityPage(page);
+    await page.click('[data-testid="profiler"]');
+    await profilerResponse;
+    await page
+      .getByTestId('profiler-add-table-test-btn')
+      .waitFor({ state: 'visible' });
+    await createCustomMetric({
+      page,
+      metric: COLUMN_CUSTOM_METRIC,
+      isColumnMetric: true,
     });
+  });
 
-    await test.step('Edit', async () => {
-      await editCustomMetric({
-        page,
-        isColumnMetric: true,
-        metric: {
-          ...COLUMN_CUSTOM_METRIC,
-          expression: `SELECT COUNT(*) FROM ${table.entity.name}`,
-        },
-      });
+  await test.step('Edit', async () => {
+    await editCustomMetric({
+      page,
+      isColumnMetric: true,
+      metric: {
+        ...COLUMN_CUSTOM_METRIC,
+        expression: `SELECT COUNT(*) FROM ${table.entity.name}`,
+      },
     });
+  });
 
-    await test.step('Delete', async () => {
-      await deleteCustomMetric({
-        page,
-        metric: COLUMN_CUSTOM_METRIC,
-        isColumnMetric: true,
-      });
+  await test.step('Delete', async () => {
+    await deleteCustomMetric({
+      page,
+      metric: COLUMN_CUSTOM_METRIC,
+      isColumnMetric: true,
     });
+  });
 
-    await table.delete(apiContext);
-    await afterAction();
-  }
-);
+  await table.delete(apiContext);
+  await afterAction();
+});
 
 test(
   'Large column Select preserves keyboard navigation and fully reveals the focused option',

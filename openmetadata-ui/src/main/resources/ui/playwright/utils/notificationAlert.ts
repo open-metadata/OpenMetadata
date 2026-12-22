@@ -36,11 +36,7 @@ import {
   visitEditAlertPage,
   waitForRecentEventsToFinishExecution,
 } from './alert';
-import {
-  clickOutside,
-  fillDescriptionBox,
-  getDescriptionBox,
-} from './common';
+import { clickOutside, fillDescriptionBox, getDescriptionBox } from './common';
 import { selectComboBoxOption, selectDropdownOption } from './destination';
 import {
   addMultiOwner,
@@ -244,11 +240,9 @@ export const editSingleFilterAlert = async ({
 }) => {
   await visitEditAlertPage(page, alertDetails);
 
-  // Update description
   await getDescriptionBox(page).clear();
   await fillDescriptionBox(page, ALERT_UPDATED_DESCRIPTION);
 
-  // Update source
   await replaceAlertSource({ page, sourceName, sourceDisplayName });
 
   // Filters should reset after source change

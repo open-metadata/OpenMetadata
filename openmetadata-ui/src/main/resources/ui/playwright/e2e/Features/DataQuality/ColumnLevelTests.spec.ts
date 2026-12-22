@@ -44,6 +44,15 @@ test.describe(
       await afterAction();
     });
 
+    test.afterAll(async ({ browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      try {
+        await table.delete(apiContext);
+      } finally {
+        await afterAction();
+      }
+    });
+
     /**
      * Column Values To Be Not Null test case
      * @description Creates a column-level `columnValuesToBeNotNull` test for a numeric column with description; verifies,
@@ -77,7 +86,6 @@ test.describe(
         await expect(page.getByTestId('dimensionColumns')).toBeHidden();
         await expect(page.getByTestId('topDimensions')).toBeHidden();
 
-        // Click column dropdown and wait for documentation panel to be visible
         await page.click('[id="root/column"]');
         await expectFormHint(page, 'Select Column');
 
@@ -182,7 +190,6 @@ test.describe(
         .click();
 
       await test.step('Create', async () => {
-        // Click column dropdown and wait for documentation panel
         await page.click('[id="root/column"]');
         await expectFormHint(page, 'Select Column');
 
@@ -199,7 +206,6 @@ test.describe(
         // Wait for dropdown to close
         await expect(page.locator('[role="listbox"]')).not.toBeVisible();
 
-        // Fill test case name
         await page.getByTestId('test-case-name').click();
         await expectFormHint(page, 'Name');
         await page
@@ -207,7 +213,6 @@ test.describe(
           .locator('input')
           .fill(testCase.name);
 
-        // Select test type
         await selectTestType(page, testCase.label);
         await expectFormHint(page, 'Select Test Type');
 
@@ -267,7 +272,6 @@ test.describe(
         .click();
 
       await test.step('Create', async () => {
-        // Click column dropdown
         await page.click('[id="root/column"]');
         await expectFormHint(page, 'Select Column');
 
@@ -284,7 +288,6 @@ test.describe(
         // Wait for dropdown to close
         await expect(page.locator('[role="listbox"]')).not.toBeVisible();
 
-        // Fill test case name
         await page.getByTestId('test-case-name').click();
         await expectFormHint(page, 'Name');
         await page
@@ -292,7 +295,6 @@ test.describe(
           .locator('input')
           .fill(testCase.name);
 
-        // Select test type
         await selectTestType(page, testCase.label);
         await expectFormHint(page, 'Select Test Type');
 
@@ -347,7 +349,6 @@ test.describe(
         .click();
 
       await test.step('Create', async () => {
-        // Click column dropdown
         await page.click('[id="root/column"]');
         await expectFormHint(page, 'Select Column');
 
@@ -364,7 +365,6 @@ test.describe(
         // Wait for dropdown to close
         await expect(page.locator('[role="listbox"]')).not.toBeVisible();
 
-        // Fill test case name
         await page.getByTestId('test-case-name').click();
         await expectFormHint(page, 'Name');
         await page
@@ -372,7 +372,6 @@ test.describe(
           .locator('input')
           .fill(testCase.name);
 
-        // Select test type
         await selectTestType(page, testCase.label);
         await expectFormHint(page, 'Select Test Type');
 
@@ -455,7 +454,6 @@ test.describe(
         .click();
 
       await test.step('Create', async () => {
-        // Click column dropdown
         await page.click('[id="root/column"]');
         await expectFormHint(page, 'Select Column');
 
@@ -472,7 +470,6 @@ test.describe(
         // Wait for dropdown to close
         await expect(page.locator('[role="listbox"]')).not.toBeVisible();
 
-        // Fill test case name
         await page.getByTestId('test-case-name').click();
         await expectFormHint(page, 'Name');
         await page
@@ -480,7 +477,6 @@ test.describe(
           .locator('input')
           .fill(testCase.name);
 
-        // Select test type
         await selectTestType(page, testCase.label);
         await expectFormHint(page, 'Select Test Type');
 
@@ -546,7 +542,6 @@ test.describe(
         .click();
 
       await test.step('Create', async () => {
-        // Click column dropdown
         await page.click('[id="root/column"]');
         await expectFormHint(page, 'Select Column');
 
@@ -563,7 +558,6 @@ test.describe(
         // Wait for dropdown to close
         await expect(page.locator('[role="listbox"]')).not.toBeVisible();
 
-        // Fill test case name
         await page.getByTestId('test-case-name').click();
         await expectFormHint(page, 'Name');
         await page
@@ -571,7 +565,6 @@ test.describe(
           .locator('input')
           .fill(testCase.name);
 
-        // Select test type
         await selectTestType(page, testCase.label);
         await expectFormHint(page, 'Select Test Type');
 
@@ -628,7 +621,6 @@ test.describe(
         .click();
 
       await test.step('Create', async () => {
-        // Click column dropdown
         await page.click('[id="root/column"]');
         await expectFormHint(page, 'Select Column');
 
@@ -645,7 +637,6 @@ test.describe(
         // Wait for dropdown to close
         await expect(page.locator('[role="listbox"]')).not.toBeVisible();
 
-        // Fill test case name
         await page.getByTestId('test-case-name').click();
         await expectFormHint(page, 'Name');
         await page
@@ -653,7 +644,6 @@ test.describe(
           .locator('input')
           .fill(testCase.name);
 
-        // Select test type
         await selectTestType(page, testCase.label);
         await expectFormHint(page, 'Select Test Type');
 
@@ -718,7 +708,6 @@ test.describe(
         .click();
 
       await test.step('Create', async () => {
-        // Click column dropdown
         await page.click('[id="root/column"]');
         await expectFormHint(page, 'Select Column');
 
@@ -735,7 +724,6 @@ test.describe(
         // Wait for dropdown to close
         await expect(page.locator('[role="listbox"]')).not.toBeVisible();
 
-        // Fill test case name
         await page.getByTestId('test-case-name').click();
         await expectFormHint(page, 'Name');
         await page
@@ -743,7 +731,6 @@ test.describe(
           .locator('input')
           .fill(testCase.name);
 
-        // Select test type
         await selectTestType(page, testCase.label);
         await expectFormHint(page, 'Select Test Type');
 
@@ -818,7 +805,6 @@ test.describe(
         .click();
 
       await test.step('Create', async () => {
-        // Click column dropdown
         await page.click('[id="root/column"]');
         await expectFormHint(page, 'Select Column');
 
@@ -835,7 +821,6 @@ test.describe(
         // Wait for dropdown to close
         await expect(page.locator('[role="listbox"]')).not.toBeVisible();
 
-        // Fill test case name
         await page.getByTestId('test-case-name').click();
         await expectFormHint(page, 'Name');
         await page
@@ -843,7 +828,6 @@ test.describe(
           .locator('input')
           .fill(testCase.name);
 
-        // Select test type
         await selectTestType(page, testCase.label);
         await expectFormHint(page, 'Select Test Type');
 
@@ -918,7 +902,6 @@ test.describe(
         .click();
 
       await test.step('Create', async () => {
-        // Click column dropdown
         await page.click('[id="root/column"]');
         await expectFormHint(page, 'Select Column');
 
@@ -935,7 +918,6 @@ test.describe(
         // Wait for dropdown to close
         await expect(page.locator('[role="listbox"]')).not.toBeVisible();
 
-        // Fill test case name
         await page.getByTestId('test-case-name').click();
         await expectFormHint(page, 'Name');
         await page
@@ -943,7 +925,6 @@ test.describe(
           .locator('input')
           .fill(testCase.name);
 
-        // Select test type
         await selectTestType(page, testCase.label);
         await expectFormHint(page, 'Select Test Type');
 
@@ -1018,7 +999,6 @@ test.describe(
         .click();
 
       await test.step('Create', async () => {
-        // Click column dropdown
         await page.click('[id="root/column"]');
         await expectFormHint(page, 'Select Column');
 
@@ -1035,7 +1015,6 @@ test.describe(
         // Wait for dropdown to close
         await expect(page.locator('[role="listbox"]')).not.toBeVisible();
 
-        // Fill test case name
         await page.getByTestId('test-case-name').click();
         await expectFormHint(page, 'Name');
         await page
@@ -1043,7 +1022,6 @@ test.describe(
           .locator('input')
           .fill(testCase.name);
 
-        // Select test type
         await selectTestType(page, testCase.label);
         await expectFormHint(page, 'Select Test Type');
 
@@ -1118,7 +1096,6 @@ test.describe(
         .click();
 
       await test.step('Create', async () => {
-        // Click column dropdown
         await page.click('[id="root/column"]');
         await expectFormHint(page, 'Select Column');
 
@@ -1135,7 +1112,6 @@ test.describe(
         // Wait for dropdown to close
         await expect(page.locator('[role="listbox"]')).not.toBeVisible();
 
-        // Fill test case name
         await page.getByTestId('test-case-name').click();
         await expectFormHint(page, 'Name');
         await page
@@ -1143,7 +1119,6 @@ test.describe(
           .locator('input')
           .fill(testCase.name);
 
-        // Select test type
         await selectTestType(page, testCase.label);
         await expectFormHint(page, 'Select Test Type');
 
@@ -1219,7 +1194,6 @@ test.describe(
         .click();
 
       await test.step('Create', async () => {
-        // Click column dropdown
         await page.click('[id="root/column"]');
         await expectFormHint(page, 'Select Column');
 
@@ -1236,7 +1210,6 @@ test.describe(
         // Wait for dropdown to close
         await expect(page.locator('[role="listbox"]')).not.toBeVisible();
 
-        // Fill test case name
         await page.getByTestId('test-case-name').click();
         await expectFormHint(page, 'Name');
         await page
@@ -1244,7 +1217,6 @@ test.describe(
           .locator('input')
           .fill(testCase.name);
 
-        // Select test type
         await selectTestType(page, testCase.label);
         await expectFormHint(page, 'Select Test Type');
 
@@ -1315,7 +1287,6 @@ test.describe(
         .click();
 
       await test.step('Create', async () => {
-        // Click column dropdown
         await page.click('[id="root/column"]');
         await expectFormHint(page, 'Select Column');
 
@@ -1332,7 +1303,6 @@ test.describe(
         // Wait for dropdown to close
         await expect(page.locator('[role="listbox"]')).not.toBeVisible();
 
-        // Fill test case name
         await page.getByTestId('test-case-name').click();
         await expectFormHint(page, 'Name');
         await page
@@ -1340,7 +1310,6 @@ test.describe(
           .locator('input')
           .fill(testCase.name);
 
-        // Select test type
         await selectTestType(page, testCase.label);
         await expectFormHint(page, 'Select Test Type');
 
@@ -1400,7 +1369,6 @@ test.describe(
         .click();
 
       await test.step('Create', async () => {
-        // Click column dropdown
         await page.click('[id="root/column"]');
         await expectFormHint(page, 'Select Column');
 
@@ -1417,7 +1385,6 @@ test.describe(
         // Wait for dropdown to close
         await expect(page.locator('[role="listbox"]')).not.toBeVisible();
 
-        // Fill test case name
         await page.getByTestId('test-case-name').click();
         await expectFormHint(page, 'Name');
         await page
@@ -1425,7 +1392,6 @@ test.describe(
           .locator('input')
           .fill(testCase.name);
 
-        // Select test type
         await selectTestType(page, testCase.label);
         await expectFormHint(page, 'Select Test Type');
 
@@ -1486,7 +1452,6 @@ test.describe(
         .click();
 
       await test.step('Create', async () => {
-        // Click column dropdown
         await page.click('[id="root/column"]');
         await expectFormHint(page, 'Select Column');
 
@@ -1503,7 +1468,6 @@ test.describe(
         // Wait for dropdown to close
         await expect(page.locator('[role="listbox"]')).not.toBeVisible();
 
-        // Fill test case name
         await page.getByTestId('test-case-name').click();
         await expectFormHint(page, 'Name');
         await page
@@ -1511,7 +1475,6 @@ test.describe(
           .locator('input')
           .fill(testCase.name);
 
-        // Select test type
         await selectTestType(page, testCase.label);
         // Todo: uncomment below assertion after adding docs for columnValuesToBeAtExpectedLocation test case -> @ShaileshParmar11
         // await expectFormHint(page, 'Select Test Type');

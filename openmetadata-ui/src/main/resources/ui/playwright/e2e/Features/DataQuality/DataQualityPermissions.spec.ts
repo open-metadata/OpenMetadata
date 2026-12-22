@@ -16,6 +16,7 @@ import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test as base } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
 import { performAdminLogin } from '../../../utils/admin';
+import { settleAll } from '../../../utils/apiResponse';
 import { redirectToHomePage } from '../../../utils/common';
 import {
   visitTestSuitesPage,
@@ -95,6 +96,19 @@ test.describe(
       });
 
       await afterAction();
+    });
+
+    test.afterAll(async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+      try {
+        await settleAll([
+          table.delete(apiContext),
+          dataConsumerUser.delete(apiContext),
+          dataStewardUser.delete(apiContext),
+        ]);
+      } finally {
+        await afterAction();
+      }
     });
 
     const visitProfilerPage = async (page: Page) => {

@@ -1421,9 +1421,8 @@ test.describe(
 
         await page.reload({ waitUntil: 'domcontentloaded' });
 
-        await expect(
-          page.getByTestId('advanced-filter-option-tier')
-        ).not.toBeVisible();
+        await expect(page.getByTestId('status-select-filter')).toBeVisible();
+        await expect(page.getByTestId('platform-select-filter')).toHaveCount(0);
 
         // Apply domain globally. The pick is saved on the user, so make it as a throwaway admin;
         // picking as the shared admin would narrow every concurrent spec's lists.

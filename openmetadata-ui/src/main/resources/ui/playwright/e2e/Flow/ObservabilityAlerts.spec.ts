@@ -296,8 +296,11 @@ test('Pipeline Alert', async ({ page }) => {
     await visitObservabilityAlertPage(page);
     await visitAlertDetailsPage(page, data.alertDetails);
 
-    // Verify alert details
-    await verifyAlertDetails({ page, alertDetails: data.alertDetails });
+    await verifyAlertDetails({
+      page,
+      alertDetails: data.alertDetails,
+      isObservabilityAlert: true,
+    });
   });
 
   await test.step('Edit alert', async () => {
@@ -311,7 +314,6 @@ test('Pipeline Alert', async ({ page }) => {
       pipeline,
     });
 
-    // Click save
     const updateAlert = waitForResponseWithStatus(
       page,
       (response) =>
@@ -326,7 +328,11 @@ test('Pipeline Alert', async ({ page }) => {
       test.expect(response.status()).toEqual(200);
 
       // Verify the edited alert changes
-      await verifyAlertDetails({ page, alertDetails: data.alertDetails });
+      await verifyAlertDetails({
+        page,
+        alertDetails: data.alertDetails,
+        isObservabilityAlert: true,
+      });
     });
   });
 
@@ -411,7 +417,6 @@ for (const { source, sourceDisplayName } of OBSERVABILITY_SOURCES) {
         actions: actions,
       });
 
-      // Click save
       data.alertDetails = await saveAlertAndVerifyResponse(page);
     });
 
@@ -419,8 +424,11 @@ for (const { source, sourceDisplayName } of OBSERVABILITY_SOURCES) {
       await visitObservabilityAlertPage(page);
       await visitAlertDetailsPage(page, data.alertDetails);
 
-      // Verify alert details
-      await verifyAlertDetails({ page, alertDetails: data.alertDetails });
+      await verifyAlertDetails({
+        page,
+        alertDetails: data.alertDetails,
+        isObservabilityAlert: true,
+      });
     });
 
     await test.step('Delete alert', async () => {

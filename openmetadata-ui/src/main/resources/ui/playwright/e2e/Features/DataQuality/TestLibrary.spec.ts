@@ -87,7 +87,6 @@ test.describe(
           '/locales/en-US/OpenMetadata/TestDefinitionForm.md'
         );
 
-        // Click add button
         await page.getByTestId('add-test-definition-button').click();
 
         // Wait for drawer to open
@@ -149,7 +148,6 @@ test.describe(
             response.request().method() === 'POST'
         );
 
-        // Click save
         await page.getByTestId('save-test-definition').click();
 
         // Wait for API response
@@ -200,7 +198,6 @@ test.describe(
             response.request().method() === 'PATCH'
         );
 
-        // Click save
         await page.getByTestId('save-test-definition').click();
         // Wait for API response
         const responseData = await testDefinitionResponse;
@@ -270,7 +267,6 @@ test.describe(
             response.request().method() === 'DELETE'
         );
 
-        // Click confirm delete
         await fillDeleteConfirmationIfPresent(page);
         await page.getByTestId('confirm-button').click();
 
@@ -748,7 +744,7 @@ test.describe(
         const updatedData = await updateResponse.json();
         expect(updatedData.supportedServices).toContain('Postgres');
         expect(updatedData.supportedServices).toContain('BigQuery');
-        expect(updatedData.supportedServices).not.toContain('MySql');
+        expect(updatedData.supportedServices).not.toContain('Mysql');
 
         await toastNotification(page, /updated successfully/i);
       });

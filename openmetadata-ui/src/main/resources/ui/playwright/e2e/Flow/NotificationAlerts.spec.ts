@@ -184,7 +184,6 @@ test('Single Filter Alert', async ({ page }) => {
     await visitNotificationAlertPage(page);
     await visitAlertDetailsPage(page, data.alertDetails);
 
-    // Verify alert details
     await verifyAlertDetails({ page, alertDetails: data.alertDetails });
   });
 
@@ -204,7 +203,6 @@ test('Single Filter Alert', async ({ page }) => {
       alertDetails: data.alertDetails,
     });
 
-    // Click save
     const updateAlert = waitForResponseWithStatus(
       page,
       (response) =>
@@ -287,7 +285,6 @@ test('Multiple Filters Alert', async ({ page }) => {
       });
     }
 
-    // Click save
     const updateAlert = waitForResponseWithStatus(
       page,
       (response) =>
@@ -397,7 +394,6 @@ test('Conversation source alert', async ({ page }) => {
       type: 'Slack',
     });
 
-    // Click save
     const updateAlert = waitForResponseWithStatus(
       page,
       (response) =>
