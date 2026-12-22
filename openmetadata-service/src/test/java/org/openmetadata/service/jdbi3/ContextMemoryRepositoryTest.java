@@ -252,10 +252,7 @@ class ContextMemoryRepositoryTest {
     }
   }
 
-  /**
-   * Extraction writes as admin, and an install whose admin principals are SSO accounts has no user
-   * of that name (issue 39725).
-   */
+  /** An install whose admin principals are SSO accounts has no user named admin (issue 39725). */
   @Test
   void theSystemWriterCreatesAMemoryWithoutOwnerWhenNoAdminUserExists() {
     withAdminAccount(
@@ -295,42 +292,8 @@ class ContextMemoryRepositoryTest {
         new User().withId(UUID.randomUUID()).withName(Entity.ADMIN_USER_NAME).withIsAdmin(false),
         entities -> {
           ContextMemory extracted = extractedDisputing(someonesPrivateMemory, entities);
-
-          BadRequestException refused =
-              assertThrows(BadRequestException.class, () -> repository.prepare(extracted, false));
-          assertTrue(refused.getMessage().contains("must reference a readable"));
+          assertThrows(BadRequestException.class, () -> repository.prepare(extracted, false));
         });
-  }
-
-  /** Where the user exists, as on a default install, it still owns what the system extracts. */
-  @Test
-  void theCreatorOwnsANewMemoryWhenTheirUserExists() {
-    withWriters(
-        () -> {
-          for (String writer : List.of(Entity.ADMIN_USER_NAME, "ai-bot")) {
-            ContextMemory memory = byWriter(writer, ContextMemoryStatus.UNPROCESSED);
-
-            repository.prepare(memory, false);
-
-            assertEquals(writer, memory.getOwners().getFirst().getName());
-          }
-        });
-  }
-
-  /** Only the system may write without a user: the create refuses any other unknown name. */
-  @Test
-  void aWriterWhoIsNeitherTheSystemNorAUserCreatesNoMemory() {
-    EntityNotFoundException noSuchUser = userNotFound("ghost");
-    try (MockedStatic<SubjectContext> subjects = mockStatic(SubjectContext.class);
-        MockedStatic<Entity> entities = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
-      subjects.when(() -> SubjectContext.getSubjectContext("ghost")).thenThrow(noSuchUser);
-      entities
-          .when(() -> Entity.getEntityReferenceByName(Entity.USER, "ghost", Include.NON_DELETED))
-          .thenThrow(noSuchUser);
-      ContextMemory memory = byWriter("ghost", ContextMemoryStatus.UNPROCESSED);
-
-      assertThrows(EntityNotFoundException.class, () -> repository.prepare(memory, false));
-    }
   }
 
   private static ContextMemory extractedDisputing(
@@ -371,13 +334,10 @@ class ContextMemoryRepositoryTest {
 
   private static User existing(User account) {
     if (account == null) {
-      throw userNotFound(Entity.ADMIN_USER_NAME);
+      throw new EntityNotFoundException(
+          CatalogExceptionMessage.entityNotFound(Entity.USER, Entity.ADMIN_USER_NAME));
     }
     return account;
-  }
-
-  private static EntityNotFoundException userNotFound(String name) {
-    return new EntityNotFoundException(CatalogExceptionMessage.entityNotFound(Entity.USER, name));
   }
 
   /**

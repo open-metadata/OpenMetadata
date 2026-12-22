@@ -775,8 +775,8 @@ public class ContextMemoryRepository extends EntityRepository<ContextMemory> {
 
   /**
    * Whether {@code writer} may name any memory in {@code disputes} or {@code supersededBy}. The
-   * system may, for a reconciler that records them in-process; nothing in this repository does.
-   * Once an account holds the system's name, that account's own admin flag decides.
+   * system may, for a reconciler outside this repository; no server job here writes them as the
+   * system. Once an account holds its name, that account's own admin flag decides.
    */
   private static boolean readsAsAdmin(String writer) {
     boolean systemWithoutAccount = isSystemWriter(writer) && systemWriterAccount() == null;
