@@ -4709,16 +4709,32 @@ class TestDbtTestOnMissingColumn:
         assert source.status.failures == []
         assert source.status.warnings == []
 
-    def test_legacy_case_keeps_its_entity_link_and_result_fqn(self):
+    @pytest.mark.parametrize(
+        "column_name",
+        ["total.amount-usd", "a" * 257 + ".usd-total"],
+        ids=["dotted_column", "long_dotted_column"],
+    )
+    def test_legacy_case_keeps_its_entity_link_and_result_fqn(self, column_name):
         from metadata.generated.schema.tests.testCase import TestCase as TestCaseEntity
 
-        catalog = self._table()
+        catalog = Table(
+            id=uuid.uuid4(),
+            name="orders",
+            fullyQualifiedName=self.TABLE_FQN,
+            columns=[
+                Column(
+                    name=column_name,
+                    fullyQualifiedName=f'{self.TABLE_FQN}."{column_name}"',
+                    dataType=DataType.INT,
+                )
+            ],
+        )
         source = self._source(catalog)
-        dbt_test = self._dbt_test("total.amount-usd")
+        dbt_test = self._dbt_test(column_name)
         test_name = "not_null_orders"
         dbt_test[DbtCommonEnum.MANIFEST_NODE.value].name = test_name
-        legacy_link = f"<#E::table::{self.TABLE_FQN}::columns::total.amount-usd>"
-        legacy_fqn = f"{self.TABLE_FQN}.total.amount-usd.{test_name}"
+        legacy_link = f"<#E::table::{self.TABLE_FQN}::columns::{column_name}>"
+        legacy_fqn = f"{self.TABLE_FQN}.{column_name}.{test_name}"
         existing_case = SimpleNamespace(entityLink=SimpleNamespace(root=legacy_link))
 
         def get_by_name(entity, fqn, **_):
