@@ -387,13 +387,16 @@ public class TestCaseResultRepository extends EntityTimeSeriesRepository<TestCas
    * result newer than the deleted one, in case a new result was indexed first.
    */
   private void clearIndexedStatus(TestCase testCase, TestCaseResult deleted) {
-    searchRepository
-        .getSearchClient()
-        .updateEntity(
-            searchRepository.getWriteIndexName(searchRepository.getIndexMapping(TEST_CASE)),
-            testCase.getId().toString(),
-            Map.of("deletedTimestamp", deleted.getTimestamp()),
-            CLEAR_INDEXED_STATUS_SCRIPT);
+    for (String indexName :
+        searchRepository.getWriteIndexNames(searchRepository.getIndexMapping(TEST_CASE))) {
+      searchRepository
+          .getSearchClient()
+          .updateEntity(
+              indexName,
+              testCase.getId().toString(),
+              Map.of("deletedTimestamp", deleted.getTimestamp()),
+              CLEAR_INDEXED_STATUS_SCRIPT);
+    }
   }
 
   @Override

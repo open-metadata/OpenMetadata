@@ -25,6 +25,10 @@
       "specs": ["playwright/e2e/Features/DataAssetRulesDisabled.spec.ts"]
     },
     {
+      "projects": ["DomainIsolation"],
+      "specs": ["playwright/e2e/Features/DomainIsolation/**/*.spec.ts"]
+    },
+    {
       "projects": ["search-nightly"],
       "specs": ["playwright/e2e/Search/SearchRelevance.spec.ts"]
     },
@@ -73,7 +77,6 @@
         "playwright/e2e/Features/AIMode/GlobalSearch.spec.ts",
         "playwright/e2e/Pages/Explore*.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
-        "playwright/e2e/Pages/LiveIndexingTab.spec.ts",
         "playwright/e2e/Search/*.spec.ts"
       ]
     },
@@ -158,13 +161,11 @@
         "playwright/e2e/Pages/Entity*.spec.ts",
         "playwright/e2e/Pages/ServiceEntity.spec.ts",
         "playwright/e2e/Pages/DescriptionVisibility.spec.ts",
-        "playwright/e2e/Pages/SourceUpdatedTime.spec.ts",
         "playwright/e2e/Pages/Table*.spec.ts",
         "playwright/e2e/Features/Container.spec.ts",
         "playwright/e2e/Features/Topic.spec.ts",
+        "playwright/e2e/Features/HoverCardLinks.spec.ts",
         "playwright/e2e/Features/Table*.spec.ts",
-        "playwright/e2e/Features/Column*.spec.ts",
-        "playwright/e2e/Features/NestedColumnsExpandCollapse.spec.ts",
         "playwright/e2e/Features/Schema*.spec.ts",
         "playwright/e2e/Features/SampleData*.spec.ts",
         "playwright/e2e/Features/StoredProcedureServiceBulkFetch.spec.ts",
@@ -172,15 +173,12 @@
         "playwright/e2e/Features/Entity*.spec.ts",
         "playwright/e2e/Features/DescriptionSuggestion.spec.ts",
         "playwright/e2e/Features/TagsSuggestion.spec.ts",
-        "playwright/e2e/Features/RestoreEntityInheritedFields.spec.ts",
         "playwright/e2e/Features/MultipleRename.spec.ts",
-        "playwright/e2e/Features/ChangeSummaryBadge.spec.ts",
         "playwright/e2e/Features/Dashboards.spec.ts",
         "playwright/e2e/Features/Permissions/ServiceEntityPermissions.spec.ts",
         "playwright/e2e/Features/Permissions/TableQueriesTabPermissions.spec.ts",
         "playwright/e2e/Flow/SchemaTable.spec.ts",
         "playwright/e2e/Flow/NestedChildrenUpdates.spec.ts",
-        "playwright/e2e/Flow/FrequentlyJoined.spec.ts",
         "playwright/e2e/VersionPages/EntityVersionPages.spec.ts",
         "playwright/e2e/VersionPages/ServiceEntityVersionPage.spec.ts",
         "playwright/e2e/Features/DataAssetRules*.spec.ts"
@@ -208,9 +206,9 @@
       "specs": [
         "playwright/e2e/Features/Glossary/**/*.spec.ts",
         "playwright/e2e/Pages/Glossary*.spec.ts",
+        "playwright/e2e/VersionPages/GlossaryVersionPage.spec.ts",
         "playwright/e2e/Pages/Tag*.spec.ts",
-        "playwright/e2e/Pages/ClassificationConditionalRendering.spec.ts",
-        "playwright/e2e/Features/Classification*.spec.ts",
+        "playwright/e2e/Pages/EditClassification.spec.ts",
         "playwright/e2e/VersionPages/ClassificationVersionPage.spec.ts"
       ]
     },
@@ -229,7 +227,13 @@
         "openmetadata-ui/src/main/resources/ui/src/pages/CustomizableDataProductPage/**"
       ],
       "specs": [
-        "playwright/e2e/Pages/Domain*.spec.ts"
+        "playwright/e2e/Pages/Domain*.spec.ts",
+        "playwright/e2e/Pages/DataProduct*.spec.ts",
+        "playwright/e2e/Features/DataProduct*.spec.ts",
+        "playwright/e2e/Features/DomainTierCertificationVoting.spec.ts",
+        "playwright/e2e/Features/DomainFilterQueryFilter.spec.ts",
+        "playwright/e2e/Features/DomainNavFilter/**/*.spec.ts",
+        "playwright/e2e/Features/DomainIsolation/**/*.spec.ts"
       ]
     },
     {
@@ -305,7 +309,6 @@
       "specs": [
         "playwright/e2e/Pages/Lineage/**/*.spec.ts",
         "playwright/e2e/Features/Lineage*.spec.ts",
-        "playwright/e2e/Features/ImpactAnalysis.spec.ts",
         "playwright/e2e/Flow/LineageSettings.spec.ts"
       ]
     },
@@ -366,25 +369,18 @@
         "playwright/e2e/Pages/ServiceListing.spec.ts",
         "playwright/e2e/Pages/HealthCheck.spec.ts",
         "playwright/e2e/Pages/Pipeline*.spec.ts",
-        "playwright/e2e/Pages/LogsViewer.spec.ts",
-        "playwright/e2e/Pages/App*.spec.ts",
         "playwright/e2e/Features/AutoPilot.spec.ts",
         "playwright/e2e/Features/AgentLogStreamHandover.spec.ts",
         "playwright/e2e/Features/IngestionListNameSorting.spec.ts",
         "playwright/e2e/Features/ServiceAgents*.spec.ts",
         "playwright/e2e/Features/StorageMetadataAgentForm.spec.ts",
-        "playwright/e2e/Features/CronValidations.spec.ts",
         "playwright/e2e/Features/AIMode/ConnectionServiceDetails.spec.ts",
         "playwright/e2e/Features/AIMode/ServiceAgentsTabRefetch.spec.ts",
         "playwright/e2e/Flow/ApiServiceRest.spec.ts",
-        "playwright/e2e/Flow/ConnectionConfigLayout.spec.ts",
         "playwright/e2e/Flow/CredentialFileUpload.spec.ts",
-        "playwright/e2e/Flow/EditConnectionNavigation.spec.ts",
-        "playwright/e2e/Flow/PasswordFieldClear.spec.ts",
         "playwright/e2e/Flow/ServiceCreationPermissions.spec.ts",
         "playwright/e2e/Flow/ServiceDocPanel.spec.ts",
         "playwright/e2e/Flow/ServiceForm.spec.ts",
-        "playwright/e2e/Flow/TestConnectionModal.spec.ts",
         "playwright/e2e/Flow/IngestionPipelineAlertLink.spec.ts"
       ]
     },
@@ -411,11 +407,10 @@
       ],
       "specs": [
         "playwright/e2e/Features/Tasks/**/*.spec.ts",
+        "playwright/e2e/Features/Tasks.spec.ts",
         "playwright/e2e/Pages/Task*.spec.ts",
-        "playwright/e2e/Features/Activity*.spec.ts",
-        "playwright/e2e/Features/FeedEditorDuplicateId.spec.ts",
-        "playwright/e2e/Features/Markdown.spec.ts",
         "playwright/e2e/Features/BlockEditor*.spec.ts",
+        "playwright/e2e/Features/Announcements/**/*.spec.ts",
         "playwright/e2e/Features/AIMode/EntityActivityFeed.spec.ts",
         "playwright/e2e/Features/AIMode/Inbox*.spec.ts"
       ]
@@ -454,8 +449,10 @@
         "playwright/e2e/Pages/Users*.spec.ts",
         "playwright/e2e/Pages/UserDetails.spec.ts",
         "playwright/e2e/Pages/Team*.spec.ts",
+        "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/Bots*.spec.ts",
         "playwright/e2e/Pages/AIProfile/**/*.spec.ts",
+        "playwright/e2e/Features/TeamUserCustomProperties.spec.ts",
         "playwright/e2e/Features/OnlineUsers.spec.ts",
         "playwright/e2e/Features/UserProfileOnlineStatus.spec.ts",
         "playwright/e2e/Features/RoleFixtureSessions.spec.ts",
@@ -603,9 +600,10 @@
         "playwright/e2e/Features/AppMode/**/*.spec.ts",
         "playwright/e2e/Features/Settings*.spec.ts",
         "playwright/e2e/Features/McpAdministration.spec.ts",
-        "playwright/e2e/Features/GlobalPageSize.spec.ts",
         "playwright/e2e/Features/Pagination.spec.ts",
         "playwright/e2e/Features/Customize*.spec.ts",
+        "playwright/e2e/Features/CustomPropertiesPersonaWidget.spec.ts",
+        "playwright/e2e/Features/TierWidget.spec.ts",
         "playwright/e2e/Features/LandingPageWidgets/**/*.spec.ts",
         "playwright/e2e/Features/WelcomeScreen.spec.ts",
         "playwright/e2e/Features/NavigationBlocker.spec.ts",
@@ -616,14 +614,10 @@
         "playwright/e2e/Features/AIMode/PersonaSettings.spec.ts",
         "playwright/e2e/Features/AIMode/AppModeSidebarPersonaCustomization.spec.ts",
         "playwright/e2e/Features/AIMode/HomePageCustomizeExit.spec.ts",
-        "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
-        "playwright/e2e/Pages/AuditLogs.spec.ts",
         "playwright/e2e/Pages/CustomProperties*.spec.ts",
         "playwright/e2e/Pages/LearningResources.spec.ts",
         "playwright/e2e/Flow/Navbar.spec.ts",
-        "playwright/e2e/Flow/AppBasic.spec.ts",
         "playwright/e2e/Flow/ApiDocs.spec.ts",
-        "playwright/e2e/Flow/Collect.spec.ts",
         "playwright/e2e/Flow/PersonaFlow.spec.ts",
         "playwright/e2e/Features/PersonaAppLayout.spec.ts",
         "playwright/e2e/Features/PersonaOverviewCardWidgets.spec.ts",
@@ -652,7 +646,9 @@
         "openmetadata-ui/src/main/resources/ui/src/pages/KnowledgePageVersionPage/**"
       ],
       "specs": [
-        "playwright/e2e/Features/ContextCenter*.spec.ts"
+        "playwright/e2e/Features/ContextCenter*.spec.ts",
+        "playwright/e2e/Features/ArticleCustomProperties.spec.ts",
+        "playwright/e2e/Features/PersonaAIContext*.spec.ts"
       ]
     },
     {
@@ -708,7 +704,6 @@
       "specs": [
         "playwright/e2e/Features/BulkImport*.spec.ts",
         "playwright/e2e/Features/BulkEdit*.spec.ts",
-        "playwright/e2e/Features/CsvJobsTray.spec.ts",
         "playwright/e2e/Pages/CSVImportWithQuotesAndCommas.spec.ts"
       ]
     },
@@ -814,6 +809,7 @@
       ],
       "projects": ["chromium"],
       "specs": [
+        "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Features/Tasks/TaskCustomFormWorkflow.spec.ts"
       ]
     },
@@ -837,7 +833,6 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Features/EntityConfigTabs.spec.ts",
         "playwright/e2e/Features/Table.spec.ts",
         "playwright/e2e/Features/Topic.spec.ts",
         "playwright/e2e/Features/DataQuality/IncidentManagerSqlQuery.spec.ts"
@@ -870,7 +865,6 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/tasks/**"
       ],
       "specs": [
-        "playwright/e2e/Features/ActivityFeed.spec.ts",
         "playwright/e2e/Features/Tasks/**/*.spec.ts",
         "playwright/e2e/Pages/TasksUIFlow.spec.ts"
       ]
@@ -936,7 +930,6 @@
         "playwright/e2e/Flow/*Search*.spec.ts",
         "playwright/e2e/Search/**/*.spec.ts",
         "playwright/e2e/Features/SearchSeparation/**/*.spec.ts",
-        "playwright/e2e/**/*AfterReindex.spec.ts",
         "playwright/e2e/Pages/Glossary.spec.ts"
       ]
     },
@@ -972,6 +965,9 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/dqtests/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/events/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/alerting/definition/**",
+        "openmetadata-service/src/main/resources/json/data/AlertCatalog.json",
+        "openmetadata-service/src/test/java/org/openmetadata/service/alerting/definition/AlertCatalogTest.java",
+        "openmetadata-service/src/test/java/org/openmetadata/service/alerting/matching/DataProductMembershipChangesTest.java",
         "openmetadata-service/src/main/java/org/openmetadata/service/alerting/matching/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/alerting/channel/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/alerting/delivery/**",
@@ -1006,9 +1002,9 @@
       ],
       "projects": ["chromium", "Basic", "Ingestion", "Data Insight"],
       "specs": [
-        "playwright/e2e/Features/CronValidations.spec.ts",
         "playwright/e2e/Features/StorageMetadataAgentForm.spec.ts",
         "playwright/e2e/Features/TestSuite*.spec.ts",
+        "playwright/e2e/Pages/DataContractInheritance.spec.ts",
         "playwright/e2e/Pages/DataContracts.spec.ts",
         "playwright/e2e/Pages/DataInsightReportApplication.spec.ts",
         "playwright/e2e/Pages/DataInsightSettings.spec.ts",
@@ -1045,7 +1041,6 @@
         "playwright/e2e/Flow/ServiceCreationPermissions.spec.ts",
         "playwright/e2e/Flow/ServiceForm.spec.ts",
         "playwright/e2e/Pages/HealthCheck.spec.ts",
-        "playwright/e2e/Pages/LogsViewer.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts"
       ]
     },
@@ -1067,9 +1062,7 @@
       ],
       "projects": ["chromium", "Ingestion"],
       "specs": [
-        "playwright/e2e/Features/AgentLogStreamHandover.spec.ts",
-        "playwright/e2e/Pages/AppRunsHistoryLogs.spec.ts",
-        "playwright/e2e/Pages/LogsViewer.spec.ts"
+        "playwright/e2e/Features/AgentLogStreamHandover.spec.ts"
       ]
     },
     {
@@ -1118,7 +1111,19 @@
       "projects": ["chromium", "Basic", "ImportExport"],
       "specs": [
         "playwright/e2e/Features/Glossary/**/*.spec.ts",
-        "playwright/e2e/Pages/*Glossary*.spec.ts"
+        "playwright/e2e/Pages/*Glossary*.spec.ts",
+        "playwright/e2e/VersionPages/GlossaryVersionPage.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/pages/GlossaryTermRelationSettings/**",
+        "openmetadata-service/src/main/java/org/openmetadata/service/resources/system/**",
+        "openmetadata-spec/src/main/resources/json/schema/configuration/glossaryTermRelationSettings.json"
+      ],
+      "projects": ["chromium", "Basic"],
+      "specs": [
+        "playwright/e2e/Pages/GlossaryTermRelationSettings.spec.ts"
       ]
     },
     {
@@ -1133,7 +1138,8 @@
       "projects": ["chromium", "Basic", "DomainIsolation", "Reindex"],
       "specs": [
         "playwright/e2e/**/*Domain*.spec.ts",
-        "playwright/e2e/**/*DataProduct*.spec.ts"
+        "playwright/e2e/**/*DataProduct*.spec.ts",
+        "playwright/e2e/Features/DomainIsolation/**/*.spec.ts"
       ]
     },
     {
@@ -1145,6 +1151,7 @@
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
+        "playwright/e2e/Features/LandingPageWidgets/DomainDataProductsWidgets.spec.ts",
         "playwright/e2e/Features/LandingPageWidgets/**/*.spec.ts"
       ]
     },
@@ -1157,7 +1164,8 @@
       "specs": [
         "playwright/e2e/Features/SettingsNavigationPage.spec.ts",
         "playwright/e2e/Flow/LineageSettings.spec.ts",
-        "playwright/e2e/Pages/OmdURLConfiguration.spec.ts"
+        "playwright/e2e/Pages/Policies.spec.ts",
+        "playwright/e2e/Pages/TaskFormSettings.spec.ts"
       ]
     },
     {
@@ -1178,8 +1186,6 @@
       "specs": [
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
         "playwright/e2e/Pages/DataInsightReportApplication.spec.ts",
-        "playwright/e2e/Pages/AppStopRunModal.spec.ts",
-        "playwright/e2e/Pages/AppRunsHistoryLogs.spec.ts",
         "playwright/e2e/Pages/BotsProfile.spec.ts"
       ]
     },
@@ -1238,6 +1244,17 @@
       ]
     },
     {
+      "_comment": "The entity hover card's links and keyboard path live in the core hover card and context card, outside any area's sources, so a change there selects the journey that clicks a link in the card.",
+      "sources": [
+        "openmetadata-ui-core-components/src/main/resources/ui/src/components/application/hover-card/**",
+        "openmetadata-ui-core-components/src/main/resources/ui/src/components/application/context-card/**",
+        "openmetadata-ui/src/main/resources/ui/src/components/common/PopOverCard/**",
+        "openmetadata-ui/src/main/resources/ui/src/utils/entity/hover-card/**"
+      ],
+      "projects": ["chromium"],
+      "specs": ["playwright/e2e/Features/HoverCardLinks.spec.ts"]
+    },
+    {
       "_comment": "FilterSelect replaced SearchDropdown as the quick-filter renderer, so the generated map (which only walks openmetadata-ui spec imports) no longer routes filter dropdown changes to the former SearchDropdown consumer specs. Mirror that consumer set for the core component and its Dropdown base so a FilterSelect change selects the Explore/lineage/Test Definition/bulk-operation coverage on the PR instead of the merge queue.",
       "sources": [
         "openmetadata-ui-core-components/src/main/resources/ui/src/components/application/filter-select/**",
@@ -1246,12 +1263,9 @@
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
-        "playwright/e2e/Features/ColumnBulkOperations.spec.ts",
-        "playwright/e2e/Features/ImpactAnalysis.spec.ts",
-        "playwright/e2e/Pages/AuditLogs.spec.ts",
+        "playwright/e2e/Features/DomainFilterQueryFilter.spec.ts",
         "playwright/e2e/Pages/ExploreTree.spec.ts",
-        "playwright/e2e/Pages/LearningResources.spec.ts",
-        "playwright/e2e/Pages/Lineage/LineageFilters.spec.ts"
+        "playwright/e2e/Pages/LearningResources.spec.ts"
       ]
     },
     {
@@ -1453,17 +1467,17 @@
       "specs": [
         "playwright/e2e/Pages/Tag.spec.ts",
         "playwright/e2e/Pages/Tags.spec.ts",
-        "playwright/e2e/Pages/ClassificationConditionalRendering.spec.ts",
         "playwright/e2e/Features/TagsSuggestion.spec.ts"
       ]
     },
     {
+      "_comment": "The test connection modal and its utils. Mapped to no specs: their Playwright checks moved to src/test/browser/service-connection/TestConnectionModal.browser.test.tsx and ConnectionConfigLayout.browser.test.tsx, which run outside this suite.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/common/TestConnection/**",
         "openmetadata-ui/src/main/resources/ui/src/utils/TestConnectionModalUtils.tsx"
       ],
       "projects": ["Basic"],
-      "specs": ["playwright/e2e/Flow/TestConnectionModal.spec.ts"]
+      "specs": []
     },
     {
       "sources": [
@@ -1478,14 +1492,6 @@
         "openmetadata-ui/src/main/resources/ui/src/components/common/TestConnection/**",
         "openmetadata-ui/src/main/resources/ui/src/utils/TestConnectionModalUtils.tsx"
       ],
-      "projects": ["chromium"],
-      "specs": ["playwright/e2e/Flow/ConnectionConfigLayout.spec.ts"]
-    },
-    {
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/src/components/common/TestConnection/**",
-        "openmetadata-ui/src/main/resources/ui/src/utils/TestConnectionModalUtils.tsx"
-      ],
       "projects": ["Ingestion"],
       "specs": [
         "playwright/e2e/Flow/ServiceForm.spec.ts",
@@ -1494,33 +1500,23 @@
       ]
     },
     {
-      "_comment": "The landing-page Activity Feed widget is driven by ActivityFeedProvider and feedsAPI, and is exercised by specs that none of these paths live in. Without this entry a widget change selected only the specs it edited directly, and a broken filter reached the merge queue before any of these ran.",
+      "_comment": "The landing-page Activity Feed widget is driven by ActivityFeedProvider and feedsAPI, and is exercised by specs that none of these paths live in. Without this entry a widget change selected only the specs it edited directly, and a broken filter reached the merge queue before any of these ran. Mapped to no specs: the specs it selected were deleted once their checks moved to src/test/browser/activity-feed/*.browser.test.tsx and ActivityResourceIT, which run outside this suite.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/MyData/**",
         "openmetadata-ui/src/main/resources/ui/src/components/ActivityFeed/**",
         "openmetadata-ui/src/main/resources/ui/src/rest/feedsAPI.ts"
       ],
       "projects": ["chromium", "Basic"],
-      "specs": [
-        "playwright/e2e/Features/ActivityFeed.spec.ts",
-        "playwright/e2e/Features/ActivityAPI.spec.ts",
-        "playwright/e2e/Features/ActivityStream.spec.ts",
-        "playwright/e2e/Features/ActivityFeedTabBadge.spec.ts"
-      ]
+      "specs": []
     },
     {
-      "_comment": "What reaches an entity's activity feed is decided server-side: the ActivityFeedAlert seed filter and the repository that builds and lists activity events (an asset's feed includes its data contract's).",
+      "_comment": "What reaches an entity's activity feed is decided server-side: the ActivityFeedAlert seed filter and the repository that builds and lists activity events (an asset's feed includes its data contract's). Mapped to no specs: its Playwright checks moved to ActivityFeedPipelineIT and the activity-feed browser tests, which run outside this suite.",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/ActivityStreamRepository.java",
         "openmetadata-service/src/main/resources/json/data/eventsubscription/ActivityFeedEvents.json"
       ],
       "projects": ["chromium"],
-      "specs": [
-        "playwright/e2e/Features/ActivityFeed.spec.ts",
-        "playwright/e2e/Features/ActivityAPI.spec.ts",
-        "playwright/e2e/Features/ActivityStream.spec.ts",
-        "playwright/e2e/Features/ActivityFeedTabBadge.spec.ts"
-      ]
+      "specs": []
     },
     {
       "_comment": "The customize-landing-page and widget-filter playwright helpers are shared by every landing-page/customization spec. Without this entry a helper-only change (e.g. a wait fix in customizeLandingPage.ts or widgetFilters.ts) counted as an unmapped file, so CustomizeWidgets/CustomizeLandingPage and the other specs that execute the changed helpers never ran on the PR. Specs listed are the exact importers of these modules; DataInsight.spec.ts runs in the Data Insight project.",
@@ -1530,7 +1526,6 @@
       ],
       "projects": ["chromium", "Data Insight", "Basic"],
       "specs": [
-        "playwright/e2e/Features/ActivityFeed.spec.ts",
         "playwright/e2e/Features/LandingPageWidgets/**/*.spec.ts",
         "playwright/e2e/Features/NavigationBlocker.spec.ts",
         "playwright/e2e/Features/SettingsNavigationPage.spec.ts",
@@ -1575,6 +1570,32 @@
       ]
     },
     {
+      "_comment": "Persona AI Context moved from Persona settings to Context Center. Cover its page, route, API, and shared Playwright navigation so a relocation cannot leave its E2E suites out of targeted CI.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/playwright/utils/personaAIContext.ts",
+        "openmetadata-ui/src/main/resources/ui/src/components/AppRouter/ContextCenterRouter/ContextCenterRouter.tsx",
+        "openmetadata-ui/src/main/resources/ui/src/components/ContextCenter/PersonaAIContext/**",
+        "openmetadata-ui/src/main/resources/ui/src/pages/ContextCenterPage/ContextCenterAIContextPage/**",
+        "openmetadata-ui/src/main/resources/ui/src/pages/Persona/PersonaDetailsPage/PersonaDetailsPage.tsx",
+        "openmetadata-ui/src/main/resources/ui/src/rest/PersonaAPI.ts",
+        "openmetadata-ui/src/main/resources/ui/src/utils/ContextCenterClassBase.ts",
+        "openmetadata-ui/src/main/resources/ui/src/utils/PersonaAIContextUtils.ts",
+        "openmetadata-service/src/main/java/org/openmetadata/service/aicontext/**",
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/PersonaRepository.java",
+        "openmetadata-service/src/main/java/org/openmetadata/service/resources/teams/PersonaResource.java",
+        "openmetadata-spec/src/main/resources/json/schema/type/personaContext.json",
+        "openmetadata-spec/src/main/resources/json/schema/type/personaContextDefinition.json",
+        "openmetadata-spec/src/main/resources/json/schema/type/personaContextStatus.json"
+      ],
+      "projects": ["chromium"],
+      "specs": [
+        "playwright/e2e/Features/PersonaAIContextRules.spec.ts",
+        "playwright/e2e/Features/PersonaAIContext.spec.ts",
+        "playwright/e2e/Features/PersonaAIContextPermissions.spec.ts",
+        "playwright/e2e/Features/PersonaAIContextList.spec.ts"
+      ]
+    },
+    {
       "_comment": "Metric page, custom-metric page, bulk-edit grid, and the CSV import/export machinery all funnel through this cluster. MetricBulkImportExportEdit + BulkImport + ClassificationImportExport have been ejecting PRs from the merge queue because none of them named these paths — PR CI skipped them entirely and the queue was the first place they ran. The two playwright helpers are included so a wait/selector fix in importUtils.ts also routes back to the specs that consume it.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/pages/MetricsPage/**",
@@ -1597,10 +1618,8 @@
         "playwright/e2e/Features/BulkImport.spec.ts",
         "playwright/e2e/Features/BulkImportWithDotInName.spec.ts",
         "playwright/e2e/Features/BulkEditEntity.spec.ts",
-        "playwright/e2e/Features/BulkEditOperationBadges.spec.ts",
         "playwright/e2e/Features/BulkEditImportPermissions.spec.ts",
-        "playwright/e2e/Features/BulkEditTableGridInteractions.spec.ts",
-        "playwright/e2e/Features/CsvJobsTray.spec.ts"
+        "playwright/e2e/Features/BulkEditTableGridInteractions.spec.ts"
       ]
     },
     {
@@ -1613,7 +1632,8 @@
       "specs": [
         "playwright/e2e/Features/DataAssetRulesDisabled.spec.ts",
         "playwright/e2e/Features/BulkEditEntity.spec.ts",
-        "playwright/e2e/Features/BulkImport.spec.ts"
+        "playwright/e2e/Features/BulkImport.spec.ts",
+        "playwright/e2e/Features/TierWidget.spec.ts"
       ]
     },
     {
@@ -1626,21 +1646,19 @@
       "projects": ["chromium", "ImportExport", "SystemCertificationTags"],
       "specs": [
         "playwright/e2e/Pages/Entity.spec.ts",
+        "playwright/e2e/Features/DomainTierCertificationVoting.spec.ts",
         "playwright/e2e/Features/BulkEditEntity.spec.ts",
         "playwright/e2e/Features/BulkImport.spec.ts"
       ]
     },
     {
-      "_comment": "Column bulk operations and column sorting exercise the ColumnBulkOperations page and columnAPI; keeps ColumnBulkOperationsTagsGlossary tied to both this and the Tag mapping above.",
+      "_comment": "The ColumnBulkOperations page and columnAPI. Mapped to no specs: their Playwright checks moved to browser tests under src/test/browser/, which run outside this suite.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/pages/ColumnBulkOperations/**",
         "openmetadata-ui/src/main/resources/ui/src/rest/columnAPI.ts"
       ],
       "projects": ["chromium"],
-      "specs": [
-        "playwright/e2e/Features/ColumnBulkOperations.spec.ts",
-        "playwright/e2e/Features/ColumnSorting.spec.ts"
-      ]
+      "specs": []
     },
     {
       "_comment": "Customize pages (Details and AppMode sidebar) plus the customizable-widgets component tree feed the CustomizeDetailPage and CustomizeNavigation specs. Data Insight is included because the customize flow ships a data-insight preview.",
@@ -1663,8 +1681,7 @@
       "projects": ["chromium"],
       "specs": [
         "playwright/e2e/Pages/Tags.spec.ts",
-        "playwright/e2e/Pages/Tag.spec.ts",
-        "playwright/e2e/Pages/ClassificationConditionalRendering.spec.ts"
+        "playwright/e2e/Pages/Tag.spec.ts"
       ]
     },
     {
@@ -1685,6 +1702,7 @@
       ],
       "projects": ["chromium"],
       "specs": [
+        "playwright/e2e/Features/Glossary/GlossaryPersonaCustomization.spec.ts",
         "playwright/e2e/Pages/Glossary.spec.ts"
       ]
     },
@@ -1754,6 +1772,38 @@
       ]
     },
     {
+      "_comment": "System announcements: Settings > Notifications > Announcements (list, form, routed pages) and its AI-mode settings-modal section.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/components/platform/settings/announcements/**",
+        "openmetadata-ui/src/main/resources/ui/src/pages/platform/settings/SystemAnnouncementsPage/**",
+        "openmetadata-ui/src/main/resources/ui/src/pages/platform/settings/SystemAnnouncementFormPage/**",
+        "openmetadata-ui/src/main/resources/ui/src/hooks/platform/useSystemAnnouncements*",
+        "openmetadata-ui/src/main/resources/ui/src/utils/platform/systemAnnouncements.utils*",
+        "openmetadata-ui/src/main/resources/ui/src/constants/platform/systemAnnouncements.constants.ts",
+        "openmetadata-ui/src/main/resources/ui/src/components/discovery/personal-space/Profile/tabs/notification/nativeNotificationSections.ts",
+        "openmetadata-ui-core-components/src/main/resources/ui/icons-custom/announcement-colored.svg",
+        "openmetadata-ui-core-components/src/main/resources/ui/src/icons/AnnouncementColored.tsx"
+      ],
+      "projects": ["chromium"],
+      "specs": [
+        "playwright/e2e/Features/Announcements/SystemAnnouncements.spec.ts"
+      ]
+    },
+    {
+      "_comment": "Announcement pieces shared by system announcements and asset announcements: the REST client, the add/edit modal and its date field, and the drawer list with its delete dialog.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/rest/announcementsAPI.ts",
+        "openmetadata-ui/src/main/resources/ui/src/components/Modals/AnnouncementModal/**",
+        "openmetadata-ui/src/main/resources/ui/src/components/Announcement/**",
+        "openmetadata-ui/src/main/resources/ui/src/components/common/AnnouncementsWidget/**",
+        "openmetadata-ui/src/main/resources/ui/src/utils/AnnouncementsUtils.ts"
+      ],
+      "projects": ["chromium"],
+      "specs": [
+        "playwright/e2e/Features/Announcements/SystemAnnouncements.spec.ts"
+      ]
+    },
+    {
       "_comment": "The server's announcement repository and resource decide who may write announcements, so a change to them runs every spec that creates one through the server. No projects: each spec runs in the projects it belongs to.",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/AnnouncementRepository.java",
@@ -1763,7 +1813,8 @@
         "playwright/e2e/Pages/Entity.spec.ts",
         "playwright/e2e/Pages/ServiceEntity.spec.ts",
         "playwright/e2e/Pages/Domains.spec.ts",
-        "playwright/e2e/Features/AIMode/ConnectionServiceDetails.spec.ts"
+        "playwright/e2e/Features/AIMode/ConnectionServiceDetails.spec.ts",
+        "playwright/e2e/Features/Announcements/*.spec.ts"
       ]
     },
     {
@@ -1869,13 +1920,11 @@
         "playwright/e2e/Features/TestSuite*.spec.ts",
         "playwright/e2e/Flow/LineageSettings.spec.ts",
         "playwright/e2e/Flow/ServiceCreationPermissions.spec.ts",
-        "playwright/e2e/Pages/AppRunsHistoryLogs.spec.ts",
-        "playwright/e2e/Pages/AppStopRunModal.spec.ts",
         "playwright/e2e/Pages/DataInsightReportApplication.spec.ts",
         "playwright/e2e/Pages/HealthCheck.spec.ts",
-        "playwright/e2e/Pages/LogsViewer.spec.ts",
-        "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
+        "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
+        "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts"
       ]
     },
@@ -1907,8 +1956,6 @@
       ],
       "projects": ["chromium", "Basic", "GlobalSettings"],
       "specs": [
-        "playwright/e2e/Pages/AppRunsHistoryLogs.spec.ts",
-        "playwright/e2e/Pages/AppStopRunModal.spec.ts",
         "playwright/e2e/Pages/DataInsightReportApplication.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts"
       ]
@@ -1941,6 +1988,7 @@
       ],
       "projects": ["chromium", "ImportExport"],
       "specs": [
+        "playwright/e2e/Pages/DataContractInheritance.spec.ts",
         "playwright/e2e/Pages/DataContractSchemaContract.spec.ts",
         "playwright/e2e/Pages/DataContracts.spec.ts",
         "playwright/e2e/Pages/ODCSImportExport.spec.ts",
@@ -2089,7 +2137,7 @@
       ]
     },
     {
-      "_comment": "The product tour: its engine, the Classic tour's steps and recorded fixtures, the request mock that serves them, the page code it loads up front, the recording tools, and the pages carrying its data-tour-step markers. ProductTour.spec.ts walks the tour, closes it early, follows Back/Forward and a reload, and fails on any tour page request that reaches the server; WelcomeScreen.spec.ts starts the tour from the welcome screen.",
+      "_comment": "The product tour: its engine, the Classic tour's steps and recorded fixtures, the request mock that serves them, the page code it loads up front, the recording tools, and the pages carrying its data-tour-step markers. WelcomeScreen.spec.ts starts the tour from the welcome screen.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/product-tour/**",
         "openmetadata-ui/src/main/resources/ui/src/constants/product-tour/**",
@@ -2113,10 +2161,7 @@
         "openmetadata-ui/src/main/resources/ui/src/components/MyData/HomeLandingPage/useDismissedAnnouncements.ts"
       ],
       "projects": ["chromium"],
-      "specs": [
-        "playwright/e2e/Flow/ProductTour.spec.ts",
-        "playwright/e2e/Features/WelcomeScreen.spec.ts"
-      ]
+      "specs": ["playwright/e2e/Features/WelcomeScreen.spec.ts"]
     },
     {
       "sources": [
@@ -2164,6 +2209,7 @@
         "playwright/e2e/Features/ProfilePlatformSettings.spec.ts",
         "playwright/e2e/Pages/AIProfile/**/*.spec.ts",
         "playwright/e2e/Pages/BotsProfile.spec.ts",
+        "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/Teams.spec.ts"
       ]
     },
@@ -2189,6 +2235,16 @@
         "playwright/e2e/Features/AIMode/AiObservabilityAlerts.spec.ts",
         "playwright/e2e/Features/AIMode/AiAlertPermissions.spec.ts",
         "playwright/e2e/Features/AIMode/Observability.spec.ts"
+      ]
+    },
+    {
+      "_comment": "Breadcrumbs of the classic Add KPI, Add Role and Add Policy pages.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/constants/Breadcrumb.constants.ts"
+      ],
+      "projects": ["chromium"],
+      "specs": [
+        "playwright/e2e/Pages/Policies.spec.ts"
       ]
     },
     {
@@ -2222,6 +2278,16 @@
       "specs": ["playwright/e2e/VisualRegression/**/*.spec.ts"]
     },
     {
+      "_comment": "The Lineage section of the entity summary panel (Upstream/Downstream counts). ExplorePageRightPanel.spec.ts opens the panel and navigates from its lineage section; the data product Assets tab renders the same panel.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/components/common/LineageSection/**"
+      ],
+      "projects": ["chromium"],
+      "specs": [
+        "playwright/e2e/Pages/DataProducts.spec.ts"
+      ]
+    },
+    {
       "_comment": "Service Insights widgets and their empty-state placeholders. Pagination.spec.ts and ServiceEntityPermissions.spec.ts open a service's Insights tab; ConnectionServiceDetails.spec.ts covers it in AI mode.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/utils/ServiceInsightsWidgets.tsx",
@@ -2235,24 +2301,15 @@
       ]
     },
     {
-      "_comment": "The shared page pagers. Pagination.spec.ts and GlobalPageSize.spec.ts drive Next/Previous and the page size across list pages; the components' importers map them further.",
+      "_comment": "The shared page pagers. Pagination.spec.ts drives Next/Previous across list pages; the components' importers map them further.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/common/NextPrevious/**",
         "openmetadata-ui/src/main/resources/ui/src/components/common/NextPreviousWithOffset/**"
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Features/Pagination.spec.ts",
-        "playwright/e2e/Features/GlobalPageSize.spec.ts"
+        "playwright/e2e/Features/Pagination.spec.ts"
       ]
-    },
-    {
-      "_comment": "The lineage seed behind LineageDataClass: LineageFilters.spec.ts reads its entities and edges. The helper also writes shared-infra.json, which most specs read through ParentResolver, so it is listed under sharedInfrastructure as well.",
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/playwright/e2e/lineage-data.helper.ts"
-      ],
-      "projects": ["chromium"],
-      "specs": ["playwright/e2e/Pages/Lineage/LineageFilters.spec.ts"]
     },
     {
       "_comment": "The lineage UI types (nodes, edges, lineage responses). Only the lineage pages and their specs read them.",
@@ -2261,11 +2318,8 @@
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
-        "playwright/e2e/Pages/Lineage/DataAssetLineage.spec.ts",
         "playwright/e2e/Pages/Lineage/LineageControls.spec.ts",
-        "playwright/e2e/Pages/Lineage/LineageFilters.spec.ts",
-        "playwright/e2e/Pages/Lineage/LineageInteraction.spec.ts",
-        "playwright/e2e/Pages/Lineage/LineageTempTables.spec.ts"
+        "playwright/e2e/Pages/Lineage/LineageInteraction.spec.ts"
       ]
     },
     {
@@ -2277,12 +2331,12 @@
       "specs": []
     },
     {
-      "_comment": "Jest files beside the audit-log components. The generated map routes only the components (by testId), so a test-only change would otherwise escalate the PR to the full suite.",
+      "_comment": "Jest files beside the audit-log components. The generated map routes only the components (by testId), so a test-only change would otherwise escalate the PR to the full suite. Mapped to no specs: the audit log page's Playwright checks moved to src/test/browser/audit-logs/AuditLogsPage.browser.test.tsx and AuditLogResourceIT, which run outside this suite.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/AuditLog/*.test.tsx"
       ],
       "projects": ["Basic"],
-      "specs": ["playwright/e2e/Pages/AuditLogs.spec.ts"]
+      "specs": []
     },
     {
       "_comment": "Jest file beside the data asset header. The generated map routes only the component (by testId), so a test-only change would otherwise escalate the PR to the full suite. The two specs read the header's source life cycle times.",
@@ -2291,7 +2345,6 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Pages/SourceUpdatedTime.spec.ts",
         "playwright/e2e/Pages/TableCreationTime.spec.ts"
       ]
     },
@@ -2320,9 +2373,18 @@
       "projects": ["chromium"],
       "specs": [
         "playwright/e2e/Pages/Entity.spec.ts",
-        "playwright/e2e/Pages/SourceUpdatedTime.spec.ts",
         "playwright/e2e/Pages/TableCreationTime.spec.ts"
       ]
+    },
+    {
+      "_comment": "The navbar domain scope applied to every request (withDomainFilter, also read by the batched Data Quality report) and the subdomain glyph in the scope picker. The DomainIsolation specs select a domain and check each surface narrows to it.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/hoc/withDomainFilter.tsx",
+        "openmetadata-ui/src/main/resources/ui/src/hoc/withDomainFilter.test.tsx",
+        "openmetadata-ui/src/main/resources/ui/src/assets/svg/ic-subdomain.svg"
+      ],
+      "projects": ["DomainIsolation"],
+      "specs": ["playwright/e2e/Features/DomainIsolation/**/*.spec.ts"]
     },
     {
       "_comment": "The Metric backend: hierarchy, restore and governance rules that the Metric specs drive through the API and the metric pages.",
@@ -2364,14 +2426,14 @@
     {
       "_comment": "ChildFieldPageReader serves every paginated child endpoint (table columns, data model columns, topic fields, ...): these specs page, sort and search those children through the server. Dashboards.spec.ts, which opens the data model Model tab, is already in the smoke set.",
       "sources": [
-        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/ChildFieldPageReader.java"
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/ChildFieldPageReader.java",
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/ColumnSortOrder.java"
       ],
       "projects": ["chromium"],
       "specs": [
         "playwright/e2e/Features/Pagination.spec.ts",
         "playwright/e2e/Features/Table.spec.ts",
-        "playwright/e2e/Features/Topic.spec.ts",
-        "playwright/e2e/Features/ColumnSorting.spec.ts"
+        "playwright/e2e/Features/Topic.spec.ts"
       ]
     },
     {

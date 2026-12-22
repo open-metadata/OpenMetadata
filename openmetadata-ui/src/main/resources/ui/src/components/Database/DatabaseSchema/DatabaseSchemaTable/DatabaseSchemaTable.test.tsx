@@ -16,6 +16,8 @@ import { NO_DATA_PLACEHOLDER } from '../../../../constants/constants';
 import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { DatabaseSchema } from '../../../../generated/entity/data/databaseSchema';
 import { Paging } from '../../../../generated/type/paging';
+import { getDatabaseSchemas } from '../../../../rest/databaseAPI';
+import { searchQuery } from '../../../../rest/searchAPI';
 import { getUsagePercentile } from '../../../../utils/TablePureUtils';
 import { DatabaseSchemaTable } from './DatabaseSchemaTable';
 
@@ -42,9 +44,11 @@ jest.mock('../../../../hooks/useFqn', () => ({
   useFqn: jest.fn().mockReturnValue({ fqn: 'sample_data.ecommerce_db' }),
 }));
 
+let mockLocationSearch = '';
+
 jest.mock(
   '../../../../hooks/useCustomLocation/useCustomLocation',
-  () => () => ({ search: '' })
+  () => () => ({ search: mockLocationSearch })
 );
 
 jest.mock('../../../../rest/databaseAPI', () => ({
@@ -231,5 +235,33 @@ describe('DatabaseSchemaTable permission derivation', () => {
       expect(screen.queryByText(NO_DATA_PLACEHOLDER)).not.toBeInTheDocument();
       expect(getUsagePercentile).toHaveBeenCalledWith(0);
     });
+  });
+});
+
+describe('DatabaseSchemaTable Name sort', () => {
+  afterEach(() => {
+    mockLocationSearch = '';
+  });
+
+  it('pages the schemas from REST in Name order while the Name sort is set', async () => {
+    mockLocationSearch = '?nameSort=asc';
+
+    render(
+      <MemoryRouter>
+        <DatabaseSchemaTable />
+      </MemoryRouter>
+    );
+
+    await waitFor(() =>
+      expect(getDatabaseSchemas).toHaveBeenCalledWith(
+        expect.objectContaining({
+          databaseName: 'sample_data.ecommerce_db',
+          sortBy: 'displayName',
+          sortOrder: 'asc',
+        })
+      )
+    );
+
+    expect(searchQuery).not.toHaveBeenCalled();
   });
 });

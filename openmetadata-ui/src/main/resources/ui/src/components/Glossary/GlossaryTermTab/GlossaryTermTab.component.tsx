@@ -76,6 +76,7 @@ import {
   GLOSSARY_TERM_TABLE_COLUMNS_KEYS,
   STATIC_VISIBLE_COLUMNS,
 } from '../../../constants/Glossary.contant';
+import { useOnAsyncDeleteCompleted } from '../../../context/AsyncDeleteProvider/AsyncDeleteProvider';
 import { EntityType, TabSpecificField } from '../../../enums/entity.enum';
 import { CursorType } from '../../../enums/pagination.enum';
 import type { ResolveTask } from '../../../generated/api/tasks/resolveTask';
@@ -1575,6 +1576,26 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
       fetchExpadedTree();
     }
   }, [toggleExpandBtn, fetchAllTerms, fetchExpadedTree, handlePagingChange]);
+
+  // Deleting a term returns here as soon as the delete job is queued, so the
+  // first fetch can still list the term and its children. Reload the current
+  // view once the job finishes; both fetches share the request sequence, so a
+  // slower earlier response cannot write the deleted rows back.
+  const refreshAfterAsyncDelete = useCallback(() => {
+    if (toggleExpandBtn) {
+      fetchExpadedTree();
+    } else {
+      setCurrentPage(1);
+      handlePagingChange((prev) => ({
+        ...prev,
+        after: undefined,
+        before: undefined,
+      }));
+      fetchAllTerms();
+    }
+  }, [toggleExpandBtn, fetchAllTerms, fetchExpadedTree, handlePagingChange]);
+
+  useOnAsyncDeleteCompleted(refreshAfterAsyncDelete);
 
   const handleEditGlossary = () => {
     navigate({

@@ -183,6 +183,7 @@ class CompanyContextToolTest {
           !pills.get(0).containsKey("summary"),
           "a null field must be left out, not returned as null: " + pills.get(0));
       assertEquals("Within 30 days.", pills.get(0).get("answer"));
+      ToolOutputSchemas.assertMatchesOutputSchema("company_context", result);
     }
   }
 

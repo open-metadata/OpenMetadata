@@ -3,6 +3,8 @@ package org.openmetadata.service.governance.workflows.elements.triggers.impl;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.governance.workflows.Workflow.CHANGED_BY_BOT_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
+import static org.openmetadata.service.governance.workflows.Workflow.INHERITED_CHANGE_VARIABLE;
+import static org.openmetadata.service.governance.workflows.Workflow.LIFECYCLE_RESTART_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_EVENT_TYPE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_OBJECT_ID_VARIABLE;
@@ -27,12 +29,14 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ChangeRequestRun;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.TriggeringChange;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceListener;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
 import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowTriggerFilters;
+import org.openmetadata.service.governance.workflows.inheritance.InheritedChange;
 import org.openmetadata.service.jdbi3.GlossaryTermRepository;
 import org.openmetadata.service.jdbi3.RecognizerFeedbackRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
@@ -91,21 +95,31 @@ public class FilterEntityImpl implements JavaDelegate {
     } else if (isTagFeedbackCreation(varHandler)) {
       // We skip the entity filtering for this special case
       passesFilter = true;
+    } else if (Boolean.TRUE.equals(
+        varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, LIFECYCLE_RESTART_VARIABLE))) {
+      // A lifecycle restarted after an approved status request carries on from the stage the
+      // request set, a change its exclude list skips by design; only its entity filter applies.
+      passesFilter =
+          !TriggerEntityFilter.excludes(
+              filterLogic, Entity.getEntity(entityLink, "*", Include.ALL));
     } else if (changeRequest != null) {
       // A change-request run was admitted at submission with the reviewing workflow's own
       // include/exclude/filter; only that workflow runs it and every other hook workflow on the
       // entity type ignores it.
       passesFilter = mainWorkflowName(execution).equals(changeRequest.workflowName());
-    } else if (!listsBotThatMadeTheChange(varHandler, execution)) {
+    } else if (!listsBotThatMadeTheChange(varHandler, execution)
+        || !AIAssetApprovalWorkflow.acceptsEvent(
+            mainWorkflowName(execution), entityType, varHandler)) {
       passesFilter = false;
     } else {
       passesFilter =
           passesExcludedFilter(
-              entityLinkStr,
-              TriggeringEvent.from(varHandler),
-              excludedFilter,
-              includeFields,
-              filterLogic);
+                  entityLinkStr,
+                  TriggeringEvent.from(varHandler),
+                  excludedFilter,
+                  includeFields,
+                  filterLogic)
+              && !leavesDecided(execution, varHandler, entityLinkStr);
     }
 
     // Duplicate-instance supersede is intentionally NOT done here. Deciding "the new event
@@ -118,6 +132,17 @@ public class FilterEntityImpl implements JavaDelegate {
         WorkflowHandler.getProcessDefinitionKeyFromId(execution.getProcessDefinitionId());
     log.debug("Trigger {} - Entity {} passes filter: {}", workflowKey, entityLinkStr, passesFilter);
     execution.setVariable(PASSES_FILTER_VARIABLE, passesFilter);
+  }
+
+  // A run a parent's change started leaves an asset whose review ended to the workflow that decided
+  // it (InheritedChange#leavesDecided); any other run is judged by its change alone.
+  private boolean leavesDecided(
+      DelegateExecution execution, WorkflowVariableHandler varHandler, String entityLinkStr) {
+    return varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, INHERITED_CHANGE_VARIABLE) != null
+        && InheritedChange.leavesDecided(
+            Entity.getEntityByName(
+                Entity.WORKFLOW_DEFINITION, mainWorkflowName(execution), "", Include.NON_DELETED),
+            Entity.getEntity(MessageParser.EntityLink.parse(entityLinkStr), "*", Include.ALL));
   }
 
   // A suspended workflow starts no new run; the runs it already started keep going
@@ -198,7 +223,8 @@ public class FilterEntityImpl implements JavaDelegate {
     MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(entityLinkStr);
     String entityType = entityLink.getEntityType();
     EntityInterface<?> entity = Entity.getEntity(entityLink, "*", Include.ALL);
-    ChangeDescription change = TriggeringChange.of(entity, triggeringEvent.version());
+    ChangeDescription change =
+        TriggeringChange.of(entity, triggeringEvent.version(), triggeringEvent.inheritedChange());
 
     boolean fieldBasedFilter;
     if (change == null) {
@@ -221,11 +247,12 @@ public class FilterEntityImpl implements JavaDelegate {
    * without one, and a follow never stores one) has nothing for include/exclude to judge. A run
    * started before the event type was recorded keeps treating a missing change as a create.
    */
-  private record TriggeringEvent(Object version, Object type) {
+  private record TriggeringEvent(Object version, Object type, Object inheritedChange) {
     static TriggeringEvent from(WorkflowVariableHandler varHandler) {
       return new TriggeringEvent(
           varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE),
-          varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_EVENT_TYPE_VARIABLE));
+          varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_EVENT_TYPE_VARIABLE),
+          varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, INHERITED_CHANGE_VARIABLE));
     }
 
     boolean mayCarryNoChange() {

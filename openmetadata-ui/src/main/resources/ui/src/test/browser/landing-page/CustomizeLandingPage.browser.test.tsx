@@ -14,24 +14,31 @@
  * playwright/e2e/Flow/CustomizeLandingPage.spec.ts: the persona's home page
  * editor. Widgets removed, added and reset there land in the persona's
  * document, and a user on the persona gets that layout on the home page. The
- * document is kept in memory the way DocStoreResource keeps it.
+ * document is kept in memory the way DocStoreResource keeps it. In AI mode
+ * (playwright/e2e/Features/AIMode/HomePageCustomizeExit.spec.ts), closing the
+ * editor with unsaved changes asks first and Discard returns home, never to
+ * the settings modal.
  */
 import { afterEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
 import { PageType } from '../../../generated/system/ui/page';
 import { WidgetConfig } from '../../../interface/customization.interface';
 import { getMyDataWidgetBaseKey } from '../../../utils/CustomizeMyDataPageWidgetUtils';
+import { mountApp, serveShellChrome } from '../app-mode/appMode';
 import {
   DocStore,
+  PERSONA,
   PERSONA_USER,
   savedPage,
   saveLayout,
   serveDocStore,
   switchToPersonaUser,
 } from '../customize-page/customizePage';
+import { networkIdle } from '../network';
 import { currentUrl } from '../renderWithApp';
 import { closeToasts } from '../session';
-import { suiteTimeout } from '../timeouts';
+import { scaled, suiteTimeout } from '../timeouts';
 import {
   addWidget,
   DEFAULT_LAYOUT_WIDGETS,
@@ -213,5 +220,53 @@ describe('Customize landing page', suiteTimeout(150_000), () => {
       .not.toBeInTheDocument();
     expect(currentUrl()).not.toContain('/customize-page/');
     expect(store.creates).toHaveLength(0);
+  });
+
+  test('in AI mode, close with unsaved changes asks, and Discard goes home without the settings modal', async () => {
+    const store = serve();
+    serveShellChrome();
+    await page.viewport(1440, 4000);
+    mountApp(
+      `/customize-page/${PERSONA.fullyQualifiedName}/LandingPage`,
+      DefaultAppMode.AI
+    );
+
+    await expect
+      .element(page.getByTestId('customize-landing-page-header'), {
+        timeout: scaled(60_000),
+      })
+      .toBeVisible();
+    await expect.element(widgetCell('KnowledgePanel.DataEstate')).toBeVisible();
+
+    await networkIdle();
+    await removeWidget('KnowledgePanel.DataEstate');
+
+    await userEvent.click(page.getByTestId('cancel-button'));
+
+    await expect
+      .element(page.getByTestId('unsaved-changes-modal-title'))
+      .toBeVisible();
+
+    await userEvent.click(page.getByTestId('unsaved-changes-modal-discard'));
+
+    await expect
+      .element(page.getByTestId('home-landing-page'), {
+        timeout: scaled(60_000),
+      })
+      .toBeVisible();
+    await expect.poll(currentUrl).toBe('/');
+    // A settings link would only have set a `#<tab>` hash over the editor.
+    expect(globalThis.location.hash).toBe('');
+    await expect
+      .element(page.getByRole('dialog', { name: 'Profile' }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByTestId('unsaved-changes-modal-title'))
+      .not.toBeInTheDocument();
+
+    await networkIdle();
+
+    expect(store.creates).toHaveLength(0);
+    expect(store.patches).toHaveLength(0);
   });
 });

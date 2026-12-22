@@ -1,6 +1,7 @@
 name: Java service unit tests
 description: >-
-  Build openmetadata-service with the modules it depends on and run its unit tests.
+  Build openmetadata-service and openmetadata-mcp with the modules they depend on and run their
+  unit tests.
   The caller checks out the repository, hydrates Maven and sets up JDK 21 first.
 runs:
   using: composite
@@ -14,5 +15,5 @@ runs:
       env:
         GITHUB_TOKEN: ${{ github.token }}
       run: |
-        mvn -B -T 1C clean package -pl openmetadata-service -am \
+        mvn -B -T 1C clean package -pl openmetadata-service,openmetadata-mcp -am \
           -DfailIfNoTests=false

@@ -37,8 +37,6 @@ on:
         value: ${{ jobs.select.outputs.java }}
       java-it:
         value: ${{ jobs.select.outputs.java-it }}
-      java-it-redis:
-        value: ${{ jobs.select.outputs.java-it-redis }}
       python:
         value: ${{ jobs.select.outputs.python }}
       airflow-apis:
@@ -77,7 +75,6 @@ jobs:
       docker-smoke: ${{ steps.workloads.outputs.docker-smoke }}
       java: ${{ steps.workloads.outputs.java }}
       java-it: ${{ steps.workloads.outputs.java-it }}
-      java-it-redis: ${{ steps.workloads.outputs.java-it-redis }}
       python: ${{ steps.workloads.outputs.python }}
       airflow-apis: ${{ steps.workloads.outputs.airflow-apis }}
       ui: ${{ steps.workloads.outputs.ui }}

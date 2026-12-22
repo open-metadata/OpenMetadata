@@ -20,6 +20,7 @@ import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.lineage.AddLineage;
@@ -39,7 +40,7 @@ import org.openmetadata.sdk.network.RequestOptions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-@Tag("benchmark")
+@Tag(TestLane.BENCHMARK)
 @Disabled("Manual benchmark - run explicitly against a local mysql+elasticsearch stack")
 class LineageImpactAnalysisBenchmarkIT {
 
@@ -342,7 +343,7 @@ class LineageImpactAnalysisBenchmarkIT {
     RequestOptions.Builder optionsBuilder =
         RequestOptions.builder()
             .queryParam("fqn", rootFqn)
-            .queryParam("entityType", "table")
+            .queryParam("type", "table")
             .queryParam("upstreamDepth", "0")
             .queryParam("downstreamDepth", String.valueOf(depth))
             .queryParam("includeDeleted", "false");

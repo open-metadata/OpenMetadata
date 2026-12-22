@@ -294,7 +294,7 @@ export interface CommonProps {
   /**
    * Keeps a `link-*` button's size padding, height and radius instead of
    * collapsing it to an inline text box, so it lines up with regular buttons
-   * beside it (antd's `type="link"`).
+   * beside it.
    */
   boxed?: boolean;
   /** Fully rounded ends, for a button inside a pill-shaped notice or toolbar */

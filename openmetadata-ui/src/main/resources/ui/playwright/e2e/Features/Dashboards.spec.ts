@@ -57,6 +57,10 @@ test.describe('Dashboards', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     await redirectToHomePage(page);
   });
 
+  // Kept: ServiceDashboards.browser.test.tsx covers the page's paging against
+  // a mocked list, but no Java IT checks the paging.total /dashboards reports
+  // for a service (DashboardResourceIT#test_paginatedDashboardList asserts
+  // only the page size).
   test(`should change the page size`, async ({ dataConsumerPage: page }) => {
     await dashboardEntity.visitEntityPage(page);
 
@@ -306,6 +310,9 @@ test.describe(
       await afterAction();
     });
 
+    // Kept: the page lists data models by the dotted service name unquoted
+    // (service=pw.dashboard.service), and no Java IT checks the server finds
+    // them by it. The page's half is in Dashboards.browser.test.tsx.
     test('should display data model when service name contains dots', async ({
       page,
     }) => {

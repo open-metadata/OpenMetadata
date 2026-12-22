@@ -135,6 +135,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
   private static final String ORIGIN_ENTITY_FQN_FIELD = "originEntityFQN";
   private static final String TEST_CASE_STATUS_SEARCH_FIELD = "testCaseResult.testCaseStatus";
   public static final String TEST_SUITE_FIELD = "testSuite";
+  public static final String FIELD_ENTITY_LINK = "entityLink";
   public static final String TEST_DEFINITION_FIELD = "testDefinition";
   public static final String INCIDENTS_FIELD = "incidentId";
   public static final String INCIDENT_STATUS_FIELD = "incidentStatus";
@@ -318,6 +319,14 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     return resultList;
   }
 
+  /** The result index authorizes against these tables, even for cases with explicit domains. */
+  public Map<String, Table> getLinkedTablesForResults(
+      List<TestCase> testCases, boolean includeCertification) {
+    return batchLoadLinkedTables(
+        testCases,
+        includeCertification ? Set.of(FIELD_DOMAINS, "certification") : Set.of(FIELD_DOMAINS));
+  }
+
   private Map<String, Table> batchLoadLinkedTables(
       List<TestCase> testCases, Set<String> tableFields) {
     if (tableFields == null || tableFields.isEmpty()) {
@@ -343,7 +352,14 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
         tableRepo.getDao().findEntityByNames(new ArrayList<>(fqnToEntityLink.keySet()), ALL);
     tableRepo.setFieldsInBulk(
         new Fields(
-            Set.of("tags", "columns", FIELD_OWNERS, "domains", "dataProducts", FIELD_FOLLOWERS),
+            Set.of(
+                "tags",
+                "columns",
+                FIELD_OWNERS,
+                "domains",
+                "dataProducts",
+                FIELD_FOLLOWERS,
+                "certification"),
             String.join(",", tableFields)),
         tables);
 
@@ -491,8 +507,11 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     cleanupOrphanTestSuiteRelationships(testSuiteRecords, liveSuiteIds);
 
     if (setAllSuites) {
+      // As getTestSuites reads them for one test case: the reviewers too, which its test cases
+      // inherit from the suites listed here.
       testSuiteRepo.setFieldsInBulk(
-          new Fields(Set.of(FIELD_OWNERS, "domains"), "owners,domains"), allSuites);
+          new Fields(Set.of(FIELD_OWNERS, "domains", FIELD_REVIEWERS), "owners,domains,reviewers"),
+          allSuites);
     }
 
     Map<UUID, TestSuite> suiteMap =
@@ -710,8 +729,12 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     }
 
     if (fields.contains(FIELD_REVIEWERS)) {
+      // The suites are read here unless they were requested too: an unrequested testSuites is an
+      // empty list, not null, and reading it would drop the reviewers the suites pass down.
       List<TestSuite> testSuites =
-          testCase.getTestSuites() != null ? testCase.getTestSuites() : getTestSuites(testCase);
+          fields.contains(Entity.FIELD_TEST_SUITES) && testCase.getTestSuites() != null
+              ? testCase.getTestSuites()
+              : getTestSuites(testCase);
       for (TestSuite testSuite : testSuites) {
         inheritReviewers(testCase, fields, testSuite);
       }
@@ -729,14 +752,17 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     Map<UUID, List<TestSuite>> testCaseToSuites = null;
     if (fields.contains(FIELD_REVIEWERS)) {
       testCaseToSuites = new HashMap<>();
+      // An unrequested testSuites is an empty list, not null: read the suites unless requested.
+      boolean suitesLoaded = fields.contains(Entity.FIELD_TEST_SUITES);
+      List<TestCase> missingTestSuites = new ArrayList<>();
       for (TestCase tc : testCases) {
-        if (tc.getTestSuites() != null) {
+        if (suitesLoaded && tc.getTestSuites() != null) {
           testCaseToSuites.put(tc.getId(), tc.getTestSuites());
+        } else {
+          missingTestSuites.add(tc);
         }
       }
 
-      List<TestCase> missingTestSuites =
-          testCases.stream().filter(tc -> tc.getTestSuites() == null).toList();
       if (!missingTestSuites.isEmpty()) {
         List<String> missingIds =
             missingTestSuites.stream().map(TestCase::getId).map(UUID::toString).distinct().toList();
@@ -2213,7 +2239,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     protected boolean shouldCompare(String fieldName) {
       return super.shouldCompare(fieldName)
           || (("entity".equals(fieldName) || TEST_SUITE_FIELD.equals(fieldName))
-              && super.shouldCompare("entityLink"));
+              && super.shouldCompare(FIELD_ENTITY_LINK));
     }
 
     @Transaction
@@ -2225,6 +2251,9 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       }
       GeneratedTestScope.requireUnchanged(original, updated);
       validateChangedConformance();
+      compareAndUpdate(
+          FIELD_ENTITY_LINK,
+          () -> recordChange(FIELD_ENTITY_LINK, original.getEntityLink(), updated.getEntityLink()));
       compareAndUpdate(
           "entity",
           () -> {
@@ -2445,10 +2474,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
   public String exportToCsv(
       String name, String user, boolean recursive, CsvExportProgressCallback callback)
       throws IOException {
-    List<TestCase> testCases = getTestCasesForExport(name, recursive);
-    List<TestCase> visibleTestCases =
-        DomainAccessFilter.retainAccessible(testCases, SubjectContext.getSubjectContext(user));
-    return new TestCaseCsv(user, null).exportCsv(visibleTestCases, callback);
+    return exportCsv(getTestCasesForExport(name, recursive), user, callback);
   }
 
   /**
@@ -2464,13 +2490,29 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       CsvAsyncJobArgs.TestCaseExportArgs exportArgs,
       CsvExportProgressCallback callback)
       throws IOException {
-    if (!hasExportCriteria(exportArgs)) {
-      return exportToCsv(name, user, false, callback);
-    }
-    List<TestCase> testCases = getFilteredTestCasesForExport(name, exportArgs);
+    return hasExportCriteria(exportArgs)
+        ? exportCsv(getFilteredTestCasesForExport(name, exportArgs), user, callback)
+        : exportToCsv(name, user, false, callback);
+  }
+
+  private String exportCsv(
+      List<TestCase> testCases, String user, CsvExportProgressCallback callback)
+      throws IOException {
     List<TestCase> visibleTestCases =
         DomainAccessFilter.retainAccessible(testCases, SubjectContext.getSubjectContext(user));
+    setOwnTagsForExport(visibleTestCases);
     return new TestCaseCsv(user, null).exportCsv(visibleTestCases, callback);
+  }
+
+  /**
+   * An import replaces a test case's tags with its row's, so the row must carry them. They are read
+   * without the {@code tags} field: that merges in the linked table's and column's tags under their
+   * own label type, which a re-import would then store as the test case's own.
+   */
+  private void setOwnTagsForExport(List<TestCase> testCases) {
+    Map<String, List<TagLabel>> ownTags =
+        batchFetchTags(testCases.stream().map(TestCase::getFullyQualifiedName).toList());
+    testCases.forEach(testCase -> testCase.setTags(ownTags.get(testCase.getFullyQualifiedName())));
   }
 
   private static boolean hasExportCriteria(CsvAsyncJobArgs.TestCaseExportArgs exportArgs) {

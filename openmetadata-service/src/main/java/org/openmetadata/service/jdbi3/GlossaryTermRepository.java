@@ -178,6 +178,7 @@ import org.openmetadata.service.security.PatchRequester;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
+import org.openmetadata.service.security.listaccess.CallerScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
@@ -208,6 +209,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   private static final String PARENT_OF_RELATION_TYPE = "parentOf";
   private static final String ONTOLOGY_EDGE_ID_NAMESPACE = "ontology:";
   private static final int ONTOLOGY_RELATION_CANDIDATE_MULTIPLIER = 5;
+  private static final int RELATION_ACCESS_BATCH_SIZE = 100;
   private static final int MAX_ONTOLOGY_RELATION_CANDIDATES = 2500;
   private static final Comparator<TermRelation> TERM_RELATION_ORDER =
       Comparator.comparing((TermRelation relation) -> relation.getTerm().getFullyQualifiedName())
@@ -329,23 +331,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
               .collect(Collectors.toList());
     }
 
-    Map<String, Integer> glossaryTermAssetCounts = new HashMap<>();
-
-    for (String fqn : fqns) {
-      InheritedFieldQuery query = InheritedFieldQuery.forGlossaryTerm(fqn, 0, 0).forCaller(caller);
-
-      Integer count =
-          inheritedFieldEntitySearch.getCountForField(
-              query,
-              () -> {
-                LOG.warn("Search fallback for glossary term {} asset count. Returning 0.", fqn);
-                return 0;
-              });
-
-      glossaryTermAssetCounts.put(fqn, count);
-    }
-
-    return glossaryTermAssetCounts;
+    return inheritedFieldEntitySearch.getTagAssetCounts(fqns, caller);
   }
 
   public OntologyDataGraph getOntologyDataGraph(
@@ -1920,6 +1906,155 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     }
   }
 
+  public record RelationPageRequest(
+      List<GlossaryTerm> seeds, GraphLimits limits, int offset, CallerScope access) {
+    public RelationPageRequest {
+      seeds = List.copyOf(seeds);
+      if (seeds.size() >= limits.nodeLimit()) {
+        throw new IllegalArgumentException("nodeLimit must leave room for at least one neighbor");
+      }
+    }
+
+    // An incident edge adds at most one neighbor.
+    int capacity() {
+      return Math.min(limits.edgeLimit(), limits.nodeLimit() - seeds.size());
+    }
+
+    OntologyGraphTruncationReason reason(boolean more) {
+      OntologyGraphTruncationReason reason = OntologyGraphTruncationReason.NONE;
+      if (more) {
+        reason =
+            capacity() == limits.edgeLimit()
+                ? OntologyGraphTruncationReason.EDGE_LIMIT
+                : OntologyGraphTruncationReason.NODE_LIMIT;
+      }
+      return reason;
+    }
+  }
+
+  public GlossaryTermRelationGraph relationPage(
+      SecurityContext context, ViewPermissionFilter permissions, RelationPageRequest request) {
+    List<OntologyRelationRow> rows = readableIncidentRelations(context, permissions, request);
+    boolean more = rows.size() > request.capacity();
+    List<OntologyRelationRow> page = more ? rows.subList(0, request.capacity()) : rows;
+    return relationGraph(request, page)
+        .withTruncated(more)
+        .withTruncationReason(request.reason(more))
+        .withNextEdgeOffset(more ? Math.addExact(request.offset(), request.capacity()) : null);
+  }
+
+  private GlossaryTermRelationGraph relationGraph(
+      RelationPageRequest request, List<OntologyRelationRow> page) {
+    List<GlossaryTerm> terms = new ArrayList<>(request.seeds());
+    List<UUID> neighbors = connectedOntologyTermIds(request.seeds(), page, request.capacity());
+    if (!neighbors.isEmpty()) {
+      terms.addAll(relationNeighbors(neighbors));
+    }
+    Set<UUID> visible = terms.stream().map(GlossaryTerm::getId).collect(Collectors.toSet());
+    return new GlossaryTermRelationGraph()
+        .withNodes(terms.stream().map(GlossaryTermRepository::relationPageNode).toList())
+        .withEdges(page.isEmpty() ? List.of() : ontologyEdges(page, visible))
+        .withNodeLimit(request.limits().nodeLimit())
+        .withEdgeLimit(request.limits().edgeLimit());
+  }
+
+  private List<GlossaryTerm> relationNeighbors(List<UUID> ids) {
+    List<GlossaryTerm> terms =
+        getReferences(ids, Include.NON_DELETED).stream()
+            .map(
+                ref ->
+                    new GlossaryTerm()
+                        .withId(ref.getId())
+                        .withName(ref.getName())
+                        .withDisplayName(ref.getDisplayName())
+                        .withFullyQualifiedName(ref.getFullyQualifiedName()))
+            .toList();
+    populateParentAndGlossaryReferencesInBulk(terms);
+    return terms;
+  }
+
+  private record IncidentQuery(List<String> ids, String source, String target) {
+    static IncidentQuery forPage(RelationPageRequest request) {
+      CallerScope scope = request.access();
+      return new IncidentQuery(
+          request.seeds().stream().map(term -> term.getId().toString()).toList(),
+          scope.filtersRows() ? scope.sqlCondition("sourceTerm") : "TRUE",
+          scope.filtersRows() ? scope.sqlCondition("targetTerm") : "TRUE");
+    }
+
+    List<OntologyRelationRow> read(OntologyDAO dao, int limit, int offset) {
+      return dao.listIncidentRelations(
+          source, target, ids, ontologyParameters(null, limit, offset));
+    }
+  }
+
+  private List<OntologyRelationRow> readableIncidentRelations(
+      SecurityContext context, ViewPermissionFilter permissions, RelationPageRequest request) {
+    List<OntologyRelationRow> result = List.of();
+    if (!request.seeds().isEmpty()) {
+      IncidentQuery query = IncidentQuery.forPage(request);
+      result =
+          request.access().exact()
+              ? query.read(daoCollection.ontologyDAO(), request.capacity() + 1, request.offset())
+              : scanReadableRelations(context, permissions, query, request);
+    }
+    return result;
+  }
+
+  // An inexact SQL predicate narrows candidates but cannot decide who may read them.
+  private List<OntologyRelationRow> scanReadableRelations(
+      SecurityContext context,
+      ViewPermissionFilter permissions,
+      IncidentQuery query,
+      RelationPageRequest request) {
+    Set<UUID> seeds = request.seeds().stream().map(GlossaryTerm::getId).collect(Collectors.toSet());
+    List<OntologyRelationRow> result = new ArrayList<>();
+    int scanned = 0;
+    int remaining = request.offset();
+    int limit = request.capacity() + 1;
+    List<OntologyRelationRow> batch;
+    do {
+      batch = query.read(daoCollection.ontologyDAO(), RELATION_ACCESS_BATCH_SIZE, scanned);
+      scanned = Math.addExact(scanned, batch.size());
+      List<OntologyRelationRow> readable = readableBatch(context, permissions, seeds, batch);
+      int skip = Math.min(remaining, readable.size());
+      remaining -= skip;
+      result.addAll(readable.stream().skip(skip).limit(limit - result.size()).toList());
+    } while (result.size() < limit && batch.size() == RELATION_ACCESS_BATCH_SIZE);
+    return result;
+  }
+
+  private static List<OntologyRelationRow> readableBatch(
+      SecurityContext context,
+      ViewPermissionFilter permissions,
+      Set<UUID> seeds,
+      List<OntologyRelationRow> rows) {
+    List<EntityReference> neighbors =
+        rows.stream()
+            .flatMap(row -> Stream.of(row.fromId(), row.toId()))
+            .map(UUID::fromString)
+            .filter(id -> !seeds.contains(id))
+            .distinct()
+            .map(id -> new EntityReference().withId(id).withType(GLOSSARY_TERM))
+            .toList();
+    Set<UUID> visible = new HashSet<>(seeds);
+    visible.addAll(permissions.viewableIds(context, MetadataOperation.VIEW_ALL, neighbors));
+    return rows.stream().filter(row -> isVisibleOntologyRelation(row, visible)).toList();
+  }
+
+  private static GlossaryTermRelationGraphNode relationPageNode(GlossaryTerm term) {
+    GlossaryTermRelationGraphNode node = toOntologyGraphNode(term);
+    EntityReference glossary = term.getGlossary();
+    if (glossary != null) {
+      node.withGlossaryId(glossary.getId())
+          .withGlossaryName(
+              nullOrEmpty(glossary.getDisplayName())
+                  ? glossary.getName()
+                  : glossary.getDisplayName());
+    }
+    return node;
+  }
+
   public GlossaryTermRelationGraph getTermRelationGraph(
       UUID id, int depth, List<String> relationTypes) {
     return getTermRelationGraph(id, depth, relationTypes, GraphLimits.defaults());
@@ -2125,7 +2260,8 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     // displayName change
     if (!Objects.equals(original.getFullyQualifiedName(), updated.getFullyQualifiedName())
         || !Objects.equals(original.getDisplayName(), updated.getDisplayName())) {
-      updateAssetIndexes(original.getFullyQualifiedName(), updated.getFullyQualifiedName());
+      updateAssetIndexes(
+          updated.getId(), original.getFullyQualifiedName(), updated.getFullyQualifiedName());
     }
   }
 
@@ -2608,10 +2744,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   @Override
   protected void postDelete(GlossaryTerm entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
-    // Cleanup all the tag labels using this glossary term
-    daoCollection
-        .tagUsageDAO()
-        .deleteTagLabels(TagSource.GLOSSARY.ordinal(), entity.getFullyQualifiedName());
+    removeDeletedLabelFromAssets(TagSource.GLOSSARY, entity.getFullyQualifiedName());
 
     PolicyConditionUpdater.updateAllPolicyConditions(
         condition ->
@@ -2754,7 +2887,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     }
   }
 
-  private void updateAssetIndexes(String oldFqn, String newFqn) {
+  private void updateAssetIndexes(UUID id, String oldFqn, String newFqn) {
     searchRepository.deferIfFlushScopeActive(
         () ->
             searchRepository
@@ -2764,6 +2897,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
         null,
         newFqn,
         Entity.GLOSSARY_TERM);
+    searchRepository.refreshChunkAccessAfterRename(Entity.GLOSSARY_TERM, id, oldFqn, newFqn);
   }
 
   private void updateEntityLinks(String oldFqn, String newFqn, GlossaryTerm updated) {
@@ -2798,90 +2932,168 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   }
 
   private void fetchAndSetRelatedTerms(List<GlossaryTerm> entities, Fields fields) {
-    if (!fields.contains("relatedTerms") || entities.isEmpty()) {
-      return;
-    }
-    Set<String> termIdsSet =
-        entities.stream().map(GlossaryTerm::getId).map(UUID::toString).collect(Collectors.toSet());
-
-    List<CollectionDAO.EntityRelationshipObject> fromRecords =
-        findFromRecordsBatch(termIdsSet, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM);
-    List<CollectionDAO.EntityRelationshipObject> toRecords =
-        findToRecordsBatch(
-            termIdsSet, Entity.GLOSSARY_TERM, Relationship.RELATED_TO, Entity.GLOSSARY_TERM);
-
-    Map<UUID, List<TermRelation>> relatedTermsMap = new HashMap<>();
-    Set<String> processedPairs = new HashSet<>();
-
-    for (CollectionDAO.EntityRelationshipObject rec : fromRecords) {
-      UUID termId = UUID.fromString(rec.getFromId());
-      UUID relatedTermId = UUID.fromString(rec.getToId());
-      String relationType = termRelationMetadataCodec.decode(rec.getJson()).getRelationType();
-      String pairKey =
-          termId.compareTo(relatedTermId) < 0
-              ? termId + ":" + relatedTermId + ":" + relationType
-              : relatedTermId + ":" + termId + ":" + relationType;
-
-      if (processedPairs.add(pairKey)) {
-        EntityReference relatedRef =
-            Entity.getEntityReferenceById(Entity.GLOSSARY_TERM, relatedTermId, Include.ALL);
-        TermRelation relation = buildTermRelation(rec.getJson(), relatedRef, relationType);
-        relatedTermsMap.computeIfAbsent(termId, k -> new ArrayList<>()).add(relation);
-
-        String inverseType = getInverseRelationType(relationType);
-        String reverseType = inverseType != null ? inverseType : relationType;
-        EntityReference termRef =
-            Entity.getEntityReferenceById(Entity.GLOSSARY_TERM, termId, Include.ALL);
-        TermRelation reverseRelation = buildTermRelation(rec.getJson(), termRef, reverseType);
-        relatedTermsMap.computeIfAbsent(relatedTermId, k -> new ArrayList<>()).add(reverseRelation);
-      }
-    }
-
-    for (CollectionDAO.EntityRelationshipObject rec : toRecords) {
-      UUID termId = UUID.fromString(rec.getToId());
-      UUID relatedTermId = UUID.fromString(rec.getFromId());
-      String relationType = termRelationMetadataCodec.decode(rec.getJson()).getRelationType();
-      String pairKey =
-          termId.compareTo(relatedTermId) < 0
-              ? termId + ":" + relatedTermId + ":" + relationType
-              : relatedTermId + ":" + termId + ":" + relationType;
-
-      if (processedPairs.add(pairKey)) {
-        String inverseType = getInverseRelationType(relationType);
-        String termRelType = inverseType != null ? inverseType : relationType;
-        EntityReference relatedRef =
-            Entity.getEntityReferenceById(Entity.GLOSSARY_TERM, relatedTermId, Include.ALL);
-        TermRelation relation = buildTermRelation(rec.getJson(), relatedRef, termRelType);
-        relatedTermsMap.computeIfAbsent(termId, k -> new ArrayList<>()).add(relation);
-
-        EntityReference termRef =
-            Entity.getEntityReferenceById(Entity.GLOSSARY_TERM, termId, Include.ALL);
-        TermRelation reverseRelation = buildTermRelation(rec.getJson(), termRef, relationType);
-        relatedTermsMap.computeIfAbsent(relatedTermId, k -> new ArrayList<>()).add(reverseRelation);
-      }
-    }
-
-    for (List<TermRelation> relations : relatedTermsMap.values()) {
-      relations.sort(TERM_RELATION_ORDER);
-    }
-
-    if (!relatedTermsMap.isEmpty()) {
-      for (GlossaryTerm term : entities) {
-        List<TermRelation> relatedTerms =
-            relatedTermsMap.getOrDefault(term.getId(), Collections.emptyList());
-        term.setRelatedTerms(relatedTerms);
+    if (fields.contains("relatedTerms") && !entities.isEmpty()) {
+      final Map<UUID, List<TermRelation>> relatedTermsMap = relatedTermsByTermId(entities);
+      if (!relatedTermsMap.isEmpty()) {
+        entities.forEach(
+            term ->
+                term.setRelatedTerms(
+                    relatedTermsMap.getOrDefault(term.getId(), Collections.emptyList())));
       }
     }
   }
 
-  private TermRelation buildTermRelation(
-      String json, EntityReference term, String relationshipTypeName) {
-    TermRelationMetadata metadata = termRelationMetadataCodec.decode(json);
-    RelationshipType relationshipType = relationshipTypeResolver.require(relationshipTypeName);
+  /**
+   * One stored RELATED_TO row. Its stored type reads from source to target; the target sees the
+   * inverse.
+   */
+  record RelatedTermEdge(
+      UUID sourceId,
+      UUID targetId,
+      TermRelationMetadata metadata,
+      RelationshipType storedType,
+      RelationshipType inverseType) {}
+
+  /**
+   * Resolves each relation type once per call. The resolver reads the database on every lookup,
+   * and a page of terms carries thousands of relations but only a handful of types. Bounded by
+   * the number of registered relationship types and dropped when the call returns.
+   */
+  private final class RelationTypesInCall {
+    private final Map<String, RelationshipType> typesByName = new HashMap<>();
+    private final Map<String, String> inverseOrSelfByName = new HashMap<>();
+
+    RelationshipType type(String name) {
+      return typesByName.computeIfAbsent(name, relationshipTypeResolver::require);
+    }
+
+    String inverseOrSelf(String name) {
+      return inverseOrSelfByName.computeIfAbsent(
+          name,
+          key ->
+              relationshipTypeResolver
+                  .inverseOf(type(key))
+                  .map(RelationshipType::getName)
+                  .orElse(key));
+    }
+  }
+
+  private Map<UUID, List<TermRelation>> relatedTermsByTermId(List<GlossaryTerm> entities) {
+    final Set<String> termIds =
+        entities.stream().map(GlossaryTerm::getId).map(UUID::toString).collect(Collectors.toSet());
+    final RelationTypesInCall relationTypes = new RelationTypesInCall();
+    final List<RelatedTermEdge> edges = uniqueRelatedTermEdges(termIds, relationTypes);
+    final Map<UUID, EntityReference> termRefs = relatedTermReferences(edges);
+    final Map<UUID, List<TermRelation>> relatedTermsMap = new HashMap<>();
+    for (RelatedTermEdge edge : edges) {
+      addRelation(relatedTermsMap, edge, edge.sourceId(), termRefs.get(edge.targetId()));
+      addRelation(relatedTermsMap, edge, edge.targetId(), termRefs.get(edge.sourceId()));
+    }
+    relatedTermsMap.values().forEach(relations -> relations.sort(TERM_RELATION_ORDER));
+    return relatedTermsMap;
+  }
+
+  static void addRelation(
+      Map<UUID, List<TermRelation>> relatedTermsMap,
+      RelatedTermEdge edge,
+      UUID ownerId,
+      EntityReference otherTerm) {
+    if (otherTerm != null) {
+      final RelationshipType relationType =
+          ownerId.equals(edge.sourceId()) ? edge.storedType() : edge.inverseType();
+      relatedTermsMap
+          .computeIfAbsent(ownerId, k -> new ArrayList<>())
+          .add(buildTermRelation(edge.metadata(), otherTerm, relationType));
+    }
+  }
+
+  // A row can be found from both ends when both terms are on the page; the pair key keeps one.
+  private List<RelatedTermEdge> uniqueRelatedTermEdges(
+      Set<String> termIds, RelationTypesInCall relationTypes) {
+    final Set<String> processedPairs = new HashSet<>();
+    final List<RelatedTermEdge> edges = new ArrayList<>();
+    for (CollectionDAO.EntityRelationshipObject row :
+        Stream.concat(
+                findFromRecordsBatch(termIds, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM)
+                    .stream(),
+                findToRecordsBatch(termIds, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM)
+                    .stream())
+            .toList()) {
+      final TermRelationMetadata metadata = termRelationMetadataCodec.decode(row.getJson());
+      final String relationType = metadata.getRelationType();
+      final RelatedTermEdge edge =
+          relatedTermEdge(
+              row,
+              metadata,
+              relationTypes.type(relationType),
+              relationTypes.type(relationTypes.inverseOrSelf(relationType)));
+      addIfUnseen(edges, processedPairs, edge, relationType);
+    }
+    return edges;
+  }
+
+  static RelatedTermEdge relatedTermEdge(
+      CollectionDAO.EntityRelationshipObject row,
+      TermRelationMetadata metadata,
+      RelationshipType storedType,
+      RelationshipType inverseType) {
+    return new RelatedTermEdge(
+        UUID.fromString(row.getFromId()),
+        UUID.fromString(row.getToId()),
+        metadata,
+        storedType,
+        inverseType);
+  }
+
+  static void addIfUnseen(
+      List<RelatedTermEdge> edges,
+      Set<String> processedPairs,
+      RelatedTermEdge edge,
+      String storedRelationType) {
+    final UUID sourceId = edge.sourceId();
+    final UUID targetId = edge.targetId();
+    final String pairKey =
+        sourceId.compareTo(targetId) < 0
+            ? sourceId + ":" + targetId + ":" + storedRelationType
+            : targetId + ":" + sourceId + ":" + storedRelationType;
+    if (processedPairs.add(pairKey)) {
+      edges.add(edge);
+    }
+  }
+
+  // One IN-query for every term a page of relations touches, instead of a lookup per relation.
+  private static Map<UUID, EntityReference> relatedTermReferences(List<RelatedTermEdge> edges) {
+    final List<UUID> ids =
+        edges.stream()
+            .flatMap(edge -> Stream.of(edge.sourceId(), edge.targetId()))
+            .distinct()
+            .toList();
+    final Map<UUID, EntityReference> references =
+        ids.isEmpty()
+            ? Map.of()
+            : Entity.getEntityReferencesByIds(GLOSSARY_TERM, ids, ALL).stream()
+                .collect(Collectors.toMap(EntityReference::getId, ref -> ref, (a, b) -> a));
+    warnAboutUnloadableTerms(ids, references);
+    return references;
+  }
+
+  // A relation whose other term cannot be loaded is left out rather than failing the whole page.
+  private static void warnAboutUnloadableTerms(
+      List<UUID> ids, Map<UUID, EntityReference> references) {
+    final List<UUID> missing = ids.stream().filter(id -> !references.containsKey(id)).toList();
+    if (!missing.isEmpty()) {
+      LOG.warn(
+          "Leaving out relations to glossary terms {}: they have RELATED_TO rows but could not be loaded",
+          missing);
+    }
+  }
+
+  private static TermRelation buildTermRelation(
+      TermRelationMetadata metadata, EntityReference term, RelationshipType relationshipType) {
     return new TermRelation()
         .withId(metadata.getId())
         .withTerm(term)
-        .withRelationType(relationshipTypeName)
+        .withRelationType(relationshipType.getName())
         .withRelationshipType(relationshipType.getEntityReference())
         .withProvenance(metadata.getProvenance())
         .withStatus(metadata.getStatus())
@@ -3467,7 +3679,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
       if (parentChanged || glossaryChanged || nameChanged) {
         invalidateTerm(updated.getId());
-        updateAssetIndexes(oldFqn, newFqn);
+        updateAssetIndexes(updated.getId(), oldFqn, newFqn);
       }
 
       EntityRepository.finishInvalidateCacheForRenameCascade(Entity.GLOSSARY_TERM, renamedTerms);
@@ -3535,7 +3747,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
             "parent", original.getParent(), updated.getParent(), true, entityReferenceMatch);
         invalidateTerm(updated.getId());
       }
-      updateAssetIndexes(oldFqn, newFqn);
+      updateAssetIndexes(updated.getId(), oldFqn, newFqn);
 
       EntityRepository.finishInvalidateCacheForRenameCascade(Entity.GLOSSARY_TERM, renamedTerms);
       reindexRenamedDescendants(Entity.GLOSSARY_TERM, renamedTerms, newFqn);

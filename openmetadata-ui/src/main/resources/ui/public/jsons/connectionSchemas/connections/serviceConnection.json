@@ -44,7 +44,7 @@
                     },
                     "openAPISchemaConnection": {
                       "title": "OpenAPI Schema Connection",
-                      "description": "OpenAPI Schema source config. Either a URL or a file path must be provided.",
+                      "description": "OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with awsCredentials).",
                       "oneOf": [
                         {
                           "title": "OpenAPISchemaURL",
@@ -6927,7 +6927,7 @@
                     },
                     "usageLocation": {
                       "title": "Usage Location",
-                      "description": "Location used to query INFORMATION_SCHEMA.JOBS_BY_PROJECT to fetch usage data. You can pass multi-regions, such as `us` or `eu`, or you specific region. Australia and Asia multi-regions are not yet in GA.",
+                      "description": "BigQuery location used for usage and profiler system metrics. Enter a multi-region such as `us` or `eu`, or the name of a single region.",
                       "type": "string",
                       "default": "us"
                     },
@@ -12435,6 +12435,11 @@
                       "description": "Supports the data diff data qualty specification.",
                       "type": "boolean",
                       "default": true
+                    },
+                    "queryHistoryTable": {
+                      "title": "Query History Table",
+                      "description": "Table or view to read lineage and usage query history from, instead of Query Store or the plan-cache DMVs. It must expose the columns database_name, query_text, start_time, end_time, duration, schema_name, query_type, user_name and aborted.",
+                      "type": "string"
                     }
                   },
                   "additionalProperties": false,
@@ -18480,6 +18485,148 @@
                   "additionalProperties": false,
                   "required": [
                     "connection"
+                  ]
+                },
+                {
+                  "title": "SapS4HanaApplicationConnection",
+                  "description": "Logical business entities exposed by SAP S/4HANA OData services over HTTPS.",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.database.SapS4HanaApplicationConnection",
+                  "definitions": {
+                    "sapS4HanaApplicationType": {
+                      "description": "SAP S/4HANA service type",
+                      "type": "string",
+                      "enum": [
+                        "SapS4HanaApplication"
+                      ],
+                      "default": "SapS4HanaApplication"
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "title": "Service Type",
+                      "description": "Service Type",
+                      "default": "SapS4HanaApplication",
+                      "type": "string",
+                      "enum": [
+                        "SapS4HanaApplication"
+                      ]
+                    },
+                    "hostPort": {
+                      "expose": true,
+                      "title": "Host and Port",
+                      "description": "Base URL of the SAP S/4HANA instance (e.g. https://s4hana.example.com).",
+                      "type": "string",
+                      "format": "uri",
+                      "pattern": "^https://"
+                    },
+                    "authType": {
+                      "title": "Authentication Type",
+                      "description": "Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for SAP S/4HANA Cloud.",
+                      "oneOf": [
+                        {
+                          "title": "Basic Auth",
+                          "description": "Username and password credentials for SAP S/4HANA.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaBasicAuth",
+                          "properties": {
+                            "authType": {
+                              "title": "Auth Type",
+                              "description": "Authentication type identifier.",
+                              "type": "string",
+                              "enum": [
+                                "basic"
+                              ],
+                              "default": "basic"
+                            },
+                            "username": {
+                              "title": "Username",
+                              "description": "Username to authenticate with SAP S/4HANA.",
+                              "type": "string"
+                            },
+                            "password": {
+                              "title": "Password",
+                              "description": "Password to authenticate with SAP S/4HANA.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "required": [
+                            "username",
+                            "password"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "title": "OAuth 2.0 Client Credentials",
+                          "description": "OAuth 2.0 client credentials for SAP S/4HANA Cloud.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaOAuthCredentials",
+                          "properties": {
+                            "authType": {
+                              "title": "Auth Type",
+                              "description": "Authentication type identifier.",
+                              "type": "string",
+                              "enum": [
+                                "oauth2"
+                              ],
+                              "default": "oauth2"
+                            },
+                            "clientId": {
+                              "title": "Client ID",
+                              "description": "OAuth 2.0 client ID registered in SAP.",
+                              "type": "string"
+                            },
+                            "clientSecret": {
+                              "title": "Client Secret",
+                              "description": "OAuth 2.0 client secret.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "tokenEndpoint": {
+                              "title": "Token Endpoint",
+                              "description": "OAuth 2.0 token endpoint URL (e.g. /sap/bc/security/oauth2/token).",
+                              "type": "string",
+                              "format": "uri"
+                            }
+                          },
+                          "required": [
+                            "clientId",
+                            "clientSecret",
+                            "tokenEndpoint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "clientNumber": {
+                      "title": "Client Number",
+                      "description": "SAP client number (Mandant), typically a 3-digit string (e.g. '100').",
+                      "type": "string",
+                      "default": "100",
+                      "pattern": "^[0-9]{3}$"
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Metadata Extraction"
+                    },
+                    "services": {
+                      "title": "OData Services",
+                      "description": "Approved service names or absolute paths on the SAP host. Omit to discover services through the SAP Gateway catalog.",
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "uniqueItems": true
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "hostPort",
+                    "authType"
                   ]
                 },
                 {
@@ -27908,7 +28055,29 @@
                       ],
                       "default": "Purview"
                     },
+                    "targetService": {
+                      "title": "Target Service",
+                      "type": "object",
+                      "description": "An OpenMetadata service whose assets Purview describes.",
+                      "properties": {
+                        "service": {
+                          "title": "Service",
+                          "type": "string",
+                          "description": "Name of the OpenMetadata service."
+                        },
+                        "purviewServer": {
+                          "title": "Purview Server",
+                          "type": "string",
+                          "description": "Only when Purview names this source differently from the service's connection, for example through a private endpoint or an alias. Copy it from the start of one of its assets' fully qualified names in Purview, for example myserver.database.windows.net."
+                        }
+                      },
+                      "required": [
+                        "service"
+                      ],
+                      "additionalProperties": false
+                    },
                     "assetMapping": {
+                      "title": "Asset Mapping",
                       "type": "object",
                       "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
                       "properties": {
@@ -27944,7 +28113,8 @@
                         },
                         "targetFqnTemplate": {
                           "type": "string",
-                          "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation."
+                          "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation.",
+                          "default": "{service}.{database}.{schema}.{table}"
                         },
                         "columnNameGroup": {
                           "type": "string",
@@ -28086,13 +28256,79 @@
                       "default": false,
                       "description": "Use classic description when userDescription is absent. Disabled by default because scans can populate description."
                     },
+                    "includeDescriptions": {
+                      "title": "Include Descriptions",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview descriptions onto existing assets and their columns. Glossary terms, domains and data products always keep their description, which OpenMetadata requires."
+                    },
+                    "includeOwners": {
+                      "title": "Include Owners",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview owner and expert contacts, matched to existing OpenMetadata users and teams."
+                    },
+                    "includeTags": {
+                      "title": "Include Tags",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview classifications and labels as tags under the classification set in classificationName."
+                    },
+                    "includeGlossaries": {
+                      "title": "Include Glossaries",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview glossaries and terms. When disabled, term assignments on assets are skipped as well."
+                    },
+                    "includeLineage": {
+                      "title": "Include Lineage",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate lineage curated in Purview, including column lineage, between existing assets."
+                    },
+                    "includeCustomProperties": {
+                      "title": "Include Custom Properties",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview custom attributes as custom properties on assets, glossaries, glossary terms, domains and data products."
+                    },
                     "classificationName": {
                       "type": "string",
                       "default": "Purview"
                     },
-                    "assetMappings": {
+                    "targetServices": {
+                      "title": "Target Services",
+                      "description": "Optional. The OpenMetadata services holding the assets Purview describes, for example the Azure SQL and Snowflake services. Each Purview asset is matched to the listed service its source belongs to, read from the service's connection (host, account or workspace). Leave empty to consider every service; assets whose source fits none, or several, are reported and skipped.",
                       "type": "array",
                       "items": {
+                        "title": "Target Service",
+                        "type": "object",
+                        "description": "An OpenMetadata service whose assets Purview describes.",
+                        "properties": {
+                          "service": {
+                            "title": "Service",
+                            "type": "string",
+                            "description": "Name of the OpenMetadata service."
+                          },
+                          "purviewServer": {
+                            "title": "Purview Server",
+                            "type": "string",
+                            "description": "Only when Purview names this source differently from the service's connection, for example through a private endpoint or an alias. Copy it from the start of one of its assets' fully qualified names in Purview, for example myserver.database.windows.net."
+                          }
+                        },
+                        "required": [
+                          "service"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "default": []
+                    },
+                    "assetMappings": {
+                      "title": "Advanced Asset Mappings",
+                      "description": "Optional. Regular-expression rules for Purview asset types the connector does not match on its own, or to override how it matches one. A rule for a Purview type replaces the built-in matching for that type.",
+                      "type": "array",
+                      "items": {
+                        "title": "Asset Mapping",
                         "type": "object",
                         "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
                         "properties": {
@@ -28128,7 +28364,8 @@
                           },
                           "targetFqnTemplate": {
                             "type": "string",
-                            "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation."
+                            "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation.",
+                            "default": "{service}.{database}.{schema}.{table}"
                           },
                           "columnNameGroup": {
                             "type": "string",
@@ -30642,6 +30879,11 @@
                               "description": "Supports the data diff data qualty specification.",
                               "type": "boolean",
                               "default": true
+                            },
+                            "queryHistoryTable": {
+                              "title": "Query History Table",
+                              "description": "Table or view to read lineage and usage query history from, instead of Query Store or the plan-cache DMVs. It must expose the columns database_name, query_text, start_time, end_time, duration, schema_name, query_type, user_name and aborted.",
+                              "type": "string"
                             }
                           },
                           "additionalProperties": false,
@@ -31024,6 +31266,11 @@
                           "description": "Supports the data diff data qualty specification.",
                           "type": "boolean",
                           "default": true
+                        },
+                        "queryHistoryTable": {
+                          "title": "Query History Table",
+                          "description": "Table or view to read lineage and usage query history from, instead of Query Store or the plan-cache DMVs. It must expose the columns database_name, query_text, start_time, end_time, duration, schema_name, query_type, user_name and aborted.",
+                          "type": "string"
                         }
                       },
                       "additionalProperties": false,
@@ -37495,6 +37742,155 @@
                   "required": [
                     "type"
                   ]
+                },
+                {
+                  "title": "Solr Connection",
+                  "description": "Apache Solr Connection.",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.search.SolrConnection",
+                  "definitions": {
+                    "solrType": {
+                      "description": "Solr service type",
+                      "type": "string",
+                      "enum": [
+                        "Solr"
+                      ],
+                      "default": "Solr"
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "title": "Solr Type",
+                      "description": "Solr Type",
+                      "default": "Solr",
+                      "type": "string",
+                      "enum": [
+                        "Solr"
+                      ]
+                    },
+                    "hostPort": {
+                      "expose": true,
+                      "title": "Host and Port",
+                      "description": "Base URL of the Solr instance, e.g. `http://localhost:8983/solr`. For SolrCloud, point at any node of the cluster.",
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "username": {
+                      "title": "Username",
+                      "description": "Username to connect to Solr. This user should have privileges to read all the metadata in Solr.",
+                      "type": "string"
+                    },
+                    "password": {
+                      "title": "Password",
+                      "description": "Password to connect to Solr.",
+                      "type": "string",
+                      "format": "password"
+                    },
+                    "verifySSL": {
+                      "title": "Verify SSL",
+                      "description": "Client SSL verification. Make sure to configure the SSLConfig if enabled.",
+                      "default": "no-ssl",
+                      "javaType": "org.openmetadata.schema.security.ssl.VerifySSL",
+                      "type": "string",
+                      "enum": [
+                        "no-ssl",
+                        "ignore",
+                        "validate"
+                      ]
+                    },
+                    "sslConfig": {
+                      "title": "SSL Config",
+                      "description": "Client SSL configuration",
+                      "javaType": "org.openmetadata.schema.security.ssl.SSLConfig",
+                      "mask": true,
+                      "oneOf": [
+                        {
+                          "title": "Validate SSL Client Config",
+                          "description": "OpenMetadata Client configured to validate SSL certificates.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.security.ssl.ValidateSSLClientConfig",
+                          "additionalProperties": false,
+                          "properties": {
+                            "caCertificate": {
+                              "title": "CA Certificate",
+                              "description": "The CA certificate used for SSL validation.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "sslCertificate": {
+                              "title": "SSL Certificate",
+                              "description": "The SSL certificate used for client authentication.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "sslKey": {
+                              "title": "SSL Key",
+                              "description": "The private key associated with the SSL certificate.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "connectionTimeoutSecs": {
+                      "title": "Connection Timeout in Seconds",
+                      "description": "Connection timeout in seconds when talking to the Solr instance.",
+                      "type": "integer",
+                      "default": 30
+                    },
+                    "searchIndexFilterPattern": {
+                      "title": "Default Search Index Filter Pattern",
+                      "description": "Regex to only fetch search indexes that matches the pattern.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                      "properties": {
+                        "includes": {
+                          "description": "List of strings/regex patterns to match and include only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "excludes": {
+                          "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Metadata Extraction"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "hostPort"
+                  ]
                 }
               ]
             }
@@ -38131,7 +38527,7 @@
                     },
                     "driveId": {
                       "title": "Drive ID",
-                      "description": "SharePoint drive ID. If not provided, default document library will be used",
+                      "description": "SharePoint drive (document library) ID. If not provided, every document library of the site is ingested.",
                       "type": "string"
                     },
                     "connectionOptions": {
@@ -38978,7 +39374,7 @@
                     },
                     "openAPISchemaConnection": {
                       "title": "OpenAPI Schema Connection",
-                      "description": "OpenAPI Schema source config. Either a URL or a file path must be provided.",
+                      "description": "OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with awsCredentials).",
                       "oneOf": [
                         {
                           "title": "OpenAPISchemaURL",
@@ -45861,7 +46257,7 @@
                     },
                     "usageLocation": {
                       "title": "Usage Location",
-                      "description": "Location used to query INFORMATION_SCHEMA.JOBS_BY_PROJECT to fetch usage data. You can pass multi-regions, such as `us` or `eu`, or you specific region. Australia and Asia multi-regions are not yet in GA.",
+                      "description": "BigQuery location used for usage and profiler system metrics. Enter a multi-region such as `us` or `eu`, or the name of a single region.",
                       "type": "string",
                       "default": "us"
                     },
@@ -51369,6 +51765,11 @@
                       "description": "Supports the data diff data qualty specification.",
                       "type": "boolean",
                       "default": true
+                    },
+                    "queryHistoryTable": {
+                      "title": "Query History Table",
+                      "description": "Table or view to read lineage and usage query history from, instead of Query Store or the plan-cache DMVs. It must expose the columns database_name, query_text, start_time, end_time, duration, schema_name, query_type, user_name and aborted.",
+                      "type": "string"
                     }
                   },
                   "additionalProperties": false,
@@ -57414,6 +57815,148 @@
                   "additionalProperties": false,
                   "required": [
                     "connection"
+                  ]
+                },
+                {
+                  "title": "SapS4HanaApplicationConnection",
+                  "description": "Logical business entities exposed by SAP S/4HANA OData services over HTTPS.",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.database.SapS4HanaApplicationConnection",
+                  "definitions": {
+                    "sapS4HanaApplicationType": {
+                      "description": "SAP S/4HANA service type",
+                      "type": "string",
+                      "enum": [
+                        "SapS4HanaApplication"
+                      ],
+                      "default": "SapS4HanaApplication"
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "title": "Service Type",
+                      "description": "Service Type",
+                      "default": "SapS4HanaApplication",
+                      "type": "string",
+                      "enum": [
+                        "SapS4HanaApplication"
+                      ]
+                    },
+                    "hostPort": {
+                      "expose": true,
+                      "title": "Host and Port",
+                      "description": "Base URL of the SAP S/4HANA instance (e.g. https://s4hana.example.com).",
+                      "type": "string",
+                      "format": "uri",
+                      "pattern": "^https://"
+                    },
+                    "authType": {
+                      "title": "Authentication Type",
+                      "description": "Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for SAP S/4HANA Cloud.",
+                      "oneOf": [
+                        {
+                          "title": "Basic Auth",
+                          "description": "Username and password credentials for SAP S/4HANA.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaBasicAuth",
+                          "properties": {
+                            "authType": {
+                              "title": "Auth Type",
+                              "description": "Authentication type identifier.",
+                              "type": "string",
+                              "enum": [
+                                "basic"
+                              ],
+                              "default": "basic"
+                            },
+                            "username": {
+                              "title": "Username",
+                              "description": "Username to authenticate with SAP S/4HANA.",
+                              "type": "string"
+                            },
+                            "password": {
+                              "title": "Password",
+                              "description": "Password to authenticate with SAP S/4HANA.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "required": [
+                            "username",
+                            "password"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "title": "OAuth 2.0 Client Credentials",
+                          "description": "OAuth 2.0 client credentials for SAP S/4HANA Cloud.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaOAuthCredentials",
+                          "properties": {
+                            "authType": {
+                              "title": "Auth Type",
+                              "description": "Authentication type identifier.",
+                              "type": "string",
+                              "enum": [
+                                "oauth2"
+                              ],
+                              "default": "oauth2"
+                            },
+                            "clientId": {
+                              "title": "Client ID",
+                              "description": "OAuth 2.0 client ID registered in SAP.",
+                              "type": "string"
+                            },
+                            "clientSecret": {
+                              "title": "Client Secret",
+                              "description": "OAuth 2.0 client secret.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "tokenEndpoint": {
+                              "title": "Token Endpoint",
+                              "description": "OAuth 2.0 token endpoint URL (e.g. /sap/bc/security/oauth2/token).",
+                              "type": "string",
+                              "format": "uri"
+                            }
+                          },
+                          "required": [
+                            "clientId",
+                            "clientSecret",
+                            "tokenEndpoint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "clientNumber": {
+                      "title": "Client Number",
+                      "description": "SAP client number (Mandant), typically a 3-digit string (e.g. '100').",
+                      "type": "string",
+                      "default": "100",
+                      "pattern": "^[0-9]{3}$"
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Metadata Extraction"
+                    },
+                    "services": {
+                      "title": "OData Services",
+                      "description": "Approved service names or absolute paths on the SAP host. Omit to discover services through the SAP Gateway catalog.",
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "uniqueItems": true
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "hostPort",
+                    "authType"
                   ]
                 },
                 {
@@ -66842,7 +67385,29 @@
                       ],
                       "default": "Purview"
                     },
+                    "targetService": {
+                      "title": "Target Service",
+                      "type": "object",
+                      "description": "An OpenMetadata service whose assets Purview describes.",
+                      "properties": {
+                        "service": {
+                          "title": "Service",
+                          "type": "string",
+                          "description": "Name of the OpenMetadata service."
+                        },
+                        "purviewServer": {
+                          "title": "Purview Server",
+                          "type": "string",
+                          "description": "Only when Purview names this source differently from the service's connection, for example through a private endpoint or an alias. Copy it from the start of one of its assets' fully qualified names in Purview, for example myserver.database.windows.net."
+                        }
+                      },
+                      "required": [
+                        "service"
+                      ],
+                      "additionalProperties": false
+                    },
                     "assetMapping": {
+                      "title": "Asset Mapping",
                       "type": "object",
                       "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
                       "properties": {
@@ -66878,7 +67443,8 @@
                         },
                         "targetFqnTemplate": {
                           "type": "string",
-                          "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation."
+                          "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation.",
+                          "default": "{service}.{database}.{schema}.{table}"
                         },
                         "columnNameGroup": {
                           "type": "string",
@@ -67020,13 +67586,79 @@
                       "default": false,
                       "description": "Use classic description when userDescription is absent. Disabled by default because scans can populate description."
                     },
+                    "includeDescriptions": {
+                      "title": "Include Descriptions",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview descriptions onto existing assets and their columns. Glossary terms, domains and data products always keep their description, which OpenMetadata requires."
+                    },
+                    "includeOwners": {
+                      "title": "Include Owners",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview owner and expert contacts, matched to existing OpenMetadata users and teams."
+                    },
+                    "includeTags": {
+                      "title": "Include Tags",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview classifications and labels as tags under the classification set in classificationName."
+                    },
+                    "includeGlossaries": {
+                      "title": "Include Glossaries",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview glossaries and terms. When disabled, term assignments on assets are skipped as well."
+                    },
+                    "includeLineage": {
+                      "title": "Include Lineage",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate lineage curated in Purview, including column lineage, between existing assets."
+                    },
+                    "includeCustomProperties": {
+                      "title": "Include Custom Properties",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview custom attributes as custom properties on assets, glossaries, glossary terms, domains and data products."
+                    },
                     "classificationName": {
                       "type": "string",
                       "default": "Purview"
                     },
-                    "assetMappings": {
+                    "targetServices": {
+                      "title": "Target Services",
+                      "description": "Optional. The OpenMetadata services holding the assets Purview describes, for example the Azure SQL and Snowflake services. Each Purview asset is matched to the listed service its source belongs to, read from the service's connection (host, account or workspace). Leave empty to consider every service; assets whose source fits none, or several, are reported and skipped.",
                       "type": "array",
                       "items": {
+                        "title": "Target Service",
+                        "type": "object",
+                        "description": "An OpenMetadata service whose assets Purview describes.",
+                        "properties": {
+                          "service": {
+                            "title": "Service",
+                            "type": "string",
+                            "description": "Name of the OpenMetadata service."
+                          },
+                          "purviewServer": {
+                            "title": "Purview Server",
+                            "type": "string",
+                            "description": "Only when Purview names this source differently from the service's connection, for example through a private endpoint or an alias. Copy it from the start of one of its assets' fully qualified names in Purview, for example myserver.database.windows.net."
+                          }
+                        },
+                        "required": [
+                          "service"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "default": []
+                    },
+                    "assetMappings": {
+                      "title": "Advanced Asset Mappings",
+                      "description": "Optional. Regular-expression rules for Purview asset types the connector does not match on its own, or to override how it matches one. A rule for a Purview type replaces the built-in matching for that type.",
+                      "type": "array",
+                      "items": {
+                        "title": "Asset Mapping",
                         "type": "object",
                         "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
                         "properties": {
@@ -67062,7 +67694,8 @@
                           },
                           "targetFqnTemplate": {
                             "type": "string",
-                            "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation."
+                            "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation.",
+                            "default": "{service}.{database}.{schema}.{table}"
                           },
                           "columnNameGroup": {
                             "type": "string",
@@ -69576,6 +70209,11 @@
                               "description": "Supports the data diff data qualty specification.",
                               "type": "boolean",
                               "default": true
+                            },
+                            "queryHistoryTable": {
+                              "title": "Query History Table",
+                              "description": "Table or view to read lineage and usage query history from, instead of Query Store or the plan-cache DMVs. It must expose the columns database_name, query_text, start_time, end_time, duration, schema_name, query_type, user_name and aborted.",
+                              "type": "string"
                             }
                           },
                           "additionalProperties": false,
@@ -69958,6 +70596,11 @@
                           "description": "Supports the data diff data qualty specification.",
                           "type": "boolean",
                           "default": true
+                        },
+                        "queryHistoryTable": {
+                          "title": "Query History Table",
+                          "description": "Table or view to read lineage and usage query history from, instead of Query Store or the plan-cache DMVs. It must expose the columns database_name, query_text, start_time, end_time, duration, schema_name, query_type, user_name and aborted.",
+                          "type": "string"
                         }
                       },
                       "additionalProperties": false,
@@ -76429,6 +77072,155 @@
                   "required": [
                     "type"
                   ]
+                },
+                {
+                  "title": "Solr Connection",
+                  "description": "Apache Solr Connection.",
+                  "type": "object",
+                  "javaType": "org.openmetadata.schema.services.connections.search.SolrConnection",
+                  "definitions": {
+                    "solrType": {
+                      "description": "Solr service type",
+                      "type": "string",
+                      "enum": [
+                        "Solr"
+                      ],
+                      "default": "Solr"
+                    }
+                  },
+                  "properties": {
+                    "type": {
+                      "title": "Solr Type",
+                      "description": "Solr Type",
+                      "default": "Solr",
+                      "type": "string",
+                      "enum": [
+                        "Solr"
+                      ]
+                    },
+                    "hostPort": {
+                      "expose": true,
+                      "title": "Host and Port",
+                      "description": "Base URL of the Solr instance, e.g. `http://localhost:8983/solr`. For SolrCloud, point at any node of the cluster.",
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "username": {
+                      "title": "Username",
+                      "description": "Username to connect to Solr. This user should have privileges to read all the metadata in Solr.",
+                      "type": "string"
+                    },
+                    "password": {
+                      "title": "Password",
+                      "description": "Password to connect to Solr.",
+                      "type": "string",
+                      "format": "password"
+                    },
+                    "verifySSL": {
+                      "title": "Verify SSL",
+                      "description": "Client SSL verification. Make sure to configure the SSLConfig if enabled.",
+                      "default": "no-ssl",
+                      "javaType": "org.openmetadata.schema.security.ssl.VerifySSL",
+                      "type": "string",
+                      "enum": [
+                        "no-ssl",
+                        "ignore",
+                        "validate"
+                      ]
+                    },
+                    "sslConfig": {
+                      "title": "SSL Config",
+                      "description": "Client SSL configuration",
+                      "javaType": "org.openmetadata.schema.security.ssl.SSLConfig",
+                      "mask": true,
+                      "oneOf": [
+                        {
+                          "title": "Validate SSL Client Config",
+                          "description": "OpenMetadata Client configured to validate SSL certificates.",
+                          "type": "object",
+                          "javaType": "org.openmetadata.schema.security.ssl.ValidateSSLClientConfig",
+                          "additionalProperties": false,
+                          "properties": {
+                            "caCertificate": {
+                              "title": "CA Certificate",
+                              "description": "The CA certificate used for SSL validation.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "sslCertificate": {
+                              "title": "SSL Certificate",
+                              "description": "The SSL certificate used for client authentication.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            },
+                            "sslKey": {
+                              "title": "SSL Key",
+                              "description": "The private key associated with the SSL certificate.",
+                              "type": "string",
+                              "format": "password",
+                              "accept": [
+                                ".pem",
+                                ".crt",
+                                ".cer"
+                              ],
+                              "uiFieldType": "fileOrInput"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "connectionTimeoutSecs": {
+                      "title": "Connection Timeout in Seconds",
+                      "description": "Connection timeout in seconds when talking to the Solr instance.",
+                      "type": "integer",
+                      "default": 30
+                    },
+                    "searchIndexFilterPattern": {
+                      "title": "Default Search Index Filter Pattern",
+                      "description": "Regex to only fetch search indexes that matches the pattern.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.metadataIngestion.FilterPattern",
+                      "properties": {
+                        "includes": {
+                          "description": "List of strings/regex patterns to match and include only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "excludes": {
+                          "description": "List of strings/regex patterns to match and exclude only database entities that match.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "supportsMetadataExtraction": {
+                      "description": "Supports Metadata Extraction.",
+                      "type": "boolean",
+                      "default": true,
+                      "title": "Supports Metadata Extraction"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "hostPort"
+                  ]
                 }
               ]
             }
@@ -77065,7 +77857,7 @@
                     },
                     "driveId": {
                       "title": "Drive ID",
-                      "description": "SharePoint drive ID. If not provided, default document library will be used",
+                      "description": "SharePoint drive (document library) ID. If not provided, every document library of the site is ingested.",
                       "type": "string"
                     },
                     "connectionOptions": {

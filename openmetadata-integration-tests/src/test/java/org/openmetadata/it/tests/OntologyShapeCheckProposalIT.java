@@ -415,9 +415,14 @@ class OntologyShapeCheckProposalIT extends BaseOntologyApprovalIT {
   void boundChange(final TestNamespace ns) {
     final Ontology ontology = createOntology(ns, "bound");
     try (OntologyShapeFixture fixture =
-        new OntologyShapeFixture(ns, ontology, ACCOUNTS).withRows()) {
+            new OntologyShapeFixture(ns, ontology, ACCOUNTS).withRows();
+        RdfAccessFixtures access = new RdfAccessFixtures("pbc")) {
       fixture.bindAll();
       declareKey(fixture, "accounts", List.of("id"), "email");
+      // An owner of its own keeps the tasks off the all-admins fallback, whose assignees, and so
+      // the task's author, change whenever another class deletes an admin user it created.
+      fixture.ownedBy(
+          OntologyBindingFixtures.client(access.userToken("owner", List.of())), "accounts");
       final OntologyShape shape =
           declare(
               ontology,

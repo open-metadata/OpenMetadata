@@ -22,7 +22,9 @@
     },
     "templateContent": {
       "description": "The actual prompt template text with variable placeholders",
-      "type": "string"
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\s*\\S[\\s\\S]*$"
     },
     "systemPrompt": {
       "description": "Optional system prompt to accompany the template",
@@ -58,6 +60,10 @@
         "$ref": "../../type/tagLabel.json"
       },
       "default": null
+    },
+    "reviewers": {
+      "description": "Users or teams responsible for reviewing this asset.",
+      "$ref": "../../type/entityReferenceList.json"
     },
     "owners": {
       "description": "Owners of this Prompt Template",

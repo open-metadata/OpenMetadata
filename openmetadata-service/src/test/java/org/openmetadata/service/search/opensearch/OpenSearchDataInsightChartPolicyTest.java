@@ -101,7 +101,7 @@ class OpenSearchDataInsightChartPolicyTest {
   }
 
   @Test
-  void aFilteredChartWithFailedShardsIsRefused() throws IOException {
+  void aFilteredChartWithFailedShardsIsTemporarilyUnavailable() throws IOException {
     OpenSearchClient client = mock(OpenSearchClient.class);
     SearchResponse<JsonData> response = responseWithFailedShards(1);
     when(client.search(any(SearchRequest.class), eq(JsonData.class))).thenReturn(response);
@@ -113,11 +113,11 @@ class OpenSearchDataInsightChartPolicyTest {
             SearchException.class,
             () -> manager.executeBuildDIChart(snapshotChart(), restrictedPolicy()));
 
-    assertEquals(403, error.getResponse().getStatus());
+    assertEquals(503, error.getResponse().getStatus());
   }
 
   @Test
-  void aFilteredChartThatTimedOutIsRefused() throws IOException {
+  void aFilteredChartThatTimedOutIsTemporarilyUnavailable() throws IOException {
     OpenSearchClient client = mock(OpenSearchClient.class);
     SearchResponse<JsonData> response = responseWithFailedShards(0);
     when(response.timedOut()).thenReturn(true);
@@ -130,7 +130,7 @@ class OpenSearchDataInsightChartPolicyTest {
             SearchException.class,
             () -> manager.executeBuildDIChart(snapshotChart(), restrictedPolicy()));
 
-    assertEquals(403, error.getResponse().getStatus());
+    assertEquals(503, error.getResponse().getStatus());
   }
 
   @Test

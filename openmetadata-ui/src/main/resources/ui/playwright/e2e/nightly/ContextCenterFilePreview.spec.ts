@@ -27,6 +27,8 @@ import { test } from '../fixtures/pages';
 const MARKDOWN_HEADING = 'Preview Heading';
 const MARKDOWN_CONTENT = `# ${MARKDOWN_HEADING}\n\nMarkdown preview body text.`;
 const TEXT_CONTENT = 'Plain text preview body for the file preview modal.';
+const CSV_QUOTED_CELL = 'hello, world';
+const CSV_CONTENT = `name,notes\nalice,"${CSV_QUOTED_CELL}"\nbob,plain\n`;
 
 /** A minimal valid 1x1 transparent PNG, used as an in-memory upload fixture. */
 const ONE_PIXEL_PNG_BASE64 =
@@ -280,6 +282,47 @@ test.describe('Context Center - Document File Preview', () => {
     const image = modal.locator('img');
     await expect(image).toBeVisible();
     await expect(image).toHaveAttribute('src', /^blob:/);
+  });
+
+  test('csv file renders as a table in the preview modal', async ({
+    browser,
+    page,
+  }) => {
+    test.slow();
+    const fileName = `file-preview-csv-${uuid()}.csv`;
+    const { apiContext, afterAction } = await createNewPage(browser);
+    const document = await uploadDocumentToApi(
+      apiContext,
+      fileName,
+      Buffer.from(CSV_CONTENT)
+    );
+    await waitForDocumentProcessingComplete(apiContext, document.id);
+    await mockSearchHitWithOverride(page, apiContext, document.id, {
+      fileType: 'CSV',
+      fileExtension: 'csv',
+    });
+    await afterAction();
+
+    await navigateToDocuments(page);
+
+    const row = await searchAndGetDocumentRow(page, fileName);
+    await expect(row).toBeVisible();
+    await row.scrollIntoViewIfNeeded();
+
+    const modal = await openFilePreviewModal(page, row, document.id);
+    const table = modal.getByTestId('csv-preview-table');
+
+    await expect(table).toBeVisible();
+    await expect(
+      table.getByRole('columnheader', { name: 'name' })
+    ).toBeVisible();
+    await expect(
+      table.getByRole('columnheader', { name: 'notes' })
+    ).toBeVisible();
+    await expect(
+      table.getByRole('row').filter({ hasText: 'alice' })
+    ).toContainText(CSV_QUOTED_CELL);
+    await expect(table.getByRole('row')).toHaveCount(3);
   });
 
   test('unsupported file type does not offer a preview button', async ({

@@ -31,6 +31,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.BeanParam;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
@@ -89,6 +91,7 @@ import org.openmetadata.service.jdbi3.TableRepository.ColumnFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.monitoring.LatencyPhase;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.resources.EntityListSortParams;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ColumnFieldAccess;
@@ -268,7 +271,8 @@ public class TableResource extends EntityResource<Table, TableRepository> {
               schema = @Schema(implementation = RegexMode.class))
           @QueryParam("regexMode")
           @DefaultValue("include")
-          RegexMode regexMode) {
+          RegexMode regexMode,
+      @BeanParam EntityListSortParams sort) {
     ListFilter filter = new ListFilter(include);
     if (serviceParam != null) {
       filter.addQueryParam("service", serviceParam);
@@ -295,10 +299,13 @@ public class TableResource extends EntityResource<Table, TableRepository> {
     }
     // Only add includeEmptyTestSuite when it's explicitly false (default is true)
     if (!includeEmptyTestSuite) {
+      if (sort.isSorted()) {
+        throw new BadRequestException("sortBy cannot be combined with includeEmptyTestSuite=false");
+      }
       filter.addQueryParam("includeEmptyTestSuite", false);
     }
     return super.listInternal(
-        uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
+        uriInfo, securityContext, fieldsParam, sort.applyTo(filter), limitParam, before, after);
   }
 
   @GET
@@ -1760,11 +1767,23 @@ public class TableResource extends EntityResource<Table, TableRepository> {
           Include include,
       @Parameter(
               description =
-                  "Sort columns by field. Supported values: 'name' (default), 'ordinalPosition'",
+                  "Sort columns by field. Supported values: 'name' (default), 'displayName'"
+                      + " (falling back to name), 'ordinalPosition',"
+                      + " 'dataType', and the latest profile's 'nullProportion',"
+                      + " 'uniqueProportion', 'distinctProportion' or 'valuesCount'",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition"}))
+                      allowableValues = {
+                        "name",
+                        "displayName",
+                        "ordinalPosition",
+                        "dataType",
+                        "nullProportion",
+                        "uniqueProportion",
+                        "distinctProportion",
+                        "valuesCount"
+                      }))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,
@@ -1789,7 +1808,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             offsetParam,
             readableColumnFields(securityContext, resourceContext, fieldsParam),
             include,
-            sortBy,
+            readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
             resourceContext.getOwners(),
             authorizer,
@@ -1848,11 +1867,23 @@ public class TableResource extends EntityResource<Table, TableRepository> {
           Include include,
       @Parameter(
               description =
-                  "Sort columns by field. Supported values: 'name' (default), 'ordinalPosition'",
+                  "Sort columns by field. Supported values: 'name' (default), 'displayName'"
+                      + " (falling back to name), 'ordinalPosition',"
+                      + " 'dataType', and the latest profile's 'nullProportion',"
+                      + " 'uniqueProportion', 'distinctProportion' or 'valuesCount'",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition"}))
+                      allowableValues = {
+                        "name",
+                        "displayName",
+                        "ordinalPosition",
+                        "dataType",
+                        "nullProportion",
+                        "uniqueProportion",
+                        "distinctProportion",
+                        "valuesCount"
+                      }))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,
@@ -1878,7 +1909,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             offsetParam,
             readableColumnFields(securityContext, resourceContext, fieldsParam),
             include,
-            sortBy,
+            readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
             resourceContext.getOwners(),
             authorizer,
@@ -2075,11 +2106,23 @@ public class TableResource extends EntityResource<Table, TableRepository> {
           Include include,
       @Parameter(
               description =
-                  "Sort columns by field. Supported values: 'name' (default), 'ordinalPosition'",
+                  "Sort columns by field. Supported values: 'name' (default), 'displayName'"
+                      + " (falling back to name), 'ordinalPosition',"
+                      + " 'dataType', and the latest profile's 'nullProportion',"
+                      + " 'uniqueProportion', 'distinctProportion' or 'valuesCount'",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition"}))
+                      allowableValues = {
+                        "name",
+                        "displayName",
+                        "ordinalPosition",
+                        "dataType",
+                        "nullProportion",
+                        "uniqueProportion",
+                        "distinctProportion",
+                        "valuesCount"
+                      }))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,
@@ -2125,7 +2168,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             offsetParam,
             readableColumnSearchFields(securityContext, resourceContext, fieldsParam),
             include,
-            sortBy,
+            readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
             parseColumnFilters(tags, glossaryTerms, hasDescription),
             authorizer,
@@ -2187,11 +2230,23 @@ public class TableResource extends EntityResource<Table, TableRepository> {
           Include include,
       @Parameter(
               description =
-                  "Sort columns by field. Supported values: 'name' (default), 'ordinalPosition'",
+                  "Sort columns by field. Supported values: 'name' (default), 'displayName'"
+                      + " (falling back to name), 'ordinalPosition',"
+                      + " 'dataType', and the latest profile's 'nullProportion',"
+                      + " 'uniqueProportion', 'distinctProportion' or 'valuesCount'",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition"}))
+                      allowableValues = {
+                        "name",
+                        "displayName",
+                        "ordinalPosition",
+                        "dataType",
+                        "nullProportion",
+                        "uniqueProportion",
+                        "distinctProportion",
+                        "valuesCount"
+                      }))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,
@@ -2237,7 +2292,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             offsetParam,
             readableColumnSearchFields(securityContext, resourceContext, fieldsParam),
             include,
-            sortBy,
+            readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
             parseColumnFilters(tags, glossaryTerms, hasDescription),
             authorizer,
@@ -2252,6 +2307,11 @@ public class TableResource extends EntityResource<Table, TableRepository> {
       SecurityContext securityContext, ResourceContext<Table> table, String fieldsParam) {
     return ColumnFieldAccess.readableFields(
         viewPermissionFilter, securityContext, table, fieldsParam);
+  }
+
+  private String readableColumnSortBy(
+      SecurityContext securityContext, ResourceContext<Table> table, String sortBy) {
+    return ColumnFieldAccess.readableSortBy(viewPermissionFilter, securityContext, table, sortBy);
   }
 
   private String readableColumnSearchFields(

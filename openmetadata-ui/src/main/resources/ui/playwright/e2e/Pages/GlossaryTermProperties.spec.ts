@@ -219,6 +219,19 @@ const chooseDatatype = async (page: Page, datatype: string) => {
   await page.getByTestId(`property-type-option-${datatype}`).click();
 };
 
+// react-aria closes a combobox list when a container around it scrolls. A picker
+// at the clipped edge of the modal's scrolling body lost its list as the body
+// scrolled it into view, so it is centred first and the scroll left to settle.
+const revealPicker = async (page: Page, testId: string) => {
+  await page.getByTestId(testId).evaluate(
+    (element) =>
+      new Promise((resolve) => {
+        element.scrollIntoView({ block: 'center' });
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      })
+  );
+};
+
 test.describe('Glossary term properties', () => {
   // The describes share one glossary and its two terms, so they must not interleave across workers.
   test.describe.configure({ mode: 'serial' });
@@ -377,6 +390,7 @@ test.describe('Glossary term properties', () => {
         200
       );
       await adminPage.getByTestId(`delete-property-${propertyName}`).click();
+      await impactResponse;
       await expect(adminPage.getByTestId('delete-modal')).toContainText(
         childTerm.responseData.fullyQualifiedName
       );
@@ -840,6 +854,7 @@ test.describe('Glossary term properties', () => {
 
       await adminPage.getByTestId('property-name-input').fill(referenceName);
       await chooseDatatype(adminPage, 'entityReference');
+      await revealPicker(adminPage, 'property-entity-types-input');
       await adminPage
         .getByTestId('property-entity-types-input')
         .getByRole('combobox')
@@ -849,6 +864,7 @@ test.describe('Glossary term properties', () => {
         .click();
       await adminPage.keyboard.press('Escape');
 
+      await revealPicker(adminPage, 'property-value-input');
       await adminPage
         .getByTestId('property-value-input')
         .getByRole('combobox')

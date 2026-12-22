@@ -236,6 +236,21 @@ export const InputForms: Story = {
   ),
 };
 
+// While the menu is open the chips show the picks not applied yet, and removing
+// one waits for Apply too. Closed, there is no Apply: removing commits at once.
+export const StagedChips: Story = {
+  args: baseArgs,
+  render: () => (
+    <ControlledFilter
+      className="tw:w-80"
+      commitMode="staged"
+      initialSelected={['snowflake', 'bigquery']}
+      triggerDisplay="chips"
+      triggerVariant="input"
+    />
+  ),
+};
+
 export const SingleSelect: Story = {
   args: { ...baseArgs, label: 'Owner' },
   render: () => (

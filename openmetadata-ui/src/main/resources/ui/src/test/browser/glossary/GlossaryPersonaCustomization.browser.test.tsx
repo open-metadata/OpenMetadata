@@ -53,9 +53,11 @@ const TERM_TABS = [
 const tabCard = () => page.getByTestId('customize-tab-card');
 
 const editorTabIds = () =>
-  [...tabCard().element().querySelectorAll('[data-testid^="tab-"]')].map(
-    (tab) => tab.dataset.testid?.replace(/^tab-/, '')
-  );
+  [
+    ...tabCard()
+      .element()
+      .querySelectorAll<HTMLElement>('[data-testid^="tab-"]'),
+  ].map((tab) => tab.dataset.testid?.replace(/^tab-/, ''));
 
 /** Walks Customize UI > Governance > `label` to the persona's editor. */
 const openEditor = async (label: string) => {

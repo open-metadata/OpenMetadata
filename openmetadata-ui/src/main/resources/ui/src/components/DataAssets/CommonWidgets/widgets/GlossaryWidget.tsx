@@ -55,7 +55,7 @@ export const GlossaryWidget: CommonWidgetComponent = ({ showTaskHandler }) => {
         multiSelect={entityRules.canAddMultipleGlossaryTerm}
         permission={canEditGlossaryTerms && !isVersionView}
         selectedTags={tags}
-        showTaskHandler={showTaskHandler && !isVersionView}
+        showTaskHandler={showTaskHandler && !isVersionView && !data.deleted}
         tagType={TagSource.Glossary}
         onSelectionChange={onTagsChange}
       />

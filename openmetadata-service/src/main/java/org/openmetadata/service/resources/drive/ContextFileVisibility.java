@@ -141,8 +141,7 @@ public final class ContextFileVisibility {
     if (files == null || nullOrEmpty(files.getData())) {
       return files;
     }
-    // ResultList.filter rebuilds the paging for an offset read and leaves the cursors out.
-    return files.filter(visibleTo(securityContext)).setPaging(files.getPaging());
+    return files.filter(visibleTo(securityContext));
   }
 
   /** Drops the files this caller may not see from an unpaged list, such as a folder's children. */

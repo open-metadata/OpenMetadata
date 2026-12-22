@@ -1,7 +1,7 @@
 # Pull-request browser tests run without coverage
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-10 (initial)
+- **Revisions:** v1 2026-12-10 (initial), v2 2026-12-12 (merge-queue entries no longer run browser tests)
 - **Deciders:** Chirag Madlani
 - **Guard:** reviewer
 - **Related:** `.github/workflows/ui-browser-tests.yml`, `src/test/browser/impact.ts`
@@ -34,3 +34,11 @@ ran and the results.
 - Turning coverage off on the merge queue too would leave the map refreshed only by the run every
   6 hours, so selection would go stale between full runs. Revisit only if the queue's coverage cost
   outweighs that.
+
+## Amendment — 2026-12-12: merge-queue entries no longer run browser tests
+
+Merge-queue entries no longer run the browser tests
+(ADR:2026-12-11-browser-tests-do-not-run-in-the-merge-queue), so they no longer use `yarn
+test:ui:coverage` or write the impact map. Coverage runs only in the full run on main and in manual
+runs, and only those write the map. The trade-off named under Consequences was taken: the map is
+refreshed every 6 hours.

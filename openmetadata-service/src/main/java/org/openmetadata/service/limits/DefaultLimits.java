@@ -32,7 +32,7 @@ public class DefaultLimits implements Limits {
   @Override
   public LimitsConfig getLimitsConfig() {
     LimitsConfig limitsConfig = new LimitsConfig();
-    limitsConfig.setEnable(limitsConfiguration.getEnable());
+    limitsConfig.setEnable(limitsConfiguration != null && limitsConfiguration.getEnable());
     return limitsConfig;
   }
 

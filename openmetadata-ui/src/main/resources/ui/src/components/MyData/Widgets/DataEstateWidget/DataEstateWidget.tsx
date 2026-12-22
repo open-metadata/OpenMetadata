@@ -97,7 +97,7 @@ const DataEstateWidget: React.FC<DataEstateWidgetProps> = ({
 
   // Pluralised on the connector count: the asset figure arrives compacted
   // ("1.3K"), which no plural rule can be chosen from.
-  const summary = t('message.assets-across-count-connectors', {
+  const summary = t('message.assets-across-count-services', {
     assets: compactFormat.format(totalAssets),
     count: connectorCount,
   });
@@ -179,7 +179,7 @@ const DataEstateWidget: React.FC<DataEstateWidgetProps> = ({
                 className="tw:text-text-tertiary!"
                 size="text-xs"
                 weight="medium">
-                {t('label.data-asset-plural-by-connector')}
+                {t('label.data-asset-plural-by-service')}
               </Typography>
               <Typography
                 className="tw:text-text-primary!"

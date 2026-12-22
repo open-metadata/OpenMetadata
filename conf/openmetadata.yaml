@@ -417,10 +417,6 @@ objectStorage:
   azure:
     containerName: ${ASSET_UPLOADER_AZURE_CONTAINER_NAME:-"my-container"}
     connectionString: ${ASSET_UPLOADER_AZURE_CONNECTION_STRING:-""}
-    useManagedIdentity: ${ASSET_UPLOADER_AZURE_USE_MANAGED_IDENTITY:-false}
-    clientId: ${ASSET_UPLOADER_AZURE_CLIENT_ID:-"clientId"}
-    tenantId: ${ASSET_UPLOADER_AZURE_TENANT_ID:-"tenantId"}
-    clientSecret: ${ASSET_UPLOADER_AZURE_CLIENT_SECRET:-"clientSecret"}
     blobEndpoint: ${ASSET_UPLOADER_AZURE_BLOB_ENDPOINT:-""}
     prefixPath: ${ASSET_UPLOADER_AZURE_PREFIX_PATH:-"assets/default"}
 
@@ -452,6 +448,8 @@ configSource:
 
 mcpConfiguration:
   offeredTools: ${MCP_OFFERED_TOOLS:-[]}
+  # Tool calls one user may make a minute on each server; 0 turns the limit off.
+  toolCallsPerMinute: ${MCP_TOOL_CALLS_PER_MINUTE:-120}
   # extensions: {}
 
 appConfiguration:
@@ -607,19 +605,19 @@ authenticationConfiguration:
     #optional
     maxPoolSize: ${AUTHENTICATION_LDAP_POOL_SIZE:-3}
     sslEnabled: ${AUTHENTICATION_LDAP_SSL_ENABLED:-}
-    truststoreConfigType: ${AUTHENTICATION_LDAP_TRUSTSTORE_TYPE:-TrustAll}
+    truststoreConfigType: ${AUTHENTICATION_LDAP_TRUSTSTORE_TYPE:-JVMDefault}
     trustStoreConfig:
       customTrustManagerConfig:
         trustStoreFilePath: ${AUTHENTICATION_LDAP_TRUSTSTORE_PATH:-}
         trustStoreFilePassword: ${AUTHENTICATION_LDAP_KEYSTORE_PASSWORD:-}
         trustStoreFileFormat: ${AUTHENTICATION_LDAP_SSL_KEY_FORMAT:-}
-        verifyHostname: ${AUTHENTICATION_LDAP_SSL_VERIFY_CERT_HOST:-}
-        examineValidityDates: ${AUTHENTICATION_LDAP_EXAMINE_VALIDITY_DATES:-}
+        verifyHostname: ${AUTHENTICATION_LDAP_SSL_VERIFY_CERT_HOST:-true}
+        examineValidityDates: ${AUTHENTICATION_LDAP_EXAMINE_VALIDITY_DATES:-true}
       hostNameConfig:
         allowWildCards: ${AUTHENTICATION_LDAP_ALLOW_WILDCARDS:-}
         acceptableHostNames: ${AUTHENTICATION_LDAP_ALLOWED_HOSTNAMES:-[]}
       jvmDefaultConfig:
-        verifyHostname: ${AUTHENTICATION_LDAP_SSL_VERIFY_CERT_HOST:-}
+        verifyHostname: ${AUTHENTICATION_LDAP_SSL_VERIFY_CERT_HOST:-true}
       trustAllConfig:
         examineValidityDates: ${AUTHENTICATION_LDAP_EXAMINE_VALIDITY_DATES:-true}
 
@@ -824,6 +822,8 @@ pipelineServiceClientConfiguration:
     # or '{"type":"Localhost","localhostProfile":"profiles/ingestion.json"}' for a local profile.
     seccomp: ${K8S_SECCOMP:-null}
     extraEnvVars: ${K8S_EXTRA_ENV_VARS:-[]}
+    extraVolumes: ${K8S_EXTRA_VOLUMES:-[]}
+    extraVolumeMounts: ${K8S_EXTRA_VOLUME_MOUNTS:-[]}
     podAnnotations: ${K8S_POD_ANNOTATIONS:-""}
     podLabels: ${K8S_POD_LABELS:-""}
     tolerations: ${K8S_TOLERATIONS:-[]}

@@ -77,6 +77,7 @@ class TestDefinitionsToolTest {
     assertThat(decoded).isPresent();
     assertThat(decoded.get().isOffset()).isFalse();
     assertThat(decoded.get().after()).isEqualTo("AFTER_TOKEN_123");
+    ToolOutputSchemas.assertMatchesOutputSchema("get_test_definitions", page);
   }
 
   @Test

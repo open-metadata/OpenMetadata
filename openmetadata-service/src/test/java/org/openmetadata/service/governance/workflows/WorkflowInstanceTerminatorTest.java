@@ -9,10 +9,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.RETURNS_SELF;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -21,7 +23,9 @@ import java.sql.SQLTransactionRollbackException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.Process;
@@ -47,6 +51,8 @@ import org.openmetadata.service.governance.workflows.elements.triggers.impl.Fetc
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository.StopRequest;
 import org.openmetadata.service.jdbi3.WorkflowInstanceStateRepository;
+import org.openmetadata.service.tasks.TaskLocks;
+import org.openmetadata.service.tasks.TaskResolutionScope;
 
 class WorkflowInstanceTerminatorTest {
 
@@ -361,9 +367,73 @@ class WorkflowInstanceTerminatorTest {
 
     assertFalse(outcome.stopRequested());
     InOrder order = inOrder(taskCloser, runtimeService);
-    order.verify(taskCloser).findTaskIds(List.of(ROOT_ID, CHILD_ID, GRANDCHILD_ID));
+    order.verify(taskCloser, atLeastOnce()).findTaskIds(List.of(ROOT_ID, CHILD_ID, GRANDCHILD_ID));
     order.verify(runtimeService).deleteProcessInstance(ROOT_ID, Workflow.TERMINATED_BY_ADMIN);
     order.verify(taskCloser).closeTasks(openTaskIds, "admin", "Terminated by admin: pod died");
+  }
+
+  @Test
+  void aTaskAReviewerIsStillResolvingRefusesTheTerminationAndKeepsTheProcess() {
+    givenRunningTree();
+    UUID resolving = UUID.randomUUID();
+    List<UUID> openTaskIds = List.of(UUID.randomUUID(), resolving);
+    when(taskCloser.findTaskIds(List.of(ROOT_ID, CHILD_ID, GRANDCHILD_ID))).thenReturn(openTaskIds);
+    TaskResolutionScope.useTaskLocks(
+        (taskId, wait) -> taskId.equals(resolving) ? Optional.empty() : Optional.of(() -> {}));
+    try {
+      WorkflowInstanceConflictException refused =
+          assertThrows(
+              WorkflowInstanceConflictException.class,
+              () -> terminator.terminate(request("pod died")));
+
+      assertTrue(
+          refused.getMessage().contains("a reviewer is resolving one of its tasks"),
+          refused.getMessage());
+    } finally {
+      TaskResolutionScope.useTaskLocks(TaskLocks.THIS_SERVER_ONLY);
+    }
+    verify(runtimeService, never()).deleteProcessInstance(anyString(), anyString());
+    verify(taskCloser, never()).closeTasks(any(), anyString(), anyString());
+    assertEquals(WorkflowStatus.RUNNING, storedInstance.get().getStatus());
+  }
+
+  @Test
+  void aTaskOpenedWhileTheTerminationWaitedIsHeldAndClosedToo() {
+    givenRunningTree();
+    UUID decidedMeanwhile = UUID.randomUUID();
+    UUID openedMeanwhile = UUID.randomUUID();
+    when(taskCloser.findTaskIds(List.of(ROOT_ID, CHILD_ID, GRANDCHILD_ID)))
+        .thenReturn(List.of(decidedMeanwhile), List.of(openedMeanwhile));
+    List<UUID> locked = new CopyOnWriteArrayList<>();
+    TaskResolutionScope.useTaskLocks(
+        (taskId, wait) -> {
+          locked.add(taskId);
+          return Optional.of(() -> {});
+        });
+    try {
+      terminator.terminate(request("pod died"));
+    } finally {
+      TaskResolutionScope.useTaskLocks(TaskLocks.THIS_SERVER_ONLY);
+    }
+
+    assertTrue(locked.contains(openedMeanwhile), locked.toString());
+    verify(runtimeService, times(1)).deleteProcessInstance(ROOT_ID, Workflow.TERMINATED_BY_ADMIN);
+    verify(taskCloser)
+        .closeTasks(List.of(openedMeanwhile), "admin", "Terminated by admin: pod died");
+  }
+
+  @Test
+  void openTasksThatKeepChangingWhileTheTerminationWaitsRefuseIt() {
+    givenRunningTree();
+    when(taskCloser.findTaskIds(List.of(ROOT_ID, CHILD_ID, GRANDCHILD_ID)))
+        .thenAnswer(invocation -> List.of(UUID.randomUUID()));
+
+    assertThrows(
+        WorkflowInstanceConflictException.class, () -> terminator.terminate(request("pod died")));
+
+    verify(runtimeService, never()).deleteProcessInstance(anyString(), anyString());
+    verify(taskCloser, never()).closeTasks(any(), anyString(), anyString());
+    assertEquals(WorkflowStatus.RUNNING, storedInstance.get().getStatus());
   }
 
   @Test

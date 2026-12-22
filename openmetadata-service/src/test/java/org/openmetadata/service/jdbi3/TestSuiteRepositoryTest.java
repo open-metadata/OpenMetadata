@@ -3,6 +3,7 @@ package org.openmetadata.service.jdbi3;
 import static java.util.stream.Collectors.joining;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -236,7 +237,7 @@ class TestSuiteRepositoryTest {
             .withBasic(false);
     try {
       TestSuiteRepository suites = spy(new TestSuiteRepository());
-      doNothing().when(suites).preDelete(any(), anyString());
+      doNothing().when(suites).preDelete(any(), anyString(), anyBoolean());
       doReturn(suite).when(suites).setFieldsInternal(any(), any());
       doAnswer(call -> steps.add("rows removed")).when(suites).cleanup(anyString(), any());
       dispatcher.registerHandler(new RecordingHandler(steps));

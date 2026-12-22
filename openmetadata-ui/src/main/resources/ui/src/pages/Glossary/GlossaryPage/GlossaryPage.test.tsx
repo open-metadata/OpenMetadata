@@ -94,6 +94,7 @@ jest.mock('../../../context/AsyncDeleteProvider/AsyncDeleteProvider', () => ({
   useAsyncDeleteProvider: jest.fn(() => ({
     handleOnAsyncEntityDeleteConfirm: jest.fn().mockResolvedValue(undefined),
   })),
+  useOnAsyncDeleteCompleted: jest.fn(),
 }));
 
 const mockSetGlossaries = jest.fn();

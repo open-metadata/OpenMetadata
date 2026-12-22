@@ -30,6 +30,7 @@ import static org.openmetadata.schema.settings.SettingsType.AUTHENTICATION_CONFI
 import static org.openmetadata.schema.settings.SettingsType.AUTHORIZER_CONFIGURATION;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.ws.rs.BadRequestException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -47,6 +48,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.catalog.security.client.SamlSSOClientConfig;
 import org.openmetadata.catalog.type.IdentityProviderConfig;
+import org.openmetadata.catalog.type.SamlSecurityConfig;
 import org.openmetadata.catalog.type.ServiceProviderConfig;
 import org.openmetadata.schema.api.configuration.OpenMetadataBaseUrlConfiguration;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
@@ -66,6 +68,7 @@ import org.openmetadata.service.config.source.DeploymentConfig;
 import org.openmetadata.service.config.source.DeploymentSetting;
 import org.openmetadata.service.config.source.DeploymentTemplate;
 import org.openmetadata.service.config.source.DualSourceSetting;
+import org.openmetadata.service.config.source.PatchedPaths;
 import org.openmetadata.service.config.source.SettingsSecrets;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.exception.SettingsManagedByEnvironmentException;
@@ -221,6 +224,89 @@ class SystemRepositorySecuritySettingsTest {
     assertEquals(rows.get(AUTHZ), written.authorizerJson());
     repository.updateSecurityConfigurationIfCurrent(before.configuration(), written);
     assertEquals(5, storedAuthentication().getMaxActiveSessionsPerUser());
+  }
+
+  /** #38496: a save stores what it changes, not the defaults of the generated classes. */
+  @Test
+  void aSaveOverStoredRowsStoresOnlyWhatItChanges() {
+    storeSaml(IDP_CERTIFICATE);
+    ObjectNode row = (ObjectNode) JsonUtils.readTree(rows.get(AUTH));
+    row.remove("maxActiveSessionsPerUser");
+    rows.put(AUTH, row.toString());
+    StoredSecurityConfiguration before = repository.getStoredSecurityConfiguration();
+    SecurityConfiguration update =
+        JsonUtils.deepCopy(before.configuration(), SecurityConfiguration.class);
+    update.getAuthenticationConfiguration().setEnableSelfSignup(true);
+
+    repository.updateSecurityConfigurationIfCurrent(update, before);
+
+    JsonNode stored = JsonUtils.readTree(rows.get(AUTH));
+    assertTrue(stored.path("enableSelfSignup").asBoolean());
+    assertTrue(stored.path("maxActiveSessionsPerUser").isMissingNode(), stored::toString);
+  }
+
+  /** A form adds the SAML security block it displays; only a value that differs is stored. */
+  @Test
+  void anAddedObjectStoresOnlyTheFieldsThatDifferFromItsDefaults() {
+    storeSaml(IDP_CERTIFICATE);
+    StoredSecurityConfiguration before = repository.getStoredSecurityConfiguration();
+    SecurityConfiguration update =
+        JsonUtils.deepCopy(before.configuration(), SecurityConfiguration.class);
+    update
+        .getAuthenticationConfiguration()
+        .getSamlConfiguration()
+        .setSecurity(new SamlSecurityConfig().withTokenValidity(7200));
+
+    repository.updateSecurityConfigurationIfCurrent(update, before);
+
+    assertEquals(
+        JsonUtils.readTree("{\"tokenValidity\":7200}"),
+        JsonUtils.readTree(rows.get(AUTH)).at("/samlConfiguration/security"));
+  }
+
+  /** The login code reads the SAML security block, whose class has no default for it. */
+  @Test
+  void anAddedObjectHoldingOnlyDefaultsIsStoredEmptySoItReadsBack() {
+    storeSaml(IDP_CERTIFICATE);
+    StoredSecurityConfiguration before = repository.getStoredSecurityConfiguration();
+    SecurityConfiguration update =
+        JsonUtils.deepCopy(before.configuration(), SecurityConfiguration.class);
+    update
+        .getAuthenticationConfiguration()
+        .getSamlConfiguration()
+        .setSecurity(new SamlSecurityConfig());
+
+    repository.updateSecurityConfigurationIfCurrent(update, before);
+
+    assertEquals(
+        JsonUtils.readTree("{}"),
+        JsonUtils.readTree(rows.get(AUTH)).at("/samlConfiguration/security"));
+    assertEquals(
+        3600, storedAuthentication().getSamlConfiguration().getSecurity().getTokenValidity());
+  }
+
+  /** A field a patch replaces is the admin's choice, stored even at its default. */
+  @Test
+  void aFieldTheSaveSetsIsStoredAtItsDefault() {
+    storeSaml(IDP_CERTIFICATE);
+    StoredSecurityConfiguration before = repository.getStoredSecurityConfiguration();
+    SecurityConfiguration update =
+        JsonUtils.deepCopy(before.configuration(), SecurityConfiguration.class);
+    update
+        .getAuthenticationConfiguration()
+        .getSamlConfiguration()
+        .setSecurity(new SamlSecurityConfig());
+
+    repository.updateSecurityConfigurationIfCurrent(
+        update,
+        before,
+        new PatchedPaths(
+            Set.of("/authenticationConfiguration/samlConfiguration/security/tokenValidity"),
+            Set.of()));
+
+    assertEquals(
+        JsonUtils.readTree("{\"tokenValidity\":3600}"),
+        JsonUtils.readTree(rows.get(AUTH)).at("/samlConfiguration/security"));
   }
 
   @Test
