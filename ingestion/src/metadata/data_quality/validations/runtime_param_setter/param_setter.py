@@ -17,6 +17,7 @@ from sqlalchemy import literal
 
 from metadata.generated.schema.entity.data.table import Table
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
 from metadata.utils.logger import test_suite_logger
 
 logger = test_suite_logger()
@@ -65,7 +66,7 @@ class RuntimeParameterSetter(ABC):
             except Exception as exc:
                 logger.warning(
                     "Could not compile the partition filter for %s in its dialect, using the default one: %s",
-                    self.table_entity.fullyQualifiedName,
+                    model_str(self.table_entity.fullyQualifiedName),
                     exc,
                 )
         return compiled or _compile_with_literals(where_clause, None)

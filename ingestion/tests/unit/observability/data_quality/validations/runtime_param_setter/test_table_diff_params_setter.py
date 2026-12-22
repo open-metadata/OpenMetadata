@@ -453,6 +453,7 @@ class TestPartitionFilterDialect:
         [
             (DatabaseServiceType.Mysql, False, None, "2024-01-01", "(`Event_Date` IN ('2024-01-01'))"),
             (DatabaseServiceType.Postgres, False, None, "2024-01-01", "(\"Event_Date\" IN ('2024-01-01'))"),
+            (DatabaseServiceType.Mysql, True, "mysql://other/db", "2024-01-01", "(`Event_Date` IN ('2024-01-01'))"),
             (DatabaseServiceType.Mysql, True, "postgresql://other", "2024-01-01", "(\"Event_Date\" IN ('2024-01-01'))"),
             (DatabaseServiceType.Mysql, False, None, "100%", "(`Event_Date` IN ('100%'))"),
         ],
