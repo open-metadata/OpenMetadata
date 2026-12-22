@@ -29,15 +29,20 @@ server rejects the whole request and the pipeline stops updating.
   exists, as a `PatchRequest` whose tags are the stored ones with the Tier swapped. Only
   classification labels count as a Tier: a glossary term under a glossary named `Tier` is kept.
   The pipeline is read with its tasks, because the patch sorts them and would otherwise empty them.
-- The DAG's Tier replaces any Tier already stored, including one set in the UI, without
-  `overrideMetadata`. This matches dbt, whose tier replaces a table's stored one (the server merges
+- The DAG's Tier replaces any Tier already stored, including one set in the UI, whatever the
+  workflow's `overrideMetadata` setting. The patch itself is sent with `override_metadata=True`,
+  without which the patch layer keeps only `add` ops on tags and drops the swap. This matches dbt, whose tier replaces a table's stored one (the server merges
   a dbt data model's tags with incoming precedence), so code stays the source of truth for Tier.
 - It follows `includeTags`.
 
 ## Consequences
 
 - Removing the tag from the DAG leaves the Tier in place; it is removed in the UI or API.
-- A Tier set in the UI on a pipeline whose DAG declares one is reverted on the next run.
+- A Tier set in the UI on a pipeline whose DAG declares one is reverted on the next run, with no
+  opt-out. For existing users whose DAGs already carry a `Tier.<name>` tag this is a behaviour
+  change.
+- A pipeline ingested before this change keeps its `AirflowTags."Tier.<name>"` label next to the
+  real Tier, because a PUT merges tags and never removes one. It is removed in the UI or API.
 - The pipeline is written before this stage runs, so a new DAG gets its Tier on its first run.
 - Each DAG that declares a Tier costs one extra read per run, and a patch only when the Tier
   changes. Tier lookups are cached per run, in an LRU of 256 names; a failed lookup is not cached,

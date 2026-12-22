@@ -34,6 +34,7 @@ from metadata.generated.schema.type.tagLabel import (
     TagSource,
 )
 from metadata.ingestion.api.models import Either
+from metadata.ingestion.api.topology_runner import PerSourceState
 from metadata.ingestion.models.patch_request import PatchRequest
 from metadata.utils import fqn
 from metadata.utils.logger import ingestion_logger
@@ -70,13 +71,7 @@ class DagTierMixin:
     def dag_tags(self, pipeline_details: Any) -> list[str]:
         """The DAG's tags"""
 
-    @property
-    def _tier_labels(self) -> LRUCache:
-        cache = vars(self).get("_tier_label_cache")
-        if cache is None:
-            cache = LRUCache(maxsize=TIER_CACHE_SIZE)
-            vars(self)["_tier_label_cache"] = cache
-        return cache
+    _tier_labels = PerSourceState(lambda: LRUCache(maxsize=TIER_CACHE_SIZE))
 
     def tier_label(self, tag_name: str) -> TagLabel | None:
         """
