@@ -15,6 +15,7 @@ Validate entity fetcher filtering strategies
 
 import json
 import uuid
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -1264,6 +1265,7 @@ def test_discovery_recovers_or_reports_incomplete_inventory(faults, seed_status,
     fetcher.metadata = metadata
     registry = ProgressRegistry()
     fetcher.progress = ManualProgress(registry)
+    fetcher.table_batch_filter = lambda tables: (tables, 0)
     trace = []
     tables = {
         db.fullyQualifiedName.root: [
@@ -1357,7 +1359,7 @@ def test_discovery_recovers_or_reports_incomplete_inventory(faults, seed_status,
         error = source.status.failures[0]
         assert error.name == "my_service.prod"
         assert "incomplete" in error.error.lower()
-        assert "after emitting 2 tables" in error.error
+        assert "after discovering 2 tables" in error.error
         assert "502" in error.error
         assert "Table 4/" not in registry.render_cli()
         assert registry.eta_seconds() is None
@@ -1371,59 +1373,62 @@ def test_discovery_recovers_or_reports_incomplete_inventory(faults, seed_status,
     assert [call.args[0] for call in sleep.call_args_list] == seed_delays + page_delays + seed_delays
 
 
-def test_table_batch_filter_leaves_progress_counts_to_caller():
-    strategy, registry, progress = _db_strategy_with_progress([TABLE, TABLE], server_total=2)
-    progress.set_total("Table", None)
-    batches = []
-
-    def select_first(tables):
-        batches.append(tables)
-        return tables[:1]
-
-    strategy.table_batch_filter = select_first
-    strategy._single_database_inventory = lambda: True
+def test_classification_reconciles_live_estimate_after_client_side_filtering() -> None:
+    strategy = get_db_fetcher(DatabaseServiceAutoClassificationPipeline(includeViews=False))
+    registry = ProgressRegistry()
+    strategy.progress = ManualProgress(registry)
+    strategy.metadata = MagicMock()
+    strategy.metadata.list_entities.return_value = SimpleNamespace(total=2)
+    strategy.metadata.list_all_entities.side_effect = [iter([PROD_DB]), iter([TABLE, VIEW])]
+    strategy.table_batch_filter = lambda tables: (tables, 0)
     with patch(
         "metadata.profiler.source.fetcher.fetcher_strategy.profiler_source_factory.create",
         return_value=MagicMock(spec=ProfilerSourceInterface),
     ):
-        records = list(strategy.fetch())
-    assert len(records) == 1
-    assert batches == [[TABLE, TABLE]]
-    assert registry.global_counters() == [("Table", 0, 2)]
-    assert registry.assets_ingested() == 0
+        records = strategy.fetch()
+        assert next(records).right.entity == TABLE
+        assert registry.global_counters() == [("Table", 1, 2)]
+        assert list(records) == []
+    assert registry.global_counters() == [("Table", 1, 1)]
+    assert registry.assets_ingested() == 1
 
 
-def test_downstream_progress_hides_partial_multi_database_total():
-    strategy, registry, progress = _multi_db_strategy_with_progress(
-        {"svc.db1": (2, [TABLE, TABLE]), "svc.db2": (1, [TABLE])}
+def test_classification_keeps_rolling_estimates_across_databases() -> None:
+    strategy, registry, _ = _multi_db_strategy_with_progress(
+        {"svc.db1": (3, [ORDERS_TABLE, CUSTOMERS_TABLE]), "svc.db2": (4, [EMPLOYEES_TABLE])}
     )
-    progress.set_total("Table", None)
-    strategy.table_batch_filter = lambda tables: tables
-    strategy._single_database_inventory = lambda: False
+    strategy.table_batch_filter = lambda tables: (tables, 0)
     with patch(
         "metadata.profiler.source.fetcher.fetcher_strategy.profiler_source_factory.create",
         return_value=MagicMock(spec=ProfilerSourceInterface),
     ):
-        assert len(list(strategy.fetch())) == 3
-    assert registry.global_counters() == [("Table", 0, None)]
-    assert registry.assets_ingested() == 0
+        records = strategy.fetch()
+        assert next(records).right.entity == ORDERS_TABLE
+        assert registry.global_counters() == [("Table", 1, 3)]
+        assert next(records).right.entity == CUSTOMERS_TABLE
+        assert next(records).right.entity == EMPLOYEES_TABLE
+        assert registry.global_counters() == [("Table", 3, 6)]
+        assert list(records) == []
+    assert registry.global_counters() == [("Table", 3, 3)]
+    assert registry.assets_ingested() == 3
 
 
-def test_downstream_progress_keeps_inventory_unknown_after_database_listing_failure():
+@pytest.mark.parametrize("listed_database", [False, True])
+def test_classification_keeps_inventory_unknown_after_database_listing_failure(listed_database: bool) -> None:
     source = OpenMetadataSource.__new__(OpenMetadataSource)
     Step.__init__(source)
     source.config = get_db_fetcher(DatabaseServiceAutoClassificationPipeline()).config
     source.metadata = MagicMock()
     source.metadata.list_entities.return_value = SimpleNamespace(total=2)
-    source.progress_tracking.manual.set_total("Table", None)
     filtered = []
 
-    def select_batch(tables):
+    def select_batch(tables: list[Table]) -> tuple[list[Table], int]:
         filtered.extend(tables)
-        return tables
+        return tables, 0
 
-    def databases():
-        yield PROD_DB
+    def databases() -> Iterator[Database]:
+        if listed_database:
+            yield PROD_DB
         raise RuntimeError("Database listing interrupted")
 
     source.table_batch_filter = select_batch
@@ -1435,8 +1440,8 @@ def test_downstream_progress_keeps_inventory_unknown_after_database_listing_fail
         return_value=MagicMock(spec=ProfilerSourceInterface),
     ):
         records = [record for record in source.run() if record is not None]
-    source.progress_tracking.manual.set_total("Table", 1)
-    assert len(records) == 1
-    assert filtered == [TABLE]
+    assert [record.entity for record in records] == filtered == ([TABLE] if listed_database else [])
     assert len(source.status.failures) == 1
-    assert source.progress_tracking.registry.global_counters() == [("Table", 0, None)]
+    registry = source.progress_tracking.registry
+    assert registry.global_counters() == [("Table", len(records), None)]
+    assert registry.eta_seconds() is None

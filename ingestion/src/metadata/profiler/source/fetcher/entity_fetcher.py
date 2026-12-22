@@ -12,9 +12,8 @@
 Entity Fetcher
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 
-from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.entity.services.databaseService import DatabaseService
 from metadata.generated.schema.entity.services.messagingService import MessagingService
 from metadata.generated.schema.entity.services.storageService import StorageService
@@ -31,6 +30,7 @@ from metadata.profiler.source.fetcher.fetcher_strategy import (
     FetcherStrategy,
     MessagingFetcherStrategy,
     StorageFetcherStrategy,
+    TableBatchFilter,
 )
 from metadata.profiler.source.model import ProfilerSourceAndEntity
 from metadata.utils.entity_utils import service_class
@@ -46,7 +46,7 @@ class EntityFetcher:
         global_profiler_config: Settings | None,
         status: Status,
         progress: ManualProgress,
-        table_batch_filter: Callable[[list[Table]], list[Table]] | None = None,
+        table_batch_filter: TableBatchFilter | None = None,
     ) -> None:
         self.table_batch_filter = table_batch_filter
         self.config = config

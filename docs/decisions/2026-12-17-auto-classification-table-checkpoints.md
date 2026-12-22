@@ -1,7 +1,7 @@
 # Auto Classification resumes from completed table checkpoints
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-17 (initial) · v2 2026-12-22 (UI run history and replacement status) · v3 2026-12-22 (table-only API and shared status handling)
+- **Revisions:** v1 2026-12-17 (initial) · v2 2026-12-22 (UI run history and replacement status) · v3 2026-12-22 (table-only API and shared status handling) · v4 2026-12-22 (live table totals)
 - **Deciders:** #39688 implementation owner
 - **Guard:** `IngestionPipelineCheckpointIT`, `test_classification_workflow.py`, `MetadataAgentsView.browser.test.tsx`, and `useMetadataAgents.test.ts`
 - **Related:** [#39688](https://github.com/open-metadata/OpenMetadata/issues/39688), [#39690](https://github.com/open-metadata/OpenMetadata/pull/39690)
@@ -41,7 +41,7 @@ Recovery requires the replacement to receive the same pipeline identity and run 
 active writer per pipeline. A fresh UUID starts a new run. These rules do not provide mutual
 exclusion or guarantee that a deployment launcher preserves the UUID across replacements.
 
-The UI shows the current attempt's classified count, including recovered tables, and a separate
+The UI shows the current attempt's table progress, including recovered tables, and a separate
 recovered count with an explanatory tooltip. Progress can fall after restart and rise as batches
 are rediscovered. The recovered count describes skipped work without declaring a recovery phase.
 
@@ -84,3 +84,10 @@ change. Recovery restores counts for the steps enabled in the current attempt.
 
 The shared ingestion status writer now clears an existing row's `endDate` when writing `Running`.
 It preserves the row's start timestamp and records a new end time when the run finishes.
+
+## Amendment (v4, 2026-12-22)
+
+Live progress counts tables when the fetcher hands them off or checkpoint lookup restores them.
+Each database contributes a rolling estimate that reconciles to the eligible tables it yielded
+or recovered. Incomplete discovery hides the total. The ETA uses fresh work for its processing
+rate. Checkpoint eligibility and the pipeline verdict use actual processing outcomes.

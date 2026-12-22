@@ -62,6 +62,9 @@ logger = profiler_logger()
 FIELDS = ["tableProfilerConfig", "columns", "customMetrics", "tags"]
 CONTAINER_FIELDS = ["dataModel", "tags"]
 
+# The callback tracks recovered tables and returns the fresh tables and recovered count.
+TableBatchFilter = Callable[[list[Table]], tuple[list[Table], int]]
+
 
 class RegexFilter(BaseModel):
     regex: str
@@ -146,7 +149,7 @@ class FetcherStrategy(ABC):
 class DatabaseFetcherStrategy(FetcherStrategy):
     """Database fetcher strategy"""
 
-    table_batch_filter: Callable[[list[Table]], list[Table]] | None = None
+    table_batch_filter: TableBatchFilter | None = None
 
     def __init__(
         self,
@@ -191,15 +194,14 @@ class DatabaseFetcherStrategy(FetcherStrategy):
             raise ValueError("serviceName must be provided in the source configuration")
 
         params = self._build_database_params()
-        databases = self.metadata.list_all_entities(
-            entity=Database,
-            params=params,
-        )
-
         count = 0
-        for database in databases:
-            count += 1
-            yield database
+        try:
+            for database in self.metadata.list_all_entities(entity=Database, params=params):
+                count += 1
+                yield database
+        except Exception:
+            self.progress.mark_inventory_incomplete(Table.__name__)
+            raise
 
         if count == 0:
             raise ValueError(
@@ -350,30 +352,13 @@ class DatabaseFetcherStrategy(FetcherStrategy):
         if batch:
             yield batch
 
-    def _single_database_inventory(self) -> bool:
-        try:
-            return (
-                self.metadata.list_entities(
-                    entity=Database, params=self._build_database_params(), limit=1, retry_safe_get=False
-                ).total
-                == 1
-            )
-        except Exception as exc:
-            logger.debug("Could not establish database inventory: %s", exc)
-            return False
-
     def fetch(self) -> Iterator[Either[ProfilerSourceAndEntity]]:
         """Fetch database entity"""
         table_batch_filter = self.table_batch_filter
-        track_progress_on_yield = table_batch_filter is None
-        seed_scope_totals = track_progress_on_yield or self._single_database_inventory()
         run_started_at = datetime.now(timezone.utc)
         for database in self._get_database_entities():
             db_fqn = getattr(database.fullyQualifiedName, "root", None) or str(database.name.root)
-            if seed_scope_totals:
-                self._seed_table_total(database, db_fqn)
-            else:
-                self.progress.mark_reconcilable(Table.__name__)
+            self._seed_table_total(database, db_fqn)
             observed = 0
             listing_started = False
             try:
@@ -388,15 +373,19 @@ class DatabaseFetcherStrategy(FetcherStrategy):
 
                 listing_started = True
                 for discovered_batch in self._batched(self._get_table_entities(database)):
-                    batch = table_batch_filter(discovered_batch) if table_batch_filter is not None else discovered_batch
+                    batch, recovered = (
+                        table_batch_filter(discovered_batch)
+                        if table_batch_filter is not None
+                        else (discovered_batch, 0)
+                    )
+                    observed += recovered
                     registered_batch = TABLE_BATCH_WINDOW.register(
                         [table.fullyQualifiedName.root for table in batch if table.fullyQualifiedName]
                     )
                     try:
                         for table in batch:
                             observed += 1
-                            if track_progress_on_yield:
-                                self.progress.track_asset(Table.__name__)
+                            self.progress.track_asset(Table.__name__)
                             yield Either(
                                 left=None,
                                 right=ProfilerSourceAndEntity(
@@ -409,9 +398,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
             except Exception as exc:
                 if listing_started:
                     self.progress.mark_inventory_incomplete(Table.__name__)
-                    error = (
-                        f"Incomplete table discovery for database `{db_fqn}` after emitting {observed} tables: [{exc}]"
-                    )
+                    error = f"Incomplete table discovery for database `{db_fqn}` after discovering {observed} tables: [{exc}]"
                 else:
                     error = f"Error listing source and entities for database due to [{exc}]"
                 yield Either(
@@ -423,8 +410,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                     right=None,
                 )
             finally:
-                if track_progress_on_yield:
-                    self.progress.reconcile_scope_total(Table.__name__, db_fqn, observed)
+                self.progress.reconcile_scope_total(Table.__name__, db_fqn, observed)
 
 
 class StorageFetcherStrategy(FetcherStrategy):

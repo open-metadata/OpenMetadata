@@ -12,10 +12,9 @@
 OpenMetadata source for the profiler
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from typing import ClassVar
 
-from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificationPipeline import (
     DatabaseServiceAutoClassificationPipeline,  # noqa: TC001
 )
@@ -39,6 +38,7 @@ from metadata.ingestion.progress.tracking import (
     attach_progress_tracking,
 )
 from metadata.profiler.source.fetcher.entity_fetcher import EntityFetcher
+from metadata.profiler.source.fetcher.fetcher_strategy import TableBatchFilter
 from metadata.profiler.source.model import ProfilerSourceAndEntity
 from metadata.utils.class_helper import (
     get_service_class_from_service_type,
@@ -59,8 +59,7 @@ class OpenMetadataSource(Source):
     We do this here as well.
     """
 
-    # A caller that supplies a batch filter owns table progress counts and totals.
-    table_batch_filter: Callable[[list[Table]], list[Table]] | None = None
+    table_batch_filter: TableBatchFilter | None = None
 
     progress_mode: ClassVar[ProgressMode] = ProgressMode.MANUAL
 
@@ -124,21 +123,15 @@ class OpenMetadataSource(Source):
 
     def _iter(self) -> Iterable[Either[ProfilerSourceAndEntity]]:
         global_profiler_config = self.metadata.get_profiler_config_settings()
-        table_batch_filter = self.table_batch_filter
         entity_fetcher = EntityFetcher(
             self.config,
             self.metadata,
             global_profiler_config,
             self.status,
             self.progress_tracking.manual,
-            table_batch_filter=table_batch_filter,
+            table_batch_filter=self.table_batch_filter,
         )
-        try:
-            yield from entity_fetcher.fetch()
-        except Exception:
-            if table_batch_filter is not None:
-                self.progress_tracking.manual.mark_inventory_incomplete(Table.__name__)
-            raise
+        yield from entity_fetcher.fetch()
 
     @classmethod
     def create(

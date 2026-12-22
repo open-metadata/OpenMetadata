@@ -173,8 +173,6 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
     @auto_classification_logging()
     def execute_internal(self) -> None:
         super().execute_internal()
-        if self._recovery is not None:
-            self._recovery.progress.set_total("Table", self._recovery.inventory)
 
     def _get_pii_processor(self) -> Processor:
         return create_pii_processor(self.metadata, self.config, classification_filter=[PII])
@@ -201,9 +199,7 @@ class ClassificationRecovery:
     def __init__(self, workflow: AutoClassificationWorkflow, steps: dict[str, Step]) -> None:
         self.workflow = workflow
         self.steps = steps
-        self.inventory = 0
         self.progress = cast("OpenMetadataSource", workflow.source).progress_tracking.manual
-        self.progress.set_total("Table", None)
 
     def call(self, operation: str, request: Callable[..., _Response], *args: Any) -> _Response | None:
         try:
@@ -212,9 +208,8 @@ class ClassificationRecovery:
             logger.info("Checkpoint %s unavailable; recovery coverage is reduced: %s", operation, exc)
             return None
 
-    def batch(self, tables: list[Table]) -> list[Table]:
+    def batch(self, tables: list[Table]) -> tuple[list[Table], int]:
         tables = list({table.id.root: table for table in tables}.values())
-        self.inventory += len(tables)
         completed: set[UUID] = set()
         for offset in range(0, len(tables), 100):
             rows = self.call(
@@ -229,10 +224,9 @@ class ClassificationRecovery:
                     for name, step in self.steps.items():
                         step.status.add_prior_counts(1, warnings.get(name, 0))
                     self.progress.track_asset("Table", restored=True)
-        return [table for table in tables if table.id.root not in completed]
+        return [table for table in tables if table.id.root not in completed], len(completed)
 
     def finish(self, entity_id: UUID, warnings: dict[str, int]) -> None:
-        self.progress.track_asset("Table")
         try:
             checkpoint = IngestionPipelineCheckpoint.model_validate(
                 {

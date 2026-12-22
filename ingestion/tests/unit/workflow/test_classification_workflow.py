@@ -12,6 +12,7 @@
 
 import json
 import logging
+from collections.abc import Callable, Iterator
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -21,6 +22,7 @@ import pytest
 
 from metadata.cli.common import execute_workflow
 from metadata.config.common import WorkflowExecutionError
+from metadata.generated.schema.entity.data.database import Database
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.entity.services.connections.metadata.openMetadataConnection import OpenMetadataConnection
 from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipeline import PipelineState, PipelineStatus
@@ -41,11 +43,17 @@ from metadata.generated.schema.metadataIngestion.workflow import Source as Sourc
 from metadata.generated.schema.type.classificationLanguages import (
     ClassificationLanguage,
 )
+from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.parser import InvalidWorkflowException, ParsingConfigurationError
 from metadata.ingestion.api.steps import Sink, Source
+from metadata.ingestion.progress.modes import ProgressMode
+from metadata.ingestion.progress.tracking import ProgressTracking
 from metadata.pii.base_processor import AutoClassificationProcessor, UnavailableClassificationProcessor
 from metadata.pii.model_loading import ClassificationModelLoadError
+from metadata.profiler.source.fetcher.fetcher_strategy import DatabaseFetcherStrategy
+from metadata.profiler.source.model import ProfilerSourceAndEntity
+from metadata.profiler.source.profiler_source_interface import ProfilerSourceInterface
 from metadata.sampler.models import SamplerResponse
 from metadata.utils.progress_tracker import ProgressTrackerState
 from metadata.workflow.classification import AutoClassificationWorkflow
@@ -256,20 +264,22 @@ def test_healthy_and_disabled_classification_preserve_service_workflow_wiring(tm
 
 
 class CheckpointSource(SampleSource):
-    def __init__(self, tables):
-        from metadata.ingestion.progress.modes import ProgressMode
-        from metadata.ingestion.progress.tracking import ProgressTracking
+    table_batch_filter: Callable[[list[Table]], tuple[list[Table], int]]
 
+    def __init__(self, tables: list[Table]) -> None:
         super().__init__()
         self.tables = tables
         self._progress_tracking = ProgressTracking(ProgressMode.MANUAL, "checkpoint fixture")
         self.progress_tracking = self._progress_tracking
 
-    def _iter(self):
-        from metadata.profiler.source.model import ProfilerSourceAndEntity
-
-        for table in self.table_batch_filter(self.tables):
+    def _iter(self) -> Iterator[Either[ProfilerSourceAndEntity]]:
+        progress = self.progress_tracking.manual
+        progress.seed_scope_total("Table", "svc.db", len(self.tables))
+        tables, recovered = self.table_batch_filter(self.tables)
+        for table in tables:
+            progress.track_asset("Table")
             yield Either(right=ProfilerSourceAndEntity.model_construct(entity=table))
+        progress.reconcile_scope_total("Table", "svc.db", len(tables) + recovered)
 
 
 class CheckpointSampler(RecordingSink):
@@ -484,6 +494,7 @@ def test_restored_status_snapshot_separates_distinct_assets_from_emissions(
     first.steps[0].failed = {tables[0].id.root}
     first.execute_internal()
     replacement = checkpoint_workflow(catalog, tables, run_id)
+    replacement.source.progress_tracking.manual.seed_scope_total("Table", "svc.db", 2)
     replacement.source.table_batch_filter(tables)
     tracker = ProgressTrackerState()
     monkeypatch.setattr(tracker, "_progress", {})
@@ -493,7 +504,7 @@ def test_restored_status_snapshot_separates_distinct_assets_from_emissions(
     snapshot = replacement.build_ingestion_status().root
     assert snapshot[0].records == 1
     assert snapshot[0].progress["Table"].processed == 1
-    assert snapshot[0].progress["Table"].total is None
+    assert snapshot[0].progress["Table"].total == 2
     assert snapshot[0].progress.get("Database") == (Progress(total=2) if has_existing_progress else None)
     assert snapshot[1].errors == 0
 
@@ -606,8 +617,8 @@ def test_failed_lookup_does_not_inflate_success_from_previous_markers():
     assert replacement.steps[0].status.total_records == 75
     assert replacement.steps[0].status.calculate_success() == 75
     assert not replacement._step_meets_success_threshold(replacement.steps[0])
-    assert replacement.source.progress_tracking.registry.global_counters() == [("Table", 75, 100)]
-    assert len(catalog.rows) == 75
+    assert replacement.source.progress_tracking.registry.global_counters() == [("Table", 100, 100)]
+    assert set(catalog.rows) == {table.id.root for table in tables[25:]}
 
 
 @pytest.mark.parametrize("workflow_class", [AutoClassificationWorkflow, ProfilerWorkflow])
@@ -638,19 +649,57 @@ def test_pipeline_status_end_date_follows_running_or_terminal_state(workflow_cla
     assert sent.timestamp.root == 200
 
 
-def test_recovery_deduplicates_batch_before_counting_inventory_and_restored_tables():
-    tables = [sample_record().entity for _ in range(2)]
+def test_fetcher_counts_recovered_and_fresh_tables_once_even_when_processing_fails() -> None:
+    tables = [sample_record().entity for _ in range(80)]
     catalog = CheckpointCatalog()
     run_id = uuid4()
-    first = checkpoint_workflow(catalog, tables[:1], run_id)
-    first.execute_internal()
-    replacement = checkpoint_workflow(catalog, [tables[0], tables[0], tables[1], tables[1]], run_id)
-    replacement.execute_internal()
-    assert replacement._recovery.inventory == 2
-    assert replacement.source.status.total_records == 2
-    assert replacement.source.progress_tracking.registry.global_counters() == [("Table", 2, 2)]
-    assert replacement.source.progress_tracking.registry.restored_counts() == {"Table": 1}
-    assert len(replacement.steps[0].received) == 1
+    checkpoint_workflow(catalog, tables[:60], run_id).execute_internal()
+
+    listed = [tables[0], *tables, tables[-1]]
+    replacement = checkpoint_workflow(catalog, listed, run_id)
+    source = replacement.source
+    metadata = Mock()
+    metadata.list_entities.return_value = SimpleNamespace(total=len(listed))
+    database = Database(
+        id=uuid4(), name="db", fullyQualifiedName="svc.db", service=EntityReference(id=uuid4(), type="databaseService")
+    )
+    metadata.list_all_entities.side_effect = [iter([database]), iter(listed)]
+    strategy = DatabaseFetcherStrategy(
+        replacement.config, metadata, None, source.status, source.progress_tracking.manual
+    )
+    strategy.table_batch_filter = source.table_batch_filter
+
+    registry = source.progress_tracking.registry
+    sampler = replacement.steps[0]
+    sampler.failed = {tables[60].id.root}
+    sample = sampler._run
+    progress_at_sampling = []
+
+    def observe_sampling(record: ProfilerSourceAndEntity) -> Either[SamplerResponse]:
+        progress_at_sampling.append((registry.global_counters(), registry.eta_seconds()))
+        return sample(record)
+
+    with (
+        patch.object(source, "_iter", strategy.fetch),
+        patch.object(sampler, "_run", side_effect=observe_sampling),
+        patch.object(registry, "elapsed_seconds", return_value=2),
+        patch(
+            "metadata.profiler.source.fetcher.fetcher_strategy.profiler_source_factory.create",
+            return_value=Mock(spec=ProfilerSourceInterface),
+        ),
+    ):
+        replacement.execute_internal()
+
+    assert progress_at_sampling[0] == ([("Table", 61, 82)], 42)
+    assert sampler.received == [table.id.root for table in tables[60:]]
+    assert source.status.total_records == 80
+    assert registry.global_counters() == [("Table", 80, 80)]
+    assert registry.assets_ingested() == 80
+    assert registry.restored_counts() == {"Table": 60}
+    assert len(catalog.rows) == 79
+    assert tables[60].id.root not in catalog.rows
+    assert sampler.status.calculate_success() == 98.75
+    assert replacement._step_meets_success_threshold(sampler)
 
 
 @pytest.mark.parametrize("failure_at", [0, 2])
@@ -681,7 +730,7 @@ def test_model_load_failure_leaves_unclassified_tables_for_same_run_retry(failur
 
     completed = max(failure_at - 1, 0)
     assert set(catalog.rows) == {table.id.root for table in tables[:completed]}
-    assert first.source.progress_tracking.registry.global_counters() == [("Table", completed, len(tables))]
+    assert first.source.progress_tracking.registry.global_counters() == [("Table", len(tables), len(tables))]
     assert first.steps[-1].status.total_records == len(tables)
     assert len(processor.status.failures) == 1
     assert not first._step_meets_success_threshold(processor)
