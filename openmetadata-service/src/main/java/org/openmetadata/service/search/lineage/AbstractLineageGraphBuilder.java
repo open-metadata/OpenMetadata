@@ -2,6 +2,7 @@ package org.openmetadata.service.search.lineage;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.search.SearchClient.FQN_FIELD;
+import static org.openmetadata.service.search.SearchUtils.DOWNSTREAM_NODE_KEY;
 import static org.openmetadata.service.search.SearchUtils.buildDirectionToFqnSet;
 import static org.openmetadata.service.search.SearchUtils.getLineageDirection;
 import static org.openmetadata.service.search.SearchUtils.getRelationshipRef;
@@ -576,8 +577,10 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
             Optional.ofNullable(request.getFrom()).orElse(0),
             Optional.ofNullable(request.getSize()).orElse(50));
 
-    Set<String> collected = new HashSet<>(shown);
-    collected.add(request.getFqn());
+    // A page node's edges toward the root are drawn from wherever in the walk they start, so a
+    // node a filter shows keeps them even when its neighbour on that side is filtered out.
+    Set<String> walked = new HashSet<>(depths.within(depth));
+    walked.add(request.getFqn());
     Map<String, Map<String, Object>> documents =
         page.isEmpty()
             ? Map.of()
@@ -598,17 +601,55 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
                     null,
                     null,
                     request.getDirection() == LineageDirection.UPSTREAM ? -nodeDepth : nodeDepth));
-        addEntityCountEdges(result, document, request, collected);
+        if (request.getDirection() != LineageDirection.UPSTREAM) {
+          addEntityCountEdges(result, document, request, walked);
+        }
       }
     }
-    // The root sits outside every page, but its document holds the edges from its upstream
-    // parents, so they are drawn on every page.
-    NodeInformation root = result.getNodes().get(request.getFqn());
-    if (root != null && root.getEntity() != null) {
-      addEntityCountEdges(result, JsonUtils.getMap(root.getEntity()), request, collected);
+    if (request.getDirection() == LineageDirection.UPSTREAM) {
+      addEdgesTowardRoot(result, request, page, walked);
     }
     LineageUtil.replaceWithEntityLevelTagsBatch(pageEntityDocuments(result));
     return depths.countByDepth(shown);
+  }
+
+  /** The fields that place an upstream page node's edge toward the root, held by its child. */
+  private static final List<String> CHILD_EDGE_FIELDS =
+      List.of("id", "entityType", FQN_FIELD, "upstreamLineage");
+
+  /**
+   * Draws each upstream page node's edges to its walked children. An edge is held by its child's
+   * document, so the children are read: the root, and the walked nodes with an edge from the page.
+   */
+  private void addEdgesTowardRoot(
+      SearchLineageResult result,
+      EntityCountLineageRequest request,
+      List<String> page,
+      Set<String> walked)
+      throws IOException {
+    if (page.isEmpty()) {
+      return;
+    }
+    List<Map<String, Object>> children = new ArrayList<>();
+    NodeInformation root = result.getNodes().get(request.getFqn());
+    if (root != null && root.getEntity() != null) {
+      children.add(JsonUtils.getMap(root.getEntity()));
+    }
+    Set<String> pageHashes =
+        page.stream().map(FullyQualifiedName::buildHash).collect(Collectors.toSet());
+    children.addAll(
+        walkHop(
+            LineageDirection.DOWNSTREAM,
+            buildDirectionToFqnSet(Set.of(DOWNSTREAM_NODE_KEY), pageHashes),
+            null,
+            Boolean.TRUE.equals(request.getIncludeDeleted()),
+            CHILD_EDGE_FIELDS));
+    Set<String> pageFqns = new HashSet<>(page);
+    for (Map<String, Object> child : children) {
+      if (walked.contains(String.valueOf(child.get(FQN_FIELD)))) {
+        addEntityCountEdges(result, child, request, pageFqns);
+      }
+    }
   }
 
   /**

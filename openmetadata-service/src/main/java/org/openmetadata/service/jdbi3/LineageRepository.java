@@ -53,6 +53,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.ListIterator;
 import java.util.Map;
@@ -61,6 +62,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.stream.Stream;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.ImmutablePair;
@@ -1948,6 +1950,7 @@ public class LineageRepository {
         String id = entityNode.path("id").asText();
         entityMap.put(id, entityNode);
       }
+      addEdgeEnds(entityMap, rootNode.path("upstreamEdges"), rootNode.path("downstreamEdges"));
 
       StringWriter csvContent = new StringWriter();
       CSVWriter csvWriter = new CSVWriter(csvContent);
@@ -1988,6 +1991,42 @@ public class LineageRepository {
       throw CSVExportException.byMessage(
           "Failed to export entity count lineage data to CSV", e.getMessage());
     }
+  }
+
+  /**
+   * Loads the edge ends a page does not list. A node a filter shows keeps its edge toward the root,
+   * and the filter may leave out the asset at the other end; that asset is read once per type.
+   */
+  private static void addEdgeEnds(Map<String, JsonNode> entityMap, JsonNode... edgeSets) {
+    Map<String, Map<UUID, EntityReference>> missingByType = new HashMap<>();
+    for (JsonNode edges : edgeSets) {
+      for (JsonNode edge : edges) {
+        for (JsonNode end : List.of(edge.path("fromEntity"), edge.path("toEntity"))) {
+          String id = end.path("id").asText();
+          String type = end.path("type").asText();
+          if (!id.isEmpty() && !type.isEmpty() && !entityMap.containsKey(id)) {
+            missingByType
+                .computeIfAbsent(type, t -> new LinkedHashMap<>())
+                .putIfAbsent(
+                    UUID.fromString(id),
+                    new EntityReference().withId(UUID.fromString(id)).withType(type));
+          }
+        }
+      }
+    }
+    missingByType.forEach(
+        (type, references) -> {
+          Set<String> allowed = Entity.getEntityRepository(type).getAllowedFields();
+          String fields =
+              String.join(
+                  ",", Stream.of(FIELD_OWNERS, FIELD_DOMAINS).filter(allowed::contains).toList());
+          for (Object entity :
+              Entity.getEntities(
+                  new ArrayList<>(references.values()), fields, Include.NON_DELETED)) {
+            JsonNode node = JsonUtils.valueToTree(entity);
+            entityMap.put(node.path("id").asText(), node);
+          }
+        });
   }
 
   private static void applyTemporalFields(
