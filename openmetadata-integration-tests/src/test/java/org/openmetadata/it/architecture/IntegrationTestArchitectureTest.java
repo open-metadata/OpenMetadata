@@ -24,12 +24,14 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
@@ -57,6 +59,19 @@ class IntegrationTestArchitectureTest {
   private static final String JAVA_EXTENSION = ".java";
   private static final String SHARED_RESOURCE_LOCKS_RULE = "shared_resource_locks";
   private static final String SERIAL_LANE_RULE = "serial_lane";
+  private static final String SERVICE_INTERNALS_RULE = "no_service_internals";
+  // Read from the source, not the bytecode: javac copies a constant such as Entity.TABLE into the
+  // class that uses it. Entity's constants are allowed; any other server import, or a call on
+  // Entity, is not. check_java_test_guardrails.py applies the same three patterns.
+  private static final Pattern SERVICE_LINE =
+      Pattern.compile(
+          "^\\s*(?:import\\s+(?:static\\s+)?|package\\s+)org\\.openmetadata\\.service[.;]");
+  private static final Pattern ENTITY_CONSTANTS_IMPORT =
+      Pattern.compile(
+          "^\\s*import\\s+(?:org\\.openmetadata\\.service\\.Entity"
+              + "|static\\s+org\\.openmetadata\\.service\\.Entity\\.[A-Z][A-Z0-9_]*)\\s*;");
+  private static final Pattern ENTITY_CALL =
+      Pattern.compile("\\bEntity\\s*\\.\\s*[a-z]\\w*\\s*\\(");
   private static final Set<String> EXCLUDED =
       Set.of(IntegrationTestArchitectureTest.class.getName());
   private static final JavaClasses CLASSES =
@@ -103,6 +118,9 @@ class IntegrationTestArchitectureTest {
         "no_it_in_service_package",
         TestGuardrailSupport.classesInPackage(CLASSES, IT_NAMES, EXCLUDED, SERVICE_PACKAGE));
     current.put(SERIAL_LANE_RULE, serialLaneClasses());
+    current.put(
+        SERVICE_INTERNALS_RULE,
+        itSourcesMatching(IntegrationTestArchitectureTest::usesServiceInternals));
   }
 
   // A class fixed but left in the baseline would let its violation come back unnoticed.
@@ -227,6 +245,15 @@ class IntegrationTestArchitectureTest {
   }
 
   @Test
+  void integrationTestsDoNotReachIntoTheServer() {
+    TestGuardrailSupport.assertNoNewViolations(
+        SERVICE_INTERNALS_RULE,
+        itSourcesMatching(IntegrationTestArchitectureTest::usesServiceInternals),
+        BASELINE,
+        "Act and assert through the public API (R2). Read your own stored rows through TestSuiteBootstrap.getJdbi(); count your own requests' statements through SqlQueryCounter and evict your own entities through ServerCaches (R2a, R2c). A class that truly needs the server's internals is added to the baseline, which code owners review.");
+  }
+
+  @Test
   void integrationTestsDoNotAddSerialLaneClasses() {
     TestGuardrailSupport.assertNoNewViolations(
         SERIAL_LANE_RULE,
@@ -285,14 +312,28 @@ class IntegrationTestArchitectureTest {
   }
 
   private static SortedSet<String> findRdfAgentSparqlTestClasses() {
+    return itSourcesMatching(content -> content.contains("\"" + RDF_AGENT_ENDPOINT + "\""));
+  }
+
+  private static boolean usesServiceInternals(final String content) {
+    final List<String> serviceLines =
+        content.lines().filter(line -> SERVICE_LINE.matcher(line).find()).toList();
+    final boolean beyondConstants =
+        serviceLines.stream().anyMatch(line -> !ENTITY_CONSTANTS_IMPORT.matcher(line).find());
+    return beyondConstants || (!serviceLines.isEmpty() && ENTITY_CALL.matcher(content).find());
+  }
+
+  /** The IT classes, by source file, whose source content matches {@code matches}. */
+  private static SortedSet<String> itSourcesMatching(final Predicate<String> matches) {
     final Path sourceRoot = resolveItSourceRoot();
     final SortedSet<String> matched = new TreeSet<>();
     try (Stream<Path> walk = Files.walk(sourceRoot)) {
       walk.filter(IntegrationTestArchitectureTest::isItSourceFile)
-          .forEach(path -> collectIfRdfAgent(sourceRoot, path, matched));
+          .forEach(path -> collectIfMatching(sourceRoot, path, matches, matched));
     } catch (final IOException ex) {
       throw new IllegalStateException("Failed to scan IT sources under " + sourceRoot, ex);
     }
+    matched.removeAll(EXCLUDED);
     return matched;
   }
 
@@ -302,11 +343,14 @@ class IntegrationTestArchitectureTest {
         && IT_NAMES.test(fileName.substring(0, fileName.length() - JAVA_EXTENSION.length()));
   }
 
-  private static void collectIfRdfAgent(
-      final Path sourceRoot, final Path javaFile, final SortedSet<String> matched) {
+  private static void collectIfMatching(
+      final Path sourceRoot,
+      final Path javaFile,
+      final Predicate<String> matches,
+      final SortedSet<String> matched) {
     try {
       final String content = Files.readString(javaFile);
-      if (content.contains("\"" + RDF_AGENT_ENDPOINT + "\"")) {
+      if (matches.test(content)) {
         final String rel = sourceRoot.relativize(javaFile).toString();
         final String fqcn =
             rel.substring(0, rel.length() - JAVA_EXTENSION.length()).replace('/', '.');
