@@ -4827,6 +4827,7 @@ class SearchRepositoryBehaviorTest {
       row.schedulesNestedGlossaryRefresh = true;
       row.replay();
       final List<Runnable> queued = row.queuedRefreshes();
+      assertTrue(queued.size() >= 2, "the replay's refresh and the nested refresh are both queued");
       verify(row.queue, never()).deleteClaimed(any(), any(), any());
 
       queued.subList(0, queued.size() - 1).forEach(Runnable::run);

@@ -667,6 +667,8 @@ class ChildChunkAccessRefreshTest {
                         () -> {})));
 
     assertEquals("no room to list the children", thrown.getMessage());
+    assertEquals(1, thrown.getSuppressed().length);
+    assertEquals("the report itself failed", thrown.getSuppressed()[0].getMessage());
   }
 
   /** A refresh its thread is interrupted in, as at a stop, leaves the change on the retry queue. */
