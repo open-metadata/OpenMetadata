@@ -129,9 +129,47 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     return List.copyOf(workflows);
   }
 
+  /**
+   * Every write of a definition (create, update, suspend, resume, restore, soft and hard delete)
+   * moves the engine in the transaction that stores it, so the two commit together or not at all.
+   */
+  @Override
+  protected void afterFlush(List<WorkflowDefinition> definitions) {
+    definitions.forEach(this::runAsStored);
+  }
+
+  // The engine follows the stored row: removed, undeploy; soft deleted, stop new runs; otherwise
+  // deploy it if it changed and suspend or resume it as its flag says.
+  private void runAsStored(WorkflowDefinition definition) {
+    String json = dao.findJsonByIdForUpdate(definition.getId(), Include.ALL);
+    WorkflowDefinition stored =
+        json == null ? null : JsonUtils.readValue(json, WorkflowDefinition.class);
+    if (stored == null) {
+      WorkflowHandler.getInstance().deleteWorkflowDefinition(definition);
+    } else if (Boolean.TRUE.equals(stored.getDeleted())) {
+      stopNewRuns(stored);
+    } else {
+      takeNewRunsAsStored(stored);
+    }
+  }
+
+  // A soft delete with open runs suspends the engine but not the stored flag, so a restore
+  // resumes it unless it was suspended before it was deleted.
+  private static void takeNewRunsAsStored(WorkflowDefinition stored) {
+    WorkflowHandler handler = WorkflowHandler.getInstance();
+    handler.deployIfChanged(stored, !WorkflowHandler.isMigrationContext());
+    boolean suspended = Boolean.TRUE.equals(stored.getSuspended());
+    if (suspended != handler.isMainWorkflowSuspended(stored.getName())) {
+      if (suspended) {
+        handler.suspendWorkflow(stored.getName());
+      } else {
+        handler.resumeWorkflow(stored.getName());
+      }
+    }
+  }
+
   @Override
   protected void postCreate(WorkflowDefinition entity) {
-    WorkflowHandler.getInstance().deploy(new Workflow(entity));
     // A new workflow may add/remove approval gating for an entity type; drop the cached rules so
     // the
     // gate reflects it on the next edit instead of after the cache TTL.
@@ -141,7 +179,6 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
 
   @Override
   protected void postUpdate(WorkflowDefinition original, WorkflowDefinition updated) {
-    WorkflowHandler.getInstance().deploy(new Workflow(updated));
     GovernanceApprovalRegistry.invalidate();
     if (GovernanceApprovalRegistry.holdsChanges(updated)) {
       ChangeRequestService.redeliverStuck(updated.getId());
@@ -156,11 +193,6 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
   @Override
   protected void postDelete(WorkflowDefinition entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
-    if (hardDelete) {
-      WorkflowHandler.getInstance().deleteWorkflowDefinition(entity);
-    } else {
-      stopNewRuns(entity);
-    }
     GovernanceApprovalRegistry.invalidate();
     ChangeRequestService.cancelAllForWorkflow(
         entity.getId(), "Approval workflow %s was deleted".formatted(entity.getName()));
@@ -171,7 +203,6 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
   protected void postRestore(WorkflowDefinition entity) {
     super.postRestore(entity);
     if (entity != null) {
-      startNewRunsAgain(entity);
       GovernanceApprovalRegistry.invalidate();
       EntityStatusWorkflows.invalidate();
     }
@@ -191,17 +222,6 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
       }
     } else {
       handler.deleteWorkflowDefinition(entity);
-    }
-  }
-
-  // A restored workflow takes new runs again unless it was suspended before it was deleted. One
-  // soft-deleted by an earlier server lost its deployment, so it is deployed again.
-  private static void startNewRunsAgain(WorkflowDefinition entity) {
-    WorkflowHandler handler = WorkflowHandler.getInstance();
-    if (!handler.isDeployed(entity)) {
-      handler.deploy(new Workflow(entity));
-    } else if (!Boolean.TRUE.equals(entity.getSuspended())) {
-      handler.resumeWorkflow(entity.getName());
     }
   }
 
@@ -234,8 +254,8 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     requireDeployable(entity);
   }
 
-  // postCreate and postUpdate deploy the stored definition, so one whose BPMN cannot be built is
-  // refused here instead of being stored behind a failed deploy.
+  // afterFlush deploys the stored definition, so one whose BPMN cannot be built is refused here
+  // instead of failing the write behind it.
   private static void requireDeployable(WorkflowDefinition workflowDefinition) {
     try {
       WorkflowHandler.toBpmn(new Workflow(workflowDefinition));
@@ -255,9 +275,6 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     // Every update path (PUT, PATCH, optimistic-locking PATCH) builds its updater here, and this is
     // the one point where both the stored and incoming definitions are available before the diff,
     // the store and the redeploy.
-    // Only the suspend and resume endpoints change suspension. A PUT request carries no suspended
-    // field, so the stored flag is kept for postUpdate to deploy the workflow suspended again.
-    updated.setSuspended(original.getSuspended());
     WorkflowDefinitionMasker.restoreMaskedSecrets(original, updated);
     if (operation != Operation.SOFT_DELETE) {
       requireNewTriggeringBotsAllowed(original, updated);
@@ -265,7 +282,7 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
       WorkflowDefinitionSecretGuards.requireStoredEncryptedSecrets(original, updated);
     }
     // Encrypted before the diff, so the change description, the stored JSON and the BPMN that
-    // postUpdate deploys all carry the ciphertext.
+    // afterFlush deploys all carry the ciphertext.
     WorkflowSinkSecrets.encrypt(original, updated);
     if (changesWorkflowGraph(original, updated)) {
       validateBatchAndSinkRules(updated);
@@ -327,6 +344,10 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     @Transaction
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      // Only suspend and resume change suspension, and one may have committed since this write
+      // read the definition. The flag is kept as stored now, read under the row's lock, so the
+      // redeploy in this transaction keeps the workflow suspended or not as the row says.
+      updated.setSuspended(storedSuspended(original.getId()));
       compareAndUpdate("trigger", this::updateTrigger);
       compareAndUpdate("config", this::updateConfig);
       compareAndUpdate("nodes", this::updateNodes);
@@ -1022,62 +1043,51 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     return node != null && "userApprovalTask".equals(node.getSubType());
   }
 
+  /** Stops new runs of the workflow; runs already open keep going so their tasks can be decided. */
   public void suspendWorkflow(WorkflowDefinition workflow) {
-    String workflowName = workflow.getName();
-
-    try {
-      // New runs stop; runs already open keep going so their tasks can still be decided
-      WorkflowHandler.getInstance().suspendWorkflow(workflowName);
-
-      // updatedAt moves the definition epoch, so every server drops its cached approval rules.
-      workflow.withSuspended(true).withUpdatedAt(System.currentTimeMillis());
-      dao.update(workflow);
-      EntityRepository.invalidateCacheForEntity(
-          entityType, workflow.getId(), workflow.getFullyQualifiedName());
-      GovernanceApprovalRegistry.invalidate();
-      EntityStatusWorkflows.invalidate();
-      LOG.info("Suspended workflow '{}' in Flowable engine", workflowName);
-    } catch (IllegalArgumentException e) {
-      // Workflow not deployed to Flowable - this can happen for workflows that haven't been
-      // triggered yet
-      LOG.warn(
-          "Workflow '{}' is not deployed to Flowable engine: {}", workflowName, e.getMessage());
-      throw BadRequestException.of(
-          "Workflow '"
-              + workflowName
-              + "' is not deployed to the workflow engine. "
-              + "Please ensure the workflow has been triggered at least once before attempting to suspend it.");
-    }
+    setSuspended(workflow, true);
+    LOG.info("Suspended workflow '{}'", workflow.getName());
   }
 
   public void resumeWorkflow(WorkflowDefinition workflow) {
-    String workflowName = workflow.getName();
+    setSuspended(workflow, false);
+    ChangeRequestService.redeliverStuck(workflow.getId());
+    LOG.info("Resumed workflow '{}'", workflow.getName());
+  }
 
-    try {
-      // Resume all suspended process instances for this workflow
-      WorkflowHandler.getInstance().resumeWorkflow(workflowName);
+  // Writes the flag on the row as stored, and afterFlush suspends or resumes the engine in the same
+  // transaction, so a crash or a concurrent redeploy never splits the two.
+  private void setSuspended(WorkflowDefinition workflow, boolean suspended) {
+    requireDeployed(workflow, suspended ? "suspend" : "resume");
+    flushInOneTransaction(
+        List.of(workflow),
+        () -> {
+          WorkflowDefinition stored =
+              JsonUtils.readValue(
+                  dao.findJsonByIdForUpdate(workflow.getId(), Include.ALL),
+                  WorkflowDefinition.class);
+          // updatedAt moves the definition epoch, so every server drops its cached approval rules.
+          dao.update(stored.withSuspended(suspended).withUpdatedAt(System.currentTimeMillis()));
+        });
+    EntityRepository.invalidateCacheForEntity(
+        entityType, workflow.getId(), workflow.getFullyQualifiedName());
+    GovernanceApprovalRegistry.invalidate();
+    EntityStatusWorkflows.invalidate();
+  }
 
-      workflow.withSuspended(false).withUpdatedAt(System.currentTimeMillis());
-      dao.update(workflow);
-      EntityRepository.invalidateCacheForEntity(
-          entityType, workflow.getId(), workflow.getFullyQualifiedName());
-      GovernanceApprovalRegistry.invalidate();
-      ChangeRequestService.redeliverStuck(workflow.getId());
-      EntityStatusWorkflows.invalidate();
-
-      // Log the resumption
-      LOG.info("Resumed workflow '{}' in Flowable engine", workflowName);
-    } catch (IllegalArgumentException e) {
-      // Workflow not deployed to Flowable - this can happen for workflows that haven't been
-      // triggered yet
-      LOG.warn(
-          "Workflow '{}' is not deployed to Flowable engine: {}", workflowName, e.getMessage());
+  // Without this check the write would deploy a workflow the engine never had.
+  private static void requireDeployed(WorkflowDefinition workflow, String action) {
+    if (!WorkflowHandler.getInstance().isDeployed(workflow)) {
       throw BadRequestException.of(
-          "Workflow '"
-              + workflowName
-              + "' is not deployed to the workflow engine. "
-              + "Please ensure the workflow has been triggered at least once before attempting to resume it.");
+          "Workflow '%s' is not deployed to the workflow engine. Please ensure the workflow has been triggered at least once before attempting to %s it."
+              .formatted(workflow.getName(), action));
     }
+  }
+
+  private boolean storedSuspended(UUID id) {
+    String json = dao.findJsonByIdForUpdate(id, Include.ALL);
+    return json != null
+        && Boolean.TRUE.equals(JsonUtils.readValue(json, WorkflowDefinition.class).getSuspended());
   }
 
   /**

@@ -7141,10 +7141,17 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     executeEntityWrite(
         entities,
         () -> {
-          flushInOneTransaction(work);
+          flushInOneTransaction(
+              () -> {
+                work.run();
+                afterFlush(entities);
+              });
           return null;
         });
   }
+
+  /** Runs in the flush's transaction after its writes, so what it changes commits with them. */
+  protected void afterFlush(List<T> entities) {}
 
   /**
    * Runs multi-repository work as one {@link UnitOfWork}. Reads inside it must see its uncommitted

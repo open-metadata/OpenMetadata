@@ -203,6 +203,20 @@ public class WorkflowSuspendOpenTasksIT {
     awaitOpenApprovalTask(glossary.getFullyQualifiedName());
   }
 
+  // The restore follows the stored flag: a workflow suspended before its soft delete stays so.
+  @Test
+  void aWorkflowSuspendedBeforeItsSoftDeleteStaysSuspendedWhenRestored(TestNamespace ns) {
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
+    WorkflowDefinition workflow = deploy(ns, glossary, List.of("Review"));
+    openCycle(glossary, PENDING_EDIT);
+    suspendWorkflow(workflow);
+
+    softDelete(workflow);
+    restore(workflow);
+
+    assertTrue(WorkflowHandler.getInstance().isMainWorkflowSuspended(workflow.getName()));
+  }
+
   // The REST trigger endpoint refuses a suspended workflow on its stored flag; the handler refuses
   // it too, for a periodic trigger's per entity type process as for any other.
   @Test
