@@ -476,6 +476,10 @@ describe('executionUtils', () => {
       expect(duplicateKeyWarnings).toHaveLength(0);
     };
 
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
     // Two distinct runs of `load` that both Failed and both start within the
     // same calendar minute (09:30:00 and 09:30:40), plus a control run in the
     // following minute. `formatDateTime` renders minute precision, so the two
@@ -515,23 +519,18 @@ describe('executionUtils', () => {
         </div>
       );
 
-      // The two same-minute runs format to an identical `status.timestamp`,
-      // so a timestamp-derived key would collide here.
-      expect(sameMinuteExecutions).toHaveLength(3);
       // `StatusBadge` is the Tooltip trigger; it renders with aria-label
       // "result". A dropped/repeated badge would surface as a length mismatch.
       expect(screen.getAllByLabelText('result')).toHaveLength(3);
 
       assertNoDuplicateKeyWarning(consoleError);
-
-      consoleError.mockRestore();
     });
 
-    it('disambiguates same-run retries of a task (equal status.key) by index', () => {
+    it('disambiguates same-run retries of a task that share status.key', () => {
       // One execution retries task `load` twice with the same status. Every
       // retry shares `status.key` (the run's logical date) and, since the
       // execution has a single startTime, also shares `status.timestamp`. Only
-      // the array index can tell the badges apart.
+      // a repeat suffix can tell the badges apart.
       const executions = [
         {
           timestamp: 1765843200000,
@@ -566,8 +565,28 @@ describe('executionUtils', () => {
 
       expect(tooltipKeys).toHaveLength(3);
       expect(new Set(tooltipKeys).size).toBe(tooltipKeys.length);
+    });
 
-      consoleError.mockRestore();
+    it('keeps existing badge keys when a newer run is prepended', () => {
+      const getKeys = (executions: typeof sameMinuteExecutions) =>
+        getTreeData(
+          makeTasks({ load: [] }),
+          getTreeViewData(executions, MenuOptions.all)
+        ).treeDataList.flatMap((node) => collectTooltipKeys(node.title));
+
+      const before = getKeys(sameMinuteExecutions);
+      const after = getKeys([
+        {
+          timestamp: 1765843860000,
+          startTime: 1765843860000,
+          executionStatus: StatusType.Failed,
+          taskStatus: [{ name: 'load', executionStatus: StatusType.Failed }],
+        },
+        ...sameMinuteExecutions,
+      ]);
+
+      expect(after).toHaveLength(4);
+      expect(after.slice(1)).toEqual(before);
     });
   });
 });

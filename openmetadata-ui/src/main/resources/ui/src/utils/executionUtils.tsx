@@ -213,6 +213,23 @@ export function buildCompleteTree(
   return node;
 }
 
+const getBadgeKeys = (statuses: ViewDataInterface[]) => {
+  const used = new Set<string>();
+
+  return statuses.map((status) => {
+    const baseKey = `${status.key}-${status.executionStatus}`;
+    let badgeKey = baseKey;
+    let count = 1;
+    while (used.has(badgeKey)) {
+      badgeKey = `${baseKey}-${count}`;
+      count++;
+    }
+    used.add(badgeKey);
+
+    return { status, badgeKey };
+  });
+};
+
 export const getTreeData = (
   tasks: Task[],
   viewData: Record<string, ViewDataInterface[]>
@@ -232,16 +249,11 @@ export const getTreeData = (
           wrap="wrap">
           <Box className="layout-column tw:block">
             <div className="execution-node-container">
-              {value.map((status: ViewDataInterface, idx: number) => (
+              {getBadgeKeys(value).map(({ status, badgeKey }) => (
                 <Tooltip
                   arrow
                   excludeTriggerFromTabOrder
-                  // Execution runs are append-only history (never reordered);
-                  // `status.key` (the run logical date) already separates
-                  // distinct runs, and the index only disambiguates same-run
-                  // retries whose run key and start minute collide.
-                  // eslint-disable-next-line react/no-array-index-key
-                  key={`${status.key}-${status.executionStatus}-${idx}`}
+                  key={badgeKey}
                   placement="top"
                   title={
                     <Box
