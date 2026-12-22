@@ -92,6 +92,20 @@ class GlossaryCsvMoveIT {
   }
 
   @Test
+  void childRowMayNameTheOldPathWhenTwoOfItsAncestorsMoved() throws IOException {
+    createTermUnder("oldParent", "term");
+    final String child = createTermUnder("oldParent.term", "child");
+
+    importFile(
+        row("newParent", "oldParent")
+            + row("", "term")
+            + batchOfNewTerms()
+            + row("oldParent.term", "child"));
+
+    assertEquals(fqn("term.child"), fqnOf(child));
+  }
+
+  @Test
   void emptiedCellsAreClearedOnEveryRow() throws IOException {
     property = "moves" + suffix;
     CustomPropertyTestSupport.registerStringProperty(

@@ -42,7 +42,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -433,8 +432,8 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     private final Glossary glossary;
     private final Set<String> validRelationTypeNames;
     private Map<UUID, String> propertyCells = Map.of();
-    // Old to new fully qualified name of each term this import moves or renames, in file order.
-    private final Map<String, String> movedTerms = new LinkedHashMap<>();
+    // The terms this import moves or renames, by the fully qualified name they had before.
+    private final Map<String, GlossaryTerm> movedTerms = new HashMap<>();
     // True while no row of this import can have anything to keep or check; computed on the first
     // row and dropped as soon as a row names a property.
     private Boolean withoutProperties;
@@ -543,9 +542,16 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
 
       if (processRecord) {
         createEntity(printer, csvRecord, glossaryTerm, GLOSSARY_TERM);
-        if (!glossaryTermFqn.equals(storedFqn) && isAccepted(glossaryTermFqn)) {
-          movedTerms.put(storedFqn, glossaryTermFqn);
+        if (isAccepted(glossaryTermFqn)) {
+          recordMove(storedFqn, glossaryTerm);
         }
+      }
+    }
+
+    private void recordMove(String storedFqn, GlossaryTerm term) {
+      movedTerms.remove(term.getFullyQualifiedName());
+      if (!storedFqn.equals(term.getFullyQualifiedName())) {
+        movedTerms.put(storedFqn, term);
       }
     }
 
@@ -575,7 +581,8 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       } else {
         // A row of this file may not be stored yet, so it has not inherited either.
         String parentFqn = parentRef.getFullyQualifiedName();
-        GlossaryTerm parent = dryRunCreatedEntities.get(currentFqn(parentFqn));
+        GlossaryTerm parent =
+            movedTerms.getOrDefault(parentFqn, dryRunCreatedEntities.get(parentFqn));
         if (parent == null) {
           parent =
               getEntityWithDependencyResolution(
@@ -610,14 +617,28 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       return parent;
     }
 
+    // Several levels of an old path may have moved, so the closest moved term is resolved first and
+    // the result again, until it names no moved term by an old path.
     private String currentFqn(String fqn) {
+      Set<String> resolved = new HashSet<>();
       String current = fqn;
-      for (Map.Entry<String, String> move : movedTerms.entrySet()) {
-        if (current.equals(move.getKey()) || FullyQualifiedName.isParent(current, move.getKey())) {
-          current = move.getValue() + current.substring(move.getKey().length());
+      while (resolved.add(current)) {
+        String path = current;
+        String moved =
+            movedTerms.keySet().stream()
+                .filter(old -> path.equals(old) || FullyQualifiedName.isParent(path, old))
+                .max(Comparator.comparingInt(String::length))
+                .orElse(null);
+        if (moved != null) {
+          current = storedFqn(movedTerms.get(moved)) + path.substring(moved.length());
         }
       }
       return current;
+    }
+
+    private String storedFqn(GlossaryTerm term) {
+      return Entity.getEntityReferenceById(GLOSSARY_TERM, term.getId(), Include.ALL)
+          .getFullyQualifiedName();
     }
 
     private boolean isWithoutProperties(GlossaryTermRepository repository) {
