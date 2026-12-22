@@ -140,8 +140,7 @@ public class ListCursorReadableRowsIT {
   private static String rowNamedBy(final Fixture fixture, final String cursor) throws Exception {
     final List<String> next =
         names(
-            listTables(
-                SdkClients.adminClient(), fixture.schema, "&limit=1&after=" + enc(cursor)));
+            listTables(SdkClients.adminClient(), fixture.schema, "&limit=1&after=" + enc(cursor)));
     final int following =
         next.isEmpty() ? fixture.every.size() : fixture.every.indexOf(next.getFirst());
     assertTrue(following > 0, "the cursor points before the first row, next is " + next);
