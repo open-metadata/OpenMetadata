@@ -225,6 +225,7 @@ const ClassificationDetails = forwardRef(
     ) => {
       setIsTagsLoading(true);
       setTags([]);
+      let isCursorPageEmpty = false;
       try {
         const { data, paging: tagPaging } = await getTags({
           fields: `${TabSpecificField.OWNERS},${TabSpecificField.DOMAINS}`,
@@ -233,8 +234,17 @@ const ClassificationDetails = forwardRef(
           before: paging?.before,
           limit: pageSize,
         });
-        setTags(data);
-        handlePagingChange(tagPaging);
+        // A later page can empty (its last tag deleted, or a stale URL). With no rows the panel
+        // shows the empty-classification placeholder instead of the table and its pager, so go
+        // back to the first page; the paging effect fetches it and ends the loading state.
+        isCursorPageEmpty =
+          isEmpty(data) && Boolean(paging?.after || paging?.before);
+        if (isCursorPageEmpty) {
+          handlePageChange(1, { cursorType: null, cursorValue: undefined });
+        } else {
+          setTags(data);
+          handlePagingChange(tagPaging);
+        }
       } catch (error) {
         const errMsg = getErrorText(
           error as AxiosError,
@@ -243,7 +253,9 @@ const ClassificationDetails = forwardRef(
         showErrorToast(errMsg);
         setTags([]);
       } finally {
-        setIsTagsLoading(false);
+        if (!isCursorPageEmpty) {
+          setIsTagsLoading(false);
+        }
       }
     };
 

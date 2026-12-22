@@ -388,7 +388,10 @@ describe('ClassificationDetails paging', () => {
       </MemoryRouter>
     );
 
-    fireEvent.click(await screen.findByTestId('next'));
+    // Next only carries a cursor once page 1 has loaded its paging
+    expect(await screen.findByTestId('tag-row-Tag1')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('next'));
 
     expect(await screen.findByTestId('tag-row-Tag16')).toBeInTheDocument();
 
@@ -397,5 +400,42 @@ describe('ClassificationDetails paging', () => {
     expect(await screen.findByTestId('tag-row-Tag16')).toBeInTheDocument();
     expect(screen.queryByTestId('tag-row-Tag1')).not.toBeInTheDocument();
     expect(screen.getByTestId('current-page')).toHaveTextContent('2');
+  });
+
+  it('goes back to the first page when a refresh finds the current page empty', async () => {
+    let isPageTwoEmpty = false;
+    mockGetTags.mockImplementation(async ({ after }) =>
+      after === 'cursor-2'
+        ? {
+            data: isPageTwoEmpty
+              ? []
+              : [{ ...mockTags[0], id: 'tag-16', name: 'Tag16' }],
+            paging: { total: isPageTwoEmpty ? 2 : 3, before: 'cursor-1' },
+          }
+        : { data: mockTags, paging: { total: 3, after: 'cursor-2' } }
+    );
+    const ref = createRef<ClassificationDetailsRef>();
+
+    render(
+      <MemoryRouter>
+        <ClassificationDetails {...defaultProps} ref={ref} />
+      </MemoryRouter>
+    );
+
+    // Next only carries a cursor once page 1 has loaded its paging
+    expect(await screen.findByTestId('tag-row-Tag1')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('next'));
+
+    expect(await screen.findByTestId('tag-row-Tag16')).toBeInTheDocument();
+
+    isPageTwoEmpty = true;
+    act(() => ref.current?.refreshClassificationTags());
+
+    expect(await screen.findByTestId('tag-row-Tag1')).toBeInTheDocument();
+    expect(screen.getByTestId('current-page')).toHaveTextContent('1');
+    expect(
+      screen.queryByTestId('empty-tags-placeholder')
+    ).not.toBeInTheDocument();
   });
 });
