@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
 import java.util.List;
-import java.util.Locale;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -15,13 +14,13 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateDataContract;
 import org.openmetadata.schema.api.data.CreateTable;
-import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.datacontract.DataContractResult;
@@ -61,14 +60,7 @@ class DataContractSearchIndexIT {
   @Test
   void patchOwners_reindexesContract(TestNamespace ns) throws Exception {
     DataContract contract = createContract(ns);
-    String ownerName = ("dc_owner_" + ns.uniqueShortId()).toLowerCase(Locale.ROOT);
-    User owner =
-        SdkClients.adminClient()
-            .users()
-            .create(
-                new CreateUser()
-                    .withName(ownerName)
-                    .withEmail(ownerName + "@test.openmetadata.org"));
+    User owner = UserTestFactory.createUser(ns, "dc_owner");
     EntityReference ownerRef = owner.getEntityReference();
 
     contract.setOwners(List.of(ownerRef));
@@ -89,14 +81,7 @@ class DataContractSearchIndexIT {
   @Test
   void addResult_keepsOwnersInSearchDoc(TestNamespace ns) throws Exception {
     DataContract contract = createContract(ns);
-    String ownerName = ("dc_result_owner_" + ns.uniqueShortId()).toLowerCase(Locale.ROOT);
-    User owner =
-        SdkClients.adminClient()
-            .users()
-            .create(
-                new CreateUser()
-                    .withName(ownerName)
-                    .withEmail(ownerName + "@test.openmetadata.org"));
+    User owner = UserTestFactory.createUser(ns, "dc_result_owner");
     String ownerId = owner.getId().toString();
     contract.setOwners(List.of(owner.getEntityReference()));
     SdkClients.adminClient().dataContracts().update(contract.getId().toString(), contract);

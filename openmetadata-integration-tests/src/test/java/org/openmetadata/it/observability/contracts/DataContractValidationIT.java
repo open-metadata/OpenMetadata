@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -236,7 +237,8 @@ class DataContractValidationIT {
                 new Column()
                     .withName("name")
                     .withDataType(ColumnDataType.VARCHAR)
-                    .withDataLength(255)));
+                    .withDataLength(255),
+                new Column().withName("amount").withDataType(ColumnDataType.DOUBLE)));
 
     CreateDataContract request =
         new CreateDataContract()
@@ -249,7 +251,9 @@ class DataContractValidationIT {
                     new Column()
                         .withName("name")
                         .withDataType(ColumnDataType.VARCHAR)
-                        .withDataLength(255)));
+                        .withDataLength(255),
+                    // A different decimal type is still compatible.
+                    new Column().withName("amount").withDataType(ColumnDataType.NUMBER)));
 
     ContractValidation validation =
         SdkClients.adminClient().dataContracts().validateContract(request);
@@ -257,16 +261,11 @@ class DataContractValidationIT {
     assertNotNull(validation);
     assertTrue(validation.getValid());
     assertNotNull(validation.getSchemaValidation());
-    assertEquals(2, validation.getSchemaValidation().getTotal());
-    assertEquals(2, validation.getSchemaValidation().getPassed());
+    assertEquals(3, validation.getSchemaValidation().getTotal());
+    assertEquals(3, validation.getSchemaValidation().getPassed());
     assertEquals(0, validation.getSchemaValidation().getFailed());
-    // entityErrors/constraintErrors may be null or empty list depending on serialization
-    assertTrue(
-        validation.getEntityErrors() == null || validation.getEntityErrors().isEmpty(),
-        "Expected entityErrors to be null or empty");
-    assertTrue(
-        validation.getConstraintErrors() == null || validation.getConstraintErrors().isEmpty(),
-        "Expected constraintErrors to be null or empty");
+    assertEquals(List.of(), listOrEmpty(validation.getEntityErrors()));
+    assertEquals(List.of(), listOrEmpty(validation.getConstraintErrors()));
     assertEquals(
         404,
         assertThrows(

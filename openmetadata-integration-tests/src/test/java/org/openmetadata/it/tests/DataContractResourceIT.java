@@ -546,7 +546,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   @Test
-  void testDataContractCreatedByAndCreatedAt(TestNamespace ns) {
+  void testCreateStampsUpdatedByAndUpdatedAt(TestNamespace ns) {
     Table table = createTestTable(ns);
     CreateDataContract request =
         new CreateDataContract()
@@ -554,8 +554,8 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
             .withEntity(table.getEntityReference())
             .withDescription("Created fields test");
     DataContract contract = createEntity(request);
-    assertNotNull(contract.getUpdatedAt());
-    assertNotNull(contract.getUpdatedBy());
+    assertNotNull(contract.getUpdatedAt(), "updatedAt on create");
+    assertEquals("admin", contract.getUpdatedBy());
   }
 
   /** One contract field a PATCH sets, and what a fresh GET must then read back. */

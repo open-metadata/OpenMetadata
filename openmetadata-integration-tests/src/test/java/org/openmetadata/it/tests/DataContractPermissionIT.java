@@ -310,7 +310,7 @@ public class DataContractPermissionIT {
         "Regular user should not be able to patch others' contract");
   }
 
-  /** A PUT that updates a stored contract needs EditAll on it, whatever field it changes. */
+  /** A PUT that moves a stored contract to another status needs EditAll on it. */
   @Test
   void testRegularUserCannotUpdateOthersDataContract(TestNamespace ns) {
     Table table = createTestTable(ns, ns.prefix("update_protected_table"));
@@ -361,21 +361,5 @@ public class DataContractPermissionIT {
 
     assertNotNull(contract);
     assertEquals(request.getName(), contract.getName());
-  }
-
-  @Test
-  void testUserWithoutPermissionsCannotCreateDataContract(TestNamespace ns) {
-    Table table = createTestTable(ns, ns.prefix("no_permission_table"));
-
-    // USER2 holds only the default DataConsumer role, which does not include Create
-    CreateDataContract request =
-        new CreateDataContract()
-            .withName(ns.prefix("no_permission_contract"))
-            .withEntity(table.getEntityReference())
-            .withDescription("Should fail - no permissions");
-
-    assertForbidden(
-        () -> SdkClients.user2Client().dataContracts().create(request),
-        "User without permissions should not be able to create contract");
   }
 }

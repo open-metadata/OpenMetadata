@@ -18,9 +18,9 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -190,7 +190,8 @@ class DataContractWritesIT {
         new CreateDataContract()
             .withName(ns.prefix("remove_reviewers"))
             .withEntity(table.getEntityReference())
-            .withReviewers(List.of(SharedEntities.get().USER1_REF));
+            .withReviewers(
+                List.of(UserTestFactory.createUser(ns, "reviewer").getEntityReference()));
 
     DataContract contract = SdkClients.adminClient().dataContracts().create(request);
     assertNotNull(contract.getReviewers());

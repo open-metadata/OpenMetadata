@@ -254,43 +254,15 @@ public class DataContractOdcsExportIT {
     assertEquals("required_id", exported.at("/schema/0/properties/0/quality/0/name").asText());
   }
 
+  /** Document fields OpenMetadata does not model come back unchanged from every export route. */
   @Test
-  void testGenericODCSMetadataSurvivesImportUpdateAndBothYamlExports(TestNamespace ns)
-      throws Exception {
+  void testGenericODCSMetadataSurvivesImportAndEveryExportRoute(TestNamespace ns) throws Exception {
     Table table = table(ns);
-    String yaml =
-        """
-        apiVersion: v3.1.0
-        kind: DataContract
-        id: %s
-        name: %s
-        version: '1.0.0'
-        status: active
-        customProperties:
-          - property: enabled
-            value: false
-          - property: externalSection
-            value:
-              nested: [1, null, false, {unknown: preserved}]
-              preciseAmount: 1234567890.1234567890123456789
-        schema:
-          - name: %s
-            logicalType: object
-            properties:
-              - name: email
-                logicalType: string
-                physicalType: VARCHAR
-                primaryKeyPosition: 2
-                customProperties:
-                  - property: externalSettings
-                    value: {settings: [true, 1.25]}
-        """
-            .formatted(UUID.randomUUID(), ns.prefix("generic_odcs"), table.getName());
+    String yaml = genericOdcsYaml(ns, table);
     DataContract imported =
         SdkClients.adminClient()
             .dataContracts()
             .importFromODCSYaml(yaml, table.getId(), "table", false);
-    assertNotNull(imported.getOdcsPreservedFields());
 
     YAMLMapper mapper = new YAMLMapper();
     JsonNode original = mapper.readTree(yaml);
@@ -323,7 +295,18 @@ public class DataContractOdcsExportIT {
     assertEquals(
         original.at("/schema/0/properties/0/customProperties"),
         mapper.valueToTree(jsonById).at("/schema/0/properties/0/customProperties"));
+  }
 
+  /** A PUT that sends empty odcsPreservedFields clears them from later exports. */
+  @Test
+  void testPutWithEmptyPreservedFieldsClearsThemFromTheExport(TestNamespace ns) throws Exception {
+    Table table = table(ns);
+    DataContract imported =
+        SdkClients.adminClient()
+            .dataContracts()
+            .importFromODCSYaml(genericOdcsYaml(ns, table), table.getId(), "table", false);
+    assertNotNull(imported.getOdcsPreservedFields(), "the import stored no preserved fields");
+    YAMLMapper mapper = new YAMLMapper();
     CreateDataContract clear =
         new CreateDataContract()
             .withName(imported.getName())
@@ -333,7 +316,48 @@ public class DataContractOdcsExportIT {
     DataContract cleared = SdkClients.adminClient().dataContracts().createOrUpdate(clear);
     JsonNode exported =
         mapper.readTree(SdkClients.adminClient().dataContracts().exportToODCSYaml(cleared.getId()));
-    assertFalse(exported.has("customProperties"));
+    assertFalse(exported.has("customProperties"), exported::toString);
+  }
+
+  /** The ODCS export answers 400 to a version it does not publish. */
+  @Test
+  void testOdcsExportRejectsAnUnknownVersion(TestNamespace ns) {
+    DataContract contract = ownContract(ns, table(ns), "unknown_version");
+
+    OpenMetadataException error =
+        assertThrows(OpenMetadataException.class, () -> exportOdcs(contract, "v99.0.0"));
+
+    assertEquals(400, error.getStatusCode(), error::getMessage);
+  }
+
+  private static String genericOdcsYaml(TestNamespace ns, Table table) {
+    return """
+        apiVersion: v3.1.0
+        kind: DataContract
+        id: %s
+        name: %s
+        version: '1.0.0'
+        status: active
+        customProperties:
+          - property: enabled
+            value: false
+          - property: externalSection
+            value:
+              nested: [1, null, false, {unknown: preserved}]
+              preciseAmount: 1234567890.1234567890123456789
+        schema:
+          - name: %s
+            logicalType: object
+            properties:
+              - name: email
+                logicalType: string
+                physicalType: VARCHAR
+                primaryKeyPosition: 2
+                customProperties:
+                  - property: externalSettings
+                    value: {settings: [true, 1.25]}
+        """
+        .formatted(UUID.randomUUID(), ns.prefix("generic_odcs"), table.getName());
   }
 
   @Test

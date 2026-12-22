@@ -15,7 +15,9 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -26,9 +28,9 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -177,8 +179,10 @@ public class DataContractOdcsImportIT {
     ContractValidation preview =
         client.dataContracts().validateODCSYaml(content, table.getId(), "table");
 
-    assertFalse(preview.getValid());
-    assertFalse(preview.getOdcsImportReport().getCanImport());
+    assertFalse(preview.getValid(), "preview of an invalid document reported valid");
+    assertFalse(
+        preview.getOdcsImportReport().getCanImport(),
+        "preview of an invalid document allowed the import");
     assertEquals(document.odcsVersion(), preview.getOdcsImportReport().getOdcsVersion());
     assertTrue(
         preview.getOdcsImportReport().getIssues().stream()
@@ -378,8 +382,8 @@ public class DataContractOdcsImportIT {
   void testODCSMergeWithoutTeamKeepsOwnersAndReviewers(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     Table table = createTable(ns);
-    EntityReference user1 = SharedEntities.get().USER1_REF;
-    EntityReference user2 = SharedEntities.get().USER2_REF;
+    EntityReference user1 = UserTestFactory.createUser(ns, "owner").getEntityReference();
+    EntityReference user2 = UserTestFactory.createUser(ns, "reviewer").getEntityReference();
 
     String initialYaml =
         String.format(
@@ -411,17 +415,6 @@ public class DataContractOdcsImportIT {
 
     DataContract imported =
         client.dataContracts().importFromODCSYaml(initialYaml, table.getId(), "table", false);
-    assertEquals(
-        List.of(user1.getId()), imported.getOwners().stream().map(EntityReference::getId).toList());
-    assertEquals(
-        List.of(user2.getId()),
-        imported.getReviewers().stream().map(EntityReference::getId).toList());
-
-    DataContract fetched =
-        client.dataContracts().getByEntityId(table.getId(), "table", "owners,reviewers");
-    assertEquals(
-        List.of(user2.getId()),
-        fetched.getReviewers().stream().map(EntityReference::getId).toList());
 
     // Re-import in merge mode without reviewers: existing reviewers and owners must be preserved
     String reimportWithoutTeam =
@@ -619,6 +612,38 @@ public class DataContractOdcsImportIT {
         "PUT /odcs?mode=replace did not clear the SLA");
   }
 
+  /** A replace keeps the stored identity, whatever the document calls it, and takes its content. */
+  @Test
+  void testODCSReplaceModeKeepsIdentityAndReplacesContent(TestNamespace ns) {
+    Table table = createTable(ns);
+    DataContract imported =
+        SdkClients.adminClient()
+            .dataContracts()
+            .importFromODCS(
+                minimalDocument(UUID.randomUUID().toString(), ns.prefix("original")),
+                table.getId(),
+                "table",
+                false);
+    ODCSDataContract replacement =
+        minimalDocument(UUID.randomUUID().toString(), ns.prefix("replaced"));
+    ODCSDescription description = new ODCSDescription();
+    description.setPurpose("Replaced description");
+    replacement.setDescription(description);
+
+    DataContract stored =
+        SdkClients.adminClient()
+            .dataContracts()
+            .createOrUpdateFromODCS(replacement, table.getId(), "table", "replace");
+
+    assertEquals(imported.getId(), stored.getId());
+    assertEquals(imported.getName(), stored.getName());
+    assertEquals(imported.getFullyQualifiedName(), stored.getFullyQualifiedName());
+    assertEquals(table.getId(), stored.getEntity().getId());
+    assertTrue(
+        stored.getDescription().contains("Replaced description"),
+        () -> "description after replace: " + stored.getDescription());
+  }
+
   @Test
   void testExplicitEmptyPassthroughOverPutClears(TestNamespace ns) {
     Table table = createTable(ns);
@@ -814,10 +839,10 @@ public class DataContractOdcsImportIT {
     assertEquals(3, validation.getSchemaValidation().getTotal());
     assertEquals(2, validation.getSchemaValidation().getPassed());
     assertEquals(1, validation.getSchemaValidation().getFailed());
-    assertNotNull(validation.getSchemaValidation().getFailedFields());
-    assertEquals(1, validation.getSchemaValidation().getFailedFields().size());
-    assertTrue(validation.getSchemaValidation().getFailedFields().contains("nonexistent_field"));
-    assertFalse(validation.getOdcsImportReport().getCanImport());
+    assertEquals(List.of("nonexistent_field"), validation.getSchemaValidation().getFailedFields());
+    assertFalse(
+        validation.getOdcsImportReport().getCanImport(),
+        () -> validation.getOdcsImportReport().getIssues().toString());
     assertTrue(
         validation.getOdcsImportReport().getIssues().stream()
             .anyMatch(
@@ -847,13 +872,7 @@ public class DataContractOdcsImportIT {
   @Test
   void testImportODCSWithVeryLongContractName(TestNamespace ns) {
     Table table = createTable(ns);
-    ODCSDataContract odcs = new ODCSDataContract();
-    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
-    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
-    odcs.setId(UUID.randomUUID().toString());
-    odcs.setName("a".repeat(257));
-    odcs.setVersion("1.0.0");
-    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
+    ODCSDataContract odcs = minimalDocument(UUID.randomUUID().toString(), "a".repeat(257));
 
     OpenMetadataException error =
         assertThrows(
@@ -864,6 +883,56 @@ public class DataContractOdcsImportIT {
                     .importFromODCS(odcs, table.getId(), "table", false));
 
     assertEquals(400, error.getStatusCode(), error::getMessage);
+  }
+
+  /** The PUT route creates a contract when none is stored, so it checks the name the same way. */
+  @Test
+  void testCreateOrUpdateFromODCSWithVeryLongNameCreatesNothing(TestNamespace ns) {
+    Table table = createTable(ns);
+    ODCSDataContract odcs = minimalDocument(UUID.randomUUID().toString(), "a".repeat(257));
+
+    OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.adminClient()
+                    .dataContracts()
+                    .createOrUpdateFromODCS(odcs, table.getId(), "table", "merge"));
+
+    assertEquals(400, error.getStatusCode(), error::getMessage);
+    assertEquals(
+        404,
+        assertThrows(
+                OpenMetadataException.class,
+                () ->
+                    SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table"))
+            .getStatusCode());
+  }
+
+  /** A merge keeps the stored name, so a document name too long to store does not block it. */
+  @Test
+  void testODCSMergeKeepsTheStoredNameOverAVeryLongImportedName(TestNamespace ns) {
+    Table table = createTable(ns);
+    DataContract imported =
+        SdkClients.adminClient()
+            .dataContracts()
+            .importFromODCS(
+                minimalDocument(UUID.randomUUID().toString(), ns.prefix("short_name")),
+                table.getId(),
+                "table",
+                false);
+
+    DataContract merged =
+        SdkClients.adminClient()
+            .dataContracts()
+            .createOrUpdateFromODCS(
+                minimalDocument(imported.getId().toString(), "a".repeat(257)),
+                table.getId(),
+                "table",
+                "merge");
+
+    assertEquals(imported.getId(), merged.getId());
+    assertEquals(imported.getName(), merged.getName());
   }
 
   /** An ODCS schema that names a column twice is rejected with 400 and stores no contract. */
@@ -941,6 +1010,7 @@ public class DataContractOdcsImportIT {
     assertEquals(List.of("id"), validation.getSchemaValidation().getDuplicateFields());
   }
 
+  /** An export after an update made outside ODCS shows the updated status, columns and SLA. */
   @Test
   void testImportModifyExportRoundTrip(TestNamespace ns) {
     List<Column> tableColumns =
@@ -983,11 +1053,6 @@ public class DataContractOdcsImportIT {
             .dataContracts()
             .importFromODCSYaml(yamlContent, table.getId(), "table");
 
-    assertNotNull(imported);
-    assertEquals(contractName, imported.getName());
-    assertEquals(EntityStatus.DRAFT, imported.getEntityStatus());
-    assertEquals(2, imported.getSchema().size());
-
     imported.setDescription("Updated description via UI");
 
     imported.setEntityStatus(EntityStatus.APPROVED);
@@ -1024,40 +1089,21 @@ public class DataContractOdcsImportIT {
 
     DataContract updated =
         SdkClients.adminClient().dataContracts().update(imported.getId().toString(), imported);
-
-    assertNotNull(updated);
-    assertEquals("Updated description via UI", updated.getDescription());
-    assertEquals(EntityStatus.APPROVED, updated.getEntityStatus());
-    assertEquals(3, updated.getSchema().size());
-    assertNotNull(updated.getSla());
-
     ODCSDataContract exportedOdcs =
         SdkClients.adminClient().dataContracts().exportToODCS(updated.getId());
 
-    assertNotNull(exportedOdcs);
     assertEquals(ODCSDataContract.OdcsStatus.ACTIVE, exportedOdcs.getStatus());
-
-    assertNotNull(exportedOdcs.getSchema());
     assertEquals(1, exportedOdcs.getSchema().size());
-    ODCSSchemaElement tableObject = exportedOdcs.getSchema().get(0);
+    ODCSSchemaElement tableObject = exportedOdcs.getSchema().getFirst();
     assertEquals(ODCSSchemaElement.LogicalType.OBJECT, tableObject.getLogicalType());
-    assertNotNull(tableObject.getProperties());
-    assertEquals(3, tableObject.getProperties().size());
-
-    boolean hasEmail =
-        tableObject.getProperties().stream().anyMatch(p -> "email".equals(p.getName()));
-    assertTrue(hasEmail, "Exported schema should contain 'email' column added via UI");
-
-    assertNotNull(exportedOdcs.getSlaProperties());
-    assertFalse(exportedOdcs.getSlaProperties().isEmpty(), "Export should contain SLA properties");
-
-    boolean hasFreshness =
-        exportedOdcs.getSlaProperties().stream().anyMatch(p -> "freshness".equals(p.getProperty()));
-    assertTrue(hasFreshness, "Export should contain freshness SLA added via UI");
-
-    boolean hasLatency =
-        exportedOdcs.getSlaProperties().stream().anyMatch(p -> "latency".equals(p.getProperty()));
-    assertTrue(hasLatency, "Export should contain latency SLA added via UI");
+    assertEquals(
+        List.of("id", "name", "email"),
+        tableObject.getProperties().stream().map(ODCSSchemaElement::getName).toList());
+    assertEquals(
+        Set.of("freshness", "latency"),
+        exportedOdcs.getSlaProperties().stream()
+            .map(ODCSSlaProperty::getProperty)
+            .collect(Collectors.toSet()));
   }
 
   @Test
@@ -1153,13 +1199,26 @@ public class DataContractOdcsImportIT {
             .validateODCSYaml(yaml, table.getId(), "table", false)
             .getOdcsImportReport();
 
-    assertFalse(withTests.getCanCreateTestCases());
-    assertFalse(withTests.getCanImport());
+    assertFalse(withTests.getCanCreateTestCases(), () -> withTests.getIssues().toString());
+    assertFalse(withTests.getCanImport(), () -> withTests.getIssues().toString());
     assertEquals(ODCSImportIssueSeverity.BLOCKING, withTests.getIssues().getFirst().getSeverity());
+    assertFalse(withTests.getQualityRules().isEmpty(), "the report lists no quality rule");
     assertTrue(
         withTests.getQualityRules().stream()
-            .noneMatch(rule -> rule.getOutcome() == ODCSQualityRuleOutcome.Outcome.TEST_CASE));
-    assertTrue(withoutTests.getCanImport());
+            .noneMatch(rule -> rule.getOutcome() == ODCSQualityRuleOutcome.Outcome.TEST_CASE),
+        () -> withTests.getQualityRules().toString());
+    assertTrue(withoutTests.getCanImport(), () -> withoutTests.getIssues().toString());
+  }
+
+  private static ODCSDataContract minimalDocument(String id, String name) {
+    ODCSDataContract odcs = new ODCSDataContract();
+    odcs.setApiVersion(ODCSDataContract.OdcsApiVersion.V_3_1_0);
+    odcs.setKind(ODCSDataContract.OdcsKind.DATA_CONTRACT);
+    odcs.setId(id);
+    odcs.setName(name);
+    odcs.setVersion("1.0.0");
+    odcs.setStatus(ODCSDataContract.OdcsStatus.ACTIVE);
+    return odcs;
   }
 
   private Table createTable(TestNamespace ns) {

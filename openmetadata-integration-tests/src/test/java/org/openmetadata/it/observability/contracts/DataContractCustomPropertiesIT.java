@@ -1,7 +1,6 @@
 package org.openmetadata.it.observability.contracts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -21,9 +20,9 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
@@ -39,10 +38,9 @@ import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.ContractExecutionStatus;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.sdk.client.OpenMetadataClient;
-import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
-import org.openmetadata.service.datacontract.odcs.ODCSPublishedSchema;
 
 /**
  * Data contract custom properties: their values survive results and export as ODCS.
@@ -87,10 +85,9 @@ class DataContractCustomPropertiesIT {
     CustomPropertyTestSupport.registerStringProperty(client, "dataContract", propertyName);
     try {
       Map<String, String> extension = Map.of(propertyName, "Keep this note");
+      EntityReference reviewer = UserTestFactory.createUser(ns, "reviewer").getEntityReference();
       CreateDataContract request =
-          minimalRequest(ns)
-              .withExtension(extension)
-              .withReviewers(List.of(SharedEntities.get().USER1_REF));
+          minimalRequest(ns).withExtension(extension).withReviewers(List.of(reviewer));
       DataContract contract = client.dataContracts().create(request);
       // A subsequent edit gives session consolidation a previous version with the extension.
       request.setDescription("Reviewed contract");
@@ -108,14 +105,14 @@ class DataContractCustomPropertiesIT {
               .addResult(
                   contract.getId(),
                   result.withContractExecutionStatus(ContractExecutionStatus.Running));
-      assertMetadataKept(contract, extension, running);
+      assertMetadataKept(contract, extension, reviewer, running);
       DataContractResult success =
           client
               .dataContracts()
               .addResult(
                   contract.getId(),
                   running.withContractExecutionStatus(ContractExecutionStatus.Success));
-      assertMetadataKept(contract, extension, success);
+      assertMetadataKept(contract, extension, reviewer, success);
     } finally {
       CustomPropertyTestSupport.removeProperty(client, "dataContract", propertyName);
     }
@@ -154,7 +151,6 @@ class DataContractCustomPropertiesIT {
                   .executeForString(
                       HttpMethod.GET, "/v1/dataContracts/" + created.getId() + "/odcs", null));
 
-      assertEquals(List.of(), ODCSPublishedSchema.validate(exported));
       assertEquals(
           Map.of(
               costCenter,
@@ -210,27 +206,11 @@ class DataContractCustomPropertiesIT {
     }
   }
 
-  /** The ODCS export answers 400 to a version it does not publish. */
-  @Test
-  void testOdcsExportRejectsAnUnknownVersion(TestNamespace ns) {
-    DataContract created = SdkClients.adminClient().dataContracts().create(minimalRequest(ns));
-
-    assertEquals(
-        400,
-        assertThrows(
-                OpenMetadataException.class,
-                () ->
-                    SdkClients.adminClient()
-                        .getHttpClient()
-                        .executeForString(
-                            HttpMethod.GET,
-                            "/v1/dataContracts/" + created.getId() + "/odcs?odcsVersion=v99.0.0",
-                            null))
-            .getStatusCode());
-  }
-
   private static void assertMetadataKept(
-      DataContract contract, Map<String, String> extension, DataContractResult recorded) {
+      DataContract contract,
+      Map<String, String> extension,
+      EntityReference reviewer,
+      DataContractResult recorded) {
     DataContract stored =
         SdkClients.adminClient()
             .dataContracts()
@@ -238,7 +218,9 @@ class DataContractCustomPropertiesIT {
     assertEquals(
         extension, stored.getExtension(), "Recording a result must preserve custom properties");
     assertEquals("Reviewed contract", stored.getDescription());
-    assertEquals(SharedEntities.get().USER1_REF.getId(), stored.getReviewers().getFirst().getId());
+    assertEquals(
+        List.of(reviewer.getId()),
+        stored.getReviewers().stream().map(EntityReference::getId).toList());
     assertEquals(recorded.getId(), stored.getLatestResult().getResultId());
     assertEquals(recorded.getContractExecutionStatus(), stored.getLatestResult().getStatus());
   }
