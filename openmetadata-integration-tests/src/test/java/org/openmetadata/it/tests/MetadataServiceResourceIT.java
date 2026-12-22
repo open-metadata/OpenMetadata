@@ -22,9 +22,11 @@ import org.openmetadata.schema.api.services.CreateMetadataService.MetadataServic
 import org.openmetadata.schema.entity.services.MetadataConnection;
 import org.openmetadata.schema.entity.services.MetadataService;
 import org.openmetadata.schema.entity.services.ServiceAttributes;
+import org.openmetadata.schema.security.credentials.AWSCredentials;
 import org.openmetadata.schema.services.connections.metadata.AmundsenConnection;
 import org.openmetadata.schema.services.connections.metadata.AtlasConnection;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
+import org.openmetadata.schema.services.connections.metadata.SMUSConnection;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -285,6 +287,40 @@ public class MetadataServiceResourceIT
     final AmundsenConnection botConn =
         JsonUtils.convertValue(asBot.getConnection().getConfig(), AmundsenConnection.class);
     assertEquals("test", botConn.getPassword());
+  }
+
+  /**
+   * The server finds a connection's class from its service type name, so an SMUS connection is only
+   * stored and masked when the type and the schema's javaType agree.
+   */
+  @Test
+  void smusConnection_awsSecretMaskedForEditor_fullForBot(TestNamespace ns) {
+    final CreateMetadataService request =
+        new CreateMetadataService()
+            .withName(ns.prefix("smus"))
+            .withServiceType(MetadataServiceType.SMUS)
+            .withConnection(
+                new MetadataConnection()
+                    .withConfig(
+                        new SMUSConnection()
+                            .withDomainIdentifier("dzd_abc123def456")
+                            .withAwsConfig(
+                                new AWSCredentials()
+                                    .withAwsRegion("us-east-1")
+                                    .withAwsAccessKeyId("test-key")
+                                    .withAwsSecretAccessKey("test-secret"))));
+    final String fqn = createEntity(request).getFullyQualifiedName();
+
+    final MetadataService asEditor = SdkClients.adminClient().metadataServices().getByName(fqn);
+    final SMUSConnection editorConn =
+        JsonUtils.convertValue(asEditor.getConnection().getConfig(), SMUSConnection.class);
+    assertEquals(MASKED, editorConn.getAwsConfig().getAwsSecretAccessKey());
+    assertEquals("dzd_abc123def456", editorConn.getDomainIdentifier());
+
+    final MetadataService asBot = SdkClients.botClient().metadataServices().getByName(fqn);
+    final SMUSConnection botConn =
+        JsonUtils.convertValue(asBot.getConnection().getConfig(), SMUSConnection.class);
+    assertEquals("test-secret", botConn.getAwsConfig().getAwsSecretAccessKey());
   }
 
   /**
