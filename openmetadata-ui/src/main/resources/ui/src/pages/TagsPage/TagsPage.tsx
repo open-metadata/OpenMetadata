@@ -107,6 +107,7 @@ const TagsPage = () => {
   const [editClassification, setEditClassification] =
     useState<Classification>();
   const classificationDetailsRef = useRef<ClassificationDetailsRef>(null);
+  const classificationRequestIdRef = useRef(0);
 
   const [deleteTags, setDeleteTags] = useState<DeleteTagsType>({
     data: undefined,
@@ -188,11 +189,20 @@ const TagsPage = () => {
   };
 
   const fetchCurrentClassification = async (fqn: string) => {
+    // The user can switch classification while a request is in flight: only the
+    // latest request may write the classification, its error and the loading state.
+    classificationRequestIdRef.current += 1;
+    const requestId = classificationRequestIdRef.current;
+    const isLatestRequest = () =>
+      requestId === classificationRequestIdRef.current;
     setIsClassificationLoading(true);
     try {
       const currentClassification = await getClassificationByName(fqn, {
         fields: tagClassBase.getClassificationFields(),
       });
+      if (!isLatestRequest()) {
+        return;
+      }
       if (currentClassification) {
         setClassifications((prevClassifications) =>
           prevClassifications.map((data) => {
@@ -211,17 +221,21 @@ const TagsPage = () => {
         showErrorToast(t('server.unexpected-response'));
       }
     } catch (err) {
-      const errMsg = getErrorText(
-        err as AxiosError,
-        t('server.entity-fetch-error', {
-          entity: t('label.tag-category-lowercase'),
-        })
-      );
-      showErrorToast(errMsg);
-      setClassificationError(errMsg);
-      setCurrentClassification(undefined);
+      if (isLatestRequest()) {
+        const errMsg = getErrorText(
+          err as AxiosError,
+          t('server.entity-fetch-error', {
+            entity: t('label.tag-category-lowercase'),
+          })
+        );
+        showErrorToast(errMsg);
+        setClassificationError(errMsg);
+        setCurrentClassification(undefined);
+      }
     } finally {
-      setIsClassificationLoading(false);
+      if (isLatestRequest()) {
+        setIsClassificationLoading(false);
+      }
     }
   };
 
@@ -801,7 +815,7 @@ const TagsPage = () => {
               data-testid="classification-nav">
               <NavList
                 activeUrl={getTagPath(
-                  currentClassification?.fullyQualifiedName
+                  currentClassification?.fullyQualifiedName ?? tagCategoryName
                 )}
                 className="tw:mt-0 tw:px-2 tw:lg:px-2"
                 items={classificationNavItems}
@@ -816,6 +830,7 @@ const TagsPage = () => {
       isLoading,
       classificationNavItems,
       currentClassification,
+      tagCategoryName,
       createClassificationPermission,
       handleClassificationDrawerOpen,
       classificationForm,
