@@ -1049,8 +1049,9 @@ public class TaskWorkflowHandler {
     } catch (Exception e) {
       LOG.error(
           "[TaskWorkflowHandler] Failed to apply entity changes for task '{}'", task.getId(), e);
-      if (TableConstraintSuggestion.isKeyRestricted(task)) {
-        // The task stays open: approving it must not report a constraint that was not added.
+      if (TableConstraintSuggestion.isKeyRestricted(task)
+          || task.getType() == TaskEntityType.StatusUpdate) {
+        // The task stays open: approving it must not report a change that was not applied.
         throw e;
       }
     }
@@ -1508,6 +1509,11 @@ public class TaskWorkflowHandler {
           task.getId(),
           e.getMessage(),
           e);
+      if (task.getType() == TaskEntityType.StatusUpdate) {
+        // The stage move is the entire resolution: approving it must not report a move that
+        // was not applied.
+        throw e;
+      }
     }
   }
 
