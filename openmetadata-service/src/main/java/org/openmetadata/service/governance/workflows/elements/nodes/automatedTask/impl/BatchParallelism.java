@@ -29,10 +29,11 @@ import org.openmetadata.service.util.PerRequestContextCleaner;
  * the same entity; a link listed twice shares the outcome of its single run.
  *
  * <p>Concurrency is bounded twice. A run uses at most {@link Budget#threads} threads, and every
- * entity's work, on a pool thread or on the calling thread, holds one of {@link Budget#permits},
- * which every run in the server shares. All batch nodes together therefore never run more entities
- * at once, nor hold more OpenMetadata database connections for them, than there are permits,
- * whatever number of workflow jobs Flowable runs at once. Each run starts its own pool, whose
+ * entity's work on a pool thread holds one of {@link Budget#permits}, which every run in the server
+ * shares. Work on the calling thread takes no permit: it uses the job's own connection. The pool
+ * threads of all batch nodes together therefore never run more entities at once, nor hold more
+ * OpenMetadata database connections, than there are permits, whatever number of workflow jobs
+ * Flowable runs at once. Each run starts its own pool, whose
  * threads wait for those permits. Pool threads take their connections from the workflow engine's
  * pool, which is sized for {@link #MAX_THREADS} of them, never from the pool API requests use.
  * Outside a running server, work runs on the calling thread.
@@ -74,7 +75,7 @@ public final class BatchParallelism {
     int threads = Math.min(budget.threads(), distinct.size());
     Map<String, Outcome<T>> outcomes =
         threads <= 1
-            ? runInline(distinct, work, budget.permits())
+            ? runInline(distinct, work)
             : runOnPool(nodeName, distinct, work, threads, budget.permits());
     return entityLinks.stream().map(outcomes::get).toList();
   }
@@ -84,17 +85,12 @@ public final class BatchParallelism {
     return OpenMetadataApplicationConfigHolder.isInitialized() ? SHARED : INLINE;
   }
 
+  // No permit: the work runs on the caller's connection, inside its transaction, and opens none.
+  // Waiting for a permit there would hold that transaction's row locks while blocked.
   private static <T> Map<String, Outcome<T>> runInline(
-      List<String> entityLinks, Function<String, T> work, Semaphore permits) {
+      List<String> entityLinks, Function<String, T> work) {
     Map<String, Outcome<T>> outcomes = new ConcurrentHashMap<>();
-    try {
-      for (String entityLink : entityLinks) {
-        outcomes.put(entityLink, attemptWithPermit(entityLink, work, permits));
-      }
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new IllegalStateException("Interrupted while running a batch node", e);
-    }
+    entityLinks.forEach(entityLink -> outcomes.put(entityLink, attempt(entityLink, work)));
     return outcomes;
   }
 

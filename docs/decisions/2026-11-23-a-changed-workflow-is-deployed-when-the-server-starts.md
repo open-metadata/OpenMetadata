@@ -1,9 +1,9 @@
 # A changed workflow is deployed when the server starts, so a migration only changes its row
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-23 (initial)
+- **Revisions:** v1 2026-11-23 (initial) · v2 2026-12-22 (`migrate` moves runs deployed before their nodes waited)
 - **Deciders:** Adrià Manero, Shreyansh Verma
-- **Guard:** `WorkflowStartupDeployIT`, `WorkflowBpmnStableAcrossJvmsTest`, `MigrationArchitectureTest`
+- **Guard:** `WorkflowStartupDeployIT`, `WorkflowWaitLoopUpgradeIT`, `WorkflowBpmnStableAcrossJvmsTest`, `MigrationArchitectureTest`
 - **Related:** ADR:2026-11-11-a-data-migration-carries-its-own-logic, ADR:2026-10-29-a-workflow-redeploy-deploys-before-it-drains, ADR:2026-11-20-suggestion-tasks-fall-back-through-every-owner-to-the-admins
 
 ## Context
@@ -44,3 +44,17 @@ iterates one, or that writes a random or time-based value, would deploy its work
 start. A save through the API deploys the definition as it was sent, and the database may return
 the keys of a map in it, such as a trigger filter for several entity types, in another order; such
 a workflow is deployed once more on the next start, and is left alone after that.
+
+## Amendment
+
+v2 2026-12-22. From 2.2 a node that waits for a pipeline, an app or a sink retry does so on a timer
+the node's diagram carries. A run started on a version built before that has no such timer, and its
+waiting node refuses it with "run it again". Deploying the new version on start leaves that run on
+its old version, so the `migrate` command, after its versioned steps, also moves it: for each
+workflow with an open run on a version without the timer, it deploys the workflow if it changed,
+without draining, and moves those runs to the latest version with Flowable's process instance
+migration (`WaitLoopUpgrade`). A workflow with no such run is not touched, so every later `migrate`
+reads only its open runs. A run Flowable cannot move is logged and left for the next `migrate`; it
+fails at its waiting node if it gets there first. A failure in one workflow does not stop the
+others or the command. This step can be removed once upgrades from a release before 2.2 are no
+longer supported.

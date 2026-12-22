@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.sink;
 
+import java.time.Duration;
 import java.util.List;
 import org.openmetadata.schema.EntityInterface;
 
@@ -96,6 +97,24 @@ public interface SinkProvider {
    */
   default SinkResult finishBatch(SinkContext context) {
     return SinkResult.builder().success(true).build();
+  }
+
+  /**
+   * How often the sink node writes again the entities this provider failed, each time after a wait
+   * on a timer rather than in the job. Never, by default.
+   */
+  default RetryPolicy retryPolicy() {
+    return RetryPolicy.NONE;
+  }
+
+  /** Up to {@code maxRetries} more passes, the first after {@code delaySeconds}, then doubling. */
+  record RetryPolicy(int maxRetries, int delaySeconds) {
+    public static final RetryPolicy NONE = new RetryPolicy(0, 0);
+
+    /** The wait before pass {@code attempt + 1}, capped at 8 times the first; at least 1 s. */
+    public Duration delayBefore(int attempt) {
+      return Duration.ofSeconds(Math.max(1, (long) delaySeconds << Math.min(attempt, 3)));
+    }
   }
 
   /**

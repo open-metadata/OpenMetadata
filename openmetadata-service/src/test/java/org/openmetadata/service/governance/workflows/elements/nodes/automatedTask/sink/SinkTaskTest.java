@@ -24,9 +24,12 @@ import java.util.List;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.FieldExtension;
 import org.flowable.bpmn.model.FlowElement;
+import org.flowable.bpmn.model.IntermediateCatchEvent;
 import org.flowable.bpmn.model.Process;
+import org.flowable.bpmn.model.SequenceFlow;
 import org.flowable.bpmn.model.ServiceTask;
 import org.flowable.bpmn.model.SubProcess;
+import org.flowable.bpmn.model.TimerEventDefinition;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.governance.workflows.WorkflowConfiguration;
 import org.openmetadata.schema.governance.workflows.elements.EdgeDefinition;
@@ -73,6 +76,20 @@ class SinkTaskTest {
         assertNotNull(
             subProcess.getFlowElement("testSink.executeSink"), "Should have execute sink task");
         assertNotNull(subProcess.getFlowElement("testSink.endEvent"), "Should have end event");
+        IntermediateCatchEvent wait =
+            (IntermediateCatchEvent) subProcess.getFlowElement("testSink.wait");
+        assertEquals(
+            "${variables:get('testSink_waitInterval')}",
+            ((TimerEventDefinition) wait.getEventDefinitions().getFirst()).getTimeDuration(),
+            "A retry waits on a timer as long as the delegate asks");
+        assertEquals(
+            "testSink.executeSink",
+            subProcess.getFlowElements().stream()
+                .filter(e -> e instanceof SequenceFlow f && f.getSourceRef().equals(wait.getId()))
+                .map(e -> ((SequenceFlow) e).getTargetRef())
+                .findFirst()
+                .orElse(null),
+            "The timer leads back to the sink");
         break;
       }
     }

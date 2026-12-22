@@ -16,10 +16,10 @@ import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.EntityStatus;
-import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.CreateTask;
@@ -72,9 +72,10 @@ public class SetGlossaryTermStatusImpl implements JavaDelegate {
 
   private void setStatus(
       DelegateExecution execution, String entityLinkValue, String user, String status) {
-    MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(entityLinkValue);
-    GlossaryTerm glossaryTerm = Entity.getEntity(entityLink, "", Include.ALL);
-    setStatus(execution, glossaryTerm, user, status);
+    WorkflowUnit.<GlossaryTerm>forSubject(
+        MessageParser.EntityLink.parse(entityLinkValue),
+        "",
+        glossaryTerm -> setStatus(execution, glossaryTerm, user, status));
   }
 
   private void setStatus(

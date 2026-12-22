@@ -19,6 +19,7 @@ import org.openmetadata.schema.governance.workflows.elements.nodes.automatedTask
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.governance.workflows.WorkflowExpressionValidator;
 import org.openmetadata.service.governance.workflows.elements.NodeInterface;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.WaitLoop;
 import org.openmetadata.service.governance.workflows.flowable.builders.EndEventBuilder;
 import org.openmetadata.service.governance.workflows.flowable.builders.FieldExtensionBuilder;
 import org.openmetadata.service.governance.workflows.flowable.builders.ServiceTaskBuilder;
@@ -76,7 +77,7 @@ public class CreateAndRunIngestionPipelineTask implements NodeInterface {
             getNamespacedVariableName(nodeDefinition.getName(), INGESTION_PIPELINE_ID_VARIABLE)));
     subProcess.addFlowElement(runIngestionPipelineIfNotNull);
 
-    subProcess.addFlowElement(new SequenceFlow(runIngestionPipeline.getId(), endEvent.getId()));
+    WaitLoop.add(subProcess, runIngestionPipeline, endEvent);
 
     SequenceFlow skipRunIngestionPipelineIfNull =
         new SequenceFlow(createIngestionPipeline.getId(), endEvent.getId());

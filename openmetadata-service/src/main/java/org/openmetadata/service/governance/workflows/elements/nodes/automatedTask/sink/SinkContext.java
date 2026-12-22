@@ -56,6 +56,9 @@ public class SinkContext {
   /** The name of the workflow that triggered this sink operation. */
   private String workflowName;
 
+  /** Shared by every pass of this run of the node; see {@code NodeRun#idempotencyKey}. */
+  private String idempotencyKey;
+
   /**
    * The Lombok builder; its {@code toString} prints the context it builds, which leaves out the
    * sink config.

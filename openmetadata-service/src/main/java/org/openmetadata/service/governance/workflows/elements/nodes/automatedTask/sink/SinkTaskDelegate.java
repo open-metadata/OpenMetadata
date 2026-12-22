@@ -14,23 +14,22 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.sink;
 
 import static org.openmetadata.service.governance.workflows.Workflow.ENTITY_LIST_VARIABLE;
-import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.FAILURE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
-import static org.openmetadata.service.governance.workflows.Workflow.RESULT_VARIABLE;
-import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.flowable.common.engine.api.delegate.Expression;
-import org.flowable.engine.delegate.BpmnError;
 import org.flowable.engine.delegate.DelegateExecution;
-import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -39,6 +38,8 @@ import org.openmetadata.service.governance.workflows.WorkflowStopRequests;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.sink.SubBatchPrefetcher.FetchedSubBatch;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.NodeRun;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.WaitingStep;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.secrets.WorkflowSinkSecrets;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
@@ -57,9 +58,12 @@ import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
  *
  * <p>When batchMode is enabled in the sink config, the trigger automatically configures single
  * execution mode (cardinality=1), ensuring only one workflow instance processes the entire batch.
+ *
+ * <p>The entities a pass fails are written again in a later pass, after a timer, as often as the
+ * provider's {@link SinkProvider#retryPolicy} allows. The node's outputs are set by the last pass.
  */
 @Slf4j
-public class SinkTaskDelegate implements JavaDelegate {
+public class SinkTaskDelegate extends WaitingStep {
 
   /** Sub-batches in a row that may write nothing before the remaining ones are skipped. */
   static final int MAX_CONSECUTIVE_FAILED_SUB_BATCHES = 3;
@@ -84,9 +88,13 @@ public class SinkTaskDelegate implements JavaDelegate {
   private Expression inputNamespaceMapExpr;
   private Expression failureHandledByBranchExpr;
 
+  /**
+   * One pass of the sink: writes the batch, or the entities the last pass failed, then either waits
+   * to write the ones it failed again, while the provider's retry policy allows, or ends the node.
+   */
   @Override
-  public void execute(DelegateExecution execution) {
-    WorkflowVariableHandler varHandler = new WorkflowVariableHandler(execution);
+  protected Pass pass(DelegateExecution execution, NodeRun nodeRun) {
+    WorkflowVariableHandler varHandler = nodeRun.variables();
     SinkProvider sinkProvider = null;
 
     try {
@@ -144,63 +152,33 @@ public class SinkTaskDelegate implements JavaDelegate {
               .timeoutSeconds(timeoutSeconds)
               .workflowExecutionId(execution.getProcessInstanceId())
               .workflowName(getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()))
+              .idempotencyKey(nodeRun.idempotencyKey())
               .build();
 
       SinkRun run;
-
-      // Determine execution mode: batch or single entity
-      if (batchMode && entityList != null) {
+      boolean batch = batchMode && entityList != null;
+      if (batch) {
         // Batch mode: process all entities at once (single workflow instance)
         String businessKey = execution.getProcessInstanceBusinessKey();
+        List<String> entityLinks =
+            nodeRun.retryAttempt() > 0 ? nodeRun.retryEntities() : entityList;
         run =
             executeBatchMode(
-                context, sinkProvider, entityList, () -> isStopRequested.test(businessKey));
+                context, sinkProvider, entityLinks, () -> isStopRequested.test(businessKey));
       } else {
         // Single entity mode: process one entity
-        run =
-            new SinkRun(
-                executeSingleEntityMode(context, sinkProvider, inputNamespaces, varHandler), false);
+        run = executeSingleEntityMode(context, sinkProvider, inputNamespaces, varHandler);
       }
-      SinkResult result = run.result();
-
-      // Set output variables
-      varHandler.setNodeVariable(
-          "syncResult", JsonUtils.pojoToJson(SinkResultSummary.from(result)));
-      varHandler.setNodeVariable("syncedCount", result.getSyncedCount());
-      varHandler.setNodeVariable("failedCount", result.getFailedCount());
-      varHandler.setNodeVariable("skippedCount", result.getSkippedCount());
-      // A stopped run reports failure as well: an edge leaves on the result value it names, and
-      // Flowable fails a node whose conditional edges match none.
-      varHandler.setNodeVariable(RESULT_VARIABLE, result.isSuccess() ? "success" : "failure");
-      varHandler.setFailure(!result.isSuccess());
-      if (!result.isSuccess() && !run.stopRequested() && !isFailureHandledByBranch(execution)) {
-        // Persisted so the trigger process, which owns the WorkflowInstance, can read it back
-        // through the call activity's output mapping; the transient flag above does not outlive
-        // this transaction. A failure the workflow routes to its own branch is not raised, nor is
-        // a stop an administrator asked for: the WorkflowInstance records that one itself.
-        varHandler.setGlobalVariable(FAILURE_VARIABLE, true);
-      }
-
+      SinkOutcome outcome =
+          SinkOutcome.of(
+              run,
+              nodeRun.retryAttempt(),
+              nodeRun.settled().orElse(null),
+              sinkProvider.retryPolicy(),
+              !isFailureHandledByBranch(execution));
       LOG.info(
-          "[{}] Sink completed: synced={}, failed={}, skipped={}, success={}, batchMode={}",
-          getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()),
-          result.getSyncedCount(),
-          result.getFailedCount(),
-          result.getSkippedCount(),
-          result.isSuccess(),
-          batchMode && entityList != null);
-
-    } catch (Exception exc) {
-      LOG.error(
-          "[{}] Sink operation failed: ",
-          getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()),
-          exc);
-      varHandler.setGlobalVariable(EXCEPTION_VARIABLE, ExceptionUtils.getStackTrace(exc));
-      // The BpmnError ends the run at the Error end event, so no failure branch ever runs for it.
-      // A periodic-batch trigger maps the exception to a variable its end state does not read; the
-      // persisted failure flag reaches it, as it does for a sink that completes failed.
-      varHandler.setGlobalVariable(FAILURE_VARIABLE, true);
-      throw new BpmnError(WORKFLOW_RUNTIME_EXCEPTION, exc.getMessage());
+          "[{}] Sink pass: {}, batchMode={}", context.getWorkflowName(), outcome.describe(), batch);
+      return outcome.applyTo(nodeRun);
     } finally {
       if (sinkProvider != null) {
         try {
@@ -209,6 +187,109 @@ public class SinkTaskDelegate implements JavaDelegate {
           LOG.warn("Error closing sink provider", e);
         }
       }
+    }
+  }
+
+  /**
+   * What a pass decided, applied to the node run as one value: wait and write again the entities
+   * it failed, or publish the node's outputs and end it.
+   */
+  sealed interface SinkOutcome {
+    Pass applyTo(NodeRun nodeRun);
+
+    String describe();
+
+    /**
+     * A failed pass is written again while retries remain, unless an administrator stopped it or a
+     * failure names no entity to write again. {@code settled} is what earlier passes settled.
+     */
+    static SinkOutcome of(
+        SinkRun run,
+        int attempt,
+        String settled,
+        SinkProvider.RetryPolicy retryPolicy,
+        boolean raisesFailure) {
+      boolean retry =
+          attempt < retryPolicy.maxRetries()
+              && !run.stopRequested()
+              && !run.failedLinks().isEmpty()
+              && run.failedLinks().size() == run.result().getFailedCount();
+      SinkOutcome outcome;
+      if (retry) {
+        outcome =
+            new Retry(
+                attempt + 1,
+                run.failedLinks(),
+                total(settled, SinkResultSummary.from(run.result()).settled()),
+                retryPolicy.delayBefore(attempt));
+      } else {
+        SinkResult result = total(settled, run.result());
+        outcome = new Publish(result, raisesFailure && !run.stopRequested() && !result.isSuccess());
+      }
+      return outcome;
+    }
+
+    /** The node's result so far: what earlier passes settled, if any, plus this pass. */
+    private static SinkResult total(String settled, SinkResult pass) {
+      SinkResult total = pass;
+      if (settled != null) {
+        SinkResultTotals totals = new SinkResultTotals();
+        totals.add(JsonUtils.readValue(settled, SinkResultSummary.class).settled());
+        totals.add(pass);
+        total = totals.toResult();
+      }
+      return total;
+    }
+  }
+
+  /** Waits {@code delay}, then writes {@code failedLinks} again as pass {@code attempt}. */
+  record Retry(int attempt, List<String> failedLinks, SinkResult settledSoFar, Duration delay)
+      implements SinkOutcome {
+    @Override
+    public Pass applyTo(NodeRun nodeRun) {
+      nodeRun.retry(
+          attempt, failedLinks, JsonUtils.pojoToJson(SinkResultSummary.from(settledSoFar)));
+      return new Pass.Wait(delay);
+    }
+
+    @Override
+    public String describe() {
+      return "writes %d failed entities again after %s".formatted(failedLinks.size(), delay);
+    }
+  }
+
+  /**
+   * Sets the node's outputs and ends it. {@code raisesFailure} persists the failure for the trigger
+   * process, which owns the WorkflowInstance and reads it back through the call activity's output
+   * mapping; the transient failure flag the node's result sets does not outlive this transaction.
+   * A failure the workflow routes to its own branch is not raised, nor is a stop an administrator
+   * asked for: the WorkflowInstance records that one itself.
+   */
+  record Publish(SinkResult result, boolean raisesFailure) implements SinkOutcome {
+    @Override
+    public Pass applyTo(NodeRun nodeRun) {
+      WorkflowVariableHandler varHandler = nodeRun.variables();
+      varHandler.setNodeVariable(
+          "syncResult", JsonUtils.pojoToJson(SinkResultSummary.from(result)));
+      varHandler.setNodeVariable("syncedCount", result.getSyncedCount());
+      varHandler.setNodeVariable("failedCount", result.getFailedCount());
+      varHandler.setNodeVariable("skippedCount", result.getSkippedCount());
+      if (raisesFailure) {
+        varHandler.setGlobalVariable(FAILURE_VARIABLE, true);
+      }
+      // A stopped run reports failure as well: an edge leaves on the result value it names, and
+      // Flowable fails a node whose conditional edges match none.
+      return new Pass.Done(result.isSuccess());
+    }
+
+    @Override
+    public String describe() {
+      return "completed: synced=%d, failed=%d, skipped=%d, success=%s"
+          .formatted(
+              result.getSyncedCount(),
+              result.getFailedCount(),
+              result.getSkippedCount(),
+              result.isSuccess());
     }
   }
 
@@ -258,13 +339,13 @@ public class SinkTaskDelegate implements JavaDelegate {
       progress.skip(cursor.remaining());
     }
     progress.record(finishBatch(context, sinkProvider));
-    return new SinkRun(progress.toResult(), progress.wasStopRequested());
+    return new SinkRun(progress.toResult(), progress.wasStopRequested(), progress.failedLinks);
   }
 
   private static SubBatchOutcome finishBatch(SinkContext context, SinkProvider sinkProvider) {
     SinkResult finished = sinkProvider.finishBatch(context);
     boolean writeFailed = !finished.isSuccess() && finished.getSyncedCount() == 0;
-    return new SubBatchOutcome(finished, List.of(), writeFailed);
+    return new SubBatchOutcome(finished, List.of(), writeFailed, List.of());
   }
 
   private static void prefetchNext(
@@ -288,7 +369,26 @@ public class SinkTaskDelegate implements JavaDelegate {
         entities.isEmpty()
             ? !subBatch.fetchErrors().isEmpty()
             : madeNoProgress(written, entities.size());
-    return new SubBatchOutcome(written, subBatch.fetchErrors(), writeFailed);
+    return new SubBatchOutcome(
+        written, subBatch.fetchErrors(), writeFailed, failedLinks(subBatch, written));
+  }
+
+  /** Links of the sub-batch's entities that failed to load, or that the provider failed. */
+  private static List<String> failedLinks(FetchedSubBatch subBatch, SinkResult written) {
+    List<String> failed = new ArrayList<>(namedIn(subBatch.fetchErrors())); // named by link
+    Set<String> notWritten = namedIn(written.getErrors());
+    for (int i = 0; i < subBatch.entities().size(); i++) {
+      if (notWritten.contains(subBatch.entities().get(i).getFullyQualifiedName())) {
+        failed.add(subBatch.loadedLinks().get(i));
+      }
+    }
+    return failed;
+  }
+
+  private static Set<String> namedIn(List<SinkResult.SinkError> errors) {
+    return Optional.ofNullable(errors).orElse(List.of()).stream()
+        .map(SinkResult.SinkError::getEntityFqn)
+        .collect(Collectors.toSet());
   }
 
   private static SinkResult writeEntities(
@@ -374,15 +474,21 @@ public class SinkTaskDelegate implements JavaDelegate {
     }
   }
 
-  /** Result of a sink run; {@code stopRequested} means an administrator stopped it part-way. */
-  private record SinkRun(SinkResult result, boolean stopRequested) {}
+  /**
+   * Result of a sink pass; {@code stopRequested} means an administrator stopped it part-way, and
+   * {@code failedLinks} are the entities it did not sync.
+   */
+  record SinkRun(SinkResult result, boolean stopRequested, List<String> failedLinks) {}
 
   /**
    * Result of one sub-batch; {@code writeFailed} means none of its entities was synced: the provider
    * failed all of them, or none could be loaded.
    */
   private record SubBatchOutcome(
-      SinkResult written, List<SinkResult.SinkError> fetchErrors, boolean writeFailed) {}
+      SinkResult written,
+      List<SinkResult.SinkError> fetchErrors,
+      boolean writeFailed,
+      List<String> failedLinks) {}
 
   /**
    * Running totals for a batch execution, see {@link SinkResultTotals}, and whether it should stop
@@ -392,6 +498,7 @@ public class SinkTaskDelegate implements JavaDelegate {
     private final String workflowName;
     private final BooleanSupplier isStopRequested;
     private final SinkResultTotals totals = new SinkResultTotals();
+    private final List<String> failedLinks = new ArrayList<>();
     private int consecutiveFailedSubBatches;
     private String stopReason;
 
@@ -403,6 +510,7 @@ public class SinkTaskDelegate implements JavaDelegate {
     void record(SubBatchOutcome outcome) {
       totals.add(outcome.written());
       totals.addFailures(outcome.fetchErrors());
+      failedLinks.addAll(outcome.failedLinks());
       consecutiveFailedSubBatches = outcome.writeFailed() ? consecutiveFailedSubBatches + 1 : 0;
     }
 
@@ -431,6 +539,7 @@ public class SinkTaskDelegate implements JavaDelegate {
     }
 
     void skip(List<String> subBatch) {
+      failedLinks.addAll(subBatch);
       String message = "Not synced: %s".formatted(stopReason);
       totals.addFailures(
           subBatch.stream()
@@ -449,7 +558,7 @@ public class SinkTaskDelegate implements JavaDelegate {
   }
 
   /** Execute sink in single entity mode - process one entity at a time. */
-  private SinkResult executeSingleEntityMode(
+  private SinkRun executeSingleEntityMode(
       SinkContext context,
       SinkProvider sinkProvider,
       InputNamespaces inputNamespaces,
@@ -470,7 +579,7 @@ public class SinkTaskDelegate implements JavaDelegate {
         context.getWorkflowName(),
         entity.getFullyQualifiedName());
 
-    // Execute single entity write
-    return sinkProvider.write(context, entity);
+    SinkResult result = sinkProvider.write(context, entity);
+    return new SinkRun(result, false, result.isSuccess() ? List.of() : List.of(relatedEntityValue));
   }
 }

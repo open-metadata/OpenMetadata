@@ -17,10 +17,10 @@ import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.AssetCertification;
-import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -74,8 +74,10 @@ public class SetEntityCertificationImpl implements JavaDelegate {
 
   private void certify(String entityLinkValue, String user, String certification) {
     MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(entityLinkValue);
-    EntityInterface<?> entity = Entity.getEntity(entityLink, "certification", Include.ALL);
-    setStatus(entity, entityLink.getEntityType(), user, certification);
+    WorkflowUnit.<EntityInterface<?>>forSubject(
+        entityLink,
+        "certification",
+        entity -> setStatus(entity, entityLink.getEntityType(), user, certification));
   }
 
   private void setStatus(

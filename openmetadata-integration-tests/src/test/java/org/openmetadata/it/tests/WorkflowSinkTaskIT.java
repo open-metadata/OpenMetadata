@@ -905,18 +905,43 @@ public class WorkflowSinkTaskIT extends BaseWorkflowDefinitionIT {
     CapturingSink sink = new CapturingSink();
     registry.register(BLOCKING_SINK_TYPE, config -> sink);
     try {
-      syncTagsThatMatchTheCondition(sink);
+      Set<String> goldTags = syncGoldTags("tCond");
+      assertEquals(goldTags, Set.copyOf(sink.writtenFqns()));
+      assertEquals(goldTags.size(), sink.writtenFqns().size(), "each tag is written once");
     } finally {
       registry.unregister(BLOCKING_SINK_TYPE);
     }
   }
 
-  private void syncTagsThatMatchTheCondition(CapturingSink sink) throws Exception {
+  /**
+   * A batch sink whose provider fails an entity writes it again after a timer, in a pass of its
+   * own, and the run finishes once it is written.
+   */
+  @Test
+  void test_batchSinkWritesTheEntitiesItFailedAgainAfterATimer() throws Exception {
+    SinkProviderRegistry registry = SinkProviderRegistry.getInstance();
+    assertFalse(
+        registry.isRegistered(BLOCKING_SINK_TYPE),
+        "the test replaces the %s sink provider and could not restore it"
+            .formatted(BLOCKING_SINK_TYPE));
+    FailsFirstWriteSink sink = new FailsFirstWriteSink();
+    registry.register(BLOCKING_SINK_TYPE, config -> sink);
+    try {
+      Set<String> goldTags = syncGoldTags("tRetry");
+      assertEquals(goldTags, Set.copyOf(sink.writtenFqns()));
+      assertEquals(2 * goldTags.size(), sink.writtenFqns().size(), "each tag is written twice");
+    } finally {
+      registry.unregister(BLOCKING_SINK_TYPE);
+    }
+  }
+
+  /** Runs a periodic batch over five tags whose sink takes the two gold ones; returns those. */
+  private Set<String> syncGoldTags(String workflowSuffix) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     var tags =
         createClassificationWithTags(
             client, "batchTag", List.of("silver", "gold", "bronze", "gold", "silver"));
-    String workflowName = periodicWorkflowName("tCond");
+    String workflowName = periodicWorkflowName(workflowSuffix);
     createPeriodicTagWorkflow(
         client, workflowName, tags.getFirst().getClassification().getId(), GOLD_TAGS_TO_SINK_NODES);
     client.workflowDefinitions().trigger(workflowName);
@@ -936,8 +961,7 @@ public class WorkflowSinkTaskIT extends BaseWorkflowDefinitionIT {
             .map(EntityInterface::getFullyQualifiedName)
             .collect(Collectors.toSet());
     assertEquals(2, goldTags.size());
-    assertEquals(goldTags, Set.copyOf(sink.writtenFqns()));
-    assertEquals(goldTags.size(), sink.writtenFqns().size(), "each tag is written once");
+    return goldTags;
   }
 
   /**
@@ -1335,6 +1359,57 @@ public class WorkflowSinkTaskIT extends BaseWorkflowDefinitionIT {
         {"from": "goldSink", "to": "end"}
       ]"""
           .formatted(BLOCKING_SINK_TYPE);
+
+  /** Fails each entity the first time it is asked to write it, and asks for one retry. */
+  private static final class FailsFirstWriteSink implements SinkProvider {
+    private final Queue<String> written = new ConcurrentLinkedQueue<>();
+
+    List<String> writtenFqns() {
+      return List.copyOf(written);
+    }
+
+    @Override
+    public String getSinkType() {
+      return BLOCKING_SINK_TYPE;
+    }
+
+    @Override
+    public SinkResult write(SinkContext context, EntityInterface<?> entity) {
+      return writeBatch(context, List.of(entity));
+    }
+
+    @Override
+    public SinkResult writeBatch(SinkContext context, List<EntityInterface<?>> entities) {
+      List<SinkResult.SinkError> errors =
+          entities.stream()
+              .map(EntityInterface::getFullyQualifiedName)
+              .filter(fqn -> !written.contains(fqn))
+              .map(fqn -> SinkResult.SinkError.builder().entityFqn(fqn).build())
+              .toList();
+      entities.forEach(entity -> written.add(entity.getFullyQualifiedName()));
+      return SinkResult.builder()
+          .success(errors.isEmpty())
+          .syncedCount(entities.size() - errors.size())
+          .failedCount(errors.size())
+          .errors(errors)
+          .build();
+    }
+
+    @Override
+    public boolean supportsBatch() {
+      return true;
+    }
+
+    @Override
+    public RetryPolicy retryPolicy() {
+      return new RetryPolicy(1, 1);
+    }
+
+    @Override
+    public void close() {
+      // Shared across the test's runs; nothing to release.
+    }
+  }
 
   /** Records the fully qualified name of every entity the sink is asked to write. */
   private static final class CapturingSink implements SinkProvider {

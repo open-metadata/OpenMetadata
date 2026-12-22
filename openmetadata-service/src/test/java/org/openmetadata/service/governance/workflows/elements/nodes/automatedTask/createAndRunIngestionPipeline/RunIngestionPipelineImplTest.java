@@ -1,19 +1,23 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.createAndRunIngestionPipeline;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import jakarta.ws.rs.core.Response;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -50,14 +54,8 @@ class RunIngestionPipelineImplTest {
 
   @BeforeEach
   void setUp() {
-    RunIngestionPipelineImpl.pollingIntervalMillis = 100L;
-    RunIngestionPipelineImpl.runRetryIntervalMillis = 0L;
-
     // Mock Entity static methods
     mockedEntity = mockStatic(Entity.class);
-    mockedEntity
-        .when(() -> Entity.getEntityRepository(Entity.INGESTION_PIPELINE))
-        .thenReturn(mockRepository);
     mockedEntity
         .when(() -> Entity.getEntity((EntityReference) any(), anyString(), any()))
         .thenReturn(mockService);
@@ -70,14 +68,13 @@ class RunIngestionPipelineImplTest {
               when(mock.build()).thenReturn(null); // Return null for the connection
             });
 
-    runIngestionPipelineImpl = new RunIngestionPipelineImpl(mockPipelineServiceClient);
+    runIngestionPipelineImpl =
+        new RunIngestionPipelineImpl(mockPipelineServiceClient, mockRepository);
     testPipeline = createTestPipeline();
   }
 
   @AfterEach
   void tearDown() {
-    RunIngestionPipelineImpl.pollingIntervalMillis = 30 * 1_000L;
-    RunIngestionPipelineImpl.runRetryIntervalMillis = 15 * 1_000L;
     if (mockedEntity != null) {
       mockedEntity.close();
     }
@@ -113,128 +110,107 @@ class RunIngestionPipelineImplTest {
   }
 
   @Test
-  void testExecuteSuccessFirstAttempt() {
-    // Mock repository and entity setup
+  void aRunThePipelineServiceTakesIsStartedAndRecordedAsQueued() {
     when(mockRepository.get(any(), any(UUID.class), any())).thenReturn(testPipeline);
-    when(mockRepository.getOpenMetadataApplicationConfig()).thenReturn(null);
     when(mockPipelineServiceClient.runPipeline(any(), any()))
         .thenReturn(new PipelineServiceClientResponse().withCode(200));
 
-    // Should succeed on first attempt without retries - use short timeout for testing
-    boolean result = runIngestionPipelineImpl.execute(testPipeline.getId(), false, 10);
+    assertEquals(
+        Optional.of("test.pipeline"), runIngestionPipelineImpl.start(testPipeline.getId()));
 
-    assertTrue(result);
-    // Verify only called once (no retries)
     verify(mockPipelineServiceClient, times(1)).runPipeline(any(), any());
+    verify(mockRepository).recordQueuedPipelineStatus(any(), eq("test.pipeline"), any());
   }
 
   @Test
-  void testExecuteFailsAfterMaxRetries() {
-    // Mock repository and entity setup
+  void aRunThePipelineServiceCouldNotBeReachedForIsTriedAgainOnALaterPass() {
     when(mockRepository.get(any(), any(UUID.class), any())).thenReturn(testPipeline);
-    when(mockRepository.getOpenMetadataApplicationConfig()).thenReturn(null);
-
-    // Mock 3 consecutive failures
-    doThrow(new IngestionPipelineDeploymentException("Persistent failure"))
+    doThrow(
+            IngestionPipelineDeploymentException.triggerFailed(
+                "test", "Connection refused", Response.Status.SERVICE_UNAVAILABLE))
         .when(mockPipelineServiceClient)
         .runPipeline(any(), any());
 
-    RuntimeException exception =
+    assertEquals(Optional.empty(), runIngestionPipelineImpl.start(testPipeline.getId()));
+
+    verify(mockPipelineServiceClient, times(1)).runPipeline(any(), any());
+    verify(mockRepository, never()).recordQueuedPipelineStatus(any(), anyString(), any());
+  }
+
+  @Test
+  void aRunThePipelineServiceRefusesFailsTheNode() {
+    when(mockRepository.get(any(), any(UUID.class), any())).thenReturn(testPipeline);
+    IngestionPipelineDeploymentException refused =
+        IngestionPipelineDeploymentException.triggerFailed(
+            "test", "Airflow answered the trigger with HTTP 404", Response.Status.NOT_FOUND);
+    doThrow(refused).when(mockPipelineServiceClient).runPipeline(any(), any());
+
+    assertSame(
+        refused,
         assertThrows(
-            RuntimeException.class,
-            () -> runIngestionPipelineImpl.execute(testPipeline.getId(), false, 60));
-
-    assertTrue(
-        exception.getMessage().contains("Failed to run pipeline after retries"),
-        "Actual exception message: " + exception.getMessage());
-
-    // Verify 3 attempts were made
-    verify(mockPipelineServiceClient, times(3)).runPipeline(any(), any());
+            IngestionPipelineDeploymentException.class,
+            () -> runIngestionPipelineImpl.start(testPipeline.getId())));
+    verify(mockRepository, never()).recordQueuedPipelineStatus(any(), anyString(), any());
   }
 
   @Test
-  void testWaitForCompletionSuccess() {
-    // Mock successful pipeline status
-    PipelineStatus successStatus = createPipelineStatus(PipelineStatusType.SUCCESS);
-    when(mockRepository.listPipelineStatus(anyString(), anyLong(), anyLong()))
-        .thenReturn(createStatusResult(successStatus));
+  void aRunThatSucceededOrPartlySucceededIsASuccess() {
+    givenTheLatestStatusIs(PipelineStatusType.SUCCESS);
+    assertEquals(Optional.of(true), outcome());
 
-    boolean result =
-        runIngestionPipelineImpl.waitForCompletion(
-            mockRepository, testPipeline, System.currentTimeMillis(), 10000);
-
-    assertTrue(result);
-    verify(mockRepository, times(1)).listPipelineStatus(anyString(), anyLong(), anyLong());
+    givenTheLatestStatusIs(PipelineStatusType.PARTIAL_SUCCESS);
+    assertEquals(Optional.of(true), outcome());
   }
 
   @Test
-  void testWaitForCompletionFailure() {
-    // Mock failed pipeline status
-    PipelineStatus failedStatus = createPipelineStatus(PipelineStatusType.FAILED);
-    when(mockRepository.listPipelineStatus(anyString(), anyLong(), anyLong()))
-        .thenReturn(createStatusResult(failedStatus));
+  void aRunThatFailedOrWasStoppedIsAFailure() {
+    givenTheLatestStatusIs(PipelineStatusType.FAILED);
+    assertEquals(Optional.of(false), outcome());
 
-    boolean result =
-        runIngestionPipelineImpl.waitForCompletion(
-            mockRepository, testPipeline, System.currentTimeMillis(), 10000);
-
-    assertFalse(result);
-    verify(mockRepository, times(1)).listPipelineStatus(anyString(), anyLong(), anyLong());
+    givenTheLatestStatusIs(PipelineStatusType.STOPPED);
+    assertEquals(Optional.of(false), outcome());
   }
 
   @Test
-  void testWaitForCompletionTimeout() {
-    long startTime = System.currentTimeMillis();
-    // Short timeout to make test fast
-    long timeoutMillis = 100;
+  void aRunQueuedRunningOrNotReportedYetIsStillGoing() {
+    givenTheLatestStatusIs(PipelineStatusType.QUEUED);
+    assertEquals(Optional.empty(), outcome());
 
-    // Mock always running status (will cause timeout)
-    PipelineStatus runningStatus = createPipelineStatus(PipelineStatusType.RUNNING);
+    givenTheLatestStatusIs(PipelineStatusType.RUNNING);
+    assertEquals(Optional.empty(), outcome());
+
     when(mockRepository.listPipelineStatus(anyString(), anyLong(), anyLong()))
-        .thenReturn(createStatusResult(runningStatus));
-
-    boolean result =
-        runIngestionPipelineImpl.waitForCompletion(
-            mockRepository, testPipeline, startTime, timeoutMillis);
-
-    assertFalse(result);
+        .thenReturn(createStatusResult());
+    assertEquals(Optional.empty(), outcome());
   }
 
   @Test
-  void testWaitForCompletionPollingForRunningState() {
-    // Mock sequence: RUNNING -> RUNNING -> SUCCESS
-    PipelineStatus runningStatus = createPipelineStatus(PipelineStatusType.RUNNING);
-    PipelineStatus successStatus = createPipelineStatus(PipelineStatusType.SUCCESS);
+  void theLatestStatusSinceTheRunStartedDecides() {
+    when(mockRepository.listPipelineStatus("test.pipeline", 1_000L, 61_000L))
+        .thenReturn(
+            createStatusResult(
+                createPipelineStatus(PipelineStatusType.RUNNING),
+                createPipelineStatus(PipelineStatusType.SUCCESS)));
 
-    when(mockRepository.listPipelineStatus(anyString(), anyLong(), anyLong()))
-        .thenReturn(createStatusResult(runningStatus))
-        .thenReturn(createStatusResult(runningStatus))
-        .thenReturn(createStatusResult(successStatus));
-
-    long startTime = System.currentTimeMillis();
-    boolean result =
-        runIngestionPipelineImpl.waitForCompletion(mockRepository, testPipeline, startTime, 5000);
-
-    assertTrue(result);
-    verify(mockRepository, times(3)).listPipelineStatus(anyString(), anyLong(), anyLong());
+    assertEquals(
+        Optional.of(true), runIngestionPipelineImpl.outcome("test.pipeline", 1_000L, 60_000L));
   }
 
   @Test
-  void testWaitForCompletionEmptyStatusList() {
-    // Mock empty status list initially, then success
-    PipelineStatus successStatus = createPipelineStatus(PipelineStatusType.SUCCESS);
-    ResultList<PipelineStatus> emptyList = new ResultList<>();
-    emptyList.setData(List.of()); // Explicitly set empty list
-
+  void aStatusReadThatFailsFailsTheCheck() {
+    IllegalStateException readFailure = new IllegalStateException("status read failed");
     when(mockRepository.listPipelineStatus(anyString(), anyLong(), anyLong()))
-        .thenReturn(emptyList) // Empty list triggers RUNNING state
-        .thenReturn(createStatusResult(successStatus)); // Then success
+        .thenThrow(readFailure);
 
-    long startTime = System.currentTimeMillis();
-    boolean result =
-        runIngestionPipelineImpl.waitForCompletion(mockRepository, testPipeline, startTime, 5000);
+    assertSame(readFailure, assertThrows(IllegalStateException.class, this::outcome));
+  }
 
-    assertTrue(result);
-    verify(mockRepository, times(2)).listPipelineStatus(anyString(), anyLong(), anyLong());
+  private void givenTheLatestStatusIs(PipelineStatusType state) {
+    when(mockRepository.listPipelineStatus(anyString(), anyLong(), anyLong()))
+        .thenReturn(createStatusResult(createPipelineStatus(state)));
+  }
+
+  private Optional<Boolean> outcome() {
+    return runIngestionPipelineImpl.outcome("test.pipeline", System.currentTimeMillis(), 60_000L);
   }
 }

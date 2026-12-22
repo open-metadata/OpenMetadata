@@ -36,6 +36,7 @@ import org.openmetadata.schema.governance.workflows.elements.nodes.automatedTask
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.governance.workflows.elements.NodeInterface;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.sink.SinkTaskDelegate;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.WaitLoop;
 import org.openmetadata.service.governance.workflows.flowable.builders.EndEventBuilder;
 import org.openmetadata.service.governance.workflows.flowable.builders.FieldExtensionBuilder;
 import org.openmetadata.service.governance.workflows.flowable.builders.ServiceTaskBuilder;
@@ -97,7 +98,8 @@ public class SinkTask implements NodeInterface {
     subProcess.addFlowElement(endEvent);
 
     subProcess.addFlowElement(new SequenceFlow(startEvent.getId(), sinkTask.getId()));
-    subProcess.addFlowElement(new SequenceFlow(sinkTask.getId(), endEvent.getId()));
+    // The sink writes the entities it failed again after a timer, see SinkProvider#retryPolicy.
+    WaitLoop.add(subProcess, sinkTask, endEvent);
 
     if (config.getStoreStageStatus()) {
       attachWorkflowInstanceStageListeners(subProcess);

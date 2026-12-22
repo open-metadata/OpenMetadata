@@ -114,6 +114,7 @@ import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.fernet.KeyRing;
 import org.openmetadata.service.fernet.rotation.FernetKeyRotation;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.wait.WaitLoopUpgrade;
 import org.openmetadata.service.jdbi3.AppMarketPlaceRepository;
 import org.openmetadata.service.jdbi3.AppRepository;
 import org.openmetadata.service.jdbi3.BotRepository;
@@ -132,6 +133,7 @@ import org.openmetadata.service.jdbi3.TeamRepository;
 import org.openmetadata.service.jdbi3.TokenRepository;
 import org.openmetadata.service.jdbi3.TypeRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
+import org.openmetadata.service.jdbi3.WorkflowDefinitionRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.logging.SwitchableAccessLayoutFactory;
 import org.openmetadata.service.logging.SwitchableEventLayoutFactory;
@@ -1392,6 +1394,11 @@ public class OpenMetadataOperations implements Callable<Integer> {
       validateAndRunSystemDataMigrations(force);
       LOG.info("Running Flowable schema upgrade.");
       WorkflowHandler.initialize(config, true);
+      LOG.info("Moving the workflow runs deployed before their nodes waited.");
+      WaitLoopUpgrade.moveOpenRuns(
+          WorkflowHandler.getInstance(),
+          ((WorkflowDefinitionRepository) Entity.getEntityRepository(Entity.WORKFLOW_DEFINITION))
+              .listReadable());
       LOG.info("Update Search Indexes.");
       searchRepository.updateIndexes();
       TimeSeriesIndexRebuild.rebuildAccessIndicesOnUpgrade(searchRepository, collectionDAO);

@@ -72,6 +72,16 @@ public record SinkResultSummary(
         Math.max(0, result.getFailedCount() - errors.size()));
   }
 
+  /** What stands of this result once its failed entities are written again. */
+  SinkResult settled() {
+    return SinkResult.builder()
+        .success(true)
+        .syncedCount(syncedCount)
+        .skippedCount(skippedCount)
+        .metadata(Map.of(COMMIT_IDS_KEY, commitIds))
+        .build();
+  }
+
   /** Commit ids a provider reported in the result metadata, if any. */
   public static List<String> commitIdsOf(SinkResult result) {
     Map<String, Object> metadata = Optional.ofNullable(result.getMetadata()).orElse(Map.of());

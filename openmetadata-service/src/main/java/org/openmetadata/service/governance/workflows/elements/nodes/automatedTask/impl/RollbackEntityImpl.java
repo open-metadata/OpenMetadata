@@ -44,6 +44,7 @@ import org.openmetadata.service.governance.approval.ChangeRequestRun;
 import org.openmetadata.service.governance.approval.MutationPlanner;
 import org.openmetadata.service.governance.workflows.TriggeringChange;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
@@ -87,8 +88,12 @@ public class RollbackEntityImpl implements JavaDelegate {
 
   private void rejectEntity(String entityLinkValue, String updatedBy) {
     MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(entityLinkValue);
-    EntityInterface<?> entity = Entity.getEntity(entityLink, "", Include.ALL);
-    applyRejection(Entity.getEntityRepository(entityLink.getEntityType()), entity, updatedBy);
+    WorkflowUnit.<EntityInterface<?>>forSubject(
+        entityLink,
+        "",
+        entity ->
+            applyRejection(
+                Entity.getEntityRepository(entityLink.getEntityType()), entity, updatedBy));
   }
 
   private void rejectRelatedEntity(DelegateExecution execution) {

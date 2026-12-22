@@ -14,7 +14,9 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.sink;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -31,6 +33,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.EntityInterface;
@@ -241,6 +244,81 @@ class WebhookSinkProviderTest {
     } finally {
       server.stop(0);
     }
+  }
+
+  @Test
+  void aFailedRequestIsSentOnceAndLeftToTheSinkTaskToRetry() throws IOException {
+    AtomicInteger requests = new AtomicInteger();
+    HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+    server.createContext(
+        "/webhook",
+        exchange -> {
+          requests.incrementAndGet();
+          exchange.sendResponseHeaders(503, -1);
+          exchange.close();
+        });
+    server.start();
+    Map<String, Object> config = createValidConfig();
+    config.put("endpoint", "http://localhost:%d/webhook".formatted(server.getAddress().getPort()));
+    config.put("retryConfig", Map.of("maxRetries", 4, "retryDelaySeconds", 7));
+    WebhookSinkProvider provider = new WebhookSinkProvider(config);
+    try {
+      SinkContext context = SinkContext.builder().sinkConfig(config).outputFormat("json").build();
+
+      assertEquals(1, provider.write(context, new TestEntity("a")).getFailedCount());
+      assertEquals(1, provider.writeBatch(context, List.of(new TestEntity("b"))).getFailedCount());
+      assertEquals(2, requests.get());
+      assertEquals(new SinkProvider.RetryPolicy(4, 7), provider.retryPolicy());
+    } finally {
+      provider.close();
+      server.stop(0);
+    }
+  }
+
+  /**
+   * A write Flowable replays, or one written again after its answer was lost, carries the key it
+   * had, so an endpoint that honours the header applies it once; another entity has its own key.
+   */
+  @Test
+  void eachEntityWriteOfANodeRunCarriesOneIdempotencyKey() throws IOException {
+    List<String> keys = new ArrayList<>();
+    HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+    server.createContext(
+        "/webhook",
+        exchange -> {
+          keys.add(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
+          exchange.sendResponseHeaders(200, -1);
+          exchange.close();
+        });
+    server.start();
+    Map<String, Object> config = createValidConfig();
+    config.put("endpoint", "http://localhost:%d/webhook".formatted(server.getAddress().getPort()));
+    WebhookSinkProvider provider = new WebhookSinkProvider(config);
+    try {
+      provider.write(nodeRun(config, "node-run-1"), new TestEntity("a"));
+      provider.writeBatch(
+          nodeRun(config, "node-run-1"), List.of(new TestEntity("a"), new TestEntity("b")));
+      provider.write(nodeRun(config, "node-run-2"), new TestEntity("a"));
+      provider.write(nodeRun(config, null), new TestEntity("a"));
+
+      assertEquals(5, keys.size());
+      assertNotNull(keys.get(0));
+      assertEquals(keys.get(0), keys.get(1), "the same entity in the same node run");
+      assertNotEquals(keys.get(0), keys.get(2), "another entity");
+      assertNotEquals(keys.get(0), keys.get(3), "a later run of the node");
+      assertNull(keys.get(4), "no key outside a node run");
+    } finally {
+      provider.close();
+      server.stop(0);
+    }
+  }
+
+  private static SinkContext nodeRun(Map<String, Object> config, String idempotencyKey) {
+    return SinkContext.builder()
+        .sinkConfig(config)
+        .outputFormat("json")
+        .idempotencyKey(idempotencyKey)
+        .build();
   }
 
   private Map<String, Object> createValidConfig() {

@@ -1,13 +1,11 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.createAndRunIngestionPipeline;
 
+import static jakarta.ws.rs.core.Response.Status.SERVICE_UNAVAILABLE;
 import static org.openmetadata.service.util.EntityUtil.Fields.EMPTY_FIELDS;
 
-import io.github.resilience4j.retry.Retry;
-import io.github.resilience4j.retry.RetryConfig;
-import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
@@ -16,150 +14,89 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.exception.IngestionPipelineDeploymentException;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
 import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 
+/**
+ * Starts an ingestion pipeline's run and reads how it went. Each call is one request: waiting is
+ * the node's, see {@code RunIngestionPipelineDelegate}.
+ */
 @Slf4j
 public class RunIngestionPipelineImpl {
-  public static final String SUCCESS = "SUCCESS";
-  public static final String FAILED = "FAILED";
-  public static final String RUNNING = "RUNNING";
-  public static final String WAIT_FOR_PIPELINE_COMPLETION = "waitForPipelineCompletion";
-
-  static long pollingIntervalMillis = 30 * 1_000L;
-  static long runRetryIntervalMillis = 15 * 1_000L;
-
   private final PipelineServiceClientInterface pipelineServiceClient;
+  private final IngestionPipelineRepository repository;
 
   public RunIngestionPipelineImpl(PipelineServiceClientInterface pipelineServiceClient) {
+    this(
+        pipelineServiceClient,
+        (IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE));
+  }
+
+  RunIngestionPipelineImpl(
+      PipelineServiceClientInterface pipelineServiceClient,
+      IngestionPipelineRepository repository) {
     this.pipelineServiceClient = pipelineServiceClient;
+    this.repository = repository;
   }
 
-  public boolean execute(UUID ingestionPipelineId, boolean waitForCompletion, long timeoutSeconds) {
-    IngestionPipelineRepository repository =
-        (IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE);
-
-    IngestionPipeline ingestionPipeline = getIngestionPipeline(repository, ingestionPipelineId);
-    return runIngestionPipeline(repository, ingestionPipeline, waitForCompletion, timeoutSeconds);
+  /** {@link #start(IngestionPipeline)} for the stored pipeline with id {@code pipelineId}. */
+  public Optional<String> start(UUID pipelineId) {
+    IngestionPipeline pipeline = repository.get(null, pipelineId, EMPTY_FIELDS);
+    // Built from the pipeline so the run authenticates as the bot that owns it, which is the
+    // identity the metadata it writes is attributed to.
+    pipeline.setOpenMetadataServerConnection(
+        new OpenMetadataConnectionBuilder(repository.getOpenMetadataApplicationConfig(), pipeline)
+            .build());
+    return start(pipeline);
   }
 
-  private IngestionPipeline getIngestionPipeline(
-      IngestionPipelineRepository repository, UUID ingestionPipelineId) {
-    OpenMetadataApplicationConfig config = repository.getOpenMetadataApplicationConfig();
-
-    IngestionPipeline ingestionPipeline = repository.get(null, ingestionPipelineId, EMPTY_FIELDS);
-    // Build the connection from the pipeline so the run authenticates as the bot that owns it,
-    // which is the identity the metadata it writes is attributed to.
-    ingestionPipeline.setOpenMetadataServerConnection(
-        new OpenMetadataConnectionBuilder(config, ingestionPipeline).build());
-
-    return ingestionPipeline;
-  }
-
-  private boolean runIngestionPipeline(
-      IngestionPipelineRepository repository,
-      IngestionPipeline ingestionPipeline,
-      boolean waitForCompletion,
-      long timeoutSeconds) {
-    boolean wasSuccessful = true;
-    long startTime = System.currentTimeMillis();
-    long timeoutMillis = timeoutSeconds * 1000;
-
+  /**
+   * Asks the pipeline service once to run {@code pipeline} and records the run as queued. Returns
+   * the pipeline's name once the service took the run, or empty when it was not reached, so a later
+   * pass asks again. Any answer it gave, such as a DAG that was never deployed, is thrown.
+   */
+  public Optional<String> start(IngestionPipeline pipeline) {
     LOG.info(
         "[GovernanceWorkflows] '{}' running for '{}'",
-        ingestionPipeline.getDisplayName(),
-        ingestionPipeline.getService().getName());
-    runIngestionPipeline(ingestionPipeline);
-
-    if (waitForCompletion) {
-      wasSuccessful = waitForCompletion(repository, ingestionPipeline, startTime, timeoutMillis);
-
-      if (!wasSuccessful) {
-        LOG.warn(
-            "[GovernanceWorkflows] '{}' failed for '{}'",
-            ingestionPipeline.getDisplayName(),
-            ingestionPipeline.getService().getName());
-      }
-    }
-    return wasSuccessful;
-  }
-
-  private void runIngestionPipeline(IngestionPipeline ingestionPipeline) {
-    RetryConfig retryConfig =
-        RetryConfig.custom()
-            .maxAttempts(3)
-            .waitDuration(Duration.ofMillis(runRetryIntervalMillis))
-            .retryOnException(ex -> ex instanceof IngestionPipelineDeploymentException)
-            .build();
-
-    Retry retry = Retry.of("runIngestionPipeline", retryConfig);
-
+        pipeline.getDisplayName(),
+        pipeline.getService().getName());
+    Optional<String> started = Optional.of(pipeline.getFullyQualifiedName());
     try {
       PipelineServiceClientResponse response =
-          retry.executeSupplier(
-              () ->
-                  pipelineServiceClient.runPipeline(
-                      ingestionPipeline,
-                      Entity.getEntity(
-                          ingestionPipeline.getService(), "ingestionRunner", Include.NON_DELETED)));
-      ((IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE))
-          .recordQueuedPipelineStatus(
-              null, ingestionPipeline.getFullyQualifiedName(), response.getRunId());
-    } catch (Exception ex) {
-      throw new RuntimeException("Failed to run pipeline after retries: " + ex.getMessage(), ex);
+          pipelineServiceClient.runPipeline(
+              pipeline,
+              Entity.getEntity(pipeline.getService(), "ingestionRunner", Include.NON_DELETED));
+      repository.recordQueuedPipelineStatus(
+          null, pipeline.getFullyQualifiedName(), response.getRunId());
+    } catch (IngestionPipelineDeploymentException refused) {
+      if (refused.getResponse().getStatus() != SERVICE_UNAVAILABLE.getStatusCode()) {
+        throw refused;
+      }
+      LOG.warn(
+          "[GovernanceWorkflows] Pipeline service was not reached for '{}', trying again later: {}",
+          pipeline.getFullyQualifiedName(),
+          refused.getMessage());
+      started = Optional.empty();
     }
+    return started;
   }
 
-  public boolean waitForCompletion(
-      IngestionPipelineRepository repository,
-      IngestionPipeline ingestionPipeline,
-      long startTime,
-      long timeoutMillis) {
+  /**
+   * How the pipeline's latest run since {@code startedAt} ended: empty while it has reported no end,
+   * else whether it succeeded.
+   */
+  public Optional<Boolean> outcome(String pipelineFqn, long startedAt, long timeoutMillis) {
+    List<PipelineStatus> statuses =
+        repository.listPipelineStatus(pipelineFqn, startedAt, startedAt + timeoutMillis).getData();
+    return statuses.isEmpty() ? Optional.empty() : outcome(statuses.getLast().getPipelineState());
+  }
 
-    RetryConfig retryConfig =
-        RetryConfig.<String>custom()
-            .maxAttempts(Integer.MAX_VALUE)
-            .waitDuration(Duration.ofMillis(pollingIntervalMillis))
-            .retryOnResult(RUNNING::equals)
-            .retryOnException(ex -> true)
-            .failAfterMaxAttempts(false)
-            .build();
-
-    Retry retry = Retry.of(WAIT_FOR_PIPELINE_COMPLETION, retryConfig);
-
-    Supplier<String> completionChecker =
-        () -> {
-          if (System.currentTimeMillis() - startTime > timeoutMillis) {
-            return "TIMEOUT";
-          }
-
-          List<PipelineStatus> statuses =
-              repository
-                  .listPipelineStatus(
-                      ingestionPipeline.getFullyQualifiedName(),
-                      startTime,
-                      startTime + timeoutMillis)
-                  .getData();
-
-          if (statuses.isEmpty()) {
-            return RUNNING;
-          }
-
-          PipelineStatus status = statuses.getLast();
-
-          if (status.getPipelineState().equals(PipelineStatusType.FAILED)) {
-            return FAILED;
-          } else if (status.getPipelineState().equals(PipelineStatusType.SUCCESS)
-              || status.getPipelineState().equals(PipelineStatusType.PARTIAL_SUCCESS)) {
-            return SUCCESS;
-          }
-
-          return RUNNING;
-        };
-
-    String result = retry.executeSupplier(completionChecker);
-    return SUCCESS.equals(result);
+  static Optional<Boolean> outcome(PipelineStatusType state) {
+    return switch (state) {
+      case SUCCESS, PARTIAL_SUCCESS -> Optional.of(true);
+      case FAILED, STOPPED -> Optional.of(false);
+      case QUEUED, RUNNING -> Optional.empty();
+    };
   }
 }

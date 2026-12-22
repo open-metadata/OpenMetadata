@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -9812,5 +9813,133 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
                 hookWorkflowJson(
                     workflowName, entityType, entityFqn, include, exclude, extraExclusion));
     return createWorkflow(client, workflowName, workflow);
+  }
+
+  /**
+   * A step waiting for an app run waits on a timer, and checks the run in a job of its own each
+   * time it fires: no job, connection or transaction is held while the app runs.
+   */
+  @Test
+  void test_aStepWaitingForAnAppRunWaitsOnATimerUntilTheRunEnds(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String serviceName = ns.prefix("runWaitSvc");
+    String workflowName = "runWait_" + ns.uniqueShortId();
+    String admitOnlyTheService =
+        MAPPER.writeValueAsString(
+            MAPPER.writeValueAsString(Map.of("!=", List.of(Map.of("var", "name"), serviceName))));
+    String workflowJson =
+        """
+        {
+          "name": "%s",
+          "displayName": "Run Data Insights and wait",
+          "description": "Runs Data Insights and waits for the run to end",
+          "trigger": {
+            "type": "eventBasedEntity",
+            "config": {
+              "entityTypes": ["databaseService"],
+              "events": ["Created"],
+              "filter": {"databaseService": %s}
+            },
+            "output": ["relatedEntity", "updatedBy"]
+          },
+          "nodes": [
+            {"type": "startEvent", "subType": "startEvent", "name": "start"},
+            {
+              "type": "automatedTask",
+              "subType": "runAppTask",
+              "name": "Run-Data-Insights",
+              "config": {
+                "appName": "DataInsightsApplication",
+                "waitForCompletion": true,
+                "timeoutSeconds": 600
+              },
+              "input": ["relatedEntity"],
+              "inputNamespaceMap": {"relatedEntity": "global"},
+              "output": ["result"]
+            },
+            {"type": "endEvent", "subType": "endEvent", "name": "end"}
+          ],
+          "edges": [
+            {"from": "start", "to": "Run-Data-Insights"},
+            {"from": "Run-Data-Insights", "to": "end"}
+          ],
+          "config": {"storeStageStatus": true}
+        }
+        """
+            .formatted(workflowName, admitOnlyTheService);
+    executeWorkflowRequest(
+        client, HttpMethod.POST, BASE_PATH, MAPPER.readValue(workflowJson, Map.class));
+
+    client.databaseServices().create(createDatabaseServiceRequest(serviceName));
+
+    // An event the filter turns away still records an instance, so pick the service's own.
+    String workflowInstanceId =
+        await("an instance for " + serviceName)
+            .atMost(Duration.ofMinutes(1))
+            .pollInterval(Duration.ofMillis(500))
+            .ignoreExceptions()
+            .until(() -> instanceFor(client, workflowName, serviceName), Optional::isPresent)
+            .get()
+            .path("id")
+            .asText();
+    await("the run's wait to sit on its timer")
+        .atMost(Duration.ofMinutes(1))
+        .pollInterval(Duration.ofMillis(500))
+        .until(() -> hasTimer(workflowInstanceId, "Run-Data-Insights.wait"));
+    JsonNode instance =
+        await("the instance for " + serviceName + " to end")
+            .atMost(Duration.ofMinutes(3))
+            .pollInterval(Duration.ofSeconds(1))
+            .ignoreExceptions()
+            .until(
+                () -> instanceFor(client, workflowName, serviceName).orElseThrow(),
+                found ->
+                    !WorkflowInstance.WorkflowStatus.RUNNING
+                        .value()
+                        .equals(found.path("status").asText()));
+    assertEquals(
+        WorkflowInstance.WorkflowStatus.FINISHED.value(),
+        instance.path("status").asText(),
+        instance.toString());
+    String states =
+        executeWorkflowRequest(
+            client,
+            HttpMethod.GET,
+            "/v1/governance/workflowInstanceStates/%s/%s?startTs=0&endTs=%d&limit=100"
+                .formatted(workflowName, workflowInstanceId, System.currentTimeMillis()),
+            null);
+    assertTrue(
+        MAPPER
+            .readTree(states)
+            .path("data")
+            .findValuesAsText("Run-Data-Insights_result")
+            .contains("success"),
+        states);
+  }
+
+  private Optional<JsonNode> instanceFor(
+      OpenMetadataClient client, String workflowName, String entityName) throws IOException {
+    return StreamSupport.stream(workflowInstances(client, workflowName).spliterator(), false)
+        .filter(
+            found ->
+                found
+                    .path("variables")
+                    .path("global_relatedEntity")
+                    .asText()
+                    .contains("::" + entityName + ">"))
+        .findFirst();
+  }
+
+  private boolean hasTimer(String workflowInstanceId, String elementId) {
+    List<String> processInstanceIds = processInstanceIdsForBusinessKey(workflowInstanceId);
+    return WorkflowHandler.getInstance()
+        .getManagementService()
+        .createTimerJobQuery()
+        .list()
+        .stream()
+        .anyMatch(
+            job ->
+                elementId.equals(job.getElementId())
+                    && processInstanceIds.contains(job.getProcessInstanceId()));
   }
 }
