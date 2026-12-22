@@ -1107,7 +1107,9 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     }
     GlossaryTerm earlier = findTermByNameInBatch(entity, dryRunCreatedEntities);
     if (earlier == null
-        || Objects.equals(earlier.getFullyQualifiedName(), entity.getFullyQualifiedName())) {
+        || Objects.equals(earlier.getFullyQualifiedName(), entity.getFullyQualifiedName())
+        || (!nullOrEmpty(entity.getFullyQualifiedName())
+            && findByNameOrNull(entity.getFullyQualifiedName(), Include.ALL) != null)) {
       return;
     }
     throw new IllegalArgumentException(

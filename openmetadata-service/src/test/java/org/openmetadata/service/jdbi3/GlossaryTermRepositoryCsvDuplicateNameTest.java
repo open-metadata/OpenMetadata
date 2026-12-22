@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -28,6 +29,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 
 /**
@@ -37,15 +39,17 @@ import org.openmetadata.service.Entity;
  */
 class GlossaryTermRepositoryCsvDuplicateNameTest {
   private GlossaryTermRepository repository;
+  private EntityDataDAOs.GlossaryTermDAO terms;
 
   @BeforeEach
   void setUp() {
     CollectionDAO collection = mock(CollectionDAO.class);
-    EntityDataDAOs.GlossaryTermDAO terms = mock(EntityDataDAOs.GlossaryTermDAO.class);
+    terms = mock(EntityDataDAOs.GlossaryTermDAO.class);
     when(collection.glossaryTermDAO()).thenReturn(terms);
     when(terms.getGlossaryTermByNameAndGlossaryIgnoreCase(any(), any())).thenReturn(null);
     Entity.setCollectionDAO(collection);
     repository = new GlossaryTermRepository(false);
+    Entity.registerEntity(GlossaryTerm.class, Entity.GLOSSARY_TERM, repository);
   }
 
   @AfterEach
@@ -114,6 +118,18 @@ class GlossaryTermRepositoryCsvDuplicateNameTest {
         term(glossary("Other"), "Rate", "Other.Account.Rate", parent("Other.Account", "Account"));
     GlossaryTerm incoming =
         term(glossary("Repro"), "Rate", "Repro.Loan.Rate", parent("Repro.Loan", "Loan"));
+
+    assertDoesNotThrow(() -> repository.validateForDryRun(incoming, batchOf(earlier)));
+  }
+
+  @Test
+  void updatingStoredTermWithSameNameAsEarlierRowIsAllowed() {
+    EntityReference glossary = glossary("Repro");
+    GlossaryTerm earlier =
+        term(glossary, "Rate", "Repro.Account.Rate", parent("Repro.Account", "Account"));
+    GlossaryTerm incoming = term(glossary, "Rate", "Repro.Loan.Rate", parent("Repro.Loan", "Loan"));
+    when(terms.findByName(any(), any(), eq("Repro.Loan.Rate"), any()))
+        .thenReturn(JsonUtils.pojoToJson(incoming));
 
     assertDoesNotThrow(() -> repository.validateForDryRun(incoming, batchOf(earlier)));
   }
