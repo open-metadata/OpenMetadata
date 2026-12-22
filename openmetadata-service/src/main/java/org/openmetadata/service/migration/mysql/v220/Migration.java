@@ -22,7 +22,6 @@ import org.openmetadata.service.migration.utils.v220.AIApplicationUsesBackfill;
 import org.openmetadata.service.migration.utils.v220.DisplayNameSortKeys;
 import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMigration;
 import org.openmetadata.service.migration.utils.v220.LLMModelTypeBackfill;
-import org.openmetadata.service.migration.utils.v220.McpServerConnectionMaskMigration;
 import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
 import org.openmetadata.service.migration.utils.v220.RbacPreferencesMigration;
@@ -72,11 +71,6 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         AIApplicationUsesBackfill.DIRECT_CONSUMERS_STEP,
         () -> AIApplicationUsesBackfill.migrateDirectConsumers(handle, MYSQL));
-    runOnce(
-        migrationDAO,
-        getVersion(),
-        McpServerConnectionMaskMigration.STEP_NAME,
-        () -> McpServerConnectionMaskMigration.migrate(handle, MYSQL));
     runOnce(
         migrationDAO,
         getVersion(),
