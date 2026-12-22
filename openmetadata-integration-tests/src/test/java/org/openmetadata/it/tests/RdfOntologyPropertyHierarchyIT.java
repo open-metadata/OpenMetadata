@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateOntologyProperty;
@@ -21,7 +22,7 @@ import org.openmetadata.service.rdf.OntologyActiveGraph;
 import org.openmetadata.service.rdf.RdfRepository;
 
 /** An activated release serves its property hierarchy as {@code rdfs:subPropertyOf} over SPARQL. */
-@Tag("rdf")
+@Tag(TestLane.RDF)
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfOntologyPropertyHierarchyIT extends BaseOntologyApprovalIT {

@@ -20,6 +20,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
@@ -49,6 +50,8 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.URI;
+import java.sql.SQLException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -58,17 +61,26 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.IntStream;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
+import org.jdbi.v3.core.ConnectionException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
@@ -98,6 +110,9 @@ import org.openmetadata.schema.dataInsight.DataInsightChartResult;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
+import org.openmetadata.schema.entity.data.APIEndpoint;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
 import org.openmetadata.schema.entity.data.QueryCostSearchResult;
@@ -134,10 +149,12 @@ import org.openmetadata.service.apps.bundles.searchIndex.OpenSearchBulkSink;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.QueryRepository;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
+import org.openmetadata.service.jobs.JobDAO;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.elasticsearch.EsUtils;
@@ -175,6 +192,22 @@ import os.org.opensearch.client.opensearch._types.OpenSearchException;
 
 class SearchRepositoryBehaviorTest {
   private static final String VERSION_CONFLICT = "version_conflict_engine_exception";
+  private static final String ID_FIELD = "_id";
+  private static final String UPDATE_CHILDREN = "updateChildren";
+  private static final String UPDATE_CHILDREN_IN_BACKGROUND = "updateChildrenInBackground";
+  private static final String TEST_CASE_INDEX = "cluster_test_case_search_index";
+  private static final String CLUSTER = "cluster";
+  private static final String TABLE_INDEX = "cluster_table_search_index";
+  private static final int MOVED_TABLES_OF_THREE_PAGES = 300;
+  private static final String TABLE_ID_FIELD = "table.id";
+  private static final String UPDATED_AT = "updatedAt";
+  private static final String DATABASE_FQN = "svc.db";
+  // When the column documents were indexed, the database page read the table, and the table's
+  // own owner change committed.
+  private static final long COLUMNS_INDEXED = 1_000L;
+  private static final long TABLE_READ_BY_THE_PAGE = 2_000L;
+  private static final long TABLE_CHANGED = 3_000L;
+  private static final long TABLE_CHANGED_AGAIN = 4_000L;
 
   private static final String GLOBAL_ALIAS = "cluster_" + SearchClient.GLOBAL_SEARCH_ALIAS;
   private static final String DATA_ASSET_ALIAS = "cluster_" + SearchClient.DATA_ASSET_SEARCH_ALIAS;
@@ -268,6 +301,30 @@ class SearchRepositoryBehaviorTest {
           .indexMappingFile("/elasticsearch/%s/test_case_index_mapping.json")
           .build();
 
+  private static final IndexMapping API_SERVICE_MAPPING =
+      IndexMapping.builder()
+          .indexName("api_service_search_index")
+          .alias("apiService")
+          .childAliases(List.of(Entity.API_COLLECTION, Entity.API_ENDPOINT))
+          .indexMappingFile("/elasticsearch/%s/api_service_index_mapping.json")
+          .build();
+
+  private static final IndexMapping API_COLLECTION_MAPPING =
+      IndexMapping.builder()
+          .indexName("api_collection_search_index")
+          .alias("apiCollection")
+          .childAliases(List.of(Entity.API_ENDPOINT))
+          .indexMappingFile("/elasticsearch/%s/api_collection_index_mapping.json")
+          .build();
+
+  private static final IndexMapping API_ENDPOINT_MAPPING =
+      IndexMapping.builder()
+          .indexName("api_endpoint_search_index")
+          .alias("apiEndpoint")
+          .childAliases(List.of())
+          .indexMappingFile("/elasticsearch/%s/api_endpoint_index_mapping.json")
+          .build();
+
   private static final List<String> MOCK_TIME_SERIES_ENTITY_TYPES =
       List.of(Entity.TEST_CASE_RESOLUTION_STATUS, Entity.TEST_CASE_RESULT);
 
@@ -281,10 +338,14 @@ class SearchRepositoryBehaviorTest {
           Entity.DOMAIN,
           Entity.DATABASE_SERVICE,
           Entity.DATABASE,
+          Entity.DATABASE_SCHEMA,
           Entity.TEST_SUITE,
           Entity.TEST_CASE,
           Entity.GLOSSARY,
           Entity.CLASSIFICATION,
+          Entity.API_SERVICE,
+          Entity.API_COLLECTION,
+          Entity.API_ENDPOINT,
           Entity.QUERY);
 
   private SearchClient searchClient;
@@ -317,6 +378,7 @@ class SearchRepositoryBehaviorTest {
                 Map.entry(Entity.QUERY, TABLE_MAPPING)),
             "cluster");
     Entity.setSearchRepository(repository);
+    Entity.setJobDAO(mock(JobDAO.class));
     registerMockEntityRepositories();
     registerMockTimeSeriesRepositories();
   }
@@ -324,6 +386,7 @@ class SearchRepositoryBehaviorTest {
   @AfterEach
   void tearDown() {
     Entity.setSearchRepository(null);
+    Entity.setJobDAO(null);
     clearMockEntityRepositories();
     clearMockTimeSeriesRepositories();
   }
@@ -342,6 +405,7 @@ class SearchRepositoryBehaviorTest {
                 ? mock(QueryRepository.class)
                 : mock(EntityRepository.class);
         doReturn(descriptors).when(mockRepo).getSearchPropagationDescriptors();
+        doReturn(mock(EntityDAO.class)).when(mockRepo).getDao();
         doReturn(true).when(mockRepo).isSearchIndexable(any());
         repoMap.put(entityType, mockRepo);
         org.openmetadata.service.search.capability.EntityIndexCapabilityRegistry.register(
@@ -1504,6 +1568,65 @@ class SearchRepositoryBehaviorTest {
             List.of(), List.of(new FieldChange().withName(Entity.FIELD_REVIEWERS)), List.of()));
 
     verify(chunkAccess, never()).schedule(any());
+  }
+
+  /**
+   * A replayed reviewer change hands the refresh of its dependents' chunks to the retry row the
+   * replay holds, which counts an attempt for a refresh that failed and none for one that was not
+   * run, instead of queueing the change again under that row with its attempts reset.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {Entity.TEST_SUITE, Entity.GLOSSARY, Entity.GLOSSARY_TERM})
+  void aReplayedReviewerChangeReportsItsDependentChunkRefreshToTheHeldRow(String entityType)
+      throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final EntityInterface<?> parent = mockEntity(entityType, UUID.randomUUID(), "parent");
+    final List<String> reports = new ArrayList<>();
+    final InheritedReferenceReconciler.ReplayClaim claim =
+        new InheritedReferenceReconciler.ReplayClaim() {
+          @Override
+          public void finished() {
+            reports.add("finished");
+          }
+
+          @Override
+          public void missed(String reason) {
+            reports.add("missed");
+          }
+
+          @Override
+          public void requeue() {
+            reports.add("failed");
+          }
+
+          @Override
+          public void released() {
+            reports.add("released");
+          }
+        };
+
+    try (MockedStatic<SearchIndexRetryQueue> retryQueue = mockStatic(SearchIndexRetryQueue.class)) {
+      repository.propagateEntityAfterRetry(
+          parent,
+          changeDescription(
+              List.of(), List.of(), List.of(new FieldChange().withName(Entity.FIELD_REVIEWERS))),
+          claim);
+      final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+          ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+      verify(chunkAccess, atLeastOnce()).schedule(scheduled.capture());
+      final ChildChunkAccessRefresh.Refresh dependents =
+          scheduled.getAllValues().stream()
+              .filter(refresh -> !refresh.listings().isEmpty())
+              .findFirst()
+              .orElseThrow();
+      dependents.requeue().run();
+      dependents.released().run();
+      retryQueue.verifyNoInteractions();
+    }
+
+    assertEquals(List.of("failed", "released"), reports);
   }
 
   @Test
@@ -2844,7 +2967,7 @@ class SearchRepositoryBehaviorTest {
                         eq(Entity.TABLE), eq(id), anyString(), eq(Include.ALL), eq(false)))
             .thenReturn(current);
       }
-      repository.propagateEntityAfterRetry(passed, change);
+      repository.propagateEntityAfterRetry(passed, change, new RecordedClaim());
     }
   }
 
@@ -2894,14 +3017,19 @@ class SearchRepositoryBehaviorTest {
             .withTagFQN("Glossary.StaleAdd")
             .withSource(TagLabel.TagSource.GLOSSARY)
             .withLabelType(TagLabel.LabelType.MANUAL);
-    when(table.getTags()).thenReturn(List.of(currentTag));
+    TagLabel anotherCurrentTag =
+        new TagLabel().withTagFQN("Glossary.Another").withSource(TagLabel.TagSource.GLOSSARY);
+    when(table.getTags()).thenReturn(List.of(currentTag, anotherCurrentTag));
     ChangeDescription queuedDelta =
         changeDescription(
             List.of(
                 new FieldChange()
                     .withName(Entity.FIELD_TAGS)
                     .withNewValue(List.of(currentTag, staleAdd))),
-            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_TAGS)
+                    .withNewValue(List.of(anotherCurrentTag))),
             List.of(
                 new FieldChange()
                     .withName(Entity.FIELD_TAGS)
@@ -2916,7 +3044,7 @@ class SearchRepositoryBehaviorTest {
             eq(List.of("cluster_tableColumn")), any(Pair.class), updatesCaptor.capture());
     Map<String, Object> params = updatesCaptor.getValue().getValue();
     assertEquals(
-        List.of("Glossary.Current"),
+        List.of("Glossary.Current", "Glossary.Another"),
         ((List<TagLabel>) params.get("tagAdded")).stream().map(TagLabel::getTagFQN).toList());
     assertEquals(
         List.of("Glossary.Removed"),
@@ -3013,7 +3141,9 @@ class SearchRepositoryBehaviorTest {
     Map<String, Object> testCaseParams = paramsByTargets.get(List.of("cluster_testCase"));
     Map<String, Object> columnParams = paramsByTargets.get(List.of("cluster_tableColumn"));
     assertTrue(testCaseParams.containsKey("tagAdded"));
-    assertTrue(testCaseParams.containsKey("updatedOwners"));
+    // The test cases' owners are written by the table's reconcile, ordered behind any reconcile of
+    // a level above that is reading them; the column documents take the owners at once.
+    assertFalse(testCaseParams.containsKey("updatedOwners"));
     assertFalse(columnParams.containsKey("tagAdded"));
     assertTrue(columnParams.containsKey("updatedOwners"));
   }
@@ -3958,6 +4088,1664 @@ class SearchRepositoryBehaviorTest {
     assertTrue(updates.getLeft().contains("ctx._source.remove('disabled')"));
     assertEquals(List.of("suite1"), updates.getRight().get(Entity.FIELD_TEST_SUITES));
     assertEquals("Orders Table", updates.getRight().get(Entity.FIELD_DISPLAY_NAME));
+  }
+
+  @Test
+  void inheritedReferenceUpdatesCarryOnlyOnePageOfDescendants() throws Exception {
+    final EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
+    final EntityDAO<?> dao = tables.getDao();
+    final String databaseFqn = "svc.db";
+    final int pageSize = 128;
+    final List<Table> descendants =
+        IntStream.range(0, pageSize * 2 + 1)
+            .mapToObj(
+                index ->
+                    new Table()
+                        .withId(UUID.randomUUID())
+                        .withFullyQualifiedName(databaseFqn + ".schema.table" + index))
+            .toList();
+    final List<EntityDAO.EntityIdFqnPair> rows =
+        IntStream.range(0, descendants.size())
+            .mapToObj(
+                index ->
+                    new EntityDAO.EntityIdFqnPair(
+                        descendants.get(index).getId(),
+                        descendants.get(index).getFullyQualifiedName(),
+                        "stored.%04d".formatted(index)))
+            .toList();
+    when(dao.listDescendantsAfter(eq(databaseFqn), nullable(String.class), eq(pageSize), eq(true)))
+        .thenReturn(
+            rows.subList(0, pageSize),
+            rows.subList(pageSize, 2 * pageSize),
+            rows.subList(2 * pageSize, rows.size()));
+    doAnswer(
+            invocation -> {
+              final List<UUID> ids = invocation.getArgument(1);
+              return descendants.stream().filter(table -> ids.contains(table.getId())).toList();
+            })
+        .when(tables)
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
+
+    new InheritedReferenceListPropagation(repository, Entity::getEntityRepository)
+        .reconcile(
+            Entity.DATABASE,
+            databaseFqn,
+            Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS),
+            Set.of());
+
+    final ArgumentCaptor<List<String>> ids = ArgumentCaptor.forClass(List.class);
+    final ArgumentCaptor<Pair<String, Map<String, Object>>> requests =
+        ArgumentCaptor.forClass(Pair.class);
+    verify(searchClient, times(3))
+        .updateChildren(
+            eq(List.of("cluster_table_search_index")),
+            eq(ID_FIELD),
+            ids.capture(),
+            requests.capture());
+    assertEquals(
+        List.of(pageSize, pageSize, 1), ids.getAllValues().stream().map(List::size).toList());
+    verify(dao).listDescendantsAfter(databaseFqn, null, pageSize, true);
+    verify(dao).listDescendantsAfter(databaseFqn, rows.get(pageSize - 1).nameHash, pageSize, true);
+    verify(dao)
+        .listDescendantsAfter(databaseFqn, rows.get(2 * pageSize - 1).nameHash, pageSize, true);
+    for (int page = 0; page < requests.getAllValues().size(); page++) {
+      final Map<?, ?> children =
+          (Map<?, ?>) requests.getAllValues().get(page).getRight().get("children");
+      assertEquals(Set.copyOf(ids.getAllValues().get(page)), children.keySet());
+    }
+  }
+
+  @Test
+  void aParentOwnerChangeReturnsBeforeItsDescendantsAreReconciled() throws Exception {
+    final UUID databaseId = UUID.randomUUID();
+    final EntityInterface<?> database = mockEntity(Entity.DATABASE, databaseId, "db");
+    final Table table = new Table().withId(UUID.randomUUID()).withFullyQualifiedName("svc.db.s.t");
+    final EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
+    final CountDownLatch release = new CountDownLatch(1);
+    final AtomicReference<Thread> reconciledOn = new AtomicReference<>();
+    final String databaseFqn = database.getFullyQualifiedName();
+    final EntityDAO.EntityIdFqnPair row =
+        new EntityDAO.EntityIdFqnPair(table.getId(), table.getFullyQualifiedName(), "hash.t");
+    // The update looks for one descendant before it queues; the pages run on the queue's thread.
+    when(tables.getDao().listDescendantsAfter(databaseFqn, null, 1, true)).thenReturn(List.of(row));
+    when(tables
+            .getDao()
+            .listDescendantsAfter(
+                eq(databaseFqn),
+                nullable(String.class),
+                eq(InheritedReferenceListPropagation.PAGE_SIZE),
+                eq(true)))
+        .thenAnswer(
+            invocation -> {
+              reconciledOn.set(Thread.currentThread());
+              assertTrue(release.await(10, TimeUnit.SECONDS));
+              return List.of(
+                  new EntityDAO.EntityIdFqnPair(
+                      table.getId(), table.getFullyQualifiedName(), "hash.t"));
+            })
+        .thenReturn(List.of());
+    doReturn(List.of(table)).when(tables).get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    final ChangeDescription ownerAdded =
+        changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withNewValue("[]")),
+            List.of(),
+            List.of());
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DATABASE, databaseId.toString(), ownerAdded, DATABASE_MAPPING, database);
+
+    verify(searchClient, never()).updateChildren(anyList(), eq(ID_FIELD), anyList(), any());
+    release.countDown();
+    verify(searchClient, timeout(10_000))
+        .updateChildren(
+            eq(List.of("cluster_table_search_index")),
+            eq(ID_FIELD),
+            eq(List.of(table.getId().toString())),
+            any());
+    assertNotSame(Thread.currentThread(), reconciledOn.get());
+  }
+
+  @Test
+  void aFailedReconcilePageOfABulkUpdateGoesToTheRetryQueue() throws Exception {
+    when(searchClient.getSearchType())
+        .thenReturn(ElasticSearchConfiguration.SearchType.ELASTICSEARCH);
+    runReconcilesInline();
+    final EntityInterface<?> service =
+        mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "service");
+    final ChangeDescription domainAdded =
+        changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_DOMAINS).withNewValue("[]")),
+            List.of(),
+            List.of());
+    when(service.getChangeDescription()).thenReturn(domainAdded);
+    final Table table = new Table().withId(UUID.randomUUID()).withFullyQualifiedName("svc.db.s.t");
+    final EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
+    when(tables
+            .getDao()
+            .listDescendantsAfter(
+                eq(service.getFullyQualifiedName()), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(
+            List.of(
+                new EntityDAO.EntityIdFqnPair(
+                    table.getId(), table.getFullyQualifiedName(), "hash.t")));
+    doReturn(List.of(table)).when(tables).get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    doThrow(new IOException("version conflicts left after retries"))
+        .when(searchClient)
+        .updateChildren(anyList(), eq(ID_FIELD), anyList(), any());
+
+    try (MockedStatic<SearchIndexRetryQueue> retryQueue = mockStatic(SearchIndexRetryQueue.class);
+        MockedConstruction<ElasticSearchBulkSink> ignored =
+            mockConstruction(
+                ElasticSearchBulkSink.class,
+                (bulkSink, context) -> {
+                  when(bulkSink.flushAndAwait(60)).thenReturn(true);
+                  when(bulkSink.getStats()).thenReturn(new StepStats().withFailedRecords(0));
+                })) {
+      repository.updateEntitiesIndex(List.of(service));
+
+      retryQueue.verify(
+          () ->
+              SearchIndexRetryQueue.enqueueWithPropagation(
+                  argThat(
+                      (EntityReference parent) ->
+                          service.getId().equals(parent.getId())
+                              && Entity.DATABASE_SERVICE.equals(parent.getType())),
+                  eq(domainAdded),
+                  eq(InheritedReferenceReconciler.REQUEUE_REASON)));
+    }
+  }
+
+  @Test
+  void aGlossaryTermOwnerChangeRefreshesTheChunksOfItsNestedTerms() throws Exception {
+    runReconcilesInline();
+    final List<UUID> refreshed = new ArrayList<>();
+    setPrivateField(
+        repository,
+        "childChunkAccess",
+        InlineChildChunkAccessRefresh.recording(
+            (type, ids) -> ids.stream().map(id -> new GlossaryTerm().withId(id)).toList(),
+            entities -> entities.forEach(entity -> refreshed.add(entity.getId()))));
+    final UUID parentId = UUID.randomUUID();
+    final EntityInterface<?> parent = mockEntity(Entity.GLOSSARY_TERM, parentId, "parent");
+    final GlossaryTerm nested =
+        new GlossaryTerm()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName(parent.getFullyQualifiedName() + ".child");
+    final EntityRepository<?> terms = Entity.getEntityRepository(Entity.GLOSSARY_TERM);
+    when(terms
+            .getDao()
+            .listDescendantsAfter(
+                eq(parent.getFullyQualifiedName()), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(
+            List.of(
+                new EntityDAO.EntityIdFqnPair(
+                    nested.getId(), nested.getFullyQualifiedName(), "hash.child")));
+    doReturn(List.of(nested)).when(terms).get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    final ChangeDescription ownerAdded =
+        changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withNewValue("[]")),
+            List.of(),
+            List.of());
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.GLOSSARY_TERM, parentId.toString(), ownerAdded, DATABASE_SCHEMA_MAPPING, parent);
+
+    assertEquals(List.of(nested.getId()), refreshed);
+  }
+
+  @Test
+  void aCollectionDomainChangeDuringAServiceReconcileIsNotUndoneByThePageItHolds()
+      throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(
+                Entity.API_SERVICE, API_SERVICE_MAPPING,
+                Entity.API_COLLECTION, API_COLLECTION_MAPPING,
+                Entity.API_ENDPOINT, API_ENDPOINT_MAPPING),
+            "cluster");
+    final ThreadPoolExecutor queue =
+        new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(10));
+    setPrivateField(
+        repo,
+        "inheritedReferences",
+        new InheritedReferenceReconciler(repo::reconcileInheritedReferences, queue, Duration.ZERO));
+    final EntityInterface<?> service = mockEntity(Entity.API_SERVICE, UUID.randomUUID(), "service");
+    final EntityInterface<?> collection =
+        mockEntity(Entity.API_COLLECTION, UUID.randomUUID(), "orders");
+    final EntityReference serviceDomain =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN).withName("api");
+    final EntityReference collectionDomain =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN).withName("orders");
+    when(collection.getDomains()).thenReturn(List.of(collectionDomain));
+    final APIEndpoint endpoint =
+        new APIEndpoint()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName(collection.getFullyQualifiedName() + ".get");
+    final EntityRepository<?> endpoints = Entity.getEntityRepository(Entity.API_ENDPOINT);
+    final EntityDAO.EntityIdFqnPair row =
+        new EntityDAO.EntityIdFqnPair(endpoint.getId(), endpoint.getFullyQualifiedName(), "h.get");
+    when(endpoints
+            .getDao()
+            .listDescendantsAfter(anyString(), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(List.of(row));
+    final CountDownLatch pageRead = new CountDownLatch(1);
+    final CountDownLatch collectionChanged = new CountDownLatch(1);
+    final AtomicInteger reads = new AtomicInteger();
+    // The service's page reads the domain the endpoint inherits from the service, then waits for
+    // the collection's change; the page of the next read sees the collection's domain.
+    doAnswer(
+            invocation -> {
+              if (reads.getAndIncrement() == 0) {
+                final APIEndpoint stale =
+                    JsonUtils.deepCopy(endpoint, APIEndpoint.class)
+                        .withDomains(List.of(serviceDomain.withInherited(true)));
+                pageRead.countDown();
+                assertTrue(collectionChanged.await(10, TimeUnit.SECONDS));
+                return List.of(stale);
+              }
+              return List.of(
+                  JsonUtils.deepCopy(endpoint, APIEndpoint.class)
+                      .withDomains(List.of(collectionDomain.withInherited(true))));
+            })
+        .when(endpoints)
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    final ChangeDescription domainAdded =
+        changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_DOMAINS).withNewValue("[]")),
+            List.of(),
+            List.of());
+
+    // The worker is released and stopped even when a step fails, so it cannot outlive the test.
+    try {
+      repo.propagateInheritedFieldsToChildren(
+          Entity.API_SERVICE,
+          service.getId().toString(),
+          domainAdded,
+          API_SERVICE_MAPPING,
+          service);
+      assertTrue(pageRead.await(10, TimeUnit.SECONDS));
+      repo.propagateInheritedFieldsToChildren(
+          Entity.API_COLLECTION,
+          collection.getId().toString(),
+          domainAdded,
+          API_COLLECTION_MAPPING,
+          collection);
+    } finally {
+      collectionChanged.countDown();
+      queue.shutdown();
+    }
+    assertTrue(queue.awaitTermination(10, TimeUnit.SECONDS));
+
+    assertEquals(
+        List.of(collectionDomain.getId().toString()),
+        searchDomainsOf(endpoint.getId()),
+        "the endpoint's search document after every write");
+  }
+
+  /**
+   * A data product move changes a table's domain relationships and its search documents without
+   * moving the table's {@code updatedAt}. A database reconcile page that read the table before the
+   * move passes the page's {@code updatedAt} guard when it writes, so the reconcile that the move
+   * queues must write the table and its column documents again from a read after the page.
+   */
+  @Test
+  void aDataProductMoveDuringADatabaseReconcileIsNotUndoneByThePageItHolds() throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(
+                Entity.DATABASE, DATABASE_MAPPING,
+                Entity.TABLE, TABLE_MAPPING,
+                Entity.TABLE_COLUMN, COLUMN_MAPPING),
+            "cluster");
+    final ThreadPoolExecutor queue =
+        new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(10));
+    setPrivateField(
+        repo,
+        "inheritedReferences",
+        new InheritedReferenceReconciler(repo::reconcileInheritedReferences, queue, Duration.ZERO));
+    final EntityInterface<?> database = mockEntity(Entity.DATABASE, UUID.randomUUID(), "db");
+    final EntityReference databaseDomain = domain("finance");
+    final EntityReference sales = domain("sales");
+    final Table table =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("orders")
+            .withFullyQualifiedName(database.getFullyQualifiedName() + ".orders")
+            .withUpdatedAt(TABLE_READ_BY_THE_PAGE);
+    final EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
+    when(tables
+            .getDao()
+            .listDescendantsAfter(
+                eq(database.getFullyQualifiedName()), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(
+            List.of(
+                new EntityDAO.EntityIdFqnPair(
+                    table.getId(), table.getFullyQualifiedName(), "h.orders")));
+    when(tables.getDao().findReferencesByIds(anyList(), eq(Include.ALL)))
+        .thenReturn(List.of(table.getEntityReference()));
+    final CountDownLatch pageRead = new CountDownLatch(1);
+    final CountDownLatch moved = new CountDownLatch(1);
+    final AtomicInteger reads = new AtomicInteger();
+    // The database's page reads the table with the domain it inherits from the database, then
+    // waits for the move; every later read sees the table in the domain it was moved to.
+    doAnswer(
+            invocation -> {
+              if (reads.getAndIncrement() == 0) {
+                final Table stale =
+                    JsonUtils.deepCopy(table, Table.class)
+                        .withDomains(List.of(databaseDomain.withInherited(true)));
+                pageRead.countDown();
+                assertTrue(moved.await(10, TimeUnit.SECONDS));
+                return List.of(stale);
+              }
+              return List.of(JsonUtils.deepCopy(table, Table.class).withDomains(List.of(sales)));
+            })
+        .when(tables)
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    final ChangeDescription domainAdded =
+        changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_DOMAINS).withNewValue("[]")),
+            List.of(),
+            List.of());
+
+    // The worker is released and stopped even when a step fails, so it cannot outlive the test.
+    try {
+      repo.propagateInheritedFieldsToChildren(
+          Entity.DATABASE, database.getId().toString(), domainAdded, DATABASE_MAPPING, database);
+      assertTrue(pageRead.await(10, TimeUnit.SECONDS));
+      repo.updateAssetDomainsByIds(
+          List.of(table.getId()), List.of(databaseDomain.getName()), List.of(sales));
+      repo.propagateInheritedDomainsToChildren(
+          List.of(table.getEntityReference().withType(Entity.TABLE)), List.of(sales));
+    } finally {
+      moved.countDown();
+      queue.shutdown();
+    }
+    assertTrue(queue.awaitTermination(10, TimeUnit.SECONDS));
+
+    final String movedTo = sales.getId().toString();
+    assertEquals(
+        List.of(movedTo), tableDomains(table.getId()), "the table's search document at the end");
+    assertEquals(List.of(movedTo), columnDomains(table.getId()), "its column documents at the end");
+  }
+
+  private static EntityReference domain(final String name) {
+    return new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN).withName(name);
+  }
+
+  // The domain ids of a table's own document after every write made to it, in order: the move's
+  // update of its assets sets them, and a reconcile page writes the ones it read.
+  @SuppressWarnings("unchecked")
+  private List<String> tableDomains(final UUID tableId) {
+    List<String> domains = List.of();
+    for (final var invocation : Mockito.mockingDetails(searchClient).getInvocations()) {
+      final String method = invocation.getMethod().getName();
+      final Object[] args = invocation.getArguments();
+      if ("updateAssetDomainsByIds".equals(method) && ((List<UUID>) args[0]).contains(tableId)) {
+        domains =
+            ((List<EntityReference>) args[2]).stream().map(d -> d.getId().toString()).toList();
+      } else if (UPDATE_CHILDREN.equals(method) && args.length == 4 && ID_FIELD.equals(args[1])) {
+        domains =
+            pageWrite(tableId, ((Pair<String, Map<String, Object>>) args[3]).getRight(), domains);
+      }
+    }
+    return domains;
+  }
+
+  // The same for the column documents of the table, which a move rewrites with the table's ids and
+  // a reconcile page rewrites with the table's id in the page.
+  @SuppressWarnings("unchecked")
+  private List<String> columnDomains(final UUID tableId) {
+    List<String> domains = List.of();
+    for (final var invocation : Mockito.mockingDetails(searchClient).getInvocations()) {
+      final Object[] args = invocation.getArguments();
+      if (UPDATE_CHILDREN.equals(invocation.getMethod().getName())
+          && args.length == 4
+          && TABLE_ID_FIELD.equals(args[1])) {
+        final Map<String, Object> params = ((Pair<String, Map<String, Object>>) args[3]).getRight();
+        if (params.get("updatedDomains") instanceof List<?> updated
+            && ((List<String>) args[2]).contains(tableId.toString())) {
+          domains =
+              updated.stream().map(ref -> ((EntityReference) ref).getId().toString()).toList();
+        } else {
+          domains = pageWrite(tableId, params, domains);
+        }
+      }
+    }
+    return domains;
+  }
+
+  // What a page of the reconcile writes for one child, or the domains it already has.
+  private static List<String> pageWrite(
+      final UUID childId, final Map<String, Object> params, final List<String> current) {
+    final JsonNode child = JsonUtils.valueToTree(params.get("children")).path(childId.toString());
+    final List<String> written = new ArrayList<>();
+    child
+        .path("fields")
+        .path(Entity.FIELD_DOMAINS)
+        .forEach(ref -> written.add(ref.path("id").asText()));
+    return child.has("fields") ? written : current;
+  }
+
+  // The domain ids a document ends with, applying the child writes in the order they were made:
+  // an update-by-query on the parent's id sets the parent's domains, a page writes its own read.
+  @SuppressWarnings("unchecked")
+  private List<String> searchDomainsOf(final UUID childId) {
+    List<String> domains = List.of();
+    for (final var invocation : Mockito.mockingDetails(searchClient).getInvocations()) {
+      final String method = invocation.getMethod().getName();
+      final Object[] args = invocation.getArguments();
+      if (UPDATE_CHILDREN_IN_BACKGROUND.equals(method)) {
+        final Map<String, Object> params = ((Pair<String, Map<String, Object>>) args[2]).getRight();
+        if (params.get("updatedDomains") instanceof List<?> updated) {
+          domains =
+              updated.stream().map(ref -> ((EntityReference) ref).getId().toString()).toList();
+        }
+      } else if (UPDATE_CHILDREN.equals(method) && args.length == 4 && ID_FIELD.equals(args[1])) {
+        final Map<String, Object> params = ((Pair<String, Map<String, Object>>) args[3]).getRight();
+        final JsonNode child =
+            JsonUtils.valueToTree(params.get("children")).path(childId.toString());
+        if (child.has("fields")) {
+          final List<String> written = new ArrayList<>();
+          child
+              .path("fields")
+              .path(Entity.FIELD_DOMAINS)
+              .forEach(ref -> written.add(ref.path("id").asText()));
+          domains = written;
+        }
+      }
+    }
+    return domains;
+  }
+
+  private void runReconcilesInline() throws Exception {
+    setPrivateField(
+        repository,
+        "inheritedReferences",
+        new InheritedReferenceReconciler(
+            repository::reconcileInheritedReferences, Runnable::run, Duration.ZERO));
+  }
+
+  // The changes handed to the reconcile queue, each taking one of its slots; none of them run.
+  private List<Runnable> queuedReconciles() throws Exception {
+    final List<Runnable> queued = new ArrayList<>();
+    setPrivateField(
+        repository,
+        "inheritedReferences",
+        new InheritedReferenceReconciler(
+            repository::reconcileInheritedReferences, queued::add, Duration.ZERO));
+    return queued;
+  }
+
+  private static List<EntityReference> tablesNamed(final List<UUID> ids) {
+    return ids.stream()
+        .map(
+            id ->
+                new EntityReference()
+                    .withId(id)
+                    .withType(Entity.TABLE)
+                    .withFullyQualifiedName("svc.db.s.t" + id))
+        .toList();
+  }
+
+  /**
+   * A domain or data product move of many tables takes one queue slot per terms-query chunk of
+   * 1,024, not one per table, and the change in that slot reconciles every moved table: the test
+   * case under each table, in either chunk, ends with the new domain.
+   */
+  @Test
+  void aMoveOfManyTablesTakesOneQueueSlotPerChunk() throws Exception {
+    setPrivateField(repository, "childChunkAccess", mock(ChildChunkAccessRefresh.class));
+    final List<Runnable> queued = queuedReconciles();
+    final List<UUID> ids = IntStream.range(0, 1500).mapToObj(i -> UUID.randomUUID()).toList();
+    when(Entity.getEntityRepository(Entity.TABLE)
+            .getDao()
+            .findReferencesByIds(anyList(), eq(Include.ALL)))
+        .thenAnswer(invocation -> tablesNamed(invocation.getArgument(0)));
+    final EntityReference sales =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN).withName("Sales");
+    final List<UUID> testCaseIds = oneTestCaseUnder(tablesNamed(ids), sales);
+
+    repository.propagateInheritedDomainsToChildren(
+        ids.stream().map(id -> new EntityReference().withId(id).withType(Entity.TABLE)).toList(),
+        List.of(sales));
+
+    assertEquals(2, queued.size(), "one slot per chunk of 1,024 moved tables");
+    queued.forEach(Runnable::run);
+    final Map<String, List<String>> written = domainsWrittenToTestCases();
+    assertEquals(testCaseIds.size(), written.size(), "a test case under each table is written");
+    for (final UUID testCaseId : testCaseIds) {
+      assertEquals(
+          List.of(sales.getId().toString()),
+          written.get(testCaseId.toString()),
+          "the test case under a table of either chunk ends with the new domain");
+    }
+  }
+
+  /**
+   * The own documents of the moved tables are written a page of the descendant reconcile's size at
+   * a time, not one request per table: a move of 300 tables is 3 writes (128, 128 and 44 tables) of
+   * their table documents, each a synchronous, refreshed update-by-query on the engine.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void aMoveOfManyTablesWritesTheirOwnDocumentsInPages() throws Exception {
+    setPrivateField(repository, "childChunkAccess", mock(ChildChunkAccessRefresh.class));
+    final List<Runnable> queued = queuedReconciles();
+    final List<UUID> ids =
+        IntStream.range(0, MOVED_TABLES_OF_THREE_PAGES).mapToObj(i -> UUID.randomUUID()).toList();
+    final EntityReference sales = domain("Sales");
+    final EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
+    when(tables.getDao().findReferencesByIds(anyList(), eq(Include.ALL)))
+        .thenAnswer(invocation -> tablesNamed(invocation.getArgument(0)));
+    doAnswer(
+            invocation ->
+                ((List<UUID>) invocation.getArgument(1))
+                    .stream()
+                        .map(id -> new Table().withId(id).withDomains(List.of(sales)))
+                        .toList())
+        .when(tables)
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
+
+    repository.propagateInheritedDomainsToChildren(
+        ids.stream().map(id -> new EntityReference().withId(id).withType(Entity.TABLE)).toList(),
+        List.of(sales));
+    queued.forEach(Runnable::run);
+
+    final List<Integer> tablesPerWrite = new ArrayList<>();
+    for (final var invocation : Mockito.mockingDetails(searchClient).getInvocations()) {
+      final Object[] args = invocation.getArguments();
+      if (UPDATE_CHILDREN.equals(invocation.getMethod().getName())
+          && args.length == 4
+          && List.of(TABLE_INDEX).equals(args[0])
+          && ID_FIELD.equals(args[1])) {
+        tablesPerWrite.add(((List<String>) args[2]).size());
+      }
+    }
+    assertEquals(
+        List.of(
+            InheritedReferenceListPropagation.PAGE_SIZE,
+            InheritedReferenceListPropagation.PAGE_SIZE,
+            MOVED_TABLES_OF_THREE_PAGES - 2 * InheritedReferenceListPropagation.PAGE_SIZE),
+        tablesPerWrite,
+        "the tables of each write to the table index");
+  }
+
+  /**
+   * A moved test case has no descendants to reconcile, but a page of its table's database or schema
+   * writes its document, so its own document is queued; a moved topic is below no reconciled level
+   * and is not.
+   */
+  @Test
+  void aMoveQueuesTheMovedAssetsThatAPageAboveWritesAndNoOthers() throws Exception {
+    setPrivateField(repository, "childChunkAccess", mock(ChildChunkAccessRefresh.class));
+    final List<Runnable> queued = queuedReconciles();
+    final EntityReference sales = domain("Sales");
+    final TestCase testCase =
+        new TestCase()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("svc.db.s.orders.rows")
+            .withDomains(List.of(sales));
+    final EntityRepository<?> testCases = Entity.getEntityRepository(Entity.TEST_CASE);
+    when(testCases.getDao().findReferencesByIds(anyList(), eq(Include.ALL)))
+        .thenReturn(
+            List.of(
+                new EntityReference()
+                    .withId(testCase.getId())
+                    .withType(Entity.TEST_CASE)
+                    .withFullyQualifiedName(testCase.getFullyQualifiedName())));
+    doReturn(List.of(testCase)).when(testCases).get(isNull(), anyList(), isNull(), eq(Include.ALL));
+
+    repository.propagateInheritedDomainsToChildren(
+        List.of(new EntityReference().withId(UUID.randomUUID()).withType("topic")), List.of(sales));
+    assertEquals(List.of(), queued, "a topic is written by no page of a level above");
+    repository.propagateInheritedDomainsToChildren(
+        List.of(new EntityReference().withId(testCase.getId()).withType(Entity.TEST_CASE)),
+        List.of(sales));
+    assertEquals(1, queued.size());
+    queued.forEach(Runnable::run);
+
+    assertEquals(
+        List.of(sales.getId().toString()),
+        domainsWrittenToTestCases().get(testCase.getId().toString()),
+        "the moved test case's own document is written from the catalog");
+  }
+
+  /**
+   * A moved service has descendants to reconcile but sits below no reconciled level, so no page
+   * writes its document and its move does not read it from the catalog again.
+   */
+  @Test
+  void aMovedServiceIsNotWrittenAgainFromTheCatalog() throws Exception {
+    setPrivateField(repository, "childChunkAccess", mock(ChildChunkAccessRefresh.class));
+    final List<Runnable> queued = queuedReconciles();
+    final UUID serviceId = UUID.randomUUID();
+    final EntityRepository<?> services = Entity.getEntityRepository(Entity.DATABASE_SERVICE);
+    when(services.getDao().findReferencesByIds(anyList(), eq(Include.ALL)))
+        .thenReturn(
+            List.of(
+                new EntityReference()
+                    .withId(serviceId)
+                    .withType(Entity.DATABASE_SERVICE)
+                    .withFullyQualifiedName("svc")));
+
+    repository.propagateInheritedDomainsToChildren(
+        List.of(new EntityReference().withId(serviceId).withType(Entity.DATABASE_SERVICE)),
+        List.of(domain("Sales")));
+    assertEquals(1, queued.size(), "its descendants are reconciled");
+    queued.forEach(Runnable::run);
+
+    verify(services, never()).get(isNull(), anyList(), isNull(), eq(Include.ALL));
+  }
+
+  /**
+   * The moves of assets read the catalog through the repository lookup the search repository was
+   * built with, not through the global registry.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void aMoveReadsTheMovedAssetsThroughTheRepositoryLookupItWasGiven() throws Exception {
+    final EntityRepository<?> given = mock(EntityRepository.class);
+    final EntityDAO<?> givenDao = mock(EntityDAO.class);
+    doReturn(givenDao).when(given).getDao();
+    final SearchRepository repo =
+        newRepository(Map.of(Entity.TABLE, TABLE_MAPPING), CLUSTER, type -> given);
+    final UUID tableId = UUID.randomUUID();
+
+    repo.propagateInheritedDomainsToChildren(
+        List.of(new EntityReference().withId(tableId).withType(Entity.TABLE)),
+        List.of(domain("Sales")));
+
+    verify(givenDao).findReferencesByIds(List.of(tableId), Include.ALL);
+    verify(Entity.getEntityRepository(Entity.TABLE).getDao(), never())
+        .findReferencesByIds(anyList(), any(Include.class));
+  }
+
+  /**
+   * A database error while the move reads its assets from the catalog does not skip the move's
+   * domain write to the assets' children, and queues each moved asset for a replay of its domain
+   * change, as an engine error of that write does.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void aDatabaseErrorReadingTheMovedAssetsQueuesEachOfThemAndKeepsTheChildWrite() throws Exception {
+    final List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID());
+    when(Entity.getEntityRepository(Entity.TABLE)
+            .getDao()
+            .findReferencesByIds(anyList(), eq(Include.ALL)))
+        .thenThrow(new ConnectionException(new SQLException("pool exhausted")));
+
+    try (MockedStatic<SearchIndexRetryQueue> retryQueue = mockStatic(SearchIndexRetryQueue.class)) {
+      repository.propagateInheritedDomainsToChildren(
+          ids.stream().map(id -> new EntityReference().withId(id).withType(Entity.TABLE)).toList(),
+          List.of(domain("Sales")));
+
+      for (final UUID id : ids) {
+        retryQueue.verify(
+            () ->
+                SearchIndexRetryQueue.enqueueWithPropagation(
+                    argThat(
+                        (EntityReference queued) ->
+                            id.equals(queued.getId()) && Entity.TABLE.equals(queued.getType())),
+                    argThat(
+                        (ChangeDescription change) ->
+                            Entity.FIELD_DOMAINS.equals(
+                                change.getFieldsUpdated().getFirst().getName())),
+                    nullable(String.class)));
+      }
+    }
+    verify(searchClient)
+        .updateChildren(
+            eq(List.of(CLUSTER + "_" + Entity.TABLE_COLUMN)),
+            eq(TABLE_ID_FIELD),
+            eq(ids.stream().map(UUID::toString).toList()),
+            any(Pair.class));
+  }
+
+  /**
+   * A replay of a database's change reconciles both its owners and its domains whatever field the
+   * retry row's change names, since the row keeps only the newest change of the database; and a
+   * page that fails reports to that row, so no new row with no attempts is queued.
+   */
+  @Test
+  void aReplayReconcilesEveryInheritedListAndReportsAFailureToItsRow() throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(Entity.DATABASE, DATABASE_MAPPING, Entity.TABLE, TABLE_MAPPING), CLUSTER);
+    final List<InheritedReferenceReconciler.Reconcile> ran = new ArrayList<>();
+    setPrivateField(
+        repo,
+        "inheritedReferences",
+        new InheritedReferenceReconciler(
+            reconcile -> {
+              ran.add(reconcile);
+              throw new IOException("a page failed");
+            },
+            Runnable::run,
+            Duration.ZERO));
+    final UUID databaseId = UUID.randomUUID();
+    final EntityInterface<?> database = mockEntity(Entity.DATABASE, databaseId, "db");
+    when(Entity.getEntityRepository(Entity.TABLE)
+            .getDao()
+            .listDescendantsAfter(anyString(), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(List.of(new EntityDAO.EntityIdFqnPair(UUID.randomUUID(), "db.s.t", "h.t")));
+    final ChangeDescription domainsOnly =
+        changeDescription(
+            List.of(), List.of(new FieldChange().withName(Entity.FIELD_DOMAINS)), List.of());
+    final RecordedClaim claim = new RecordedClaim();
+
+    final boolean queued;
+    try (MockedStatic<SearchIndexRetryQueue> retryQueue = mockStatic(SearchIndexRetryQueue.class);
+        MockedStatic<Entity> entities = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+      entities
+          .when(
+              () ->
+                  Entity.getEntity(
+                      eq(Entity.DATABASE), eq(databaseId), anyString(), eq(Include.ALL), eq(false)))
+          .thenReturn(database);
+      queued = repo.propagateEntityAfterRetry(database, domainsOnly, claim);
+      retryQueue.verify(
+          () ->
+              SearchIndexRetryQueue.enqueueWithPropagation(
+                  any(EntityReference.class), any(), any()),
+          never());
+    }
+
+    assertTrue(queued, "the row waits for the reconcile");
+    assertEquals(Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS), ran.getFirst().fields());
+    assertEquals(0, claim.finished.get());
+    assertEquals(1, claim.missed.get(), "the failed page is reported to the row");
+  }
+
+  @ParameterizedTest
+  @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+  void aReplayChunkFailureRetainsItsAttemptBudget(
+      final boolean reconciled, final boolean inlineRefresh) throws Exception {
+    // A database is reconciled by its service's level, so a replay of it always queues a reconcile;
+    // a database service is a root and, with no database to write, queues none.
+    final String parentType = reconciled ? Entity.DATABASE : Entity.DATABASE_SERVICE;
+    final IndexMapping databaseMapping =
+        IndexMapping.builder()
+            .indexName(DATABASE_MAPPING.getIndexName())
+            .alias(Entity.DATABASE)
+            .childAliases(List.of(Entity.TABLE))
+            .indexMappingFile("/elasticsearch/%s/database_index_mapping.json")
+            .build();
+    final SearchRepository repo =
+        newRepository(
+            Map.of(
+                Entity.DATABASE_SERVICE,
+                DATABASE_SERVICE_MAPPING,
+                Entity.DATABASE,
+                databaseMapping,
+                Entity.TABLE,
+                TABLE_MAPPING),
+            CLUSTER);
+    final AtomicInteger reconciles = new AtomicInteger();
+    setPrivateField(
+        repo,
+        "inheritedReferences",
+        new InheritedReferenceReconciler(
+            reconcile -> reconciles.incrementAndGet(), Runnable::run, Duration.ZERO));
+    final List<Runnable> refreshTasks = new ArrayList<>();
+    final Executor executor = inlineRefresh ? Runnable::run : refreshTasks::add;
+    setPrivateField(
+        repo, "childChunkAccess", InlineChildChunkAccessRefresh.failingListing(executor));
+    final UUID databaseId = UUID.randomUUID();
+    final EntityInterface<?> database = mockEntity(parentType, databaseId, "db");
+    if (reconciled) {
+      when(Entity.getEntityRepository(Entity.TABLE)
+              .getDao()
+              .listDescendantsAfter(anyString(), nullable(String.class), anyInt(), eq(true)))
+          .thenReturn(List.of(new EntityDAO.EntityIdFqnPair(UUID.randomUUID(), "db.s.t", "h.t")));
+    }
+    final ChangeDescription change = ownersAdded();
+    final SearchIndexRetryRecord record =
+        new SearchIndexRetryRecord(
+            databaseId.toString(),
+            database.getFullyQualifiedName(),
+            SearchIndexRetryQueue.withPropagationContext("initial failure", change),
+            SearchIndexRetryQueue.STATUS_IN_PROGRESS,
+            parentType,
+            2,
+            null,
+            "replay-claim");
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    when(queue.updateFailureAndRetryCount(
+            anyString(), anyString(), anyString(), anyString(), anyString()))
+        .thenReturn(1);
+    when(queue.deleteClaimed(anyString(), anyString(), anyString())).thenReturn(1);
+    final SearchIndexRetryWorker worker = new SearchIndexRetryWorker(collectionDAO, repo);
+
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+      entities.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+      entities
+          .when(
+              () ->
+                  Entity.getEntity(
+                      eq(parentType), eq(databaseId), anyString(), eq(Include.ALL), eq(false)))
+          .thenReturn(database);
+      if (!worker.propagateAfterRetry(database, record)) {
+        worker.completeClaim(record);
+      }
+      refreshTasks.forEach(Runnable::run);
+    }
+
+    if (inlineRefresh) {
+      verify(queue)
+          .updateFailureAndRetryCount(
+              eq(record.getEntityId()),
+              eq(record.getEntityFqn()),
+              anyString(),
+              eq(SearchIndexRetryQueue.STATUS_FAILED),
+              eq(record.getClaimToken()));
+      verify(queue, never()).deleteClaimed(any(), any(), any());
+    } else {
+      verify(queue).enqueueRetry(eq(record), eq(SearchIndexRetryQueue.STATUS_FAILED), any());
+      verify(queue)
+          .deleteClaimed(record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
+    }
+    // The own document of the database is written by one run, its descendants by another.
+    assertEquals(reconciled ? 2 : 0, reconciles.get());
+    verify(queue, never()).enqueue(any(), any(), any(), any());
+  }
+
+  /**
+   * A replay with nothing to reconcile, and no own document to write because no level above the
+   * service reconciles it, leaves the row for the retry worker to complete. */
+  @Test
+  void aReplayOfAServiceWithNoDescendantToWriteQueuesNoReconcile() throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(
+                Entity.DATABASE_SERVICE,
+                DATABASE_SERVICE_MAPPING,
+                Entity.DATABASE,
+                DATABASE_MAPPING),
+            CLUSTER);
+    final UUID databaseId = UUID.randomUUID();
+    final EntityInterface<?> database = mockEntity(Entity.DATABASE_SERVICE, databaseId, "db");
+    final RecordedClaim claim = new RecordedClaim();
+
+    final boolean queued;
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+      entities
+          .when(
+              () ->
+                  Entity.getEntity(
+                      eq(Entity.DATABASE_SERVICE),
+                      eq(databaseId),
+                      anyString(),
+                      eq(Include.ALL),
+                      eq(false)))
+          .thenReturn(database);
+      queued = repo.propagateEntityAfterRetry(database, ownersAdded(), claim);
+    }
+
+    assertFalse(queued);
+    assertEquals(0, claim.finished.get() + claim.missed.get());
+  }
+
+  /**
+   * The retry row a failed reconcile queues holds only the owners and domains changes of the
+   * parent, not the rest of its change.
+   */
+  @Test
+  void aFailedReconcileQueuesOnlyTheChangesOfTheFieldsItWrites() throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(Entity.DATABASE, DATABASE_MAPPING, Entity.TABLE, TABLE_MAPPING), CLUSTER);
+    setPrivateField(
+        repo,
+        "inheritedReferences",
+        new InheritedReferenceReconciler(
+            reconcile -> {
+              throw new IOException("a page failed");
+            },
+            Runnable::run,
+            Duration.ZERO));
+    final EntityInterface<?> database = mockEntity(Entity.DATABASE, UUID.randomUUID(), "db");
+    when(Entity.getEntityRepository(Entity.TABLE)
+            .getDao()
+            .listDescendantsAfter(anyString(), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(List.of(new EntityDAO.EntityIdFqnPair(UUID.randomUUID(), "db.s.t", "h.t")));
+    final ChangeDescription ownersAndDescription =
+        changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_OWNERS)),
+            List.of(new FieldChange().withName(Entity.FIELD_DESCRIPTION)),
+            List.of());
+
+    try (MockedStatic<SearchIndexRetryQueue> retryQueue = mockStatic(SearchIndexRetryQueue.class)) {
+      repo.propagateInheritedFieldsToChildren(
+          Entity.DATABASE,
+          database.getId().toString(),
+          ownersAndDescription,
+          DATABASE_MAPPING,
+          database);
+
+      retryQueue.verify(
+          () ->
+              SearchIndexRetryQueue.enqueueWithPropagation(
+                  any(EntityReference.class),
+                  argThat(
+                      (ChangeDescription queued) ->
+                          queued.getFieldsAdded().size() == 1
+                              && Entity.FIELD_OWNERS.equals(
+                                  queued.getFieldsAdded().getFirst().getName())
+                              && queued.getFieldsUpdated().isEmpty()),
+                  eq(InheritedReferenceReconciler.REQUEUE_REASON)));
+    }
+  }
+
+  private static final class RecordedClaim implements InheritedReferenceReconciler.ReplayClaim {
+    private final AtomicInteger finished = new AtomicInteger();
+    private final AtomicInteger missed = new AtomicInteger();
+
+    @Override
+    public void finished() {
+      finished.incrementAndGet();
+    }
+
+    @Override
+    public void missed(String reason) {
+      missed.incrementAndGet();
+    }
+
+    @Override
+    public void requeue() {
+      throw new AssertionError("Unexpected chunk retry");
+    }
+
+    @Override
+    public void released() {
+      throw new AssertionError("Unexpected chunk release");
+    }
+  }
+
+  // One test case under each table, which the catalog reads back with the given domain.
+  @SuppressWarnings("unchecked")
+  private List<UUID> oneTestCaseUnder(
+      final List<EntityReference> tables, final EntityReference domain) throws Exception {
+    final EntityRepository<?> testCases = Entity.getEntityRepository(Entity.TEST_CASE);
+    final Map<UUID, TestCase> catalog = new HashMap<>();
+    for (final EntityReference table : tables) {
+      final TestCase testCase =
+          new TestCase()
+              .withId(UUID.randomUUID())
+              .withFullyQualifiedName(table.getFullyQualifiedName() + ".case")
+              .withDomains(List.of(domain));
+      catalog.put(testCase.getId(), testCase);
+      when(testCases
+              .getDao()
+              .listDescendantsAfter(
+                  eq(table.getFullyQualifiedName()), nullable(String.class), anyInt(), eq(true)))
+          .thenReturn(
+              List.of(
+                  new EntityDAO.EntityIdFqnPair(
+                      testCase.getId(), testCase.getFullyQualifiedName(), "h.case")));
+    }
+    doAnswer(
+            invocation ->
+                ((List<UUID>) invocation.getArgument(1)).stream().map(catalog::get).toList())
+        .when(testCases)
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    return List.copyOf(catalog.keySet());
+  }
+
+  // The domain ids last written to each test case document by the reconcile's pages.
+  @SuppressWarnings("unchecked")
+  private Map<String, List<String>> domainsWrittenToTestCases() {
+    final Map<String, List<String>> domains = new HashMap<>();
+    for (final var invocation : Mockito.mockingDetails(searchClient).getInvocations()) {
+      final Object[] args = invocation.getArguments();
+      if (UPDATE_CHILDREN.equals(invocation.getMethod().getName())
+          && args.length == 4
+          && List.of(TEST_CASE_INDEX).equals(args[0])) {
+        final Map<String, Object> params = ((Pair<String, Map<String, Object>>) args[3]).getRight();
+        final JsonNode children = JsonUtils.valueToTree(params.get("children"));
+        children
+            .fieldNames()
+            .forEachRemaining(
+                childId -> {
+                  final List<String> written = new ArrayList<>();
+                  children
+                      .path(childId)
+                      .path("fields")
+                      .path(Entity.FIELD_DOMAINS)
+                      .forEach(ref -> written.add(ref.path("id").asText()));
+                  domains.put(childId, written);
+                });
+      }
+    }
+    return domains;
+  }
+
+  /** Most tables have no test suite or test case: their owner change has nothing to reconcile. */
+  @Test
+  void aTableOwnerChangeWithNoTestSuiteOrTestCaseTakesNoQueueSlot() throws Exception {
+    final List<Runnable> queued = queuedReconciles();
+    final UUID id = UUID.randomUUID();
+    final EntityInterface<?> table = mockEntity(Entity.TABLE, id, "orders");
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.TABLE, id.toString(), ownersAdded(), TABLE_MAPPING, table);
+
+    assertEquals(List.of(), queued);
+  }
+
+  @Test
+  void aTableOwnerChangeWithATestCaseIsQueued() throws Exception {
+    final List<Runnable> queued = queuedReconciles();
+    final UUID id = UUID.randomUUID();
+    final EntityInterface<?> table = mockEntity(Entity.TABLE, id, "orders");
+    final String fqn = table.getFullyQualifiedName();
+    when(Entity.getEntityRepository(Entity.TEST_CASE)
+            .getDao()
+            .listDescendantsAfter(eq(fqn), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(
+            List.of(new EntityDAO.EntityIdFqnPair(UUID.randomUUID(), fqn + ".rows", "h.rows")));
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.TABLE, id.toString(), ownersAdded(), TABLE_MAPPING, table);
+
+    assertEquals(1, queued.size());
+  }
+
+  /**
+   * A table's owner change writes its column documents itself, while a database reconcile page
+   * that read the table before the change writes them too. When the page's write lands between the
+   * table write's read of the documents and its own write, the columns still end with the table's
+   * owner: the table write is not given up on the version conflict the page caused, and the page
+   * leaves a document the table wrote later alone.
+   */
+  @Test
+  void aTableOwnerChangeKeepsItsColumnsWhenAnOlderDatabasePageWritesThemInBetween()
+      throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(
+                Entity.DATABASE, DATABASE_MAPPING,
+                Entity.TABLE, TABLE_MAPPING,
+                Entity.TABLE_COLUMN, COLUMN_MAPPING),
+            "cluster");
+    final EntityReference databaseOwner = user("database-owner");
+    final EntityReference tableOwner = user("table-owner");
+    final Table readByThePage =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("orders")
+            .withFullyQualifiedName(DATABASE_FQN + ".s.orders")
+            .withUpdatedAt(TABLE_READ_BY_THE_PAGE)
+            .withOwners(List.of(databaseOwner.withInherited(true)));
+    final Table changed =
+        JsonUtils.deepCopy(readByThePage, Table.class)
+            .withUpdatedAt(TABLE_CHANGED)
+            .withOwners(List.of(tableOwner));
+    final EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
+    when(tables
+            .getDao()
+            .listDescendantsAfter(eq(DATABASE_FQN), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(
+            List.of(
+                new EntityDAO.EntityIdFqnPair(
+                    readByThePage.getId(), readByThePage.getFullyQualifiedName(), "h.orders")));
+    doReturn(List.of(readByThePage))
+        .when(tables)
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    final ColumnDocument columns =
+        ColumnDocument.of(
+            searchClient,
+            readByThePage.getId(),
+            () ->
+                repo.reconcileInheritedReferences(
+                    new InheritedReferenceReconciler.Reconcile(
+                        Entity.DATABASE,
+                        DATABASE_FQN,
+                        Set.of(Entity.FIELD_OWNERS),
+                        Set.of(),
+                        () -> {})));
+
+    invokePrivateMethod(
+        repo,
+        "syncTableColumns",
+        new Class<?>[] {Table.class, ChangeDescription.class},
+        changed,
+        ownersAdded());
+
+    assertTrue(columns.pageWrote(), "the database page wrote the columns in between");
+    assertEquals(
+        List.of(tableOwner.getId().toString()),
+        columns.ownerIds(),
+        "the column documents after every write");
+  }
+
+  /**
+   * The table's write that retries on a conflict is applied again to every document the query still
+   * matches. When a newer write of the same table, such as another owner change, lands on the
+   * column documents before that retry, the older write does not put its state over it.
+   */
+  @Test
+  void aTableOwnerChangeDoesNotOverwriteANewerWriteOfItsColumnsOnRetry() throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    final EntityReference olderOwner = user("older-owner");
+    final EntityReference newerOwner = user("newer-owner");
+    final Table older =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("orders")
+            .withFullyQualifiedName(DATABASE_FQN + ".s.orders")
+            .withUpdatedAt(TABLE_CHANGED)
+            .withOwners(List.of(olderOwner));
+    final Table newer =
+        JsonUtils.deepCopy(older, Table.class)
+            .withUpdatedAt(TABLE_CHANGED_AGAIN)
+            .withOwners(List.of(newerOwner));
+    final ColumnDocument columns =
+        ColumnDocument.of(
+            searchClient,
+            older.getId(),
+            () ->
+                invokePrivateMethod(
+                    repo,
+                    "syncTableColumns",
+                    new Class<?>[] {Table.class, ChangeDescription.class},
+                    newer,
+                    ownersAdded()));
+
+    invokePrivateMethod(
+        repo,
+        "syncTableColumns",
+        new Class<?>[] {Table.class, ChangeDescription.class},
+        older,
+        ownersAdded());
+
+    assertEquals(
+        List.of(newerOwner.getId().toString()),
+        columns.ownerIds(),
+        "the column documents after every write");
+  }
+
+  /**
+   * A change that leaves the column tree as it is upserts the column documents from the table when
+   * the in-place write fails, rather than deleting them and indexing them again: a failed index
+   * write would leave the table with no column documents, which no later update-by-query matches.
+   * The bulk write reports its failures to the retry queue, not to the caller, so the columns are
+   * not reported as written and the change's reconcile writes their owners and domains.
+   */
+  @Test
+  void aTableWhoseColumnWriteFailedUpsertsItsColumnsWithoutDeletingThem() throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    final Table table =
+        followedTableWithOneColumn(
+            new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER));
+    doThrow(new IOException("conflicts left after retries"))
+        .when(searchClient)
+        .updateChildren(anyList(), eq(TABLE_ID_FIELD), anyList(), any(Pair.class));
+
+    final Object written =
+        invokePrivateMethod(
+            repo,
+            "syncTableColumns",
+            new Class<?>[] {Table.class, ChangeDescription.class},
+            table,
+            ownersAdded());
+
+    assertEquals(false, written);
+    verify(searchClient, never()).deleteEntityByFields(anyList(), anyList());
+    verify(searchClient).createEntities(anyString(), anyList());
+  }
+
+  /**
+   * A column document carries its table's owners as the table holds them, without the inherited
+   * mark the plain update-by-query changes. When a table's owner change can write its column
+   * documents neither in place nor by an upsert, its reconcile writes the table's owners onto them
+   * from a read of the table, so the columns follow the table.
+   */
+  @Test
+  void aTableWhoseColumnWritesFailedHasItsColumnsFollowItsOwners() throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    runReconcilesInline(repo);
+    final EntityReference ownerA = user("owner-a");
+    final EntityReference ownerB = user("owner-b");
+    final Table table = tableOwnedBy(ownerB);
+    final ColumnOwners columns = ColumnOwners.of(searchClient, table.getId(), ownerA);
+    doReturn(List.of(table))
+        .when(Entity.getEntityRepository(Entity.TABLE))
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    final ChangeDescription ownerChange = ownerReplaced(ownerA, ownerB);
+
+    final Object written =
+        invokePrivateMethod(
+            repo,
+            "syncTableColumns",
+            new Class<?>[] {Table.class, ChangeDescription.class},
+            table,
+            ownerChange);
+    repo.propagateInheritedFieldsToChildren(
+        Entity.TABLE, table.getId().toString(), ownerChange, TABLE_MAPPING, table);
+
+    assertEquals(false, written);
+    assertEquals(
+        List.of(ownerB.getId().toString()), columns.ownerIds(), "the column documents' owners");
+    assertFalse(columns.cascadeWroteOwners(), "the plain update-by-query left the owners alone");
+  }
+
+  /**
+   * A table's queued owner change is replayed from the retry queue. A table with no test suite is
+   * reindexed alone, which writes its own document only; the replay writes the table's owners onto
+   * its column documents from a read of the table.
+   */
+  @Test
+  void aReplayOfATableOwnerChangeHasItsColumnsFollowItsOwners() throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    runReconcilesInline(repo);
+    final EntityReference ownerA = user("owner-a");
+    final EntityReference ownerB = user("owner-b");
+    final Table table = spy(tableOwnedBy(ownerB));
+    doReturn(
+            new EntityReference()
+                .withId(table.getId())
+                .withType(Entity.TABLE)
+                .withFullyQualifiedName(table.getFullyQualifiedName()))
+        .when(table)
+        .getEntityReference();
+    final ColumnOwners columns = ColumnOwners.of(searchClient, table.getId(), ownerA);
+    doReturn(List.of(table))
+        .when(Entity.getEntityRepository(Entity.TABLE))
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    final RecordedClaim claim = new RecordedClaim();
+    final UUID tableId = table.getId();
+
+    final boolean queued;
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+      entities
+          .when(
+              () ->
+                  Entity.getEntity(
+                      eq(Entity.TABLE), eq(tableId), anyString(), eq(Include.ALL), eq(false)))
+          .thenReturn(table);
+      queued = repo.propagateEntityAfterRetry(table, ownerReplaced(ownerA, ownerB), claim);
+    }
+
+    assertTrue(queued, "the row waits for the reconcile");
+    assertEquals(1, claim.finished.get());
+    assertEquals(
+        List.of(ownerB.getId().toString()), columns.ownerIds(), "the column documents' owners");
+  }
+
+  /**
+   * A schema moved to another domain is replayed from the retry queue. A reconcile page of its
+   * database that read the schema before the move can write after the replay's reindex, so the
+   * replay writes the schema's own document from a read of the schema too.
+   */
+  @Test
+  void aReplayOfASchemaDomainChangeWritesTheSchemasOwnDocument() throws Exception {
+    final SearchRepository repo =
+        newRepository(Map.of(Entity.DATABASE_SCHEMA, DATABASE_SCHEMA_MAPPING), "cluster");
+    runReconcilesInline(repo);
+    final DatabaseSchema schema =
+        spy(
+            new DatabaseSchema()
+                .withId(UUID.randomUUID())
+                .withName("s")
+                .withFullyQualifiedName(DATABASE_FQN + ".s")
+                .withUpdatedAt(TABLE_CHANGED));
+
+    final boolean queued = replayDomainChange(repo, schema, Entity.DATABASE_SCHEMA);
+
+    assertTrue(queued, "the row waits for the reconcile");
+    verifyOwnDocumentWritten(schema.getId());
+  }
+
+  /**
+   * An entity with no descendants has nothing else to reconcile: its replay writes its own
+   * document only.
+   */
+  @Test
+  void aReplayOfALeafDomainChangeWritesItsOwnDocument() throws Exception {
+    final IndexMapping endpointMapping =
+        IndexMapping.builder()
+            .indexName("api_endpoint_search_index")
+            .alias("apiEndpoint")
+            .childAliases(List.of())
+            .indexMappingFile("/elasticsearch/%s/api_endpoint_index_mapping.json")
+            .build();
+    final SearchRepository repo = newRepository(Map.of(Entity.API_ENDPOINT, endpointMapping), "c");
+    runReconcilesInline(repo);
+    final APIEndpoint endpoint =
+        spy(
+            new APIEndpoint()
+                .withId(UUID.randomUUID())
+                .withName("e")
+                .withFullyQualifiedName("svc.collection.e")
+                .withUpdatedAt(TABLE_CHANGED));
+
+    final boolean queued = replayDomainChange(repo, endpoint, Entity.API_ENDPOINT);
+
+    assertTrue(queued, "the row waits for the reconcile");
+    verifyOwnDocumentWritten(endpoint.getId());
+  }
+
+  private boolean replayDomainChange(
+      final SearchRepository repo, final EntityInterface<?> entity, final String entityType)
+      throws Exception {
+    doReturn(
+            new EntityReference()
+                .withId(entity.getId())
+                .withType(entityType)
+                .withFullyQualifiedName(entity.getFullyQualifiedName()))
+        .when(entity)
+        .getEntityReference();
+    doReturn(List.of(entity))
+        .when(Entity.getEntityRepository(entityType))
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    final ChangeDescription domainsOnly =
+        changeDescription(
+            List.of(), List.of(new FieldChange().withName(Entity.FIELD_DOMAINS)), List.of());
+    final RecordedClaim claim = new RecordedClaim();
+    final UUID id = entity.getId();
+
+    final boolean queued;
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+      entities
+          .when(
+              () ->
+                  Entity.getEntity(eq(entityType), eq(id), anyString(), eq(Include.ALL), eq(false)))
+          .thenReturn(entity);
+      queued = repo.propagateEntityAfterRetry(entity, domainsOnly, claim);
+    }
+    assertEquals(1, claim.finished.get());
+    return queued;
+  }
+
+  @SuppressWarnings("unchecked")
+  private void verifyOwnDocumentWritten(final UUID id) throws IOException {
+    verify(searchClient)
+        .updateChildren(anyList(), eq("_id"), eq(List.of(id.toString())), any(Pair.class));
+  }
+
+  private void runReconcilesInline(final SearchRepository repo) throws Exception {
+    setPrivateField(
+        repo,
+        "inheritedReferences",
+        new InheritedReferenceReconciler(
+            repo::reconcileInheritedReferences, Runnable::run, Duration.ZERO));
+  }
+
+  private static Table tableOwnedBy(final EntityReference owner) {
+    return new Table()
+        .withId(UUID.randomUUID())
+        .withName("orders")
+        .withFullyQualifiedName(DATABASE_FQN + ".s.orders")
+        .withUpdatedAt(TABLE_CHANGED)
+        .withOwners(List.of(owner))
+        .withColumns(
+            List.of(
+                new Column()
+                    .withName("amount")
+                    .withFullyQualifiedName(DATABASE_FQN + ".s.orders.amount")));
+  }
+
+  private ChangeDescription ownerReplaced(final EntityReference from, final EntityReference to) {
+    return changeDescription(
+        List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withNewValue(List.of(to))),
+        List.of(),
+        List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withOldValue(List.of(from))));
+  }
+
+  /**
+   * The owners of one table's column documents as the engine keeps them, written by the table with
+   * no inherited mark. The table's own write of them fails. A reconcile page writes the owners it
+   * read unless the documents hold a newer {@code updatedAt}. The plain update-by-query replaces
+   * owners only where the first one is marked inherited, as its script does.
+   */
+  private static final class ColumnOwners {
+    private final String tableId;
+    private List<EntityReference> owners;
+    private boolean cascadeWroteOwners;
+
+    private ColumnOwners(final String tableId, final EntityReference owner) {
+      this.tableId = tableId;
+      this.owners = List.of(owner);
+    }
+
+    @SuppressWarnings("unchecked")
+    static ColumnOwners of(
+        final SearchClient client, final UUID tableId, final EntityReference owner)
+        throws IOException {
+      final ColumnOwners document = new ColumnOwners(tableId.toString(), owner);
+      doAnswer(
+              invocation -> {
+                final Pair<String, Map<String, Object>> update = invocation.getArgument(3);
+                if (!update.getValue().containsKey("children")) {
+                  throw new IOException("conflicts left after retries");
+                }
+                document.pageWrite(update.getValue());
+                return null;
+              })
+          .when(client)
+          .updateChildren(anyList(), eq(TABLE_ID_FIELD), anyList(), any(Pair.class));
+      doAnswer(
+              invocation -> {
+                final List<String> targets = invocation.getArgument(0);
+                final Pair<String, Map<String, Object>> update = invocation.getArgument(2);
+                if (targets.contains("cluster_" + Entity.TABLE_COLUMN)
+                    && update.getKey().contains("ctx._source.owners")) {
+                  document.cascadeWrite(update.getValue());
+                }
+                return null;
+              })
+          .when(client)
+          .updateChildrenInBackground(anyList(), any(Pair.class), any(Pair.class));
+      return document;
+    }
+
+    private void pageWrite(final Map<String, Object> params) {
+      final JsonNode child = JsonUtils.valueToTree(params.get("children")).path(tableId);
+      if (child.path(UPDATED_AT).asLong() >= COLUMNS_INDEXED) {
+        owners =
+            JsonUtils.readOrConvertValues(
+                child.path("fields").path(Entity.FIELD_OWNERS), EntityReference.class);
+      }
+    }
+
+    private void cascadeWrite(final Map<String, Object> params) {
+      cascadeWroteOwners = true;
+      if ((owners.isEmpty() || Boolean.TRUE.equals(owners.getFirst().getInherited()))
+          && params.containsKey("updatedOwners")) {
+        owners = JsonUtils.readOrConvertValues(params.get("updatedOwners"), EntityReference.class);
+      }
+    }
+
+    List<String> ownerIds() {
+      return owners.stream().map(owner -> owner.getId().toString()).toList();
+    }
+
+    boolean cascadeWroteOwners() {
+      return cascadeWroteOwners;
+    }
+  }
+
+  private static EntityReference user(final String name) {
+    return new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER).withName(name);
+  }
+
+  /** A write the engine applies while another is between its read and its write. */
+  @FunctionalInterface
+  private interface Interleaved {
+    void write() throws Exception;
+  }
+
+  /**
+   * The column documents of one table as the engine keeps them, with a version that every write
+   * moves. The table's own write reads them, lets the {@code interleaved} write run once, and then
+   * writes: in the background it skips them when their version moved (conflicts=proceed), as a
+   * reconciled write it retries and writes, unless its script holds back a write that is older than
+   * the document (it mentions the document's {@code updatedAt} and sets {@code ctx.op = 'noop'}). A
+   * reconcile page writes its read unless the documents hold a newer {@code updatedAt}, and, like
+   * the page's script, leaves their {@code updatedAt} alone.
+   */
+  private static final class ColumnDocument {
+    private final String tableId;
+    private final Interleaved interleaved;
+    private List<String> ownerIds = List.of();
+    private long updatedAt = COLUMNS_INDEXED;
+    private int version;
+    private boolean interleavedRan;
+    private boolean pageWrote;
+
+    private ColumnDocument(final String tableId, final Interleaved interleaved) {
+      this.tableId = tableId;
+      this.interleaved = interleaved;
+    }
+
+    @SuppressWarnings("unchecked")
+    static ColumnDocument of(
+        final SearchClient client, final UUID tableId, final Interleaved interleaved)
+        throws IOException {
+      final ColumnDocument document = new ColumnDocument(tableId.toString(), interleaved);
+      doAnswer(
+              invocation -> {
+                document.tableWrite(invocation.getArgument(2), false);
+                return null;
+              })
+          .when(client)
+          .updateChildren(anyList(), any(Pair.class), any(Pair.class));
+      doAnswer(
+              invocation -> {
+                final Pair<String, Map<String, Object>> update = invocation.getArgument(3);
+                if (update.getValue().containsKey("children")) {
+                  document.pageWrite(update.getValue());
+                } else {
+                  document.tableWrite(update, true);
+                }
+                return null;
+              })
+          .when(client)
+          .updateChildren(anyList(), eq(TABLE_ID_FIELD), anyList(), any(Pair.class));
+      return document;
+    }
+
+    private void tableWrite(
+        final Pair<String, Map<String, Object>> update, final boolean retriesConflicts)
+        throws Exception {
+      final int read = version;
+      if (!interleavedRan) {
+        interleavedRan = true;
+        interleaved.write();
+      }
+      final JsonNode fields = JsonUtils.valueToTree(update.getValue());
+      final long writtenAt = fields.path(UPDATED_AT).asLong();
+      final boolean holdsBackOlder =
+          update.getKey().contains("ctx._source.updatedAt")
+              && update.getKey().contains("ctx.op = 'noop'");
+      if ((retriesConflicts || version == read) && !(holdsBackOlder && updatedAt > writtenAt)) {
+        write(fields.path(Entity.FIELD_OWNERS), writtenAt);
+      }
+    }
+
+    private void pageWrite(final Map<String, Object> params) {
+      final JsonNode child = JsonUtils.valueToTree(params.get("children")).path(tableId);
+      final long readAt = child.path(UPDATED_AT).asLong();
+      if (child.has("fields") && updatedAt <= readAt) {
+        pageWrote = true;
+        write(child.path("fields").path(Entity.FIELD_OWNERS), updatedAt);
+      }
+    }
+
+    private void write(final JsonNode owners, final long writtenAt) {
+      final List<String> written = new ArrayList<>();
+      owners.forEach(owner -> written.add(owner.path("id").asText()));
+      ownerIds = written;
+      updatedAt = writtenAt;
+      version++;
+    }
+
+    List<String> ownerIds() {
+      return ownerIds;
+    }
+
+    boolean pageWrote() {
+      return pageWrote;
+    }
+  }
+
+  /** A bulk write of many tables, each with test cases, takes one queue slot. */
+  @Test
+  void aBulkUpdateOfManyTablesTakesOneQueueSlot() throws Exception {
+    when(searchClient.getSearchType())
+        .thenReturn(ElasticSearchConfiguration.SearchType.ELASTICSEARCH);
+    final List<Runnable> queued = queuedReconciles();
+    final ChangeDescription ownerAdded = ownersAdded();
+    final List<EntityInterface<?>> tables = new ArrayList<>();
+    for (int i = 0; i < 50; i++) {
+      final EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "t" + i);
+      when(table.getChangeDescription()).thenReturn(ownerAdded);
+      tables.add(table);
+    }
+    when(Entity.getEntityRepository(Entity.TEST_CASE)
+            .getDao()
+            .listDescendantsAfter(anyString(), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(List.of(new EntityDAO.EntityIdFqnPair(UUID.randomUUID(), "case", "h.case")));
+
+    try (MockedConstruction<ElasticSearchBulkSink> ignored =
+        mockConstruction(
+            ElasticSearchBulkSink.class,
+            (bulkSink, context) -> {
+              when(bulkSink.flushAndAwait(60)).thenReturn(true);
+              when(bulkSink.getStats()).thenReturn(new StepStats().withFailedRecords(0));
+            })) {
+      repository.updateEntitiesIndex(tables);
+    }
+
+    assertEquals(1, queued.size());
+  }
+
+  @Test
+  void aBulkUpdateWhosePropagationFailsIsQueuedForRetry() throws Exception {
+    when(searchClient.getSearchType())
+        .thenReturn(ElasticSearchConfiguration.SearchType.ELASTICSEARCH);
+    final EntityInterface<?> service =
+        mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "service");
+    final ChangeDescription displayNameChange =
+        changeDescription(
+            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_DISPLAY_NAME)
+                    .withOldValue("Old Service")
+                    .withNewValue("New Service")),
+            List.of());
+    when(service.getChangeDescription()).thenReturn(displayNameChange);
+    final IOException engineDown = new IOException("engine down");
+    when(searchClient.updateChildrenInBackground(any(List.class), any(Pair.class), any(Pair.class)))
+        .thenThrow(engineDown);
+
+    try (MockedStatic<SearchIndexRetryQueue> retryQueue = mockStatic(SearchIndexRetryQueue.class);
+        MockedConstruction<ElasticSearchBulkSink> ignored =
+            mockConstruction(
+                ElasticSearchBulkSink.class,
+                (bulkSink, context) -> {
+                  when(bulkSink.flushAndAwait(60)).thenReturn(true);
+                  when(bulkSink.getStats()).thenReturn(new StepStats().withFailedRecords(0));
+                })) {
+      repository.updateEntitiesIndex(List.of(service));
+
+      retryQueue.verify(
+          () ->
+              SearchIndexRetryQueue.enqueueWithPropagation(
+                  service, displayNameChange, "propagateEntitiesAfterBulkFlush", engineDown));
+    }
   }
 
   @Test
@@ -6746,6 +8534,14 @@ class SearchRepositoryBehaviorTest {
   }
 
   private SearchRepository newRepository(
+      final Map<String, IndexMapping> entityIndexMap,
+      final String clusterAlias,
+      final Function<String, EntityRepository<?>> repositories) {
+    TestSearchRepository.overrideRepositories(repositories);
+    return newRepository(entityIndexMap, clusterAlias);
+  }
+
+  private SearchRepository newRepository(
       Map<String, IndexMapping> entityIndexMap,
       String clusterAlias,
       ElasticSearchConfiguration.SearchType searchType,
@@ -6764,7 +8560,7 @@ class SearchRepositoryBehaviorTest {
         var dispatcherMock = mockStatic(EntityLifecycleEventDispatcher.class)) {
       loaderMock.when(IndexMappingLoader::getInstance).thenReturn(mappingLoader);
       dispatcherMock.when(EntityLifecycleEventDispatcher::getInstance).thenReturn(dispatcher);
-      return new TestSearchRepository(config, 4);
+      return new TestSearchRepository(config, 4, TestSearchRepository.repositories());
     } finally {
       TestSearchRepository.clearOverrides();
     }
@@ -6854,8 +8650,23 @@ class SearchRepositoryBehaviorTest {
     private static final ThreadLocal<SearchIndexFactory> INDEX_FACTORY_OVERRIDE =
         new ThreadLocal<>();
 
-    private TestSearchRepository(ElasticSearchConfiguration config, int maxDBConnections) {
-      super(config, maxDBConnections);
+    private static final ThreadLocal<Function<String, EntityRepository<?>>> REPOSITORIES_OVERRIDE =
+        new ThreadLocal<>();
+
+    private TestSearchRepository(
+        final ElasticSearchConfiguration config,
+        final int maxDBConnections,
+        final Function<String, EntityRepository<?>> repositories) {
+      super(config, maxDBConnections, repositories);
+    }
+
+    static void overrideRepositories(final Function<String, EntityRepository<?>> repositories) {
+      REPOSITORIES_OVERRIDE.set(repositories);
+    }
+
+    static Function<String, EntityRepository<?>> repositories() {
+      final Function<String, EntityRepository<?>> override = REPOSITORIES_OVERRIDE.get();
+      return override == null ? Entity::getEntityRepository : override;
     }
 
     static void overrideSearchClient(SearchClient searchClient) {
@@ -6869,6 +8680,7 @@ class SearchRepositoryBehaviorTest {
     static void clearOverrides() {
       SEARCH_CLIENT_OVERRIDE.remove();
       INDEX_FACTORY_OVERRIDE.remove();
+      REPOSITORIES_OVERRIDE.remove();
     }
 
     @Override

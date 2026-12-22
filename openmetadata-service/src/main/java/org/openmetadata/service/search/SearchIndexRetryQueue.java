@@ -1,16 +1,28 @@
 package org.openmetadata.service.search;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.ChangeSummaryMap;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.change.ChangeSummary;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.DeadlockRetry;
+import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
 
 @Slf4j
 public final class SearchIndexRetryQueue {
@@ -23,6 +35,7 @@ public final class SearchIndexRetryQueue {
   public static final String STATUS_FAILED = "FAILED";
 
   private static final int MAX_REASON_LENGTH = 8192;
+  private static final String RETRY_FIELD_VERSION = "searchRetryPreviousVersion";
 
   // The retry table is already deployed without a payload column. Keep the durable context in its
   // TEXT failureReason while hiding this suffix from the queue API.
@@ -84,37 +97,131 @@ public final class SearchIndexRetryQueue {
 
   public static void enqueue(
       String entityId, String entityFqn, String entityType, String failureReason) {
-    String normalizedEntityId = normalize(entityId);
-    String normalizedEntityFqn = normalize(entityFqn);
-    String normalizedEntityType = normalize(entityType);
+    enqueue(
+        Entity.getCollectionDAO(),
+        Metrics.globalRegistry,
+        entityId,
+        entityFqn,
+        entityType,
+        failureReason);
+  }
 
-    if (normalizedEntityId.isEmpty() && normalizedEntityFqn.isEmpty()) {
-      return;
+  static void enqueue(
+      final CollectionDAO collectionDAO,
+      final MeterRegistry registry,
+      final String entityId,
+      final String entityFqn,
+      final String entityType,
+      final String failureReason) {
+    final String normalizedEntityId = normalize(entityId);
+    final String normalizedEntityFqn = normalize(entityFqn);
+    final String normalizedEntityType = normalize(entityType);
+
+    if (!normalizedEntityId.isEmpty() || !normalizedEntityFqn.isEmpty()) {
+      if (collectionDAO == null) {
+        LOG.debug(
+            "Skipping search retry queue insert because CollectionDAO is not initialized yet.");
+      } else {
+        insertRow(
+            collectionDAO,
+            registry,
+            normalizedEntityId,
+            normalizedEntityFqn,
+            normalizedEntityType,
+            failureReason);
+      }
     }
+  }
 
-    CollectionDAO collectionDAO = Entity.getCollectionDAO();
-    if (collectionDAO == null) {
-      LOG.debug("Skipping search retry queue insert because CollectionDAO is not initialized yet.");
-      return;
-    }
-
+  private static void insertRow(
+      final CollectionDAO collectionDAO,
+      final MeterRegistry registry,
+      final String entityId,
+      final String entityFqn,
+      final String entityType,
+      final String failureReason) {
     try {
-      collectionDAO
-          .searchIndexRetryQueueDAO()
-          .upsert(
-              normalizedEntityId,
-              normalizedEntityFqn,
-              truncate(failureReason),
-              SearchIndexRetryQueue.STATUS_PENDING,
-              normalizedEntityType);
-      Metrics.counter("search.retry.enqueued").increment();
-    } catch (Exception e) {
-      LOG.warn(
-          "Failed to record search retry queue row for entityId={} entityFqn={}: {}",
-          normalizedEntityId,
-          normalizedEntityFqn,
-          e.getMessage());
+      final String reason = truncate(failureReason);
+      DeadlockRetry.run(
+          () ->
+              collectionDAO
+                  .searchIndexRetryQueueDAO()
+                  .enqueue(
+                      entityId, entityFqn, entityType, current -> reasonForRow(current, reason)));
+      registry.counter("search.retry.enqueued").increment();
+    } catch (RuntimeException e) {
+      reportEnqueueFailure(registry, entityId, entityFqn, e);
     }
+  }
+
+  /** A failed chunk refresh reported after its replay ended retains the attempt it came from. */
+  static boolean enqueueRetry(
+      CollectionDAO collectionDAO,
+      SearchIndexRetryRecord record,
+      String status,
+      String failureReason) {
+    boolean exhausted = false;
+    try {
+      String reason = preservePropagationContext(record.getFailureReason(), failureReason);
+      String savedStatus =
+          DeadlockRetry.execute(
+              () ->
+                  collectionDAO
+                      .searchIndexRetryQueueDAO()
+                      .enqueueRetry(
+                          record,
+                          status,
+                          current -> mergePropagationContext(current.getFailureReason(), reason)));
+      Metrics.counter("search.retry.enqueued").increment();
+      exhausted = STATUS_FAILED.equals(savedStatus);
+    } catch (RuntimeException e) {
+      reportEnqueueFailure(Metrics.globalRegistry, record.getEntityId(), record.getEntityFqn(), e);
+    }
+    return exhausted;
+  }
+
+  static void enqueueDeferred(
+      final CollectionDAO collectionDAO, final SearchIndexRetryRecord record, final String status) {
+    try {
+      DeadlockRetry.run(
+          () ->
+              collectionDAO
+                  .searchIndexRetryQueueDAO()
+                  .enqueueDeferred(record, status, current -> deferredReason(record, current)));
+      Metrics.counter("search.retry.enqueued").increment();
+    } catch (RuntimeException e) {
+      reportEnqueueFailure(Metrics.globalRegistry, record.getEntityId(), record.getEntityFqn(), e);
+    }
+  }
+
+  private static String deferredReason(
+      final SearchIndexRetryRecord record, final SearchIndexRetryRecord current) {
+    final String reason = record.getFailureReason();
+    final String stored = current.getFailureReason();
+    return stored == null || stored.equals(reason)
+        ? reason
+        : mergePropagationContext(stored, reason);
+  }
+
+  private static void reportEnqueueFailure(
+      MeterRegistry registry, String entityId, String entityFqn, RuntimeException e) {
+    registry.counter("search.retry.enqueue_failed").increment();
+    LOG.warn(
+        "Failed to record search retry queue row for entityId={} entityFqn={}: {}",
+        entityId,
+        entityFqn,
+        e.getMessage());
+  }
+
+  private static String reasonForRow(SearchIndexRetryRecord current, String reason) {
+    String stored = current.getFailureReason();
+    String toWrite = reason;
+    if (getPropagationContextOrNull(reason) == null) {
+      toWrite = preservePropagationContext(stored, reason);
+    } else if (!STATUS_FAILED.equals(current.getStatus())) {
+      toWrite = mergePropagationContext(stored, reason);
+    }
+    return toWrite;
   }
 
   public static String failureReason(String operation, Throwable failure) {
@@ -171,6 +278,116 @@ public final class SearchIndexRetryQueue {
     }
     int markerIndex = failureReason.lastIndexOf(PROPAGATION_CONTEXT_MARKER);
     return markerIndex < 0 ? failureReason : failureReason.substring(0, markerIndex);
+  }
+
+  /** Joins queued field changes in catalog version order, retaining every tag delta for replay. */
+  static String mergePropagationContext(String storedReason, String incomingReason) {
+    ChangeDescription stored = getPropagationContextOrNull(storedReason);
+    ChangeDescription incoming = getPropagationContextOrNull(incomingReason);
+    String merged = incomingReason;
+    if (stored != null && incoming != null) {
+      merged =
+          withPropagationContext(
+              visibleFailureReason(incomingReason), joinContexts(stored, incoming));
+    }
+    return merged;
+  }
+
+  private static ChangeDescription joinContexts(
+      ChangeDescription stored, ChangeDescription incoming) {
+    Set<String> storedNames = fieldNames(stored);
+    Set<String> incomingNames = fieldNames(incoming);
+    Predicate<String> incomingWins =
+        name ->
+            incomingNames.contains(name)
+                && (!storedNames.contains(name)
+                    || versionOf(incoming, name) >= versionOf(stored, name));
+    Predicate<FieldChange> keepStored =
+        field -> Entity.FIELD_TAGS.equals(field.getName()) || !incomingWins.test(field.getName());
+    Predicate<FieldChange> keepIncoming =
+        field -> Entity.FIELD_TAGS.equals(field.getName()) || incomingWins.test(field.getName());
+    ChangeDescription joined =
+        new ChangeDescription()
+            .withPreviousVersion(
+                stored.getPreviousVersion() != null
+                    ? stored.getPreviousVersion()
+                    : incoming.getPreviousVersion())
+            .withFieldsAdded(
+                join(stored.getFieldsAdded(), incoming.getFieldsAdded(), keepStored, keepIncoming))
+            .withFieldsUpdated(
+                join(
+                    stored.getFieldsUpdated(),
+                    incoming.getFieldsUpdated(),
+                    keepStored,
+                    keepIncoming))
+            .withFieldsDeleted(
+                join(
+                    stored.getFieldsDeleted(),
+                    incoming.getFieldsDeleted(),
+                    keepStored,
+                    keepIncoming));
+    // Change summaries allow per-field metadata, keeping the durable payload readable by older
+    // workers and preserving the selected versions through later replay copies.
+    ChangeSummaryMap summary = new ChangeSummaryMap();
+    fieldNames(joined)
+        .forEach(
+            name ->
+                summary.withAdditionalProperty(
+                    name,
+                    new ChangeSummary()
+                        .withAdditionalProperty(
+                            RETRY_FIELD_VERSION,
+                            incomingWins.test(name)
+                                ? versionOf(incoming, name)
+                                : versionOf(stored, name))));
+    return joined.withChangeSummary(summary);
+  }
+
+  private static double versionOf(ChangeDescription change, String name) {
+    Object fieldVersion =
+        Optional.ofNullable(change.getChangeSummary())
+            .map(ChangeSummaryMap::getAdditionalProperties)
+            .map(summaries -> summaries.get(name))
+            .map(ChangeSummary::getAdditionalProperties)
+            .map(properties -> properties.get(RETRY_FIELD_VERSION))
+            .orElse(null);
+    Double previousVersion = change.getPreviousVersion();
+    return fieldVersion instanceof Number number
+        ? number.doubleValue()
+        : previousVersion == null ? 0.0 : previousVersion;
+  }
+
+  private static Set<String> fieldNames(ChangeDescription change) {
+    return Stream.of(change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
+        .flatMap(SearchIndexRetryQueue::changesOf)
+        .map(FieldChange::getName)
+        .collect(Collectors.toSet());
+  }
+
+  private static List<FieldChange> join(
+      List<FieldChange> stored,
+      List<FieldChange> incoming,
+      Predicate<FieldChange> keepStored,
+      Predicate<FieldChange> keepIncoming) {
+    return Stream.concat(
+            changesOf(stored).filter(keepStored), changesOf(incoming).filter(keepIncoming))
+        .distinct()
+        .toList();
+  }
+
+  private static Stream<FieldChange> changesOf(List<FieldChange> changes) {
+    return changes == null ? Stream.empty() : changes.stream();
+  }
+
+  private static ChangeDescription getPropagationContextOrNull(String reason) {
+    ChangeDescription context;
+    try {
+      context = getPropagationContext(reason);
+    } catch (IllegalArgumentException e) {
+      LOG.debug("Ignoring an unreadable search propagation retry context: {}", e.getMessage());
+      context = null;
+    }
+    return context;
   }
 
   static String preservePropagationContext(String existingReason, String newReason) {

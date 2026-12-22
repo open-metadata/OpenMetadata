@@ -20,14 +20,15 @@ import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.data.Database;
@@ -70,7 +71,7 @@ import org.openmetadata.service.search.vector.client.EmbeddingClient;
  * in place of the server's, and keeps its chunks in an index of its own. It changes server-wide
  * state, so it runs alone and puts everything back after each test.
  */
-@Isolated
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class VectorChunkParentChangeIT {
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -253,6 +254,23 @@ class VectorChunkParentChangeIT {
     awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of());
 
     patch("domains", parent, Inherited.OWNERS, refs(idOfUser(caller), Entity.USER));
+
+    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(subDomain));
+  }
+
+  /**
+   * A caller whose domain is a parent with an upper-case name sees the chunks of its sub-domains in
+   * vector search, as the permission check does: chunks store the name as written.
+   */
+  @Test
+  void aMixedCaseParentDomainMatchesItsSubDomainsChunks(final TestNamespace ns) throws Exception {
+    final String parent = domain(ns, "Parent", null, null);
+    final String subDomain = domain(ns, "sub", fqnOf("/v1/domains/", parent), null);
+    final String caller =
+        user(ns, "mixed_case_caller", "!hasDomain()", List.of(fqnOf("/v1/domains/", parent)));
+    awaitChunks(List.of(subDomain));
+    final Audience audience =
+        new Audience(client(caller), "domains", Entity.DOMAIN, List.of(subDomain));
 
     awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(subDomain));
   }
