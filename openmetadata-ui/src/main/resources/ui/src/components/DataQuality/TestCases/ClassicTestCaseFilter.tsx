@@ -63,8 +63,14 @@ const ClassicSingleSelect = ({
       filter.onChange(String(key));
     }
   };
+  // Select.Item's default textValue appends the supporting text. A ComboBox
+  // writes textValue into its input, so a pick showed "name fqn" until blur
+  // reset it to "name", and that shrink moved the Clear button mid-click.
   const renderItem = (item: FormSelectItem) => (
-    <Select.Item id={item.id} supportingText={item.supportingText}>
+    <Select.Item
+      id={item.id}
+      supportingText={item.supportingText}
+      textValue={item.label ?? String(item.id)}>
       {item.label}
     </Select.Item>
   );

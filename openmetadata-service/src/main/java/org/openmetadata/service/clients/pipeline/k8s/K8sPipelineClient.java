@@ -13,6 +13,8 @@
 
 package org.openmetadata.service.clients.pipeline.k8s;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.annotations.VisibleForTesting;
@@ -1473,6 +1475,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                 : k8sConfig.getPodAnnotations()))
                 .spec(
                     new V1PodSpec()
+                        .volumes(nullIfEmpty(k8sConfig.getExtraVolumes()))
                         .serviceAccountName(k8sConfig.getServiceAccountName())
                         .restartPolicy(RESTART_POLICY_NEVER)
                         .terminationGracePeriodSeconds(60L) // Give exit handler more time
@@ -1492,6 +1495,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                         .containers(
                             List.of(
                                 new V1Container()
+                                    .volumeMounts(nullIfEmpty(k8sConfig.getExtraVolumeMounts()))
                                     .name(CONTAINER_NAME_INGESTION)
                                     .image(k8sConfig.getIngestionImage())
                                     .imagePullPolicy(k8sConfig.getImagePullPolicy())
@@ -1581,6 +1585,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
             .serviceAccountName(k8sConfig.getServiceAccountName())
             .command(List.of(PYTHON_MAIN_PY, MAIN_PY))
             .env(mainEnv)
+            .volumes(k8sConfig.getExtraVolumes())
+            .volumeMounts(k8sConfig.getExtraVolumeMounts())
             .resources(
                 new V1ResourceRequirements()
                     .requests(k8sConfig.getResourceRequests())
@@ -1660,6 +1666,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                 : k8sConfig.getPodAnnotations()))
                 .spec(
                     new V1PodSpec()
+                        .volumes(nullIfEmpty(k8sConfig.getExtraVolumes()))
                         .serviceAccountName(k8sConfig.getServiceAccountName())
                         .restartPolicy(RESTART_POLICY_NEVER)
                         .terminationGracePeriodSeconds(60L) // Give exit handler more time
@@ -1679,6 +1686,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                         .containers(
                             List.of(
                                 new V1Container()
+                                    .volumeMounts(nullIfEmpty(k8sConfig.getExtraVolumeMounts()))
                                     .name(CONTAINER_NAME_INGESTION)
                                     .image(k8sConfig.getIngestionImage())
                                     .imagePullPolicy(k8sConfig.getImagePullPolicy())
@@ -1719,6 +1727,10 @@ public class K8sPipelineClient extends PipelineServiceClient {
             buildIngestionOMJobSpec(
                 pipeline, runId, configOverride, service, null, buildLabels(pipeline, runId)))
         .build();
+  }
+
+  private static <T> List<T> nullIfEmpty(final List<T> values) {
+    return nullOrEmpty(values) ? null : values;
   }
 
   private V1PodSecurityContext buildPodSecurityContext() {
@@ -1853,6 +1865,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
                         .metadata(new V1ObjectMeta().labels(labels).annotations(podAnnotations()))
                         .spec(
                             new V1PodSpec()
+                                .volumes(nullIfEmpty(k8sConfig.getExtraVolumes()))
                                 .serviceAccountName(k8sConfig.getServiceAccountName())
                                 .restartPolicy(RESTART_POLICY_NEVER)
                                 .securityContext(buildPodSecurityContext())
@@ -1863,6 +1876,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                 .containers(
                                     List.of(
                                         new V1Container()
+                                            .volumeMounts(
+                                                nullIfEmpty(k8sConfig.getExtraVolumeMounts()))
                                             .name(CONTAINER_NAME_AUTOMATION)
                                             .image(k8sConfig.getIngestionImage())
                                             .imagePullPolicy(k8sConfig.getImagePullPolicy())

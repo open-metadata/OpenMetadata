@@ -542,6 +542,13 @@ public class PersonaRepository extends EntityRepository<Persona> {
     return originalUserIds.equals(updatedUserIds);
   }
 
+  private static List<EntityReference> unassignedUsers(
+      final List<EntityReference> originalUsers, final List<EntityReference> updatedUsers) {
+    final Set<UUID> keptUserIds = new HashSet<>();
+    updatedUsers.forEach(user -> keptUserIds.add(user.getId()));
+    return originalUsers.stream().filter(user -> !keptUserIds.contains(user.getId())).toList();
+  }
+
   private void invalidateUserContexts(
       List<EntityReference> originalUsers, List<EntityReference> updatedUsers) {
     List<EntityReference> affectedUsers = new ArrayList<>(listOrEmpty(originalUsers));
@@ -557,7 +564,7 @@ public class PersonaRepository extends EntityRepository<Persona> {
 
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
-      compareAndUpdate("users", () -> updateUsers(original, updated));
+      compareAndUpdate("users", () -> updateUsers(original, updated, consolidatingChanges));
       compareAndUpdate("default", () -> updateDefault(original, updated));
       compareAndUpdate(
           "contextDefinition",
@@ -570,7 +577,8 @@ public class PersonaRepository extends EntityRepository<Persona> {
     }
 
     @Transaction
-    private void updateUsers(Persona origPersona, Persona updatedPersona) {
+    private void updateUsers(
+        Persona origPersona, Persona updatedPersona, boolean consolidatingChanges) {
       List<EntityReference> origUsers = listOrEmpty(origPersona.getUsers());
       List<EntityReference> updatedUsers = listOrEmpty(updatedPersona.getUsers());
       boolean assignmentsChanged = !userAssignmentsMatch(origUsers, updatedUsers);
@@ -583,6 +591,12 @@ public class PersonaRepository extends EntityRepository<Persona> {
           origUsers,
           updatedUsers,
           false);
+      // Only this request's own diff unassigns; a consolidation pass repeats the session's changes.
+      if (!consolidatingChanges && !isDiffFromSessionStart()) {
+        ((UserRepository) Entity.getEntityRepository(USER))
+            .dropUnassignedDefaultPersona(
+                origPersona.getId(), unassignedUsers(origUsers, updatedUsers));
+      }
       if (assignmentsChanged) {
         deferReactOperation(() -> invalidateUserContexts(origUsers, updatedUsers));
       }

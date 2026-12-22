@@ -3350,6 +3350,13 @@ om:completedAt a rdf:Property ;
     rdfs:comment "When job execution finished (success or failure). Set on om:AuditReport." ;
     rdfs:domain om:AuditReport .
 
+om:complianceFramework a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "complianceFramework" ;
+    rdfs:comment "Links this framework entity to the closed ComplianceFramework enum stored on each aiCompliance.complianceRecords[] entry of an AI asset. The coverage and readiness joins match asset records back to this framework by this enum rather than by the free-form entity name. Set on om:AiGovernanceFramework." ;
+    rdfs:domain om:AiGovernanceFramework ;
+    rdfs:range xsd:string .
+
 om:complianceRequirements a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "complianceRequirements" ;

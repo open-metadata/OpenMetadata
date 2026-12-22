@@ -5,10 +5,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.Map;
 import java.util.TreeMap;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.it.search.IndexAliasInspector;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.TestLane;
 
 /**
  * Regression guard for the {@code owners}-must-be-{@code nested} mapping class (issues #5, #6;
@@ -26,6 +28,7 @@ import org.openmetadata.it.util.OssTestServer;
  * whichever locale the cluster was booted with; the bug class is structural and identical across
  * locales.)
  */
+@Tag(TestLane.SEARCH_CLUSTER)
 class OwnersNestedMappingIT {
 
   private static final String OWNERS_FIELD = "owners";

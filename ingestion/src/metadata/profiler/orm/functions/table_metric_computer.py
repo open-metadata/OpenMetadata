@@ -451,7 +451,8 @@ class PostgresTableMetricComputer(BaseTableMetricComputer):
         res = self.runner._session.execute(query).first()
         if not res:
             return None
-        if res.rowCount is None or (res.rowCount == 0 and self._entity.tableType == TableType.View):
+        # reltuples is -1 until the table is first analyzed, and always for a view on PostgreSQL 14+.
+        if res.rowCount is None or res.rowCount < 0 or (res.rowCount == 0 and self._entity.tableType == TableType.View):
             return super().compute()
         return res
 
@@ -546,6 +547,9 @@ class MSSQLTableMetricComputer(BaseTableMetricComputer):
 
     def compute(self):
         """compute table metrics for MSSQL using sys DMVs"""
+        if self._entity.tableType == TableType.View:
+            # sys.tables and the partition DMVs hold no views, so a view is always counted directly.
+            return super().compute()
         table_meta = cte(
             self._build_query(
                 [

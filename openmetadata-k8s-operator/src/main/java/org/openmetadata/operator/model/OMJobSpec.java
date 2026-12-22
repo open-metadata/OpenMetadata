@@ -19,6 +19,8 @@ import io.fabric8.kubernetes.api.model.LocalObjectReference;
 import io.fabric8.kubernetes.api.model.PodSecurityContext;
 import io.fabric8.kubernetes.api.model.ResourceRequirements;
 import io.fabric8.kubernetes.api.model.Toleration;
+import io.fabric8.kubernetes.api.model.Volume;
+import io.fabric8.kubernetes.api.model.VolumeMount;
 import java.util.List;
 import java.util.Map;
 
@@ -84,6 +86,8 @@ public class OMJobSpec {
     private List<LocalObjectReference> imagePullSecrets;
     private String serviceAccountName;
     private List<String> command;
+    private List<Volume> volumes;
+    private List<VolumeMount> volumeMounts;
     private List<EnvVar> env;
     private ResourceRequirements resources;
     private Map<String, String> nodeSelector;
@@ -96,6 +100,22 @@ public class OMJobSpec {
     public OMJobPodSpec() {}
 
     // Getters and setters
+    public List<Volume> getVolumes() {
+      return volumes;
+    }
+
+    public void setVolumes(final List<Volume> volumes) {
+      this.volumes = volumes;
+    }
+
+    public List<VolumeMount> getVolumeMounts() {
+      return volumeMounts;
+    }
+
+    public void setVolumeMounts(final List<VolumeMount> volumeMounts) {
+      this.volumeMounts = volumeMounts;
+    }
+
     public String getImage() {
       return image;
     }

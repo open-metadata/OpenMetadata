@@ -1001,8 +1001,9 @@ class TestAthenaColumnDeduplication:
 
         result = get_columns(self._dialect(metadata), MagicMock(), "sample_table")
 
-        assert [col["name"] for col in result] == ["time_period", "event_id"]
-        assert result[0]["dialect_options"]["awsathena_partition"] is True
+        # Partition keys come after the data columns, as in Athena's DESCRIBE and SELECT *.
+        assert [col["name"] for col in result] == ["event_id", "time_period"]
+        assert result[1]["dialect_options"]["awsathena_partition"] is True
 
     def test_standard_get_columns_logs_dropped_duplicate(self):
         metadata = SimpleNamespace(
@@ -1034,9 +1035,9 @@ class TestAthenaColumnDeduplication:
 
         result = get_columns(self._dialect(metadata), MagicMock(), "sample_table")
 
-        assert [col["name"] for col in result] == ["dt", "DT"]
-        assert result[0]["dialect_options"]["awsathena_partition"] is True
-        assert result[1]["dialect_options"]["awsathena_partition"] is None
+        assert [col["name"] for col in result] == ["DT", "dt"]
+        assert result[0]["dialect_options"]["awsathena_partition"] is None
+        assert result[1]["dialect_options"]["awsathena_partition"] is True
 
     def test_iceberg_get_columns_preserves_partition_for_exact_duplicate(self):
         metadata = SimpleNamespace(
@@ -1064,8 +1065,9 @@ class TestAthenaColumnDeduplication:
             glue_client=glue_client,
         )
 
-        assert [col["name"] for col in result] == ["time_period", "event_id"]
-        assert result[0]["dialect_options"]["awsathena_partition"] is True
+        # Partition keys come after the data columns, as in Athena's DESCRIBE and SELECT *.
+        assert [col["name"] for col in result] == ["event_id", "time_period"]
+        assert result[1]["dialect_options"]["awsathena_partition"] is True
 
     def test_iceberg_get_columns_keeps_case_distinct_physical_column(self):
         metadata = SimpleNamespace(
@@ -1092,9 +1094,9 @@ class TestAthenaColumnDeduplication:
             glue_client=glue_client,
         )
 
-        assert [col["name"] for col in result] == ["ts_day", "TS_DAY"]
-        assert result[0]["dialect_options"]["awsathena_partition"] is True
-        assert result[1]["dialect_options"]["awsathena_partition"] is None
+        assert [col["name"] for col in result] == ["TS_DAY", "ts_day"]
+        assert result[0]["dialect_options"]["awsathena_partition"] is None
+        assert result[1]["dialect_options"]["awsathena_partition"] is True
 
 
 class TestIncludeCustomPropertiesSchema:

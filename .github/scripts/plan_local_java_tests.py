@@ -57,6 +57,12 @@ BLOCK_START = "<!-- local-java-test-results:start -->"
 BLOCK_END = "<!-- local-java-test-results:end -->"
 # Marks the details comment, so a re-run edits it rather than adding another.
 DETAILS_MARKER = "<!-- local-java-test-results:details -->"
+# Every local step writes JaCoCo execution data to one file, so unit tests and ITs merge into one
+# list of the changed lines and branches no test ran (E9 in .claude/rules/java-tests.md). It runs
+# on the author's machine only; CI spends no runner minutes on it.
+COVERAGE_EXEC = f"{RESULTS_DIR}/coverage/jacoco.exec"
+JACOCO = "org.jacoco:jacoco-maven-plugin"
+MAIN_SOURCES = "/src/main/java/"
 DEFAULT_PR_HEADING = "#### Backend integration tests"
 # The summary each surefire/failsafe execution prints when it finishes. Per-class lines end in
 # "Time elapsed: … -- in <class>", so only the summaries match in full.
@@ -243,6 +249,29 @@ def class_header(text: str, name: str) -> str | None:
 def is_pattern(test: str) -> bool:
     """A glob or a path; a bare class name is one test, which the map must not list."""
     return any(char in test for char in "*?[/")
+
+
+JAVA_PACKAGE = re.compile(r"[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)*")
+
+
+def it_package_problems(area: dict[str, Any]) -> list[str]:
+    """An area's `itPackage` (one package or a list) must be a Java package name equal to its
+    `context` or below it; an area with no `context` has no `itPackage`."""
+    context = area.get("context")
+    packages = area.get("itPackage", [])
+    packages = [packages] if isinstance(packages, str) else packages
+    problem = (
+        f"is not a Java package inside its context '{context}'"
+        if context
+        else "needs a context"
+    )
+    return [
+        f"area '{area['name']}': itPackage '{package}' {problem}"
+        for package in packages
+        if context is None
+        or not JAVA_PACKAGE.fullmatch(package)
+        or not (package == context or package.startswith(f"{context}."))
+    ]
 
 
 def ant_to_fnmatch(pattern: str) -> str:
@@ -565,7 +594,7 @@ class Repo:
             for relative, header in self.class_headers.items()
             if re.search(r"\babstract\b|@Disabled\b", header)
         }
-        for suite in self.maven["suites"].values():
+        for name, suite in self.maven["suites"].items():
             profile = re.search(
                 rf"<id>{re.escape(suite['profile'])}</id>(.*?)</profile>",
                 self.pom,
@@ -579,9 +608,8 @@ class Repo:
             ]
             never |= {
                 relative
-                for relative in self.it_classes
-                if any(fnmatch.fnmatchcase(relative, p) for p in suite["tests"])
-                and any(fnmatch.fnmatchcase(relative, e) for e in excludes)
+                for relative in self.suites[name]
+                if any(fnmatch.fnmatchcase(relative, e) for e in excludes)
             }
         return never
 
@@ -655,8 +683,10 @@ class Repo:
     def _lane_membership(self) -> dict[str, list[str]]:
         """Class-name patterns per lane, read from the IT pom so they cannot drift from CI.
 
-        A lane names either comma-separated pom properties (`pomProperties`) or a failsafe
-        execution whose first `<includes>` lists its classes (`pomExecutionIncludes`).
+        A lane names comma-separated pom properties (`pomProperties`), a failsafe execution
+        whose first `<includes>` lists its classes (`pomExecutionIncludes`), or the JUnit tags
+        its execution selects, read from the class annotations (`sourceTags`). Lanes match in map
+        order, so a narrower lane comes first.
         """
         lanes: dict[str, list[str]] = {}
         for lane, config in self.maven["lanes"].items():
@@ -690,8 +720,54 @@ class Repo:
                         r"<include>([^<]+)</include>", found.group(1)
                     )
                 ]
+            patterns += self._classes_tagged(config.get("sourceTags", []))
             lanes[lane] = patterns
         return lanes
+
+    @cached_property
+    def suites(self) -> dict[str, set[str]]:
+        """IT paths each suite profile selects: by path (`tests`) or by class-level tag (`sourceTags`)."""
+        suites: dict[str, set[str]] = {}
+        for suite, config in self.maven["suites"].items():
+            tagged = set(self._classes_tagged(config.get("sourceTags", [])))
+            suites[suite] = {
+                relative
+                for relative, name in self.it_classes.items()
+                if name in tagged
+                or any(
+                    fnmatch.fnmatchcase(relative, p) for p in config.get("tests", [])
+                )
+            }
+        return suites
+
+    def _classes_tagged(self, tags: list[str]) -> list[str]:
+        """IT classes tagged at class level with one of `tags`, written as a literal
+        (`@Tag("serial")`) or as a String constant declared in the IT tree
+        (`@Tag(TestLane.SERIAL)`)."""
+        if not tags:
+            return []
+        prefix = self.it_root + "/"
+        sources = self._read_all(
+            [p for p in self.files if p.startswith(prefix) and p.endswith(".java")]
+        )
+        values = "|".join(re.escape(tag) for tag in tags)
+        constants = [
+            f"{simple_name(path)}.{name}"
+            for path, text in sources.items()
+            for name in re.findall(
+                rf'static final String (\w+) = "(?:{values})";', text
+            )
+        ]
+        arguments = [rf'"(?:{values})"', *(re.escape(c) for c in constants)]
+        marker = re.compile(
+            rf"^@(?:org\.junit\.jupiter\.api\.)?Tag\((?:{'|'.join(arguments)})\)",
+            re.MULTILINE,
+        )
+        return sorted(
+            name
+            for relative, name in self.it_classes.items()
+            if marker.search(sources.get(prefix + relative, ""))
+        )
 
     def it_paths_matching(self, pattern: str) -> list[str]:
         """Path patterns contain a '/'; everything else matches the class's simple name."""
@@ -1332,10 +1408,10 @@ class Planner:
         return [*self.maven["lanes"], *self.maven["suites"]]
 
     def lane_for(self, relative: str) -> str:
-        """Suite profiles match by path; lanes by class name; the lane without members is the default."""
+        """Suite profiles first (by path or tag); lanes by class name; the lane without members is the default."""
         name = self.repo.it_classes[relative]
-        for suite, config in self.maven["suites"].items():
-            if any(fnmatch.fnmatchcase(relative, p) for p in config["tests"]):
+        for suite, members in self.repo.suites.items():
+            if relative in members:
                 return suite
         default_lane = None
         for lane in self.maven["lanes"]:
@@ -1467,7 +1543,8 @@ class Planner:
 
 def map_rule_problems(repo: Repo, impact_map: dict[str, Any]) -> list[str]:
     """Rules the map breaks by itself: engines and profiles the IT pom lacks, missing
-    generated-source paths, single test names, and rule patterns that match nothing."""
+    generated-source paths, single test names, IT packages outside their context, and rule
+    patterns that match nothing."""
     maven = impact_map["maven"]
     module = maven["integrationTestModule"]
     areas = impact_map["areas"]
@@ -1517,6 +1594,7 @@ def map_rule_problems(repo: Repo, impact_map: dict[str, Any]) -> list[str]:
             for pattern in area["tests"]
             if not is_pattern(pattern)
         ]
+        problems += it_package_problems(area)
     for rule in impact_map.get("testEngines", []):
         check_tests("testEngines", rule.get("tests", []))
         problems += [
@@ -2202,6 +2280,155 @@ def run_commands(
     return results
 
 
+@dataclass
+class Coverage:
+    """Changed production lines no test ran, and changed lines with a branch no test took."""
+
+    lines: dict[str, list[int]] = field(default_factory=dict)
+    branches: dict[str, list[tuple[int, int, int]]] = field(default_factory=dict)
+    unreported: list[str] = field(default_factory=list)
+
+    @property
+    def line_count(self) -> int:
+        return sum(len(v) for v in self.lines.values())
+
+    @property
+    def branch_count(self) -> int:
+        return sum(missed for v in self.branches.values() for _, missed, _ in v)
+
+
+def with_coverage(argv: list[str], exec_path: Path) -> list[str]:
+    """The step with the JaCoCo agent on every test JVM, appending to one data file."""
+    return [*argv[:2], f"{JACOCO}:prepare-agent", f"-Djacoco.destFile={exec_path}", *argv[2:]]
+
+
+def added_lines(diff: str) -> dict[str, set[int]]:
+    """The new-side line numbers each file's `git diff -U0` hunks add or change."""
+    lines: dict[str, set[int]] = {}
+    path = ""
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") else ""
+        elif line.startswith("@@") and path:
+            match = re.search(r"\+(\d+)(?:,(\d+))?", line)
+            start, count = int(match.group(1)), int(match.group(2) or 1)
+            if count:
+                lines.setdefault(path, set()).update(range(start, start + count))
+    return lines
+
+
+def report_lines(report_xml: str) -> dict[str, dict[int, tuple[int, int, int, int]]]:
+    """`pkg/File.java` -> line -> (missed instructions, covered instructions, missed
+    branches, covered branches), from a JaCoCo XML report."""
+    out: dict[str, dict[int, tuple[int, int, int, int]]] = {}
+    for package in ET.fromstring(report_xml).iter("package"):
+        for source in package.iter("sourcefile"):
+            out[f"{package.get('name')}/{source.get('name')}"] = {
+                int(l.get("nr")): tuple(int(l.get(k)) for k in ("mi", "ci", "mb", "cb"))
+                for l in source.iter("line")
+            }
+    return out
+
+
+def coverage_gaps(
+    changed: dict[str, set[int]], reports: dict[str, dict[int, tuple[int, int, int, int]]]
+) -> Coverage:
+    coverage = Coverage()
+    for path, numbers in sorted(changed.items()):
+        report = reports.get(path.split(MAIN_SOURCES, 1)[1])
+        if report is None:
+            coverage.unreported.append(path)
+            continue
+        hits = [(n, report[n]) for n in sorted(numbers) if n in report]
+        missed = [n for n, (mi, ci, _, _) in hits if mi and not ci]
+        partial = [(n, mb, mb + cb) for n, (_, _, mb, cb) in hits if mb]
+        if missed:
+            coverage.lines[path] = missed
+        if partial:
+            coverage.branches[path] = partial
+    return coverage
+
+
+def collect_coverage(repo_root: Path, base: str, changed_files: list[str]) -> Coverage | None:
+    """Report the merged execution data on the modules whose production code changed. None
+    when no step wrote data or nothing under src/main/java changed."""
+    exec_path = repo_root / COVERAGE_EXEC
+    sources = [p for p in changed_files
+               if MAIN_SOURCES in p and p.endswith(".java") and (repo_root / p).is_file()]
+    if not exec_path.is_file() or not sources:
+        return None
+    modules = sorted({p.split(MAIN_SOURCES, 1)[0] for p in sources})
+    for module in modules:
+        shutil.rmtree(repo_root / module / "target/site/jacoco", ignore_errors=True)
+    # -am resolves the upstream modules from the reactor, as the steps built them.
+    report = ["mvn", "-B", "-q", f"{JACOCO}:report", "-pl", ",".join(modules), "-am",
+              f"-Djacoco.dataFile={exec_path}"]
+    print(f"\n$ {shlex.join(report)}\n", flush=True)
+    subprocess.run(report, cwd=repo_root, check=False)
+    reports: dict[str, dict[int, tuple[int, int, int, int]]] = {}
+    for module in modules:
+        xml = repo_root / module / "target/site/jacoco/jacoco.xml"
+        if xml.is_file():
+            reports.update(report_lines(xml.read_text(encoding="utf-8")))
+    merge_base = git(repo_root, "merge-base", base, "HEAD")
+    changed = added_lines(git(repo_root, "diff", "-U0", "--no-renames", merge_base, "--", *sources))
+    untracked = set(git(repo_root, "ls-files", "--others", "--exclude-standard", "--", *sources).splitlines())
+    for path in untracked:
+        count = len((repo_root / path).read_text(encoding="utf-8").splitlines())
+        changed[path] = set(range(1, count + 1))
+    return coverage_gaps(changed, reports)
+
+
+def number_ranges(numbers: list[int]) -> str:
+    """[3, 4, 5, 9] -> "3-5, 9"."""
+    spans: list[list[int]] = []
+    for n in numbers:
+        if spans and n == spans[-1][1] + 1:
+            spans[-1][1] = n
+        else:
+            spans.append([n, n])
+    return ", ".join(f"{a}-{b}" if a != b else f"{a}" for a, b in spans)
+
+
+def coverage_summary(plan: Plan, results: list[StepResult], coverage: Coverage | None) -> list[str]:
+    if coverage is None:
+        return []
+    caveats = []
+    if plan.scope == "focused":
+        caveats.append("focused run: tests outside its scope may cover more")
+    if any(r.ci_url for r in results):
+        caveats.append("steps taken from CI add no coverage")
+    if coverage.unreported:
+        caveats.append(f"{plural(len(coverage.unreported), 'file')} with no report")
+    # A file with no report has unknown coverage, so "every line ran" covers only the reported ones.
+    scope = " in the files with a report" if coverage.unreported else ""
+    found = (
+        f"{plural(coverage.line_count, 'changed line')} and "
+        f"{coverage.branch_count} branch{'' if coverage.branch_count == 1 else 'es'} no test ran, listed in the "
+        "details; answer each in the test plan (E9)"
+        if coverage.line_count or coverage.branch_count
+        else f"every changed line and branch{scope} ran in a test"
+    )
+    return [f"- Coverage (JaCoCo, unit tests and ITs): {found}"
+            + (f" ({'; '.join(caveats)})" if caveats else "") + "."]
+
+
+def coverage_details(coverage: Coverage | None) -> list[str]:
+    if coverage is None or not (coverage.lines or coverage.branches or coverage.unreported):
+        return []
+    lines = ["", "### Changed lines and branches no test ran", ""]
+    for path in sorted(set(coverage.lines) | set(coverage.branches)):
+        parts = []
+        if path in coverage.lines:
+            parts.append(f"lines {number_ranges(coverage.lines[path])}")
+        if path in coverage.branches:
+            parts.append("branches " + ", ".join(
+                f"{n} ({missed} of {total} missed)" for n, missed, total in coverage.branches[path]))
+        lines.append(f"- `{path}`: {'; '.join(parts)}")
+    lines += [f"- `{path}`: no JaCoCo report (did its module build?)" for path in coverage.unreported]
+    return lines
+
+
 def describe_class(name: str, counts: list[int]) -> str:
     tests, skipped, failed = counts
     parts = [f"{tests - skipped - failed} passed"]
@@ -2382,6 +2609,7 @@ def render_block(
     base: str,
     dirty: bool,
     details_url: str = "",
+    coverage: Coverage | None = None,
 ) -> str:
     """The PR description's block: the verdict, a row per step, and what failed. The classes
     each step ran, why the plan chose them and the commands are in the details
@@ -2429,7 +2657,7 @@ def render_block(
         lines.append(f"| {command.kind} | {command.label} | | | | | | not run |")
 
     lines += attention_lines(results, SUMMARY_NAME_LIMIT, " in the details")
-    notes = []
+    notes = coverage_summary(plan, results, coverage)
     if plan.not_run_locally:
         notes.append(
             f"- Impacted, not run locally: {plural(len(plan.not_run_locally), 'class')} "
@@ -2452,6 +2680,7 @@ def render_details(
     commit: str,
     base: str,
     dirty: bool,
+    coverage: Coverage | None = None,
 ) -> str:
     """What the PR description's block leaves out: every class each step ran, why the plan
     chose them, the impacted tests it doesn't run locally, and the commands that repeat it."""
@@ -2464,6 +2693,7 @@ def render_details(
     ]
     lines += attention_lines(results, DETAILS_NAME_LIMIT)
     lines += render_tests_run(results)
+    lines += coverage_details(coverage)
     if plan.deferred_commands:
         lines += ["", "### Broader coverage not executed by this focused run", ""]
         lines += [f"- `{display_command(c.argv)}`" for c in plan.deferred_commands]
@@ -2845,6 +3075,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="With --run, upsert the summary in the PR body and the details in a PR comment",
     )
     parser.add_argument(
+        "--no-coverage",
+        action="store_true",
+        help="With --run, skip the JaCoCo list of changed lines and branches no test ran",
+    )
+    parser.add_argument(
         "--keep-going",
         action="store_true",
         help="With --run, run every step even after one fails",
@@ -3006,6 +3241,7 @@ def main(argv: list[str] | None = None) -> int:
     dirty = has_uncommitted_changes(repo_root, impact_map["ignore"])
     results: list[StepResult] = []
     details = ""
+    coverage: Coverage | None = None
     if plan.commands:
         ci = ci_evidence(
             repo_root, args.ci_run, commit, planner.maven.get("ciWorkflows", {})
@@ -3037,8 +3273,17 @@ def main(argv: list[str] | None = None) -> int:
             if subprocess.run(clean, cwd=repo_root, check=False).returncode:
                 print(f"\n{shlex.join(clean)} failed.", file=sys.stderr)
                 return 1
+        if not args.no_coverage:
+            (repo_root / COVERAGE_EXEC).unlink(missing_ok=True)
+            (repo_root / COVERAGE_EXEC).parent.mkdir(parents=True, exist_ok=True)
+            for command in plan.commands:
+                command.argv = with_coverage(command.argv, repo_root / COVERAGE_EXEC)
         results = run_commands(repo_root, plan, args.keep_going, ci)
-        details = render_details(plan, results, commit, args.base, dirty)
+        coverage = (
+            None if args.no_coverage
+            else collect_coverage(repo_root, args.base, plan.changed_files)
+        )
+        details = render_details(plan, results, commit, args.base, dirty, coverage)
 
     details_path = repo_root / DETAILS_MARKDOWN
     details_path.parent.mkdir(parents=True, exist_ok=True)
@@ -3051,7 +3296,7 @@ def main(argv: list[str] | None = None) -> int:
         upsert_details_comment(repo_root, pr, details) if pr and details else ""
     )
     block = (
-        render_block(plan, results, commit, args.base, dirty, details_url)
+        render_block(plan, results, commit, args.base, dirty, details_url, coverage)
         if plan.commands
         else render_no_tests_block(plan, commit, args.base, dirty)
     )
