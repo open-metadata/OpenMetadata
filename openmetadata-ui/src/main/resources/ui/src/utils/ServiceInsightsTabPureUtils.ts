@@ -21,7 +21,7 @@ import {
   ProviderType,
   type IngestionPipeline,
 } from '../generated/entity/services/ingestionPipelines/ingestionPipeline';
-import type { DataInsightCustomChartResult } from '../rest/DataInsightAPI';
+import type { DataInsightCustomChartResult } from '../interface/data-insight.interface';
 import Fqn from './Fqn';
 import { t } from './i18next/LocalUtil';
 

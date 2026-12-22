@@ -96,3 +96,13 @@ export type entitySummeryList = {
   type: SystemChartType;
   id: SystemChartType;
 };
+
+export interface DataInsightCustomChartResult {
+  results: Array<{
+    count: number;
+    day: number;
+    group: string;
+    term: string;
+    metric?: string;
+  }>;
+}
