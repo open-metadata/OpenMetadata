@@ -1,9 +1,9 @@
 # AutoPilot joins its branches before a failure edge, and a throwing branch ends its run
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-22 (initial)
+- **Revisions:** v1 2026-10-22 (initial) · v2 2026-12-22 (a parallel gateway is an exclusive job)
 - **Deciders:** Shreyansh Verma
-- **Guard:** `MainWorkflowTest`, `AutoPilotWorkflowTest`, `WorkflowDefinitionResourceIT`
+- **Guard:** `MainWorkflowTest`, `NodeFactoryTest`, `AutoPilotWorkflowTest`, `WorkflowSinkTaskIT`
   (`test_sinkExceptionInOneForkBranchEndsTheEventBasedInstance`,
   `test_sinkExceptionInOneForkBranchEndsThePeriodicBatchInstance`)
 - **Related:** `MainWorkflow`, `AutoPilotWorkflow.json`, `AutoPilotApp`
@@ -63,3 +63,17 @@ Two exits did this:
 - A run already stuck before the upgrade, or still in flight during it, keeps its old process
   definition and can stay `RUNNING`. An admin ends it with
   `POST /v1/governance/workflowInstances/{id}/terminate`.
+
+## Amendment
+
+v2 2026-12-22. A parallel gateway is an exclusive job, like the subprocesses it forks. The branches
+of one run only run one after another if every job of the run holds the run's lock, and the gateway
+was asynchronous but not exclusive. A branch's arrival at the join runs in a job of its own, and
+Flowable bumps the run's row on every arrival so that two arrivals conflict. Unlocked, that job
+could bump the row while an exclusive step of a sibling branch ran. The step's job then failed on
+optimistic locking when it committed, and Flowable ran it again, so a sink wrote twice for one run.
+`test_sinkExceptionInOneForkBranchEndsTheEventBasedInstance` caught it as two sink calls. Exclusive,
+the arrival waits until the step's job releases the lock. This costs no parallelism, for the reason
+the Consequences give for Usage. A workflow with a parallel gateway is deployed again on the next
+start (ADR:2026-11-23-a-changed-workflow-is-deployed-when-the-server-starts); a run already started
+keeps its old version and its non-exclusive gateway.

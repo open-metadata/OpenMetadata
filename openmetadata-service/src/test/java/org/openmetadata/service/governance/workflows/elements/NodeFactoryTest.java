@@ -16,7 +16,11 @@ package org.openmetadata.service.governance.workflows.elements;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.flowable.bpmn.model.BpmnModel;
+import org.flowable.bpmn.model.FlowNode;
+import org.flowable.bpmn.model.Process;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -103,5 +107,17 @@ class NodeFactoryTest {
     NodeInterface node = NodeFactory.createNode(def, CFG, "TestWorkflow");
 
     assertInstanceOf(ParallelGateway.class, node);
+  }
+
+  /** Each arrival at a gateway is a job that holds its run's lock, as the run's steps do. */
+  @Test
+  void aParallelGatewayIsAnExclusiveJob() {
+    Process process = new Process();
+    NodeFactory.createNode(new ParallelGatewayDefinition().withName("join"), CFG, "TestWorkflow")
+        .addToWorkflow(new BpmnModel(), process);
+
+    FlowNode gateway = (FlowNode) process.getFlowElement("join");
+    assertTrue(gateway.isAsynchronous());
+    assertTrue(gateway.isExclusive());
   }
 }
