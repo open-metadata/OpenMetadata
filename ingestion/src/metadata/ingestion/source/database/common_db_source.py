@@ -60,6 +60,7 @@ from metadata.generated.schema.type.basic import (
 )
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.connections.session import create_and_bind_thread_safe_session
+from metadata.ingestion.models.custom_basemodel_validation import replace_separators
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.models.patch_request import PatchedEntity, PatchRequest
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -668,9 +669,14 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         database_name = (column.get("referred_database") if supports_database else None) or self.context.get().database  # pyright: ignore[reportAttributeAccessIssue]
 
         referred_schema = column.get("referred_schema") or schema_name
-        referred_table_fqn = (
-            f"{self.context.get().database_service}.{database_name}.{referred_schema}.{column.get('referred_table')}"
+        referred_table_name = column.get("referred_table")
+        # Quote each part so a name with a dot (e.g. table "my.parent") matches its catalog FQN.
+        schema_fqn = ".".join(
+            fqn.quote_name(str(part))
+            for part in (self.context.get().database_service, database_name, referred_schema)  # pyright: ignore[reportAttributeAccessIssue]
         )
+        catalog_table_name = replace_separators(str(referred_table_name))
+        referred_table_fqn = f"{schema_fqn}.{fqn.quote_name(catalog_table_name)}"
         referred_table = self.metadata.get_by_name(entity=Table, fqn=referred_table_fqn)
         referred_columns = (
             resolve_column_names(column["referred_columns"], referred_table.columns) if referred_table else None
@@ -697,11 +703,8 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
             return None
         referred_column_fqns = []
         for referred_column in referred_columns:
-            col_fqn = fqn._build(  # pylint: disable=protected-access
-                referred_table_fqn, referred_column, quote=False
-            )
-            if col_fqn:
-                referred_column_fqns.append(FullyQualifiedEntityName(col_fqn))
+            column_segment = fqn.quote_name(replace_separators(referred_column))
+            referred_column_fqns.append(FullyQualifiedEntityName(f"{referred_table_fqn}.{column_segment}"))
         relationship_type = get_relationship_type(
             {**column, "referred_columns": referred_columns},
             referred_table.columns,  # referred table columns

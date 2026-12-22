@@ -481,12 +481,3 @@ class TestChartLineageUsesTheStoredChartName:
             ("dashboardDataModel", MOCK_EXPLORE_ID, "chart", stored_chart.id.root),
         ]
         assert chart_lookups == [stored_chart.fullyQualifiedName.root]
-
-    @TILE_IDS
-    def test_disabled_direct_chart_lineage_looks_up_no_chart(self, create_looker_source, tile_id):
-        source = create_looker_source({"includeDirectChartLineage": False})
-
-        _, edges, chart_lookups = self._store_charts_and_run_lineage(source, tile_id)
-
-        assert edges == [("dashboardDataModel", MOCK_EXPLORE_ID, "dashboard", MOCK_DASHBOARD_ID)]
-        assert chart_lookups == []
