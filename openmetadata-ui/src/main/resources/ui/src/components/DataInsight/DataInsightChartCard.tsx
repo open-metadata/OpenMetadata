@@ -45,7 +45,7 @@ import {
   INCOMPLETE_DESCRIPTION_ADVANCE_SEARCH_FILTER,
   NO_OWNER_ADVANCE_SEARCH_FILTER,
 } from '../../constants/explore.constants';
-import { useLatestRequest } from '../../hooks/useLatestRequest';
+import { useLatestRequest } from '../../hooks/common/useLatestRequest';
 import { getLayoutGutter } from '../../utils/common/layout.utils';
 
 import { SystemChartType } from '../../enums/DataInsight.enum';
@@ -76,7 +76,7 @@ import searchClassBase from '../../utils/SearchClassBase';
 import { showErrorToast } from '../../utils/ToastUtils';
 import Searchbar from '../common/SearchBarComponent/SearchBar.component';
 import PageHeader from '../PageHeader/PageHeader.component';
-import { ChartEmptyState } from './ChartEmptyState';
+import { ChartEmptyState } from './ChartEmptyState/ChartEmptyState';
 import { isCardRefused } from './DataInsightChartCard.utils';
 import DataInsightProgressBar from './DataInsightProgressBar';
 import { useDataInsightProvider } from './DataInsightProvider/DataInsightProvider';

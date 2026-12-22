@@ -28,7 +28,7 @@ import {
 import { DataReportIndex } from '../../generated/dataInsight/dataInsightChart';
 import { DataInsightChartType } from '../../generated/dataInsight/dataInsightChartResult';
 import { DailyActiveUsers } from '../../generated/dataInsight/type/dailyActiveUsers';
-import { useLatestRequest } from '../../hooks/useLatestRequest';
+import { useLatestRequest } from '../../hooks/common/useLatestRequest';
 import { ChartFilter } from '../../interface/data-insight.interface';
 import { getAggregateChartData } from '../../rest/DataInsightAPI';
 import { getLayoutGutter } from '../../utils/common/layout.utils';
@@ -42,7 +42,7 @@ import {
 } from '../../utils/DataInsightPureUtils';
 import { showErrorToast } from '../../utils/ToastUtils';
 import PageHeader from '../PageHeader/PageHeader.component';
-import { ChartEmptyState } from './ChartEmptyState';
+import { ChartEmptyState } from './ChartEmptyState/ChartEmptyState';
 import CustomStatistic from './CustomStatistic';
 import './data-insight-detail.less';
 interface Props {

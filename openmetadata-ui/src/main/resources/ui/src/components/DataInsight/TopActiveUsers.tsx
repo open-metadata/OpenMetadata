@@ -23,7 +23,7 @@ import { useTranslation } from 'react-i18next';
 import { DataReportIndex } from '../../generated/dataInsight/dataInsightChart';
 import { DataInsightChartType } from '../../generated/dataInsight/dataInsightChartResult';
 import { MostActiveUsers } from '../../generated/dataInsight/type/mostActiveUsers';
-import { useLatestRequest } from '../../hooks/useLatestRequest';
+import { useLatestRequest } from '../../hooks/common/useLatestRequest';
 import { ChartFilter } from '../../interface/data-insight.interface';
 import { getAggregateChartData } from '../../rest/DataInsightAPI';
 import { isChartRefusedError } from '../../utils/DataInsightPureUtils';
@@ -37,7 +37,7 @@ import UserPopOverCard from '../common/PopOverCard/UserPopOverCard';
 import { ColumnsType } from '../common/Table/Table.interface';
 import Table from '../common/Table/TableV2';
 import PageHeader from '../PageHeader/PageHeader.component';
-import { ChartEmptyState } from './ChartEmptyState';
+import { ChartEmptyState } from './ChartEmptyState/ChartEmptyState';
 import './data-insight-detail.less';
 
 interface Props {

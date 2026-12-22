@@ -10,19 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { useTranslation } from 'react-i18next';
-import PermissionPlaceholder from '../common/EmptyPlaceholder/PermissionPlaceholder';
+import { ChartNotAvailablePlaceholder } from '../ChartNotAvailablePlaceholder/ChartNotAvailablePlaceholder';
+import { EmptyGraphPlaceholder } from '../EmptyGraphPlaceholder';
 
-export const ChartNotAvailablePlaceholder = () => {
-  const { t } = useTranslation();
-
-  return (
-    <div
-      className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface"
-      data-testid="chart-not-available-placeholder">
-      <PermissionPlaceholder
-        description={t('message.chart-not-available-for-your-role')}
-      />
-    </div>
-  );
-};
+export const ChartEmptyState = ({ isRefused }: { isRefused: boolean }) =>
+  isRefused ? <ChartNotAvailablePlaceholder /> : <EmptyGraphPlaceholder />;

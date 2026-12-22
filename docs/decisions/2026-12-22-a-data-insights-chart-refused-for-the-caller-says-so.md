@@ -5,7 +5,7 @@
 - **Deciders:** fmcardoso
 - **Guard:** `DailyActiveUsersChart.test.tsx`, `PageViewsByEntitiesChart.test.tsx`,
   `TopViewEntities.test.tsx`, `TopActiveUsers.test.tsx`, `DataInsightChartCard.test.tsx`,
-  `DataInsightChartCard.utils.test.ts`, `useLatestRequest.test.ts`
+  `DataInsightChartCard.utils.test.ts`, `hooks/common/useLatestRequest.test.ts`
 - **Related:** #40585, ADR:2026-12-10-data-insights-snapshot-charts-apply-the-callers-search-policy,
   ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads
 
