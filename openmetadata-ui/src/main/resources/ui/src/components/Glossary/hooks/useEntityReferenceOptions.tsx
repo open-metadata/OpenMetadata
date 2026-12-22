@@ -90,10 +90,12 @@ const fetchTeamOptions = async (
 
 export type SearchEntityReferencePicker = SearchPicker<EntityReferenceOption>;
 
+// `isFetching` stays optional so pickers built outside `useSearchPicker` still fit.
 export type EntityReferencePicker = Pick<
   SearchEntityReferencePicker,
-  'options' | 'onFocus' | 'onSearchChange' | 'isFetching'
->;
+  'options' | 'onFocus' | 'onSearchChange'
+> &
+  Partial<Pick<SearchEntityReferencePicker, 'isFetching'>>;
 
 export interface PickerFieldProps {
   entityLabel: string;
@@ -114,12 +116,20 @@ const fetchUserTeamOptions = async (
   return [...users, ...teams];
 };
 
+// The search nests a hit under its parent when both match (`getHierarchy`),
+// so subdomains arrive as `children` rather than as top-level hits.
+const flattenDomainHierarchy = (domains: Domain[]): Domain[] =>
+  domains.flatMap((domain) => [
+    domain,
+    ...flattenDomainHierarchy((domain.children ?? []) as unknown as Domain[]),
+  ]);
+
 const fetchDomainOptions = async (
   searchText: string
 ): Promise<EntityReferenceOption[]> => {
   const domains: Domain[] = await searchDomains(searchText, 1);
 
-  return domains.map((domain) =>
+  return flattenDomainHierarchy(domains).map((domain) =>
     toEntityReferenceOption({
       id: domain.id,
       type: EntityType.DOMAIN,
@@ -136,7 +146,7 @@ export const getPickerFieldProps = (
   entityLabel: string
 ): PickerFieldProps => ({
   entityLabel,
-  isLoading: isFetching,
+  isLoading: isFetching ?? false,
   onFocus,
   onSearchChange,
   options,
