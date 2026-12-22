@@ -1,7 +1,7 @@
 # MCP responses mask stored credentials for every caller, and patch_entity does not reach a service's connection
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-20 (initial)
+- **Revisions:** v1 2026-10-20 (initial) · v3 2026-12-15 (stored values on types with no masker)
 - **Deciders:** Vishnu Jain
 - **Guard:** `McpResponseUtilsTest`, `PatchEntityToolTest#execute_rejectsPatchesThatReachAServiceConnection`
 - **Related:** #34566
@@ -32,3 +32,11 @@ bot caller the decrypted values.
   through `copy`, `move` or `test`; connection changes go through the service's REST API. This is
   stricter than REST PATCH on purpose.
 - A new entity type that stores credentials needs its own branch in `maskSecrets`.
+
+## Amendment (2026-12-15): stored values on types with no masker
+
+An entity type MCP has no masker for, such as a context plugin that a distribution adds, was
+returned as stored, so a plugin's token reached an MCP caller as its encrypted value. Such a type
+now has every value in a stored-secret form, encrypted (`fernet:`) or a secrets manager reference
+(`secret:`), served as the mask, wherever it sits in the entity. Plaintext values on those types are
+not covered: they need a masker of their own, as the types listed in the decision have.

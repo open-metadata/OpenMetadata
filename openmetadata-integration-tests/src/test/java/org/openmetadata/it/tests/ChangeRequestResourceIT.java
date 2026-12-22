@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.*;
+import static org.openmetadata.service.secrets.masker.PasswordEntityMasker.PASSWORD_MASK;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
@@ -85,7 +86,7 @@ import org.openmetadata.service.governance.workflows.WorkflowHandler;
 @ExtendWith(TestNamespaceExtension.class)
 class ChangeRequestResourceIT {
   @Test
-  void mcpApprovalOutputsAreMaskedWhileTheApprovedConnectionIsPreserved(TestNamespace ns)
+  void mcpApprovalKeepsTheConnectionMaskedFromProposalToApproval(TestNamespace ns)
       throws Exception {
     final String secret = "mcp-approval-secret";
     final McpConnectionConfig config =
@@ -158,7 +159,9 @@ class ChangeRequestResourceIT {
               .executeForString(HttpMethod.GET, path, null)
               .contains(secret));
     }
-    assertTrue(
+    // The request is staged from the saved server, whose connection is stored masked.
+    // ADR:2026-12-15-an-mcp-servers-connection-is-stored-masked
+    assertFalse(
         JsonUtils.pojoToJson(
                 Entity.getCollectionDAO()
                     .changeRevisionDAO()
@@ -177,12 +180,15 @@ class ChangeRequestResourceIT {
                         .getConnectionConfig()
                         .getTimeout()
                     == 4000);
-    assertEquals(
-        config.withTimeout(4000),
+    final McpConnectionConfig stored =
         Entity.getCollectionDAO()
             .mcpServerDAO()
             .findEntityById(server.getId())
-            .getConnectionConfig());
+            .getConnectionConfig();
+    assertEquals(4000, stored.getTimeout());
+    assertEquals(List.of(PASSWORD_MASK, PASSWORD_MASK), stored.getArgs());
+    assertEquals(Map.of("SETTING", PASSWORD_MASK), stored.getEnv().getAdditionalProperties());
+    assertEquals(PASSWORD_MASK, stored.getUrl());
   }
 
   private Glossary gated(TestNamespace ns) {
