@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import java.time.Duration;
 import java.util.HashSet;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -13,7 +12,6 @@ import org.awaitility.Awaitility;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
-import org.openmetadata.sdk.network.RequestOptions;
 
 /** Reads raw search documents, for ITs that check what a write left in the index. */
 public final class SearchDocs {
@@ -121,24 +119,6 @@ public final class SearchDocs {
       }
     }
     return MissingNode.getInstance();
-  }
-
-  /** How many documents the search engine itself finds carrying {@code tagFqn}, on every index. */
-  public static int countCarrying(String tagFqn) {
-    String tagFilter =
-        JsonUtils.pojoToJson(Map.of("query", Map.of("term", Map.of("tags.tagFQN", tagFqn))));
-    RequestOptions options =
-        RequestOptions.builder()
-            .queryParam("q", "")
-            .queryParam("index", "all")
-            .queryParam("size", "0")
-            .queryParam("query_filter", tagFilter)
-            .build();
-    String body =
-        SdkClients.adminClient()
-            .getHttpClient()
-            .executeForString(HttpMethod.GET, "/v1/search/query", null, options);
-    return JsonUtils.readTree(body).path("hits").path("total").path("value").asInt();
   }
 
   /** The reference to {@code id} in the reference list {@code refs}, or a missing node. */

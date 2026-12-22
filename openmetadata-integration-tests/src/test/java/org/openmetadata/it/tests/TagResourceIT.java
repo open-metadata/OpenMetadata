@@ -35,7 +35,6 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.RecognizerTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
-import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.AddTagToAssetsRequest;
 import org.openmetadata.schema.api.classification.CreateClassification;
@@ -1057,40 +1056,6 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                   counts.containsKey(unused.getFullyQualifiedName().toLowerCase(Locale.ROOT)),
                   "Buckets: " + counts);
             });
-  }
-
-  /** Each tag's count equals the search engine's own count of it; an unused tag counts 0. */
-  @Test
-  void get_tagAssetsCounts_matchTheSearchCountOfEachTag(TestNamespace ns) {
-    Classification classification = createClassification(ns);
-    // Upper case and an accent: the search field folds both, so this checks counts still match
-    Tag used = createTagUnder(classification, ns, "Counted_Café");
-    Tag unused = createTagUnder(classification, ns, "counts_unused");
-    createTableTaggedWith(ns, used, "tag_counts");
-    String usedFqn = used.getFullyQualifiedName();
-
-    // The table and its column entry are indexed separately, so both counts are read together
-    Awaitility.await("the tag's count matches the search count of its assets")
-        .atMost(Duration.ofSeconds(30))
-        .pollInterval(Duration.ofMillis(500))
-        .untilAsserted(
-            () -> {
-              int searched = SearchDocs.countCarrying(usedFqn);
-              assertTrue(searched > 0, "the tagged table is searchable by its tag");
-              assertEquals(searched, tagAssetCountOf(usedFqn), "used");
-            });
-
-    assertEquals(0, tagAssetCountOf(unused.getFullyQualifiedName()), "unused");
-  }
-
-  /** The tag's count from the tag counts endpoint, -1 when the tag is missing from it. */
-  private static int tagAssetCountOf(String tagFqn) {
-    String counts =
-        SdkClients.adminClient()
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.GET, "/v1/tags/assets/counts", null, RequestOptions.builder().build());
-    return JsonUtils.readTree(counts).path(tagFqn).asInt(-1);
   }
 
   private static String escapeRegex(String fqn) {

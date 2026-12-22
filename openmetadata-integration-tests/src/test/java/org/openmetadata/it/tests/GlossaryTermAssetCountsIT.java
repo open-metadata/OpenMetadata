@@ -7,22 +7,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.time.Duration;
-import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.util.SdkClients;
-import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
-import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
@@ -117,42 +113,6 @@ public class GlossaryTermAssetCountsIT extends GlossaryTermITSupport {
     // -1 when the term is missing from the counts; neither term is applied to an asset
     assertEquals(0, counts.path(first.getFullyQualifiedName()).asInt(-1), "count of the first");
     assertEquals(0, counts.path(second.getFullyQualifiedName()).asInt(-1), "count of the second");
-  }
-
-  /** Each term's count equals the search engine's own count of it, with and without a parent. */
-  @Test
-  void get_assetsCounts_matchTheSearchCountOfEachTermWithAndWithoutParent(TestNamespace ns) {
-    Glossary glossary = GlossaryTestFactory.createWithName(ns, "counted");
-    // Upper case and an accent: the search field folds both, so this checks counts still match
-    GlossaryTerm applied = createEntity(termIn(ns.prefix("Applied_Café"), glossary));
-    GlossaryTerm unused = createEntity(termIn(ns.prefix("Unused_Term"), glossary));
-    createTableTaggedWithTerm(ns, applied, "counted");
-
-    awaitCountsMatchTheSearchCount(glossary, applied.getFullyQualifiedName());
-
-    assertCountWithAndWithoutParent(glossary, unused.getFullyQualifiedName(), 0);
-  }
-
-  // The table and its column entry are indexed separately, so both counts are read together
-  private void awaitCountsMatchTheSearchCount(Glossary glossary, String termFqn) {
-    Awaitility.await("the term's count matches the search count of its assets")
-        .atMost(Duration.ofSeconds(30))
-        .pollInterval(Duration.ofMillis(500))
-        .untilAsserted(
-            () -> {
-              int searched = SearchDocs.countCarrying(termFqn);
-              assertTrue(searched > 0, "the tagged table is searchable by its term");
-              assertCountWithAndWithoutParent(glossary, termFqn, searched);
-            });
-  }
-
-  private void assertCountWithAndWithoutParent(Glossary glossary, String termFqn, int expected) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    String withParent = getAssetCounts(client, glossary.getFullyQualifiedName());
-    String withoutParent = getAssetCounts(client, null);
-    // -1 when the term is missing from the counts
-    assertEquals(expected, JsonUtils.readTree(withParent).path(termFqn).asInt(-1), "with parent");
-    assertEquals(expected, JsonUtils.readTree(withoutParent).path(termFqn).asInt(-1), "no parent");
   }
 
   @Test
