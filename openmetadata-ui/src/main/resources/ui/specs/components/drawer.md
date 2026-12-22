@@ -56,7 +56,7 @@ Parts: **scrim/overlay**, **panel** (surface), **header** (title + close icon),
 | `children` | `ReactNode` or `({ close }) => ReactNode` |
 | `dialogClassName` | string |
 | `variant` | `'default'` (bare panel) \| `'floating'` (side drawer guide) |
-| Slots | `SlideoutMenu.Trigger`, `.Content`, `.Header` (`onClose`), `.Footer` |
+| Slots | `SlideoutMenu.Trigger`, `.Content`, `.Header` (`title`, `subtitle`, `icon`, `onClose`), `.Footer` |
 
 ## States
 
@@ -80,6 +80,7 @@ backdrop click unless `closeOnBackdrop` is set.
 | Scrim | `bg-overlay/30` |
 | Width | `width` prop (default 560) from 768px; full width below |
 | Header | 72px min, `py-4 pl-6 pr-5`, bottom border, `text-primary`, inline close; `shadow-edge-top` once the body scrolls |
+| Header type | `title` 16/500, `subtitle` 14/400 secondary, each on one line; with a subtitle the header is 76px plus its 1px border |
 | Body (`.Content`) | `p-6`, 24px gap, the only scroller (Form Hint drawers scroll the form column instead, so they get no edge shadows) |
 | Footer | 72px min, `px-6 py-4`, top border; `shadow-edge-bottom` while content is below |
 

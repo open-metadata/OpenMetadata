@@ -28,6 +28,10 @@ import { EntityChildren } from '../interface/lineage.interface';
 import { getEdgePathData } from './EntityLineageEdgeUtils';
 import { getExportViewportForNodes } from './EntityLineageLayoutUtils';
 import { getEntityChildrenAndLabel } from './EntityLineageNodeUtils';
+import {
+  drawArchitectureLayerBandsUnder,
+  getArchitectureLayerBandsForExport,
+} from './Lineage/architectureLayerCanvas.utils';
 
 export interface BoundingBox {
   minX: number;
@@ -795,7 +799,7 @@ export const getLineagePngExportOptions = (
     const nodeMap = new Map(nodes.map((node) => [node.id, node]));
     const { columnsInCurrentPages } = useLineageStore.getState();
 
-    return drawEdgesForExport(
+    const edgesCanvas = drawEdgesForExport(
       edges,
       nodeMap,
       viewport,
@@ -804,6 +808,16 @@ export const getLineagePngExportOptions = (
       padding,
       pixelRatio,
       columnsInCurrentPages
+    );
+
+    // The layer bands are drawn outside the captured viewport, so draw them
+    // here, under the edges, in the same frame.
+    return drawArchitectureLayerBandsUnder(
+      edgesCanvas,
+      getArchitectureLayerBandsForExport(nodes),
+      viewport,
+      padding,
+      pixelRatio
     );
   },
   // The canvases leave off-screen nodes out of the DOM. Mount them for the

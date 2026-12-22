@@ -12,6 +12,7 @@
  */
 
 import { FC, ReactNode } from 'react';
+import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import {
   CreateTestCaseResolutionStatus,
   Severities as CreateSeverities,
@@ -87,6 +88,8 @@ export interface IncidentGroupsLoadErrorProps {
 
 export interface IncidentListProps {
   incidents: TestCaseResolutionStatus[];
+  /** Each row's test case permissions, keyed by test case FQN, as listed. */
+  permissionsByFqn: Record<string, OperationPermission>;
   isLoading: boolean;
   /**
    * Scroll the rows inside the space the list is given, under a header that

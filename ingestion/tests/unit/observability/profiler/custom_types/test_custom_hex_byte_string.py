@@ -44,6 +44,10 @@ class TestProcessResultValueHappyPath:
     def test_none_returns_none(self, hex_byte_string):
         assert hex_byte_string.process_result_value(None, dialect=None) is None
 
+    @pytest.mark.parametrize("empty", [b"", bytearray(), memoryview(b"")])
+    def test_empty_bytes_are_not_null(self, hex_byte_string, empty):
+        assert hex_byte_string.process_result_value(empty, dialect=None) == ""
+
     def test_bytes_returns_string(self, hex_byte_string):
         result = hex_byte_string.process_result_value(b"foo", dialect=None)
         assert isinstance(result, str)

@@ -1761,6 +1761,7 @@
     "grid": "網格",
     "group": "群組",
     "group-by": "分組方式",
+    "group-by-layer": "依層分組",
     "group-count_few": "<0>{{count}}</0> 個群組",
     "group-count_many": "<0>{{count}}</0> 個群組",
     "group-count_one": "<0>{{count}}</0> 個群組",
