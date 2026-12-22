@@ -86,7 +86,11 @@ import { Suggestion, SuggestionType } from '../../../types/taskSuggestion';
 import { getLayoutGutter } from '../../../utils/common/layout.utils';
 import { getBulkEditButton } from '../../../utils/EntityBulkEdit/EntityBulkEditUtils';
 import { getFrequentlyJoinedColumns } from '../../../utils/EntityColumnUtils';
-import { getEntityName } from '../../../utils/EntityNameUtils';
+import {
+  getColumnDisplayName,
+  getEntityName,
+  getReadableColumnName,
+} from '../../../utils/EntityNameUtils';
 import { getEntityBulkEditPath } from '../../../utils/EntityPureUtils';
 import {
   highlightSearchArrayElement,
@@ -876,7 +880,9 @@ const SchemaTable = () => {
                   'm-b-0 d-block break-word cursor-pointer text-link-color'
                 )}
                 data-testid="column-name">
-                {renderHighlightedText(highlightSearchText(name, searchText))}
+                {renderHighlightedText(
+                  highlightSearchText(getReadableColumnName(name), searchText)
+                )}
               </Typography>
             </div>
             <div className="d-flex items-center gap-2">
@@ -1267,7 +1273,7 @@ const SchemaTable = () => {
           <ModalWithMarkdownEditor
             header={`${t('label.edit-entity', {
               entity: t('label.column'),
-            })}: "${getEntityName(editColumn)}"`}
+            })}: "${getColumnDisplayName(editColumn)}"`}
             placeholder={t('message.enter-column-description')}
             value={editColumn.description as string}
             visible={Boolean(editColumn)}
@@ -1282,7 +1288,7 @@ const SchemaTable = () => {
           entity={editColumnDisplayName}
           title={`${t('label.edit-entity', {
             entity: t('label.column'),
-          })}: "${editColumnDisplayName?.name}"`}
+          })}: "${getReadableColumnName(editColumnDisplayName?.name)}"`}
           visible={Boolean(editColumnDisplayName)}
           onCancel={() => setEditColumnDisplayName(undefined)}
           onSave={handleEditColumnData}

@@ -77,7 +77,7 @@ public class LineageTool implements McpTool {
     }
   }
 
-  private static void authorizeReference(
+  static void authorizeReference(
       Authorizer authorizer,
       CatalogSecurityContext context,
       EntityReference reference,

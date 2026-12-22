@@ -1332,7 +1332,8 @@ public class LineageResource {
   public Response aggregateLineage(
       @Context SecurityContext securityContext, @Valid LineageAggregationRequest request)
       throws IOException {
-    authorizeLineageRoot(securityContext, request.getType(), request.getFqn());
+    EntityReference root =
+        authorizeLineageRoot(securityContext, request.getType(), request.getFqn());
     validateTemporalBounds(request.getStartTime(), request.getEndTime());
     SubjectContext subjectContext = getSubjectContext(securityContext);
     SearchLineageResult lineage =
@@ -1340,7 +1341,7 @@ public class LineageResource {
             securityContext,
             subjectContext,
             Entity.getSearchRepository()
-                .lineageToAggregate(request, isConnectedVia(request.getType()), subjectContext),
+                .lineageToAggregate(request, root, isConnectedVia(root.getType()), subjectContext),
             request.getFqn());
     AggregationRequest aggregation =
         SearchRepository.scopeAggregationToLineage(request.getAggregation(), lineage);

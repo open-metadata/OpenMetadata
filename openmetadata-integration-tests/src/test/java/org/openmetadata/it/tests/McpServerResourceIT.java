@@ -60,8 +60,10 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
@@ -146,7 +148,7 @@ public class McpServerResourceIT {
     final McpServer created = MAPPER.readValue(response, McpServer.class);
     assertMaskedConnection(created.getConnectionConfig());
     assertConnectionReadsMasked(rolelessClient(ns), created);
-    assertStoredConnection(created, request.getConnectionConfig());
+    assertStoredConnectionMasked(created);
   }
 
   @Test
@@ -171,7 +173,13 @@ public class McpServerResourceIT {
             reader, "/v1/mcpServers/" + created.getId() + "/versions/" + created.getVersion());
     assertNoConnectionSecrets(version);
     assertMaskedConnection(MAPPER.readValue(version, McpServer.class).getConnectionConfig());
-    assertStoredConnection(created, request.getConnectionConfig());
+    assertStoredConnectionMasked(created);
+    assertNoConnectionSecrets(
+        Entity.getCollectionDAO()
+            .entityExtensionDAO()
+            .getExtension(
+                created.getId(),
+                EntityUtil.getVersionExtension(Entity.MCP_SERVER, created.getVersion())));
   }
 
   @Test
@@ -193,7 +201,7 @@ public class McpServerResourceIT {
     assertNoConnectionSecrets(response);
     assertMaskedConnection(MAPPER.readValue(response, McpServer.class).getConnectionConfig());
     assertConnectionReadsMasked(rolelessClient(ns), created);
-    assertStoredConnection(created, connectionWithCredentials());
+    assertStoredConnectionMasked(created);
   }
 
   @Test
@@ -239,8 +247,84 @@ public class McpServerResourceIT {
         Entity.getCollectionDAO().mcpServerDAO().findEntityById(server.getId());
     assertEquals(
         0.2, stored.getVersion(), "The patch must consolidate the existing session version");
-    assertEquals(connectionWithCredentials(), stored.getConnectionConfig());
+    assertMaskedConnection(stored.getConnectionConfig());
+    assertNoConnectionSecrets(JsonUtils.pojoToJson(stored));
+    assertNoConnectionSecrets(
+        Entity.getCollectionDAO()
+            .entityExtensionDAO()
+            .getExtension(server.getId(), EntityUtil.getVersionExtension(Entity.MCP_SERVER, 0.1)));
     assertConnectionReadsMasked(rolelessClient(ns), server);
+  }
+
+  /** Two patches in one session make one version, which keeps the first patch's command change. */
+  @Test
+  void testConsolidatedPatchesKeepTheConnectionChange(TestNamespace ns) throws Exception {
+    final McpServer server = createMcpServer(serverWithCredentials(ns));
+    final String path = "/v1/mcpServers/" + server.getId();
+    patch(
+        SdkClients.adminClient(),
+        path,
+        "[{\"op\": \"replace\", \"path\": \"/connectionConfig/command\", \"value\": \"uvx\"}]");
+    patch(
+        SdkClients.adminClient(),
+        path,
+        "[{\"op\": \"add\", \"path\": \"/description\", \"value\": \"Consolidated metadata\"}]");
+
+    final McpServer stored =
+        Entity.getCollectionDAO().mcpServerDAO().findEntityById(server.getId());
+    assertEquals(0.2, stored.getVersion(), "The second patch must consolidate the first");
+    assertEquals("uvx", stored.getConnectionConfig().getCommand());
+    assertTrue(
+        stored.getChangeDescription().getFieldsUpdated().stream()
+            .anyMatch(change -> "connectionConfig".equals(change.getName())),
+        "The consolidated version must keep the connection change");
+  }
+
+  /** A patch that changes nothing still rewrites a row saved before 2.2.0 masked. */
+  @Test
+  void testUnchangedPatchMasksALegacyRow(TestNamespace ns) throws Exception {
+    final McpServer server = createMcpServer(serverWithCredentials(ns));
+    storePlaintextConnection(server);
+
+    patch(
+        SdkClients.adminClient(),
+        "/v1/mcpServers/" + server.getId(),
+        "[{\"op\": \"replace\", \"path\": \"/serverType\", \"value\": \"Database\"}]");
+
+    assertStoredConnectionMasked(server);
+  }
+
+  /** Soft delete and restore save a copy of the stored row, so a row saved before 2.2.0 is masked. */
+  @Test
+  void testSoftDeleteAndRestoreMaskALegacyRow(TestNamespace ns) throws Exception {
+    final McpServer server = createMcpServer(serverWithCredentials(ns));
+    final RequestOptions options = RequestOptions.builder().build();
+    storePlaintextConnection(server);
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(HttpMethod.DELETE, "/v1/mcpServers/" + server.getId(), null, options);
+    assertStoredConnectionMasked(server);
+
+    storePlaintextConnection(server);
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/mcpServers/restore",
+            "{\"id\": \"" + server.getId() + "\"}",
+            options);
+    assertStoredConnectionMasked(server);
+  }
+
+  /** Writes the connection into the stored row in plaintext, as a server before 2.2.0 saved it. */
+  private static void storePlaintextConnection(McpServer server) {
+    final McpServer stored =
+        Entity.getCollectionDAO().mcpServerDAO().findEntityById(server.getId(), Include.ALL);
+    Entity.getCollectionDAO()
+        .mcpServerDAO()
+        .update(stored.withConnectionConfig(connectionWithCredentials()));
+    EntityRepository.invalidateCacheForEntity(
+        Entity.MCP_SERVER, server.getId(), server.getFullyQualifiedName());
   }
 
   @ParameterizedTest
@@ -277,6 +361,76 @@ public class McpServerResourceIT {
     assertStoredConnection(server, connectionWithCredentials());
   }
 
+  /**
+   * A server is saved with its connection masked, so a patch that copies a connection value
+   * elsewhere carries only the mask. ADR:2026-12-15-an-mcp-servers-connection-is-stored-masked
+   */
+  @Test
+  void testCopyOutOfTheConnectionCarriesOnlyTheMask(TestNamespace ns) throws Exception {
+    final McpServer created = createMcpServer(serverWithCredentials(ns));
+    final String response =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.PATCH,
+                "/v1/mcpServers/" + created.getId(),
+                MAPPER.readTree(
+                    "[{\"op\": \"copy\", \"from\": \"/connectionConfig/env/DATABASE_PASSWORD\","
+                        + " \"path\": \"/description\"}]"),
+                RequestOptions.builder().build());
+
+    assertNoConnectionSecrets(response);
+    assertEquals(PASSWORD_MASK, MAPPER.readValue(response, McpServer.class).getDescription());
+    assertStoredConnectionMasked(created);
+  }
+
+  private static void assertStoredConnectionMasked(McpServer server) {
+    assertMaskedConnection(
+        Entity.getCollectionDAO()
+            .mcpServerDAO()
+            .findEntityById(server.getId(), Include.ALL)
+            .getConnectionConfig());
+  }
+
+  /**
+   * A patch that does not apply answers without the stored entity, and while permissions are
+   * still being decided it answers only with the refusal.
+   * ADR:2026-12-15-a-failed-patch-does-not-answer-with-the-entity
+   */
+  @Test
+  void testAFailedPatchAnswersWithoutTheStoredConnection(TestNamespace ns) throws Exception {
+    final McpServer created = createMcpServer(serverWithCredentials(ns));
+    final String path = "/v1/mcpServers/" + created.getId();
+    final String throughAMissingKey =
+        "{\"op\": \"add\", \"path\": \"/connectionConfig/env/x/y\", \"value\": 1}";
+    final String tagEdit =
+        "{\"op\": \"add\", \"path\": \"/tags/-\", \"value\": {\"tagFQN\": \"PII.Sensitive\","
+            + " \"source\": \"Classification\", \"labelType\": \"Manual\", \"state\":"
+            + " \"Confirmed\"}}";
+
+    final OpenMetadataException editor =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> patch(SdkClients.adminClient(), path, "[" + throughAMissingKey + "]"));
+    assertEquals(400, editor.getStatusCode());
+    assertNoConnectionSecrets(editor.getMessage());
+
+    final OpenMetadataException viewer =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> patch(rolelessClient(ns), path, "[" + tagEdit + ", " + throughAMissingKey + "]"));
+    assertEquals(403, viewer.getStatusCode());
+    assertNoConnectionSecrets(viewer.getMessage());
+  }
+
+  private static String patch(OpenMetadataClient client, String path, String operations)
+      throws Exception {
+    return client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH, path, MAPPER.readTree(operations), RequestOptions.builder().build());
+  }
+
   private static void assertStoredConnection(McpServer server, McpConnectionConfig expected) {
     assertEquals(
         expected,
@@ -291,6 +445,8 @@ public class McpServerResourceIT {
   void testMetadataPatchPreservesStoredConnection(boolean byName, TestNamespace ns)
       throws Exception {
     final McpServer server = createMcpServer(serverWithCredentials(ns));
+    // A row saved before 2.2.0, so the patch itself has to mask what it stores.
+    seedLegacyCredentials(server);
     final String path =
         "/v1/mcpServers/" + (byName ? "name/" + server.getFullyQualifiedName() : server.getId());
     final String response =
@@ -304,7 +460,7 @@ public class McpServerResourceIT {
                 RequestOptions.builder().build());
 
     assertNoConnectionSecrets(response);
-    assertStoredConnection(server, connectionWithCredentials());
+    assertStoredConnectionMasked(server);
   }
 
   @ParameterizedTest
@@ -312,6 +468,8 @@ public class McpServerResourceIT {
   void testGovernanceMasksResponseAndPreservesStoredConnection(String action, TestNamespace ns)
       throws Exception {
     final McpServer server = createMcpServer(serverWithCredentials(ns));
+    // A row saved before 2.2.0, so the transition and its response have to mask it.
+    seedLegacyCredentials(server);
     final String response =
         SdkClients.adminClient()
             .getHttpClient()
@@ -323,7 +481,7 @@ public class McpServerResourceIT {
 
     assertNoConnectionSecrets(response);
     assertMaskedConnection(MAPPER.readValue(response, McpServer.class).getConnectionConfig());
-    assertStoredConnection(server, connectionWithCredentials());
+    assertStoredConnectionMasked(server);
   }
 
   private static void seedLegacyCredentials(McpServer server) {

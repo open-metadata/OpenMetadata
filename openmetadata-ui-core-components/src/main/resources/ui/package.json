@@ -188,7 +188,7 @@
     "typescript": "5.9.3",
     "typescript-eslint": "^8.73.0",
     "typescript-native": "npm:typescript@7.0.2",
-    "vite": "^7.3.7",
+    "vite": "^7.3.8",
     "vite-plugin-dts": "^4.5.4",
     "vitest": "^4.1.12"
   },
@@ -210,7 +210,7 @@
     "esbuild": "^0.28.1",
     "ws": "8.23.0",
     "js-yaml": "^5.4.1",
-    "vite": "7.3.7",
+    "vite": "7.3.8",
     "tar": "^8.1.2"
   },
   "publishConfig": {

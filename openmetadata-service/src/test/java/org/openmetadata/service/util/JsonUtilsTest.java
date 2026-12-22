@@ -47,6 +47,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.api.services.DatabaseConnection;
@@ -139,7 +140,15 @@ class JsonUtilsTest {
             RuntimeException.class, () -> JsonUtils.applyPatch(original, patch, JsonNode.class));
 
     assertEquals(expected.getClass(), actual.getClass());
-    assertEquals(expected.getMessage(), actual.getMessage());
+    // The library's message is replaced by one that names the operation only.
+    // ADR:2026-12-15-a-failed-patch-does-not-answer-with-the-entity
+    assertTrue(
+        actual
+            .getMessage()
+            .matches(
+                "The JSON Patch operation 'test' failed for path '/value'"
+                    + "|JSON Patch operation 0 \\(.+\\) does not apply to the .+"),
+        actual.getMessage());
   }
 
   private static Stream<Arguments> patchConversionCases() {
@@ -261,7 +270,10 @@ class JsonUtilsTest {
         assertThrows(
             JsonException.class,
             () -> JsonUtils.applyPatch(original, jsonPatchBuilder.build(), Team.class));
-    assertTrue(jsonException.getMessage().contains("An array item index is out of range"));
+    assertEquals(
+        "JSON Patch operation 0 ('add' at '/users/4') does not apply to the current version of the"
+            + " entity: index 4 is out of range at '/users'",
+        jsonException.getMessage());
 
     // Delete the two users from the team
     patchBuilder = Json.createPatchBuilder();
@@ -278,7 +290,125 @@ class JsonUtilsTest {
         assertThrows(
             JsonException.class,
             () -> JsonUtils.applyPatch(original, jsonPatchBuilder2.build(), Team.class));
-    assertTrue(jsonException.getMessage().contains("An array item index is out of range"));
+    assertEquals(
+        "JSON Patch operation 0 ('remove' at '/users/3') does not apply to the current version of"
+            + " the entity: index 3 is out of range at '/users'",
+        jsonException.getMessage());
+  }
+
+  /** ADR:2026-12-15-a-failed-patch-does-not-answer-with-the-entity */
+  @Test
+  void aFailedPatchOperationNamesTheOperationAndNeverQuotesTheDocument() {
+    Team original =
+        new Team().withName("stored-name").withDescription("a value the caller is not shown");
+    JsonPatch throughAMissingMember =
+        Json.createPatchBuilder()
+            .replace("/displayName", "renamed")
+            .copy("/description", "/profile/missing")
+            .build();
+
+    JsonException failure =
+        assertThrows(
+            JsonException.class,
+            () -> JsonUtils.applyPatch(original, throughAMissingMember, Team.class));
+
+    assertEquals(
+        "JSON Patch operation 1 ('copy' from '/profile/missing' at '/description') does not apply"
+            + " to the current version of the entity: no member 'profile' at the root",
+        failure.getMessage());
+    assertFalse(failure.getMessage().contains("not shown"));
+    assertFalse(failure.getMessage().contains("stored-name"));
+  }
+
+  /**
+   * A failed test keeps the wording clients detect a stale version by, and a malformed operation is
+   * answered from the operation alone, before the document is read. Each path below goes through a
+   * member the entity does not have, where the library's own message would quote the entity.
+   */
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "{\"op\": \"test\", \"path\": \"/profile/missing\", \"value\": 1}"
+            + "|The JSON Patch operation 'test' failed for path '/profile/missing'",
+        "{\"op\": \"te\u017Ft\", \"path\": \"/profile/missing\", \"value\": 1}"
+            + "|The JSON Patch operation 'test' failed for path '/profile/missing'",
+        "{\"op\": \"add\", \"path\": \"/profile/missing\"}"
+            + "|The JSON Patch operation 'add' must contain a 'value' member",
+        "{\"op\": \"move\", \"path\": \"/profile/missing\"}"
+            + "|The JSON Patch operation 'move' must contain a 'from' member",
+        "{\"op\": \"bogus\", \"path\": \"/profile/missing\", \"value\": 1}"
+            + "|Illegal value for the op member of the JSON Patch operation: 'bogus'",
+        "{\"op\": \"copy\", \"from\": 5, \"path\": \"/profile/missing\"}"
+            + "|The JSON Patch operation 'copy' must contain a 'from' member",
+        "1|JSON Patch operation 0 is not a JSON object"
+      })
+  void aFailedTestAndAMalformedOperationKeepTheirWording(String operation, String expected) {
+    Team original = new Team().withName("stored-name").withDescription("stored text");
+
+    JsonException failure =
+        assertThrows(
+            JsonException.class,
+            () -> JsonUtils.applyPatch(original, readPatch("[" + operation + "]"), Team.class));
+
+    assertEquals(expected, failure.getMessage());
+    assertFalse(failure.getMessage().contains("stored-name"));
+  }
+
+  /** The reason names the caller's own pointer and the shape it met, never a stored value. */
+  @Test
+  void aFailedOperationSaysWhyFromItsOwnPointer() {
+    Team original = new Team().withName("stored-name");
+
+    JsonException intoAValue =
+        assertThrows(
+            JsonException.class,
+            () ->
+                JsonUtils.applyPatch(
+                    original,
+                    readPatch("[{\"op\": \"add\", \"path\": \"/name/x\", \"value\": 1}]"),
+                    Team.class));
+
+    assertEquals(
+        "JSON Patch operation 0 ('add' at '/name/x') does not apply to the current version of the"
+            + " entity: '/name' holds no members",
+        intoAValue.getMessage());
+    assertFalse(intoAValue.getMessage().contains("stored-name"));
+
+    JsonException hugeIndex =
+        assertThrows(
+            JsonException.class,
+            () ->
+                JsonUtils.applyPatch(
+                    new Team().withName("team").withUsers(List.of()),
+                    readPatch("[{\"op\": \"remove\", \"path\": \"/users/99999999999\"}]"),
+                    Team.class));
+    assertTrue(
+        hugeIndex.getMessage().endsWith(": index 99999999999 is out of range at '/users'"),
+        hugeIndex.getMessage());
+  }
+
+  @Test
+  void aPatchThatBuildsATooLongFieldNameIsABadRequest() {
+    JsonPatch patch = Json.createPatchBuilder().add("/" + "a".repeat(50_001), 1).build();
+
+    IllegalArgumentException failure =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> JsonUtils.applyPatch(new Team().withName("team"), patch, Team.class));
+
+    assertEquals(
+        "JSON Patch makes a field name or a number longer than the server reads",
+        failure.getMessage());
+  }
+
+  /** Every PATCH reads its fields first, so a malformed element is a 400 there too. */
+  @Test
+  void aPatchElementThatIsNotAnObjectIsRefusedWhenReadingItsFields() {
+    JsonException failure =
+        assertThrows(JsonException.class, () -> JsonUtils.extractPatchedFields(readPatch("[1]")));
+
+    assertEquals("JSON Patch operation 0 is not a JSON object", failure.getMessage());
   }
 
   @Test
