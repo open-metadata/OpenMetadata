@@ -14,6 +14,7 @@ import ElkLayoutWorker from './ELKLayout.worker?worker';
 
 interface ElkRequest {
   id: number;
+  cmd?: string;
 }
 
 type MessageHandler = ((event: MessageEvent) => void) | null;
@@ -21,7 +22,8 @@ type MessageHandler = ((event: MessageEvent) => void) | null;
 interface ElkWorkerTarget {
   onmessage: MessageHandler;
   postMessage(message: ElkRequest): void;
-  terminate(): void;
+  // elkjs's in-thread worker has none.
+  terminate?(): void;
 }
 
 type InThreadWorkerConstructor = new () => ElkWorkerTarget;
@@ -52,12 +54,16 @@ const loadInThreadWorker = async () => {
  * listens for worker errors, so a worker script that fails to load (a CSP
  * without this origin in worker-src, a missing asset) would leave every layout
  * pending forever; this replays the unanswered requests on an in-thread ELK,
- * the way layouts ran before.
+ * the way layouts ran before. If that cannot load either, every request,
+ * pending or later, is answered with the error instead of waiting forever.
  */
 class ElkWorkerWithFallback implements ElkWorkerTarget {
   onmessage: MessageHandler = null;
   private readonly unanswered = new Map<number, ElkRequest>();
   private target: ElkWorkerTarget | null = null;
+  private fallingBack = false;
+  private failure: Error | null = null;
+  private terminated = false;
 
   constructor() {
     try {
@@ -70,12 +76,19 @@ class ElkWorkerWithFallback implements ElkWorkerTarget {
   }
 
   postMessage(message: ElkRequest) {
-    this.unanswered.set(message.id, message);
-    this.target?.postMessage(message);
+    if (this.failure) {
+      this.answerWithError(message, this.failure);
+    } else {
+      this.unanswered.set(message.id, message);
+      this.target?.postMessage(message);
+    }
   }
 
   terminate() {
-    this.target?.terminate();
+    this.terminated = true;
+    this.target?.terminate?.();
+    this.target = null;
+    this.unanswered.clear();
   }
 
   private attach(target: ElkWorkerTarget) {
@@ -86,22 +99,39 @@ class ElkWorkerWithFallback implements ElkWorkerTarget {
     this.target = target;
   }
 
-  private fallBackToMainThread() {
-    this.target?.terminate();
-    this.target = null;
-    loadInThreadWorker()
-      .then((inThreadWorker) => {
-        this.attach(inThreadWorker);
-        this.unanswered.forEach((message) =>
-          inThreadWorker.postMessage(message)
-        );
+  // elkjs handles a failed `register` with `catch(console.err)`, which is not
+  // a function, so rejecting it would surface as an unhandled rejection; the
+  // layouts that follow carry the error instead.
+  private answerWithError({ id, cmd }: ElkRequest, error: Error) {
+    this.onmessage?.(
+      new MessageEvent('message', {
+        data: cmd === 'register' ? { id } : { id, error },
       })
-      .catch((error: Error) => {
-        this.unanswered.forEach(({ id }) =>
-          this.onmessage?.(new MessageEvent('message', { data: { id, error } }))
-        );
-        this.unanswered.clear();
-      });
+    );
+  }
+
+  private fallBackToMainThread() {
+    if (!this.fallingBack) {
+      this.fallingBack = true;
+      this.target?.terminate?.();
+      this.target = null;
+      loadInThreadWorker()
+        .then((inThreadWorker) => {
+          if (!this.terminated) {
+            this.attach(inThreadWorker);
+            this.unanswered.forEach((message) =>
+              inThreadWorker.postMessage(message)
+            );
+          }
+        })
+        .catch((error: Error) => {
+          this.failure = error;
+          this.unanswered.forEach((message) =>
+            this.answerWithError(message, error)
+          );
+          this.unanswered.clear();
+        });
+    }
   }
 }
 

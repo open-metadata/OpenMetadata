@@ -53,6 +53,10 @@ class WorkerThatFailsToLoad {
   }
 }
 
+// The first layout loads and transforms elkjs's 1.6 MB in-thread worker;
+// shared CI runners exceed the 5 s default on a cold cache.
+jest.setTimeout(30000);
+
 describe('createElkWorker', () => {
   // elkjs's in-thread worker dispatches through setTimeout.
   beforeEach(() => {
@@ -80,5 +84,30 @@ describe('createElkWorker', () => {
     expect(x.b).toBeGreaterThan(x.a);
     expect(WorkerThatFailsToLoad.created).toBe(1);
     expect(WorkerThatFailsToLoad.terminated).toBe(1);
+  });
+
+  it('can be terminated after it fell back to the main thread', async () => {
+    const elk = new ELK({ workerFactory: createElkWorker });
+    await elk.layout(graph);
+
+    // elkjs's in-thread worker has no terminate().
+    expect(() => elk.terminateWorker()).not.toThrow();
+  });
+
+  it('answers this and later requests with an error when the in-thread ELK cannot load either', async () => {
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('elkjs/lib/elk-worker.min.js', () => ({}));
+      const { createElkWorker: createIsolatedWorker } = await import(
+        './ELKWorker'
+      );
+      const elk = new ELK({ workerFactory: createIsolatedWorker });
+
+      await expect(elk.layout(graph)).rejects.toThrow(
+        'elkjs in-thread worker is unavailable'
+      );
+      await expect(elk.layout(graph)).rejects.toThrow(
+        'elkjs in-thread worker is unavailable'
+      );
+    });
   });
 });

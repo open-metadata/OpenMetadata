@@ -183,3 +183,14 @@ it('builds the import graph of every browser test file', async () => {
     assert.ok(built[file], `${file} is missing from the import graph`);
   }
 });
+
+it('follows a Vite `?worker` import to the worker file', async () => {
+  const built = await buildGraph([
+    'src/test/browser/lineage/LineageLayoutStress.browser.test.tsx',
+  ]);
+
+  assert.ok(
+    built?.['src/utils/Lineage/Layout/ELKUtil/ELKLayout.worker.ts'],
+    'the ELK worker is missing from the import graph'
+  );
+});
