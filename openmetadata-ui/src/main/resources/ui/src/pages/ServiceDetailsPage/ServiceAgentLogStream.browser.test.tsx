@@ -331,11 +331,12 @@ describe('Agent log stream handover to the paginated endpoint', () => {
 
     await expect.element(follow).toHaveAttribute('aria-pressed', 'false');
 
-    // Lines that keep arriving no longer take the log back. No scroll-offset check: the
+    // Lines that keep arriving no longer take the log back. No exact scroll-offset check: the
     // virtualised rows re-measure as they render, so the offset is not stable per push.
     await append();
 
     await expect.element(follow).toHaveAttribute('aria-pressed', 'false');
+    expect(atTail()).toBe(false);
 
     // Scrolling back down to the tail resumes following on its own, and it stays followed.
     // Real wheel input, as a user would. The virtualised list grows its height estimate as
