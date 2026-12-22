@@ -173,6 +173,7 @@ public class TableRepository extends EntityRepository<Table> {
   private static final String DEFAULT_SCHEMA_FIELDS = "database,service,serviceType";
 
   public static final String COLUMN_FIELD = "columns";
+  private static final int TABLE_ANCESTORS = 3; // schema, database and service
   public static final String TABLE_CONSTRAINTS_FIELD = "tableConstraints";
   public static final String CUSTOM_METRICS = "customMetrics";
   private static final String RETENTION_PERIOD_FIELD = "retentionPeriod";
@@ -344,36 +345,51 @@ public class TableRepository extends EntityRepository<Table> {
 
   @Override
   public void setInheritedFields(Table table, Fields fields) {
-    if (table.getDatabaseSchema() == null || table.getDatabaseSchema().getId() == null) {
-      return;
+    if (hasId(table.getDatabaseSchema())) {
+      inheritFromSchema(table, fields);
     }
+  }
 
+  private void inheritFromSchema(Table table, Fields fields) {
     boolean needsOwnersOrDomains = requiresParentForOwnersOrDomains(table, fields);
     boolean needsRetention =
         shouldResolveRetentionInheritance(fields) && table.getRetentionPeriod() == null;
-    boolean needsTags = requiresParentForPropagatedTags(fields);
-    if (!needsOwnersOrDomains && !needsRetention && !needsTags) {
-      return;
-    }
-
+    boolean needsTags = requiresParentForPropagatedTags(fields) && hasTaggedAncestor(table);
     DatabaseSchema schema =
-        loadInheritanceParentLeniently(
-            table.getDatabaseSchema(),
-            inheritanceParentFields(needsOwnersOrDomains, needsRetention, needsTags),
-            DatabaseSchema.class);
-    if (schema == null) {
-      return;
-    }
-    if (needsOwnersOrDomains) {
+        needsOwnersOrDomains || needsRetention || needsTags
+            ? loadInheritanceParentLeniently(
+                table.getDatabaseSchema(),
+                inheritanceParentFields(needsOwnersOrDomains, needsRetention, needsTags),
+                DatabaseSchema.class)
+            : null;
+    if (schema != null && needsOwnersOrDomains) {
       inheritOwners(table, fields, schema);
       inheritDomains(table, fields, schema);
     }
-    if (needsRetention) {
+    if (schema != null && needsRetention) {
       table.withRetentionPeriod(schema.getRetentionPeriod());
     }
-    // The schema was loaded through the inheritance path, so its own tags already carry the
-    // database's and the service's -- that is what makes propagation transitive.
-    inheritTags(table, fields, schema);
+    if (schema != null && needsTags) {
+      // The schema was loaded through the inheritance path, so its own tags already carry the
+      // database's and the service's -- that is what makes propagation transitive.
+      inheritTags(table, fields, schema);
+    }
+  }
+
+  /**
+   * One lookup decides whether the schema, database and service have to be loaded for their tags,
+   * which costs several queries for each. It uses the names of the resolved parent references: the
+   * prefix of the table's own name can be stale on a legacy row. An unresolved parent is loaded.
+   */
+  private boolean hasTaggedAncestor(Table table) {
+    List<String> ancestors =
+        Stream.of(table.getDatabaseSchema(), table.getDatabase(), table.getService())
+            .filter(Objects::nonNull)
+            .map(EntityReference::getFullyQualifiedName)
+            .filter(Objects::nonNull)
+            .toList();
+    return ancestors.size() < TABLE_ANCESTORS
+        || !daoCollection.tagUsageDAO().getTagsInternalBatch(ancestors).isEmpty();
   }
 
   private void setDefaultFields(Table table) {

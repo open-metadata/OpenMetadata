@@ -175,6 +175,22 @@ class LineageEdgeAccessTest {
   }
 
   @Test
+  void inTurn_deniedFrom_isRefusedWithoutTellingThatToIsMissing() {
+    storedTable(FROM_FQN, false);
+    doThrow(new EntityNotFoundException("table instance for " + TO_FQN + " not found"))
+        .when(tables)
+        .getByName(isNull(), eq(TO_FQN), any(), any(RelationIncludes.class), eq(false));
+    doThrow(new AuthorizationException("denied")).when(authorizer).authorize(any(), any(), any());
+    LineageEdgeAccess access = access(false);
+
+    assertThrows(
+        AuthorizationException.class,
+        () ->
+            access.resolveAndAuthorizeInTurn(
+                securityContext, live(FROM_FQN), live(TO_FQN), MetadataOperation.EDIT_LINEAGE));
+  }
+
+  @Test
   void denialOnEitherEnd_propagates() {
     storedTable(FROM_FQN, false);
     storedTable(TO_FQN, false);

@@ -164,6 +164,13 @@ public class LineageResource {
     LineageEdgeAccess.authorizeReference(authorizer, securityContext, entityReference, operation);
   }
 
+  private static EntitiesEdge edgeBetween(
+      String fromEntity, UUID fromId, String toEntity, UUID toId) {
+    return new EntitiesEdge()
+        .withFromEntity(new EntityReference().withType(fromEntity).withId(fromId))
+        .withToEntity(new EntityReference().withType(toEntity).withId(toId));
+  }
+
   private Consumer<EntityReference> pipelineCheck(SecurityContext securityContext) {
     return LineageEdgeAccess.pipelineCheck(authorizer, securityContext);
   }
@@ -1209,8 +1216,8 @@ public class LineageResource {
       @Context SecurityContext securityContext,
       @Valid AddLineage addLineage) {
     EntitiesEdge edge = addLineage.getEdge();
-    authorizeLineageReference(securityContext, edge.getFromEntity());
-    authorizeLineageReference(securityContext, edge.getToEntity());
+    LineageEdgeAccess.authorizeEdge(
+        authorizer, securityContext, edge, MetadataOperation.EDIT_LINEAGE);
     dao.addLineage(
         addLineage, securityContext.getUserPrincipal().getName(), pipelineCheck(securityContext));
     return Response.status(Status.OK).build();
@@ -1367,9 +1374,8 @@ public class LineageResource {
           @PathParam("toId")
           UUID toId) {
     EntitiesEdge stored = dao.getStoredEdge(fromId, toId);
-    authorizeLineageReference(
-        securityContext, stored.getFromEntity(), MetadataOperation.VIEW_BASIC);
-    authorizeLineageReference(securityContext, stored.getToEntity(), MetadataOperation.VIEW_BASIC);
+    LineageEdgeAccess.authorizeEdge(
+        authorizer, securityContext, stored, MetadataOperation.VIEW_BASIC);
     return dao.getLineageEdge(stored);
   }
 
@@ -1460,14 +1466,11 @@ public class LineageResource {
                         @ExampleObject("[{op:remove, path:/a},{op:add, path: /b, value: val}]")
                       }))
           JsonPatch patch) {
-    authorizer.authorize(
+    LineageEdgeAccess.authorizeEdge(
+        authorizer,
         securityContext,
-        new OperationContext(fromEntity, MetadataOperation.EDIT_LINEAGE),
-        new ResourceContext<>(fromEntity, fromId, null));
-    authorizer.authorize(
-        securityContext,
-        new OperationContext(toEntity, MetadataOperation.EDIT_LINEAGE),
-        new ResourceContext<>(toEntity, toId, null));
+        edgeBetween(fromEntity, fromId, toEntity, toId),
+        MetadataOperation.EDIT_LINEAGE);
     return dao.patchLineageEdge(
         fromEntity,
         fromId,
@@ -1572,14 +1575,11 @@ public class LineageResource {
       @Parameter(description = "Entity id", required = true, schema = @Schema(type = "string"))
           @PathParam("toId")
           String toId) {
-    authorizer.authorize(
+    LineageEdgeAccess.authorizeEdge(
+        authorizer,
         securityContext,
-        new OperationContext(fromEntity, MetadataOperation.EDIT_LINEAGE),
-        new ResourceContext<>(fromEntity, UUID.fromString(fromId), null));
-    authorizer.authorize(
-        securityContext,
-        new OperationContext(toEntity, MetadataOperation.EDIT_LINEAGE),
-        new ResourceContext<>(toEntity, UUID.fromString(toId), null));
+        edgeBetween(fromEntity, UUID.fromString(fromId), toEntity, UUID.fromString(toId)),
+        MetadataOperation.EDIT_LINEAGE);
 
     return deletionResponse(
         dao.deleteLineage(
@@ -1620,22 +1620,18 @@ public class LineageResource {
       @Parameter(description = "Entity FQN", required = true, schema = @Schema(type = "string"))
           @PathParam("toFQN")
           String toFQN) {
-    EntityReference from =
-        edgeAccess.resolveAndAuthorize(
+    ResolvedEdge edge =
+        edgeAccess.resolveAndAuthorizeInTurn(
             securityContext,
             new LineageEnd(fromEntity, fromFQN, Include.ALL),
-            MetadataOperation.EDIT_LINEAGE);
-    EntityReference to =
-        edgeAccess.resolveAndAuthorize(
-            securityContext,
             new LineageEnd(toEntity, toFQN, Include.ALL),
             MetadataOperation.EDIT_LINEAGE);
     return deletionResponse(
         dao.deleteLineage(
-            from.getType(),
-            from.getId().toString(),
-            to.getType(),
-            to.getId().toString(),
+            edge.from().getType(),
+            edge.from().getId().toString(),
+            edge.to().getType(),
+            edge.to().getId().toString(),
             securityContext.getUserPrincipal().getName()));
   }
 

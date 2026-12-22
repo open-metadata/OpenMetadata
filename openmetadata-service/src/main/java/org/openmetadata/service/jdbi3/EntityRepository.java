@@ -1149,16 +1149,17 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   protected void setInheritedFields(T entity, Fields fields) {
-    if (!requiresParentForInheritance(entity, fields)) {
-      return;
-    }
-    EntityReference parentRef = getParentReference(entity);
-    String inheritableFields =
-        parentRef == null ? getInheritableFields() : getInheritableFields(parentRef.getType());
-    EntityInterface<?> parent = resolveInheritanceParentLeniently(entity, inheritableFields);
-    if (parent != null) {
-      // Keep single-entity inheritance path aligned with batch/recursive inheritance path.
-      applyInheritance(entity, fields, parent);
+    if (requiresParentForInheritance(entity, fields)) {
+      EntityReference parentRef = getParentReference(entity);
+      String inheritableFields =
+          parentRef == null
+              ? getInheritableFields()
+              : inheritableFieldsFor(fields, parentRef.getType());
+      EntityInterface<?> parent = resolveInheritanceParentLeniently(entity, inheritableFields);
+      if (parent != null) {
+        // Keep single-entity inheritance path aligned with batch/recursive inheritance path.
+        applyInheritance(entity, fields, parent);
+      }
     }
   }
 
@@ -1242,10 +1243,23 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
-   * Adds {@code tags} to the fields loaded on a parent, but only while tag propagation is enabled
-   * and only when both sides declare the field. Requesting a field the parent type does not declare
-   * is rejected as unknown, and loading the parent's tags on every read would be wasted work for the
-   * deployments — the default — that have propagation switched off.
+   * {@link #getInheritableFields(String)} without {@code tags} when this read does not ask for them:
+   * {@link #inheritTags} would drop the parent's tags, and asking for them makes every further
+   * ancestor load its own.
+   */
+  protected final String inheritableFieldsFor(Fields fields, String parentEntityType) {
+    String inheritableFields = getInheritableFields(parentEntityType);
+    return inheritableFields == null || requiresParentForPropagatedTags(fields)
+        ? inheritableFields
+        : Arrays.stream(inheritableFields.split(","))
+            .map(String::trim)
+            .filter(field -> !FIELD_TAGS.equals(field))
+            .collect(Collectors.joining(","));
+  }
+
+  /**
+   * Adds {@code tags} to the fields loaded on a parent when both sides declare the field.
+   * Requesting a field the parent type does not declare is rejected as unknown.
    */
   protected final String withPropagatedTags(String fields, String parentEntityType) {
     if (!supportsTags || parentEntityType == null) {
@@ -1385,15 +1399,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // find() above does not hydrate tags, so this ancestor would contribute only the tags it
     // inherits in turn and never its own -- see fetchInheritableRelationships.
     fetchAndSetTags(List.of(entity), fields);
-    if (!requiresParentForInheritance(entity, fields)) {
-      return entity;
-    }
-
     EntityReference containerRef =
-        resolveParentReferenceFromToRecords(inheritanceRelations, Relationship.CONTAINS, null);
-    if (containerRef == null) {
-      containerRef = getFromEntityRef(entity.getId(), Relationship.CONTAINS, null, false);
-    }
+        requiresParentForInheritance(entity, fields)
+            ? resolveParentReferenceFromToRecords(inheritanceRelations, Relationship.CONTAINS, null)
+            : null;
     if (containerRef != null) {
       // Preserve the requested inheritance shape (e.g. retentionPeriod-only), but only for this
       // repository's declared inheritable fields to avoid leaking invalid fields up the chain.
@@ -1421,26 +1430,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return new ArrayList<>(relations);
   }
 
+  /**
+   * The parent fields an ancestor needs to answer {@code fields}. A read that inherits only tags
+   * asks the next ancestor for tags alone, and a read without tags never asks for them.
+   */
   private String projectInheritanceFields(Fields fields, String parentEntityType) {
-    String inheritableFields = getInheritableFields();
-    if (inheritableFields == null || inheritableFields.isBlank()) {
-      return withPropagatedTags("", parentEntityType);
-    }
-    if (fields == null || nullOrEmpty(fields.getFieldList())) {
-      return withPropagatedTags(inheritableFields, parentEntityType);
-    }
-
-    List<String> projectedFields = new ArrayList<>();
-    for (String inheritableField : inheritableFields.split(",")) {
-      String normalized = inheritableField.trim();
-      if (!normalized.isEmpty() && fields.contains(normalized)) {
-        projectedFields.add(normalized);
-      }
-    }
-
+    boolean needsTags = requiresParentForPropagatedTags(fields);
+    List<String> inheritableFields =
+        Arrays.stream(Objects.requireNonNullElse(getInheritableFields(), "").split(","))
+            .map(String::trim)
+            .filter(field -> !field.isEmpty())
+            .toList();
+    List<String> requested =
+        fields == null ? List.of() : inheritableFields.stream().filter(fields::contains).toList();
     String projected =
-        projectedFields.isEmpty() ? inheritableFields : String.join(",", projectedFields);
-    return withPropagatedTags(projected, parentEntityType);
+        String.join(",", requested.isEmpty() && !needsTags ? inheritableFields : requested);
+    return needsTags ? withPropagatedTags(projected, parentEntityType) : projected;
   }
 
   public void fetchInheritableRelationships(List<T> entities, Fields fields) {
@@ -1593,7 +1598,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // thread-local parent cache was really buying on this path.
     var parentsById = new HashMap<UUID, EntityInterface<?>>();
     for (var entry : parentRefsByType.entrySet()) {
-      String parentFields = getInheritableFields(entry.getKey());
+      String parentFields = inheritableFieldsFor(fields, entry.getKey());
       List<? extends EntityInterface<?>> parents =
           Entity.getEntitiesForInheritance(entry.getValue(), parentFields, ALL);
       for (var parent : parents) {
