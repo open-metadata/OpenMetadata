@@ -78,6 +78,7 @@ from metadata.ingestion.source.pipeline.airflow.models import (
     AirflowDagDetails,
     AirflowTask,
 )
+from metadata.ingestion.source.pipeline.airflow.tier import DagTierMixin
 from metadata.ingestion.source.pipeline.airflow.utils import get_schedule_interval
 from metadata.ingestion.source.pipeline.pipeline_service import PipelineServiceSource
 from metadata.utils import fqn
@@ -131,7 +132,7 @@ class OMTaskInstance(BaseModel):
 
 
 # pylint: disable=too-many-locals,too-many-nested-blocks,too-many-boolean-expressions
-class AirflowSource(PipelineServiceSource):
+class AirflowSource(DagTierMixin, PipelineServiceSource):
     """
     Implements the necessary methods ot extract
     Pipeline metadata from Airflow's metadata db
@@ -263,12 +264,16 @@ class AirflowSource(PipelineServiceSource):
 
     def yield_tag(self, pipeline_details: AirflowDagDetails) -> Iterable[Either[OMetaTagAndClassification]]:
         yield from get_ometa_tag_and_classification(
-            tags=self.get_all_tags(dag_id=pipeline_details.dag_id),
+            tags=self.non_tier_tags(self.get_all_tags(dag_id=pipeline_details.dag_id)),
             classification_name=AIRFLOW_TAG_CATEGORY,
             tag_description="Airflow Tag",
             classification_description="Tags associated with airflow entities.",
             include_tags=self.source_config.includeTags,
         )
+
+    def dag_tags(self, pipeline_details: AirflowDagDetails) -> list[str]:
+        dag = pipeline_details.data.dag
+        return (dag.tags if dag else None) or []
 
     def get_pipeline_status(self, dag_id: str) -> List[DagRun]:  # noqa: UP006
         """
@@ -814,7 +819,7 @@ class AirflowSource(PipelineServiceSource):
                 scheduleInterval=pipeline_details.schedule_interval,
                 tags=get_tag_labels(
                     metadata=self.metadata,
-                    tags=pipeline_details.data.dag.tags,
+                    tags=self.non_tier_tags(self.dag_tags(pipeline_details)),
                     classification_name=AIRFLOW_TAG_CATEGORY,
                     include_tags=self.source_config.includeTags,
                 ),

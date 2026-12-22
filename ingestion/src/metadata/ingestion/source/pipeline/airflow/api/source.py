@@ -51,6 +51,7 @@ from metadata.ingestion.models.pipeline_status import OMetaPipelineStatus
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.progress.modes import TotalsDeclarer
 from metadata.ingestion.source.pipeline.airflow.api.models import AirflowApiDagDetails
+from metadata.ingestion.source.pipeline.airflow.tier import DagTierMixin
 from metadata.ingestion.source.pipeline.pipeline_service import PipelineServiceSource
 from metadata.utils import fqn
 from metadata.utils.helpers import clean_uri, datetime_to_ts
@@ -71,7 +72,7 @@ STATUS_MAP = {
 }
 
 
-class AirflowApiSource(PipelineServiceSource):
+class AirflowApiSource(DagTierMixin, PipelineServiceSource):
     """
     Implements the necessary methods to extract
     Pipeline metadata from Airflow's REST API
@@ -218,7 +219,7 @@ class AirflowApiSource(PipelineServiceSource):
                 scheduleInterval=pipeline_details.schedule_interval,
                 tags=get_tag_labels(
                     metadata=self.metadata,
-                    tags=pipeline_details.tags or [],
+                    tags=self.non_tier_tags(self.dag_tags(pipeline_details)),
                     classification_name=AIRFLOW_TAG_CATEGORY,
                     include_tags=self.source_config.includeTags,
                 ),
@@ -303,9 +304,12 @@ class AirflowApiSource(PipelineServiceSource):
     ) -> Iterable[Either[AddLineageRequest]]:
         return []
 
+    def dag_tags(self, pipeline_details: AirflowApiDagDetails) -> list[str]:
+        return pipeline_details.tags or []
+
     def yield_tag(self, pipeline_details: AirflowApiDagDetails) -> Iterable[Either[OMetaTagAndClassification]]:
         yield from get_ometa_tag_and_classification(
-            tags=pipeline_details.tags or [],
+            tags=self.non_tier_tags(self.dag_tags(pipeline_details)),
             classification_name=AIRFLOW_TAG_CATEGORY,
             tag_description="Airflow Tag",
             classification_description="Tags associated with airflow entities.",

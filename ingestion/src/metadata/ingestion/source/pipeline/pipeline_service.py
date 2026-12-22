@@ -15,7 +15,7 @@ Base class for ingesting database services
 import traceback
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any, Dict, Iterable, List, Optional, Set  # noqa: UP035
+from typing import Any, Dict, Iterable, List, Optional, Set, cast  # noqa: UP035
 
 from cachetools import LRUCache
 from pydantic import BaseModel, Field
@@ -47,6 +47,7 @@ from metadata.ingestion.api.topology_runner import TopologyRunnerMixin
 from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.models.ometa_lineage import OMetaLineageRequest
+from metadata.ingestion.models.patch_request import PatchRequest
 from metadata.ingestion.models.pipeline_status import OMetaPipelineStatus
 from metadata.ingestion.models.topology import (
     NodeStage,
@@ -132,6 +133,12 @@ class PipelineServiceTopology(ServiceTopology):
                 context="pipeline",
                 processor="yield_pipeline",
                 consumer=["pipeline_service"],
+            ),
+            NodeStage(
+                type_=PatchRequest,
+                processor="yield_pipeline_tier",
+                consumer=["pipeline_service"],
+                nullable=True,
             ),
             NodeStage(
                 type_=OMetaPipelineStatus,
@@ -357,6 +364,26 @@ class PipelineServiceSource(TopologyRunnerMixin, Source, ABC):
 
     def yield_tag(self, pipeline_details: Any) -> Iterable[Either[OMetaTagAndClassification]]:
         """Method to fetch pipeline tags"""
+
+    def yield_pipeline_tier(self, pipeline_details: Any) -> Iterable[Either[PatchRequest]]:
+        """
+        The Tier the source declares for the pipeline, patched in once the pipeline exists. A PUT
+        merges its tags into the stored ones, and Tier is mutually exclusive, so a Tier sent with
+        the pipeline would reject the whole request as soon as it differed from the stored one.
+        """
+        yield from ()
+
+    def get_pipeline_fqn(self, pipeline_details: Any) -> str:
+        """Return the FQN of the pipeline represented by the source item."""
+        return cast(
+            "str",
+            fqn.build(
+                self.metadata,
+                entity_type=Pipeline,
+                service_name=self.context.get().pipeline_service,  # pyright: ignore[reportAttributeAccessIssue]
+                pipeline_name=self.get_pipeline_name(pipeline_details),
+            ),
+        )
 
     def close(self):
         """Method to implement any required logic after the ingestion process is completed"""
