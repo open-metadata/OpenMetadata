@@ -34,6 +34,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
@@ -91,24 +93,29 @@ final class InheritedReferenceReconciler {
 
   /**
    * The search retry row a replayed change was read from. The row stays claimed until the
-   * reconcile the replay queued ends: {@link #finished} completes it, {@link #missed} reports
-   * why it did not finish, {@link #requeue} reports a failed chunk refresh of the replay, and
-   * {@link #released} one that was not run because its queue was full or the server stopped.
+   * reconcile the replay queued and every chunk refresh of the replay have reported: {@link
+   * #finished} and {@link #missed} report the reconcile, and each chunk refresh reports to the
+   * {@link ChunkRefreshReport} that {@link #chunkRefresh} counts for it before it is scheduled.
    */
   interface ReplayClaim {
     void finished();
 
     void missed(String reason);
 
-    void requeue();
-
-    void released();
+    ChunkRefreshReport chunkRefresh();
   }
 
   /**
+   * Where one chunk refresh reports how it ended: {@code completed} once every child was listed,
+   * {@code failed} when it could not be carried, {@code released} when it was not run because its
+   * queue was full or the server stopped.
+   */
+  record ChunkRefreshReport(Runnable completed, Runnable failed, Runnable released) {}
+
+  /**
    * One parent of a change, by name, and how to put its change on the search retry queue. The
-   * {@code requeue} holds what the retry needs, such as the parent's reference and change, rather
-   * than the parent entity, since a queued change keeps it until it runs.
+   * {@code requeue} it is built with holds what the retry needs, such as the parent's reference and
+   * change, rather than the parent entity, since a queued change keeps it until it runs.
    *
    * <p>The {@code id} is set for a parent whose own document the change also writes: an asset that
    * a move re-homed, a reconciled entity replayed from the retry queue, or a table whose owner or
@@ -119,36 +126,25 @@ final class InheritedReferenceReconciler {
    * parent's descendants.
    *
    * <p>{@code finished} runs once the parent's descendants are written; a parent that does not
-   * finish reports {@code missed} instead. The {@code requeue} callback reports a failed chunk
-   * refresh, either to the replay's claim or to the search retry queue, and {@code released} one
-   * that was not run; only a replayed parent tells them apart.
+   * finish reports {@code missed} instead. {@code chunkRefresh} gives where a chunk refresh of the
+   * change reports: a replayed parent's claim, which counts it until it reports, or, for another
+   * parent, the search retry queue when it failed or was not run.
    */
   record Parent(
       String fqn,
       UUID id,
-      Runnable requeue,
       Runnable finished,
       Consumer<String> missed,
-      Runnable released) {
+      Supplier<ChunkRefreshReport> chunkRefresh) {
     Parent {
       Objects.requireNonNull(fqn, "fqn");
-      Objects.requireNonNull(requeue, "requeue");
       Objects.requireNonNull(finished, "finished");
       Objects.requireNonNull(missed, "missed");
-      Objects.requireNonNull(released, "released");
-    }
-
-    Parent(
-        final String fqn,
-        final UUID id,
-        final Runnable requeue,
-        final Runnable finished,
-        final Consumer<String> missed) {
-      this(fqn, id, requeue, finished, missed, requeue);
+      Objects.requireNonNull(chunkRefresh, "chunkRefresh");
     }
 
     Parent(final String fqn, final UUID id, final Runnable requeue) {
-      this(fqn, id, requeue, NOTHING_TO_REPORT, reason -> requeue.run());
+      this(fqn, id, NOTHING_TO_REPORT, missedBy(requeue), requeuedBy(requeue));
     }
 
     /** A parent whose descendants only are written. */
@@ -163,11 +159,22 @@ final class InheritedReferenceReconciler {
 
     /** As above, writing its own document too when it has an {@code id}. */
     static Parent replayed(final String fqn, final UUID id, final ReplayClaim claim) {
-      return new Parent(fqn, id, claim::requeue, claim::finished, claim::missed, claim::released);
+      return new Parent(fqn, id, claim::finished, claim::missed, claim::chunkRefresh);
     }
 
     boolean writesItself() {
       return id != null;
+    }
+
+    private static Consumer<String> missedBy(final Runnable requeue) {
+      Objects.requireNonNull(requeue, "requeue");
+      return reason -> requeue.run();
+    }
+
+    private static Supplier<ChunkRefreshReport> requeuedBy(final Runnable requeue) {
+      Objects.requireNonNull(requeue, "requeue");
+      final ChunkRefreshReport report = new ChunkRefreshReport(NOTHING_TO_REPORT, requeue, requeue);
+      return () -> report;
     }
   }
 
@@ -216,14 +223,20 @@ final class InheritedReferenceReconciler {
       return parents.stream().map(Parent::fqn).toList();
     }
 
-    /** Puts the change of each of its parents on the search retry queue. */
-    void requeue() {
-      parents.forEach(parent -> requeueOne(parent, parent.requeue()));
+    /** Where a chunk refresh of the change reports: to each of its parents. */
+    ChunkRefreshReport chunkRefresh() {
+      final List<Map.Entry<Parent, ChunkRefreshReport>> reports =
+          parents.stream().map(parent -> Map.entry(parent, parent.chunkRefresh().get())).toList();
+      return new ChunkRefreshReport(
+          () -> reportEach(reports, ChunkRefreshReport::completed),
+          () -> reportEach(reports, ChunkRefreshReport::failed),
+          () -> reportEach(reports, ChunkRefreshReport::released));
     }
 
-    /** As {@link #requeue}, for a chunk refresh of the change that was not run. */
-    void released() {
-      parents.forEach(parent -> requeueOne(parent, parent.released()));
+    private static void reportEach(
+        final List<Map.Entry<Parent, ChunkRefreshReport>> reports,
+        final Function<ChunkRefreshReport, Runnable> outcome) {
+      reports.forEach(report -> requeueOne(report.getKey(), outcome.apply(report.getValue())));
     }
 
     private Reconcile withParents(final List<Parent> others) {

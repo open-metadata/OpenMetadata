@@ -1515,13 +1515,11 @@ class SearchRepositoryBehaviorTest {
           }
 
           @Override
-          public void requeue() {
-            reports.add("failed");
-          }
-
-          @Override
-          public void released() {
-            reports.add("released");
+          public InheritedReferenceReconciler.ChunkRefreshReport chunkRefresh() {
+            return new InheritedReferenceReconciler.ChunkRefreshReport(
+                () -> reports.add("completed"),
+                () -> reports.add("failed"),
+                () -> reports.add("released"));
           }
         };
 
@@ -4775,99 +4773,192 @@ class SearchRepositoryBehaviorTest {
     assertEquals(1, claim.missed.get(), "the failed page is reported to the row");
   }
 
+  /** A replay's chunk refresh that fails, at once or later, counts one attempt on the held row. */
   @ParameterizedTest
   @CsvSource({"true,true", "true,false", "false,true", "false,false"})
   void aReplayChunkFailureRetainsItsAttemptBudget(
       final boolean reconciled, final boolean inlineRefresh) throws Exception {
-    // A database is reconciled by its service's level, so a replay of it always queues a reconcile;
-    // a database service is a root and, with no database to write, queues none.
-    final String parentType = reconciled ? Entity.DATABASE : Entity.DATABASE_SERVICE;
-    final IndexMapping databaseMapping =
-        IndexMapping.builder()
-            .indexName(DATABASE_MAPPING.getIndexName())
-            .alias(Entity.DATABASE)
-            .childAliases(List.of(Entity.TABLE))
-            .indexMappingFile("/elasticsearch/%s/database_index_mapping.json")
-            .build();
-    final SearchRepository repo =
-        newRepository(
-            Map.of(
-                Entity.DATABASE_SERVICE,
-                DATABASE_SERVICE_MAPPING,
-                Entity.DATABASE,
-                databaseMapping,
-                Entity.TABLE,
-                TABLE_MAPPING),
-            CLUSTER);
-    final AtomicInteger reconciles = new AtomicInteger();
-    setPrivateField(
-        repo,
-        "inheritedReferences",
-        new InheritedReferenceReconciler(
-            reconcile -> reconciles.incrementAndGet(), Runnable::run, Duration.ZERO));
-    final List<Runnable> refreshTasks = new ArrayList<>();
-    final Executor executor = inlineRefresh ? Runnable::run : refreshTasks::add;
-    setPrivateField(
-        repo, "childChunkAccess", InlineChildChunkAccessRefresh.failingListing(executor));
-    final UUID databaseId = UUID.randomUUID();
-    final EntityInterface<?> database = mockEntity(parentType, databaseId, "db");
-    if (reconciled) {
-      when(Entity.getEntityRepository(Entity.TABLE)
-              .getDao()
-              .listDescendantsAfter(anyString(), nullable(String.class), anyInt(), eq(true)))
-          .thenReturn(List.of(new EntityDAO.EntityIdFqnPair(UUID.randomUUID(), "db.s.t", "h.t")));
-    }
-    final ChangeDescription change = ownersAdded();
-    final SearchIndexRetryRecord record =
-        new SearchIndexRetryRecord(
-            databaseId.toString(),
-            database.getFullyQualifiedName(),
-            SearchIndexRetryQueue.withPropagationContext("initial failure", change),
-            SearchIndexRetryQueue.STATUS_IN_PROGRESS,
-            parentType,
-            2,
-            null,
-            "replay-claim");
-    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
-    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
-    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
-    when(queue.updateFailureAndRetryCount(
-            anyString(), anyString(), anyString(), anyString(), anyString()))
-        .thenReturn(1);
-    when(queue.deleteClaimed(anyString(), anyString(), anyString())).thenReturn(1);
-    final SearchIndexRetryWorker worker = new SearchIndexRetryWorker(collectionDAO, repo);
+    try (ReplayedRow row =
+        new ReplayedRow(reconciled, InlineChildChunkAccessRefresh::failingListing, inlineRefresh)) {
+      row.replay();
+      row.runRefreshes();
 
-    try (MockedStatic<Entity> entities = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+      verify(row.queue)
+          .updateFailureAndRetryCount(
+              eq(row.record.getEntityId()),
+              eq(row.record.getEntityFqn()),
+              anyString(),
+              eq(SearchIndexRetryQueue.STATUS_FAILED),
+              eq(row.record.getClaimToken()));
+      verify(row.queue, never()).deleteClaimed(any(), any(), any());
+      verify(row.queue, never()).enqueueRetry(any(), any(), any());
+      verify(row.queue, never()).enqueue(any(), any(), any(), any());
+      // The own document of the database is written by one run, its descendants by another.
+      assertEquals(reconciled ? 2 : 0, row.reconciles.get());
+    }
+  }
+
+  /** A replay's row is completed only once its chunk refresh has carried every child. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aReplaysRowIsCompletedOnlyOnceItsChunkRefreshEnds(final boolean reconciled)
+      throws Exception {
+    try (ReplayedRow row =
+        new ReplayedRow(reconciled, InlineChildChunkAccessRefresh::listingNothing, false)) {
+      row.replay();
+      verify(row.queue, never()).deleteClaimed(any(), any(), any());
+
+      row.runRefreshes();
+      verify(row.queue)
+          .deleteClaimed(
+              row.record.getEntityId(), row.record.getEntityFqn(), row.record.getClaimToken());
+      verify(row.queue, never()).updateFailureAndRetryCount(any(), any(), any(), any(), any());
+    }
+  }
+
+  /** A stop that cuts short a replay's queued chunk refresh gives its row back without an attempt. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aStopThatCutsAReplaysChunkRefreshGivesItsRowBackWithoutAnAttempt(final boolean reconciled)
+      throws Exception {
+    try (ReplayedRow row =
+        new ReplayedRow(reconciled, InlineChildChunkAccessRefresh::listingNothing, false)) {
+      row.replay();
+      row.stopRefreshes();
+
+      verify(row.queue)
+          .releaseClaim(
+              row.record.getEntityId(),
+              row.record.getEntityFqn(),
+              SearchIndexRetryQueue.STATUS_PENDING_RETRY_2,
+              row.record.getClaimToken());
+      verify(row.queue, never()).deleteClaimed(any(), any(), any());
+      verify(row.queue, never()).updateFailureAndRetryCount(any(), any(), any(), any(), any());
+    }
+  }
+
+  /** A replay's claim is renewed while its chunk refresh waits, and no longer once it ended. */
+  @Test
+  void aReplaysClaimIsRenewedWhileItsChunkRefreshWaits() throws Exception {
+    try (ReplayedRow row =
+        new ReplayedRow(false, InlineChildChunkAccessRefresh::listingNothing, false)) {
+      row.replay();
+      row.worker.renewHeldClaims();
+      row.runRefreshes();
+      row.worker.renewHeldClaims();
+
+      verify(row.queue, times(1))
+          .renewClaim(
+              row.record.getEntityId(), row.record.getEntityFqn(), row.record.getClaimToken());
+    }
+  }
+
+  /**
+   * The retry row of a database, which its service's level reconciles, so its replay queues a
+   * reconcile (run at once), or of a database service, a root whose replay queues none. A real
+   * worker replays it; its chunk refreshes run at once, or wait until the test runs or stops them.
+   */
+  private final class ReplayedRow implements AutoCloseable {
+    // A pool whose thread factory makes no thread queues every change and runs none.
+    private final ThreadPoolExecutor waiting =
+        new ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(10), noThread -> null);
+    private final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    private final AtomicInteger reconciles = new AtomicInteger();
+    private final ChildChunkAccessRefresh chunkAccess;
+    private final EntityInterface<?> parent;
+    private final SearchIndexRetryRecord record;
+    private final SearchIndexRetryWorker worker;
+    private final MockedStatic<Entity> entities;
+
+    ReplayedRow(
+        final boolean reconciled,
+        final Function<Executor, ChildChunkAccessRefresh> refresh,
+        final boolean inlineRefresh)
+        throws Exception {
+      final String parentType = reconciled ? Entity.DATABASE : Entity.DATABASE_SERVICE;
+      final IndexMapping databaseMapping =
+          IndexMapping.builder()
+              .indexName(DATABASE_MAPPING.getIndexName())
+              .alias(Entity.DATABASE)
+              .childAliases(List.of(Entity.TABLE))
+              .indexMappingFile("/elasticsearch/%s/database_index_mapping.json")
+              .build();
+      final SearchRepository repo =
+          newRepository(
+              Map.of(
+                  Entity.DATABASE_SERVICE,
+                  DATABASE_SERVICE_MAPPING,
+                  Entity.DATABASE,
+                  databaseMapping,
+                  Entity.TABLE,
+                  TABLE_MAPPING),
+              CLUSTER);
+      setPrivateField(
+          repo,
+          "inheritedReferences",
+          new InheritedReferenceReconciler(
+              reconcile -> reconciles.incrementAndGet(), Runnable::run, Duration.ZERO));
+      chunkAccess = refresh.apply(inlineRefresh ? Runnable::run : waiting);
+      setPrivateField(repo, "childChunkAccess", chunkAccess);
+      final UUID parentId = UUID.randomUUID();
+      parent = mockEntity(parentType, parentId, "db");
+      if (reconciled) {
+        when(Entity.getEntityRepository(Entity.TABLE)
+                .getDao()
+                .listDescendantsAfter(anyString(), nullable(String.class), anyInt(), eq(true)))
+            .thenReturn(List.of(new EntityDAO.EntityIdFqnPair(UUID.randomUUID(), "db.s.t", "h.t")));
+      }
+      record =
+          new SearchIndexRetryRecord(
+              parentId.toString(),
+              parent.getFullyQualifiedName(),
+              SearchIndexRetryQueue.withPropagationContext("initial failure", ownersAdded()),
+              SearchIndexRetryQueue.STATUS_IN_PROGRESS,
+              parentType,
+              2,
+              null,
+              "replay-claim");
+      final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+      when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+      when(queue.updateFailureAndRetryCount(
+              anyString(), anyString(), anyString(), anyString(), anyString()))
+          .thenReturn(1);
+      when(queue.deleteClaimed(anyString(), anyString(), anyString())).thenReturn(1);
+      when(queue.releaseClaim(anyString(), anyString(), anyString(), anyString())).thenReturn(1);
+      when(queue.renewClaim(anyString(), anyString(), anyString())).thenReturn(1);
+      worker = new SearchIndexRetryWorker(collectionDAO, repo);
+      entities = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS);
       entities.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
       entities
           .when(
               () ->
                   Entity.getEntity(
-                      eq(parentType), eq(databaseId), anyString(), eq(Include.ALL), eq(false)))
-          .thenReturn(database);
-      if (!worker.propagateAfterRetry(database, record)) {
-        worker.completeClaim(record);
-      }
-      refreshTasks.forEach(Runnable::run);
+                      eq(parentType), eq(parentId), anyString(), eq(Include.ALL), eq(false)))
+          .thenReturn(parent);
     }
 
-    if (inlineRefresh) {
-      verify(queue)
-          .updateFailureAndRetryCount(
-              eq(record.getEntityId()),
-              eq(record.getEntityFqn()),
-              anyString(),
-              eq(SearchIndexRetryQueue.STATUS_FAILED),
-              eq(record.getClaimToken()));
-      verify(queue, never()).deleteClaimed(any(), any(), any());
-    } else {
-      verify(queue).enqueueRetry(eq(record), eq(SearchIndexRetryQueue.STATUS_FAILED), any());
-      verify(queue)
-          .deleteClaimed(record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
+    void replay() throws IOException {
+      if (!worker.propagateAfterRetry(parent, record)) {
+        worker.completeClaim(record);
+      }
     }
-    // The own document of the database is written by one run, its descendants by another.
-    assertEquals(reconciled ? 2 : 0, reconciles.get());
-    verify(queue, never()).enqueue(any(), any(), any(), any());
+
+    void runRefreshes() {
+      final List<Runnable> queued = new ArrayList<>();
+      waiting.getQueue().drainTo(queued);
+      queued.forEach(Runnable::run);
+    }
+
+    void stopRefreshes() {
+      chunkAccess.close();
+    }
+
+    @Override
+    public void close() {
+      entities.close();
+      waiting.shutdownNow();
+    }
   }
 
   /**
@@ -4972,13 +5063,15 @@ class SearchRepositoryBehaviorTest {
     }
 
     @Override
-    public void requeue() {
-      throw new AssertionError("Unexpected chunk retry");
-    }
-
-    @Override
-    public void released() {
-      throw new AssertionError("Unexpected chunk release");
+    public InheritedReferenceReconciler.ChunkRefreshReport chunkRefresh() {
+      return new InheritedReferenceReconciler.ChunkRefreshReport(
+          () -> {},
+          () -> {
+            throw new AssertionError("Unexpected chunk retry");
+          },
+          () -> {
+            throw new AssertionError("Unexpected chunk release");
+          });
     }
   }
 

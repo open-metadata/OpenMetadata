@@ -207,13 +207,29 @@ public final class ChildChunkAccessRefresh {
     /** As above, handing a change that was not run to {@code released}. */
     public static Refresh ofListed(
         List<Children> children, List<Listing> listings, Runnable requeue, Runnable released) {
-      return new Refresh(List.of(), children, List.of(), listings, requeue, () -> {}, released);
+      return ofListed(children, listings, requeue, () -> {}, released);
+    }
+
+    /** As above, running {@code completed} once every child was listed. */
+    public static Refresh ofListed(
+        List<Children> children,
+        List<Listing> listings,
+        Runnable requeue,
+        Runnable completed,
+        Runnable released) {
+      return new Refresh(List.of(), children, List.of(), listings, requeue, completed, released);
     }
 
     /** The entities themselves, handing a change that was not run to {@code released}. */
     public static Refresh ofEntities(
         List<EntityReference> entities, Runnable requeue, Runnable released) {
-      return new Refresh(entities, List.of(), List.of(), List.of(), requeue, () -> {}, released);
+      return ofEntities(entities, requeue, () -> {}, released);
+    }
+
+    /** As above, running {@code completed} once they were refreshed. */
+    public static Refresh ofEntities(
+        List<EntityReference> entities, Runnable requeue, Runnable completed, Runnable released) {
+      return new Refresh(entities, List.of(), List.of(), List.of(), requeue, completed, released);
     }
 
     public static Refresh ofHeldNames(List<HeldName> heldNames, Runnable requeue) {

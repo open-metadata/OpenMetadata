@@ -925,6 +925,44 @@ class SearchIndexRetryWorkerTest {
   }
 
   /**
+   * A chunk refresh that a replay's reconcile scheduled, such as one for nested glossary terms,
+   * keeps the row claimed after the reconcile finished, until the refresh reports.
+   */
+  @Test
+  void aReplaysRowWaitsForTheChunkRefreshItsReconcileScheduled() throws Exception {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    when(queue.deleteClaimed(anyString(), anyString(), anyString())).thenReturn(1);
+    final SearchRepository searchRepository = mock(SearchRepository.class);
+    final AtomicReference<InheritedReferenceReconciler.ReplayClaim> claim = new AtomicReference<>();
+    when(searchRepository.propagateEntityAfterRetry(any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              claim.set(invocation.getArgument(2));
+              return true;
+            });
+    final SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(collectionDAO, searchRepository);
+    final SearchIndexRetryRecord record = replayRecord(0);
+    retryWorker.propagateAfterRetry(entity(false), record);
+    final InheritedReferenceReconciler.ChunkRefreshReport nested =
+        new InheritedReferenceReconciler.Reconcile(
+                Entity.GLOSSARY_TERM,
+                List.of(
+                    InheritedReferenceReconciler.Parent.replayed(
+                        record.getEntityFqn(), claim.get())),
+                Set.of(Entity.FIELD_OWNERS),
+                Set.of())
+            .chunkRefresh();
+
+    claim.get().finished();
+    verify(queue, never()).deleteClaimed(anyString(), anyString(), anyString());
+    nested.completed().run();
+    verify(queue).deleteClaimed(record.getEntityId(), record.getEntityFqn(), REPLAY_CLAIM);
+  }
+
+  /**
    * A reconcile that a replay queued and that did not finish counts a failed attempt on the row it
    * was replayed from, rather than queueing a new row with no attempts, so a change whose reconcile
    * keeps failing ends FAILED at the attempt cap.
@@ -1066,12 +1104,12 @@ class SearchIndexRetryWorkerTest {
       final InheritedReferenceReconciler.Reconcile reconcile =
           new InheritedReferenceReconciler.Reconcile(
               Entity.GLOSSARY_TERM, List.of(parent), Set.of(Entity.FIELD_DOMAINS), Set.of());
-      reconcile.requeue();
-      reconcile.requeue();
+      reconcile.chunkRefresh().failed().run();
+      reconcile.chunkRefresh().failed().run();
       verify(queue, times(count)).updateFailureAndRetryCount(any(), any(), any(), any(), any());
       retryWorker.renewHeldClaims();
       claim.get().finished();
-      reconcile.requeue();
+      reconcile.chunkRefresh().failed().run();
     }
     final ArgumentCaptor<String> statuses = ArgumentCaptor.forClass(String.class);
     verify(queue, times(3))
@@ -1108,8 +1146,8 @@ class SearchIndexRetryWorkerTest {
     final SearchIndexRetryRecord record = replayRecord(2);
     retryWorker.propagateAfterRetry(entity(false), record);
     claim.get().finished();
-    claim.get().requeue();
-    claim.get().requeue();
+    claim.get().chunkRefresh().failed().run();
+    claim.get().chunkRefresh().failed().run();
     verify(queue).deleteClaimed(record.getEntityId(), record.getEntityFqn(), REPLAY_CLAIM);
     verify(queue).enqueueRetry(eq(record), eq(STATUS_FAILED), any());
     verify(queue, never()).updateFailureAndRetryCount(any(), any(), any(), any(), any());
@@ -1178,9 +1216,7 @@ class SearchIndexRetryWorkerTest {
       retryWorker.propagateAfterRetry(entity(false), record);
       claim.get().finished();
       for (int scheduled = 0; scheduled < 2; scheduled++) {
-        refresh.schedule(
-            ChildChunkAccessRefresh.Refresh.ofListed(
-                children, List.of(), claim.get()::requeue, claim.get()::released));
+        refresh.schedule(reportingTo(claim.get().chunkRefresh(), children));
       }
     } finally {
       refresh.close();
@@ -1225,7 +1261,7 @@ class SearchIndexRetryWorkerTest {
     final SearchIndexRetryRecord record = replayRecord(2);
     retryWorker.propagateAfterRetry(entity(false), record);
     claim.get().missed(InheritedReferenceReconciler.STOPPED);
-    claim.get().released();
+    claim.get().chunkRefresh().released().run();
     verify(queue)
         .releaseClaim(
             record.getEntityId(), record.getEntityFqn(), STATUS_PENDING_RETRY_2, REPLAY_CLAIM);
@@ -1253,8 +1289,8 @@ class SearchIndexRetryWorkerTest {
     final SearchIndexRetryRecord record = replayRecord(1);
     retryWorker.propagateAfterRetry(entity(false), record);
     claim.get().missed(InheritedReferenceReconciler.STOPPED);
-    claim.get().requeue();
-    claim.get().requeue();
+    claim.get().chunkRefresh().failed().run();
+    claim.get().chunkRefresh().failed().run();
     verify(queue).enqueueRetry(eq(record), eq(STATUS_PENDING_RETRY_2), any());
     verify(queue, never()).updateFailureAndRetryCount(any(), any(), any(), any(), any());
   }
@@ -1296,6 +1332,13 @@ class SearchIndexRetryWorkerTest {
     }
     replay.claim.get().finished();
     replay.verifyReleasedWithoutAnAttempt();
+  }
+
+  private static ChildChunkAccessRefresh.Refresh reportingTo(
+      final InheritedReferenceReconciler.ChunkRefreshReport report,
+      final List<ChildChunkAccessRefresh.Children> children) {
+    return ChildChunkAccessRefresh.Refresh.ofListed(
+        children, List.of(), report.failed(), report.completed(), report.released());
   }
 
   // Queues refreshes behind the blocked one until the queue turns one away.
@@ -1363,8 +1406,7 @@ class SearchIndexRetryWorkerTest {
     }
 
     ChildChunkAccessRefresh.Refresh chunkRefresh() {
-      return ChildChunkAccessRefresh.Refresh.ofListed(
-          children, List.of(), claim.get()::requeue, claim.get()::released);
+      return reportingTo(claim.get().chunkRefresh(), children);
     }
 
     void verifyReleasedWithoutAnAttempt() {

@@ -1,7 +1,7 @@
 # Inherited owners and domains in search follow the nearest ancestor that holds one
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-16 (table, API collection and spreadsheet join the reconciled levels); v3 2026-12-16 (a domain move chunk and a bulk write each take one queue slot; a parent with nothing to reconcile takes none); v4 2026-12-17 (a table's owner or domain change writes its column documents with a write that retries version conflicts; a failed change of many parents requeues only those not done; a descendant created concurrently with the skip check); v5 2026-12-17 (a domain or data product move queues the moved assets' own documents on the same queue, not only their descendants); v6 2026-12-17 (a change's own-document writes are batched in pages before its descendants; the table's column write leaves a newer column document alone; a column write that failed is left to the propagation); v7 2026-12-17 (a replay keeps its retry row claimed until the reconcile it queued ends and counts a failure on that row; a replay reconciles owners and domains; a queued change keeps only its owners and domains changes; a failed read of a move's assets queues them; a stop that outlasts its wait requeues the change in progress; the cross-server window can stay); v8 2026-12-17 (a requeued owners-and-domains change joins a change already waiting on the parent's retry row instead of replacing it); v9 2026-12-21 (a table owner or domain change, or a replay, that did not write its column documents has its reconcile write their owners and domains with the table's own document; a failed column write upserts the columns rather than deleting them first)
+- **Revisions:** v1 2026-12-16 (initial); v2 2026-12-16 (table, API collection and spreadsheet join the reconciled levels); v3 2026-12-16 (a domain move chunk and a bulk write each take one queue slot; a parent with nothing to reconcile takes none); v4 2026-12-17 (a table's owner or domain change writes its column documents with a write that retries version conflicts; a failed change of many parents requeues only those not done; a descendant created concurrently with the skip check); v5 2026-12-17 (a domain or data product move queues the moved assets' own documents on the same queue, not only their descendants); v6 2026-12-17 (a change's own-document writes are batched in pages before its descendants; the table's column write leaves a newer column document alone; a column write that failed is left to the propagation); v7 2026-12-17 (a replay keeps its retry row claimed until the reconcile it queued ends and counts a failure on that row; a replay reconciles owners and domains; a queued change keeps only its owners and domains changes; a failed read of a move's assets queues them; a stop that outlasts its wait requeues the change in progress; the cross-server window can stay); v8 2026-12-17 (a requeued owners-and-domains change joins a change already waiting on the parent's retry row instead of replacing it); v9 2026-12-21 (a table owner or domain change, or a replay, that did not write its column documents has its reconcile write their owners and domains with the table's own document; a failed column write upserts the columns rather than deleting them first); v10 2026-12-22 (a replay's row stays claimed until its chunk refreshes report too, with or without a reconcile)
 - **Deciders:** Felipe Maciel Cardoso
 - **Guard:** `NearestInheritedDatabaseValuePropagationIT`, `NearestInheritedApiAndDriveValuePropagationIT`, `NearestInheritedGlossaryTagAndDashboardValuePropagationIT`, `InheritedReferenceReconcilerTest`, `InheritedReferenceListPropagationTest`, `SearchRepositoryBehaviorTest`, `SearchIndexRetryWorkerTest`, `SearchIndexRetryQueueTest`, `SearchIndexRetryQueueIT`
 - **Related:** #40779, ADR:2026-11-03-a-failed-background-propagation-is-replayed, ADR:2026-12-14-a-parent-access-change-restamps-its-childrens-chunks-from-the-entity
@@ -87,14 +87,15 @@ domains then disagreed with what the API returns.
   replaced by a later domain change of the same parent; a replay therefore reconciles every
   reference list its level passes down, whatever its change names. The row stays claimed while the reconcile it queued waits and runs, and the retry worker
   renews held reconcile claims on an independent timer (every minute; a claim goes stale after 10).
-  The reconcile completes the row when it finishes unless a child chunk refresh has failed.
+  The row ends once the reconcile and every chunk refresh of the replay have reported (v10).
   Every child chunk refresh scheduled by a replay reports to that replay's claim, including when
   the replay has no descendants to reconcile.
   A failed page or chunk refresh consumes one attempt per replay, while a full reconcile queue or
   server stop defers the row with backoff without consuming an attempt unless work has failed.
   A fresh change can reset the row's retry count; repeated failed replays without a fresh change
   reach `FAILED` after three attempts. A server that dies with the reconcile queued leaves the claim to go stale, and another
-  server replays the row. A replay whose level has nothing to reconcile completes its row at once.
+  server replays the row. A replay whose level has nothing to reconcile ends its row when its chunk
+  refreshes have reported (v10).
   Asynchronous tag tasks can outlive that completion and may overlap a later replay.
 - **A move whose assets cannot be read.** A database error while a domain or data product move
   reads the assets it re-homed does not skip the move's direct domain write to their children, and
@@ -178,3 +179,23 @@ child aliases of the index mapping and fails for a level that has inheriting chi
 missing from the list, and for a child of a listed level that is neither reconciled with it nor
 named in `InheritedReferenceListPropagation.WRITTEN_WITH_THE_PARENT`, the children a level's own
 write reaches with a write that does not give up on a version conflict.
+
+## Amendment v10 (2026-12-22): a replay's row waits for its chunk refreshes
+
+A replay that queued no reconcile completed its row as soon as it returned, and one that queued a
+reconcile completed it when the reconcile finished. The chunk refreshes the replay scheduled, and
+those its reconcile scheduled for nested glossary terms, run later on their own thread. A server
+that died before they ran had already deleted the row, so the refresh was lost; one that failed
+later queued the change again on a new row.
+
+- The claim counts the work it waits for: the reconcile, when one was queued, and each chunk
+  refresh the replay or its reconcile schedules. It ends once the replay has returned and each of
+  them has reported, with one outcome for the row: completed when all finished, one counted
+  attempt when any failed, given back with backoff and no attempt when any was not run (its queue
+  was full or the server stopped) and none failed.
+- Until then the claim is held and renewed like a reconcile's (the timer above, no expiry). A
+  server that dies before the reports arrive leaves the claim to go stale, and another server
+  replays the row.
+- A chunk refresh scheduled after the claim ended, by a reconcile that a stop took over and that
+  kept running, still reports as before: a failure queues the replay's payload with its counted
+  attempt, a refresh not run queues it with the attempts it had.
