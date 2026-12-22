@@ -25,15 +25,17 @@ several same-named tables.
   source as the fully qualified name of a classification tag (`Certification.Gold`), and looks the
   tag up exactly as written. The connector does not check the classification: the server accepts
   only the one configured in `AssetCertificationSettings.allowedClassification`, so
-  `Quality.Gold` works where `Quality` is configured. A name that finds no tag, including a bare
-  `Gold`, leaves the stored certification as it is, with one status warning that names the tag and
-  the table.
+  `Quality.Gold` works where `Quality` is configured. If the name does not resolve to a tag,
+  including a bare name such as `Gold`, the connector skips the certification PATCH and reports
+  one warning naming the tag and table. Ordinary tags sent with the data model can still affect
+  the badge.
 - **Write:** the connector PATCHes the table's `certification` when no certification is stored or
   the stored tag differs. When the tag is unchanged it sends nothing, so the stored dates stay.
 - **Dates:** the server stamps `appliedDate` and `expiryDate` from the configured validity period.
   The connector sends placeholder dates only because the schema requires them.
 - **No removal:** removing the key from dbt, or the model, never clears a stored certification.
-  A certification set in the UI is replaced only when dbt declares a different one.
+  The explicit certification PATCH replaces a certification set in the UI only when dbt declares
+  a different one.
 - **Ordinary tags:** when a model declares a well-formed fully qualified certification, applied
   or not, every ordinary classification tag in that declaration's group is dropped before the
   data model write. For example, `Quality.Gold` filters `Quality.Silver`, and an unknown
