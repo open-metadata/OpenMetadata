@@ -71,6 +71,7 @@ import DeleteEntityPopover from '../../../../../common/DeleteWidget/DeleteEntity
 import NoDataPlaceholder from '../../../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import type { ColumnsType } from '../../../../../common/Table/Table.interface';
 import Table from '../../../../../common/Table/TableV2';
+import AddAdmin from '../../../../../Settings/Users/AddAdmin/AddAdmin';
 
 import {
   PageCursor,
@@ -130,9 +131,10 @@ const MembersUsersPanel: React.FC<MembersUsersPanelProps> = ({
   const canCreateUser = useMemo(
     () =>
       isAdminUser ||
-      (!isEmpty(permissions) &&
+      (!isAdmin &&
+        !isEmpty(permissions) &&
         checkPermission(Operation.Create, ResourceEntity.USER, permissions)),
-    [isAdminUser, permissions]
+    [isAdmin, isAdminUser, permissions]
   );
 
   const listParams = useMemo(
@@ -331,23 +333,40 @@ const MembersUsersPanel: React.FC<MembersUsersPanelProps> = ({
       return;
     }
     onSetHeader({
-      actions: (
+      actions: isAdmin ? (
+        <AddAdmin
+          size="xs"
+          onCreate={() => onNavigate({ type: 'user-create', isAdmin: true })}
+          onPromoted={() => {
+            if (showDeleted) {
+              handleShowDeletedChange(false);
+            } else {
+              handleSearch('');
+            }
+          }}
+        />
+      ) : (
         <Button
           color="primary"
           data-testid="add-user"
           size="xs"
-          onPress={() =>
-            onNavigate({ type: 'user-create', isAdmin: Boolean(isAdmin) })
-          }>
-          {t('label.add-entity', {
-            entity: t(isAdmin ? 'label.admin' : 'label.user'),
-          })}
+          onPress={() => onNavigate({ type: 'user-create', isAdmin: false })}>
+          {t('label.add-entity', { entity: t('label.user') })}
         </Button>
       ),
     });
 
     return () => onSetHeader({ actions: undefined });
-  }, [canCreateUser, isAdmin, onNavigate, onSetHeader, t]);
+  }, [
+    canCreateUser,
+    handleSearch,
+    handleShowDeletedChange,
+    isAdmin,
+    onNavigate,
+    onSetHeader,
+    showDeleted,
+    t,
+  ]);
 
   const columns: ColumnsType<User> = useMemo(() => {
     const nameColumn = {

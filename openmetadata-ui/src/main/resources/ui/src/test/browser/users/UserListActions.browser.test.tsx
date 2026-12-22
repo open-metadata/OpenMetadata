@@ -15,16 +15,17 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { User } from '../../../generated/entity/teams/user';
 import { person, serveUsers } from '../fixtures/users';
+import { networkIdle } from '../network';
 import { renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 
 const ALICE = person(1);
 const BOB = person(2);
 
-const mountList = async (users: User[]) => {
+const mountList = async (users: User[], tab = 'users') => {
   const server = serveUsers(users);
   // The app's toast host (AppContainer) is outside the router renderApp mounts.
-  await renderApp('/settings/members/users', undefined, {
+  await renderApp(`/settings/members/${tab}`, undefined, {
     wrap: (app) => (
       <>
         <ToastProvider />
@@ -59,6 +60,80 @@ describe(
   () => {
     afterEach(() => {
       toastQueue.visibleToasts.forEach(({ key }) => toastQueue.close(key));
+    });
+
+    test('an admin can page through matching users and cancel without granting access', async () => {
+      const candidates = Array.from({ length: 11 }, (_, i) =>
+        person(i + 10, { displayName: `Candidate ${i}` })
+      );
+      const server = await mountList(
+        [{ ...BOB, isAdmin: true }, ...candidates],
+        'admins'
+      );
+      await userEvent.click(page.getByTestId('add-user'));
+
+      await expect.element(page.getByText('Create New Admin')).toBeVisible();
+
+      await userEvent.click(page.getByText('Add Existing User'));
+      const search = page.getByLabelText(/search users/i);
+      await userEvent.fill(search, 'no-such-person');
+
+      await expect.element(page.getByText('No results found')).toBeVisible();
+
+      await userEvent.fill(search, 'Candidate');
+
+      await expect
+        .element(page.getByText(candidates[0].email, { exact: true }))
+        .toBeVisible();
+
+      await userEvent.click(page.getByRole('dialog').getByTestId('next'));
+      await userEvent.click(
+        page.getByText(candidates[10].email, { exact: true })
+      );
+      const params = server.searchCalls.at(-1)?.searchParams;
+
+      expect(params?.get('q')).toContain('Candidate');
+      expect(params?.get('from')).toBe('10');
+
+      const grant = page.getByRole('button', { name: 'Grant Admin Access' });
+
+      await expect.element(grant).toBeEnabled();
+
+      await userEvent.click(page.getByRole('button', { name: 'Cancel' }));
+
+      await expect.element(grant).not.toBeInTheDocument();
+
+      await networkIdle();
+
+      expect(server.patches).toHaveLength(0);
+      expect(server.creates).toHaveLength(0);
+      expect(page.getByTestId(candidates[10].name).query()).toBeNull();
+      await expect.element(page.getByTestId(BOB.name)).toBeVisible();
+    });
+
+    test('granting access clears the Admins search and shows the promoted user', async () => {
+      const server = await mountList(
+        [{ ...BOB, isAdmin: true }, ALICE],
+        'admins'
+      );
+      await userEvent.fill(page.getByTestId('searchbar'), BOB.name);
+
+      await expect.poll(() => server.searchCalls.length).toBeGreaterThan(0);
+      await expect.element(page.getByTestId(BOB.name)).toBeVisible();
+
+      await userEvent.click(page.getByTestId('add-user'));
+      await userEvent.click(page.getByText('Add Existing User'));
+      await userEvent.click(page.getByText(ALICE.email, { exact: true }));
+      await userEvent.click(
+        page.getByRole('button', { name: 'Grant Admin Access' })
+      );
+
+      await expect
+        .element(page.getByText(`Granted admin access to ${ALICE.name}.`))
+        .toBeVisible();
+      await expect.element(page.getByTestId('searchbar')).toHaveValue('');
+      await expect.element(page.getByTestId(ALICE.name)).toBeVisible();
+      expect(server.current(ALICE.name)?.isAdmin).toBe(true);
     });
 
     test('soft deleting a user from the unsearched list removes the row', async () => {

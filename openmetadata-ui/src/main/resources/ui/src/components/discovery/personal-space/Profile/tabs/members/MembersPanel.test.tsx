@@ -331,6 +331,15 @@ describe('MembersPanel hash navigation', () => {
     );
   });
 
+  it('denies the admin creation link to a user with only user creation access', () => {
+    renderAt('#members/admins/create');
+
+    expect(
+      screen.getByTestId('permission-error-placeholder')
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('create-user')).not.toBeInTheDocument();
+  });
+
   it('gates the create-user form behind create permission', () => {
     mockPermissions = { all: { ViewAll: true } };
     renderAt('#members/users/create');

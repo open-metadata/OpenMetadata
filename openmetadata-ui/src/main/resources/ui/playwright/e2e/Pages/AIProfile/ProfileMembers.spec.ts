@@ -133,6 +133,7 @@ test.describe('AI Profile Members - navigation & basics', () => {
       await openAdminsPanel(page);
 
       await page.getByTestId('add-user').click();
+      await page.getByText('Create New Admin', { exact: true }).click();
       await expect(page.getByTestId('create-user-container')).toBeVisible();
       await expect(
         page.getByTestId('create-user-container').getByTestId('admin')

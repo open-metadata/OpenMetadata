@@ -14,10 +14,11 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { AuthProvider } from '../../../generated/configuration/authenticationConfiguration';
+import { Operation } from '../../../generated/entity/policies/policy';
 import { TeamType } from '../../../generated/entity/teams/team';
 import { User } from '../../../generated/entity/teams/user';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
-import { ADMIN, servePersona } from '../fixtures/personas';
+import { ADMIN, DATA_CONSUMER, servePersona } from '../fixtures/personas';
 import { childTeam, ORGANIZATION, serveTeamTree } from '../fixtures/teams';
 import { person, serveUsers } from '../fixtures/users';
 import { worker } from '../msw';
@@ -211,6 +212,10 @@ describe('Profile › Members', suiteTimeout(240_000), () => {
     await openFromLanding('admins');
     await userEvent.click(page.getByTestId('add-user'));
 
+    await expect.element(page.getByText('Add Existing User')).toBeVisible();
+
+    await userEvent.click(page.getByText('Create New Admin'));
+
     await expect
       .element(page.getByTestId('create-user-container').getByTestId('admin'))
       .toBeVisible();
@@ -220,6 +225,94 @@ describe('Profile › Members', suiteTimeout(240_000), () => {
     await expect.element(usersList()).toBeVisible();
     expect(location.hash).toBe('#members/admins');
     expect(server.creates).toHaveLength(0);
+  });
+
+  test('granting admin access only patches the selected account and refreshes Admins', async () => {
+    const account = { ...MEMBER, email: 'member+admin@example.com' };
+    const server = serveUsers([account, ADMIN_MEMBER]);
+    await openMembers('members/admins', [account, ADMIN_MEMBER]);
+    const candidate = usersList().getByTestId(account.name);
+
+    await expect
+      .element(usersList().getByTestId(ADMIN_MEMBER.name))
+      .toBeVisible();
+    expect(candidate.query()).toBeNull();
+
+    await userEvent.click(page.getByTestId('add-user'));
+    await userEvent.click(page.getByText('Add Existing User'));
+    const grant = page.getByRole('button', { name: 'Grant Admin Access' });
+
+    await expect.element(grant).toBeDisabled();
+
+    await userEvent.fill(page.getByLabelText(/search users/i), account.email);
+
+    await expect
+      .poll(() => server.searchCalls.at(-1)?.searchParams.get('q'))
+      .toContain(account.email);
+
+    await userEvent.click(page.getByText(account.email, { exact: true }));
+
+    await expect.element(grant).toBeEnabled();
+
+    await expect
+      .element(
+        page.getByText(
+          `Grant ${account.email} full administrator access to OpenMetadata?`
+        )
+      )
+      .toBeVisible();
+
+    const params = server.searchCalls.at(-1)?.searchParams;
+
+    expect(params?.get('deleted')).toBe('false');
+
+    const filter = JSON.parse(params?.get('query_filter') ?? '{}');
+
+    expect(filter.query.bool.must_not).toEqual(
+      expect.arrayContaining([
+        { term: { isAdmin: true } },
+        { term: { isBot: true } },
+        { term: { 'id.keyword': ADMIN.user.id } },
+      ])
+    );
+    expect(server.patches).toHaveLength(0);
+
+    await userEvent.click(grant);
+
+    await expect.element(candidate).toBeVisible();
+    expect(location.hash).toBe('#members/admins');
+    expect(server.patches).toEqual([
+      {
+        name: account.name,
+        ops: [{ op: 'replace', path: '/isAdmin', value: true }],
+      },
+    ]);
+    expect(server.creates).toHaveLength(0);
+    expect(server.current(account.name)).toEqual({ ...account, isAdmin: true });
+    expect(server.listCalls.at(-1)?.searchParams.get('isAdmin')).toBe('true');
+  });
+
+  test('a user creator can add users but cannot add admins', async () => {
+    servePersona({
+      user: DATA_CONSUMER.user,
+      allowed: [Operation.ViewAll],
+      allowedOn: { user: [Operation.Create] },
+    });
+    serveUsers([ADMIN_MEMBER]);
+    await renderSettings('members/users', DATA_CONSUMER.user);
+
+    await expect.element(page.getByTestId('add-user')).toBeVisible();
+
+    await backToLanding();
+    await openFromLanding('admins');
+
+    await expect
+      .element(usersList().getByTestId(ADMIN_MEMBER.name))
+      .toBeVisible();
+
+    await networkIdle();
+
+    expect(page.getByTestId('add-user').query()).toBeNull();
   });
 
   test('a duplicate email is refused and the create-user form stays open', async () => {

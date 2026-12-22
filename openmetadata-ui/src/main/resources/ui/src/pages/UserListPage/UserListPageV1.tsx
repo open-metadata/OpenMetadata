@@ -36,6 +36,7 @@ import TitleBreadcrumb from '../../components/common/TitleBreadcrumb/TitleBreadc
 import { TitleBreadcrumbProps } from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.interface';
 import PageHeader from '../../components/PageHeader/PageHeader.component';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
+import AddAdmin from '../../components/Settings/Users/AddAdmin/AddAdmin';
 import { WILD_CARD_CHAR } from '../../constants/char.constants';
 import { INITIAL_PAGING_VALUE, ROUTES } from '../../constants/constants';
 import {
@@ -85,7 +86,6 @@ const UserListPageV1 = () => {
   const [showReactiveModal, setShowReactiveModal] = useState(false);
 
   const [isLoading, setIsLoading] = useState(false);
-  const latestSearchIdRef = useRef(0);
   const latestListRequestRef = useRef(0);
   const {
     filters: { isDeleted, user: searchValue },
@@ -164,6 +164,7 @@ const UserListPageV1 = () => {
   };
 
   const userQuerySearch = (
+    currentSearchId: number,
     text = WILD_CARD_CHAR,
     currentPage = 1,
     isAdmin = false,
@@ -171,7 +172,6 @@ const UserListPageV1 = () => {
   ) => {
     return new Promise<Array<User>>((resolve) => {
       const searchText = text === WILD_CARD_CHAR ? text : `*${text}*`;
-      const currentSearchId = ++latestSearchIdRef.current;
 
       const queryFilter = getTermQuery({
         isAdmin: String(isAdmin),
@@ -187,7 +187,7 @@ const UserListPageV1 = () => {
         includeDeleted: isDeleted,
       })
         .then((res) => {
-          if (currentSearchId === latestSearchIdRef.current) {
+          if (currentSearchId === latestListRequestRef.current) {
             const data = res.hits.hits.map(extractSource);
             handlePagingChange({
               total: res.hits.total.value,
@@ -198,7 +198,7 @@ const UserListPageV1 = () => {
           }
         })
         .catch((err: AxiosError) => {
-          if (currentSearchId === latestSearchIdRef.current) {
+          if (currentSearchId === latestListRequestRef.current) {
             showErrorToast(
               err,
               t('server.entity-fetch-error', {
@@ -214,8 +214,12 @@ const UserListPageV1 = () => {
   const getSearchedUsers = (value: string, pageNumber: number) => {
     setIsDataLoading(true);
 
-    userQuerySearch(value, pageNumber, isAdminPage, isDeleted).then(
+    const requestId = ++latestListRequestRef.current;
+    userQuerySearch(requestId, value, pageNumber, isAdminPage, isDeleted).then(
       (resUsers) => {
+        if (requestId !== latestListRequestRef.current) {
+          return;
+        }
         setUserList(resUsers);
         setIsDataLoading(false);
       }
@@ -552,18 +556,38 @@ const UserListPageV1 = () => {
             className="layout-space layout-space-horizontal w-full justify-end"
             gap={4}
             itemClassName="layout-space-item">
-            {isAdminUser && (
-              <LimitWrapper resource="user">
-                <Button
-                  color="primary"
-                  data-testid="add-user"
-                  onClick={handleAddNewUser}>
-                  {t('label.add-entity', {
-                    entity: t(`label.${isAdminPage ? 'admin' : 'user'}`),
-                  })}
-                </Button>
-              </LimitWrapper>
-            )}
+            {isAdminUser &&
+              (isAdminPage ? (
+                <AddAdmin
+                  onCreate={handleAddNewUser}
+                  onPromoted={() => {
+                    if (
+                      isDeleted ||
+                      searchValue ||
+                      currentPage !== INITIAL_PAGING_VALUE
+                    ) {
+                      setFilters({
+                        isDeleted: null,
+                        user: null,
+                        currentPage: null,
+                        cursorType: null,
+                        cursorValue: null,
+                      });
+                    } else {
+                      void fetchCurrentUsersPage();
+                    }
+                  }}
+                />
+              ) : (
+                <LimitWrapper resource="user">
+                  <Button
+                    color="primary"
+                    data-testid="add-user"
+                    onClick={handleAddNewUser}>
+                    {t('label.add-entity', { entity: t('label.user') })}
+                  </Button>
+                </LimitWrapper>
+              ))}
           </Box>
         </Grid.Item>
 

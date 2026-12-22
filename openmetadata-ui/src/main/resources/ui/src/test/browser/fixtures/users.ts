@@ -45,8 +45,8 @@ export const DATA_CONSUMER_ROLE = {
 /**
  * Serves the UserResource endpoints the Users pages call, as the server does
  * for them: the list (`include=deleted` lists only soft-deleted users, any
- * other value only active ones; `isAdmin` is not filtered), the user search
- * index, lookups by name (deleted users included), PATCH (applies the JSON
+ * other value only active ones; `isAdmin=true` lists admins), the user search
+ * index, lookups by name or id, PATCH (applies the JSON
  * patch and fills in the references it stores), soft and hard DELETE,
  * restore, and create (409 when the email or name is taken), plus the
  * persona list. The search matches `q` against each user's fields.
@@ -100,11 +100,15 @@ export const serveUsers = (
       const url = new URL(request.url);
       listCalls.push(url);
       const wantsDeleted = url.searchParams.get('include') === 'deleted';
+      const adminsOnly = url.searchParams.get('isAdmin') === 'true';
 
       return HttpResponse.json(
         cursorPage(
           [...byId.values()].filter(
-            (u) => !u.isBot && Boolean(u.deleted) === wantsDeleted
+            (u) =>
+              !u.isBot &&
+              Boolean(u.deleted) === wantsDeleted &&
+              (!adminsOnly || u.isAdmin)
           ),
           url
         )
@@ -129,6 +133,11 @@ export const serveUsers = (
       const found = byName(String(params.name));
 
       return found ? HttpResponse.json(found) : notFound();
+    }),
+    http.get('/api/v1/users/:id', ({ params }) => {
+      const found = byId.get(String(params.id));
+
+      return found ? HttpResponse.json(found) : undefined;
     }),
     http.post('/api/v1/users', async ({ request }) => {
       const body = (await request.json()) as CreateUser;

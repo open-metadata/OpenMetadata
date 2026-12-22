@@ -12,6 +12,7 @@
  */
 
 import { Response } from '@playwright/test';
+import type { User } from '../../../../src/generated/entity/teams/user';
 import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { test as isolatedTest } from '../../../support/fixtures/isolatedUser';
@@ -35,6 +36,7 @@ import {
   uuid,
 } from '../../../utils/common';
 import { getDomainNode } from '../../../utils/domainPicker';
+import { waitForSearchIndexed } from '../../../utils/polling';
 import { waitForResponseWithStatus } from '../../../utils/waitHelpers';
 import { expect, test } from '../../fixtures/pages';
 
@@ -147,6 +149,7 @@ test.describe('AI Profile Users', () => {
     await navigateToMembersPanel(page);
     await openAdminsPanel(page);
     await page.getByTestId('add-user').click();
+    await page.getByText('Create New Admin', { exact: true }).click();
     await expect(page.getByTestId('create-user-container')).toBeVisible();
     await expect(
       page.getByTestId('create-user-container').getByTestId('admin')
@@ -165,6 +168,59 @@ test.describe('AI Profile Users', () => {
       Object.assign(new UserClass(), { responseData: body }) as UserClass
     );
     expect(body.isAdmin).toBe(true);
+  });
+
+  test('promoting an existing user preserves their account, roles and teams', async ({
+    page,
+  }) => {
+    const api = await getWorkerAdminAPIContext();
+    const { responseData: user } = await trackUser(api);
+    const readUser = async () =>
+      okJson<User>(
+        await api.get(`/api/v1/users/${user.id}?fields=roles,teams`),
+        'Read user access'
+      );
+    const before = await readUser();
+    expect(before.isAdmin).toBe(false);
+    expect(before.roles?.length).toBeGreaterThan(0);
+    await waitForSearchIndexed(
+      api,
+      user.fullyQualifiedName,
+      'user_search_index'
+    );
+
+    await navigateToMembersPanel(page);
+    await openAdminsPanel(page);
+    await page.getByTestId('add-user').click();
+    await page.getByText('Add Existing User', { exact: true }).click();
+    await page.getByLabel(/search users/i).fill(user.email);
+    await page.getByText(user.email, { exact: true }).click();
+    const grant = page.getByRole('button', { name: 'Grant Admin Access' });
+    await expect(grant).toBeEnabled();
+    const patch = waitForUserPatch(page, user.id);
+    await grant.click();
+    await patch;
+    await expect(grant).toBeHidden();
+
+    const saved = await readUser();
+    expect(saved).toMatchObject({
+      id: user.id,
+      isAdmin: true,
+      name: before.name,
+      displayName: before.displayName,
+      email: before.email,
+      roles: before.roles,
+      teams: before.teams,
+    });
+    await waitForSearchIndexed(
+      api,
+      user.fullyQualifiedName,
+      'user_search_index',
+      {
+        minVersion: saved.version,
+      }
+    );
+    await searchUserRow(page, user.name);
   });
 
   test('Should soft delete and restore a user from the list', async ({

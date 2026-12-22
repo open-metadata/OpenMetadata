@@ -129,11 +129,11 @@ const MembersPanel: FC<MembersPanelProps> = ({ onHeaderChange }) => {
       return !(view.importType === 'users' ? canCreateUser : canCreateTeam);
     }
     if (view.type === USER_CREATE) {
-      return !canCreateUser;
+      return view.isAdmin ? !isAdminUser : !canCreateUser;
     }
 
     return false;
-  }, [view, canCreateTeam, canCreateUser]);
+  }, [view, canCreateTeam, canCreateUser, isAdminUser]);
 
   // Stable no-op for the Organization view (its name isn't editable) so the
   // team-detail's fetch effect, which depends on onRename, can't re-fire.
