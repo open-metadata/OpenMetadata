@@ -18,6 +18,12 @@ Covers:
 
 from unittest.mock import MagicMock
 
+import pytest
+from requests import HTTPError, Response
+
+from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipelineCheckpoint import (
+    IngestionPipelineCheckpoint,
+)
 from metadata.generated.schema.entity.services.ingestionPipelines.pipelineServiceClientResponse import (
     PipelineServiceClientResponse,
 )
@@ -79,65 +85,70 @@ def test_run_pipeline_without_run_id():
 
 def test_checkpoint_lookup_empty_is_confirmed_and_requests_are_bounded():
     client = _make_client({})
-    client.client._request.return_value = {}
-    assert client.lookup_checkpoints("service.pipeline", RUN_ID, "table", [PIPELINE_ID]) == {}
-    request = client.client._request.call_args
-    assert request.kwargs["retries"] == 0
-    assert request.kwargs["timeout"] == (3, 5)
+    assert client.lookup_checkpoints("service.pipeline", RUN_ID, [PIPELINE_ID, PIPELINE_ID]) == {}
+    client.client.post.assert_called_once_with(
+        f"/services/ingestionPipelines/service.pipeline/checkpoints/{RUN_ID}/lookup",
+        json={"entityIds": [PIPELINE_ID]},
+        retries=0,
+        timeout=(3, 5),
+    )
 
 
 def test_checkpoint_lookup_rejects_unrequested_entity():
-    import pytest
-
-    client = _make_client({})
-    client.client._request.return_value = {RUN_ID: {"runId": RUN_ID, "warnings": {}}}
+    client = _make_client({RUN_ID: {"runId": RUN_ID, "warnings": {}}})
     with pytest.raises(ValueError):
-        client.lookup_checkpoints("service.pipeline", RUN_ID, "table", [PIPELINE_ID])
+        client.lookup_checkpoints("service.pipeline", RUN_ID, [PIPELINE_ID])
 
 
-def test_checkpoint_lookup_rejects_negative_counts_and_mismatched_run():
-    import pytest
-
-    client = _make_client({})
-    for payload in [
+@pytest.mark.parametrize(
+    "payload",
+    [
         {"runId": RUN_ID, "warnings": {"sampler": -1}},
         {"runId": PIPELINE_ID, "warnings": {}},
-    ]:
-        client.client._request.return_value = {PIPELINE_ID: payload}
-        with pytest.raises(ValueError):
-            client.lookup_checkpoints("svc.pipe", RUN_ID, "table", [PIPELINE_ID])
+    ],
+)
+def test_checkpoint_lookup_rejects_negative_counts_and_mismatched_run(payload):
+    client = _make_client({PIPELINE_ID: payload})
+    with pytest.raises(ValueError):
+        client.lookup_checkpoints("svc.pipe", RUN_ID, [PIPELINE_ID])
 
 
-def test_checkpoint_write_requires_matching_positive_acknowledgment():
-    import pytest
-
-    from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipelineCheckpoint import (
-        IngestionPipelineCheckpoint,
-    )
-
+def test_checkpoint_write_uses_the_table_path_and_accepts_a_bodyless_success():
     client = _make_client({})
     snapshot = IngestionPipelineCheckpoint.model_validate({"runId": RUN_ID, "warnings": {}})
-    client.client._request.return_value = None
-    with pytest.raises((ValueError, TypeError)):
-        client.put_checkpoint("svc.pipe", RUN_ID, "table", PIPELINE_ID, snapshot)
-    client.client._request.return_value = {"runId": RUN_ID, "warnings": {"sink": 1}}
-    with pytest.raises(ValueError):
-        client.put_checkpoint("svc.pipe", RUN_ID, "table", PIPELINE_ID, snapshot)
-    client.client._request.return_value = snapshot.model_dump(mode="json")
-    assert client.put_checkpoint("svc.pipe", RUN_ID, "table", PIPELINE_ID, snapshot) == snapshot
+    response = Response()
+    response.status_code = 204
+    client.client._request.return_value = response
+    client.put_checkpoint("svc.pipe", RUN_ID, PIPELINE_ID, snapshot)
+    client.client._request.assert_called_once_with(
+        "PUT",
+        f"/services/ingestionPipelines/svc.pipe/checkpoints/{RUN_ID}/{PIPELINE_ID}",
+        json=snapshot.model_dump(mode="json"),
+        timeout=(3, 5),
+        retries=0,
+        raw=True,
+    )
+
+
+@pytest.mark.parametrize("status_code", [302, 503])
+def test_checkpoint_write_raises_for_failed_http_status(status_code: int) -> None:
+    client = _make_client({})
+    snapshot = IngestionPipelineCheckpoint.model_validate({"runId": RUN_ID, "warnings": {}})
+    response = Response()
+    response.status_code = status_code
+    client.client._request.return_value = response
+    with pytest.raises(HTTPError, match=f"HTTP {status_code}"):
+        client.put_checkpoint("svc.pipe", RUN_ID, PIPELINE_ID, snapshot)
 
 
 def test_checkpoint_models_parse_server_scalar_counts():
-    client = _make_client({})
-    client.client._request.return_value = {PIPELINE_ID: {"runId": RUN_ID, "warnings": {"sampler": "2"}}}
-    checkpoint = client.lookup_checkpoints("svc.pipe", RUN_ID, "table", [PIPELINE_ID])
+    client = _make_client({PIPELINE_ID: {"runId": RUN_ID, "warnings": {"sampler": "2"}}})
+    checkpoint = client.lookup_checkpoints("svc.pipe", RUN_ID, [PIPELINE_ID])
     assert checkpoint[next(iter(checkpoint))].warnings.root["sampler"] == 2
 
 
 def test_checkpoint_lookup_rejects_oversized_requests_before_http():
-    import pytest
-
     client = _make_client({})
     with pytest.raises(ValueError):
-        client.lookup_checkpoints("svc.pipe", RUN_ID, "table", [PIPELINE_ID] * 101)
-    client.client._request.assert_not_called()
+        client.lookup_checkpoints("svc.pipe", RUN_ID, [PIPELINE_ID] * 101)
+    client.client.post.assert_not_called()

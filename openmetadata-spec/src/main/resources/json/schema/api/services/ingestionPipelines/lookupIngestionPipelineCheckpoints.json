@@ -6,12 +6,6 @@
   "type": "object",
   "javaType": "org.openmetadata.schema.api.services.ingestionPipelines.LookupIngestionPipelineCheckpoints",
   "properties": {
-    "entityType": {
-      "type": "string",
-      "enum": [
-        "table"
-      ]
-    },
     "entityIds": {
       "type": "array",
       "maxItems": 100,
@@ -21,7 +15,6 @@
     }
   },
   "required": [
-    "entityType",
     "entityIds"
   ],
   "additionalProperties": false

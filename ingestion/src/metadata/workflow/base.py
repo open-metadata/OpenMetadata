@@ -467,9 +467,9 @@ class BaseWorkflow(ABC, WorkflowStatusMixin):
                     "%s: Processed %s records, updated %s records, filtered %s records, found %s errors",
                     step.name,
                     step.status.total_records,
-                    step.status.total_updated_records,
-                    step.status.total_filtered,
-                    step.status.total_errors,
+                    len(step.status.updated_records),
+                    len(step.status.filtered),
+                    len(step.status.failures),
                 )
 
             # Only calculate resource metrics when debug is enabled

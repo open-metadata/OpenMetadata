@@ -1417,13 +1417,12 @@ public class IngestionPipelineResource
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
-    IngestionPipeline pipeline =
-        repository.getCheckpointPipeline(fqn, request.getEntityType().toString());
+    IngestionPipeline pipeline = repository.getCheckpointPipeline(fqn);
     return repository.lookupCheckpoints(pipeline, runId, request.getEntityIds());
   }
 
   @PUT
-  @Path("/{fqn}/checkpoints/{runId}/{entityType}/{entityId}")
+  @Path("/{fqn}/checkpoints/{runId}/{entityId:[0-9a-fA-F\\-]{36}}")
   @Operation(
       operationId = "putCheckpoint",
       summary = "Save a completed table checkpoint",
@@ -1439,17 +1438,12 @@ public class IngestionPipelineResource
       @Parameter(description = "Fully qualified name of the ingestion pipeline") @PathParam("fqn")
           String fqn,
       @Parameter(description = "Id of the ingestion run") @PathParam("runId") UUID runId,
-      @Parameter(
-              description = "Checkpoint target type",
-              schema = @Schema(allowableValues = "table"))
-          @PathParam("entityType")
-          String targetType,
       @Parameter(description = "Id of the table") @PathParam("entityId") UUID entityId,
-      @Schema(implementation = IngestionPipelineCheckpoint.class) JsonNode body) {
+      @NotNull @Schema(implementation = IngestionPipelineCheckpoint.class) JsonNode body) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.EDIT_INGESTION_PIPELINE_STATUS);
     authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
-    IngestionPipeline pipeline = repository.getCheckpointPipeline(fqn, targetType);
+    IngestionPipeline pipeline = repository.getCheckpointPipeline(fqn);
     return repository.putCheckpoint(
         pipeline, runId, entityId, IngestionPipelineRepository.parseCheckpoint(body));
   }

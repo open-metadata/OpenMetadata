@@ -59,8 +59,8 @@ class OpenMetadataSource(Source):
     We do this here as well.
     """
 
+    # A caller that supplies a batch filter owns table progress counts and totals.
     table_batch_filter: Callable[[list[Table]], list[Table]] | None = None
-    track_progress_on_yield: bool = True
 
     progress_mode: ClassVar[ProgressMode] = ProgressMode.MANUAL
 
@@ -124,19 +124,19 @@ class OpenMetadataSource(Source):
 
     def _iter(self) -> Iterable[Either[ProfilerSourceAndEntity]]:
         global_profiler_config = self.metadata.get_profiler_config_settings()
+        table_batch_filter = self.table_batch_filter
         entity_fetcher = EntityFetcher(
             self.config,
             self.metadata,
             global_profiler_config,
             self.status,
             self.progress_tracking.manual,
-            table_batch_filter=self.table_batch_filter,
-            track_progress_on_yield=self.track_progress_on_yield,
+            table_batch_filter=table_batch_filter,
         )
         try:
             yield from entity_fetcher.fetch()
         except Exception:
-            if not self.track_progress_on_yield:
+            if table_batch_filter is not None:
                 self.progress_tracking.manual.mark_inventory_incomplete(Table.__name__)
             raise
 

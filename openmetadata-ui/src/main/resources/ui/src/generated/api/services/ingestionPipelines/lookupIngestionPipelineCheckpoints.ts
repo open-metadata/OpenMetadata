@@ -14,10 +14,5 @@
  * LookupIngestionPipelineCheckpoints for database Auto Classification restart recovery.
  */
 export interface LookupIngestionPipelineCheckpoints {
-    entityIds:  string[];
-    entityType: EntityType;
-}
-
-export enum EntityType {
-    Table = "table",
+    entityIds: string[];
 }

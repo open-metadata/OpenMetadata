@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from metadata.generated.schema.entity.data.table import Table
-from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipeline import PipelineStatus
 from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipelineCheckpoint import (
     IngestionPipelineCheckpoint,
 )
@@ -77,18 +76,6 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
             and self.config.ingestionPipelineFQN
         )
 
-    def _write_pipeline_status(self, fqn: str, status: PipelineStatus, terminal: bool) -> None:
-        # The initial running update on a replacement runner would otherwise set an end date.
-        # Remove this override once WorkflowStatusMixin clears endDate on all running updates.
-        if (
-            not terminal
-            and self._checkpoint_configured
-            and self.config.sink
-            and self.config.sink.type == "metadata-rest"
-        ):
-            status.endDate = None
-        super()._write_pipeline_status(fqn, status, terminal)
-
     def __init__(self, config: OpenMetadataWorkflowConfig):
         source_config = config.source.sourceConfig.config if config.source and config.source.sourceConfig else None
         if (
@@ -145,7 +132,6 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
             self._recovery = ClassificationRecovery(self, {"source": self.source, **steps})
             source = cast("OpenMetadataSource", self.source)
             source.table_batch_filter = self._recovery.batch
-            source.track_progress_on_yield = False
 
     def _process_record(self, record: Entity | None) -> Entity | None:
         recovery = self._recovery
@@ -234,7 +220,6 @@ class ClassificationRecovery:
             rows = self.call(
                 "lookup",
                 self.workflow.metadata.lookup_checkpoints,
-                "table",
                 [model_str(table.id) for table in tables[offset : offset + 100]],
             )
             if rows is not None:
@@ -255,6 +240,6 @@ class ClassificationRecovery:
                     "warnings": warnings,
                 }
             )
-            self.call("save", self.workflow.metadata.put_checkpoint, "table", str(entity_id), checkpoint)
+            self.call("save", self.workflow.metadata.put_checkpoint, str(entity_id), checkpoint)
         except (ValueError, TypeError) as exc:
             logger.info("Checkpoint serialization failed; recovery coverage is reduced: %s", exc)

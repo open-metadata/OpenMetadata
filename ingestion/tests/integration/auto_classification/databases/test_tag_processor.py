@@ -345,9 +345,7 @@ def test_restart_uses_persisted_table_outcomes(
         ):
             first.execute_internal()
         assert failed_id is not None
-        markers = bot_metadata.lookup_checkpoints(
-            pipeline.fullyQualifiedName.root, config["pipelineRunId"], "table", table_ids
-        )
+        markers = bot_metadata.lookup_checkpoints(pipeline.fullyQualifiedName.root, config["pipelineRunId"], table_ids)
         assert len(markers) == 1
         assert failed_id not in markers
 
@@ -357,9 +355,7 @@ def test_restart_uses_persisted_table_outcomes(
         assert len(retry.steps[0].status.records) == 1
         assert retry.steps[0].status.total_records == 2
         assert retry.calculate_success() == 100
-        markers = bot_metadata.lookup_checkpoints(
-            pipeline.fullyQualifiedName.root, config["pipelineRunId"], "table", table_ids
-        )
+        markers = bot_metadata.lookup_checkpoints(pipeline.fullyQualifiedName.root, config["pipelineRunId"], table_ids)
         assert len(markers) == 2
         table = bot_metadata.get_by_id(entity=Table, entity_id=failed_id, fields=["columns", "tags"])
         assert any(column.tags for column in table.columns)

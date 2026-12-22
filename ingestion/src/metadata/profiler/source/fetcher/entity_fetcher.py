@@ -47,10 +47,8 @@ class EntityFetcher:
         status: Status,
         progress: ManualProgress,
         table_batch_filter: Callable[[list[Table]], list[Table]] | None = None,
-        track_progress_on_yield: bool = True,
     ) -> None:
         self.table_batch_filter = table_batch_filter
-        self.track_progress_on_yield = track_progress_on_yield
         self.config = config
         self.metadata = metadata
         self.global_profiler_config = global_profiler_config
@@ -67,7 +65,6 @@ class EntityFetcher:
                 self.config, self.metadata, self.global_profiler_config, self.status, self.progress
             )
             strategy.table_batch_filter = self.table_batch_filter
-            strategy.track_progress_on_yield = self.track_progress_on_yield
             return strategy
 
         if service_type is StorageService:

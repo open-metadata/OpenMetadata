@@ -305,16 +305,16 @@ class CheckpointCatalog:
     def __init__(self):
         self.rows = {}
 
-    def lookup_checkpoints(self, fqn, run_id, entity_type, ids):
+    def lookup_checkpoints(self, fqn, run_id, entity_ids):
         from uuid import UUID
 
         return {
             UUID(key): self.rows[UUID(key)]
-            for key in ids
+            for key in entity_ids
             if UUID(key) in self.rows and str(self.rows[UUID(key)].runId.root) == run_id
         }
 
-    def put_checkpoint(self, fqn, run_id, entity_type, entity_id, checkpoint):
+    def put_checkpoint(self, fqn, run_id, entity_id, checkpoint):
         from uuid import UUID
 
         self.rows[UUID(entity_id)] = checkpoint
@@ -360,7 +360,7 @@ def test_restart_retries_returned_sink_failure_and_restores_completed_outcomes()
     assert len(catalog.rows) == 3
     assert replacement.source.status.total_records == 3
     assert replacement.steps[-1].status.total_warnings == 1
-    assert replacement.steps[-1].status.total_errors == 0
+    assert not replacement.steps[-1].status.failures
     assert replacement.source.progress_tracking.registry.global_counters() == [("Table", 3, 3)]
     repeated = checkpoint_workflow(catalog, tables, run_id)
     repeated.execute_internal()
@@ -377,7 +377,7 @@ def test_missing_result_without_errors_is_retried():
     first = checkpoint_workflow(catalog, tables, run_id)
     first.steps[-1].skipped = {tables[0].id.root}
     first.execute_internal()
-    assert first.steps[-1].status.total_errors == 0
+    assert not first.steps[-1].status.failures
     assert tables[0].id.root not in catalog.rows
     retry = checkpoint_workflow(catalog, tables, run_id)
     retry.execute_internal()
@@ -431,7 +431,7 @@ def test_recovered_sampler_errors_do_not_affect_final_threshold(errors):
     assert replacement.source.status.total_records == 100
     for step in replacement.steps:
         assert step.status.total_records == 100
-        assert step.status.total_errors == 0
+        assert not step.status.failures
         assert replacement._step_meets_success_threshold(step)
     assert replacement.calculate_success() == 100
     assert replacement.source.progress_tracking.registry.assets_ingested() == 100
@@ -450,7 +450,7 @@ def test_unresolved_sampler_errors_keep_existing_threshold(errors, score, passes
     replacement.steps[0].failed = failures
     replacement.execute_internal()
     assert replacement.steps[0].status.total_records == 100 - errors
-    assert replacement.steps[0].status.total_errors == errors
+    assert len(replacement.steps[0].status.failures) == errors
     assert replacement.steps[0].status.calculate_success() == score
     assert replacement._step_meets_success_threshold(replacement.steps[0]) is passes
     assert len(catalog.rows) == 100 - errors
@@ -507,11 +507,11 @@ def test_checkpoint_writes_continue_after_failures(failed_attempts, saved_indice
     attempts = []
     save = catalog.put_checkpoint
 
-    def intermittent_write(*args):
-        attempts.append(args[3])
+    def intermittent_write(fqn, run_id, entity_id, checkpoint):
+        attempts.append(entity_id)
         if len(attempts) in failed_attempts:
             raise TimeoutError("checkpoint write timed out")
-        return save(*args)
+        return save(fqn, run_id, entity_id, checkpoint)
 
     with patch.object(catalog, "put_checkpoint", side_effect=intermittent_write):
         workflow = checkpoint_workflow(catalog, tables, uuid4())
@@ -551,11 +551,11 @@ def test_checkpoint_lookup_chunks_large_discovery_batch():
     lookup = catalog.lookup_checkpoints
     batch_sizes = []
 
-    def bounded_lookup(fqn, run_id, entity_type, ids):
-        if len(ids) > 100:
+    def bounded_lookup(fqn, run_id, entity_ids):
+        if len(entity_ids) > 100:
             raise ValueError("lookup exceeds API limit")
-        batch_sizes.append(len(ids))
-        return lookup(fqn, run_id, entity_type, ids)
+        batch_sizes.append(len(entity_ids))
+        return lookup(fqn, run_id, entity_ids)
 
     with patch.object(catalog, "lookup_checkpoints", side_effect=bounded_lookup):
         replacement = checkpoint_workflow(catalog, tables, run_id)
@@ -610,38 +610,32 @@ def test_failed_lookup_does_not_inflate_success_from_previous_markers():
     assert len(catalog.rows) == 75
 
 
-@pytest.mark.parametrize(
-    "workflow_class,sink_type,run_id,state,expect_end_date",
-    [
-        (AutoClassificationWorkflow, "metadata-rest", True, PipelineState.running, False),
-        (AutoClassificationWorkflow, "metadata-rest", True, PipelineState.success, True),
-        (AutoClassificationWorkflow, "metadata-rest", True, PipelineState.failed, True),
-        (AutoClassificationWorkflow, "metadata-rest", False, PipelineState.running, True),
-        (AutoClassificationWorkflow, "file", True, PipelineState.running, True),
-        (ProfilerWorkflow, "metadata-rest", True, PipelineState.running, True),
-    ],
-)
-def test_running_end_date_workaround_stays_scoped_to_checkpoint_classification(
-    workflow_class, sink_type, run_id, state, expect_end_date
-):
+@pytest.mark.parametrize("workflow_class", [AutoClassificationWorkflow, ProfilerWorkflow])
+@pytest.mark.parametrize("state", [PipelineState.running, PipelineState.success, PipelineState.failed])
+def test_pipeline_status_end_date_follows_running_or_terminal_state(workflow_class, state):
+    run_id = uuid4()
     workflow = object.__new__(workflow_class)
     workflow.config = deepcopy(config)
     workflow.config.ingestionPipelineFQN = "test.classify"
-    workflow.config.pipelineRunId = uuid4() if run_id else None
-    workflow.config.sink = SinkConfig(type=sink_type, config={})
-    workflow._run_id = str(workflow.config.pipelineRunId or uuid4())
+    workflow.config.pipelineRunId = run_id
+    workflow.config.sink = SinkConfig(type="metadata-rest", config={})
+    workflow._run_id = str(run_id)
     workflow._ingestion_pipeline = SimpleNamespace(fullyQualifiedName=SimpleNamespace(root="test.classify"))
     workflow.metadata = Mock()
     workflow.metadata.get_pipeline_status.return_value = PipelineStatus(
-        runId=workflow._run_id, pipelineState=PipelineState.failed, startDate=100, endDate=1000
+        runId=workflow._run_id, pipelineState=PipelineState.failed, startDate=100, timestamp=200, endDate=1000
     )
 
     workflow.set_ingestion_pipeline_status(state)
 
     sent = workflow.metadata.create_or_update_pipeline_status.call_args.args[1]
     assert sent.pipelineState is state
-    assert (sent.endDate is not None) is expect_end_date
+    if state is PipelineState.running:
+        assert sent.endDate is None
+    else:
+        assert sent.endDate is not None and sent.endDate.root > 1000
     assert sent.startDate.root == 100
+    assert sent.timestamp.root == 200
 
 
 def test_recovery_deduplicates_batch_before_counting_inventory_and_restored_tables():

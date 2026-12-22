@@ -1371,8 +1371,7 @@ def test_discovery_recovers_or_reports_incomplete_inventory(faults, seed_status,
     assert [call.args[0] for call in sleep.call_args_list] == seed_delays + page_delays + seed_delays
 
 
-@pytest.mark.parametrize("track_progress_on_yield", [True, False])
-def test_table_batch_filter_does_not_choose_progress_owner(track_progress_on_yield):
+def test_table_batch_filter_leaves_progress_counts_to_caller():
     strategy, registry, progress = _db_strategy_with_progress([TABLE, TABLE], server_total=2)
     progress.set_total("Table", None)
     batches = []
@@ -1382,7 +1381,6 @@ def test_table_batch_filter_does_not_choose_progress_owner(track_progress_on_yie
         return tables[:1]
 
     strategy.table_batch_filter = select_first
-    strategy.track_progress_on_yield = track_progress_on_yield
     strategy._single_database_inventory = lambda: True
     with patch(
         "metadata.profiler.source.fetcher.fetcher_strategy.profiler_source_factory.create",
@@ -1391,17 +1389,16 @@ def test_table_batch_filter_does_not_choose_progress_owner(track_progress_on_yie
         records = list(strategy.fetch())
     assert len(records) == 1
     assert batches == [[TABLE, TABLE]]
-    expected = [("Table", 1, 1)] if track_progress_on_yield else [("Table", 0, 2)]
-    assert registry.global_counters() == expected
-    assert registry.assets_ingested() == int(track_progress_on_yield)
+    assert registry.global_counters() == [("Table", 0, 2)]
+    assert registry.assets_ingested() == 0
 
 
-def test_downstream_progress_without_batch_filter_hides_partial_multi_database_total():
+def test_downstream_progress_hides_partial_multi_database_total():
     strategy, registry, progress = _multi_db_strategy_with_progress(
         {"svc.db1": (2, [TABLE, TABLE]), "svc.db2": (1, [TABLE])}
     )
     progress.set_total("Table", None)
-    strategy.track_progress_on_yield = False
+    strategy.table_batch_filter = lambda tables: tables
     strategy._single_database_inventory = lambda: False
     with patch(
         "metadata.profiler.source.fetcher.fetcher_strategy.profiler_source_factory.create",
@@ -1418,7 +1415,6 @@ def test_downstream_progress_keeps_inventory_unknown_after_database_listing_fail
     source.config = get_db_fetcher(DatabaseServiceAutoClassificationPipeline()).config
     source.metadata = MagicMock()
     source.metadata.list_entities.return_value = SimpleNamespace(total=2)
-    source.track_progress_on_yield = False
     source.progress_tracking.manual.set_total("Table", None)
     filtered = []
 

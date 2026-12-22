@@ -161,21 +161,9 @@ class Status(BaseModel):
         return (self.record_count if self.record_count > 0 else len(self.records)) + self._prior_records
 
     @property
-    def total_updated_records(self) -> int:
-        return len(self.updated_records)
-
-    @property
-    def total_errors(self) -> int:
-        return len(self.failures)
-
-    @property
     def total_warnings(self) -> int:
         return len(self.warnings) + self._prior_warnings
 
-    @property
-    def total_filtered(self) -> int:
-        return len(self.filtered)
-
     def calculate_success(self) -> float:
-        success = max(self.total_records + self.total_updated_records, 1)
-        return round(success * 100 / (success + self.total_errors), 2)
+        success = max(self.total_records + len(self.updated_records), 1)
+        return round(success * 100 / (success + len(self.failures)), 2)

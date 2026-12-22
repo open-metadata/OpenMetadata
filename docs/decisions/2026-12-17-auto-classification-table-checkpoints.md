@@ -1,7 +1,7 @@
 # Auto Classification resumes from completed table checkpoints
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-17 (initial) · v2 2026-12-22 (UI run history and replacement status)
+- **Revisions:** v1 2026-12-17 (initial) · v2 2026-12-22 (UI run history and replacement status) · v3 2026-12-22 (table-only API and shared status handling)
 - **Deciders:** #39688 implementation owner
 - **Guard:** `IngestionPipelineCheckpointIT`, `test_classification_workflow.py`, `MetadataAgentsView.browser.test.tsx`, and `useMetadataAgents.test.ts`
 - **Related:** [#39688](https://github.com/open-metadata/OpenMetadata/issues/39688), [#39690](https://github.com/open-metadata/OpenMetadata/pull/39690)
@@ -74,3 +74,13 @@ The row can retain its original `timestamp` and `startDate`.
 The UI ignores same-run `DISCOVERY` events at or before the last accepted event for that run.
 Both checks compare wall-clock timestamps. Clock skew can cause the UI to ignore a
 replacement discovery or accept an earlier terminal row whose `endDate` meets the time boundary.
+
+## Amendment (v3, 2026-12-22)
+
+Checkpoint requests target tables. Under `/{pipelineFqn}/checkpoints/{runId}`, the lookup is
+`POST /lookup` with `entityIds`, and the write is `PUT /{tableId}`. The write validates warning
+counts against the checkpoint schema. Saved counts remain readable after a pipeline configuration
+change. Recovery restores counts for the steps enabled in the current attempt.
+
+The shared ingestion status writer now clears an existing row's `endDate` when writing `Running`.
+It preserves the row's start timestamp and records a new end time when the run finishes.

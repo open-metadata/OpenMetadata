@@ -20,10 +20,13 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
@@ -75,9 +78,7 @@ public class IngestionPipelineCheckpointIT {
                             HttpMethod.POST,
                             fixture.path() + "/lookup",
                             Map.of(
-                                "entityType", "table",
-                                "entityIds", List.of(fixture.table().getId()),
-                                "extra", "ignored"),
+                                "entityIds", List.of(fixture.table().getId()), "extra", "ignored"),
                             Map.class))
             .getStatusCode());
   }
@@ -104,6 +105,69 @@ public class IngestionPipelineCheckpointIT {
     Fixture fresh =
         new Fixture(fixture.service(), fixture.table(), fixture.pipeline(), UUID.randomUUID());
     assertTrue(lookup(SdkClients.adminClient(), fresh, fresh.table()).isEmpty());
+  }
+
+  @Test
+  void classifierWarningsSurviveDisablingClassification(TestNamespace ns) {
+    Fixture fixture = fixture(ns);
+    OpenMetadataClient admin = SdkClients.adminClient();
+    IngestionPipelineCheckpoint before =
+        checkpoint(fixture, 0).withWarnings(Map.of("classifier", 2L));
+    put(admin, fixture, before);
+    IngestionPipeline updated =
+        admin
+            .ingestionPipelines()
+            .patch(
+                fixture.pipeline().getId(),
+                JsonUtils.readTree(
+                    """
+                    [{"op":"add","path":"/sourceConfig/config/enableAutoClassification","value":false}]
+                    """));
+    assertEquals(
+        Boolean.FALSE,
+        JsonUtils.convertValue(
+                updated.getSourceConfig().getConfig(),
+                DatabaseServiceAutoClassificationPipeline.class)
+            .getEnableAutoClassification());
+    assertEquals(before, savedCheckpoint(fixture));
+
+    IngestionPipelineCheckpoint after =
+        checkpoint(fixture, 0).withWarnings(Map.of("classifier", 3L));
+    put(admin, fixture, after);
+    assertEquals(after, savedCheckpoint(fixture));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("malformedWarnings")
+  void rejectsMalformedWarningEntries(WarningCase warningCase, TestNamespace ns) {
+    Fixture fixture = fixture(ns);
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () ->
+                    SdkClients.adminClient()
+                        .getHttpClient()
+                        .execute(
+                            HttpMethod.PUT,
+                            fixture.path() + "/" + fixture.table().getId(),
+                            Map.of("runId", fixture.runId(), "warnings", warningCase.warnings()),
+                            IngestionPipelineCheckpoint.class))
+            .getStatusCode());
+  }
+
+  private static Stream<WarningCase> malformedWarnings() {
+    return Stream.of(
+        new WarningCase("string count", Map.of("sampler", "2")),
+        new WarningCase("decimal count", Map.of("sampler", 2.0)),
+        new WarningCase("unknown step", Map.of("other", 2)));
+  }
+
+  private record WarningCase(String name, Map<String, ?> warnings) {
+    @Override
+    public String toString() {
+      return name;
+    }
   }
 
   @Test
@@ -211,7 +275,7 @@ public class IngestionPipelineCheckpointIT {
                         .getHttpClient()
                         .execute(
                             HttpMethod.PUT,
-                            fixture.path() + "/table/" + otherTable.getId(),
+                            fixture.path() + "/" + otherTable.getId(),
                             checkpoint,
                             IngestionPipelineCheckpoint.class))
             .getStatusCode());
@@ -257,7 +321,7 @@ public class IngestionPipelineCheckpointIT {
         .getHttpClient()
         .execute(
             HttpMethod.PUT,
-            fixture.path() + "/table/" + fixture.table().getId(),
+            fixture.path() + "/" + fixture.table().getId(),
             checkpoint,
             IngestionPipelineCheckpoint.class);
   }
@@ -275,11 +339,7 @@ public class IngestionPipelineCheckpointIT {
         .execute(
             HttpMethod.POST,
             fixture.path() + "/lookup",
-            Map.of(
-                "entityType",
-                "table",
-                "entityIds",
-                Arrays.stream(tables).map(Table::getId).toList()),
+            Map.of("entityIds", Arrays.stream(tables).map(Table::getId).toList()),
             Map.class);
   }
 

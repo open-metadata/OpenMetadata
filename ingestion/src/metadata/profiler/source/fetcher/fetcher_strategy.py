@@ -147,7 +147,6 @@ class DatabaseFetcherStrategy(FetcherStrategy):
     """Database fetcher strategy"""
 
     table_batch_filter: Callable[[list[Table]], list[Table]] | None = None
-    track_progress_on_yield: bool = True
 
     def __init__(
         self,
@@ -366,7 +365,8 @@ class DatabaseFetcherStrategy(FetcherStrategy):
     def fetch(self) -> Iterator[Either[ProfilerSourceAndEntity]]:
         """Fetch database entity"""
         table_batch_filter = self.table_batch_filter
-        seed_scope_totals = self.track_progress_on_yield or self._single_database_inventory()
+        track_progress_on_yield = table_batch_filter is None
+        seed_scope_totals = track_progress_on_yield or self._single_database_inventory()
         run_started_at = datetime.now(timezone.utc)
         for database in self._get_database_entities():
             db_fqn = getattr(database.fullyQualifiedName, "root", None) or str(database.name.root)
@@ -395,7 +395,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                     try:
                         for table in batch:
                             observed += 1
-                            if self.track_progress_on_yield:
+                            if track_progress_on_yield:
                                 self.progress.track_asset(Table.__name__)
                             yield Either(
                                 left=None,
@@ -423,7 +423,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                     right=None,
                 )
             finally:
-                if self.track_progress_on_yield:
+                if track_progress_on_yield:
                     self.progress.reconcile_scope_total(Table.__name__, db_fqn, observed)
 
 
