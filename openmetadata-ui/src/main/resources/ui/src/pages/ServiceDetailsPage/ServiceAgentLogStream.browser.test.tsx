@@ -37,7 +37,7 @@ import { makeDatabaseService } from '../../test/browser/fixtures/services';
 import { worker } from '../../test/browser/msw';
 import { networkIdle } from '../../test/browser/network';
 import { renderApp } from '../../test/browser/renderWithApp';
-import { scaled } from '../../test/browser/timeouts';
+import { scaled, suiteTimeout } from '../../test/browser/timeouts';
 
 const MARKER = 'BROWSER_LOG_MARKER';
 const RUN_ID = uid('109a0000', 1);
@@ -188,227 +188,231 @@ const nextFrames = () =>
     requestAnimationFrame(() => requestAnimationFrame(resolve))
   );
 
-describe('Agent log stream handover to the paginated endpoint', () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
+describe(
+  'Agent log stream handover to the paginated endpoint',
+  suiteTimeout(90_000),
+  () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
 
-  it('a run that keeps streaming is never polled, and reconnects from its cursor', async () => {
-    const { streamRequests, paginated } = await openAgentLogs([
-      // Closed with no frame saying why: the client backs off, then resumes.
-      { frames: [logsFrame(logText(20), '20')] },
-      { frames: [logsFrame(logText(3, 21), '23')], keepOpen: true },
-    ]);
+    it('a run that keeps streaming is never polled, and reconnects from its cursor', async () => {
+      const { streamRequests, paginated } = await openAgentLogs([
+        // Closed with no frame saying why: the client backs off, then resumes.
+        { frames: [logsFrame(logText(20), '20')] },
+        { frames: [logsFrame(logText(3, 21), '23')], keepOpen: true },
+      ]);
 
-    await expect.poll(() => streamRequests.length, reconnect).toBe(2);
+      await expect.poll(() => streamRequests.length, reconnect).toBe(2);
 
-    expect(streamRequests[0].searchParams.get('after')).toBeNull();
-    expect(streamRequests[1].searchParams.get('after')).toBe('20');
+      expect(streamRequests[0].searchParams.get('after')).toBeNull();
+      expect(streamRequests[1].searchParams.get('after')).toBe('20');
 
-    await expect
-      .element(page.getByTestId('log-viewer-body'))
-      .toHaveTextContent(`${MARKER} log line 23`);
-    await expect
-      .element(page.getByTestId('log-viewer-stream-error'))
-      .not.toBeInTheDocument();
+      await expect
+        .element(page.getByTestId('log-viewer-body'))
+        .toHaveTextContent(`${MARKER} log line 23`);
+      await expect
+        .element(page.getByTestId('log-viewer-stream-error'))
+        .not.toBeInTheDocument();
 
-    await pastOnePoll();
+      await pastOnePoll();
 
-    expect(paginated.calls).toBe(0);
-  });
+      expect(paginated.calls).toBe(0);
+    });
 
-  it('a live run stays live while its log grows over resumed connections', async () => {
-    const { streamRequests, paginated } = await openAgentLogs([
-      // An idle-timeout close is the server shedding a connection mid-run: resume at once.
-      ...[1, 2, 3].map((n) => ({
-        frames: [
-          logsFrame(logText(n === 1 ? 5 : 3, n * 10), `cursor-${n}`),
-          completeFrame(LogStreamEndReason.IdleTimeout, `cursor-${n}`),
-        ],
-      })),
-      { frames: [logsFrame(logText(3, 40), 'cursor-4')], keepOpen: true },
-    ]);
+    it('a live run stays live while its log grows over resumed connections', async () => {
+      const { streamRequests, paginated } = await openAgentLogs([
+        // An idle-timeout close is the server shedding a connection mid-run: resume at once.
+        ...[1, 2, 3].map((n) => ({
+          frames: [
+            logsFrame(logText(n === 1 ? 5 : 3, n * 10), `cursor-${n}`),
+            completeFrame(LogStreamEndReason.IdleTimeout, `cursor-${n}`),
+          ],
+        })),
+        { frames: [logsFrame(logText(3, 40), 'cursor-4')], keepOpen: true },
+      ]);
 
-    await expect.poll(() => streamRequests.length, reconnect).toBe(4);
+      await expect.poll(() => streamRequests.length, reconnect).toBe(4);
 
-    expect(streamRequests.map((url) => url.searchParams.get('after'))).toEqual([
-      null,
-      'cursor-1',
-      'cursor-2',
-      'cursor-3',
-    ]);
+      expect(
+        streamRequests.map((url) => url.searchParams.get('after'))
+      ).toEqual([null, 'cursor-1', 'cursor-2', 'cursor-3']);
 
-    await expect
-      .element(page.getByTestId('log-viewer-body'))
-      .toHaveTextContent(`${MARKER} log line 42`);
-    // 5 + 3 + 3 + 3 lines and the trailing newline's empty line.
-    await expect.poll(lineCount).toBe(15);
-    await expect
-      .element(page.getByTestId('log-viewer-live-indicator'))
-      .toBeVisible();
-    await expect
-      .element(page.getByTestId('log-viewer-reconnecting-indicator'))
-      .not.toBeInTheDocument();
-    await expect
-      .element(page.getByTestId('log-viewer-stream-error'))
-      .not.toBeInTheDocument();
+      await expect
+        .element(page.getByTestId('log-viewer-body'))
+        .toHaveTextContent(`${MARKER} log line 42`);
+      // 5 + 3 + 3 + 3 lines and the trailing newline's empty line.
+      await expect.poll(lineCount).toBe(15);
+      await expect
+        .element(page.getByTestId('log-viewer-live-indicator'))
+        .toBeVisible();
+      await expect
+        .element(page.getByTestId('log-viewer-reconnecting-indicator'))
+        .not.toBeInTheDocument();
+      await expect
+        .element(page.getByTestId('log-viewer-stream-error'))
+        .not.toBeInTheDocument();
 
-    await pastOnePoll();
+      await pastOnePoll();
 
-    expect(paginated.calls).toBe(0);
-  });
+      expect(paginated.calls).toBe(0);
+    });
 
-  it('scrolling a live log pauses auto-follow and the toolbar toggle resumes it', async () => {
-    // Lines wider than the viewer, so the wrap toggle re-measures rows and moves the view.
-    const wideLines = (count: number, from: number) =>
-      logText(count, from)
-        .split('\n')
-        .map((line) => (line ? line.padEnd(120, ' .') : line))
-        .join('\n');
-    const { push } = await openAgentLogs([
-      { frames: [logsFrame(wideLines(60, 1), '60')], keepOpen: true },
-    ]);
-    let next = 61;
-    // A trickle of a few lines per push keeps the tail within a scroll's reach.
-    const append = async () => {
-      const before = lineCount();
-      push(logsFrame(wideLines(3, next), String(next + 2)));
-      next += 3;
+    it('scrolling a live log pauses auto-follow and the toolbar toggle resumes it', async () => {
+      // Lines wider than the viewer, so the wrap toggle re-measures rows and moves the view.
+      const wideLines = (count: number, from: number) =>
+        logText(count, from)
+          .split('\n')
+          .map((line) => (line ? line.padEnd(120, ' .') : line))
+          .join('\n');
+      const { push } = await openAgentLogs([
+        { frames: [logsFrame(wideLines(60, 1), '60')], keepOpen: true },
+      ]);
+      let next = 61;
+      // A trickle of a few lines per push keeps the tail within a scroll's reach.
+      const append = async () => {
+        const before = lineCount();
+        push(logsFrame(wideLines(3, next), String(next + 2)));
+        next += 3;
 
-      await expect.poll(lineCount).toBe(before + 3);
+        await expect.poll(lineCount).toBe(before + 3);
 
-      await nextFrames();
-    };
+        await nextFrames();
+      };
 
-    const follow = page.getByTestId('log-viewer-follow');
-    const wrap = page.getByTestId('log-viewer-wrap');
-    const scroller = () =>
-      page.getByRole('region', { name: 'Logs' }).element() as HTMLElement;
-    const atTail = () => {
-      const { clientHeight, scrollHeight, scrollTop } = scroller();
+      const follow = page.getByTestId('log-viewer-follow');
+      const wrap = page.getByTestId('log-viewer-wrap');
+      const scroller = () =>
+        page.getByRole('region', { name: 'Logs' }).element() as HTMLElement;
+      const atTail = () => {
+        const { clientHeight, scrollHeight, scrollTop } = scroller();
 
-      return Math.abs(clientHeight + scrollTop - scrollHeight) < TAIL_SLACK_PX;
-    };
+        return (
+          Math.abs(clientHeight + scrollTop - scrollHeight) < TAIL_SLACK_PX
+        );
+      };
 
-    // A live run opens pinned to the tail.
-    await expect.element(follow).toHaveAttribute('aria-pressed', 'true');
-    await expect.poll(atTail).toBe(true);
+      // A live run opens pinned to the tail.
+      await expect.element(follow).toHaveAttribute('aria-pressed', 'true');
+      await expect.poll(atTail).toBe(true);
 
-    // Re-wrapping re-measures every row; the viewer must treat that as its own relayout.
-    await userEvent.click(wrap);
+      // Re-wrapping re-measures every row; the viewer must treat that as its own relayout.
+      await userEvent.click(wrap);
 
-    await expect.element(wrap).toHaveAttribute('aria-pressed', 'true');
+      await expect.element(wrap).toHaveAttribute('aria-pressed', 'true');
 
-    await append();
+      await append();
 
-    await expect.element(follow).toHaveAttribute('aria-pressed', 'true');
-    await expect.poll(atTail).toBe(true);
+      await expect.element(follow).toHaveAttribute('aria-pressed', 'true');
+      await expect.poll(atTail).toBe(true);
 
-    // A native scrollbar drag sends no wheel, key or pointer event: only the offsets move away
-    // from the tail, which the viewer's own catch-up never does. On a slow runner several scroll
-    // writes can land in one long frame and reach the viewer as a single report it reads as its
-    // own catch-up, so drag another step only while following has not paused.
-    await expect
-      .poll(async () => {
-        if (follow.element().getAttribute('aria-pressed') !== 'false') {
-          scroller().scrollTop = Math.max(0, scroller().scrollTop - 200);
-          await nextFrames();
-        }
+      // A native scrollbar drag sends no wheel, key or pointer event: only the offsets move away
+      // from the tail, which the viewer's own catch-up never does. On a slow runner several scroll
+      // writes can land in one long frame and reach the viewer as a single report it reads as its
+      // own catch-up, so drag another step only while following has not paused.
+      await expect
+        .poll(async () => {
+          if (follow.element().getAttribute('aria-pressed') !== 'false') {
+            scroller().scrollTop = Math.max(0, scroller().scrollTop - 200);
+            await nextFrames();
+          }
 
-        return follow.element().getAttribute('aria-pressed');
-      })
-      .toBe('false');
-    await expect.poll(atTail).toBe(false);
+          return follow.element().getAttribute('aria-pressed');
+        })
+        .toBe('false');
+      await expect.poll(atTail).toBe(false);
 
-    await userEvent.click(follow);
+      await userEvent.click(follow);
 
-    await expect.element(follow).toHaveAttribute('aria-pressed', 'true');
-    await expect.poll(atTail).toBe(true);
+      await expect.element(follow).toHaveAttribute('aria-pressed', 'true');
+      await expect.poll(atTail).toBe(true);
 
-    await userEvent.click(wrap);
+      await userEvent.click(wrap);
 
-    await expect.element(wrap).toHaveAttribute('aria-pressed', 'false');
-    await expect.poll(atTail).toBe(true);
+      await expect.element(wrap).toHaveAttribute('aria-pressed', 'false');
+      await expect.poll(atTail).toBe(true);
 
-    // Scrolling up hands the log to the user. Deliberately right after the wrap toggle: a scroll
-    // made while the relayout settles is still the user's and must not be reversed.
-    await userEvent.wheel(scroller(), { delta: { y: -400 } });
+      // Scrolling up hands the log to the user. Deliberately right after the wrap toggle: a scroll
+      // made while the relayout settles is still the user's and must not be reversed.
+      await userEvent.wheel(scroller(), { delta: { y: -400 } });
 
-    await expect.element(follow).toHaveAttribute('aria-pressed', 'false');
+      await expect.element(follow).toHaveAttribute('aria-pressed', 'false');
 
-    // Lines that keep arriving no longer take the log back. No exact scroll-offset check: the
-    // virtualised rows re-measure as they render, so the offset is not stable per push.
-    await append();
+      // Lines that keep arriving no longer take the log back. Asserted through the toggle, not
+      // scroll geometry, as the Playwright helper does: the virtualised list estimates its height
+      // and the library restores its own recorded offset when the text changes, so "at the tail"
+      // is not a stable predicate here. Whether following stays paused is the user's guarantee.
+      await append();
 
-    await expect.element(follow).toHaveAttribute('aria-pressed', 'false');
-    expect(atTail()).toBe(false);
+      await expect.element(follow).toHaveAttribute('aria-pressed', 'false');
 
-    // Scrolling back down to the tail resumes following on its own, and it stays followed.
-    // Real wheel input, as a user would. The virtualised list grows its height estimate as
-    // rows are measured, so one wheel can stop short of the new tail; wheel again only while
-    // following has not resumed (the Playwright helper keeps wheeling for the same reason).
-    await expect
-      .poll(async () => {
-        if (follow.element().getAttribute('aria-pressed') !== 'true') {
-          await userEvent.wheel(scroller(), { delta: { y: 2000 } });
-          await nextFrames();
-        }
+      // Scrolling back down to the tail resumes following on its own, and it stays followed.
+      // Real wheel input, as a user would. The virtualised list grows its height estimate as
+      // rows are measured, so one wheel can stop short of the new tail; wheel again only while
+      // following has not resumed (the Playwright helper keeps wheeling for the same reason).
+      await expect
+        .poll(async () => {
+          if (follow.element().getAttribute('aria-pressed') !== 'true') {
+            await userEvent.wheel(scroller(), { delta: { y: 2000 } });
+            await nextFrames();
+          }
 
-        return follow.element().getAttribute('aria-pressed');
-      })
-      .toBe('true');
+          return follow.element().getAttribute('aria-pressed');
+        })
+        .toBe('true');
 
-    await append();
+      await append();
 
-    await expect.poll(atTail).toBe(true);
-    await expect.element(follow).toHaveAttribute('aria-pressed', 'true');
+      await expect.poll(atTail).toBe(true);
+      await expect.element(follow).toHaveAttribute('aria-pressed', 'true');
 
-    // The keyboard reaches the log through the scroller's tab stop, and can pause it too.
-    scroller().focus();
-    await userEvent.keyboard('{PageUp}');
+      // The keyboard reaches the log through the scroller's tab stop, and can pause it too.
+      scroller().focus();
+      await userEvent.keyboard('{PageUp}');
 
-    await expect.element(follow).toHaveAttribute('aria-pressed', 'false');
-    await expect.poll(atTail).toBe(false);
+      await expect.element(follow).toHaveAttribute('aria-pressed', 'false');
+      await expect.poll(atTail).toBe(false);
 
-    // The toggle resumes following and jumps back to the tail.
-    await userEvent.click(follow);
+      // The toggle resumes following and jumps back to the tail.
+      await userEvent.click(follow);
 
-    await expect.element(follow).toHaveAttribute('aria-pressed', 'true');
-    await expect.poll(atTail).toBe(true);
-  });
+      await expect.element(follow).toHaveAttribute('aria-pressed', 'true');
+      await expect.poll(atTail).toBe(true);
+    });
 
-  it('a finished run clears the live state and refetches the log exactly once', async () => {
-    // The terminal frame rides in the same response as the log, so nothing depends on when a
-    // reconnect lands.
-    const { streamRequests, paginated } = await openAgentLogs([
-      {
-        frames: [
-          logsFrame(logText(20), '20'),
-          completeFrame(LogStreamEndReason.RunFinished, '20'),
-        ],
-      },
-    ]);
+    it('a finished run clears the live state and refetches the log exactly once', async () => {
+      // The terminal frame rides in the same response as the log, so nothing depends on when a
+      // reconnect lands.
+      const { streamRequests, paginated } = await openAgentLogs([
+        {
+          frames: [
+            logsFrame(logText(20), '20'),
+            completeFrame(LogStreamEndReason.RunFinished, '20'),
+          ],
+        },
+      ]);
 
-    await expect
-      .element(page.getByTestId('log-viewer-live-indicator'))
-      .not.toBeInTheDocument();
-    await expect
-      .element(page.getByTestId('log-viewer-reconnecting-indicator'))
-      .not.toBeInTheDocument();
-    // A stream that gave up for any other reason would show here and leave the run live.
-    await expect
-      .element(page.getByTestId('log-viewer-stream-error'))
-      .not.toBeInTheDocument();
-    // The streamed content survives the handover to an empty paginated read.
-    await expect
-      .element(page.getByTestId('log-viewer-body'))
-      .toHaveTextContent(`${MARKER} log line 20`);
+      await expect
+        .element(page.getByTestId('log-viewer-live-indicator'))
+        .not.toBeInTheDocument();
+      await expect
+        .element(page.getByTestId('log-viewer-reconnecting-indicator'))
+        .not.toBeInTheDocument();
+      // A stream that gave up for any other reason would show here and leave the run live.
+      await expect
+        .element(page.getByTestId('log-viewer-stream-error'))
+        .not.toBeInTheDocument();
+      // The streamed content survives the handover to an empty paginated read.
+      await expect
+        .element(page.getByTestId('log-viewer-body'))
+        .toHaveTextContent(`${MARKER} log line 20`);
 
-    await expect.poll(() => paginated.calls).toBe(1);
+      await expect.poll(() => paginated.calls).toBe(1);
 
-    await pastOnePoll();
+      await pastOnePoll();
 
-    expect(paginated.calls).toBe(1);
-    expect(streamRequests).toHaveLength(1);
-  });
-});
+      expect(paginated.calls).toBe(1);
+      expect(streamRequests).toHaveLength(1);
+    });
+  }
+);

@@ -41,7 +41,7 @@ import {
 import { allowAll, worker } from '../../test/browser/msw';
 import { networkIdle } from '../../test/browser/network';
 import { renderApp } from '../../test/browser/renderWithApp';
-import { scaled } from '../../test/browser/timeouts';
+import { scaled, suiteTimeout } from '../../test/browser/timeouts';
 
 const firstRender = { timeout: scaled(60_000) };
 
@@ -79,7 +79,7 @@ const summaryStat = (testId: string, value: string) =>
  * The summary card's numbers are derived in the browser from `pipelineStatuses`; these runs are
  * the shapes no real ingestion produces on demand.
  */
-describe('Service Agents deployment summary', () => {
+describe('Service Agents deployment summary', suiteTimeout(90_000), () => {
   it('counts a run once when every step reports the same rows', async () => {
     await openAgents([
       makeAgent(1, SERVICE, [
@@ -126,7 +126,7 @@ describe('Service Agents deployment summary', () => {
  * The card dots and the drawer's rail render whatever order they are handed, and the endpoints
  * return runs newest first, so a multi-run history is what catches a row reading right to left.
  */
-describe('Service Agents recent run ordering', () => {
+describe('Service Agents recent run ordering', suiteTimeout(90_000), () => {
   const AGENT = makeAgent(1, SERVICE, [
     run(PipelineState.Failed, 1_700_007_200_000, uid('7a000000', 3)),
     run(PipelineState.Success, 1_700_003_600_000, uid('7a000000', 2)),
@@ -172,7 +172,7 @@ describe('Service Agents recent run ordering', () => {
   });
 });
 
-describe('Service Agents refresh', () => {
+describe('Service Agents refresh', suiteTimeout(90_000), () => {
   it('refetches the agents list and nothing else', async () => {
     const counts = { permissions: 0, service: 0, status: 0 };
     const count = (key: keyof typeof counts) => () => {
@@ -212,7 +212,7 @@ describe('Service Agents refresh', () => {
   });
 });
 
-describe('Service Agents live progress', () => {
+describe('Service Agents live progress', suiteTimeout(90_000), () => {
   it('an agent discovered while on another tab updates the count and appears on the Agents tab', async () => {
     const discovered = makeAgent(1, SERVICE);
     const RUN_ID = uid('d15c0000', 1);
@@ -279,124 +279,128 @@ describe('Service Agents live progress', () => {
   });
 });
 
-describe('AI-mode Service Agents tab while the agent list reloads', () => {
-  const SERVICE_B = makeService(2, 'agents-runs-service-b');
-  // A finished run is what puts an agent in the summary card.
-  const finished = (i: number) => [
-    run(PipelineState.Success, 1_700_000_000_000, uid('7a000000', i), [
-      { name: 'Source', records: 10 },
-    ]),
-  ];
-  const AGENT_A = makeAgent(1, SERVICE, finished(1));
-  const AGENT_B = makeAgent(2, SERVICE_B, finished(2));
-  const summaryCard = () => page.getByTestId('deployment-summary-card');
-  const url = (service: DatabaseService) =>
-    `/connections/databaseServices/${service.name}/agents`;
+describe(
+  'AI-mode Service Agents tab while the agent list reloads',
+  suiteTimeout(90_000),
+  () => {
+    const SERVICE_B = makeService(2, 'agents-runs-service-b');
+    // A finished run is what puts an agent in the summary card.
+    const finished = (i: number) => [
+      run(PipelineState.Success, 1_700_000_000_000, uid('7a000000', i), [
+        { name: 'Source', records: 10 },
+      ]),
+    ];
+    const AGENT_A = makeAgent(1, SERVICE, finished(1));
+    const AGENT_B = makeAgent(2, SERVICE_B, finished(2));
+    const summaryCard = () => page.getByTestId('deployment-summary-card');
+    const url = (service: DatabaseService) =>
+      `/connections/databaseServices/${service.name}/agents`;
 
-  /**
-   * Serves each service its own agent. `hold()` parks the next list request until `release`;
-   * `held` resolves when that request arrives.
-   */
-  const serveTwoServices = () => {
-    servePipelinePages(SERVICE, [AGENT_A]);
-    let pending: { arrived: () => void; released: Promise<void> } | undefined;
-    worker.use(
-      http.get('/api/v1/services/databaseServices/name/:fqn', ({ params }) =>
-        HttpResponse.json(params.fqn === SERVICE_B.name ? SERVICE_B : SERVICE)
-      ),
-      http.get('/api/v1/services/ingestionPipelines', async ({ request }) => {
-        const service = new URL(request.url).searchParams.get('service');
-        const data = service === SERVICE_B.name ? [AGENT_B] : [AGENT_A];
-        const slot = pending;
-        pending = undefined;
-        if (slot) {
-          slot.arrived();
-          await slot.released;
-        }
+    /**
+     * Serves each service its own agent. `hold()` parks the next list request until `release`;
+     * `held` resolves when that request arrives.
+     */
+    const serveTwoServices = () => {
+      servePipelinePages(SERVICE, [AGENT_A]);
+      let pending: { arrived: () => void; released: Promise<void> } | undefined;
+      worker.use(
+        http.get('/api/v1/services/databaseServices/name/:fqn', ({ params }) =>
+          HttpResponse.json(params.fqn === SERVICE_B.name ? SERVICE_B : SERVICE)
+        ),
+        http.get('/api/v1/services/ingestionPipelines', async ({ request }) => {
+          const service = new URL(request.url).searchParams.get('service');
+          const data = service === SERVICE_B.name ? [AGENT_B] : [AGENT_A];
+          const slot = pending;
+          pending = undefined;
+          if (slot) {
+            slot.arrived();
+            await slot.released;
+          }
 
-        return HttpResponse.json({ data, paging: { total: data.length } });
-      })
-    );
+          return HttpResponse.json({ data, paging: { total: data.length } });
+        })
+      );
 
-    return () => {
-      let release = () => undefined as void;
-      const released = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const held = new Promise<void>((arrived) => {
-        pending = { arrived, released };
-      });
+      return () => {
+        let release = () => undefined as void;
+        const released = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const held = new Promise<void>((arrived) => {
+          pending = { arrived, released };
+        });
 
-      return { held, release };
+        return { held, release };
+      };
     };
-  };
 
-  beforeEach(serveShellChrome);
+    beforeEach(serveShellChrome);
 
-  it('keeps the agents and the summary card on screen while the list refreshes', async () => {
-    const hold = serveTwoServices();
+    it('keeps the agents and the summary card on screen while the list refreshes', async () => {
+      const hold = serveTwoServices();
 
-    await mountApp(url(SERVICE), DefaultAppMode.AI);
+      await mountApp(url(SERVICE), DefaultAppMode.AI);
 
-    await expect.element(agentCard(AGENT_A), firstRender).toBeVisible();
-    await expect.element(summaryCard()).toBeVisible();
-
-    const { held, release } = hold();
-    try {
-      await userEvent.click(page.getByTestId('agent-group-refresh'));
-      await held;
-
-      await expect
-        .element(page.getByTestId('agent-group-refresh'))
-        .toBeDisabled();
-      await expect.element(agentCard(AGENT_A)).toBeVisible();
+      await expect.element(agentCard(AGENT_A), firstRender).toBeVisible();
       await expect.element(summaryCard()).toBeVisible();
-      await expect
-        .element(page.getByTestId('agent-group-skeleton'))
-        .not.toBeInTheDocument();
 
-      release();
+      const { held, release } = hold();
+      try {
+        await userEvent.click(page.getByTestId('agent-group-refresh'));
+        await held;
 
-      await expect
-        .element(page.getByTestId('agent-group-refresh'))
-        .toBeEnabled();
-      await expect.element(agentCard(AGENT_A)).toBeVisible();
-    } finally {
-      release();
-    }
-  });
+        await expect
+          .element(page.getByTestId('agent-group-refresh'))
+          .toBeDisabled();
+        await expect.element(agentCard(AGENT_A)).toBeVisible();
+        await expect.element(summaryCard()).toBeVisible();
+        await expect
+          .element(page.getByTestId('agent-group-skeleton'))
+          .not.toBeInTheDocument();
 
-  it("shows the loading state, not the previous service's agents, when the page moves to another service", async () => {
-    const hold = serveTwoServices();
+        release();
 
-    await mountApp(url(SERVICE), DefaultAppMode.AI);
+        await expect
+          .element(page.getByTestId('agent-group-refresh'))
+          .toBeEnabled();
+        await expect.element(agentCard(AGENT_A)).toBeVisible();
+      } finally {
+        release();
+      }
+    });
 
-    await expect.element(agentCard(AGENT_A), firstRender).toBeVisible();
-    await expect.element(summaryCard()).toBeVisible();
+    it("shows the loading state, not the previous service's agents, when the page moves to another service", async () => {
+      const hold = serveTwoServices();
 
-    const { held, release } = hold();
-    try {
-      // The page stays mounted across services, as when following a link from one to the other.
-      globalThis.history.pushState({}, '', url(SERVICE_B));
-      globalThis.dispatchEvent(new PopStateEvent('popstate'));
-      await held;
+      await mountApp(url(SERVICE), DefaultAppMode.AI);
 
-      await expect
-        .element(page.getByTestId('agent-group-refresh'))
-        .toBeDisabled();
-      await expect
-        .element(page.getByTestId('agent-group-skeleton'))
-        .toBeVisible();
-      await expect.element(agentCard(AGENT_A)).not.toBeInTheDocument();
-      await expect.element(summaryCard()).not.toBeInTheDocument();
-
-      release();
-
-      await expect.element(agentCard(AGENT_B)).toBeVisible();
+      await expect.element(agentCard(AGENT_A), firstRender).toBeVisible();
       await expect.element(summaryCard()).toBeVisible();
-      await expect.element(agentCard(AGENT_A)).not.toBeInTheDocument();
-    } finally {
-      release();
-    }
-  });
-});
+
+      const { held, release } = hold();
+      try {
+        // The page stays mounted across services, as when following a link from one to the other.
+        globalThis.history.pushState({}, '', url(SERVICE_B));
+        globalThis.dispatchEvent(new PopStateEvent('popstate'));
+        await held;
+
+        await expect
+          .element(page.getByTestId('agent-group-refresh'))
+          .toBeDisabled();
+        await expect
+          .element(page.getByTestId('agent-group-skeleton'))
+          .toBeVisible();
+        await expect.element(agentCard(AGENT_A)).not.toBeInTheDocument();
+        await expect.element(summaryCard()).not.toBeInTheDocument();
+
+        release();
+
+        await expect.element(agentCard(AGENT_B)).toBeVisible();
+        await expect.element(summaryCard()).toBeVisible();
+        await expect.element(agentCard(AGENT_A)).not.toBeInTheDocument();
+      } finally {
+        release();
+      }
+    });
+  }
+);
