@@ -86,10 +86,10 @@ export const APP_MODE_SIDEBAR_DEFAULT_NAV_KEYS = [
   'home',
   'explore',
   'connections',
+  'context-center',
   'observability',
   'govern',
   'marketplace',
-  'context-center',
   'ai-registry',
   'lineage',
 ];
@@ -100,10 +100,10 @@ export const COLLATE_APP_MODE_SIDEBAR_DEFAULT_VISIBLE_NAV_KEYS = [
   'home',
   'explore',
   'connections',
+  'context-center',
   'govern',
   'observability',
   'dashboards',
   'automations',
   'marketplace',
-  'context-center',
 ];

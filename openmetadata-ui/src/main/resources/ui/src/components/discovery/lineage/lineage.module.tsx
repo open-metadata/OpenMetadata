@@ -19,11 +19,9 @@ import { AppModule } from '../../platform/ai-shell/AppModule.types';
  * itself is served by the shell's page-table fallback, like Explore; this
  * module only surfaces the sidebar icon and points it at `/lineage`.
  *
- * `navOrder` sits after Context Center (80) and before AI Studio / SQL Studio
- * (90+). Design wants Context Center visible by default: with Collate's extra
+ * `navOrder` sits before AI Studio / SQL Studio (90+). With Collate's extra
  * modules the default sidebar fills its `APP_MODE_SIDEBAR_VISIBLE_ITEM_COUNT`
- * (10) slots at Context Center, so Lineage overflows into "More" instead. A new
- * module sorting below 80 pushes Context Center back into "More".
+ * (10) slots before Lineage, so it overflows into "More".
  */
 export const lineageModule: AppModule = {
   id: 'lineage',
