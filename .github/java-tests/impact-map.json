@@ -18,30 +18,44 @@
           "-DintegrationTests.lane=parallel"
         ]
       },
-      "isolated": {
+      "retry-queue": {
         "pomProperties": [
-          "integrationTests.globalStateTests",
-          "integrationTests.multiNodeTests",
           "integrationTests.retryQueueTests"
         ],
         "args": [
-          "-DintegrationTests.lane=global-state"
+          "-DintegrationTests.lane=retry-queue"
+        ]
+      },
+      "multi-node": {
+        "pomProperties": [
+          "integrationTests.multiNodeTests"
+        ],
+        "args": [
+          "-DintegrationTests.lane=multi-node"
         ]
       },
       "rdf": {
-        "pomProperties": [
-          "integrationTests.rdfTests"
+        "sourceTags": [
+          "rdf"
         ],
         "args": [
           "-DintegrationTests.lane=rdf"
+        ]
+      },
+      "global-state": {
+        "sourceTags": [
+          "serial"
+        ],
+        "args": [
+          "-DintegrationTests.lane=global-state"
         ]
       }
     },
     "suites": {
       "search-it": {
         "profile": "search-it",
-        "tests": [
-          "org/openmetadata/it/tests/search/*IT.java"
+        "sourceTags": [
+          "search-cluster"
         ],
         "args": [
           "-Djpw.data.mode=ingest"
@@ -99,7 +113,7 @@
           "parallel": [
             "Integration Test Lane (parallel)"
           ],
-          "isolated": [
+          "global-state": [
             "Integration Test Lane (global-state)",
             "Integration Test Lane (multi-node)",
             "Integration Test Lane (retry-queue)"
@@ -115,7 +129,7 @@
           "parallel": [
             "Integration Test Lane (parallel)"
           ],
-          "isolated": [
+          "global-state": [
             "Integration Test Lane (global-state)",
             "Integration Test Lane (multi-node)",
             "Integration Test Lane (retry-queue)"
@@ -131,7 +145,7 @@
           "parallel": [
             "Integration Test Lane (parallel)"
           ],
-          "isolated": [
+          "global-state": [
             "Integration Test Lane (global-state)",
             "Integration Test Lane (multi-node)",
             "Integration Test Lane (retry-queue)"
@@ -292,6 +306,8 @@
     {
       "name": "core",
       "description": "The entity framework and server wiring every entity goes through: a change here can break any IT, so it runs the full suite.",
+      "context": "platform",
+      "itPackage": "platform.core",
       "fullSuite": true,
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/Entity.java",
@@ -363,6 +379,8 @@
     {
       "name": "sdk",
       "description": "The Java SDK the ITs call the server through. The ITs that name a changed SDK class, directly or through other SDK classes, cover it.",
+      "context": "platform",
+      "itPackage": "platform.sdk",
       "sources": [
         "openmetadata-sdk/**"
       ],
@@ -371,6 +389,8 @@
     {
       "name": "shared-utilities",
       "description": "Helpers with no area of their own. The ITs that name them, their callers' areas and the smoke set cover a change.",
+      "context": "platform",
+      "itPackage": "platform.utilities",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/util/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/FunctionList.java"
@@ -380,6 +400,8 @@
     {
       "name": "databases",
       "description": "Databases, schemas, tables, stored procedures.",
+      "context": "catalog",
+      "itPackage": "catalog.databases",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/databases/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Database*",
@@ -401,6 +423,8 @@
     {
       "name": "dashboards-charts",
       "description": "Dashboards, charts, dashboard data models.",
+      "context": "catalog",
+      "itPackage": "catalog.dashboards",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/dashboards/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/charts/**",
@@ -418,6 +442,8 @@
     {
       "name": "apis",
       "description": "API collections and endpoints.",
+      "context": "catalog",
+      "itPackage": "catalog.apis",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/apis/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/services/apiservices/**",
@@ -431,6 +457,8 @@
     {
       "name": "ml-models",
       "description": "ML models.",
+      "context": "catalog",
+      "itPackage": "catalog.mlmodels",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/mlmodels/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/services/mlmodel/**",
@@ -444,6 +472,13 @@
     {
       "name": "messaging-pipelines-storage",
       "description": "Topics, pipelines, containers and search-index entities.",
+      "context": "catalog",
+      "itPackage": [
+        "catalog.topics",
+        "catalog.pipelines",
+        "catalog.storage",
+        "catalog.searchindexes"
+      ],
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/topics/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/pipelines/**",
@@ -471,6 +506,8 @@
     {
       "name": "search",
       "description": "Search: indexing, index mappings and documents, queries and ranking, the ES/OS clients, vector search, reindexing.",
+      "context": "search",
+      "itPackage": "search",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/search/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/search/**",
@@ -514,6 +551,8 @@
     {
       "name": "lineage",
       "description": "Lineage, column lineage, OpenLineage.",
+      "context": "lineage",
+      "itPackage": "lineage",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/lineage/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/lineage/**",
@@ -534,6 +573,8 @@
     {
       "name": "events-notifications",
       "description": "Change events, event subscriptions, alerts, notification templates and channels, email.",
+      "context": "alerts",
+      "itPackage": "alerts",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/events/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/alerting/**",
@@ -568,6 +609,11 @@
     {
       "name": "security",
       "description": "Authentication, authorization, policies, roles, bots, tokens, SCIM.",
+      "context": "identity",
+      "itPackage": [
+        "identity.authentication",
+        "identity.authorization"
+      ],
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/security/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/auth/**",
@@ -630,12 +676,15 @@
         "*Security*IT",
         "User*IT",
         "*Sso*IT",
-        "*AdminOnly*IT"
+        "*AdminOnly*IT",
+        "ListCursorReadableRows*IT"
       ]
     },
     {
       "name": "secrets",
       "description": "Secrets managers and the encrypted connection fields they protect.",
+      "context": "identity",
+      "itPackage": "identity.secrets",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/secrets/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/fernet/**",
@@ -654,6 +703,8 @@
     {
       "name": "teams-users",
       "description": "Users, teams, personas.",
+      "context": "identity",
+      "itPackage": "identity.teams",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/teams/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/User*",
@@ -676,6 +727,8 @@
     {
       "name": "domains",
       "description": "Domains and data products.",
+      "context": "governance",
+      "itPackage": "governance.domains",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/domains/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Domain*",
@@ -691,6 +744,11 @@
     {
       "name": "glossary-tags",
       "description": "Glossaries, glossary terms, tags, classifications, recognizers.",
+      "context": "governance",
+      "itPackage": [
+        "governance.glossary",
+        "governance.tags"
+      ],
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/glossary/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/glossary/**",
@@ -732,6 +790,8 @@
     {
       "name": "ontology",
       "description": "Ontology, relationship types.",
+      "context": "ontology",
+      "itPackage": "ontology",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/ontology/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/ontology/**",
@@ -795,8 +855,25 @@
       ]
     },
     {
+      "name": "ontology-packs",
+      "description": "Bundled ontology packs: their content, the importer that plans them and the job that installs them. Selects the pack install and subclass ITs; every pack's plan is pinned by BundledOntologyPackImportTest.",
+      "context": "ontology",
+      "itPackage": "ontology.packs",
+      "sources": [
+        "openmetadata-service/src/main/resources/json/data/ontology/packs/**",
+        "openmetadata-service/src/main/java/org/openmetadata/service/rdf/NativeOntologyRdfImporter.java",
+        "openmetadata-service/src/main/java/org/openmetadata/service/ontology/OntologyPackInstall*.java",
+        "openmetadata-service/src/main/java/org/openmetadata/service/ontology/OntologyPackSlice*.java"
+      ],
+      "tests": [
+        "NativeOntologyPack*IT"
+      ]
+    },
+    {
       "name": "rdf",
       "description": "The RDF store, SPARQL, linked data.",
+      "context": "ontology",
+      "itPackage": "ontology.rdf",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/rdf/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/rdf/**",
@@ -822,6 +899,8 @@
     {
       "name": "governance",
       "description": "Governance workflows, approvals, intake forms, rules.",
+      "context": "governance",
+      "itPackage": "governance",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/governance/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/governance/**",
@@ -850,6 +929,8 @@
     {
       "name": "feeds-tasks-activity",
       "description": "Feeds, threads, tasks, announcements, activity, conversations, suggestions, websockets.",
+      "context": "feeds",
+      "itPackage": "feeds",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/feeds/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/tasks/**",
@@ -883,10 +964,13 @@
     {
       "name": "data-quality",
       "description": "Test cases, suites, definitions, results, incidents, profiles.",
+      "context": "observability",
+      "itPackage": "observability.quality",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/dqtests/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/entityProfiles/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/TestCase*",
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/GeneratedTestScope.java",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/IncidentGroup*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/IncidentOpenInterval*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/TestSuite*",
@@ -917,6 +1001,8 @@
     {
       "name": "data-contracts",
       "description": "Data contracts and their validation.",
+      "context": "observability",
+      "itPackage": "observability.contracts",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/datacontract/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/data/**",
@@ -935,6 +1021,8 @@
     {
       "name": "apps-jobs",
       "description": "Applications, the app scheduler and marketplace, background jobs.",
+      "context": "platform",
+      "itPackage": "platform.apps",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/apps/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/apps/**",
@@ -958,6 +1046,8 @@
     {
       "name": "data-insights",
       "description": "Data insights, KPIs, report data, web analytics.",
+      "context": "observability",
+      "itPackage": "observability.insights",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/dataInsight/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/apps/bundles/insights/**",
@@ -987,6 +1077,8 @@
     {
       "name": "ingestion-pipelines",
       "description": "Ingestion pipelines, pipeline service clients, test connections, automations, ingestion logs.",
+      "context": "ingestion",
+      "itPackage": "ingestion.pipelines",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/clients/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/logstorage/**",
@@ -1021,6 +1113,8 @@
     {
       "name": "k8s",
       "description": "The Kubernetes operator and the k8s pipeline client.",
+      "context": "ingestion",
+      "itPackage": "ingestion.k8s",
       "sources": [
         "openmetadata-k8s-operator/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/clients/pipeline/k8s/**"
@@ -1033,6 +1127,8 @@
     {
       "name": "services",
       "description": "Service entities and their connection schemas.",
+      "context": "ingestion",
+      "itPackage": "ingestion.services",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/services/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/*Service*",
@@ -1048,12 +1144,13 @@
     {
       "name": "columns",
       "description": "Column-level operations across assets.",
+      "context": "catalog",
+      "itPackage": "catalog.columns",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/columns/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Column*",
         "openmetadata-spec/src/main/resources/json/schema/entity/column/**",
         "openmetadata-spec/src/main/resources/json/schema/api/data/*Column*",
-        "openmetadata-spec/src/main/resources/json/schema/api/data/*column*",
         "openmetadata-spec/src/main/resources/json/schema/api/data/updateColumn.json"
       ],
       "tests": [
@@ -1063,6 +1160,8 @@
     {
       "name": "types-custom-properties",
       "description": "Entity types and custom properties.",
+      "context": "governance",
+      "itPackage": "governance.types",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/types/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Type*",
@@ -1079,6 +1178,8 @@
     {
       "name": "bulk-csv",
       "description": "CSV import/export and bulk asset operations.",
+      "context": "catalog",
+      "itPackage": "catalog.csv",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/csv/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/csv/**",
@@ -1099,6 +1200,8 @@
     {
       "name": "cache",
       "description": "The entity and search caches, Redis.",
+      "context": "platform",
+      "itPackage": "platform.cache",
       "engines": [
         "mysql-elasticsearch",
         "cache-tests"
@@ -1118,6 +1221,8 @@
     {
       "name": "migrations-seed-data",
       "description": "Schema migrations, seed data and the operations CLI.",
+      "context": "platform",
+      "itPackage": "platform.migration",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/migration/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/seeding/**",
@@ -1134,12 +1239,15 @@
         "*SeedData*IT",
         "*Operations*IT",
         "Ops*IT",
-        "*DbTune*IT"
+        "*DbTune*IT",
+        "*Batches*IT"
       ]
     },
     {
       "name": "system-config",
       "description": "Configuration, settings, system and health endpoints, limits, monitoring, logging.",
+      "context": "platform",
+      "itPackage": "platform.settings",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/config/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/system/**",
@@ -1184,6 +1292,8 @@
     {
       "name": "audit",
       "description": "Audit logs.",
+      "context": "platform",
+      "itPackage": "platform.audit",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/audit/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/audit/**",
@@ -1196,6 +1306,11 @@
     {
       "name": "ai-mcp-context",
       "description": "AI agents and governance, the MCP server, context memory, prompts, LLM clients.",
+      "context": "ai",
+      "itPackage": [
+        "ai.mcp",
+        "ai.context"
+      ],
       "sources": [
         "openmetadata-mcp/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/aicontext/**",
@@ -1205,6 +1320,7 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/ai/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/mcp/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/context/**",
+        "openmetadata-spec/src/main/resources/json/schema/api/data/moveContextFileRequest.json",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/AI*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Agent*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/LLM*",
@@ -1239,6 +1355,8 @@
     {
       "name": "drives-attachments",
       "description": "Drives, files, folders, spreadsheets, attachments.",
+      "context": "catalog",
+      "itPackage": "catalog.drives",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/drives/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/drive/**",
@@ -1273,6 +1391,8 @@
     {
       "name": "knowledge-docstore",
       "description": "Knowledge pages, the document store, learning resources.",
+      "context": "governance",
+      "itPackage": "governance.knowledge",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/docstore/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/knowledge/**",
@@ -1302,6 +1422,8 @@
     {
       "name": "queries-usage-metrics",
       "description": "Queries, usage, metrics.",
+      "context": "catalog",
+      "itPackage": "catalog.queries",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/query/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/usage/**",
@@ -1322,6 +1444,8 @@
     {
       "name": "certification",
       "description": "Certification of assets.",
+      "context": "governance",
+      "itPackage": "governance.certification",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/**/*Certification*"
       ],

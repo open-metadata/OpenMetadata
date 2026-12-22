@@ -25,15 +25,16 @@ import java.time.Duration;
 import java.util.List;
 import java.util.stream.StreamSupport;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateDatabase;
@@ -43,28 +44,32 @@ import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
 import org.openmetadata.service.Entity;
 
 /**
- * A parent's owner reaches its children through a background update-by-query. The search engine can
+ * A database's tags reach its tables through a background update-by-query. The search engine can
  * fail that task after the request returned, e.g. when its open scroll contexts are exhausted under
- * concurrent update- and delete-by-query load. This refuses every scroll while the owner is set, so
- * the task fails for certain, then lifts the limit: the owner must still reach the table, through
- * the replay the failed task queued.
+ * concurrent update- and delete-by-query load. This refuses every scroll while the tag is set, so
+ * the task fails for certain, then lifts the limit: the tag must still reach the table, through the
+ * replay the failed task queued. A database's owners and domains no longer take this path: the
+ * reconcile writes them a page at a time
+ * (ADR:2026-12-16-inherited-owners-and-domains-in-search-follow-the-nearest-source), and its own
+ * recovery is the retry row it reports to.
  *
  * <p>Isolated: while scrolls are refused, any other test's update- or delete-by-query would fail too.
  */
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class InheritedFieldPropagationRecoveryIT {
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final String SCROLL_LIMIT = "search.max_open_scroll_context";
 
   @Test
-  void anOwnerPropagationTheEngineFailedIsReplayed(TestNamespace ns) throws Exception {
+  void aTagPropagationTheEngineFailedIsReplayed(TestNamespace ns) throws Exception {
     // OpenSearch retries a refused scroll inside the task and completes it once contexts free up,
     // so
     // the failure this replays cannot be forced there; Elasticsearch fails the task outright.
@@ -72,25 +77,25 @@ public class InheritedFieldPropagationRecoveryIT {
         "opensearch".equalsIgnoreCase(System.getProperty("searchType", "elasticsearch")),
         "Elasticsearch fails an update-by-query on a refused scroll; OpenSearch retries it");
     OpenMetadataClient client = SdkClients.adminClient();
-    String owner = SharedEntities.get().USER1.getId().toString();
+    TagLabel tag = SharedEntities.get().PERSONAL_DATA_TAG_LABEL;
     Database database = createDatabase(client, ns);
     Table table = createTable(client, ns, database);
     long patchedAt = System.currentTimeMillis();
 
     setScrollLimit("0");
     try {
-      database.setOwners(List.of(SharedEntities.get().USER1_REF));
+      database.setTags(List.of(tag));
       client.databases().update(database.getId().toString(), database);
       awaitFailedPropagationTask(patchedAt);
     } finally {
       setScrollLimit("null");
     }
 
-    Awaitility.await("the replayed propagation brings the owner to the table")
+    Awaitility.await("the replayed propagation brings the database's tag to the table")
         .atMost(Duration.ofSeconds(90))
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
-        .untilAsserted(() -> assertTrue(tableOwners(table).contains(owner)));
+        .untilAsserted(() -> assertTrue(tableTags(table).contains(tag.getTagFQN())));
   }
 
   private static Database createDatabase(OpenMetadataClient client, TestNamespace ns) {
@@ -102,7 +107,7 @@ public class InheritedFieldPropagationRecoveryIT {
                 new CreateDatabase()
                     .withName(ns.prefix("replay_db"))
                     .withService(service.getFullyQualifiedName()));
-    return client.databases().get(database.getId().toString(), "owners");
+    return client.databases().get(database.getId().toString(), "tags");
   }
 
   private static Table createTable(OpenMetadataClient client, TestNamespace ns, Database database) {
@@ -124,7 +129,7 @@ public class InheritedFieldPropagationRecoveryIT {
 
   // The engine keeps a background task's result in .tasks, where its error is stored but not
   // indexed; wait until a propagation task finished with one, so the replay below is the only way
-  // the owner can arrive.
+  // the tag can arrive.
   private static void awaitFailedPropagationTask(long since) {
     String query =
         """
@@ -132,7 +137,7 @@ public class InheritedFieldPropagationRecoveryIT {
           {"term":{"task.action":"indices:data/write/update/byquery"}},
           {"range":{"task.start_time_in_millis":{"gte":%d}}}]}}}"""
             .formatted(since - 1000);
-    Awaitility.await("the engine fails the owner propagation while scrolls are refused")
+    Awaitility.await("the engine fails the tag propagation while scrolls are refused")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofMillis(500))
         .ignoreExceptions()
@@ -149,16 +154,16 @@ public class InheritedFieldPropagationRecoveryIT {
                         .anyMatch(hit -> hit.path("_source").hasNonNull("error"))));
   }
 
-  private static List<String> tableOwners(Table table) throws Exception {
+  private static List<String> tableTags(Table table) throws Exception {
     String alias = Entity.getSearchRepository().getClusterAlias();
     String index = (alias == null || alias.isEmpty() ? "" : alias + "_") + "table_search_index";
-    JsonNode owners =
+    JsonNode tags =
         MAPPER
             .readTree(search("GET", "/%s/_doc/%s".formatted(index, table.getId()), null))
             .path("_source")
-            .path("owners");
-    return StreamSupport.stream(owners.spliterator(), false)
-        .map(o -> o.path("id").asText())
+            .path("tags");
+    return StreamSupport.stream(tags.spliterator(), false)
+        .map(tag -> tag.path("tagFQN").asText())
         .toList();
   }
 
