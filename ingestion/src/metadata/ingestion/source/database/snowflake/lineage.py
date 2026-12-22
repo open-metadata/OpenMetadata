@@ -519,7 +519,10 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
         downstream_entity = self._resolve_snowflake_table(row.downstream_table)
         upstream_entity = self._resolve_snowflake_table(row.upstream_table)
         if downstream_entity is None or upstream_entity is None:
-            if self.graph is not None:
+            # A name that does not parse was never looked up, so it is not known to be absent.
+            if self.graph is not None and all(
+                self._split_snowflake_fqn(name) for name in (row.upstream_table, row.downstream_table)
+            ):
                 self._add_temp_lineage_edge(
                     row.upstream_table, upstream_entity, row.downstream_table, downstream_entity
                 )
@@ -724,7 +727,10 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
             return None
 
     def _lookup_table(self, om_fqn: str) -> Table | None:
-        """`get_by_name` returns None only on a 404; any other failure raises and is not cached."""
+        """
+        `get_by_name` returns None only on a 404; any other failure raises and is not cached.
+        ADR:2026-12-21-snowflake-only-a-404-makes-a-table-a-stitchable-temp-hop
+        """
         if om_fqn not in self._table_cache:
             self._table_cache[om_fqn] = self.metadata.get_by_name(entity=Table, fqn=om_fqn)
         return self._table_cache[om_fqn]

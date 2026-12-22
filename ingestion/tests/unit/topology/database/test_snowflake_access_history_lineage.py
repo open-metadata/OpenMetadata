@@ -1242,6 +1242,25 @@ def test_temp_lineage_skips_rows_whose_table_lookup_failed():
     assert mock_logger.info.call_args.args[-1] == 2
 
 
+def test_temp_lineage_skips_rows_whose_table_name_does_not_parse():
+    """A name that does not split into DB.SCHEMA.TABLE was never looked up, so it is not
+    known to be missing from OpenMetadata and must not become a pass-through."""
+    metadata = _temp_lineage_metadata("DB.S.SRC", "DB.S.TARGET")
+    src = _make_lineage_source(
+        metadata=metadata,
+        rows_by_sql={
+            "ACCESS_HISTORY": [
+                _Row(upstream_table="DB.S.SRC", downstream_table="NOT_QUALIFIED"),
+                _Row(upstream_table="NOT_QUALIFIED", downstream_table="DB.S.TARGET"),
+            ]
+        },
+        temp_lineage=True,
+    )
+
+    assert list(src._yield_combined_access_history()) == []
+    assert src.graph.number_of_edges() == 0
+
+
 def test_temp_lineage_still_emits_resolved_edges_directly():
     """An edge with both ends in OpenMetadata keeps its SQL and column lineage and never enters the graph."""
     metadata = _temp_lineage_metadata("DB.S.SRC", "DB.S.TARGET")

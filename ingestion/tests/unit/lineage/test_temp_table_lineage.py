@@ -241,6 +241,35 @@ class TestGetLineageByGraphWalk:
         assert len(stitched) == expected
         assert stitched[("svc.db.s.M0", "svc.db.s.M1")] == [("svc.db.s.M0", "M1__TMP"), ("M1__TMP", "svc.db.s.M1")]
 
+    def test_routes_from_differently_named_nodes_of_one_table_are_merged(self):
+        """Two queries name the same table `A` and `db.s.A`; both temp routes to B are kept."""
+        graph = nx.DiGraph()
+        graph.add_node("A", fqns=["svc.db.s.A"])
+        graph.add_node("db.s.A", fqns=["svc.db.s.A"])
+        graph.add_node("B", fqns=["svc.db.s.B"])
+        graph.add_edges_from([("A", "T1"), ("T1", "B"), ("db.s.A", "T2"), ("T2", "B")])
+
+        assert _stitched(graph) == {
+            ("svc.db.s.A", "svc.db.s.B"): [
+                ("svc.db.s.A", "T1"),
+                ("T1", "svc.db.s.B"),
+                ("svc.db.s.A", "T2"),
+                ("T2", "svc.db.s.B"),
+            ]
+        }
+
+    def test_one_failing_edge_does_not_stop_the_rest(self):
+        graph = _graph({"A", "B", "C"}, [("A", "T1"), ("T1", "B"), ("C", "T2"), ("T2", "B")])
+        real = _get_lineage_for_path
+
+        def _fail_for_a(**kwargs):
+            if kwargs["from_fqn"] == "svc.db.s.A":
+                raise RuntimeError("boom")
+            return real(**kwargs)
+
+        with patch("metadata.ingestion.lineage.sql_lineage._get_lineage_for_path", side_effect=_fail_for_a):
+            assert set(_stitched(graph)) == {("svc.db.s.C", "svc.db.s.B")}
+
 
 class TestGetLineageByProcedureGraph:
     """Tests for get_lineage_by_procedure_graph function"""

@@ -1157,13 +1157,15 @@ def get_lineage_by_graph(
     """
     Join lineage through tables that are not in OpenMetadata (temporary tables, mostly).
     For every table that is, emit one edge to each table reachable from it through such
-    tables only, with every hop on those paths merged into `tempLineageTables`.
+    tables only, with every hop on those paths merged into `tempLineageTables`. Nodes
+    named differently (`A`, `DB.S.A`) can resolve to the same table, so hops are merged
+    per resolved pair across the whole graph before any edge is emitted.
     """
     if graph is None:
         return
 
     logger.info(f"Processing graph with {graph.number_of_nodes()} nodes and {graph.number_of_edges()} edges")
-    seen_pairs = set()
+    routes: dict[tuple[str, str], tuple[Any, Any, dict[tuple[str, str], None]]] = {}
     for source, from_fqns in graph.nodes(data="fqns"):
         if not from_fqns:
             continue
@@ -1171,26 +1173,32 @@ def get_lineage_by_graph(
         for target in targets:
             hops = _hops_between(graph, source, target, unresolved)
             for from_fqn, to_fqn in itertools.product(from_fqns, graph.nodes[target]["fqns"]):
-                if (from_fqn, to_fqn) in seen_pairs:
-                    continue
-                seen_pairs.add((from_fqn, to_fqn))
-                lineage = _get_lineage_for_path(
-                    from_fqn=from_fqn,
-                    to_fqn=to_fqn,
-                    from_node=source,
-                    current_node=target,
-                    table_chain=[_chain_name(source), _chain_name(target)],
-                    metadata=metadata,
-                    merged_hops=[
-                        TempLineageTable(
-                            fromEntity=from_fqn if hop_from == source else _chain_name(hop_from),
-                            toEntity=to_fqn if hop_to == target else _chain_name(hop_to),
+                _, _, merged = routes.setdefault((from_fqn, to_fqn), (source, target, {}))
+                for hop_from, hop_to in hops:
+                    merged[
+                        (
+                            from_fqn if hop_from == source else _chain_name(hop_from),
+                            to_fqn if hop_to == target else _chain_name(hop_to),
                         )
-                        for hop_from, hop_to in hops
-                    ],
-                )
-                if lineage:
-                    yield lineage
+                    ] = None
+
+    for (from_fqn, to_fqn), (source, target, merged) in routes.items():
+        try:
+            lineage = _get_lineage_for_path(
+                from_fqn=from_fqn,
+                to_fqn=to_fqn,
+                from_node=source,
+                current_node=target,
+                table_chain=[_chain_name(source), _chain_name(target)],
+                metadata=metadata,
+                merged_hops=[TempLineageTable(fromEntity=hop_from, toEntity=hop_to) for hop_from, hop_to in merged],
+            )
+        except Exception as exc:
+            logger.debug(traceback.format_exc())
+            logger.error("Error creating lineage [%s -> %s]: %s", from_fqn, to_fqn, exc)
+            continue
+        if lineage:
+            yield lineage
 
 
 def get_lineage_by_procedure_graph(
