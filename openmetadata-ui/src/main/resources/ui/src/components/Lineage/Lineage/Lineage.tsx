@@ -1930,17 +1930,21 @@ export const Lineage = ({
         (ed) => ed.fromEntity.id === source && ed.toEntity.id === target
       );
 
-      let edgeIndex = -1;
-      if (existingEdge) {
-        edgeIndex = (entityLineage.edges ?? []).indexOf(existingEdge);
-
-        if (pipelineData) {
-          existingEdge.pipeline = pipelineData;
-          existingEdge.pipelineEntityType = pipelineData.type as
-            | EntityType.PIPELINE
-            | EntityType.STORED_PROCEDURE;
-        }
-      }
+      const edgeIndex = existingEdge
+        ? (entityLineage.edges ?? []).indexOf(existingEdge)
+        : -1;
+      // A copy: the stored edge is the cached response's object, which must
+      // not change if the save below fails.
+      const updatedEdge =
+        existingEdge && pipelineData
+          ? {
+              ...existingEdge,
+              pipeline: pipelineData,
+              pipelineEntityType: pipelineData.type as
+                | EntityType.PIPELINE
+                | EntityType.STORED_PROCEDURE,
+            }
+          : existingEdge;
 
       const { newEdge } = getNewLineageConnectionDetails(
         selectedEdge,
@@ -1962,7 +1966,7 @@ export const Lineage = ({
           const newEdges = [...(pre.edges ?? [])];
 
           if (newEdges[edgeIndex]) {
-            newEdges[edgeIndex] = existingEdge as EdgeDetails;
+            newEdges[edgeIndex] = updatedEdge as EdgeDetails;
           }
 
           return {

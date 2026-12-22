@@ -20,10 +20,10 @@ import {
 } from '../lineageAPI';
 
 /**
- * Lineage only changes through an edge edit or an ingestion run, and every edit
- * in the UI calls {@link invalidateLineageQueries}, so 5 minutes of freshness
- * lets a remount (back navigation, Impact Analysis ↔ Lineage) skip the request
- * instead of the repo default staleTime 0, which refetches on every mount.
+ * A remount (back navigation, Impact Analysis ↔ Lineage) within 5 minutes
+ * reuses the response instead of refetching. Lineage edits in the UI call
+ * {@link invalidateLineageQueries}; other changes (an ingestion run, a node's
+ * owner or deletion) show once the window ends: ADR:2026-12-22-lineage-responses-stay-fresh-for-five-minutes.
  * No retry: every caller toasts and falls back on failure, as it did before
  * the cache, and the app default would hold that error back by seconds.
  */
@@ -60,7 +60,9 @@ export const lineagePagingQuery = (params: LineagePagingParams) =>
   });
 
 // Keyed on what the request sends, not the whole config: callers pass their
-// full lineage config, and only these fields reach the server.
+// full lineage config, and only these fields reach the server. Stale at once:
+// it follows test results, which change without a lineage edit. Callers asking
+// at the same time (the table page and its header) still share one request.
 export const dataQualityLineageQuery = ({
   fqn,
   type,
@@ -90,7 +92,7 @@ export const dataQualityLineageQuery = ({
         startTime,
         endTime
       ),
-    staleTime: LINEAGE_STALE_TIME,
+    staleTime: 0,
     retry: false,
   });
 
