@@ -113,6 +113,12 @@ describe('TagSelect', () => {
     expect(chips()).toEqual(['PII']);
   });
 
+  it('renders one chip per id when value repeats an id', () => {
+    render(<Controlled value={['pii', 'pii', 'ghost', 'ghost']} />);
+
+    expect(chips()).toEqual(['PII', 'ghost']);
+  });
+
   it('hides remove and clear controls when disabled', () => {
     render(<Controlled allowClear isDisabled value={['pii']} />);
 

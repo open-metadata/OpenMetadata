@@ -67,7 +67,7 @@ export const TagSelect = ({
   const labelId = useId();
   const hintId = useId();
   const fieldRef = useRef<HTMLDivElement>(null);
-  const selected = value.map(
+  const selected = Array.from(new Set(value)).map(
     (id) => options.find((option) => option.id === id) ?? { id, label: id }
   );
 
