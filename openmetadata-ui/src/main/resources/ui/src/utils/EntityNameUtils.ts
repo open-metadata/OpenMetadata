@@ -31,6 +31,35 @@ export const getEntityName = (entity?: {
   return entity?.displayName || entity?.name || '';
 };
 
+/**
+ * Ingestion stores a column name with keywords in place of the characters a name cannot hold
+ * (`a>b` is stored as `a__reserved__arrow__b`). This turns them back into what the source shows,
+ * for display only: a control character, which has no visible form, shows as a space. Never use
+ * the result as a name, FQN, link or request value.
+ */
+const RESERVED_NAME_KEYWORD =
+  /__reserved__(colon|arrow|quote|newline|carriage_return|tab|x[01][0-9a-f])__/g;
+
+const RESERVED_NAME_CHARACTER: Record<string, string> = {
+  colon: '::',
+  arrow: '>',
+  quote: '"',
+};
+
+export const getReadableColumnName = (name = '') =>
+  name.replace(
+    RESERVED_NAME_KEYWORD,
+    (_, keyword: string) => RESERVED_NAME_CHARACTER[keyword] ?? ' '
+  );
+
+/**
+ * The column's displayName when it has one, else its readable name.
+ */
+export const getColumnDisplayName = (column?: {
+  name?: string;
+  displayName?: string;
+}) => column?.displayName || getReadableColumnName(column?.name);
+
 export const getDomainDisplayName = (
   activeDomainEntityRef?: EntityReference,
   activeDomain?: string
@@ -194,6 +223,14 @@ export const EntityTypeName: Partial<Record<EntityType, string>> = {
   [EntityType.POLICY]: t('label.policy'),
   [EntityType.ROLE]: t('label.role'),
   [EntityType.APPLICATION]: t('label.application'),
+  [EntityType.LLM_MODEL]: t('label.llm-model'),
+  [EntityType.MCP_SERVER]: t('label.mcp-server'),
+  [EntityType.AI_APPLICATION]: t('label.ai-application'),
+  [EntityType.PROMPT_TEMPLATE]: t('label.prompt-template'),
+  [EntityType.CONTEXT_MEMORY]: t('label.memory'),
+  [EntityType.TASK]: t('label.task'),
+  [EntityType.ANNOUNCEMENT]: t('label.announcement'),
+  [EntityType.LEARNING_RESOURCE]: t('label.learning-resource'),
   [EntityType.CLASSIFICATION]: t('label.classification'),
   [EntityType.GLOSSARY]: t('label.glossary'),
   [EntityType.METADATA_SERVICE]: t('label.metadata-service'),
@@ -202,6 +239,7 @@ export const EntityTypeName: Partial<Record<EntityType, string>> = {
   [EntityType.USER]: t('label.user'),
   [EntityType.BOT]: t('label.bot'),
   [EntityType.DATA_INSIGHT_CHART]: t('label.data-insight-chart'),
+  [EntityType.DATA_INSIGHT_CUSTOM_CHART]: t('label.data-insight-chart'),
   [EntityType.KPI]: t('label.kpi'),
   [EntityType.ALERT]: t('label.alert'),
   [EntityType.SUBSCRIPTION]: t('label.subscription'),
@@ -229,6 +267,8 @@ export const EntityTypeName: Partial<Record<EntityType, string>> = {
   ),
   [EntityType.TEST_CASE_RESULT]: t('label.test-case-result'),
   [EntityType.EVENT_SUBSCRIPTION]: t('label.event-subscription'),
+  [EntityType.TEST_DEFINITION]: t('label.test-definition'),
+  [EntityType.INCIDENT]: t('label.incident'),
   [EntityType.LINEAGE_EDGE]: t('label.lineage-edge'),
   [EntityType.WORKFLOW_DEFINITION]: t('label.workflow-definition'),
   [EntityType.SERVICE]: t('label.service'),

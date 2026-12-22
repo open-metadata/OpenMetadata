@@ -39,6 +39,7 @@ import {
   ODCS_WITH_QUALITY_RULES_YAML,
   ODCS_WITH_SLA_YAML,
 } from '../../constant/dataContracts';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import {
   getApiContext,
@@ -58,6 +59,9 @@ import {
 } from '../../utils/odcsImportExport';
 import { clickAndWaitFor } from '../../utils/waitHelpers';
 import { test } from '../fixtures/pages';
+
+const BROWSER_TEST =
+  'src/test/browser/data-contracts/DataContractOdcsImportExport.browser.test.tsx';
 
 test.describe('ODCS Import/Export', { tag: '@import-export' }, () => {
   test.beforeEach(async ({ page }) => {
@@ -171,285 +175,319 @@ test.describe('ODCS Import/Export', { tag: '@import-export' }, () => {
 
   // Invalid file tests using test-data files
 
-  test('Import malformed ODCS YAML from test-data file shows error', async ({
-    page,
-  }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Import malformed ODCS YAML from test-data file shows error',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      await page.getByTestId('import-contract-modal').waitFor();
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'invalid-malformed-yaml.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(ODCS_INVALID_MALFORMED_YAML),
-      });
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'invalid-malformed-yaml.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(ODCS_INVALID_MALFORMED_YAML),
+        });
 
-      // Should show error in validation panel for malformed YAML
-      await expect(page.getByTestId('parse-error-panel')).toBeVisible({
-        timeout: 10000,
-      });
-    } finally {
-      await table.delete(apiContext);
+        // Should show error in validation panel for malformed YAML
+        await expect(page.getByTestId('parse-error-panel')).toBeVisible({
+          timeout: 10000,
+        });
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
-  test('Import ODCS missing apiVersion from test-data file shows error', async ({
-    page,
-  }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Import ODCS missing apiVersion from test-data file shows error',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      await page.getByTestId('import-contract-modal').waitFor();
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'invalid-missing-apiversion.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(ODCS_INVALID_MISSING_APIVERSION_YAML),
-      });
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'invalid-missing-apiversion.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(ODCS_INVALID_MISSING_APIVERSION_YAML),
+        });
 
-      // Should show error in validation panel for missing apiVersion
-      await expect(page.getByTestId('parse-error-panel')).toBeVisible({
-        timeout: 10000,
-      });
-    } finally {
-      await table.delete(apiContext);
+        // Should show error in validation panel for missing apiVersion
+        await expect(page.getByTestId('parse-error-panel')).toBeVisible({
+          timeout: 10000,
+        });
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
-  test('Import ODCS missing status from test-data file shows error', async ({
-    page,
-  }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Import ODCS missing status from test-data file shows error',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      await page.getByTestId('import-contract-modal').waitFor();
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'invalid-missing-status.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(ODCS_INVALID_MISSING_STATUS_YAML),
-      });
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'invalid-missing-status.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(ODCS_INVALID_MISSING_STATUS_YAML),
+        });
 
-      // Should show error in validation panel for missing status
-      await expect(page.getByTestId('parse-error-panel')).toBeVisible({
-        timeout: 10000,
-      });
-    } finally {
-      await table.delete(apiContext);
+        // Should show error in validation panel for missing status
+        await expect(page.getByTestId('parse-error-panel')).toBeVisible({
+          timeout: 10000,
+        });
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
-  test('Import empty ODCS file from test-data shows error', async ({
-    page,
-  }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Import empty ODCS file from test-data shows error',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      await page.getByTestId('import-contract-modal').waitFor();
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'invalid-empty-file.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(ODCS_INVALID_EMPTY_FILE_YAML),
-      });
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'invalid-empty-file.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(ODCS_INVALID_EMPTY_FILE_YAML),
+        });
 
-      // Should show error in validation panel for empty/invalid file
-      await expect(page.getByTestId('parse-error-panel')).toBeVisible({
-        timeout: 10000,
-      });
-    } finally {
-      await table.delete(apiContext);
+        // Should show error in validation panel for empty/invalid file
+        await expect(page.getByTestId('parse-error-panel')).toBeVisible({
+          timeout: 10000,
+        });
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
   // JSON format import tests
 
-  test('Import basic ODCS contract from JSON file', async ({ page }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Import basic ODCS contract from JSON file',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      await page.getByTestId('import-contract-modal').waitFor();
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'valid-basic.json',
-        mimeType: 'application/json',
-        buffer: Buffer.from(ODCS_VALID_BASIC_JSON),
-      });
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'valid-basic.json',
+          mimeType: 'application/json',
+          buffer: Buffer.from(ODCS_VALID_BASIC_JSON),
+        });
 
-      // Wait for file to be parsed
-      await page.getByTestId('file-info-card').waitFor();
+        // Wait for file to be parsed
+        await page.getByTestId('file-info-card').waitFor();
 
-      // Should show validation success for valid JSON
-      await expect(page.getByTestId('odcs-import-summary')).toBeVisible({
-        timeout: 10000,
-      });
+        // Should show validation success for valid JSON
+        await expect(page.getByTestId('odcs-import-summary')).toBeVisible({
+          timeout: 10000,
+        });
 
-      // Close modal
-      await page.getByTestId('cancel-button').click();
-    } finally {
-      await table.delete(apiContext);
+        // Close modal
+        await page.getByTestId('cancel-button').click();
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
-  test('Import malformed JSON shows error', async ({ page }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Import malformed JSON shows error',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      await page.getByTestId('import-contract-modal').waitFor();
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'invalid-malformed.json',
-        mimeType: 'application/json',
-        buffer: Buffer.from(ODCS_INVALID_MALFORMED_JSON),
-      });
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'invalid-malformed.json',
+          mimeType: 'application/json',
+          buffer: Buffer.from(ODCS_INVALID_MALFORMED_JSON),
+        });
 
-      // Should show error in validation panel for malformed JSON
-      await expect(page.getByTestId('parse-error-panel')).toBeVisible({
-        timeout: 10000,
-      });
-    } finally {
-      await table.delete(apiContext);
+        // Should show error in validation panel for malformed JSON
+        await expect(page.getByTestId('parse-error-panel')).toBeVisible({
+          timeout: 10000,
+        });
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
   // Additional invalid file tests
 
-  test('Import ODCS with missing kind shows error', async ({ page }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Import ODCS with missing kind shows error',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      await page.getByTestId('import-contract-modal').waitFor();
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'invalid-missing-kind.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(ODCS_INVALID_MISSING_KIND_YAML),
-      });
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'invalid-missing-kind.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(ODCS_INVALID_MISSING_KIND_YAML),
+        });
 
-      // Should show error for missing kind
-      await expect(page.getByTestId('parse-error-panel')).toBeVisible({
-        timeout: 10000,
-      });
-    } finally {
-      await table.delete(apiContext);
+        // Should show error for missing kind
+        await expect(page.getByTestId('parse-error-panel')).toBeVisible({
+          timeout: 10000,
+        });
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
-  test('Import ODCS with wrong apiVersion shows error', async ({ page }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Import ODCS with wrong apiVersion shows error',
+    migratedTo.split(
+      BROWSER_TEST,
+      'DataContractResourceIT#testValidateODCSYamlBlocksAnUnsupportedVersion'
+    ),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      await page.getByTestId('import-contract-modal').waitFor();
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'invalid-wrong-apiversion.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(ODCS_INVALID_WRONG_APIVERSION_YAML),
-      });
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'invalid-wrong-apiversion.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(ODCS_INVALID_WRONG_APIVERSION_YAML),
+        });
 
-      // An unsupported version is a blocking issue in the import report
-      await expect(page.getByTestId('odcs-import-summary')).toContainText(
-        'Cannot Import',
-        { timeout: 10000 }
-      );
-      await expect(
-        page.getByTestId('odcs-report-blocking-issues')
-      ).toContainText('v1.0.0');
-      await expect(page.getByTestId('import-button')).toBeDisabled();
-    } finally {
-      await table.delete(apiContext);
+        // An unsupported version is a blocking issue in the import report
+        await expect(page.getByTestId('odcs-import-summary')).toContainText(
+          'Cannot Import',
+          { timeout: 10000 }
+        );
+        await expect(
+          page.getByTestId('odcs-report-blocking-issues')
+        ).toContainText('v1.0.0');
+        await expect(page.getByTestId('import-button')).toBeDisabled();
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
-  test('Import ODCS with wrong kind shows error', async ({ page }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Import ODCS with wrong kind shows error',
+    migratedTo.split(
+      BROWSER_TEST,
+      'DataContractResourceIT#testImportODCSWithInvalidKind'
+    ),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      await page.getByTestId('import-contract-modal').waitFor();
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'invalid-wrong-kind.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(ODCS_INVALID_WRONG_KIND_YAML),
-      });
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'invalid-wrong-kind.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(ODCS_INVALID_WRONG_KIND_YAML),
+        });
 
-      // A wrong kind is a blocking issue in the import report
-      await expect(page.getByTestId('odcs-import-summary')).toContainText(
-        'Cannot Import',
-        { timeout: 10000 }
-      );
-      // The published-schema check names the failing path, not the rejected value
-      await expect(
-        page.getByTestId('odcs-report-blocking-issues')
-      ).toContainText('/kind');
-    } finally {
-      await table.delete(apiContext);
+        // A wrong kind is a blocking issue in the import report
+        await expect(page.getByTestId('odcs-import-summary')).toContainText(
+          'Cannot Import',
+          { timeout: 10000 }
+        );
+        // The published-schema check names the failing path, not the rejected value
+        await expect(
+          page.getByTestId('odcs-report-blocking-issues')
+        ).toContainText('/kind');
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
   // Legacy tests using inline constants (kept for backwards compatibility)
 
@@ -473,33 +511,37 @@ test.describe('ODCS Import/Export', { tag: '@import-export' }, () => {
     }
   });
 
-  test('Import malformed ODCS YAML shows error (inline)', async ({ page }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Import malformed ODCS YAML shows error (inline)',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      await page.getByTestId('import-contract-modal').waitFor();
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'malformed.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(ODCS_INVALID_MALFORMED_YAML),
-      });
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'malformed.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(ODCS_INVALID_MALFORMED_YAML),
+        });
 
-      // Should show error in validation panel for malformed YAML
-      await expect(page.getByTestId('parse-error-panel')).toBeVisible({
-        timeout: 15000,
-      });
-    } finally {
-      await table.delete(apiContext);
+        // Should show error in validation panel for malformed YAML
+        await expect(page.getByTestId('parse-error-panel')).toBeVisible({
+          timeout: 15000,
+        });
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
   test('Export ODCS YAML and verify download', async ({ page }) => {
     const table = new TableClass();
@@ -731,102 +773,110 @@ test.describe('ODCS Import/Export', { tag: '@import-export' }, () => {
     }
   });
 
-  test('Import modal shows merge/replace options for existing contract', async ({
-    page,
-  }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Import modal shows merge/replace options for existing contract',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      // First import a contract
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await importODCSYaml(page, ODCS_VALID_BASIC_YAML, 'initial.yaml');
+      try {
+        // First import a contract
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await importODCSYaml(page, ODCS_VALID_BASIC_YAML, 'initial.yaml');
 
-      await expect(page.getByTestId('contract-title')).toBeVisible();
+        await expect(page.getByTestId('contract-title')).toBeVisible();
 
-      // Open import modal again
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+        // Open import modal again
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      // Wait for modal
-      await page.getByTestId('import-contract-modal').waitFor();
+        // Wait for modal
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      // Upload a file
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'test.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(ODCS_VALID_FULL_YAML),
-      });
+        // Upload a file
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'test.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(ODCS_VALID_FULL_YAML),
+        });
 
-      // Wait for file to be parsed
-      await page.getByTestId('file-info-card').waitFor();
+        // Wait for file to be parsed
+        await page.getByTestId('file-info-card').waitFor();
 
-      // Verify merge/replace options are shown
-      await expect(page.getByTestId('existing-contract-warning')).toBeVisible();
-      await expect(page.getByTestId('import-mode-merge')).toBeVisible();
-      await expect(page.getByTestId('import-mode-replace')).toBeVisible();
+        // Verify merge/replace options are shown
+        await expect(
+          page.getByTestId('existing-contract-warning')
+        ).toBeVisible();
+        await expect(page.getByTestId('import-mode-merge')).toBeVisible();
+        await expect(page.getByTestId('import-mode-replace')).toBeVisible();
 
-      // Verify merge is selected by default
-      await expect(
-        page.locator('input[type="radio"][value="merge"]')
-      ).toBeChecked();
+        // Verify merge is selected by default
+        await expect(
+          page.locator('input[type="radio"][value="merge"]')
+        ).toBeChecked();
 
-      // Close modal
-      await page
-        .getByTestId('cancel-button')
-        .filter({ hasText: /cancel/i })
-        .click();
-    } finally {
-      await table.delete(apiContext);
+        // Close modal
+        await page
+          .getByTestId('cancel-button')
+          .filter({ hasText: /cancel/i })
+          .click();
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
-  test('Import modal shows contract preview', async ({ page }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Import modal shows contract preview',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      // Wait for modal
-      await page.getByTestId('import-contract-modal').waitFor();
+        // Wait for modal
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      // Upload full contract
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'full-contract.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(ODCS_VALID_FULL_YAML),
-      });
+        // Upload full contract
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'full-contract.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(ODCS_VALID_FULL_YAML),
+        });
 
-      // Wait for preview
-      await page.getByTestId('file-info-card').waitFor({
-        state: 'visible',
-      });
+        // Wait for preview
+        await page.getByTestId('file-info-card').waitFor({
+          state: 'visible',
+        });
 
-      // Verify preview shows contract details
-      await expect(page.locator('text=Contract Preview')).toBeVisible();
-      await expect(
-        page.locator('text=Customer Analytics Full Contract')
-      ).toBeVisible();
-      await expect(page.locator('text=2.1.0')).toBeVisible();
-      await expect(page.locator('text=active')).toBeVisible();
+        // Verify preview shows contract details
+        await expect(page.locator('text=Contract Preview')).toBeVisible();
+        await expect(
+          page.locator('text=Customer Analytics Full Contract')
+        ).toBeVisible();
+        await expect(page.locator('text=2.1.0')).toBeVisible();
+        await expect(page.locator('text=active')).toBeVisible();
 
-      // Close modal
-      await page
-        .getByTestId('cancel-button')
-        .filter({ hasText: /cancel/i })
-        .click();
-    } finally {
-      await table.delete(apiContext);
+        // Close modal
+        await page
+          .getByTestId('cancel-button')
+          .filter({ hasText: /cancel/i })
+          .click();
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
   // ODCS Import -> OpenMetadata Export Tests
 
@@ -1266,308 +1316,332 @@ test.describe('ODCS Import/Export', { tag: '@import-export' }, () => {
 
   // Error Handling Tests
 
-  test('Import invalid ODCS missing required fields shows error', async ({
-    page,
-  }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Import invalid ODCS missing required fields shows error',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    const invalidYaml = `apiVersion: v3.1.0
+      const invalidYaml = `apiVersion: v3.1.0
 kind: DataContract
 name: Missing Status Contract
 version: "1.0.0"`;
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      // Wait for modal
-      await page.getByTestId('import-contract-modal').waitFor();
+        // Wait for modal
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      // Upload invalid file
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'invalid.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(invalidYaml),
-      });
+        // Upload invalid file
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'invalid.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(invalidYaml),
+        });
 
-      // Wait for error in validation panel
-      await expect(page.getByTestId('parse-error-panel')).toBeVisible({
-        timeout: 10000,
-      });
+        // Wait for error in validation panel
+        await expect(page.getByTestId('parse-error-panel')).toBeVisible({
+          timeout: 10000,
+        });
 
-      // Verify import button is disabled
-      const importButton = page.getByTestId('import-button');
+        // Verify import button is disabled
+        const importButton = page.getByTestId('import-button');
 
-      await expect(importButton).toBeDisabled();
+        await expect(importButton).toBeDisabled();
 
-      // Close modal
-      await page
-        .getByTestId('cancel-button')
-        .filter({ hasText: /cancel/i })
-        .click();
-    } finally {
-      await table.delete(apiContext);
+        // Close modal
+        await page
+          .getByTestId('cancel-button')
+          .filter({ hasText: /cancel/i })
+          .click();
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
-  test('Import button disabled for empty/invalid file', async ({ page }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Import button disabled for empty/invalid file',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      // Wait for modal
-      await page.getByTestId('import-contract-modal').waitFor();
+        // Wait for modal
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      // Verify import button is disabled initially (no file selected)
-      const importButton = page.getByTestId('import-button');
+        // Verify import button is disabled initially (no file selected)
+        const importButton = page.getByTestId('import-button');
 
-      await expect(importButton).toBeDisabled();
+        await expect(importButton).toBeDisabled();
 
-      // Close modal
-      await page
-        .getByTestId('cancel-button')
-        .filter({ hasText: /cancel/i })
-        .click();
-    } finally {
-      await table.delete(apiContext);
+        // Close modal
+        await page
+          .getByTestId('cancel-button')
+          .filter({ hasText: /cancel/i })
+          .click();
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
   // Schema Validation Tests
 
-  test('Schema validation shows warning when fields do not exist in entity', async ({
-    page,
-  }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Schema validation shows warning when fields do not exist in entity',
+    migratedTo.split(
+      BROWSER_TEST,
+      'DataContractResourceIT#testValidateODCSYamlBlocksColumnsTheTableDoesNotHave'
+    ),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      await page.getByTestId('import-contract-modal').waitFor();
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'invalid-schema-fields.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(ODCS_INVALID_SCHEMA_FIELDS_YAML),
-      });
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'invalid-schema-fields.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(ODCS_INVALID_SCHEMA_FIELDS_YAML),
+        });
 
-      // Wait for file to be parsed and preview to show
-      await page.getByTestId('file-info-card').waitFor();
+        // Wait for file to be parsed and preview to show
+        await page.getByTestId('file-info-card').waitFor();
 
-      // Columns the table does not have are blocking issues in the import report
-      const blockingIssues = page.getByTestId('odcs-report-blocking-issues');
+        // Columns the table does not have are blocking issues in the import report
+        const blockingIssues = page.getByTestId('odcs-report-blocking-issues');
 
-      await expect(blockingIssues).toContainText('customers', {
-        timeout: 15000,
-      });
-      await expect(blockingIssues).toContainText('orders');
+        await expect(blockingIssues).toContainText('customers', {
+          timeout: 15000,
+        });
+        await expect(blockingIssues).toContainText('orders');
 
-      // Close modal
-      await page
-        .getByTestId('cancel-button')
-        .filter({ hasText: /cancel/i })
-        .click();
-    } finally {
-      await table.delete(apiContext);
+        // Close modal
+        await page
+          .getByTestId('cancel-button')
+          .filter({ hasText: /cancel/i })
+          .click();
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
-  test('Import button disabled when schema validation fails', async ({
-    page,
-  }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Import button disabled when schema validation fails',
+    migratedTo.split(
+      BROWSER_TEST,
+      'DataContractResourceIT#testValidateODCSYamlBlocksColumnsTheTableDoesNotHave'
+    ),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      await page.getByTestId('import-contract-modal').waitFor();
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'invalid-schema-fields.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(ODCS_INVALID_SCHEMA_FIELDS_YAML),
-      });
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'invalid-schema-fields.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(ODCS_INVALID_SCHEMA_FIELDS_YAML),
+        });
 
-      await expect(page.getByTestId('odcs-import-summary')).toContainText(
-        'Cannot Import',
-        { timeout: 15000 }
-      );
+        await expect(page.getByTestId('odcs-import-summary')).toContainText(
+          'Cannot Import',
+          { timeout: 15000 }
+        );
 
-      // Verify import button is disabled
-      const importButton = page.getByTestId('import-button');
+        // Verify import button is disabled
+        const importButton = page.getByTestId('import-button');
 
-      await expect(importButton).toBeDisabled();
+        await expect(importButton).toBeDisabled();
 
-      // Close modal
-      await page
-        .getByTestId('cancel-button')
-        .filter({ hasText: /cancel/i })
-        .click();
-    } finally {
-      await table.delete(apiContext);
+        // Close modal
+        await page
+          .getByTestId('cancel-button')
+          .filter({ hasText: /cancel/i })
+          .click();
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
-  test('Schema validation shows loading state during validation', async ({
-    page,
-  }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Schema validation shows loading state during validation',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      await page.getByTestId('import-contract-modal').waitFor();
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      // Start file upload and immediately check for loading state
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'valid-basic.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(ODCS_VALID_BASIC_YAML),
-      });
+        // Start file upload and immediately check for loading state
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'valid-basic.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(ODCS_VALID_BASIC_YAML),
+        });
 
-      // Wait for file to be parsed and preview to show
-      await page.getByTestId('file-info-card').waitFor();
+        // Wait for file to be parsed and preview to show
+        await page.getByTestId('file-info-card').waitFor();
 
-      // Wait for validation to complete - should show success
-      await expect(page.getByTestId('odcs-import-summary')).toBeVisible({
-        timeout: 15000,
-      });
+        // Wait for validation to complete - should show success
+        await expect(page.getByTestId('odcs-import-summary')).toBeVisible({
+          timeout: 15000,
+        });
 
-      // Import button should be enabled for valid contracts without schema
-      const importButton = page.getByTestId('import-button');
+        // Import button should be enabled for valid contracts without schema
+        const importButton = page.getByTestId('import-button');
 
-      await expect(importButton).toBeEnabled({ timeout: 10000 });
+        await expect(importButton).toBeEnabled({ timeout: 10000 });
 
-      // Close modal
-      await page
-        .getByTestId('cancel-button')
-        .filter({ hasText: /cancel/i })
-        .click();
-    } finally {
-      await table.delete(apiContext);
+        // Close modal
+        await page
+          .getByTestId('cancel-button')
+          .filter({ hasText: /cancel/i })
+          .click();
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
-  test('Schema validation passes for contract without schema definition', async ({
-    page,
-  }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Schema validation passes for contract without schema definition',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      await page.getByTestId('import-contract-modal').waitFor();
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'valid-full.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(ODCS_VALID_FULL_YAML),
-      });
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'valid-full.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(ODCS_VALID_FULL_YAML),
+        });
 
-      // Wait for file to be parsed and preview to show
-      await page.getByTestId('file-info-card').waitFor();
+        // Wait for file to be parsed and preview to show
+        await page.getByTestId('file-info-card').waitFor();
 
-      // Wait for validation to complete - should show success
-      await expect(page.getByTestId('odcs-import-summary')).toBeVisible({
-        timeout: 15000,
-      });
+        // Wait for validation to complete - should show success
+        await expect(page.getByTestId('odcs-import-summary')).toBeVisible({
+          timeout: 15000,
+        });
 
-      // Import button should be enabled (no schema means no schema validation errors)
-      const importButton = page.getByTestId('import-button');
+        // Import button should be enabled (no schema means no schema validation errors)
+        const importButton = page.getByTestId('import-button');
 
-      await expect(importButton).toBeEnabled({ timeout: 10000 });
+        await expect(importButton).toBeEnabled({ timeout: 10000 });
 
-      // Nothing blocks the import
-      await expect(
-        page.getByTestId('odcs-report-blocking-issues')
-      ).not.toBeVisible();
+        // Nothing blocks the import
+        await expect(
+          page.getByTestId('odcs-report-blocking-issues')
+        ).not.toBeVisible();
 
-      // Close modal
-      await page
-        .getByTestId('cancel-button')
-        .filter({ hasText: /cancel/i })
-        .click();
-    } finally {
-      await table.delete(apiContext);
+        // Close modal
+        await page
+          .getByTestId('cancel-button')
+          .filter({ hasText: /cancel/i })
+          .click();
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
   // Multi-Object ODCS Contract Tests
 
-  test('Multi-object ODCS contract shows object selector', async ({ page }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Multi-object ODCS contract shows object selector',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      await page.getByTestId('import-contract-modal').waitFor();
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'valid-multi-object.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(ODCS_VALID_MULTI_OBJECT_YAML),
-      });
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'valid-multi-object.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(ODCS_VALID_MULTI_OBJECT_YAML),
+        });
 
-      // Wait for file to be parsed and object selector to show
-      await page.getByTestId('file-info-card').waitFor();
+        // Wait for file to be parsed and object selector to show
+        await page.getByTestId('file-info-card').waitFor();
 
-      // Verify object selector section is visible for multi-object contract
-      await expect(page.getByTestId('object-selector-section')).toBeVisible({
-        timeout: 10000,
-      });
+        // Verify object selector section is visible for multi-object contract
+        await expect(page.getByTestId('object-selector-section')).toBeVisible({
+          timeout: 10000,
+        });
 
-      // Verify the info message about multiple objects
-      await expect(
-        page.getByTestId('multi-object-contract-detected')
-      ).toBeVisible();
+        // Verify the info message about multiple objects
+        await expect(
+          page.getByTestId('multi-object-contract-detected')
+        ).toBeVisible();
 
-      // Verify import button is disabled until an object is selected
-      const importButton = page.getByTestId('import-button');
-      await expect(importButton).toBeDisabled();
+        // Verify import button is disabled until an object is selected
+        const importButton = page.getByTestId('import-button');
+        await expect(importButton).toBeDisabled();
 
-      // Close modal
-      await page
-        .getByTestId('cancel-button')
-        .filter({ hasText: /cancel/i })
-        .click();
-    } finally {
-      await table.delete(apiContext);
+        // Close modal
+        await page
+          .getByTestId('cancel-button')
+          .filter({ hasText: /cancel/i })
+          .click();
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
   test('Multi-object ODCS contract - selecting object enables import and completes import', async ({
     page,
@@ -1636,103 +1710,107 @@ version: "1.0.0"`;
     }
   });
 
-  test('Multi-object ODCS contract - object selector shows all schema objects', async ({
-    page,
-  }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Multi-object ODCS contract - object selector shows all schema objects',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      await page.getByTestId('import-contract-modal').waitFor();
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'valid-multi-object.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(ODCS_VALID_MULTI_OBJECT_YAML),
-      });
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'valid-multi-object.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(ODCS_VALID_MULTI_OBJECT_YAML),
+        });
 
-      await page
-        .getByTestId('file-info-card')
-        .waitFor({ timeout: ACTION_TIMEOUT });
-      await expect(page.getByTestId('object-selector-section')).toBeVisible({
-        timeout: ACTION_TIMEOUT,
-      });
+        await page
+          .getByTestId('file-info-card')
+          .waitFor({ timeout: ACTION_TIMEOUT });
+        await expect(page.getByTestId('object-selector-section')).toBeVisible({
+          timeout: ACTION_TIMEOUT,
+        });
 
-      // Open the dropdown to see all options
-      await page
-        .getByTestId('schema-object-select')
-        .waitFor({ state: 'visible' });
-      await page.getByTestId('schema-object-select').click();
+        // Open the dropdown to see all options
+        await page
+          .getByTestId('schema-object-select')
+          .waitFor({ state: 'visible' });
+        await page.getByTestId('schema-object-select').click();
 
-      // Verify all three objects from the multi-object YAML are listed
-      await expect(
-        page.getByTestId('schema-object-option-customers')
-      ).toBeVisible();
-      await expect(
-        page.getByTestId('schema-object-option-orders')
-      ).toBeVisible();
-      await expect(
-        page.getByTestId('schema-object-option-products')
-      ).toBeVisible();
+        // Verify all three objects from the multi-object YAML are listed
+        await expect(
+          page.getByTestId('schema-object-option-customers')
+        ).toBeVisible();
+        await expect(
+          page.getByTestId('schema-object-option-orders')
+        ).toBeVisible();
+        await expect(
+          page.getByTestId('schema-object-option-products')
+        ).toBeVisible();
 
-      // Close dropdown by clicking elsewhere
-      await page.locator('body').click();
+        // Close dropdown by clicking elsewhere
+        await page.locator('body').click();
 
-      // Close modal
-      await page
-        .getByTestId('cancel-button')
-        .filter({ hasText: /cancel/i })
-        .click();
-    } finally {
-      await table.delete(apiContext);
+        // Close modal
+        await page
+          .getByTestId('cancel-button')
+          .filter({ hasText: /cancel/i })
+          .click();
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
-  test('Single-object ODCS contract does not show object selector', async ({
-    page,
-  }) => {
-    const table = new TableClass();
-    const { apiContext } = await getApiContext(page);
-    await table.create(apiContext);
+  test(
+    'Single-object ODCS contract does not show object selector',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const table = new TableClass();
+      const { apiContext } = await getApiContext(page);
+      await table.create(apiContext);
 
-    try {
-      await navigateToContractTab(page, table);
-      await openODCSImportDropdown(page);
-      await clickImportODCSButton(page);
+      try {
+        await navigateToContractTab(page, table);
+        await openODCSImportDropdown(page);
+        await clickImportODCSButton(page);
 
-      await page.getByTestId('import-contract-modal').waitFor();
+        await page.getByTestId('import-contract-modal').waitFor();
 
-      // Use a single-object contract (valid-full.yaml has one schema object)
-      const fileInput = page.getByTestId('file-upload-input');
-      await fileInput.setInputFiles({
-        name: 'valid-full.yaml',
-        mimeType: 'application/yaml',
-        buffer: Buffer.from(ODCS_VALID_FULL_YAML),
-      });
+        // Use a single-object contract (valid-full.yaml has one schema object)
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'valid-full.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(ODCS_VALID_FULL_YAML),
+        });
 
-      // Wait for file to be parsed
-      await page.getByTestId('file-info-card').waitFor();
+        // Wait for file to be parsed
+        await page.getByTestId('file-info-card').waitFor();
 
-      // Verify object selector is NOT visible for single-object contract
-      await expect(
-        page.getByTestId('object-selector-section')
-      ).not.toBeVisible();
+        // Verify object selector is NOT visible for single-object contract
+        await expect(
+          page.getByTestId('object-selector-section')
+        ).not.toBeVisible();
 
-      // Close modal
-      await page
-        .getByTestId('cancel-button')
-        .filter({ hasText: /cancel/i })
-        .click();
-    } finally {
-      await table.delete(apiContext);
+        // Close modal
+        await page
+          .getByTestId('cancel-button')
+          .filter({ hasText: /cancel/i })
+          .click();
+      } finally {
+        await table.delete(apiContext);
+      }
     }
-  });
+  );
 
   test('Import ODCS, modify via UI, export and verify changes', async ({
     page,
@@ -1874,11 +1952,8 @@ version: "1.0.0"`;
       // Navigate to SLA tab
       await page.getByRole('tab', { name: 'SLA' }).click();
 
-      // Update refresh frequency from 12 to 48 hours
-      await page
-        .getByTestId('refresh-frequency-interval-input')
-        .locator('input')
-        .clear();
+      // Update refresh frequency from 12 to 48 hours. fill() replaces the value in one
+      // edit; clearing first empties the interval, which also resets the unit.
       await page
         .getByTestId('refresh-frequency-interval-input')
         .locator('input')
@@ -1966,7 +2041,7 @@ version: "1.0.0"`;
       await expect(markdownParser).toBeVisible();
 
       // Click "more" button to expand the full description if it exists
-      const moreButton = page.getByRole('button', { name: 'more' });
+      const moreButton = page.getByTestId('read-more-button');
       if (await moreButton.isVisible()) {
         await moreButton.click();
       }

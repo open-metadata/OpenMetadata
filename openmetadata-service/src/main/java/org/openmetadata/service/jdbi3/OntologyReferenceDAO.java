@@ -98,55 +98,169 @@ public interface OntologyReferenceDAO {
 
   @SqlQuery(
       "SELECT * FROM ontology_reference WHERE ontologyId = :ontologyId AND iriHash IN (<iriHashes>) "
-          + "ORDER BY sourceType, sourceId, role LIMIT :limit FOR UPDATE")
+          + "ORDER BY sourceType, sourceId, role LIMIT :limit")
   @RegisterRowMapper(ReferenceMapper.class)
-  List<OntologyReference> referencingForUpdate(
+  List<OntologyReference> referencing(
       @BindUUID("ontologyId") UUID ontologyId,
       @BindList("iriHashes") List<String> iriHashes,
       @Bind("limit") int limit);
 
+  String REF_MYSQL = "FROM ontology_reference r FORCE INDEX (ontology_reference_target_index) ";
+  String SIBLINGS_SELECT = "SELECT p.json ";
+  String SIBLINGS_FROM_PG = "FROM ontology_property_entity p JOIN ontology_reference r ";
+  String SIBLINGS_FROM_MYSQL = REF_MYSQL + "STRAIGHT_JOIN ontology_property_entity p ";
+  String SIBLINGS_JOIN_ON =
+      "ON r.sourceId = p.id AND r.ontologyId = p.ontologyId "
+          + "WHERE p.ontologyId = :ontologyId AND p.deleted = FALSE AND ";
+  String SIBLINGS_WHERE =
+      " AND r.sourceType = 'ontologyProperty' AND r.role = 'DOMAIN' AND r.iriHash IN (<iriHashes>) "
+          + "ORDER BY p.id LIMIT :limit";
+
+  /**
+   * The undeleted properties flagged as a display name whose domain includes one of the classes,
+   * in one read, whatever else references those classes. A property with several matching domain
+   * classes comes back once per match, and the caller drops the repeats.
+   */
+  // Two pins keep the read inside the ontology's rows on MySQL: the target index starts with
+  // ontologyId and STRAIGHT_JOIN drives from ontology_reference so MySQL does not scan every
+  // ontology's entity table. Callers run at READ COMMITTED under the ontology_state lock, so
+  // plain SELECTs read the latest committed rows without secondary-index gap locks.
+  @ConnectionAwareSqlQuery(
+      value =
+          SIBLINGS_SELECT
+              + SIBLINGS_FROM_MYSQL
+              + SIBLINGS_JOIN_ON
+              + "JSON_UNQUOTE(JSON_EXTRACT(p.json, '$.isDisplayName')) = 'true'"
+              + SIBLINGS_WHERE,
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          SIBLINGS_SELECT
+              + SIBLINGS_FROM_PG
+              + SIBLINGS_JOIN_ON
+              + "p.json ->> 'isDisplayName' = 'true'"
+              + SIBLINGS_WHERE,
+      connectionType = POSTGRES)
+  List<String> displayNameSiblings(
+      @BindUUID("ontologyId") UUID ontologyId,
+      @BindList("iriHashes") List<String> iriHashes,
+      @Bind("limit") int limit);
+
+  String SHAPES_NAMING_TAIL =
+      "ON r.sourceId = s.id AND r.ontologyId = s.ontologyId "
+          + "WHERE r.ontologyId = :ontologyId AND s.ontologyId = :ontologyId AND s.deleted = FALSE "
+          + "AND r.sourceType = 'ontologyShape' AND r.iriHash = :iriHash "
+          + "ORDER BY s.name, s.id LIMIT :limit <locking>";
+
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT s.name "
+              + REF_MYSQL
+              + "STRAIGHT_JOIN ontology_shape_entity s "
+              + SHAPES_NAMING_TAIL,
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT s.name FROM ontology_shape_entity s JOIN ontology_reference r "
+              + SHAPES_NAMING_TAIL,
+      connectionType = POSTGRES)
+  List<String> shapesNaming(
+      @BindUUID("ontologyId") UUID ontologyId,
+      @Bind("iriHash") String iriHash,
+      @Bind("limit") int limit,
+      @Define("locking") String locking);
+
   @SqlQuery(
-      "SELECT a.json FROM ontology_axiom_entity a JOIN ontology_reference r "
-          + "ON r.sourceId = a.id AND r.ontologyId = a.ontologyId "
-          + "WHERE a.ontologyId = :ontologyId AND a.deleted = FALSE AND a.axiomType = 'SUBCLASS_OF' "
-          + "AND r.sourceType = 'ontologyAxiom' AND r.role = 'AXIOM_SUBJECT' AND r.iriHash IN (<iriHashes>) "
-          + "ORDER BY a.name, a.id LIMIT :limit <locking>")
+      "SELECT s.json FROM ontology_shape_entity s JOIN ontology_reference r "
+          + "ON r.sourceId = s.id AND r.ontologyId = s.ontologyId "
+          + "WHERE s.ontologyId = :ontologyId AND s.deleted = FALSE "
+          + "AND r.sourceType = 'ontologyShape' AND r.role = 'CLASS_EXPRESSION' "
+          + "AND r.iriHash = :iriHash ORDER BY s.name, s.id LIMIT :limit")
+  List<String> shapesNamingClass(
+      @BindUUID("ontologyId") UUID ontologyId,
+      @Bind("iriHash") String iriHash,
+      @Bind("limit") int limit);
+
+  String AXIOMS_MYSQL_FROM =
+      "SELECT a.json " + REF_MYSQL + "STRAIGHT_JOIN ontology_axiom_entity a ";
+  String AXIOMS_PG_FROM = "SELECT a.json FROM ontology_axiom_entity a JOIN ontology_reference r ";
+  String AXIOMS_JOIN_ON =
+      "ON r.sourceId = a.id AND r.ontologyId = a.ontologyId "
+          + "WHERE r.ontologyId = :ontologyId AND a.ontologyId = :ontologyId AND a.deleted = FALSE ";
+  String AXIOMS_SUBJECT_TAIL =
+      "AND r.sourceType = 'ontologyAxiom' AND r.role = 'AXIOM_SUBJECT' AND r.iriHash IN (<iriHashes>) "
+          + "ORDER BY a.name, a.id LIMIT :limit <locking>";
+
+  @ConnectionAwareSqlQuery(
+      value =
+          AXIOMS_MYSQL_FROM
+              + AXIOMS_JOIN_ON
+              + "AND a.axiomType = 'SUBCLASS_OF' "
+              + AXIOMS_SUBJECT_TAIL,
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          AXIOMS_PG_FROM
+              + AXIOMS_JOIN_ON
+              + "AND a.axiomType = 'SUBCLASS_OF' "
+              + AXIOMS_SUBJECT_TAIL,
+      connectionType = POSTGRES)
   List<String> ancestors(
       @BindUUID("ontologyId") UUID ontologyId,
       @BindList("iriHashes") List<String> iriHashes,
       @Bind("limit") int limit,
       @Define("locking") String locking);
 
-  @SqlQuery(
-      "SELECT a.json FROM ontology_axiom_entity a JOIN ontology_reference r "
-          + "ON r.sourceId = a.id AND r.ontologyId = a.ontologyId "
-          + "WHERE a.ontologyId = :ontologyId AND a.deleted = FALSE AND a.axiomType = 'DISJOINT_WITH' "
-          + "AND r.sourceType = 'ontologyAxiom' AND r.role = 'AXIOM_SUBJECT' AND r.iriHash IN (<iriHashes>) "
-          + "ORDER BY a.name, a.id LIMIT :limit <locking>")
+  @ConnectionAwareSqlQuery(
+      value =
+          AXIOMS_MYSQL_FROM
+              + AXIOMS_JOIN_ON
+              + "AND a.axiomType = 'DISJOINT_WITH' "
+              + AXIOMS_SUBJECT_TAIL,
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          AXIOMS_PG_FROM
+              + AXIOMS_JOIN_ON
+              + "AND a.axiomType = 'DISJOINT_WITH' "
+              + AXIOMS_SUBJECT_TAIL,
+      connectionType = POSTGRES)
   List<String> disjointAxioms(
       @BindUUID("ontologyId") UUID ontologyId,
       @BindList("iriHashes") List<String> iriHashes,
       @Bind("limit") int limit,
       @Define("locking") String locking);
 
-  @SqlQuery(
-      "SELECT a.json FROM ontology_axiom_entity a JOIN ontology_reference r "
-          + "ON r.sourceId = a.id AND r.ontologyId = a.ontologyId "
-          + "WHERE a.ontologyId = :ontologyId AND a.deleted = FALSE "
-          + "AND r.sourceType = 'ontologyAxiom' AND r.role = 'AXIOM_SUBJECT' AND r.iriHash IN (<iriHashes>) "
-          + "ORDER BY a.name, a.id LIMIT :limit <locking>")
+  @ConnectionAwareSqlQuery(
+      value = AXIOMS_MYSQL_FROM + AXIOMS_JOIN_ON + AXIOMS_SUBJECT_TAIL,
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value = AXIOMS_PG_FROM + AXIOMS_JOIN_ON + AXIOMS_SUBJECT_TAIL,
+      connectionType = POSTGRES)
   List<String> axiomsOfSubjects(
       @BindUUID("ontologyId") UUID ontologyId,
       @BindList("iriHashes") List<String> iriHashes,
       @Bind("limit") int limit,
       @Define("locking") String locking);
 
-  @SqlQuery(
-      "SELECT p.json FROM ontology_property_entity p JOIN ontology_reference r "
-          + "ON r.sourceId = p.id AND r.ontologyId = p.ontologyId "
-          + "WHERE p.ontologyId = :ontologyId AND p.deleted = FALSE "
+  String INCOMING_INVERSES_TAIL =
+      "ON r.sourceId = p.id AND r.ontologyId = p.ontologyId "
+          + "WHERE r.ontologyId = :ontologyId AND p.ontologyId = :ontologyId AND p.deleted = FALSE "
           + "AND r.sourceType = 'ontologyProperty' AND r.role = 'INVERSE' AND r.iriHash IN (<iriHashes>) "
-          + "ORDER BY p.name, p.id LIMIT :limit <locking>")
+          + "ORDER BY p.name, p.id LIMIT :limit <locking>";
+
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT p.json "
+              + REF_MYSQL
+              + "STRAIGHT_JOIN ontology_property_entity p "
+              + INCOMING_INVERSES_TAIL,
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT p.json FROM ontology_property_entity p JOIN ontology_reference r "
+              + INCOMING_INVERSES_TAIL,
+      connectionType = POSTGRES)
   List<String> incomingInverses(
       @BindUUID("ontologyId") UUID ontologyId,
       @BindList("iriHashes") List<String> iriHashes,

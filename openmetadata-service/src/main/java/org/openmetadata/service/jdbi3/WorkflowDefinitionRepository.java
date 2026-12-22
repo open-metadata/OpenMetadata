@@ -40,10 +40,12 @@ import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.BatchExecutionPlan;
 import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
+import org.openmetadata.service.governance.workflows.LifecycleTransitionRules;
 import org.openmetadata.service.governance.workflows.SinkEntityTypeRule;
 import org.openmetadata.service.governance.workflows.Workflow;
 import org.openmetadata.service.governance.workflows.WorkflowExpressionValidator;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.WorkflowTriggeringBots;
 import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
 import org.openmetadata.service.resources.governance.WorkflowDefinitionResource;
 import org.openmetadata.service.secrets.WorkflowSinkSecrets;
@@ -153,11 +155,53 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
   @Override
   protected void postDelete(WorkflowDefinition entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
-    WorkflowHandler.getInstance().deleteWorkflowDefinition(entity);
+    if (hardDelete) {
+      WorkflowHandler.getInstance().deleteWorkflowDefinition(entity);
+    } else {
+      stopNewRuns(entity);
+    }
     GovernanceApprovalRegistry.invalidate();
     ChangeRequestService.cancelAllForWorkflow(
         entity.getId(), "Approval workflow %s was deleted".formatted(entity.getName()));
     EntityStatusWorkflows.invalidate();
+  }
+
+  @Override
+  protected void postRestore(WorkflowDefinition entity) {
+    super.postRestore(entity);
+    if (entity != null) {
+      startNewRunsAgain(entity);
+      GovernanceApprovalRegistry.invalidate();
+      EntityStatusWorkflows.invalidate();
+    }
+  }
+
+  // A soft delete keeps the deployed workflow while runs it already started are open, so they can
+  // still finish; with none open it undeploys, as before, and a restore deploys it again. Only a
+  // hard delete removes open runs
+  // (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
+  private static void stopNewRuns(WorkflowDefinition entity) {
+    WorkflowHandler handler = WorkflowHandler.getInstance();
+    if (handler.hasOpenRuns(entity.getName())) {
+      try {
+        handler.suspendWorkflow(entity.getName());
+      } catch (IllegalArgumentException notDeployed) {
+        LOG.debug("Workflow '{}' was never deployed; nothing to suspend", entity.getName());
+      }
+    } else {
+      handler.deleteWorkflowDefinition(entity);
+    }
+  }
+
+  // A restored workflow takes new runs again unless it was suspended before it was deleted. One
+  // soft-deleted by an earlier server lost its deployment, so it is deployed again.
+  private static void startNewRunsAgain(WorkflowDefinition entity) {
+    WorkflowHandler handler = WorkflowHandler.getInstance();
+    if (!handler.isDeployed(entity)) {
+      handler.deploy(new Workflow(entity));
+    } else if (!Boolean.TRUE.equals(entity.getSuspended())) {
+      handler.resumeWorkflow(entity.getName());
+    }
   }
 
   @Override
@@ -215,6 +259,7 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     updated.setSuspended(original.getSuspended());
     WorkflowDefinitionMasker.restoreMaskedSecrets(original, updated);
     if (operation != Operation.SOFT_DELETE) {
+      requireNewTriggeringBotsAllowed(original, updated);
       WorkflowDefinitionSecretGuards.requireNoMaskedSecrets(updated);
       WorkflowDefinitionSecretGuards.requireStoredEncryptedSecrets(original, updated);
     }
@@ -226,6 +271,28 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
       validateRecognizerFeedbackInputNamespaceMap(updated);
     }
     return new WorkflowDefinitionRepository.WorkflowDefinitionUpdater(original, updated, operation);
+  }
+
+  /**
+   * Only a bot an admin created can trigger a workflow. Only bots newly listed are checked, so a
+   * listed bot deleted later never blocks another edit of the workflow; it simply starts nothing.
+   */
+  private static void requireNewTriggeringBotsAllowed(
+      WorkflowDefinition original, WorkflowDefinition updated) {
+    List<String> added = triggeringBotsOf(updated);
+    added.removeAll(triggeringBotsOf(original));
+    WorkflowTriggeringBots.requireAdminCreatedBots(updated.getName(), added);
+  }
+
+  private static List<String> triggeringBotsOf(WorkflowDefinition workflowDefinition) {
+    List<String> bots = new ArrayList<>();
+    if (workflowDefinition != null) {
+      JsonUtils.valueToTree(workflowDefinition.getTrigger())
+          .path("config")
+          .path("triggeringBots")
+          .forEach(bot -> bots.add(bot.asText()));
+    }
+    return bots;
   }
 
   /** PATCH is the one write that can read a stored secret, through a copy or move operation. */
@@ -321,6 +388,7 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
   }
 
   private static void prepareForCreate(WorkflowDefinition entity) {
+    requireNewTriggeringBotsAllowed(null, entity);
     validateBatchAndSinkRules(entity);
     validateRecognizerFeedbackInputNamespaceMap(entity);
     WorkflowDefinitionSecretGuards.requireNoMaskedSecrets(entity);
@@ -333,7 +401,12 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
 
   public UUID getIdFromName(String workflowDefinitionName) {
     EntityReference workflowDefinitionReference =
-        getByName(null, workflowDefinitionName, new EntityUtil.Fields(Set.of("*")))
+        getByName(
+                null,
+                workflowDefinitionName,
+                new EntityUtil.Fields(Set.of("*")),
+                Include.ALL,
+                false)
             .getEntityReference();
     return workflowDefinitionReference.getId();
   }
@@ -343,7 +416,10 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
    * This returns the full object so callers can extract both ID and stage displayName without additional DB calls.
    */
   public WorkflowDefinition getByNameForStageProcessing(String workflowDefinitionName) {
-    return getByName(null, workflowDefinitionName, EntityUtil.Fields.EMPTY_FIELDS);
+    // A soft-deleted workflow keeps running the runs it already started, so their stages are
+    // still recorded (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
+    return getByName(
+        null, workflowDefinitionName, EntityUtil.Fields.EMPTY_FIELDS, Include.ALL, false);
   }
 
   /**
@@ -380,6 +456,22 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     validateExpressionInterpolation(workflowDefinition);
     // 9. Trigger filter entries are JSON Logic strings
     validateTriggerFilterEntries(workflowDefinition);
+    // 10. A lifecycle's transitions follow the rules its editor enforces
+    validateLifecycleTransitions(workflowDefinition);
+  }
+
+  private static void validateLifecycleTransitions(WorkflowDefinition workflowDefinition) {
+    if (workflowDefinition.getConfig() != null
+        && workflowDefinition.getConfig().getLifecycle() != null) {
+      List<String> problems =
+          LifecycleTransitionRules.problems(
+              workflowDefinition.getConfig().getLifecycle().getTransitions());
+      if (!problems.isEmpty()) {
+        throw BadRequestException.of(
+            "Workflow '%s' has an invalid lifecycle: %s"
+                .formatted(workflowDefinition.getName(), String.join("; ", problems)));
+      }
+    }
   }
 
   private static void validateTriggerFilterEntries(WorkflowDefinition workflowDefinition) {
@@ -913,7 +1005,7 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
     String workflowName = workflow.getName();
 
     try {
-      // Suspend all active process instances for this workflow
+      // New runs stop; runs already open keep going so their tasks can still be decided
       WorkflowHandler.getInstance().suspendWorkflow(workflowName);
 
       // updatedAt moves the definition epoch, so every server drops its cached approval rules.

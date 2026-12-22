@@ -14,9 +14,6 @@ import { useTranslation } from 'react-i18next';
 import SectionWithEdit from '../SectionWithEdit/SectionWithEdit';
 import CommonEntitySummaryInfoV1 from './CommonEntitySummaryInfoV1';
 import { OverviewSectionProps } from './OverviewSection.interface';
-import './OverviewSection.less';
-
-const EXCLUDED_ITEMS = ['Owners', 'Tier'];
 
 const OverviewSection: React.FC<OverviewSectionProps> = ({
   onEdit,
@@ -27,6 +24,12 @@ const OverviewSection: React.FC<OverviewSectionProps> = ({
   onLinkClick,
 }) => {
   const { t } = useTranslation();
+  // Rendered as their own editable sections beside the overview; listing them here would duplicate them.
+  const excludedItems = [
+    t('label.owner-plural'),
+    t('label.tier'),
+    t('label.domain-plural'),
+  ];
 
   if (!entityInfoV1 || entityInfoV1.length === 0) {
     return null;
@@ -40,7 +43,7 @@ const OverviewSection: React.FC<OverviewSectionProps> = ({
       <CommonEntitySummaryInfoV1
         componentType={componentType}
         entityInfo={entityInfoV1}
-        excludedItems={EXCLUDED_ITEMS}
+        excludedItems={excludedItems}
         isDomainVisible={isDomainVisible}
         onLinkClick={onLinkClick}
       />

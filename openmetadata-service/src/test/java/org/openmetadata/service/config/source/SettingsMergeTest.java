@@ -790,6 +790,34 @@ class SettingsMergeTest {
     assertTrue(result.report().has(MergeOutcome.CONFLICT));
   }
 
+  @Test
+  void aCheckTheConfigurationFileNowTurnsOnReachesATrustStoreTheUiNeverEdited() {
+    // The trust store was reconciled while the file left verifyHostname empty, so it was never
+    // stored; the file now says true and the UI never edited the trust store.
+    String reconciledBefore = ldapTrustStore("ldap.example", "ks-p4ss", "/ts");
+    MergeResult result =
+        ldapAuth(
+            ConfigSourceMode.AUTO,
+            ldapTrustStore("ldap.example", "ks-p4ss", "/ts", true),
+            reconciledBefore,
+            reconciledBefore);
+
+    assertTrue(verifyHostname(result));
+  }
+
+  @Test
+  void dbModeLeavesATrustStoreCheckThatWasNeverStoredUnset() {
+    String reconciledBefore = ldapTrustStore("ldap.example", "ks-p4ss", "/ts");
+    MergeResult result =
+        ldapAuth(
+            ConfigSourceMode.DB,
+            ldapTrustStore("ldap.example", "ks-p4ss", "/ts", true),
+            reconciledBefore,
+            reconciledBefore);
+
+    assertTrue(result.stored().at(TRUSTSTORE_VERIFY_HOSTNAME_POINTER).isMissingNode());
+  }
+
   private MergeResult auth(
       ConfigSourceMode mode, String deployment, String stored, String lastApplied) {
     return merge.merge(authInput(mode, deployment, stored, lastApplied).build());

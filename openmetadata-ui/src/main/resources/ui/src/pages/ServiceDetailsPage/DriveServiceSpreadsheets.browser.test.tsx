@@ -33,6 +33,8 @@ describePaginatedList({
   itemLabel: (item) => item.displayName,
   search: { index: 'spreadsheet', urlParam: 'spreadsheet', term: 'pw' },
   deletedToggleTestId: 'show-deleted',
+  sortColumn: 'Name',
+  sortsOnServer: true,
   setup: () => {
     serveEntities([['/api/v1/services/driveServices', DRIVE_SERVICE]]);
     // Sibling tabs only need their counts here.

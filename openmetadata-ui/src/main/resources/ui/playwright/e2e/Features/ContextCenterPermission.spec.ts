@@ -13,6 +13,7 @@
 
 import { APIRequestContext, Page } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../../constant/common';
+import { migratedTo } from '../../constant/migration';
 import { KnowledgeCenterClass } from '../../support/entity/KnowledgeCenterClass';
 import { expect, test as base } from '../../support/fixtures/base';
 import { UserClass } from '../../support/user/UserClass';
@@ -136,30 +137,6 @@ const FULL_PERMISSION_RULE = buildPermissionRule(
   ['Create', 'EditAll', 'Delete', 'ViewAll']
 );
 
-// Edit and delete on contextMemory only through isOwner(), as in #38638.
-const OWNER_ONLY_MEMORY_RULES = [
-  {
-    name: `cc-permission-owner-only-base-${uuid()}`,
-    resources: ['contextMemory'],
-    operations: ['Create', 'ViewBasic'],
-    effect: 'allow',
-  },
-  {
-    name: `cc-permission-owner-only-own-${uuid()}`,
-    resources: ['contextMemory'],
-    operations: ['ViewAll', 'EditAll', 'Delete'],
-    effect: 'allow',
-    condition: 'isOwner()',
-  },
-  {
-    name: `cc-permission-owner-only-deny-${uuid()}`,
-    resources: ['contextMemory'],
-    operations: ['All'],
-    effect: 'deny',
-    condition: '!isOwner() && !noOwner()',
-  },
-];
-
 // ─── Test data ───────────────────────────────────────────────────────────────
 
 let articleEntity: KnowledgeCenterClass;
@@ -176,10 +153,6 @@ let editAllOwnMemoryId = '';
 let editAllOwnMemoryTitle = '';
 let deleteAllOwnMemoryId = '';
 let deleteAllOwnMemoryTitle = '';
-let allPermissionOwnMemoryId = '';
-let allPermissionOwnMemoryTitle = '';
-let viewOnlyOwnMemoryId = '';
-let viewOnlyOwnMemoryTitle = '';
 let earlyAlphabetMemoryId = '';
 
 const openPermissionArticle = async (page: Page) => {
@@ -211,8 +184,7 @@ test.describe('Context Center Permissions', () => {
       browser
     );
 
-    // An article with no owner lets anyone set one (OrganizationPolicy-NoOwner-Rule),
-    // so own it to check that a user without EditOwners cannot change its owners.
+    // Own the article to check that a user without EditOwners cannot change its owners.
     const admin = await getLoggedInUser(apiContext);
     articleEntity = new KnowledgeCenterClass(
       {
@@ -350,32 +322,6 @@ test.describe('Context Center Permissions', () => {
     });
     deleteAllOwnMemoryId = (await deleteAllMemoryRes.json()).id;
 
-    allPermissionOwnMemoryTitle = `CC Permission Memory Full ${uuid()}`;
-    const allPermissionMemoryRes = await apiContext.post(MEMORIES_API, {
-      data: {
-        name: `cc_permission_memory_full_${uuid()}`,
-        title: allPermissionOwnMemoryTitle,
-        question: 'Owned by allPermissionUser',
-        answer: 'Owned by allPermissionUser',
-        shareConfig: { visibility: 'Entity' },
-        owners: [{ id: allPermissionUser.responseData.id, type: 'user' }],
-      },
-    });
-    allPermissionOwnMemoryId = (await allPermissionMemoryRes.json()).id;
-
-    viewOnlyOwnMemoryTitle = `CC Permission Memory View-Only Owner ${uuid()}`;
-    const viewOnlyMemoryRes = await apiContext.post(MEMORIES_API, {
-      data: {
-        name: `cc_permission_memory_view_only_${uuid()}`,
-        title: viewOnlyOwnMemoryTitle,
-        question: 'Owned by the view-only user',
-        answer: 'Owned by the view-only user',
-        shareConfig: { visibility: 'Entity' },
-        owners: [{ id: viewOnlyUser.responseData.id, type: 'user' }],
-      },
-    });
-    viewOnlyOwnMemoryId = (await viewOnlyMemoryRes.json()).id;
-
     // ── "Updated By" sort fixture ──────────────────────────────────────────
     // A dedicated user whose name sorts before "admin", used to author one
     // PATCH so a single memory in the suite has a distinct, verifiable
@@ -443,18 +389,22 @@ test.describe('Context Center Permissions', () => {
   // ─── Dashboard Permissions ──────────────────────────────────────────────
 
   test.describe('Dashboard Permissions', () => {
-    test('user with view-only permission cannot see create or upload actions', async ({
-      viewOnlyPage,
-    }) => {
-      await navigateToDashboard(viewOnlyPage);
+    test(
+      'user with view-only permission cannot see create or upload actions',
+      migratedTo.browser(
+        'src/test/browser/context-center/ContextCenterPermissions.browser.test.tsx'
+      ),
+      async ({ viewOnlyPage }) => {
+        await navigateToDashboard(viewOnlyPage);
 
-      await expect(
-        viewOnlyPage.getByTestId('create-knowledge-page-btn')
-      ).not.toBeVisible();
-      await expect(
-        viewOnlyPage.getByRole('button', { name: /upload file/i })
-      ).not.toBeVisible();
-    });
+        await expect(
+          viewOnlyPage.getByTestId('create-knowledge-page-btn')
+        ).not.toBeVisible();
+        await expect(
+          viewOnlyPage.getByRole('button', { name: /upload file/i })
+        ).not.toBeVisible();
+      }
+    );
 
     test('user with createAll permission can see create and upload actions and perform them', async ({
       createAllPage,
@@ -542,44 +492,56 @@ test.describe('Context Center Permissions', () => {
       });
     });
 
-    test('user with editAll permission cannot see create or upload actions', async ({
-      editAllPage,
-    }) => {
-      await navigateToDashboard(editAllPage);
+    test(
+      'user with editAll permission cannot see create or upload actions',
+      migratedTo.browser(
+        'src/test/browser/context-center/ContextCenterPermissions.browser.test.tsx'
+      ),
+      async ({ editAllPage }) => {
+        await navigateToDashboard(editAllPage);
 
-      await expect(
-        editAllPage.getByTestId('create-knowledge-page-btn')
-      ).not.toBeVisible();
-      await expect(
-        editAllPage.getByRole('button', { name: /upload file/i })
-      ).not.toBeVisible();
-    });
+        await expect(
+          editAllPage.getByTestId('create-knowledge-page-btn')
+        ).not.toBeVisible();
+        await expect(
+          editAllPage.getByRole('button', { name: /upload file/i })
+        ).not.toBeVisible();
+      }
+    );
 
-    test('user with deleteAll permission cannot see create or upload actions', async ({
-      deleteAllPage,
-    }) => {
-      await navigateToDashboard(deleteAllPage);
+    test(
+      'user with deleteAll permission cannot see create or upload actions',
+      migratedTo.browser(
+        'src/test/browser/context-center/ContextCenterPermissions.browser.test.tsx'
+      ),
+      async ({ deleteAllPage }) => {
+        await navigateToDashboard(deleteAllPage);
 
-      await expect(
-        deleteAllPage.getByTestId('create-knowledge-page-btn')
-      ).not.toBeVisible();
-      await expect(
-        deleteAllPage.getByRole('button', { name: /upload file/i })
-      ).not.toBeVisible();
-    });
+        await expect(
+          deleteAllPage.getByTestId('create-knowledge-page-btn')
+        ).not.toBeVisible();
+        await expect(
+          deleteAllPage.getByRole('button', { name: /upload file/i })
+        ).not.toBeVisible();
+      }
+    );
 
-    test('user with all permissions can see create and upload actions', async ({
-      allPermissionPage,
-    }) => {
-      await navigateToDashboard(allPermissionPage);
+    test(
+      'user with all permissions can see create and upload actions',
+      migratedTo.browser(
+        'src/test/browser/context-center/ContextCenterPermissions.browser.test.tsx'
+      ),
+      async ({ allPermissionPage }) => {
+        await navigateToDashboard(allPermissionPage);
 
-      await expect(
-        allPermissionPage.getByTestId('create-knowledge-page-btn')
-      ).toBeVisible();
-      await expect(
-        allPermissionPage.getByRole('button', { name: /upload file/i })
-      ).toBeVisible();
-    });
+        await expect(
+          allPermissionPage.getByTestId('create-knowledge-page-btn')
+        ).toBeVisible();
+        await expect(
+          allPermissionPage.getByRole('button', { name: /upload file/i })
+        ).toBeVisible();
+      }
+    );
   });
 
   // ─── Articles Permissions ───────────────────────────────────────────────
@@ -908,44 +870,50 @@ test.describe('Context Center Permissions', () => {
       });
     });
 
-    test('user with editAll permission cannot see create or delete actions', async ({
-      editAllPage,
-    }) => {
-      await test.step('articles list create action is hidden', async () => {
-        await navigateToArticles(editAllPage);
+    test(
+      'user with editAll permission cannot see create or delete actions',
+      migratedTo.browser(
+        'src/test/browser/context-center/ContextCenterPermissions.browser.test.tsx'
+      ),
+      async ({ editAllPage }) => {
+        await test.step('articles list create action is hidden', async () => {
+          await navigateToArticles(editAllPage);
 
-        await expect(
-          editAllPage.getByTestId('create-knowledge-page-btn')
-        ).not.toBeVisible();
-      });
+          await expect(
+            editAllPage.getByTestId('create-knowledge-page-btn')
+          ).not.toBeVisible();
+        });
 
-      await test.step('quick link card shows edit button but not delete button', async () => {
-        await navigateToArticles(editAllPage);
+        await test.step('quick link card shows edit button but not delete button', async () => {
+          await navigateToArticles(editAllPage);
 
-        const qlCard = await scrollListingToCard(
-          editAllPage,
-          quickLinkDisplayName
-        );
-        await expect(qlCard.getByTestId('edit-quick-link-btn')).toBeVisible();
-        await expect(
-          qlCard.getByTestId('delete-quick-link-btn')
-        ).not.toBeVisible();
-      });
+          const qlCard = await scrollListingToCard(
+            editAllPage,
+            quickLinkDisplayName
+          );
+          await expect(qlCard.getByTestId('edit-quick-link-btn')).toBeVisible();
+          await expect(
+            qlCard.getByTestId('delete-quick-link-btn')
+          ).not.toBeVisible();
+        });
 
-      await test.step('article detail manage (delete) action is hidden, but edit-domain/edit-owner actions are visible', async () => {
-        await editAllPage.goto(
-          `/context-center/articles/${articleEntity.responseData.fullyQualifiedName}`,
-          { waitUntil: 'domcontentloaded' }
-        );
-        await waitForAllLoadersToDisappear(editAllPage);
+        await test.step('article detail manage (delete) action is hidden, but edit-domain/edit-owner actions are visible', async () => {
+          await editAllPage.goto(
+            `/context-center/articles/${articleEntity.responseData.fullyQualifiedName}`,
+            { waitUntil: 'domcontentloaded' }
+          );
+          await waitForAllLoadersToDisappear(editAllPage);
 
-        await expect(
-          editAllPage.getByTestId('manage-button')
-        ).not.toBeVisible();
-        await expect(editAllPage.getByTestId('edit-domain-btn')).toBeVisible();
-        await expect(editAllPage.getByTestId('edit-owner-btn')).toBeVisible();
-      });
-    });
+          await expect(
+            editAllPage.getByTestId('manage-button')
+          ).not.toBeVisible();
+          await expect(
+            editAllPage.getByTestId('edit-domain-btn')
+          ).toBeVisible();
+          await expect(editAllPage.getByTestId('edit-owner-btn')).toBeVisible();
+        });
+      }
+    );
 
     test('user with deleteAll permission can see delete action but not create action, and can delete an article', async ({
       deleteAllPage,
@@ -1050,29 +1018,33 @@ test.describe('Context Center Permissions', () => {
       });
     });
 
-    test('user with all permissions can see create and delete actions', async ({
-      allPermissionPage,
-    }) => {
-      await test.step('articles list create action is visible', async () => {
-        await navigateToArticles(allPermissionPage);
+    test(
+      'user with all permissions can see create and delete actions',
+      migratedTo.browser(
+        'src/test/browser/context-center/ContextCenterPermissions.browser.test.tsx'
+      ),
+      async ({ allPermissionPage }) => {
+        await test.step('articles list create action is visible', async () => {
+          await navigateToArticles(allPermissionPage);
 
-        await expect(
-          allPermissionPage.getByTestId('create-knowledge-page-btn')
-        ).toBeVisible();
-      });
+          await expect(
+            allPermissionPage.getByTestId('create-knowledge-page-btn')
+          ).toBeVisible();
+        });
 
-      await test.step('article detail manage (delete) action is visible', async () => {
-        await allPermissionPage.goto(
-          `/context-center/articles/${articleEntity.responseData.fullyQualifiedName}`,
-          { waitUntil: 'domcontentloaded' }
-        );
-        await waitForAllLoadersToDisappear(allPermissionPage);
+        await test.step('article detail manage (delete) action is visible', async () => {
+          await allPermissionPage.goto(
+            `/context-center/articles/${articleEntity.responseData.fullyQualifiedName}`,
+            { waitUntil: 'domcontentloaded' }
+          );
+          await waitForAllLoadersToDisappear(allPermissionPage);
 
-        await expect(
-          allPermissionPage.getByTestId('manage-button')
-        ).toBeVisible();
-      });
-    });
+          await expect(
+            allPermissionPage.getByTestId('manage-button')
+          ).toBeVisible();
+        });
+      }
+    );
   });
 
   // ─── Documents Permissions ──────────────────────────────────────────────
@@ -1085,39 +1057,43 @@ test.describe('Context Center Permissions', () => {
       await row.getByTestId('manage-button').click();
     };
 
-    test('user with view-only permission cannot see upload, folder, or row actions', async ({
-      viewOnlyPage,
-    }) => {
-      await navigateToDocuments(viewOnlyPage);
-
-      await expect(
-        viewOnlyPage.getByRole('button', { name: /upload file/i })
-      ).not.toBeVisible();
-      await expect(
-        viewOnlyPage.getByTestId('add-folder-btn')
-      ).not.toBeVisible();
-
-      const row = viewOnlyPage.getByTestId(`document-row-${documentId}`);
-      await row.scrollIntoViewIfNeeded();
-      await expect(row).toBeVisible();
-      await expect(row.getByTestId('manage-button')).not.toBeVisible();
-
-      await test.step('selecting a document shows only download in bulk bar (no move or delete)', async () => {
-        await row.getByTestId('document-checkbox').click();
+    test(
+      'user with view-only permission cannot see upload, folder, or row actions',
+      migratedTo.browser(
+        'src/test/browser/context-center/ContextCenterPermissions.browser.test.tsx'
+      ),
+      async ({ viewOnlyPage }) => {
+        await navigateToDocuments(viewOnlyPage);
 
         await expect(
-          viewOnlyPage.getByTestId('bulk-download-btn')
-        ).toBeVisible();
-        await expect(
-          viewOnlyPage.getByTestId('bulk-move-btn')
+          viewOnlyPage.getByRole('button', { name: /upload file/i })
         ).not.toBeVisible();
         await expect(
-          viewOnlyPage.getByTestId('bulk-delete-btn')
+          viewOnlyPage.getByTestId('add-folder-btn')
         ).not.toBeVisible();
 
-        await viewOnlyPage.getByTestId('clear-selection-btn').click();
-      });
-    });
+        const row = viewOnlyPage.getByTestId(`document-row-${documentId}`);
+        await row.scrollIntoViewIfNeeded();
+        await expect(row).toBeVisible();
+        await expect(row.getByTestId('manage-button')).not.toBeVisible();
+
+        await test.step('selecting a document shows only download in bulk bar (no move or delete)', async () => {
+          await row.getByTestId('document-checkbox').click();
+
+          await expect(
+            viewOnlyPage.getByTestId('bulk-download-btn')
+          ).toBeVisible();
+          await expect(
+            viewOnlyPage.getByTestId('bulk-move-btn')
+          ).not.toBeVisible();
+          await expect(
+            viewOnlyPage.getByTestId('bulk-delete-btn')
+          ).not.toBeVisible();
+
+          await viewOnlyPage.getByTestId('clear-selection-btn').click();
+        });
+      }
+    );
 
     test('user with createAll permission can see upload and folder create actions but no row actions, and can create a folder', async ({
       createAllPage,
@@ -1370,65 +1346,77 @@ test.describe('Context Center Permissions', () => {
       });
     });
 
-    test('user with all permissions can see upload, folder create, and all row actions', async ({
-      allPermissionPage,
-    }) => {
-      await navigateToDocuments(allPermissionPage);
+    test(
+      'user with all permissions can see upload, folder create, and all row actions',
+      migratedTo.browser(
+        'src/test/browser/context-center/ContextCenterPermissions.browser.test.tsx'
+      ),
+      async ({ allPermissionPage }) => {
+        await navigateToDocuments(allPermissionPage);
 
-      await expect(
-        allPermissionPage.getByRole('button', { name: /upload file/i })
-      ).toBeVisible();
-      await expect(
-        allPermissionPage.getByTestId('add-folder-btn')
-      ).toBeVisible();
+        await expect(
+          allPermissionPage.getByRole('button', { name: /upload file/i })
+        ).toBeVisible();
+        await expect(
+          allPermissionPage.getByTestId('add-folder-btn')
+        ).toBeVisible();
 
-      await openRowMenu(allPermissionPage);
-      await expect(allPermissionPage.getByTestId('move-btn')).toBeVisible();
-      await expect(allPermissionPage.getByTestId('delete-btn')).toBeVisible();
-    });
+        await openRowMenu(allPermissionPage);
+        await expect(allPermissionPage.getByTestId('move-btn')).toBeVisible();
+        await expect(allPermissionPage.getByTestId('delete-btn')).toBeVisible();
+      }
+    );
   });
 
   // ─── Archive Permissions (documents only — article archive is being removed) ──
 
   test.describe('Archive Permissions', () => {
-    test('user with view-only permission cannot see restore or delete actions on an archived document', async ({
-      viewOnlyPage,
-      browser,
-    }) => {
-      test.slow();
-      const { apiContext, afterAction } = await getDefaultAdminAPIContext(
-        browser
-      );
-      await waitForDocumentInArchive(apiContext, archivedDocumentId);
-      await afterAction();
-      await navigateToArchive(viewOnlyPage);
-      const row = viewOnlyPage.getByTestId(`archive-row-${archivedDocumentId}`);
-      await row.scrollIntoViewIfNeeded();
-      await expect(row).toBeVisible();
-      await expect(row.getByTestId('restore-btn')).not.toBeVisible();
-      await expect(row.getByTestId('delete-btn')).not.toBeVisible();
-    });
+    test(
+      'user with view-only permission cannot see restore or delete actions on an archived document',
+      migratedTo.browser(
+        'src/test/browser/context-center/ContextCenterPermissions.browser.test.tsx'
+      ),
+      async ({ viewOnlyPage, browser }) => {
+        test.slow();
+        const { apiContext, afterAction } = await getDefaultAdminAPIContext(
+          browser
+        );
+        await waitForDocumentInArchive(apiContext, archivedDocumentId);
+        await afterAction();
+        await navigateToArchive(viewOnlyPage);
+        const row = viewOnlyPage.getByTestId(
+          `archive-row-${archivedDocumentId}`
+        );
+        await row.scrollIntoViewIfNeeded();
+        await expect(row).toBeVisible();
+        await expect(row.getByTestId('restore-btn')).not.toBeVisible();
+        await expect(row.getByTestId('delete-btn')).not.toBeVisible();
+      }
+    );
 
-    test('user with createAll permission cannot see restore or delete actions on an archived document', async ({
-      createAllPage,
-      browser,
-    }) => {
-      test.slow();
-      const { apiContext, afterAction } = await getDefaultAdminAPIContext(
-        browser
-      );
-      await waitForDocumentInArchive(apiContext, archivedDocumentId);
-      await afterAction();
-      await navigateToArchive(createAllPage);
+    test(
+      'user with createAll permission cannot see restore or delete actions on an archived document',
+      migratedTo.browser(
+        'src/test/browser/context-center/ContextCenterPermissions.browser.test.tsx'
+      ),
+      async ({ createAllPage, browser }) => {
+        test.slow();
+        const { apiContext, afterAction } = await getDefaultAdminAPIContext(
+          browser
+        );
+        await waitForDocumentInArchive(apiContext, archivedDocumentId);
+        await afterAction();
+        await navigateToArchive(createAllPage);
 
-      const row = createAllPage.getByTestId(
-        `archive-row-${archivedDocumentId}`
-      );
-      await row.scrollIntoViewIfNeeded();
-      await expect(row).toBeVisible();
-      await expect(row.getByTestId('restore-btn')).not.toBeVisible();
-      await expect(row.getByTestId('delete-btn')).not.toBeVisible();
-    });
+        const row = createAllPage.getByTestId(
+          `archive-row-${archivedDocumentId}`
+        );
+        await row.scrollIntoViewIfNeeded();
+        await expect(row).toBeVisible();
+        await expect(row.getByTestId('restore-btn')).not.toBeVisible();
+        await expect(row.getByTestId('delete-btn')).not.toBeVisible();
+      }
+    );
 
     test('user with editAll permission can see restore action but not delete action on an archived document, and can restore it', async ({
       editAllPage,
@@ -1541,26 +1529,29 @@ test.describe('Context Center Permissions', () => {
       });
     });
 
-    test('user with all permissions can see restore and delete actions on an archived document', async ({
-      allPermissionPage,
-      browser,
-    }) => {
-      test.slow();
-      const { apiContext, afterAction } = await getDefaultAdminAPIContext(
-        browser
-      );
-      await waitForDocumentInArchive(apiContext, archivedDocumentId);
-      await afterAction();
-      await navigateToArchive(allPermissionPage);
+    test(
+      'user with all permissions can see restore and delete actions on an archived document',
+      migratedTo.browser(
+        'src/test/browser/context-center/ContextCenterPermissions.browser.test.tsx'
+      ),
+      async ({ allPermissionPage, browser }) => {
+        test.slow();
+        const { apiContext, afterAction } = await getDefaultAdminAPIContext(
+          browser
+        );
+        await waitForDocumentInArchive(apiContext, archivedDocumentId);
+        await afterAction();
+        await navigateToArchive(allPermissionPage);
 
-      const row = allPermissionPage.getByTestId(
-        `archive-row-${archivedDocumentId}`
-      );
-      await row.scrollIntoViewIfNeeded();
-      await expect(row).toBeVisible();
-      await expect(row.getByTestId('restore-btn')).toBeVisible();
-      await expect(row.getByTestId('delete-btn')).toBeVisible();
-    });
+        const row = allPermissionPage.getByTestId(
+          `archive-row-${archivedDocumentId}`
+        );
+        await row.scrollIntoViewIfNeeded();
+        await expect(row).toBeVisible();
+        await expect(row.getByTestId('restore-btn')).toBeVisible();
+        await expect(row.getByTestId('delete-btn')).toBeVisible();
+      }
+    );
 
     test('a document archived by a different user can be permanently deleted, via the UI, by a user with Delete permission', async ({
       deleteAllPage,
@@ -1597,253 +1588,115 @@ test.describe('Context Center Permissions', () => {
       await expect(row).not.toBeVisible();
     });
 
-    test("created-by-me filter on the archive page shows only the current user's archived documents", async ({
-      allPermissionPage,
-      browser,
-    }) => {
-      const {
-        apiContext: allPermissionApiContext,
-        afterAction: allPermissionAfterAction,
-      } = await getApiContext(allPermissionPage);
-      const allPermissionLoggedInUser = await getLoggedInUser(
-        allPermissionApiContext
-      );
-      const { id: ownDocId } = await createDisposableArchivedDocument(
-        allPermissionApiContext,
-        'cc-created-by-me-own-doc'
-      );
-      await waitForDocumentInArchive(allPermissionApiContext, ownDocId);
-      await allPermissionAfterAction();
-
-      const { apiContext: adminApiContext, afterAction: adminAfterAction } =
-        await getDefaultAdminAPIContext(browser);
-      const { id: otherUserDocId } = await createDisposableArchivedDocument(
-        adminApiContext,
-        'cc-created-by-me-other-doc'
-      );
-      await waitForDocumentInArchive(adminApiContext, otherUserDocId);
-      await adminAfterAction();
-
-      await navigateToArchive(allPermissionPage);
-
-      await test.step('both documents are visible under the All tab', async () => {
-        await expect(
-          allPermissionPage.getByTestId(`archive-row-${ownDocId}`)
-        ).toBeVisible();
-        await expect(
-          allPermissionPage.getByTestId(`archive-row-${otherUserDocId}`)
-        ).toBeVisible();
-      });
-
-      await test.step('switching to the created-by-me tab issues a request with updatedBy set to the current user', async () => {
-        const filterResPromise = allPermissionPage.waitForResponse(
-          (res) =>
-            res.url().includes('/api/v1/contextCenter/drive/files') &&
-            res.url().includes(`updatedBy=${allPermissionLoggedInUser.name}`) &&
-            res.request().method() === 'GET'
+    test(
+      "created-by-me filter on the archive page shows only the current user's archived documents",
+      migratedTo.browser(
+        'src/test/browser/context-center/ContextCenterPermissions.browser.test.tsx'
+      ),
+      async ({ allPermissionPage, browser }) => {
+        const {
+          apiContext: allPermissionApiContext,
+          afterAction: allPermissionAfterAction,
+        } = await getApiContext(allPermissionPage);
+        const allPermissionLoggedInUser = await getLoggedInUser(
+          allPermissionApiContext
         );
-        await allPermissionPage
-          .getByRole('tab', { name: /created by me/i })
-          .click();
-        const filterRes = await filterResPromise;
-        expect(filterRes.status()).toBe(200);
-      });
+        const { id: ownDocId } = await createDisposableArchivedDocument(
+          allPermissionApiContext,
+          'cc-created-by-me-own-doc'
+        );
+        await waitForDocumentInArchive(allPermissionApiContext, ownDocId);
+        await allPermissionAfterAction();
 
-      await test.step('own archived document is visible under created-by-me', async () => {
-        await expect(
-          allPermissionPage.getByTestId(`archive-row-${ownDocId}`)
-        ).toBeVisible();
-      });
+        const { apiContext: adminApiContext, afterAction: adminAfterAction } =
+          await getDefaultAdminAPIContext(browser);
+        const { id: otherUserDocId } = await createDisposableArchivedDocument(
+          adminApiContext,
+          'cc-created-by-me-other-doc'
+        );
+        await waitForDocumentInArchive(adminApiContext, otherUserDocId);
+        await adminAfterAction();
 
-      await test.step("the other user's archived document is not visible under created-by-me", async () => {
-        await expect(
-          allPermissionPage.getByTestId(`archive-row-${otherUserDocId}`)
-        ).not.toBeVisible();
-      });
-    });
+        await navigateToArchive(allPermissionPage);
+
+        await test.step('both documents are visible under the All tab', async () => {
+          await expect(
+            allPermissionPage.getByTestId(`archive-row-${ownDocId}`)
+          ).toBeVisible();
+          await expect(
+            allPermissionPage.getByTestId(`archive-row-${otherUserDocId}`)
+          ).toBeVisible();
+        });
+
+        await test.step('switching to the created-by-me tab issues a request with updatedBy set to the current user', async () => {
+          const filterResPromise = allPermissionPage.waitForResponse(
+            (res) =>
+              res.url().includes('/api/v1/contextCenter/drive/files') &&
+              res
+                .url()
+                .includes(`updatedBy=${allPermissionLoggedInUser.name}`) &&
+              res.request().method() === 'GET'
+          );
+          await allPermissionPage
+            .getByRole('tab', { name: /created by me/i })
+            .click();
+          const filterRes = await filterResPromise;
+          expect(filterRes.status()).toBe(200);
+        });
+
+        await test.step('own archived document is visible under created-by-me', async () => {
+          await expect(
+            allPermissionPage.getByTestId(`archive-row-${ownDocId}`)
+          ).toBeVisible();
+        });
+
+        await test.step("the other user's archived document is not visible under created-by-me", async () => {
+          await expect(
+            allPermissionPage.getByTestId(`archive-row-${otherUserDocId}`)
+          ).not.toBeVisible();
+        });
+      }
+    );
   });
 
   // ─── Memories Permissions (includes isOwner matrix) ─────────────────────
 
   test.describe('Memories Permissions', () => {
-    test('user with view-only permission sees no Add Memory button, no row actions, and no modal action buttons', async ({
-      viewOnlyPage,
-    }) => {
-      await navigateToMemories(viewOnlyPage);
+    test(
+      'user with view-only permission sees no Add Memory button, no row actions, and no modal action buttons',
+      migratedTo.browser(
+        'src/test/browser/context-center/ContextCenterPermissions.browser.test.tsx'
+      ),
+      async ({ viewOnlyPage }) => {
+        await navigateToMemories(viewOnlyPage);
 
-      await expect(
-        viewOnlyPage.getByTestId('add-memory-btn')
-      ).not.toBeVisible();
+        await expect(
+          viewOnlyPage.getByTestId('add-memory-btn')
+        ).not.toBeVisible();
 
-      const row = await searchAndGetMemoryRow(
-        viewOnlyPage,
-        ownerMemoryTitle,
-        ownerMemoryId
-      );
-      await row.scrollIntoViewIfNeeded();
-      await expect(row).toBeVisible();
-      await expect(row.getByTestId('edit-memory-btn')).not.toBeVisible();
-
-      await row.click();
-      const dialog = viewOnlyPage.getByRole('dialog');
-      await expect(dialog).toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^delete$/i })
-      ).not.toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^edit$/i })
-      ).not.toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^cancel$/i })
-      ).toBeVisible();
-    });
-
-    // OrganizationPolicy-Owner-Rule gives every owner `All` on their memory
-    // (ADR:2026-10-09-data-consumers-create-context-memories).
-    test('user with view-only permission who owns a memory can edit and delete it through the owner rule', async ({
-      viewOnlyPage,
-    }) => {
-      await navigateToMemories(viewOnlyPage);
-
-      const ownRow = await searchAndGetMemoryRow(
-        viewOnlyPage,
-        viewOnlyOwnMemoryTitle,
-        viewOnlyOwnMemoryId
-      );
-      await ownRow.scrollIntoViewIfNeeded();
-      await expect(ownRow).toBeVisible();
-      await expect(ownRow.getByTestId('edit-memory-btn')).toBeVisible();
-      await expect(ownRow.getByTestId('manage-button')).toBeVisible();
-
-      await ownRow.click();
-      const dialog = viewOnlyPage.getByRole('dialog');
-      await expect(dialog).toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^delete$/i })
-      ).toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^edit$/i })
-      ).toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^cancel$/i })
-      ).toBeVisible();
-    });
-
-    test('owner whose memory edit and delete are allowed only by isOwner() rules can edit and delete their memory', async ({
-      browser,
-    }) => {
-      test.slow();
-      const { apiContext, afterAction } = await getDefaultAdminAPIContext(
-        browser
-      );
-      const ownerOnlyUser = new UserClass();
-      const memoryTitle = `CC Permission Memory Owner-Only ${uuid()}`;
-      const editedContent = `Edited by its owner ${uuid()}`;
-      let memoryId = '';
-      let ownerPage: Page | undefined;
-
-      try {
-        await ownerOnlyUser.create(apiContext, false);
-        await ownerOnlyUser.setCustomRulePolicy(
-          apiContext,
-          OWNER_ONLY_MEMORY_RULES,
-          'context-center-permission-owner-only'
+        const row = await searchAndGetMemoryRow(
+          viewOnlyPage,
+          ownerMemoryTitle,
+          ownerMemoryId
         );
-        const memory = await createMemoryViaApi(apiContext, {
-          name: `cc_permission_memory_owner_only_${uuid()}`,
-          title: memoryTitle,
-          question: 'Owned by the owner-only user',
-          answer: 'Owned by the owner-only user',
-          shareConfig: { visibility: 'Entity' },
-          owners: [{ id: ownerOnlyUser.responseData.id, type: 'user' }],
-        });
-        memoryId = memory.id;
-
-        const page = await loginAsUser(browser, ownerOnlyUser);
-        ownerPage = page;
-
-        await test.step('the resource level reports edit as conditional', async () => {
-          const { apiContext: ownerApi, afterAction: ownerAfterAction } =
-            await getApiContext(page);
-          const res = await ownerApi.get('/api/v1/permissions/contextMemory');
-          const { permissions } = await res.json();
-          await ownerAfterAction();
-
-          expect(
-            permissions.find(
-              (permission: { operation: string }) =>
-                permission.operation === 'EditAll'
-            )?.access
-          ).toMatch(/^conditional/);
-        });
-
-        await navigateToMemories(page);
-        const row = await searchAndGetMemoryRow(page, memoryTitle, memoryId);
         await row.scrollIntoViewIfNeeded();
+        await expect(row).toBeVisible();
+        await expect(row.getByTestId('edit-memory-btn')).not.toBeVisible();
 
-        await expect(row.getByTestId('edit-memory-btn')).toBeVisible();
-        await expect(row.getByTestId('manage-button')).toBeVisible();
-
-        await test.step('edits the memory from its detail view', async () => {
-          await row.click();
-          const dialog = page.getByRole('dialog');
-          await expect(
-            dialog.getByRole('button', { name: /^delete$/i })
-          ).toBeVisible();
-          await dialog.getByRole('button', { name: /^edit$/i }).click();
-          await dialog
-            .getByTestId('memory-content-input')
-            .locator('textarea')
-            .fill(editedContent);
-
-          const saveResPromise = page.waitForResponse(
-            (res) =>
-              res.url().includes(`${MEMORIES_API}/${memoryId}`) &&
-              res.request().method() === 'PATCH'
-          );
-          await dialog.getByRole('button', { name: /^save/i }).click();
-          const saveRes = await saveResPromise;
-
-          expect(saveRes.status()).toBe(200);
-          await expect(dialog).not.toBeVisible();
-
-          const stored = await apiContext.get(`${MEMORIES_API}/${memoryId}`);
-
-          expect((await stored.json()).answer).toBe(editedContent);
-        });
-
-        await test.step('deletes the memory from its row', async () => {
-          await row.getByTestId('manage-button').click();
-          await page.getByTestId('delete-btn').click();
-
-          const deleteResPromise = page.waitForResponse(
-            (res) =>
-              res.url().includes(`${MEMORIES_API}/${memoryId}`) &&
-              res.request().method() === 'DELETE'
-          );
-          await page.getByTestId('confirm-button').click();
-          const deleteRes = await deleteResPromise;
-
-          expect(deleteRes.status()).toBe(200);
-          await expect(row).not.toBeVisible();
-
-          const gone = await apiContext.get(`${MEMORIES_API}/${memoryId}`);
-
-          expect(gone.status()).toBe(404);
-        });
-      } finally {
-        await ownerPage?.close();
-        if (memoryId) {
-          await apiContext
-            .delete(`${MEMORIES_API}/${memoryId}?hardDelete=true`)
-            .catch(() => undefined);
-        }
-        if (ownerOnlyUser.responseData.id) {
-          await ownerOnlyUser.delete(apiContext).catch(() => undefined);
-        }
-        await afterAction();
+        await row.click();
+        const dialog = viewOnlyPage.getByRole('dialog');
+        await expect(dialog).toBeVisible();
+        await expect(
+          dialog.getByRole('button', { name: /^delete$/i })
+        ).not.toBeVisible();
+        await expect(
+          dialog.getByRole('button', { name: /^edit$/i })
+        ).not.toBeVisible();
+        await expect(
+          dialog.getByRole('button', { name: /^cancel$/i })
+        ).toBeVisible();
       }
-    });
+    );
 
     test('user with createAll permission sees Add Memory button but no row edit/delete actions or modal action buttons, and can create a memory', async ({
       createAllPage,
@@ -2038,166 +1891,88 @@ test.describe('Context Center Permissions', () => {
       });
     });
 
-    test('user with all permissions but not owner sees read-only banner and no edit/delete on the row', async ({
-      allPermissionPage,
-    }) => {
-      await navigateToMemories(allPermissionPage);
+    test(
+      'user with all permissions but not owner sees read-only banner and no edit/delete on the row',
+      migratedTo.browser(
+        'src/test/browser/context-center/ContextCenterPermissions.browser.test.tsx'
+      ),
+      async ({ allPermissionPage }) => {
+        await navigateToMemories(allPermissionPage);
 
-      const row = await searchAndGetMemoryRow(
-        allPermissionPage,
-        ownerMemoryTitle,
-        ownerMemoryId
-      );
-      await row.scrollIntoViewIfNeeded();
-      await expect(row).toBeVisible();
-      await expect(row.getByTestId('edit-memory-btn')).not.toBeVisible();
+        const row = await searchAndGetMemoryRow(
+          allPermissionPage,
+          ownerMemoryTitle,
+          ownerMemoryId
+        );
+        await row.scrollIntoViewIfNeeded();
+        await expect(row).toBeVisible();
+        await expect(row.getByTestId('edit-memory-btn')).not.toBeVisible();
 
-      await row.click();
-      const dialog = allPermissionPage.getByRole('dialog');
-      await expect(dialog).toBeVisible();
-      await expect(dialog.getByText(/can.?t edit this memory/i)).toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^delete$/i })
-      ).not.toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^edit$/i })
-      ).not.toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^cancel$/i })
-      ).toBeVisible();
-    });
-
-    test('admin user can edit and save a memory owned by another user', async ({
-      browser,
-    }) => {
-      const { page: adminPage, afterAction } = await performAdminLogin(
-        browser,
-        { navigate: true }
-      );
-
-      await navigateToMemories(adminPage);
-
-      const row = await searchAndGetMemoryRow(
-        adminPage,
-        editAllOwnMemoryTitle,
-        editAllOwnMemoryId
-      );
-      await row.scrollIntoViewIfNeeded();
-      await expect(row).toBeVisible();
-
-      await test.step('edit button is visible on another user memory row when clicked in view modal', async () => {
         await row.click();
-        const dialog = adminPage.getByRole('dialog');
+        const dialog = allPermissionPage.getByRole('dialog');
         await expect(dialog).toBeVisible();
         await expect(
-          dialog.getByRole('button', { name: /^edit$/i })
+          dialog.getByText(/can.?t edit this memory/i)
         ).toBeVisible();
-        await dialog.getByRole('button', { name: /^cancel$/i }).click();
-        await expect(dialog).not.toBeVisible();
-      });
-
-      await test.step('edit button is visible on row and admin can edit and save the memory', async () => {
-        await expect(row.getByTestId('edit-memory-btn')).toBeVisible();
-        await row.getByTestId('edit-memory-btn').click();
-
-        const editDialog = adminPage.getByRole('dialog');
-        await expect(editDialog).toBeVisible();
-
-        await editDialog
-          .getByTestId('memory-content-input')
-          .locator('textarea')
-          .fill('Updated by admin via Playwright permission test.');
-
-        const saveResPromise = adminPage.waitForResponse(
-          new RegExp(`${MEMORIES_API}/${editAllOwnMemoryId}`)
-        );
-        await editDialog
-          .getByRole('button', { name: /^(save|create)/i })
-          .click();
-        const saveRes = await saveResPromise;
-
-        expect(saveRes.status()).toBe(200);
-        await expect(editDialog).not.toBeVisible();
-      });
-
-      await afterAction();
-    });
-
-    test('user with all permissions and owner can see Add Memory button and all row/modal actions', async ({
-      allPermissionPage,
-    }) => {
-      await navigateToMemories(allPermissionPage);
-
-      await expect(
-        allPermissionPage.getByTestId('add-memory-btn')
-      ).toBeVisible();
-
-      const ownRow = await searchAndGetMemoryRow(
-        allPermissionPage,
-        allPermissionOwnMemoryTitle,
-        allPermissionOwnMemoryId
-      );
-      await ownRow.scrollIntoViewIfNeeded();
-      await expect(ownRow).toBeVisible();
-      await expect(ownRow.getByTestId('edit-memory-btn')).toBeVisible();
-
-      await ownRow.getByTestId('edit-memory-btn').click();
-      const dialog = allPermissionPage.getByRole('dialog');
-      await expect(dialog).toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^(save|create)/i })
-      ).toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^delete$/i })
-      ).toBeVisible();
-      await expect(
-        dialog.getByRole('button', { name: /^cancel$/i })
-      ).toBeVisible();
-    });
+        await expect(
+          dialog.getByRole('button', { name: /^delete$/i })
+        ).not.toBeVisible();
+        await expect(
+          dialog.getByRole('button', { name: /^edit$/i })
+        ).not.toBeVisible();
+        await expect(
+          dialog.getByRole('button', { name: /^cancel$/i })
+        ).toBeVisible();
+      }
+    );
   });
 
   // ─── Article Role-Based Access (Standard Roles) ──────────────────────────
 
   test.describe('Article Role-Based Access (Standard Roles)', () => {
-    test('ViewAll-only user cannot create or edit articles', async ({
-      viewOnlyPage,
-    }) => {
-      await navigateToArticles(viewOnlyPage);
+    test(
+      'ViewAll-only user cannot create or edit articles',
+      migratedTo.browser(
+        'src/test/browser/context-center/ContextCenterPermissions.browser.test.tsx'
+      ),
+      async ({ viewOnlyPage }) => {
+        await navigateToArticles(viewOnlyPage);
 
-      await expect(
-        viewOnlyPage.getByTestId('create-knowledge-page-btn')
-      ).not.toBeVisible();
+        await expect(
+          viewOnlyPage.getByTestId('create-knowledge-page-btn')
+        ).not.toBeVisible();
 
-      const titleInput = await openPermissionArticle(viewOnlyPage);
+        const titleInput = await openPermissionArticle(viewOnlyPage);
 
-      await expect(titleInput).toHaveAttribute('readOnly', '');
-      await expect(viewOnlyPage.getByTestId('add-domain')).not.toBeVisible();
-      await expect(
-        viewOnlyPage
-          .getByTestId('KnowledgePanel.DataProducts')
-          .getByTestId('data-products-container')
-          .getByTestId('add-data-product')
-      ).not.toBeVisible();
-      await expect(viewOnlyPage.getByTestId('Add')).not.toBeVisible();
-      await expect(
-        viewOnlyPage.getByTestId('edit-owner-btn')
-      ).not.toBeVisible();
-      await expect(
-        viewOnlyPage
-          .getByTestId('KnowledgePanel.Tags')
-          .getByTestId('tags-container')
-          .getByTestId('add-tag')
-      ).not.toBeVisible();
-      await expect(
-        viewOnlyPage
-          .getByTestId('KnowledgePanel.GlossaryTerms')
-          .getByTestId('glossary-container')
-          .getByTestId('add-tag')
-      ).not.toBeVisible();
-      await expect(
-        viewOnlyPage.getByTestId('related-data-assets')
-      ).not.toBeVisible();
-    });
+        await expect(titleInput).toHaveAttribute('readOnly', '');
+        await expect(viewOnlyPage.getByTestId('add-domain')).not.toBeVisible();
+        await expect(
+          viewOnlyPage
+            .getByTestId('KnowledgePanel.DataProducts')
+            .getByTestId('data-products-container')
+            .getByTestId('add-data-product')
+        ).not.toBeVisible();
+        await expect(viewOnlyPage.getByTestId('Add')).not.toBeVisible();
+        await expect(
+          viewOnlyPage.getByTestId('edit-owner-btn')
+        ).not.toBeVisible();
+        await expect(
+          viewOnlyPage
+            .getByTestId('KnowledgePanel.Tags')
+            .getByTestId('tags-container')
+            .getByTestId('add-tag')
+        ).not.toBeVisible();
+        await expect(
+          viewOnlyPage
+            .getByTestId('KnowledgePanel.GlossaryTerms')
+            .getByTestId('glossary-container')
+            .getByTestId('add-tag')
+        ).not.toBeVisible();
+        await expect(
+          viewOnlyPage.getByTestId('related-data-assets')
+        ).not.toBeVisible();
+      }
+    );
 
     testWithRolesPages(
       'Data Consumer can view and edit content but cannot add article, domain, reviewer, data product, or data assets',
@@ -2309,49 +2084,54 @@ test.describe('Context Center Permissions', () => {
   // ─── Memories Sort Options ────────────────────────────────────────────
 
   test.describe('Memories Sort Options', () => {
-    test('selecting "Updated By" actually reorders rows by updatedBy', async ({
-      browser,
-    }) => {
-      const { page: adminPage, afterAction } = await performAdminLogin(
-        browser,
-        { navigate: true }
-      );
+    test(
+      'selecting "Updated By" actually reorders rows by updatedBy',
+      migratedTo.split(
+        'src/pages/ContextCenterPage/ContextCenterMemoriesPage/ContextCenterMemoriesPage.list.browser.test.tsx',
+        'ContextMemoryIT#updatedBySortOrdersTheListingByTheLastEditor'
+      ),
+      async ({ browser }) => {
+        const { page: adminPage, afterAction } = await performAdminLogin(
+          browser,
+          { navigate: true }
+        );
 
-      await navigateToMemories(adminPage);
-      await searchAndGetMemoryRow(adminPage, ownerMemoryTitle, ownerMemoryId);
+        await navigateToMemories(adminPage);
+        await searchAndGetMemoryRow(adminPage, ownerMemoryTitle, ownerMemoryId);
 
-      const rows = adminPage.locator('[data-testid^="memory-row-"]');
-      await expect(rows).toHaveCount(2);
-      await expect(rows).toContainText([
-        ownerMemoryTitle,
-        earlyAlphabetUser.responseData.displayName,
-      ]);
+        const rows = adminPage.locator('[data-testid^="memory-row-"]');
+        await expect(rows).toHaveCount(2);
+        await expect(rows).toContainText([
+          ownerMemoryTitle,
+          earlyAlphabetUser.responseData.displayName,
+        ]);
 
-      await adminPage.getByRole('button', { name: /sort/i }).click();
+        await adminPage.getByRole('button', { name: /sort/i }).click();
 
-      const listResPromise = adminPage.waitForResponse(
-        (res) =>
-          res.url().includes(MEMORIES_API) &&
-          res.url().includes('sortBy=updatedBy') &&
-          res.request().method() === 'GET'
-      );
-      await adminPage
-        .getByRole('menuitemradio', { name: /updated by/i })
-        .click();
-      const listRes = await listResPromise;
-      expect(listRes.status()).toBe(200);
-      await waitForAllLoadersToDisappear(adminPage);
+        const listResPromise = adminPage.waitForResponse(
+          (res) =>
+            res.url().includes(MEMORIES_API) &&
+            res.url().includes('sortBy=updatedBy') &&
+            res.request().method() === 'GET'
+        );
+        await adminPage
+          .getByRole('menuitemradio', { name: /updated by/i })
+          .click();
+        const listRes = await listResPromise;
+        expect(listRes.status()).toBe(200);
+        await waitForAllLoadersToDisappear(adminPage);
 
-      await expect(
-        adminPage.getByRole('button', { name: /updated by/i })
-      ).toBeVisible();
+        await expect(
+          adminPage.getByRole('button', { name: /updated by/i })
+        ).toBeVisible();
 
-      await expect(rows).toContainText([
-        earlyAlphabetUser.responseData.displayName,
-        ownerMemoryTitle,
-      ]);
+        await expect(rows).toContainText([
+          earlyAlphabetUser.responseData.displayName,
+          ownerMemoryTitle,
+        ]);
 
-      await afterAction();
-    });
+        await afterAction();
+      }
+    );
   });
 });

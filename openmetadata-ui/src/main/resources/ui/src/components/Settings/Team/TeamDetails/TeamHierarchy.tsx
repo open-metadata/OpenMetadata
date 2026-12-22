@@ -19,12 +19,17 @@ import {
   Toggle,
   Typography,
 } from '@openmetadata/ui-core-components';
+import { Reorder } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { compare } from 'fast-json-patch';
 import { isEmpty, isUndefined } from 'lodash';
 import { FC, useCallback, useMemo, useRef, useState } from 'react';
-import { DropZone, useDragAndDrop } from 'react-aria-components';
+import {
+  Button as AriaButton,
+  DropZone,
+  useDragAndDrop,
+} from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { TabSpecificField } from '../../../../enums/entity.enum';
 import { Team } from '../../../../generated/entity/teams/team';
@@ -43,7 +48,6 @@ import {
 } from '../../../common/Table/Table.interface';
 import Table from '../../../common/Table/TableV2';
 import { MovedTeamProps, TeamHierarchyProps } from './team.interface';
-import './teams.less';
 import { TeamHierarchyNameCell } from './TeamsHeaderSection/TeamHierarchyNameCell';
 
 const TEAM_DRAG_TYPE = 'team-hierarchy-row';
@@ -101,7 +105,20 @@ const TeamHierarchy: FC<TeamHierarchyProps> = ({
         key: 'teams',
         width: '32%',
         render: (_, record) => (
-          <TeamHierarchyNameCell record={record} searchTerm={searchTerm} />
+          <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-1">
+            {/* React Aria starts a keyboard or screen reader drag only from a
+                row's slot="drag" button. */}
+            <AriaButton
+              aria-label={t('label.move-the-entity', {
+                entity: t('label.team-lowercase'),
+              })}
+              className="tw:inline-flex tw:shrink-0 tw:cursor-move tw:text-fg-quaternary"
+              data-testid={`drag-team-${record.name}`}
+              slot="drag">
+              <Reorder size={16} />
+            </AriaButton>
+            <TeamHierarchyNameCell record={record} searchTerm={searchTerm} />
+          </div>
         ),
       },
       {
@@ -303,7 +320,7 @@ const TeamHierarchy: FC<TeamHierarchyProps> = ({
   );
 
   return (
-    <div className="team-list-container">
+    <div className="team-list-container tw:pt-5 tw:pb-2.5">
       {/* The react-aria root drop target is the grid body only; the old AntD
           flow also accepted a drop on the header/search area to move a team
           to the root. The DropZone restores that surface. */}

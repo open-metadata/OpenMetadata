@@ -41,7 +41,7 @@ test.describe.serial(
       await redirectToHomePage(page);
 
       const appsResponse = page.waitForResponse(
-        `/api/v1/apps?limit=12&include=non-deleted`
+        `/api/v1/apps?limit=48&include=non-deleted`
       );
 
       await settingClick(page, GlobalSettingOptions.APPLICATIONS);
@@ -53,14 +53,12 @@ test.describe.serial(
         `/api/v1/apps/name/DataInsightsApplication?fields=owners%2Cpipelines&include=all`
       );
 
-      // Click on the config button
       await page.click(
         '[data-testid="data-insights-application-card"] [data-testid="config-btn"]'
       );
 
       await appResponse;
 
-      // Click on the edit button
       await page.getByTestId('edit-button').click();
 
       await selectScheduleFrequency(page, 'day');
@@ -70,7 +68,6 @@ test.describe.serial(
         period: 'AM',
       });
 
-      // Click on deploy button
       await page
         .getByTestId('update-schedule-modal')
         .getByTestId('deploy-button')
@@ -78,7 +75,6 @@ test.describe.serial(
 
       await toastNotification(page, 'Schedule saved successfully');
 
-      // Verify cron string
       await expect(page.locator('[data-testid="cron-string"]')).toContainText(
         'At 06:00 AM'
       );
@@ -89,20 +85,16 @@ test.describe.serial(
         `/api/v1/apps/name/DataInsightsApplication?fields=*`
       );
 
-      // Click on the config button
       await page.click(
         '[data-testid="data-insights-application-card"] [data-testid="config-btn"]'
       );
 
       await appResponse;
 
-      // Click on the manage button
       await page.click('[data-testid="manage-button"]');
 
-      // Click on the uninstall button
       await page.click('[data-testid="uninstall-button-title"]');
 
-      // Click on the save button
       await page.click('[data-testid="save-button"]');
 
       await toastNotification(page, 'Application uninstalled successfully');
@@ -113,18 +105,14 @@ test.describe.serial(
     });
 
     test('Install application', async ({ page }) => {
-      // Click on the add application button
       await page.click('[data-testid="add-application"]');
 
-      // Click on the config button
       await page.click(
         '[data-testid="data-insights-application-card"] [data-testid="config-btn"]'
       );
 
-      // Click on the install application button
       await page.click('[data-testid="install-application"]');
 
-      // Click on the save button
       await page.click('[data-testid="save-button"]');
 
       // Enable backfill configuration
@@ -150,13 +138,11 @@ test.describe.serial(
         customFormatDateTime(getEpochMillisForFutureDays(5), 'yyyy-MM-dd')
       );
 
-      // Submit the form
       await page.click('[data-testid="submit-btn"]');
 
       await selectScheduleFrequency(page, 'day');
       await expectScheduleFrequencySelected(page, 'day');
 
-      // Click on the deploy button
       await page.click('[data-testid="deploy-button"]');
 
       // Verify the application card is visible

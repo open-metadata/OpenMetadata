@@ -18,6 +18,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import jakarta.validation.Validation;
+import jakarta.validation.ValidatorFactory;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -105,6 +107,16 @@ class OpenLineageColumnMapperTest {
     assertEquals("decimal(10,2)", column("decimal(10,2)").getDataTypeDisplay());
   }
 
+  /** The OpenLineage spec requires only a field's name; dbt-ol sends untyped columns. */
+  @Test
+  void fieldWithoutTypeIsAccepted() {
+    SchemaField untyped = new SchemaField().withName("c");
+
+    try (ValidatorFactory factory = Validation.buildDefaultValidatorFactory()) {
+      assertTrue(factory.getValidator().validate(untyped).isEmpty());
+    }
+  }
+
   @Test
   void missingTypeIsUnknown() {
     assertEquals(
@@ -120,6 +132,15 @@ class OpenLineageColumnMapperTest {
     assertEquals("a__reserved__newline__b", OpenLineageColumnMapper.toStoredName("a\nb"));
     assertEquals("a__reserved__carriage_return__b", OpenLineageColumnMapper.toStoredName("a\rb"));
     assertEquals("a__reserved__tab__b", OpenLineageColumnMapper.toStoredName("a\tb"));
+  }
+
+  @Test
+  void otherControlCharactersBecomeTheirHexKeyword() {
+    assertEquals(
+        "Order__reserved__x0b__Total", OpenLineageColumnMapper.toStoredName("Order\u000bTotal"));
+    assertEquals("a__reserved__x00__b", OpenLineageColumnMapper.toStoredName("a\u0000b"));
+    assertEquals("a__reserved__x1f__b", OpenLineageColumnMapper.toStoredName("a\u001fb"));
+    assertEquals("a\u007fb", OpenLineageColumnMapper.toStoredName("a\u007fb"));
   }
 
   @Test

@@ -11,48 +11,46 @@
  *  limitations under the License.
  */
 
+import { MenuOptions } from '../constants/execution.constants';
 import { StatusType, Task } from '../generated/entity/data/pipeline';
 import { TreeNode } from '../interface/tree.interface';
-import { formatDuration } from './date-time/DateTimeUtils';
+import { formatDateTime, formatDuration } from './date-time/DateTimeUtils';
 import {
   buildCompleteTree,
   getTableViewData,
   getTreeData,
+  getTreeViewData,
   ViewDataInterface,
 } from './executionUtils';
 
 describe('getTableViewData', () => {
   it('carries task metrics and a safe log link into the view rows', () => {
-    const rows = getTableViewData(
-      [
-        {
-          timestamp: 1715404800000,
-          executionStatus: StatusType.Successful,
-          taskStatus: [
-            {
-              name: 'load_orders',
-              executionStatus: StatusType.Successful,
-              startTime: 1715404800000,
-              endTime: 1715404802000,
-              logLink: 'https://orchestrator.example/runs/1',
-              metrics: {
-                rowsRead: 1234,
-                rowsWritten: 1200,
-                rowsFiltered: 34,
-                executionTimeMs: 1500,
-              },
+    const rows = getTableViewData([
+      {
+        timestamp: 1715404800000,
+        executionStatus: StatusType.Successful,
+        taskStatus: [
+          {
+            name: 'load_orders',
+            executionStatus: StatusType.Successful,
+            startTime: 1715404800000,
+            endTime: 1715404802000,
+            logLink: 'https://orchestrator.example/runs/1',
+            metrics: {
+              rowsRead: 1234,
+              rowsWritten: 1200,
+              rowsFiltered: 34,
+              executionTimeMs: 1500,
             },
-            {
-              name: 'notify',
-              executionStatus: StatusType.Successful,
-              logLink: 'javascript:alert(1)',
-            },
-          ],
-        },
-      ],
-      StatusType.Successful,
-      undefined
-    );
+          },
+          {
+            name: 'notify',
+            executionStatus: StatusType.Successful,
+            logLink: 'javascript:alert(1)',
+          },
+        ],
+      },
+    ]);
 
     expect(rows).toHaveLength(2);
     expect(rows?.[0]).toMatchObject({
@@ -67,33 +65,79 @@ describe('getTableViewData', () => {
   });
 
   it('falls back to the reported execution time only when start or end is missing', () => {
-    const rows = getTableViewData(
-      [
-        {
-          timestamp: 1715404800000,
-          executionStatus: StatusType.Successful,
-          taskStatus: [
-            {
-              name: 'with_wall_clock',
-              executionStatus: StatusType.Successful,
-              startTime: 1715404800000,
-              endTime: 1715404802000,
-              metrics: { executionTimeMs: 90000 },
-            },
-            {
-              name: 'reported_only',
-              executionStatus: StatusType.Successful,
-              metrics: { executionTimeMs: 90000 },
-            },
-          ],
-        },
-      ],
-      StatusType.Successful,
-      undefined
-    );
+    const rows = getTableViewData([
+      {
+        timestamp: 1715404800000,
+        executionStatus: StatusType.Successful,
+        taskStatus: [
+          {
+            name: 'with_wall_clock',
+            executionStatus: StatusType.Successful,
+            startTime: 1715404800000,
+            endTime: 1715404802000,
+            metrics: { executionTimeMs: 90000 },
+          },
+          {
+            name: 'reported_only',
+            executionStatus: StatusType.Successful,
+            metrics: { executionTimeMs: 90000 },
+          },
+        ],
+      },
+    ]);
 
     expect(rows?.[0].duration).toBe(formatDuration(2000));
     expect(rows?.[1].duration).toBe(formatDuration(90000));
+  });
+
+  it('dates a run by when it started, not by its logical-date key', () => {
+    const logicalDate = 1704067200000;
+    const startedAt = 1765843200000;
+    const rows = getTableViewData([
+      {
+        timestamp: logicalDate,
+        startTime: startedAt,
+        executionStatus: StatusType.Failed,
+        taskStatus: [{ name: 'backfill', executionStatus: StatusType.Failed }],
+      },
+      {
+        timestamp: logicalDate,
+        executionStatus: StatusType.Successful,
+        taskStatus: [
+          { name: 'legacy', executionStatus: StatusType.Successful },
+        ],
+      },
+    ]);
+
+    expect(rows?.[0].timestamp).toBe(formatDateTime(startedAt));
+    expect(rows?.[0].key).toBe(logicalDate);
+    expect(rows?.[1].timestamp).toBe(formatDateTime(logicalDate));
+  });
+});
+
+describe('getTreeViewData', () => {
+  const executions = [
+    {
+      timestamp: 1715404800000,
+      executionStatus: StatusType.Failed,
+      taskStatus: [
+        { name: 'extract', executionStatus: StatusType.Successful },
+        { name: 'load', executionStatus: StatusType.Failed },
+      ],
+    },
+  ];
+
+  it('keeps every task for the all option', () => {
+    expect(Object.keys(getTreeViewData(executions, MenuOptions.all))).toEqual([
+      'extract',
+      'load',
+    ]);
+  });
+
+  it('keeps only the tasks in the selected status', () => {
+    expect(
+      Object.keys(getTreeViewData(executions, MenuOptions[StatusType.Failed]))
+    ).toEqual(['load']);
   });
 });
 

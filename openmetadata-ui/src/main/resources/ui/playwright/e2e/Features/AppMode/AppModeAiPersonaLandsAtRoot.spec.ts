@@ -128,6 +128,7 @@ const waitForAppMode = async (page: Page, expected: AppModeExpectation) => {
 };
 
 test.describe('AppMode — landing URL', { tag: ['@Platform'] }, () => {
+  // Stays in Playwright: signs in through the real login form in a fresh browser context; the boot-time redirect race only exists on a real full-app load
   test('AI-preferring persona lands at "/", not "/my-data"', async ({
     browser,
   }) => {

@@ -1,22 +1,27 @@
 package org.openmetadata.service.search.vector;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EventType;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventHandler;
 import org.openmetadata.service.search.OntologyTermSearch;
+import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 @Slf4j
 public class VectorEmbeddingHandler implements EntityLifecycleEventHandler {
   private static final Set<String> LIFECYCLE_TYPES = Set.copyOf(EmbeddedEntityTypes.DATA_ASSETS);
+  private static final String DELETE_CHUNKS_OPERATION = "deleteEntityChunks";
   private final VectorIndexService vectorService;
 
   @Override
@@ -38,6 +43,12 @@ public class VectorEmbeddingHandler implements EntityLifecycleEventHandler {
     return 200;
   }
 
+  /** A hard delete reaches this handler through {@link #prepareHardDelete(List)}. */
+  @Override
+  public boolean shouldProcess(EventType eventType, ChangeDescription changeDescription) {
+    return eventType != EventType.ENTITY_DELETED;
+  }
+
   @Override
   public void onEntityCreated(EntityInterface<?> entity, SubjectContext subjectContext) {
     updateEmbedding(entity);
@@ -52,7 +63,10 @@ public class VectorEmbeddingHandler implements EntityLifecycleEventHandler {
       LOG.warn("Received null entity in onEntityUpdated");
       return;
     }
-    if (entity.getDeleted() != null && entity.getDeleted()) {
+    // A recursive soft delete marks each descendant deleted with this update, and sends it no soft
+    // delete event, so the update removes its chunks.
+    if (Boolean.TRUE.equals(entity.getDeleted())) {
+      deleteChunks(entity);
       return;
     }
     if (!Entity.isVectorEmbeddable(entity)) {
@@ -64,10 +78,55 @@ public class VectorEmbeddingHandler implements EntityLifecycleEventHandler {
   }
 
   @Override
-  public void onEntityDeleted(EntityInterface<?> entity, SubjectContext subjectContext) {
-    // Entity search doc is deleted by SearchIndexHandler; chunk docs live in the dedicated
-    // chunk index and must be cleaned here or the deleted entity keeps matching KNN queries.
-    deleteChunks(entity);
+  public Runnable prepareHardDelete(EntityInterface<?> entity) {
+    return prepareHardDelete(List.of(entity));
+  }
+
+  /**
+   * Every hard delete prepares here, the descendants of a recursive delete included, which get no
+   * delete event. Their chunks are deleted after the delete, in batches, each after the tasks this
+   * server already queued for its entity, so none of those updates writes them back.
+   */
+  @Override
+  public Runnable prepareHardDelete(List<? extends EntityInterface<?>> entities) {
+    List<EntityReference> embedded =
+        entities.stream()
+            .filter(entity -> entity != null && entity.getId() != null && isSupported(entity))
+            .map(EntityInterface::getEntityReference)
+            .toList();
+    return embedded.isEmpty()
+        ? () -> {}
+        : () ->
+            EntityLifecycleEventDispatcher.getInstance()
+                .submitInEntityOrder(embedded, DELETE_CHUNKS_OPERATION, this::deleteChunksOf);
+  }
+
+  /** A failed batch logs one line, however many entities it held; each is queued for the retry. */
+  private void deleteChunksOf(List<EntityReference> entities) {
+    Map<String, Exception> failed =
+        vectorService.deleteEntitiesChunks(
+            entities.stream().map(entity -> entity.getId().toString()).toList());
+    List<EntityReference> queued =
+        entities.stream().filter(entity -> failed.containsKey(entity.getId().toString())).toList();
+    queued.forEach(entity -> queueChunkDelete(entity, failed.get(entity.getId().toString())));
+    if (!queued.isEmpty()) {
+      EntityReference first = queued.getFirst();
+      LOG.warn(
+          "Could not delete the chunks of {} of {} entities; queued them for the search retry "
+              + "worker. First failure, for {}: {}",
+          queued.size(),
+          entities.size(),
+          first.getId(),
+          failed.get(first.getId().toString()).getMessage());
+    }
+  }
+
+  private static void queueChunkDelete(EntityReference entity, Exception failure) {
+    SearchIndexRetryQueue.enqueue(
+        entity.getId().toString(),
+        entity.getFullyQualifiedName(),
+        entity.getType(),
+        SearchIndexRetryQueue.failureReason(DELETE_CHUNKS_OPERATION, failure));
   }
 
   /** Invalidates stale stored text without making a provider call on the index-writing thread. */
@@ -121,12 +180,21 @@ public class VectorEmbeddingHandler implements EntityLifecycleEventHandler {
     }
   }
 
+  /**
+   * A delete the cluster still refuses after the request retries goes to the search retry queue,
+   * whose worker removes the chunks of an entity that is gone, soft-deleted or no longer
+   * embeddable. Otherwise the deleted entity's chunks would stay searchable.
+   */
   private void deleteChunks(EntityInterface<?> entity) {
     if (entity != null && entity.getId() != null && isSupported(entity)) {
       try {
         vectorService.deleteEntityChunks(entity.getId().toString());
-      } catch (Exception e) {
-        LOG.error("Failed to delete chunks for entity {}: {}", entity.getId(), e.getMessage(), e);
+      } catch (RuntimeException e) {
+        LOG.warn(
+            "Could not delete the chunks of {}; queued for the search retry worker: {}",
+            entity.getId(),
+            e.getMessage());
+        SearchIndexRetryQueue.enqueue(entity, DELETE_CHUNKS_OPERATION, e);
       }
     }
   }

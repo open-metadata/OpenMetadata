@@ -173,7 +173,7 @@ export const createChunkClassifier = ({
         normalizedId.includes('/src/pages/MyDataPage/') ||
         normalizedId.includes('/src/components/KnowledgeCenter/') ||
         normalizedId.includes('/src/utils/LandingPageWidget/') ||
-        /\/src\/utils\/(?:CustomizeMyDataPage|CustomizableLandingPage|DataAssetService|LandingPageWidgetIconUtils)/.test(
+        /\/src\/utils\/(?:CustomizeMyDataPage|CustomizableLandingPage|DataAssetService)/.test(
           normalizedId
         )
       ) {

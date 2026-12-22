@@ -25,6 +25,8 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
@@ -390,6 +392,9 @@ class OsUtilsTest {
           getLineageDirectionAggregationField(LineageDirection.DOWNSTREAM),
           request.aggregations().get("lineageAgg").terms().field());
       assertNotNull(request.postFilter());
+      assertEquals(
+          List.of("name.keyword", "fqnHash.keyword"),
+          request.sort().stream().map(sort -> sort.field().field()).toList());
     }
   }
 
@@ -895,6 +900,27 @@ class OsUtilsTest {
               .path("parameters")
               .path("m")
               .asInt());
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void reservesKnnSettingsBeforeTheEmbeddingDimensionIsKnown(boolean semanticSearchEnabled) {
+    JsonNode root =
+        org.openmetadata.schema.utils.JsonUtils.readTree(
+            """
+            {"mappings":{"properties":{"fingerprint":{"type":"keyword"}}}}
+            """);
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      when(searchRepository.isVectorEmbeddingEnabled()).thenReturn(semanticSearchEnabled);
+
+      OsUtils.addKnnVectorSettings(root);
+
+      assertEquals(
+          semanticSearchEnabled, root.path("settings").path("index").path("knn").asBoolean());
+      assertFalse(root.path("mappings").path("properties").has("embedding"));
     }
   }
 

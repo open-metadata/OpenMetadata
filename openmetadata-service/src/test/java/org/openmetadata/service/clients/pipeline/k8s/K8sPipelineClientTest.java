@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
@@ -40,6 +41,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import io.dropwizard.configuration.SubstitutingSourceProvider;
 import io.kubernetes.client.openapi.ApiClient;
 import io.kubernetes.client.openapi.ApiException;
+import io.kubernetes.client.openapi.JSON;
 import io.kubernetes.client.openapi.apis.BatchV1Api;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
 import io.kubernetes.client.openapi.apis.CustomObjectsApi;
@@ -53,9 +55,11 @@ import io.kubernetes.client.openapi.models.V1JobList;
 import io.kubernetes.client.openapi.models.V1JobStatus;
 import io.kubernetes.client.openapi.models.V1ObjectMeta;
 import io.kubernetes.client.openapi.models.V1PodList;
+import io.kubernetes.client.openapi.models.V1PodSecurityContext;
 import io.kubernetes.client.openapi.models.V1PodSpec;
 import io.kubernetes.client.openapi.models.V1SeccompProfile;
 import io.kubernetes.client.openapi.models.V1Secret;
+import io.kubernetes.client.openapi.models.V1SecurityContext;
 import io.kubernetes.client.openapi.models.V1Status;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -86,7 +90,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -98,6 +104,7 @@ import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.entity.Bot;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.automations.Workflow;
+import org.openmetadata.schema.entity.automations.WorkflowType;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AirflowConfig;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
@@ -114,6 +121,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.sdk.RunOptions;
+import org.openmetadata.sdk.exception.IngestionRunnerUnavailableException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.IngestionPipelineDeploymentException;
 import org.openmetadata.service.jdbi3.BotRepository;
@@ -188,6 +196,75 @@ class K8sPipelineClientTest {
 
     // Create test service
     testService = createTestService();
+  }
+
+  private K8sPipelineClient volumeClient(final boolean operator) {
+    return createClientWithParams(
+        Map.of(
+            "useOMJobOperator",
+            Boolean.toString(operator),
+            "extraVolumes",
+            """
+        [{"name":"cert","secret":{"secretName":"ssl-secret","items":[{"key":"ca","path":"ca.crt"}]}}]
+        """,
+            "extraVolumeMounts",
+            """
+        [{"name":"cert","mountPath":"/opt/certs","readOnly":true}]
+        """));
+  }
+
+  @Test
+  void ingestionVolumesReachBothOperatorResources() throws Exception {
+    final var configured = volumeClient(true);
+    final var pipeline = createTestPipeline("volume-test", "0 * * * *");
+    final OMJob job = buildVolumeTestJob(configured, "buildOMJob", pipeline);
+    final var mapper = new ObjectMapper();
+    final JsonNode scheduled =
+        mapper.readTree(JSON.serialize(configured.buildCronOMJob(pipeline).toMap()));
+    final JsonNode immediate = mapper.readTree(JSON.serialize(job.toMap()));
+    for (final var spec : List.of(immediate.path("spec"), scheduled.at("/spec/omJobSpec"))) {
+      assertVolumeFields(spec.path("mainPodSpec"), spec.path("mainPodSpec"));
+      assertFalse(spec.path("exitHandlerSpec").has("volumes"));
+      assertFalse(spec.path("exitHandlerSpec").has("volumeMounts"));
+    }
+  }
+
+  @Test
+  void ingestionVolumesReachBothBatchResources() throws Exception {
+    final var configured = volumeClient(false);
+    final var pipeline = createTestPipeline("volume-test", "0 * * * *");
+    final V1Job job = buildVolumeTestJob(configured, "buildJob", pipeline);
+    final V1CronJob cron =
+        invokePrivate(
+            configured, "buildCronJob", new Class<?>[] {IngestionPipeline.class}, pipeline);
+    for (final var spec : List.of(job.getSpec(), cron.getSpec().getJobTemplate().getSpec())) {
+      final JsonNode pod =
+          new ObjectMapper().readTree(JSON.serialize(spec.getTemplate().getSpec()));
+      assertVolumeFields(pod, pod.at("/containers/0"));
+    }
+  }
+
+  private <T> T buildVolumeTestJob(
+      final K8sPipelineClient configured, final String builder, final IngestionPipeline pipeline)
+      throws Exception {
+    return invokePrivate(
+        configured,
+        builder,
+        new Class<?>[] {
+          IngestionPipeline.class, String.class, Map.class, ServiceEntityInterface.class
+        },
+        pipeline,
+        "12345678",
+        Map.of(),
+        testService);
+  }
+
+  private static void assertVolumeFields(final JsonNode pod, final JsonNode container) {
+    assertEquals("ssl-secret", pod.at("/volumes/0/secret/secretName").asText());
+    assertEquals("ca.crt", pod.at("/volumes/0/secret/items/0/path").asText());
+    assertEquals("cert", container.at("/volumeMounts/0/name").asText());
+    assertEquals("/opt/certs", container.at("/volumeMounts/0/mountPath").asText());
+    assertTrue(container.at("/volumeMounts/0/readOnly").asBoolean());
   }
 
   @Test
@@ -612,6 +689,126 @@ class K8sPipelineClientTest {
   }
 
   @Test
+  void testDeletePipelineWithOMJobOperatorDeletesItsOMJobsAfterTheCronOMJob() throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    stubPipelineJobSecretAndConfigMapDeletion();
+    when(customObjectsApi.deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("cronomjobs"),
+            eq("om-cronomjob-test-pipeline")))
+        .thenReturn(deleteCustomObjectRequest);
+    stubPipelineOMJobs(
+        Map.of(
+            "items",
+            List.of(
+                Map.of("metadata", Map.of("name", "om-job-test-pipeline-1")),
+                Map.of("metadata", Map.of("name", "om-cronomjob-test-pipeline-2")))));
+    when(customObjectsApi.deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
+        .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.propagationPolicy(eq("Background")))
+        .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.execute()).thenReturn(Map.of("status", "deleted"));
+
+    PipelineServiceClientResponse response = clientWithOMJob.deletePipeline(pipeline);
+
+    assertEquals(200, response.getCode());
+    InOrder order = inOrder(customObjectsApi);
+    order
+        .verify(customObjectsApi)
+        .deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("cronomjobs"),
+            eq("om-cronomjob-test-pipeline"));
+    order
+        .verify(customObjectsApi)
+        .listNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"));
+    for (String omJobName : List.of("om-job-test-pipeline-1", "om-cronomjob-test-pipeline-2")) {
+      verify(customObjectsApi)
+          .deleteNamespacedCustomObject(
+              eq("pipelines.openmetadata.org"),
+              eq("v1"),
+              eq(NAMESPACE),
+              eq("omjobs"),
+              eq(omJobName));
+    }
+  }
+
+  @Test
+  void testDeletePipelineWithOMJobOperatorReportsOMJobDeletionFailure() throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    stubPipelineJobSecretAndConfigMapDeletion();
+    when(customObjectsApi.deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("cronomjobs"),
+            eq("om-cronomjob-test-pipeline")))
+        .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.execute()).thenReturn(Map.of("status", "deleted"));
+    when(customObjectsApi.listNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs")))
+        .thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.labelSelector(eq("app.kubernetes.io/pipeline=test-pipeline")))
+        .thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.execute()).thenThrow(new ApiException(500, "list failure"));
+
+    IngestionRunnerUnavailableException failure =
+        assertThrows(
+            IngestionRunnerUnavailableException.class,
+            () -> clientWithOMJob.deletePipeline(pipeline));
+
+    assertTrue(failure.getMessage().contains("Failed to delete omjobs"));
+    verify(coreApi).deleteNamespacedSecret(eq("om-secret-test-pipeline"), eq(NAMESPACE));
+    verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
+  }
+
+  @Test
+  void testDeletePipelineRaisesTheRunnerUnavailableTheRepositoryHandlesWhenTheCronJobStays()
+      throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    stubPipelineJobSecretAndConfigMapDeletion();
+    when(batchApi.deleteNamespacedCronJob(any(), eq(NAMESPACE))).thenReturn(deleteCronJobRequest);
+    when(deleteCronJobRequest.execute())
+        .thenThrow(new ApiException(new ConnectException("Connection refused")));
+
+    IngestionRunnerUnavailableException failure =
+        assertThrows(
+            IngestionRunnerUnavailableException.class, () -> client.deletePipeline(pipeline));
+
+    assertTrue(failure.getMessage().contains("Failed to delete cronjob"));
+    verify(coreApi).deleteNamespacedSecret(eq("om-secret-test-pipeline"), eq(NAMESPACE));
+    verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
+  }
+
+  private void stubPipelineJobSecretAndConfigMapDeletion() throws ApiException {
+    when(batchApi.listNamespacedJob(eq(NAMESPACE))).thenReturn(listJobRequest);
+    when(listJobRequest.labelSelector(any())).thenReturn(listJobRequest);
+    when(listJobRequest.execute()).thenReturn(new V1JobList().items(List.of()));
+    when(coreApi.deleteNamespacedSecret(any(), eq(NAMESPACE))).thenReturn(deleteSecretRequest);
+    when(deleteSecretRequest.execute()).thenReturn(new V1Status());
+    when(coreApi.deleteNamespacedConfigMap(any(), eq(NAMESPACE)))
+        .thenReturn(deleteConfigMapRequest);
+    when(deleteConfigMapRequest.execute()).thenReturn(new V1Status());
+  }
+
+  private void stubPipelineOMJobs(Map<String, Object> omJobs) throws ApiException {
+    when(customObjectsApi.listNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs")))
+        .thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.labelSelector(eq("app.kubernetes.io/pipeline=test-pipeline")))
+        .thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.execute()).thenReturn(omJobs);
+  }
+
+  @Test
   void testDeployPipelineRollbackOnCronJobFailure() throws Exception {
     // Tests P0: Resource cleanup on partial deployment failure
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
@@ -718,31 +915,7 @@ class K8sPipelineClientTest {
     ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
     verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
 
-    V1Job createdJob = jobCaptor.getValue();
-    V1PodSpec podSpec = createdJob.getSpec().getTemplate().getSpec();
-
-    // Verify pod security context
-    assertNotNull(podSpec.getSecurityContext());
-    assertTrue(podSpec.getSecurityContext().getRunAsNonRoot());
-    assertEquals(1000L, podSpec.getSecurityContext().getRunAsUser());
-    assertEquals(1000L, podSpec.getSecurityContext().getRunAsGroup());
-    assertEquals(1000L, podSpec.getSecurityContext().getFsGroup());
-    assertNull(podSpec.getSecurityContext().getSeccompProfile());
-
-    // Verify container security context
-    assertNotNull(podSpec.getContainers().get(0).getSecurityContext());
-    assertNull(podSpec.getContainers().get(0).getSecurityContext().getSeccompProfile());
-    assertTrue(podSpec.getContainers().get(0).getSecurityContext().getRunAsNonRoot());
-    assertFalse(podSpec.getContainers().get(0).getSecurityContext().getAllowPrivilegeEscalation());
-    assertNotNull(podSpec.getContainers().get(0).getSecurityContext().getCapabilities());
-    assertTrue(
-        podSpec
-            .getContainers()
-            .get(0)
-            .getSecurityContext()
-            .getCapabilities()
-            .getDrop()
-            .contains("ALL"));
+    assertSecurityContextIsSet(jobCaptor.getValue());
   }
 
   @ParameterizedTest
@@ -1425,6 +1598,51 @@ class K8sPipelineClientTest {
         applicationJob.getSpec().getTemplate().getSpec().getContainers().get(0).getCommand());
     assertEquals(
         "query-runner", applicationJob.getMetadata().getLabels().get("app.kubernetes.io/app-name"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void testConnectionAutomationReceivesIngestionMounts(final boolean useOperator) throws Exception {
+    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
+    when(createJobRequest.execute()).thenReturn(new V1Job());
+
+    final var workflow =
+        createTestWorkflow("Test Connection").withWorkflowType(WorkflowType.TEST_CONNECTION);
+    volumeClient(useOperator).runAutomationsWorkflow(workflow);
+
+    final var job = ArgumentCaptor.forClass(V1Job.class);
+    verify(batchApi).createNamespacedJob(eq(NAMESPACE), job.capture());
+    final V1PodSpec spec = job.getValue().getSpec().getTemplate().getSpec();
+    final JsonNode pod = new ObjectMapper().readTree(JSON.serialize(spec));
+    assertVolumeFields(pod, pod.at("/containers/0"));
+  }
+
+  @Test
+  void testSecurityContextIsSetOnAutomationJob() throws Exception {
+    // Automation jobs must satisfy the same admission policies as ingestion jobs
+    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
+    when(createJobRequest.execute()).thenReturn(new V1Job());
+
+    client.runAutomationsWorkflow(createTestWorkflow("Nightly Cleanup"));
+
+    ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
+    verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
+
+    assertSecurityContextIsSet(jobCaptor.getValue());
+  }
+
+  @Test
+  void testSecurityContextIsSetOnApplicationJob() throws Exception {
+    // Application jobs must satisfy the same admission policies as ingestion jobs
+    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
+    when(createJobRequest.execute()).thenReturn(new V1Job());
+
+    client.runApplicationFlow(createTestApplication("Query Runner"));
+
+    ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
+    verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
+
+    assertSecurityContextIsSet(jobCaptor.getValue());
   }
 
   @Test
@@ -2281,6 +2499,28 @@ class K8sPipelineClientTest {
     Call listCall = mock(Call.class);
     when(listCall.execute()).thenReturn(jsonResponse(podListJson));
     when(httpClient.newCall(any(Request.class))).thenReturn(listCall);
+  }
+
+  private static void assertSecurityContextIsSet(V1Job job) {
+    V1PodSpec podSpec = job.getSpec().getTemplate().getSpec();
+
+    V1PodSecurityContext podSecurityContext = podSpec.getSecurityContext();
+    assertNotNull(podSecurityContext);
+    assertNull(podSecurityContext.getSeccompProfile());
+    assertTrue(podSecurityContext.getRunAsNonRoot());
+    assertEquals(1000L, podSecurityContext.getRunAsUser());
+    assertEquals(1000L, podSecurityContext.getRunAsGroup());
+    assertEquals(1000L, podSecurityContext.getFsGroup());
+
+    V1SecurityContext containerSecurityContext =
+        podSpec.getContainers().get(0).getSecurityContext();
+    assertNotNull(containerSecurityContext);
+    assertNull(containerSecurityContext.getSeccompProfile());
+    assertTrue(containerSecurityContext.getRunAsNonRoot());
+    assertEquals(1000L, containerSecurityContext.getRunAsUser());
+    assertFalse(containerSecurityContext.getAllowPrivilegeEscalation());
+    assertNotNull(containerSecurityContext.getCapabilities());
+    assertTrue(containerSecurityContext.getCapabilities().getDrop().contains("ALL"));
   }
 
   private static Workflow createTestWorkflow(String name) {

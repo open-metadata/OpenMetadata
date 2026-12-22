@@ -740,3 +740,101 @@ def test_published_join_start_date_is_utc_not_host_local(local_tz):
     assert len(published_joins) == 1
     assert published_joins[0].startDate.root == date(2025, 6, 5)
     assert not sink.status.failures
+
+
+@pytest.mark.parametrize("source_type", ["snowflake-usage", "query-log-usage"])
+@pytest.mark.parametrize(
+    "sql,query_type,expected_aspect",
+    [
+        ("UPDATE test_table SET id = 1", "UPDATE", None),
+        ("CREATE TABLE test_table (id INT)", "CREATE", None),
+        ("ALTER TABLE test_table ADD COLUMN value INT", None, None),
+        ("SELECT * FROM test_table", "SELECT", "accessed"),
+    ],
+)
+def test_snowflake_usage_keeps_unverified_source_changes_out_of_lifecycle(
+    source_type: str, sql: str, query_type: str | None, expected_aspect: str | None
+) -> None:
+    _assert_usage_lifecycle_policy(source_type, "Snowflake", sql, query_type, expected_aspect)
+
+
+@pytest.mark.parametrize(
+    "sql,query_type,expected_aspect",
+    [
+        ("UPDATE test_table SET id = 1", "UPDATE", "updated"),
+        ("CREATE TABLE test_table (id INT)", "CREATE", "created"),
+        ("SELECT * FROM test_table", "SELECT", "accessed"),
+        ("CALL procedure_name()", None, None),
+    ],
+)
+def test_default_usage_policy_preserves_supported_aspects_and_skips_empty_patch(
+    sql: str, query_type: str | None, expected_aspect: str | None
+) -> None:
+    _assert_usage_lifecycle_policy("query-log-usage", "Postgres", sql, query_type, expected_aspect)
+
+
+@pytest.mark.parametrize(
+    "sql,query_type,expected_aspect",
+    [
+        ("UPDATE test_table SET id = 1", "UPDATE", None),
+        ("SELECT * FROM test_table", "SELECT", "accessed"),
+    ],
+)
+def test_unavailable_usage_policy_keeps_access_and_suppresses_unverified_changes(
+    sql: str, query_type: str, expected_aspect: str | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    _assert_usage_lifecycle_policy("query-log-usage", "CustomDatabase", sql, query_type, expected_aspect)
+    assert "only access observations" in caplog.text
+
+
+def _assert_usage_lifecycle_policy(
+    source_type: str,
+    service_type: str,
+    sql: str,
+    query_type: str | None,
+    expected_aspect: str | None,
+) -> None:
+    table = Table(
+        id=uuid4(),
+        name="test_table",
+        fullyQualifiedName="test_service.test_db.test_schema.test_table",
+        columns=[],
+    )
+    metadata, _, published, _ = _metadata_for_usage_resolution(table)
+    lifecycles = []
+    queries = []
+    metadata.patch_life_cycle.side_effect = lambda *, entity, life_cycle: lifecycles.append(life_cycle)
+    metadata.ingest_entity_queries_data.side_effect = lambda *, entity, queries: published_queries(queries)
+
+    def published_queries(records) -> None:
+        queries.extend(records)
+
+    workflow = UsageWorkflow.__new__(UsageWorkflow)
+    workflow.metadata = metadata
+    workflow.service_type = ServiceType.Database
+    workflow.config = SimpleNamespace(
+        source=SimpleNamespace(
+            type=source_type,
+            serviceName="test_service",
+            serviceConnection=SimpleNamespace(
+                root=SimpleNamespace(config=SimpleNamespace(type=SimpleNamespace(value=service_type)))
+            ),
+        ),
+        bulkSink=BulkSink(type="metadata-usage", config={"filename": "/tmp/test_usage"}),
+    )
+    sink = workflow._get_bulk_sink()
+    record = create_table_usage_with_queries()
+    record.sqlQueries[0].query = SqlQuery(sql)
+    record.sqlQueries[0].query_type = query_type
+    sink.iterate_files = lambda: iter([StringIO(json.dumps(record.model_dump_json()) + "\n")])
+
+    sink.handle_table_usage()
+
+    assert published == [(table.id, 1)]
+    assert [query.query.root for query in queries] == [sql]
+    if expected_aspect is None:
+        assert not lifecycles
+    else:
+        assert len(lifecycles) == 1
+        assert lifecycles[0].model_dump(exclude_none=True) == {expected_aspect: {"timestamp": 1702000000000}}
+    assert not sink.status.failures

@@ -225,6 +225,30 @@ curl -X GET http://localhost:8080/rest_api/api?api=delete_dag&dag_id=dag_test
 }
 ```
 
+## Locked OSS runtime
+
+`make install_apis PYTHON=python3.12` builds the SDK and managed API wheels and
+installs them together with the SDK's `all` extra. It uses
+`OM_PYTHON_ENVIRONMENT`, the active virtual environment, or the checkout's
+`env/` directory, in that order. The target preserves other installed
+distributions for callers that share the environment. The OSS dependency scan
+uses the `all` selection when it captures `pip freeze`.
+
+The full SDK lock owns shared versions and hashes. The Airflow-only pins live in
+`runtime-constraints.txt`. Run `make refresh_apis_pins PYTHON=python3.12` to
+refresh the runtime and test pins explicitly, then review the diff. To write a review candidate
+to another path, pass `ARGS="--output /path/to/candidate.txt"`. Both commands
+use the checkout's pinned uv. See
+`ADR:2026-12-18-airflow-runtime-pins-follow-the-sdk-lock`.
+
+Release validation can pass the actual built wheels to
+`make validate_apis SDK_WHEEL=/path/to/sdk.whl APIS_WHEEL=/path/to/apis.whl PYTHON=python3.12`.
+Pass `APIS_ARTIFACT=/path/to/apis.tar.gz` in place of `APIS_WHEEL` to validate the source distribution.
+This installs both artifacts in a temporary environment and checks dependency
+compatibility, SDK CLI startup, a generated model import, and Airflow plugin
+discovery. Run with `ARGS=--matrix` to resolve the supported Python versions
+across macOS ARM64, Linux AMD64, and Linux ARM64.
+
 ## Local tests
 
 Start the OpenMetadata backend without an ingestion container:
@@ -235,9 +259,10 @@ make generate ARGS=--python-only
 make -C openmetadata-airflow-apis test
 ```
 
-The test command uses the pinned uv executable and this module's `uv.lock` and
-Nox session. The module has its own `.venv`; ingestion's test environment is not
-used. Java and ANTLR are required for the backend and generated ingestion models.
+The test command builds both wheels with the SDK's build pins and runs Nox in
+a temporary environment. It uses the SDK lock and `runtime-constraints.txt` to
+install this module's test group. Java and ANTLR are required for the backend and
+generated ingestion models.
 
 Run `make -C openmetadata-airflow-apis coverage` to also write `ci-coverage.xml`.
 Pass pytest arguments with `ARGS`, for example `ARGS="-k test_dag_status"`.

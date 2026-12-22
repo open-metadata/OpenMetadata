@@ -3,21 +3,26 @@ package org.openmetadata.it.tests.mcp;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
+import com.auth0.jwt.JWT;
 import com.fasterxml.jackson.databind.JsonNode;
+import java.net.URLEncoder;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.sso.MockHttp;
@@ -32,21 +37,33 @@ import org.openmetadata.it.sso.oidc.MockOidcIdentity;
 import org.openmetadata.it.sso.oidc.MockOidcProvider;
 import org.openmetadata.it.sso.oidc.OidcProviderProfile;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.mcp.auth.AccessToken;
+import org.openmetadata.mcp.server.auth.repository.OAuthTokenRepository;
 import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.auth.JWTAuthMechanism;
+import org.openmetadata.schema.auth.ServiceTokenType;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.fluent.Users;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
+import org.openmetadata.service.security.jwt.JWTTokenGenerator;
 
 /**
  * What a real sign-in to {@code /mcp} must hold beyond the happy path: each identity provider's
  * shape, the refusals that only exist once a person has signed in, and the client behaviours the
  * server does not support yet, pinned to what it answers today.
+ *
+ * <p>The world it relies on: the server gives up on the provider's answer after pac4j's {@code
+ * HttpConstants.DEFAULT_READ_TIMEOUT} (5 s)
+ * (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). {@code
+ * publicCallbackUsesItsProvidersKeysDuringConfigurationReload} holds the token exchange while the
+ * configuration reloads, so the reload must finish sooner.
  */
-@Isolated
+@Tag(TestLane.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 class SsoMcpSignInChecksIT extends McpSignInTestBase {
@@ -177,16 +194,249 @@ class SsoMcpSignInChecksIT extends McpSignInTestBase {
         });
   }
 
-  // Known gaps. Each test pins what the server answers today for a client behaviour it does not
-  // support yet; when support lands, the test fails and is rewritten to expect it.
+  /** RFC 8707: a loopback client asking for another resource is sent back with invalid_target. */
+  @Test
+  void foreignResourceAtAuthorizeSendsALoopbackClientBackWithInvalidTarget() throws Exception {
+    provider.clearJournal();
+    JsonNode server = discoverAuthorizationServer();
+    Map<String, String> foreignAuthorize =
+        withResource(
+            authorizationFor(CLIENT, server, register(CLIENT, server)).request(), ANOTHER_RESOURCE);
+
+    SsoNavigation navigation = navigateUntil(CLIENT, authorizeUrl(server, foreignAuthorize));
+
+    assertThat(navigation.finalUrl().toString())
+        .as(navigation.describe())
+        .startsWith(CLIENT.redirectUri())
+        .contains("error=invalid_target")
+        .contains("state=" + foreignAuthorize.get("state"))
+        .contains("iss=" + URLEncoder.encode(canonicalResource(server), StandardCharsets.UTF_8))
+        .doesNotContain(ANOTHER_RESOURCE);
+    assertThat(provider.authorizeRequests()).isEmpty();
+  }
+
+  /**
+   * RFC 8707: a remote client asking for another resource gets a 400 page with a plain link back
+   * carrying invalid_target, per
+   * ADR:2026-11-02-mcp-authorization-errors-reach-a-remote-callback-through-a-link.
+   */
+  @Test
+  void foreignResourceAtAuthorizeShowsARemoteClientALinkBack() throws Exception {
+    provider.clearJournal();
+    JsonNode server = discoverAuthorizationServer();
+    McpClientProfile remoteClient =
+        McpClientProfile.oauthClients().stream()
+            .filter(profile -> profile.redirectUri().startsWith("https://"))
+            .findFirst()
+            .orElseThrow();
+    Map<String, String> foreignAuthorize =
+        withResource(
+            authorizationFor(remoteClient, server, register(remoteClient, server)).request(),
+            ANOTHER_RESOURCE);
+
+    SsoNavigation navigation = navigateUntil(remoteClient, authorizeUrl(server, foreignAuthorize));
+
+    assertThat(navigation.last().status()).as(navigation.describe()).isEqualTo(400);
+    assertThat(navigation.last().body())
+        .contains("href=\"" + remoteClient.redirectUri() + "?")
+        .contains("error=invalid_target")
+        .contains("state=" + foreignAuthorize.get("state"))
+        .doesNotContain("http-equiv")
+        .doesNotContain("<script")
+        .doesNotContain(ANOTHER_RESOURCE);
+    assertThat(provider.authorizeRequests()).isEmpty();
+  }
+
+  /** RFC 8707: a foreign resource repeated after the canonical one is still refused. */
+  @Test
+  void foreignResourceRepeatedAtAuthorizeIsRefused() throws Exception {
+    provider.clearJournal();
+    JsonNode server = discoverAuthorizationServer();
+    Authorization authorization = authorizationFor(CLIENT, server, register(CLIENT, server));
+
+    SsoNavigation navigation =
+        navigateUntil(
+            CLIENT,
+            authorizeUrl(server, authorization.request())
+                + "&resource="
+                + encode(ANOTHER_RESOURCE));
+
+    assertThat(navigation.finalUrl().toString())
+        .as(navigation.describe())
+        .startsWith(CLIENT.redirectUri())
+        .contains("error=invalid_target")
+        .contains("state=" + authorization.request().get("state"))
+        .doesNotContain(ANOTHER_RESOURCE);
+    assertThat(provider.authorizeRequests()).isEmpty();
+  }
+
+  /** RFC 8707: a code exchange for another resource is refused and leaves the code redeemable. */
+  @Test
+  void foreignResourceAtTokenIsRefusedWithoutBurningTheCode(TestNamespace ns) throws Exception {
+    User user = signedInUser(ns);
+    try {
+      JsonNode server = discoverAuthorizationServer();
+      Map<String, String> exchange = approvedExchange(server, register(CLIENT, server));
+
+      HttpResponse<String> refused =
+          tokenRequest(CLIENT, server, withResource(exchange, ANOTHER_RESOURCE));
+
+      assertThat(refused.statusCode()).as(refused.body()).isEqualTo(400);
+      assertThat(errorOf(refused)).isEqualTo("invalid_target");
+      HttpResponse<String> retry = tokenRequest(CLIENT, server, exchange);
+      assertThat(retry.statusCode()).as(retry.body()).isEqualTo(200);
+    } finally {
+      hardDelete(user);
+    }
+  }
+
+  /**
+   * RFC 8707: a canonical resource in the query and a foreign one in the body is refused. Servlet
+   * 6.0 lists query values first, so only checking every value catches the foreign one.
+   */
+  @Test
+  void foreignResourceSmuggledIntoTheTokenBodyIsRefused(TestNamespace ns) throws Exception {
+    User user = signedInUser(ns);
+    try {
+      JsonNode server = discoverAuthorizationServer();
+      Map<String, String> exchange = approvedExchange(server, register(CLIENT, server));
+
+      HttpResponse<String> smuggled =
+          send(
+              formPost(
+                  CLIENT,
+                  server.path("token_endpoint").asText()
+                      + "?resource="
+                      + encode(canonicalResource(server)),
+                  withResource(exchange, ANOTHER_RESOURCE)));
+
+      assertThat(smuggled.statusCode()).as(smuggled.body()).isEqualTo(400);
+      assertThat(errorOf(smuggled)).isEqualTo("invalid_target");
+    } finally {
+      hardDelete(user);
+    }
+  }
+
+  /** RFC 8707: the access token a code buys names the canonical resource as its audience. */
+  @Test
+  void accessTokenIsIssuedForTheCanonicalResource(TestNamespace ns) throws Exception {
+    User user = signedInUser(ns);
+    try {
+      JsonNode server = discoverAuthorizationServer();
+
+      Grant grant = signIn(CLIENT, server, register(CLIENT, server), this::approveConsent);
+
+      assertThat(JWT.decode(grant.accessToken()).getAudience())
+          .containsExactly(canonicalResource(server));
+      assertThat(mcp(CLIENT, grant.accessToken(), rpc("tools/list", Map.of())).statusCode())
+          .isEqualTo(200);
+    } finally {
+      hardDelete(user);
+    }
+  }
+
+  /** RFC 8707: a refresh for another resource is refused and leaves the refresh token usable. */
+  @Test
+  void foreignResourceAtRefreshIsRefusedWithoutBurningTheRefreshToken(TestNamespace ns)
+      throws Exception {
+    User user = signedInUser(ns);
+    try {
+      JsonNode server = discoverAuthorizationServer();
+      String clientId = register(CLIENT, server);
+      Grant grant = signIn(CLIENT, server, clientId, this::approveConsent);
+      Map<String, String> refresh = refreshForm(clientId, grant.refreshToken());
+
+      HttpResponse<String> refused =
+          tokenRequest(CLIENT, server, withResource(refresh, ANOTHER_RESOURCE));
+
+      assertThat(refused.statusCode()).as(refused.body()).isEqualTo(400);
+      assertThat(errorOf(refused)).isEqualTo("invalid_target");
+      HttpResponse<String> retry =
+          tokenRequest(CLIENT, server, withResource(refresh, canonicalResource(server)));
+      assertThat(retry.statusCode()).as(retry.body()).isEqualTo(200);
+    } finally {
+      hardDelete(user);
+    }
+  }
+
+  /** RFC 8707: the access token a refresh buys names the canonical resource as its audience. */
+  @Test
+  void refreshedAccessTokenIsIssuedForTheCanonicalResource(TestNamespace ns) throws Exception {
+    User user = signedInUser(ns);
+    try {
+      JsonNode server = discoverAuthorizationServer();
+      String clientId = register(CLIENT, server);
+      Grant grant = signIn(CLIENT, server, clientId, this::approveConsent);
+
+      Grant refreshed =
+          grantFrom(
+              tokenRequest(
+                  CLIENT,
+                  server,
+                  withResource(
+                      refreshForm(clientId, grant.refreshToken()), canonicalResource(server))));
+
+      assertThat(JWT.decode(refreshed.accessToken()).getAudience())
+          .containsExactly(canonicalResource(server));
+      assertThat(mcp(CLIENT, refreshed.accessToken(), rpc("tools/list", Map.of())).statusCode())
+          .isEqualTo(200);
+    } finally {
+      hardDelete(user);
+    }
+  }
+
+  /** {@code /mcp} refuses an active, stored OpenMetadata token for another resource (audience). */
+  @Test
+  void mcpRefusesATokenIssuedForAnotherResource(TestNamespace ns) throws Exception {
+    User user = signedInUser(ns);
+    try {
+      JsonNode server = discoverAuthorizationServer();
+      String clientId = register(CLIENT, server);
+      JWTAuthMechanism foreignJwt =
+          JWTTokenGenerator.getInstance()
+              .generateJWTToken(
+                  user.getName(),
+                  Set.of(),
+                  false,
+                  user.getEmail(),
+                  600,
+                  false,
+                  ServiceTokenType.OM_USER,
+                  List.of("openid"),
+                  clientId,
+                  ANOTHER_RESOURCE);
+      new OAuthTokenRepository()
+          .storeAccessToken(
+              new AccessToken(
+                  foreignJwt.getJWTToken(),
+                  clientId,
+                  List.of("openid"),
+                  foreignJwt.getJWTTokenExpiresAt()),
+              clientId,
+              user.getName(),
+              List.of("openid"));
+
+      HttpResponse<String> refused =
+          mcp(CLIENT, foreignJwt.getJWTToken(), rpc("tools/list", Map.of()));
+
+      assertThat(refused.statusCode()).as(refused.body()).isEqualTo(401);
+      assertThat(refused.headers().firstValue("WWW-Authenticate").orElse(""))
+          .contains("error=\"invalid_token\"");
+    } finally {
+      hardDelete(user);
+    }
+  }
 
   /** ChatGPT only uses its stable callback when this RFC 9207 flag is advertised. */
   @Test
-  void gapIssuerParameterSupportIsNotAdvertised() throws Exception {
+  void issuerParameterSupportIsAdvertised() throws Exception {
     JsonNode server = discoverAuthorizationServer();
 
-    assertThat(server.has("authorization_response_iss_parameter_supported")).isFalse();
+    assertThat(server.path("authorization_response_iss_parameter_supported").asBoolean()).isTrue();
   }
+
+  // Known gaps. Each test pins what the server answers today for a client behaviour it does not
+  // support yet; when support lands, the test fails and is rewritten to expect it.
 
   /** Claude, VS Code, ChatGPT and Codex prefer a client ID metadata document over registration. */
   @Test
@@ -218,30 +468,6 @@ class SsoMcpSignInChecksIT extends McpSignInTestBase {
 
       assertThat(probe.statusCode()).as(probe.body()).isEqualTo(400);
       assertThat(probe.body()).contains("-32600").contains(CLIENT.protocolVersion());
-    } finally {
-      hardDelete(user);
-    }
-  }
-
-  /** RFC 8707: a token asked for another resource should be refused; it is issued today. */
-  @Test
-  void gapResourceParameterIsNotChecked(TestNamespace ns) throws Exception {
-    User user = signedInUser(ns);
-    try {
-      JsonNode server = discoverAuthorizationServer();
-      String clientId = register(CLIENT, server);
-      Authorization authorization = authorizationFor(CLIENT, server, clientId);
-      Map<String, String> request = new LinkedHashMap<>(authorization.request());
-      request.put("resource", ANOTHER_RESOURCE);
-      String code = approveConsent(server, request).get("code");
-      Map<String, String> exchange = exchangeForm(CLIENT, server, clientId, authorization, code);
-      exchange.put("resource", ANOTHER_RESOURCE);
-
-      HttpResponse<String> issued = tokenRequest(CLIENT, server, exchange);
-
-      assertThat(issued.statusCode()).as(issued.body()).isEqualTo(200);
-      String accessToken = OBJECT_MAPPER.readTree(issued.body()).path("access_token").asText();
-      assertThat(mcp(CLIENT, accessToken, rpc("tools/list", Map.of())).statusCode()).isEqualTo(200);
     } finally {
       hardDelete(user);
     }
@@ -362,6 +588,8 @@ class SsoMcpSignInChecksIT extends McpSignInTestBase {
                 assertThat(exchange.awaitArrival(TIMEOUT))
                     .as("public callback reached its provider")
                     .isTrue();
+                // The held exchange times out after DEFAULT_READ_TIMEOUT: the reload and the
+                // release must both happen sooner.
                 securityConfig.restoreBaseline();
               } finally {
                 exchange.release();
@@ -406,17 +634,42 @@ class SsoMcpSignInChecksIT extends McpSignInTestBase {
     return user;
   }
 
-  // Stops before the redirect back to the client, whose callback nothing listens on.
+  private Map<String, String> approvedExchange(JsonNode server, String clientId) throws Exception {
+    Authorization authorization = authorizationFor(CLIENT, server, clientId);
+    String code = approveConsent(server, authorization.request()).get("code");
+    return exchangeForm(CLIENT, server, clientId, authorization, code);
+  }
+
   private static SsoNavigation navigateUntilTheClient(
       JsonNode server, Authorization authorization) {
-    return new SsoBrowser()
-        .navigate(
-            authorizeUrl(server, authorization),
-            next -> next.toString().startsWith(CLIENT.redirectUri()));
+    return navigateUntil(CLIENT, authorizeUrl(server, authorization));
+  }
+
+  // Stops before the redirect back to the client, whose callback nothing listens on.
+  private static SsoNavigation navigateUntil(McpClientProfile client, String url) {
+    return new SsoBrowser().navigate(url, next -> next.toString().startsWith(client.redirectUri()));
   }
 
   private static String authorizeUrl(JsonNode server, Authorization authorization) {
+    return authorizeUrl(server, authorization.request());
+  }
+
+  private static String authorizeUrl(JsonNode server, Map<String, String> request) {
     return MockHttp.withQuery(
-        onTestServer(server.path("authorization_endpoint").asText()), authorization.request());
+        onTestServer(server.path("authorization_endpoint").asText()), request);
+  }
+
+  private static String canonicalResource(JsonNode server) {
+    return server.path("issuer").asText();
+  }
+
+  private static Map<String, String> withResource(Map<String, String> form, String resource) {
+    Map<String, String> copy = new LinkedHashMap<>(form);
+    copy.put("resource", resource);
+    return copy;
+  }
+
+  private static String errorOf(HttpResponse<String> response) {
+    return JsonUtils.readTree(response.body()).path("error").asText();
   }
 }

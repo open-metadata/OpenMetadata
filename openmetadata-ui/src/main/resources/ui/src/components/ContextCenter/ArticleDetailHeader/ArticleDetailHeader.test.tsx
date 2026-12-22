@@ -450,9 +450,45 @@ describe('ArticleDetailHeader', () => {
       />
     );
 
-    // EditAll alone still grants the (non-field-specific) domain edit control.
     expect(screen.getByTestId('edit-domain-btn')).toBeInTheDocument();
     expect(screen.queryByTestId('edit-owner-btn')).not.toBeInTheDocument();
+  });
+
+  // The server authorizes domain moves against EDIT_DOMAINS, so the domain editor must follow
+  // that key (explicit-deny-wins), not EditAll.
+  it('hides the edit-domain button when EditDomains is explicitly false, even with EditAll true', () => {
+    render(
+      <ArticleDetailHeader
+        {...defaultProps}
+        permissions={
+          {
+            ...mockPermissions,
+            EditAll: true,
+            EditDomains: false,
+          } as OperationPermission
+        }
+      />
+    );
+
+    expect(screen.queryByTestId('edit-domain-btn')).not.toBeInTheDocument();
+    expect(screen.getByTestId('edit-owner-btn')).toBeInTheDocument();
+  });
+
+  it('shows the edit-domain button when EditDomains is granted without EditAll', () => {
+    render(
+      <ArticleDetailHeader
+        {...defaultProps}
+        permissions={
+          {
+            ...mockPermissions,
+            EditAll: false,
+            EditDomains: true,
+          } as OperationPermission
+        }
+      />
+    );
+
+    expect(screen.getByTestId('edit-domain-btn')).toBeInTheDocument();
   });
 
   it('shows the skeleton when knowledgePage and tabs are both undefined', () => {

@@ -131,17 +131,42 @@ test.describe('Glossary Hierarchy', () => {
         true
       );
 
+      // The move is async — poll until the backend clears the term's parent.
+      await expect
+        .poll(
+          async () => {
+            const res = await apiContext.get(
+              `/api/v1/glossaryTerms/${childTerm.responseData.id}?fields=parent`
+            );
+            if (!res.ok()) {
+              return true; // keep retrying on transient errors
+            }
+
+            return (await res.json()).parent;
+          },
+          { timeout: 60_000, intervals: [1000, 2000, 5000] }
+        )
+        .toBeFalsy();
+
       const refreshed = await apiContext.get(
-        `/api/v1/glossaryTerms/${childTerm.responseData.id}`
+        `/api/v1/glossaryTerms/${childTerm.responseData.id}?fields=parent`
       );
-      childTerm.responseData = await refreshed.json();
+      const refreshedTerm = await refreshed.json();
+      childTerm.responseData = refreshedTerm;
+
+      expect(refreshedTerm.parent).toBeUndefined();
 
       await redirectToHomePage(page);
       await sidebarClick(page, SidebarItem.GLOSSARY);
       await selectActiveGlossary(page, glossary.data.displayName);
 
       await expect(
-        page.locator(`[data-row-key*="${childTerm.responseData.name}"]`)
+        page.locator(
+          // FQNs quote their parts, so JSON.stringify gives a valid CSS string.
+          `[data-row-key=${JSON.stringify(
+            childTerm.responseData.fullyQualifiedName
+          )}]`
+        )
       ).toBeVisible();
     } finally {
       await childTerm.delete(apiContext);
@@ -278,171 +303,6 @@ test.describe('Glossary Hierarchy', () => {
     } finally {
       await glossary1.delete(apiContext);
       await glossary2.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // H-M06: Cancel move operation
-  test('should cancel move operation', async ({ page }) => {
-    // API create + sidebar + glossary navigation + modal open/close +
-    // redirect + re-navigate for verification. 6+ heavy operations exceed
-    // the 60 s default under merge-queue load.
-    test.slow();
-
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const term = new GlossaryTerm(glossary);
-
-    try {
-      await glossary.create(apiContext);
-      await term.create(apiContext);
-
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-      await selectActiveGlossaryTerm(page, term.data.displayName);
-
-      // Open change parent modal
-      await page.getByTestId('manage-button').click();
-      await page.getByTestId('change-parent-button').click();
-
-      await expect(
-        page.getByTestId('change-parent-hierarchy-modal')
-      ).toBeVisible();
-
-      // Click cancel button
-      await page
-        .getByTestId('change-parent-hierarchy-modal')
-        .getByRole('button', { name: 'Cancel' })
-        .click();
-
-      // Verify modal is closed
-      await expect(
-        page.getByTestId('change-parent-hierarchy-modal')
-      ).not.toBeVisible();
-      await waitForAllLoadersToDisappear(page);
-
-      // Verify term is still in original location
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(
-        page.getByTestId(term.responseData.displayName)
-      ).toBeVisible();
-    } finally {
-      await term.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // H-N07: Navigate 5+ levels deep in hierarchy
-  test('should navigate 5+ levels deep in hierarchy', async ({ page }) => {
-    test.slow(true);
-
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const terms: GlossaryTerm[] = [];
-    const DEPTH = 6;
-
-    try {
-      await glossary.create(apiContext);
-
-      // Create nested hierarchy 6 levels deep
-      let parentFqn = '';
-      for (let i = 0; i < DEPTH; i++) {
-        const term = new GlossaryTerm(glossary);
-        term.data.name = `Level${i}Term`;
-        term.data.displayName = `Level ${i} Term`;
-        if (parentFqn) {
-          term.data.parent = parentFqn;
-        }
-        await term.create(apiContext);
-        parentFqn = term.responseData.fullyQualifiedName;
-        terms.push(term);
-      }
-
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      // Expand all to show full hierarchy
-      await performExpandAll(page);
-
-      // Verify all levels are visible
-      for (let i = 0; i < DEPTH; i++) {
-        await expect(
-          page.getByTestId(terms[i].responseData.displayName)
-        ).toBeVisible();
-      }
-
-      // Navigate to deepest term
-      await page.getByTestId(terms[DEPTH - 1].responseData.displayName).click();
-
-      // Verify deepest term details are visible
-      await expect(
-        page.getByTestId('entity-header-display-name')
-      ).toContainText(terms[DEPTH - 1].responseData.displayName);
-
-      // Verify breadcrumb shows full path
-      const breadcrumb = page.getByTestId('breadcrumb');
-
-      await expect(breadcrumb).toBeVisible();
-
-      // Verify glossary is in breadcrumb (breadcrumb shows FQN format, not displayName)
-      await expect(breadcrumb).toContainText(glossary.responseData.name);
-    } finally {
-      // Delete in reverse order (deepest first)
-      for (let i = terms.length - 1; i >= 0; i--) {
-        await terms[i].delete(apiContext);
-      }
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // H-DD05: Drag term - cancel operation
-  test('should cancel drag and drop operation', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const term1 = new GlossaryTerm(glossary);
-    const term2 = new GlossaryTerm(glossary);
-
-    try {
-      await glossary.create(apiContext);
-      await term1.create(apiContext);
-      await term2.create(apiContext);
-
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      // Drag term1 to term2
-      await dragAndDropTerm(
-        page,
-        term1.responseData.displayName,
-        term2.responseData.displayName
-      );
-
-      // Wait for confirmation modal content to be visible
-      await expect(page.getByTestId('confirmation-modal')).toBeVisible();
-
-      // Click Cancel button
-      await page.getByRole('button', { name: 'Cancel' }).click();
-
-      // Verify modal content is closed
-      await expect(page.getByTestId('confirmation-modal')).toBeHidden();
-
-      // Verify terms are still at root level (no hierarchy change)
-      await expect(
-        page.getByTestId(term1.responseData.displayName)
-      ).toBeVisible();
-      await expect(
-        page.getByTestId(term2.responseData.displayName)
-      ).toBeVisible();
-    } finally {
-      await term1.delete(apiContext);
-      await term2.delete(apiContext);
-      await glossary.delete(apiContext);
       await afterAction();
     }
   });

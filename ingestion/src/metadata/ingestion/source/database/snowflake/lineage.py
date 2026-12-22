@@ -40,10 +40,11 @@ from metadata.generated.schema.type.tableQuery import TableQuery
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.lineage.sql_lineage import get_column_fqn
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.database.external_table_lineage_mixin import (
     container_lookup_paths,
 )
-from metadata.ingestion.source.database.lineage_source import LineageSource
+from metadata.ingestion.source.database.lineage_source import LineageSource, LineageSourceRecord
 from metadata.ingestion.source.database.snowflake.connection import (
     probe_access_history_available,
 )
@@ -347,7 +348,7 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
         """Resolve `IDENTIFIER('<name>')` tables before parsing view lineage."""
         return get_view_lineage_parser
 
-    def _iter(self, *args, **kwargs) -> Iterable[Either[AddLineageRequest | CreateQueryRequest]]:
+    def _iter(self, *args, **kwargs) -> Iterable[LineageSourceRecord]:
         """Run the base lineage producers, then append semantic view lineage.
 
         Semantic view lineage stays opt-in behind the same `includeSemanticViews`
@@ -383,7 +384,9 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
         """
         Stream one row per directed table edge from the combined ACCESS_HISTORY
         SQL — column-pairs are aggregated into a VARIANT array per edge inside
-        Snowflake, so client memory stays O(1) regardless of catalog size.
+        Snowflake, so client memory stays O(1) regardless of catalog size. With
+        `enableTempTableLineage`, edges with an end not in OpenMetadata are held in
+        `self.graph` until the run ends, so memory grows with those distinct edges.
 
         The two phases are isolated: a catastrophic failure in the combined
         ACCESS_HISTORY phase must not stop the COPY_HISTORY phase, and vice versa.
@@ -447,10 +450,12 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
                 yield Either(right=edge)  # pyright: ignore[reportCallIssue]
         logger.info(
             "ACCESS_HISTORY lineage: emitted %d edges (%d with SQL text), "
-            "skipped %d (unresolvable downstream/upstream tables), failed %d (row errors)",
+            "skipped %d (unresolvable downstream/upstream tables; %d distinct edges kept "
+            "for temp-table stitching), failed %d (row errors)",
             emitted,
             emitted_with_sql,
             skipped,
+            self.graph.number_of_edges() if self.graph is not None else 0,
             failed,
         )
 
@@ -514,6 +519,14 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
         downstream_entity = self._resolve_snowflake_table(row.downstream_table)
         upstream_entity = self._resolve_snowflake_table(row.upstream_table)
         if downstream_entity is None or upstream_entity is None:
+            # A name that does not parse was never looked up, so it is not known to be absent.
+            if self.graph is not None and all(
+                self._split_snowflake_fqn(name) for name in (row.upstream_table, row.downstream_table)
+            ):
+                self._add_temp_lineage_edge(
+                    row.upstream_table, upstream_entity, row.downstream_table, downstream_entity
+                )
+                return None
             logger.debug(
                 "Skipping ACCESS_HISTORY edge: table not found in OpenMetadata "
                 "(upstream=`%s` found=%s, downstream=`%s` found=%s)",
@@ -540,6 +553,24 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
                 lineageDetails=lineage_details,
             )
         )
+
+    def _add_temp_lineage_edge(
+        self,
+        upstream_name: str,
+        upstream_entity: Table | None,
+        downstream_name: str,
+        downstream_entity: Table | None,
+    ) -> None:
+        """
+        Keep an edge with an end that is not in OpenMetadata (a temporary or transient table,
+        or any table this service does not ingest) in the temp-table lineage graph, so
+        `get_lineage_by_graph` can join `A -> tmp -> B` into `A -> B` once the run ends.
+        Nodes use Snowflake's fully qualified names, which every ACCESS_HISTORY row carries.
+        Temporary views stay unresolved: ADR:2026-12-21-snowflake-temp-views-are-not-stitched-from-base-objects-accessed.
+        """
+        for name, entity in ((upstream_name, upstream_entity), (downstream_name, downstream_entity)):
+            self.graph.add_node(name, fqns=[model_str(entity.fullyQualifiedName)] if entity else [])
+        self.graph.add_edge(upstream_name, downstream_name)
 
     @staticmethod
     def _parse_column_pairs(raw: object) -> list[tuple[str, str]]:
@@ -677,25 +708,32 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
     def _resolve_snowflake_table(self, snowflake_fqn: str) -> Table | None:
         """
         Parse a Snowflake-style `DB.SCHEMA.TABLE` FQN into OM-style and resolve
-        to a Table entity. Caches both hits and misses for the run.
+        to a Table entity. None means the table is not in OpenMetadata; a failed
+        lookup raises, so the row fails instead of being stitched through a real
+        table as if it were temporary.
         """
         parts = self._split_snowflake_fqn(snowflake_fqn)
         if parts is None:
             return None
         db, schema, table = parts
         om_fqn = fqn._build(self.config.serviceName, db, schema, table)
-        return self._get_table_by_fqn(om_fqn)
+        return self._lookup_table(om_fqn)
 
     def _get_table_by_fqn(self, om_fqn: str) -> Table | None:
-        if om_fqn in self._table_cache:
-            return self._table_cache[om_fqn]
         try:
-            entity = self.metadata.get_by_name(entity=Table, fqn=om_fqn)
+            return self._lookup_table(om_fqn)
         except Exception as exc:
             logger.debug("Failed to resolve Table `%s`: %s", om_fqn, exc)
-            entity = None
-        self._table_cache[om_fqn] = entity
-        return entity
+            return None
+
+    def _lookup_table(self, om_fqn: str) -> Table | None:
+        """
+        `get_by_name` returns None only on a 404; any other failure raises and is not cached.
+        ADR:2026-12-21-snowflake-only-a-404-makes-a-table-a-stitchable-temp-hop
+        """
+        if om_fqn not in self._table_cache:
+            self._table_cache[om_fqn] = self.metadata.get_by_name(entity=Table, fqn=om_fqn)
+        return self._table_cache[om_fqn]
 
     def _get_metric_by_name(self, name: str) -> Metric | None:
         return self.metadata.get_by_name(entity=Metric, fqn=name)

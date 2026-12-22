@@ -14,18 +14,20 @@ Interfaces with database for all database engine
 supporting sqlalchemy abstraction layer
 """
 
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from metadata.generated.schema.entity.data.table import SystemProfile
 from metadata.profiler.interface.sqlalchemy.profiler_interface import (
     SQAProfilerInterface,
 )
-from metadata.profiler.metrics.system.redshift.system import (
-    RedshiftSystemMetricsComputer,
-)
 from metadata.profiler.metrics.system.system import System
 from metadata.profiler.processor.runner import QueryRunner
 from metadata.utils.logger import profiler_interface_registry_logger
+
+if TYPE_CHECKING:
+    from metadata.profiler.metrics.system.redshift.system import (
+        RedshiftSystemMetricsComputer,
+    )
 
 logger = profiler_interface_registry_logger()
 
@@ -41,9 +43,10 @@ class RedshiftProfilerInterface(SQAProfilerInterface):
         **kwargs,
     ) -> list[SystemProfile]:
         logger.debug(f"Computing {metrics.name()} metric for {runner.table_name}")
-        self.system_metrics_class = cast(type[RedshiftSystemMetricsComputer], self.system_metrics_class)  # noqa: TC006
-        instance = self.system_metrics_class(
+        computer = cast("type[RedshiftSystemMetricsComputer]", self.system_metrics_class)
+        instance = computer(
             session=self.session,
             runner=runner,
+            window=self.system_metrics_window,
         )
         return instance.get_system_metrics()

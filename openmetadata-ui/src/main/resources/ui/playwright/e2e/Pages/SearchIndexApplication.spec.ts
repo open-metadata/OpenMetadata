@@ -52,7 +52,7 @@ interface AppRunRecordResponse {
  */
 const installSearchIndexApplication = async (page: Page) => {
   const getMarketPlaceResponse = page.waitForResponse(
-    '/api/v1/apps/marketplace?limit=12'
+    '/api/v1/apps/marketplace?limit=48'
   );
   await page.click('[data-testid="add-application"]');
 

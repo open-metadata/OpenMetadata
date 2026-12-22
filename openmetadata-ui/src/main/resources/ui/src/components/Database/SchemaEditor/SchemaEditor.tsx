@@ -19,7 +19,6 @@ import { CSMode } from '../../../enums/codemirror.enum';
 import { useCodeMirrorEditor } from '../../../hooks/useCodeMirrorEditor';
 import { CodeMirrorOptions } from '../../../interface/codemirror.interface';
 import CopyButton from '../../common/CopyButton/CopyButton';
-import './schema-editor.less';
 import { SchemaEditorProps } from './SchemaEditor.interface';
 
 const DEFAULT_OPTIONS: CodeMirrorOptions = {
@@ -72,10 +71,14 @@ const SchemaEditor = ({
 
   return (
     <div
-      className={classNames('schema-editor-container relative', className)}
+      className={classNames('tw:relative', className)}
       data-testid="code-mirror-container">
       {showCopyButton && (
-        <div className={classNames('query-editor-button', copyButtonClassName)}>
+        <div
+          className={classNames(
+            'tw:absolute tw:top-3.5 tw:right-3.5 tw:z-10',
+            copyButtonClassName
+          )}>
           <CopyButton
             testId="query-copy-button"
             tooltip={t('message.copy-to-clipboard')}

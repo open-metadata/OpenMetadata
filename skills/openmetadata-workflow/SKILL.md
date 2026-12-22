@@ -36,7 +36,7 @@ Load only applicable instructions, batch independent reads, and return compact c
 | E2E test creation | `/playwright` |
 | Finishing implementation | `/test-enforcement` then `/java-affected-tests` (Java side) then `/verification` |
 
-> **Note:** Connector skills (`/connector-standards`, `/connector-building`, `/connector-review`) and `/playwright` are part of the OpenMetadata Skills plugin and ship together with this workflow skill. They are defined in the `skills/` directory alongside this file.
+Use the short commands in the checkout. With the installed Claude Code plugin, prefix each name with `openmetadata-skills:`, for example `/openmetadata-skills:connector-building` or `/openmetadata-skills:playwright`.
 
 > **Why the UI row names skills explicitly:** a skill only loads when it is invoked, and the model
 > decides that from the skill's own `description`. `/composition-patterns` describes itself as being
@@ -58,7 +58,7 @@ Load only applicable instructions, batch independent reads, and return compact c
 2. **Test-first when possible.** Use `/tdd` to write failing tests before implementation. This applies to Java, Python, and TypeScript equally.
 
 3. **Always enforce test coverage.** Before any PR, use `/test-enforcement` to verify:
-   - 90% line coverage on changed Java classes
+   - Every changed Java line or branch has a test, or the plan says why not (E9, E11)
    - Integration tests for all changed/new API endpoints
    - Browser tests for new UI page behaviour + Playwright E2E for cross-feature journeys (per `.claude/rules/frontend-browser-tests.md`)
    - Jest unit tests for new React components

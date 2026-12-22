@@ -159,7 +159,7 @@ describe('UserApprovalForm', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('offers approve automatically first and assign to admins, not keep open', async () => {
+  it('offers approve automatically first, then assign to admins and the owner fallbacks, not keep open', async () => {
     renderForm(nodeWithStrategy(EmptyAssigneeStrategy.None));
 
     fireEvent.click(strategyTrigger());
@@ -167,7 +167,12 @@ describe('UserApprovalForm', () => {
 
     expect(
       screen.getAllByRole('option').map((option) => option.textContent)
-    ).toEqual(['label.approve-automatically', 'label.assign-to-admins']);
+    ).toEqual([
+      'label.approve-automatically',
+      'label.assign-to-admins',
+      'label.service-and-domain-owners-then-admins',
+      'label.domain-owners-then-admins',
+    ]);
   });
 
   it('still offers keep open on a step that already stores it', async () => {
@@ -181,6 +186,8 @@ describe('UserApprovalForm', () => {
     ).toEqual([
       'label.approve-automatically',
       'label.assign-to-admins',
+      'label.service-and-domain-owners-then-admins',
+      'label.domain-owners-then-admins',
       'label.keep-open-unassigned',
     ]);
   });
@@ -214,6 +221,61 @@ describe('UserApprovalForm', () => {
       })
     );
   });
+
+  it.each([
+    [
+      EmptyAssigneeStrategy.ServiceAndDomainOwners,
+      'label.service-and-domain-owners-then-admins',
+      'message.empty-assignee-strategy-service-and-domain-owners-hint',
+    ],
+    [
+      EmptyAssigneeStrategy.DomainOwners,
+      'label.domain-owners-then-admins',
+      'message.empty-assignee-strategy-domain-owners-hint',
+    ],
+  ])(
+    'shows a step that stores the %s strategy and explains it',
+    (strategy, label, hint) => {
+      renderForm(nodeWithStrategy(strategy));
+
+      expect(strategyTrigger()).toHaveTextContent(label);
+      expect(screen.getByText(hint)).toBeInTheDocument();
+    }
+  );
+
+  it.each([
+    [
+      'label.service-and-domain-owners-then-admins',
+      EmptyAssigneeStrategy.ServiceAndDomainOwners,
+    ],
+    ['label.domain-owners-then-admins', EmptyAssigneeStrategy.DomainOwners],
+  ])(
+    'saves the %s option as the strategy, without the removed cascadeOwners',
+    async (label, strategy) => {
+      const onSave = jest.fn();
+      const legacyNode = nodeWithStrategy(EmptyAssigneeStrategy.None);
+      // A definition stored or opened before 2.1.2 still carries the removed flag.
+      (
+        legacyNode.data.config.assignees as Record<string, unknown>
+      ).cascadeOwners = true;
+      renderForm(legacyNode, onSave);
+
+      fireEvent.click(strategyTrigger());
+      const option = await screen.findByRole('option', { name: label });
+
+      expect(
+        screen.getByTestId(`user-approval-empty-assignee-strategy-${strategy}`)
+      ).toBe(option);
+
+      fireEvent.click(option);
+      fireEvent.click(screen.getByTestId('save-node-configuration-button'));
+
+      const assignees = onSave.mock.calls[0][1].config.assignees;
+
+      expect(assignees.emptyAssigneeStrategy).toBe(strategy);
+      expect(assignees).not.toHaveProperty('cascadeOwners');
+    }
+  );
 
   it('does not let the strategy change in view mode', () => {
     renderForm(

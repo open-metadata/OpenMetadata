@@ -10,19 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-/*
- *  Copyright 2026 Collate.
- *  Licensed under the Apache License, Version 2.0 (the "License");
- *  you may not use this file except in compliance with the License.
- *  You may obtain a copy of the License at
- *  http://www.apache.org/licenses/LICENSE-2.0
- *
- *  Unless required by applicable law or agreed to in writing, software
- *  distributed under the License is distributed on an "AS IS" BASIS,
- *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *  See the License for the specific language governing permissions and
- *  limitations under the License.
- */
 
 import { TableClass } from '../../../support/entity/TableClass';
 import { TaskClass } from '../../../support/entity/TaskClass';
@@ -31,7 +18,7 @@ import { UserClass } from '../../../support/user/UserClass';
 import { performAdminLogin } from '../../../utils/admin';
 import { getApiContext } from '../../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../../utils/entity';
-import { selectAssignee } from '../../../utils/taskWorkflow';
+import { getTaskCard, selectAssignee } from '../../../utils/taskWorkflow';
 
 test.describe('Task Assignee Management', () => {
   const adminUser = new UserClass();
@@ -91,18 +78,19 @@ test.describe('Task Assignee Management', () => {
     await tasksMenuItem.click();
     await waitForAllLoadersToDisappear(page);
 
-    await page.locator('[data-testid="task-feed-card"]').first().click();
+    await getTaskCard(page, {
+      id: task.responseData?.id ?? '',
+      taskId: task.responseData?.taskId ?? '',
+    }).click();
 
     await expect(page.getByTestId('task-tab')).toBeVisible();
 
     await page.getByTestId('edit-assignees').click();
     await expect(page.getByTestId('select-assignee')).toBeVisible();
 
-    const existingAssigneeRemoveButton = page
-      .locator(
-        '[data-testid="select-assignee"] [data-testid="autocomplete-selected-item"] button'
-      )
-      .first();
+    const existingAssigneeRemoveButton = page.locator(
+      '[data-testid="select-assignee"] [data-testid="autocomplete-selected-item"] button'
+    );
 
     await existingAssigneeRemoveButton.click();
     await selectAssignee(page, nextAssignee.responseData.name);

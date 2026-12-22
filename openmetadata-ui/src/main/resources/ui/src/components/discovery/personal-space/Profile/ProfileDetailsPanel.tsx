@@ -17,7 +17,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { Check } from '@openmetadata/ui-core-components/icons';
-import React from 'react';
+import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import ProfilePicture from '../../../../components/common/ProfilePicture/ProfilePicture';
 import { User } from '../../../../generated/entity/teams/user';
@@ -25,8 +25,15 @@ import { useAuth } from '../../../../hooks/authHooks';
 import { useProfileCopy } from '../../../../hooks/discovery/personal-space/useUserProfile';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
+import { EXTENSION_POINTS } from '../../../../utils/extensionPoints';
+import type {
+  ProfileSecurityRowContribution,
+  ProfileSecurityRowProps,
+} from '../../../../utils/ExtensionPointTypes';
 import { getVisibleEmail } from '../../../../utils/UsersPureUtils';
+import { useApplicationsProvider } from '../../../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
 import ChangePasswordRow from './components/ChangePasswordRow';
+import ChipBadgeList from './components/ChipBadgeList';
 import DefaultPersonaRow from './components/DefaultPersonaRow';
 import DomainsRow from './components/DomainsRow';
 import PersonaRow from './components/PersonaRow';
@@ -35,7 +42,10 @@ import RowSkeleton from './components/RowSkeleton';
 import SettingsSection, { ReadOnlyRow } from './components/SettingsSection';
 import UserDescriptionRow from './components/UserDescriptionRow';
 import UserCustomPropertiesSection from './customProperties/UserCustomPropertiesSection';
-import { canUserChangePassword } from './ProfileDetailsPanel.utils';
+import {
+  canUserChangePassword,
+  getApplicableSecurityRows,
+} from './ProfileDetailsPanel.utils';
 
 interface ProfileDetailsPanelProps {
   userData: User;
@@ -80,9 +90,46 @@ const VerifiedEmailBadge = ({
 };
 
 /**
+ * The SECURITY section: Change Password when the credential is OpenMetadata's,
+ * then any rows a downstream build contributes. Hidden when neither applies.
+ */
+const SecuritySection = ({
+  canChangePassword,
+  rows,
+  rowProps,
+}: {
+  canChangePassword: boolean;
+  rows: ProfileSecurityRowContribution[];
+  rowProps: ProfileSecurityRowProps;
+}) => {
+  const { t } = useTranslation();
+
+  if (!canChangePassword && rows.length === 0) {
+    return null;
+  }
+
+  return (
+    <SettingsSection
+      testId="profile-section-security"
+      title={t('label.security')}>
+      {canChangePassword && (
+        <ChangePasswordRow
+          isSelf={rowProps.isSelf}
+          username={rowProps.user.name}
+        />
+      )}
+      {rows.map(({ key, component: SecurityRow }) => (
+        <SecurityRow key={key} {...rowProps} />
+      ))}
+    </SettingsSection>
+  );
+};
+
+/**
  * Content for the `profile` nav item: a PROFILE section (photo, preferred name,
- * email) and an IDENTITY & ACCESS section (persona, default persona, domains,
- * teams, roles, inherited roles). Editing is permission-guarded per row.
+ * email) and an IDENTITY & ACCESS section (persona, inherited personas, default
+ * persona, domains, teams, roles, inherited roles). Editing is
+ * permission-guarded per row.
  */
 const ProfileDetailsPanel: React.FC<ProfileDetailsPanelProps> = ({
   userData,
@@ -108,6 +155,21 @@ const ProfileDetailsPanel: React.FC<ProfileDetailsPanelProps> = ({
     isBot: userData.isBot,
   });
   const visibleEmail = getVisibleEmail(userData.email);
+  const { getContributions } = useApplicationsProvider();
+  const securityRowProps = useMemo<ProfileSecurityRowProps>(
+    () => ({ user: userData, isSelf, authConfig }),
+    [userData, isSelf, authConfig]
+  );
+  const securityRows = useMemo(
+    () =>
+      getApplicableSecurityRows(
+        getContributions<ProfileSecurityRowContribution>(
+          EXTENSION_POINTS.PROFILE_SECURITY_ROWS
+        ),
+        securityRowProps
+      ),
+    [getContributions, securityRowProps]
+  );
 
   return (
     <Box data-testid="profile-details-panel" direction="col" gap={6}>
@@ -161,13 +223,11 @@ const ProfileDetailsPanel: React.FC<ProfileDetailsPanelProps> = ({
         </ReadOnlyRow>
       </SettingsSection>
 
-      {canChangePassword && (
-        <SettingsSection
-          testId="profile-section-security"
-          title={t('label.security')}>
-          <ChangePasswordRow isSelf={isSelf} username={userData.name} />
-        </SettingsSection>
-      )}
+      <SecuritySection
+        canChangePassword={canChangePassword}
+        rowProps={securityRowProps}
+        rows={securityRows}
+      />
 
       <SettingsSection
         testId="profile-section-identity"
@@ -182,6 +242,27 @@ const ProfileDetailsPanel: React.FC<ProfileDetailsPanelProps> = ({
             updateUserDetails={updateUserDetails}
             userData={userData}
           />
+        )}
+        {isProfileLoading ? (
+          <RowSkeleton />
+        ) : (
+          <ReadOnlyRow
+            description={copy(
+              'message.inherited-persona-description',
+              'message.inherited-persona-description-of-user'
+            )}
+            testId="inherited-personas"
+            title={t('label.inherited-entity', {
+              entity: t('label.persona-plural'),
+            })}>
+            <ChipBadgeList
+              color="gray"
+              noDataPlaceholder={t('label.no-entity', {
+                entity: t('label.persona-plural'),
+              })}
+              values={userData.inheritedPersonas ?? []}
+            />
+          </ReadOnlyRow>
         )}
         {isProfileLoading ? (
           <RowSkeleton />

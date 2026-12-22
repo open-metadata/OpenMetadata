@@ -127,7 +127,7 @@ const ArticleDetailHeader: FC<ArticleDetailHeaderProps> = ({
   // `permissions` is the open article's entity-level permission (conditions such as
   // isOwner() already evaluated). Ungated: `knowledgePage?.deleted` gates unrelated UI
   // (vote/follow button disabled state) below, never folded into these flags.
-  const { canEditAll, canEditOwners, canDelete } = useMemo(
+  const { canEditDomains, canEditOwners, canDelete } = useMemo(
     () => getDerivedPermissionFlags(permissions),
     [permissions]
   );
@@ -361,10 +361,10 @@ const ArticleDetailHeader: FC<ArticleDetailHeaderProps> = ({
             +{extraDomains.length}
           </span>
         )}
-        {canEditAll && (
+        {canEditDomains && (
           <DomainSelectableList
             isClearable
-            hasPermission={canEditAll}
+            hasPermission={canEditDomains}
             multiple={entityRules.canAddMultipleDomains}
             selectedDomain={knowledgePage?.domains ?? []}
             onUpdate={handleDomainSave}>
@@ -383,7 +383,7 @@ const ArticleDetailHeader: FC<ArticleDetailHeaderProps> = ({
     [
       firstDomain,
       extraDomains,
-      canEditAll,
+      canEditDomains,
       entityRules.canAddMultipleDomains,
       knowledgePage?.domains,
       handleDomainSave,

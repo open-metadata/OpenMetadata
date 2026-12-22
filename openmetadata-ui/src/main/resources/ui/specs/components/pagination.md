@@ -8,7 +8,7 @@
 | **Category** | Application / navigation |
 | **Status** | Stable |
 | **Styles** | [`src/styles/components/pagination.less`](../../src/styles/components/pagination.less) |
-| **Component** | `@openmetadata/ui-core-components` → `PaginationPageDefault` / `PaginationPageMinimalCenter` (new work); Ant Design `Pagination` (legacy, `.pagination-container`) |
+| **Component** | `@openmetadata/ui-core-components` → `PaginationPageDefault` / `PaginationPageMinimalCenter` (replaced the removed Ant Design `Pagination`). Legacy `.pagination-container` LESS remains |
 
 ## Overview
 

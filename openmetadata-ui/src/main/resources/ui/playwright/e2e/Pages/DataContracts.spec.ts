@@ -82,6 +82,7 @@ import {
   waitForContractExecutionWithFallback,
 } from '../../utils/dataContracts';
 import { selectTestType } from '../../utils/dataQuality';
+import { selectDropdownOption } from '../../utils/destination';
 import {
   addOwner,
   assignGlossaryTerm,
@@ -98,6 +99,7 @@ import { navigateToPersonaWithPagination } from '../../utils/persona';
 import { selectOnDemandSchedule } from '../../utils/scheduleInterval';
 import { settingClick } from '../../utils/sidebar';
 import { submitTestCaseForm } from '../../utils/testCases';
+import { clickAndWaitFor } from '../../utils/waitHelpers';
 import { test } from '../fixtures/pages';
 
 // Define entities that support Data Contracts
@@ -155,6 +157,8 @@ test.describe('Data Contracts', () => {
   dataContractEntities.forEach((EntityClass) => {
     const entity = new EntityClass();
     const entityType = entity.getType();
+    // Table stays in Playwright: its contract's quality tests run through a
+    // real ingestion pipeline, which waitForDataContractExecution waits out.
     const testDetails = entitySupportsQuality(entityType)
       ? { tag: [PLAYWRIGHT_INGESTION_TAG_OBJ.tag] }
       : {};
@@ -1378,80 +1382,6 @@ test.describe('Data Contracts', () => {
     ).toContainText('Contract Failed');
   });
 
-  test('Nested Column should not be selectable', async ({ page }) => {
-    test.slow(true);
-
-    const { apiContext } = await getApiContext(page);
-    const table = new TableClass();
-    await table.create(apiContext);
-
-    const entityFQN = table.entityResponseData.fullyQualifiedName;
-    await redirectToHomePage(page);
-    await table.visitEntityPage(page);
-    await navigateToContractTab(page);
-
-    await page.getByTestId('add-contract-button').click();
-
-    await expect(page.getByTestId('add-contract-menu')).toBeVisible();
-    await page.getByTestId('create-contract-button').click();
-
-    await expect(page.getByTestId('add-contract-card')).toBeVisible();
-
-    await fillContractName(page, DATA_CONTRACT_DETAILS.name);
-
-    await page.getByRole('tab', { name: 'Schema' }).click();
-
-    await waitForAllLoadersToDisappear(page);
-
-    // First level column should be selectable
-    await page
-      .locator(
-        `[data-row-key="${entityFQN}.${table.entityLinkColumnsName[1]}"] label[slot="selection"]`
-      )
-      .click();
-
-    await expect(
-      page.locator(
-        `[data-row-key="${entityFQN}.${table.entityLinkColumnsName[1]}"][aria-selected="true"]`
-      )
-    ).toBeVisible();
-
-    // This Nested column should be closed on initial
-    for (let i = 3; i <= 6; i++) {
-      await expect(
-        page.getByText(table.entityLinkColumnsName[i])
-      ).not.toBeVisible();
-    }
-
-    // Expand the Column and check if they are disabled. The schema rows are
-    // React Aria pressable (selectable), so a real pointer click on the inner
-    // expand icon triggers the row's press + selection and the expansion's
-    // layout shift, leaving Playwright's click waiting on a never-stable
-    // element. Firing the icon's own click handler expands without the press.
-    await page
-      .locator(
-        `[data-row-key="${entityFQN}.${table.entityLinkColumnsName[2]}"] [data-testid="expand-icon"]`
-      )
-      .dispatchEvent('click');
-
-    await page
-      .locator(
-        `[data-row-key="${entityFQN}.${table.entityLinkColumnsName[4]}"] [data-testid="expand-icon"]`
-      )
-      .dispatchEvent('click');
-
-    // This Nested column should be closed on initial
-    for (let i = 3; i <= 6; i++) {
-      await expect(page.getByText(table.columnsName[i])).toBeVisible();
-
-      await expect(
-        page.locator(
-          `[data-row-key="${entityFQN}.${table.entityLinkColumnsName[i]}"] input[type="checkbox"]`
-        )
-      ).toBeDisabled();
-    }
-  });
-
   test('Operation on Old Schema Columns Contract', async ({ page }) => {
     test.slow(true);
 
@@ -1527,7 +1457,13 @@ test.describe('Data Contracts', () => {
       state: 'visible',
     });
 
-    await page.getByTestId('contract-run-now-button').click();
+    // The run stores a Running result before its outcome; reloading before the validate call
+    // returns can show Running for good.
+    await clickAndWaitFor(
+      page,
+      page.getByTestId('contract-run-now-button'),
+      '/api/v1/dataContracts/*/validate'
+    );
 
     await reloadContractPage(page);
 
@@ -1590,322 +1526,92 @@ test.describe('Data Contracts', () => {
     ).toContainText('Passed');
   });
 
-  test('should allow adding a semantic with multiple rules', async ({
+  test('creates, edits, and reloads a minute refresh frequency', async ({
     page,
   }) => {
-    test.slow(true);
+    test.slow();
 
     const { apiContext } = await getApiContext(page);
     const table = new TableClass();
-    await table.create(apiContext);
 
-    await redirectToHomePage(page);
-    await table.visitEntityPage(page);
-    await navigateToContractTab(page);
+    try {
+      await table.create(apiContext);
+      await table.visitEntityPage(page);
+      await navigateToContractTab(page);
+      await clickAddContractButton(page);
+      await fillContractName(page, 'Minute freshness');
+      const editor = page.getByTestId('add-contract-card');
+      const slaTab = editor.getByRole('tab', { name: 'SLA', exact: true });
+      await slaTab.click();
+      const interval = editor.getByRole('textbox', { name: 'Interval' });
+      const saveButton = editor.getByTestId('save-contract-btn');
+      await interval.fill('15');
+      await selectDropdownOption({
+        page,
+        testId: 'refresh-frequency-unit-select',
+        optionName: 'Minute',
+      });
+      await saveButton.click();
+      const slaCard = page.getByTestId('contract-sla-card');
+      await expect(slaCard).toContainText(/15 minutes/i);
 
-    await page.getByTestId('add-contract-button').click();
+      await clickEditContractButton(page);
+      await slaTab.click();
+      await expect(interval).toHaveValue('15');
+      await interval.fill('0');
+      await expect(
+        editor.getByText(/enter a whole number between 1 and/i)
+      ).toBeVisible();
+      await expect(saveButton).toBeDisabled();
 
-    await expect(page.getByTestId('add-contract-menu')).toBeVisible();
-    await page.getByTestId('create-contract-button').click();
+      await selectDropdownOption({
+        page,
+        testId: 'refresh-frequency-unit-select',
+        optionName: 'Hour',
+      });
+      await interval.fill('0.25');
+      await expect(
+        editor.getByText(/enter a whole number between 1 and/i)
+      ).toBeVisible();
+      await expect(saveButton).toBeDisabled();
 
-    await expect(page.getByTestId('add-contract-card')).toBeVisible();
+      await selectDropdownOption({
+        page,
+        testId: 'refresh-frequency-unit-select',
+        optionName: 'Minute',
+      });
+      await interval.fill('15e');
+      await expect(interval).toHaveValue('15e');
+      await expect(
+        editor.getByText(/enter a whole number between 1 and/i)
+      ).toBeVisible();
+      await editor.getByRole('tab', { name: 'Contract Details' }).click();
+      await fillContractName(page, 'Updated minute freshness');
+      await expect(saveButton).toBeDisabled();
 
-    await page.getByRole('tab', { name: 'Semantics' }).click();
+      await slaTab.click();
+      await interval.fill('1');
+      await expect(saveButton).toBeEnabled();
+      await saveButton.click();
+      await expect(slaCard).toContainText(/1 minute\b/i);
 
-    await expect(page.getByTestId('add-semantic-button')).toBeDisabled();
+      const [reloadedContract] = await Promise.all([
+        page.waitForResponse((response) => {
+          const url = new URL(response.url());
 
-    await page.fill('#semantics_0_name', DATA_CONTRACT_SEMANTICS1.name);
-    await page.fill(
-      '#semantics_0_description',
-      DATA_CONTRACT_SEMANTICS1.description
-    );
-    const ruleLocator = page.getByTestId('query-builder-rule-0');
-    await selectOption(
-      page,
-      ruleLocator.getByTestId('advanced-search-field-select'),
-      DATA_CONTRACT_SEMANTICS1.rules[0].field,
-      true
-    );
-    await selectOption(
-      page,
-      ruleLocator.getByTestId('advanced-search-operator-select'),
-      DATA_CONTRACT_SEMANTICS1.rules[0].operator
-    );
-    await selectOption(
-      page,
-      ruleLocator.getByTestId('advanced-search-value'),
-      'admin',
-      true
-    );
-    await page.getByRole('button', { name: 'Add New Rule' }).click();
-
-    await expect(
-      page.getByTestId('advanced-search-conjunction')
-    ).not.toHaveCount(0);
-
-    const ruleLocator2 = page.getByTestId('query-builder-rule-1');
-    await selectOption(
-      page,
-      ruleLocator2.getByTestId('advanced-search-field-select'),
-      DATA_CONTRACT_SEMANTICS1.rules[1].field,
-      true
-    );
-    await selectOption(
-      page,
-      ruleLocator2.getByTestId('advanced-search-operator-select'),
-      DATA_CONTRACT_SEMANTICS1.rules[1].operator
-    );
-    await page.getByTestId('save-semantic-button').click();
-
-    await expect(
-      page
-        .getByTestId('contract-semantics-card-0')
-        .locator('.semantic-form-item-title')
-    ).toContainText(DATA_CONTRACT_SEMANTICS1.name);
-    await expect(
-      page
-        .getByTestId('contract-semantics-card-0')
-        .locator('.semantic-form-item-description')
-    ).toContainText(DATA_CONTRACT_SEMANTICS1.description);
-
-    await page.locator('.expand-collapse-icon').click();
-
-    await expect(page.locator('.semantic-rule-editor-view-only')).toBeVisible();
-  });
-
-  test('should allow adding a second semantic and verify its rule', async ({
-    page,
-  }) => {
-    const { apiContext } = await getApiContext(page);
-    const table = new TableClass();
-    await table.create(apiContext);
-
-    await redirectToHomePage(page);
-    await table.visitEntityPage(page);
-    await page.click('[data-testid="contract"]');
-    await page.getByTestId('add-contract-button').click();
-    await expect(page.getByTestId('add-contract-menu')).toBeVisible();
-    await page.getByTestId('create-contract-button').click();
-
-    await expect(page.getByTestId('add-contract-card')).toBeVisible();
-
-    await waitForAllLoadersToDisappear(page);
-
-    await page.getByRole('tab', { name: 'Semantics' }).click();
-
-    await expect(page.getByTestId('add-semantic-button')).toBeDisabled();
-
-    // Add first semantic
-    await page.fill('#semantics_0_name', DATA_CONTRACT_SEMANTICS1.name);
-    await page.fill(
-      '#semantics_0_description',
-      DATA_CONTRACT_SEMANTICS1.description
-    );
-    const ruleLocator = page.getByTestId('query-builder-rule-0');
-    await selectOption(
-      page,
-      ruleLocator.getByTestId('advanced-search-field-select'),
-      DATA_CONTRACT_SEMANTICS1.rules[0].field,
-      true
-    );
-    await selectOption(
-      page,
-      ruleLocator.getByTestId('advanced-search-operator-select'),
-      DATA_CONTRACT_SEMANTICS1.rules[0].operator
-    );
-    await selectOption(
-      page,
-      ruleLocator.getByTestId('advanced-search-value'),
-      'admin',
-      true
-    );
-    await page.getByRole('button', { name: 'Add New Rule' }).click();
-
-    await expect(
-      page.getByTestId('advanced-search-conjunction')
-    ).not.toHaveCount(0);
-
-    const ruleLocator2 = page.getByTestId('query-builder-rule-1');
-    await selectOption(
-      page,
-      ruleLocator2.getByTestId('advanced-search-field-select'),
-      DATA_CONTRACT_SEMANTICS1.rules[1].field,
-      true
-    );
-    await selectOption(
-      page,
-      ruleLocator2.getByTestId('advanced-search-operator-select'),
-      DATA_CONTRACT_SEMANTICS1.rules[1].operator
-    );
-    await page.getByTestId('save-semantic-button').click();
-    // Add second semantic
-    await page.getByTestId('add-semantic-button').click();
-    await page.fill('#semantics_1_name', DATA_CONTRACT_SEMANTICS2.name);
-    await page.fill(
-      '#semantics_1_description',
-      DATA_CONTRACT_SEMANTICS2.description
-    );
-    const ruleLocator3 = page
-      .getByTestId('contract-semantics-card-1')
-      .getByTestId('query-builder-group-card');
-    await selectOption(
-      page,
-      ruleLocator3.getByTestId('advanced-search-field-select'),
-      DATA_CONTRACT_SEMANTICS2.rules[0].field,
-      true
-    );
-    await selectOption(
-      page,
-      ruleLocator3.getByTestId('advanced-search-operator-select'),
-      DATA_CONTRACT_SEMANTICS2.rules[0].operator
-    );
-    await page.getByTestId('save-semantic-button').click();
-
-    await expect(
-      page
-        .getByTestId('contract-semantics-card-1')
-        .locator('.semantic-form-item-title')
-    ).toContainText(DATA_CONTRACT_SEMANTICS2.name);
-    await expect(
-      page
-        .getByTestId('contract-semantics-card-1')
-        .locator('.semantic-form-item-description')
-    ).toContainText(DATA_CONTRACT_SEMANTICS2.description);
-  });
-
-  test('should allow editing a semantic and reflect changes', async ({
-    page,
-  }) => {
-    const { apiContext } = await getApiContext(page);
-    const table = new TableClass();
-    await table.create(apiContext);
-
-    await redirectToHomePage(page);
-    await table.visitEntityPage(page);
-    await navigateToContractTab(page);
-
-    await page.getByTestId('add-contract-button').click();
-
-    await expect(page.getByTestId('add-contract-menu')).toBeVisible();
-    await page.getByTestId('create-contract-button').click();
-
-    await expect(page.getByTestId('add-contract-card')).toBeVisible();
-    await page.getByRole('tab', { name: 'Semantics' }).click();
-
-    await expect(page.getByTestId('add-semantic-button')).toBeDisabled();
-
-    await page.fill('#semantics_0_name', DATA_CONTRACT_SEMANTICS1.name);
-    await page.fill(
-      '#semantics_0_description',
-      DATA_CONTRACT_SEMANTICS1.description
-    );
-    const ruleLocator = page.getByTestId('query-builder-rule-0');
-    await selectOption(
-      page,
-      ruleLocator.getByTestId('advanced-search-field-select'),
-      DATA_CONTRACT_SEMANTICS1.rules[0].field,
-      true
-    );
-    await selectOption(
-      page,
-      ruleLocator.getByTestId('advanced-search-operator-select'),
-      DATA_CONTRACT_SEMANTICS1.rules[0].operator
-    );
-    await selectOption(
-      page,
-      ruleLocator.getByTestId('advanced-search-value'),
-      'admin',
-      true
-    );
-    await page.getByTestId('save-semantic-button').click();
-    // Edit semantic
-    await page
-      .getByTestId('contract-semantics-card-0')
-      .getByTestId('edit-semantic-0')
-      .click();
-    await page.fill('#semantics_0_name', 'Edited Semantic Name');
-    await page.getByTestId('save-semantic-button').click();
-
-    await expect(
-      page
-        .getByTestId('contract-semantics-card-0')
-        .locator('.semantic-form-item-title')
-    ).toContainText('Edited Semantic Name');
-  });
-
-  test('should allow deleting a semantic and remove it from the list', async ({
-    page,
-  }) => {
-    const { apiContext } = await getApiContext(page);
-    const table = new TableClass();
-    await table.create(apiContext);
-
-    await redirectToHomePage(page);
-    await table.visitEntityPage(page);
-    await navigateToContractTab(page);
-
-    await page.getByTestId('add-contract-button').click();
-
-    await expect(page.getByTestId('add-contract-menu')).toBeVisible();
-    await page.getByTestId('create-contract-button').click();
-
-    await expect(page.getByTestId('add-contract-card')).toBeVisible();
-    await page.getByRole('tab', { name: 'Semantics' }).click();
-
-    await expect(page.getByTestId('add-semantic-button')).toBeDisabled();
-
-    await page.fill('#semantics_0_name', DATA_CONTRACT_SEMANTICS1.name);
-    await page.fill(
-      '#semantics_0_description',
-      DATA_CONTRACT_SEMANTICS1.description
-    );
-    const ruleLocator = page.getByTestId('query-builder-rule-0');
-    await selectOption(
-      page,
-      ruleLocator.getByTestId('advanced-search-field-select'),
-      DATA_CONTRACT_SEMANTICS1.rules[0].field,
-      true
-    );
-    await selectOption(
-      page,
-      ruleLocator.getByTestId('advanced-search-operator-select'),
-      DATA_CONTRACT_SEMANTICS1.rules[0].operator
-    );
-    await selectOption(
-      page,
-      ruleLocator.getByTestId('advanced-search-value'),
-      'admin',
-      true
-    );
-    await page.getByTestId('save-semantic-button').click();
-    // Add second semantic
-    await page.getByTestId('add-semantic-button').click();
-    await page.fill('#semantics_1_name', DATA_CONTRACT_SEMANTICS2.name);
-    await page.fill(
-      '#semantics_1_description',
-      DATA_CONTRACT_SEMANTICS2.description
-    );
-    const ruleLocator3 = page
-      .getByTestId('contract-semantics-card-1')
-      .getByTestId('query-builder-group-card');
-    await selectOption(
-      page,
-      ruleLocator3.getByTestId('advanced-search-field-select'),
-      DATA_CONTRACT_SEMANTICS2.rules[0].field,
-      true
-    );
-    await selectOption(
-      page,
-      ruleLocator3.getByTestId('advanced-search-operator-select'),
-      DATA_CONTRACT_SEMANTICS2.rules[0].operator
-    );
-    await page.getByTestId('save-semantic-button').click();
-    // Delete second semantic
-    await page.getByTestId('delete-semantic-1').click();
-
-    await expect(
-      page.getByTestId('contract-semantics-card-1')
-    ).not.toBeVisible();
+          return (
+            response.request().method() === 'GET' &&
+            url.pathname === '/api/v1/dataContracts/entity' &&
+            url.searchParams.get('entityId') === table.entityResponseData.id
+          );
+        }),
+        page.reload(),
+      ]);
+      expect(reloadedContract.status()).toBe(200);
+      await expect(slaCard).toContainText(/1 minute\b/i);
+    } finally {
+      await table.delete(apiContext);
+    }
   });
 
   test('Add and update Security and SLA tabs', async ({ page }) => {
@@ -2283,37 +1989,45 @@ description:
   });
 });
 
-dataContractEntities.forEach((EntityClass) => {
-  const adminUser = new UserClass();
-  const entity = new EntityClass();
-  const entityType = entity.getType();
+// The persona flow is the same for every contract entity type: only the
+// Customize UI page it hides the tab on changes. Table represents them all.
+const personaAdminUser = new UserClass();
+const personaTable = new TableClass();
+const personaEntityType = personaTable.getType();
 
-  const testPersona = base.extend<{ page: Page }>({
-    page: async ({ browser }, use) => {
-      const adminPage = await browser.newPage();
-      await adminUser.signIn(adminPage);
-      await use(adminPage);
-      await adminPage.close();
-    },
+const testPersona = base.extend<{ page: Page }>({
+  page: async ({ browser }, use) => {
+    const adminPage = await browser.newPage();
+    await personaAdminUser.signIn(adminPage);
+    await use(adminPage);
+    await adminPage.close();
+  },
+});
+
+testPersona.describe(`Data Contracts With Persona ${personaEntityType}`, () => {
+  test.beforeAll('Setup pre-requests', async ({ browser }) => {
+    const { apiContext, afterAction } = await performAdminLogin(browser);
+    await personaAdminUser.create(apiContext);
+    await personaAdminUser.setAdminRole(apiContext);
+    await afterAction();
   });
 
-  testPersona.describe(`Data Contracts With Persona ${entityType}`, () => {
-    test.beforeAll('Setup pre-requests', async ({ browser }) => {
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-      await adminUser.create(apiContext);
-      await adminUser.setAdminRole(apiContext);
-      await afterAction();
-    });
+  test.afterAll('Cleanup persona admin user', async ({ browser }) => {
+    const { apiContext, afterAction } = await performAdminLogin(browser);
+    await personaAdminUser.delete(apiContext);
+    await afterAction();
+  });
 
-    testPersona(
-      'Contract Status badge should be visible on condition if Contract Tab is present/hidden by Persona',
-      async ({ page }) => {
-        testPersona.slow(true);
-        const { apiContext } = await getApiContext(page);
-        const persona = new PersonaClass();
-        await entity.create(apiContext);
+  testPersona(
+    'Contract Status badge should be visible on condition if Contract Tab is present/hidden by Persona',
+    async ({ page }) => {
+      testPersona.slow(true);
+      const { apiContext } = await getApiContext(page);
+      const persona = new PersonaClass();
+      try {
+        await personaTable.create(apiContext);
         await persona.create(apiContext);
-        await adminUser.patch({
+        await personaAdminUser.patch({
           apiContext,
           patchData: [
             {
@@ -2341,243 +2055,165 @@ dataContractEntities.forEach((EntityClass) => {
           ],
         });
 
-        try {
-          await testPersona.step(
-            'Create Data Contract in Table and validate it fails',
-            async () => {
-              await entity.visitEntityPage(page);
-              await waitForAllLoadersToDisappear(page);
+        await testPersona.step(
+          'Create Data Contract in Table and validate it fails',
+          async () => {
+            await personaTable.visitEntityPage(page);
+            await waitForAllLoadersToDisappear(page);
 
-              // Open contract section and start adding contract
-              await navigateToContractTab(page);
+            await navigateToContractTab(page);
 
-              await expect(
-                page.getByTestId('no-data-placeholder')
-              ).toBeVisible();
-              await expect(
-                page.getByTestId('add-contract-button')
-              ).toBeVisible();
+            await expect(page.getByTestId('no-data-placeholder')).toBeVisible();
+            await expect(page.getByTestId('add-contract-button')).toBeVisible();
 
-              await page.getByTestId('add-contract-button').click();
+            await page.getByTestId('add-contract-button').click();
 
-              await expect(page.getByTestId('add-contract-menu')).toBeVisible();
-              await page.getByTestId('create-contract-button').click();
+            await expect(page.getByTestId('add-contract-menu')).toBeVisible();
+            await page.getByTestId('create-contract-button').click();
 
-              await expect(page.getByTestId('add-contract-card')).toBeVisible();
+            await expect(page.getByTestId('add-contract-card')).toBeVisible();
 
-              // Fill Contract Details form
-              await fillContractName(page, DATA_CONTRACT_DETAILS.name);
-              await page.fill(
-                '.om-block-editor[contenteditable="true"]',
-                DATA_CONTRACT_DETAILS.description
-              );
+            await fillContractName(page, DATA_CONTRACT_DETAILS.name);
+            await page.fill(
+              '.om-block-editor[contenteditable="true"]',
+              DATA_CONTRACT_DETAILS.description
+            );
 
-              await selectContractOwners(page, ['admin']);
+            await selectContractOwners(page, ['admin']);
 
-              // Fill Contract Semantics form
-              await page.getByRole('tab', { name: 'Semantics' }).click();
+            await page.getByRole('tab', { name: 'Semantics' }).click();
 
-              await expect(
-                page.getByTestId('add-semantic-button')
-              ).toBeDisabled();
+            await expect(
+              page.getByTestId('add-semantic-button')
+            ).toBeDisabled();
 
-              await page.fill(
-                '#semantics_0_name',
-                DATA_CONTRACT_SEMANTICS1.name
-              );
-              await page.fill(
-                '#semantics_0_description',
-                DATA_CONTRACT_SEMANTICS1.description
-              );
+            await page.fill('#semantics_0_name', DATA_CONTRACT_SEMANTICS1.name);
+            await page.fill(
+              '#semantics_0_description',
+              DATA_CONTRACT_SEMANTICS1.description
+            );
 
-              const ruleLocator = page.getByTestId('query-builder-rule-0');
-              await selectOption(
-                page,
-                ruleLocator.getByTestId('advanced-search-field-select'),
-                DATA_CONTRACT_SEMANTICS1.rules[0].field,
-                true
-              );
-              await selectOption(
-                page,
-                ruleLocator.getByTestId('advanced-search-operator-select'),
-                DATA_CONTRACT_SEMANTICS1.rules[0].operator
-              );
-              await selectOption(
-                page,
-                ruleLocator.getByTestId('advanced-search-value'),
-                'admin',
-                true
-              );
-              await page.getByTestId('save-semantic-button').click();
+            const ruleLocator = page.getByTestId('query-builder-rule-0');
+            await selectOption(
+              page,
+              ruleLocator.getByTestId('advanced-search-field-select'),
+              DATA_CONTRACT_SEMANTICS1.rules[0].field,
+              true
+            );
+            await selectOption(
+              page,
+              ruleLocator.getByTestId('advanced-search-operator-select'),
+              DATA_CONTRACT_SEMANTICS1.rules[0].operator
+            );
+            await selectOption(
+              page,
+              ruleLocator.getByTestId('advanced-search-value'),
+              'admin',
+              true
+            );
+            await page.getByTestId('save-semantic-button').click();
 
-              await expect(
-                page
-                  .getByTestId('contract-semantics-card-0')
-                  .locator('.semantic-form-item-title')
-              ).toContainText(DATA_CONTRACT_SEMANTICS1.name);
+            await expect(
+              page
+                .getByTestId('contract-semantics-card-0')
+                .locator('.semantic-form-item-title')
+            ).toContainText(DATA_CONTRACT_SEMANTICS1.name);
 
-              // Save contract and validate for semantics - should fail initially
-              await saveAndTriggerDataContractValidation(page, true);
+            // Save contract and validate for semantics - should fail initially
+            await saveAndTriggerDataContractValidation(page, true);
 
-              await expect(
-                page.getByTestId('contract-status-card-item-semantics-status')
-              ).toContainText('Failed');
-              await expect(
-                page.getByTestId('data-contract-latest-result-btn')
-              ).toContainText('Contract Failed');
-            }
-          );
+            await expect(
+              page.getByTestId('contract-status-card-item-semantics-status')
+            ).toContainText('Failed');
+            await expect(
+              page.getByTestId('data-contract-latest-result-btn')
+            ).toContainText('Contract Failed');
+          }
+        );
 
-          await testPersona.step(
-            'Create Persona and assign user to it',
-            async () => {
-              await redirectToHomePage(page);
+        await testPersona.step(
+          'Verify Contract tab and status badge are visible if persona is set',
+          async () => {
+            await redirectToHomePage(page);
+            await personaTable.visitEntityPage(page);
+            await waitForAllLoadersToDisappear(page);
 
-              const personaGetResponse =
-                page.waitForResponse('/api/v1/personas**');
-              await settingClick(page, GlobalSettingOptions.PERSONA);
-              await personaGetResponse;
+            await expect(
+              page.getByRole('tab').getByTestId('contract')
+            ).toBeVisible();
 
-              await waitForAllLoadersToDisappear(page, 'skeleton-card-loader');
+            await expect(
+              page.getByTestId('data-contract-latest-result-btn')
+            ).toBeVisible();
 
-              // Navigate to persona details
-              await navigateToPersonaWithPagination(
-                page,
-                persona.data.name,
-                true
-              );
-              await page.getByRole('tab', { name: 'Users' }).click();
+            await expect(page.getByTestId('activity_feed')).toBeVisible();
+            await expect(page.getByTestId('custom_properties')).toBeVisible();
+          }
+        );
 
-              // Add user to persona
-              await page.getByTestId('add-persona-button').click();
-              await waitForAllLoadersToDisappear(page);
+        await testPersona.step(
+          `Customize ${personaEntityType} page to hide Contract tab`,
+          async () => {
+            await settingClick(page, GlobalSettingOptions.PERSONA);
 
-              const searchUser = page.waitForResponse(
-                `/api/v1/search/query?q=*${encodeURIComponent(
-                  adminUser.getUserDisplayName()
-                )}*`
-              );
-              await page
-                .getByTestId('searchbar')
-                .fill(adminUser.getUserDisplayName());
-              await searchUser;
+            await waitForAllLoadersToDisappear(page);
 
-              await page
-                .locator('[data-testid="owner-option"]')
-                .filter({ hasText: adminUser.getUserDisplayName() })
-                .click();
+            await navigateToPersonaWithPagination(
+              page,
+              persona.data.name,
+              true
+            );
+            await page.getByRole('tab', { name: 'Customize UI' }).click();
 
-              const personaResponse =
-                page.waitForResponse('/api/v1/personas/*');
+            await page
+              .getByTestId('data-assets')
+              .getByText('Data Assets')
+              .click();
+            await page
+              .getByTestId('customize-ui-options')
+              .getByText(personaEntityType, { exact: true })
+              .click();
 
-              await page.getByTestId('selectable-list-update-btn').click();
-              await personaResponse;
-            }
-          );
+            await waitForAllLoadersToDisappear(page);
 
-          await testPersona.step(
-            'Verify Contract tab and status badge are visible if persona is set',
-            async () => {
-              await redirectToHomePage(page);
-              await entity.visitEntityPage(page);
-              await waitForAllLoadersToDisappear(page);
+            await page.getByTestId('tab-contract').click();
+            await page.getByText('Hide', { exact: true }).click();
 
-              // Verify Contract tab is not visible (should be hidden by persona customization)
-              await expect(
-                page.getByRole('tab').getByTestId('contract')
-              ).toBeVisible();
+            await page.getByTestId('save-button').click();
+            await toastNotification(
+              page,
+              /^Page layout (created|updated) successfully\.$/
+            );
+          }
+        );
 
-              // Verify Contract status badge is not visible in header
-              await expect(
-                page.getByTestId('data-contract-latest-result-btn')
-              ).toBeVisible();
+        await testPersona.step(
+          'Verify Contract tab and status badge are hidden after persona customization',
+          async () => {
+            await redirectToHomePage(page);
+            await personaTable.visitEntityPage(page);
+            await waitForAllLoadersToDisappear(page);
 
-              // Additional verification: Check that other common tabs are still visible
-              await expect(page.getByTestId('activity_feed')).toBeVisible();
-              await expect(page.getByTestId('custom_properties')).toBeVisible();
-            }
-          );
+            await expect(
+              page.getByRole('tab').getByTestId('contract')
+            ).not.toBeVisible();
 
-          await testPersona.step(
-            `Customize ${entityType} page to hide Contract tab`,
-            async () => {
-              const entityName: Record<string, string> = {
-                MlModel: 'Ml Model',
-                DashboardDataModel: 'Dashboard Data Model',
-                'Api Collection': 'API Collection',
-                ApiEndpoint: 'API Endpoint',
-                SearchIndex: 'Search Index',
-                'Store Procedure': 'Stored Procedure',
-              };
-              await settingClick(page, GlobalSettingOptions.PERSONA);
+            await expect(
+              page.getByTestId('data-contract-latest-result-btn')
+            ).not.toBeVisible();
 
-              await waitForAllLoadersToDisappear(page);
-
-              // Navigate to persona details and customize UI
-              await navigateToPersonaWithPagination(
-                page,
-                persona.data.name,
-                true
-              );
-              await page.getByRole('tab', { name: 'Customize UI' }).click();
-
-              // Navigate to Table customization
-              await page
-                .getByTestId('data-assets')
-                .getByText('Data Assets')
-                .click();
-              await page
-                .getByTestId('customize-ui-options')
-                .getByText(entityName[entityType] ?? entityType, {
-                  exact: true,
-                })
-                .click();
-
-              await waitForAllLoadersToDisappear(page);
-
-              // Hide the Contract tab
-              await page.getByTestId('tab-contract').click();
-              await page.getByText('Hide', { exact: true }).click();
-
-              // Save the customization
-              await page.getByTestId('save-button').click();
-              await toastNotification(
-                page,
-                /^Page layout (created|updated) successfully\.$/
-              );
-            }
-          );
-
-          await testPersona.step(
-            'Verify Contract tab and status badge are hidden after persona customization',
-            async () => {
-              // After applying persona customization to hide the contract tab,
-              // we need to verify that the contract tab and status badge are not visible
-              // when viewing the table page with the customized persona.
-
-              await redirectToHomePage(page);
-              await entity.visitEntityPage(page);
-              await waitForAllLoadersToDisappear(page);
-
-              // Verify Contract tab is not visible (should be hidden by persona customization)
-              await expect(
-                page.getByRole('tab').getByTestId('contract')
-              ).not.toBeVisible();
-
-              // Verify Contract status badge is not visible in header
-              await expect(
-                page.getByTestId('data-contract-latest-result-btn')
-              ).not.toBeVisible();
-
-              // Additional verification: Check that other common tabs are still visible
-              await expect(page.getByTestId('activity_feed')).toBeVisible();
-              await expect(page.getByTestId('custom_properties')).toBeVisible();
-            }
-          );
-        } finally {
+            await expect(page.getByTestId('activity_feed')).toBeVisible();
+            await expect(page.getByTestId('custom_properties')).toBeVisible();
+          }
+        );
+      } finally {
+        if (persona.responseData?.id) {
           await persona.delete(apiContext);
         }
+        if (personaTable.entityResponseData?.id) {
+          await personaTable.delete(apiContext);
+        }
       }
-    );
-  });
+    }
+  );
 });

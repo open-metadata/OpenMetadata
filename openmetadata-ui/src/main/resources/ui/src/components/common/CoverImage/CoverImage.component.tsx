@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { ReactNode } from 'react';
 import imageClassBase from '../../BlockEditor/Extensions/image/ImageClassBase';
 
 const COVER_GRADIENT_LIGHT =
@@ -20,6 +21,8 @@ const COVER_GRADIENT_DARK =
 interface CoverImageProps {
   imageUrl?: string;
   position?: { x?: string; y?: string }; // CSS percentage values like "-16%"
+  // Overlay controls; revealed on banner hover or keyboard focus.
+  action?: ReactNode;
 }
 
 const deriveCoverImageState = (
@@ -39,7 +42,7 @@ const deriveCoverImageState = (
   return { imageSrc, isLoading, showImage };
 };
 
-export const CoverImage = ({ imageUrl, position }: CoverImageProps) => {
+export const CoverImage = ({ imageUrl, position, action }: CoverImageProps) => {
   const authenticatedImageUrl = imageClassBase.getAuthenticatedImageUrl();
 
   // Always call unconditionally to avoid React Hook Rules violation
@@ -51,7 +54,7 @@ export const CoverImage = ({ imageUrl, position }: CoverImageProps) => {
 
   return (
     <div
-      className="tw:h-[131px] tw:rounded-xl tw:-mt-px tw:-mr-px tw:-mb-px tw:ml-0 tw:overflow-hidden tw:relative"
+      className="tw:h-[131px] tw:rounded-xl tw:-mt-px tw:-mr-px tw:-mb-px tw:ml-0 tw:overflow-hidden tw:relative tw:group"
       data-testid="cover-image-container">
       {showImage ? (
         <img
@@ -74,6 +77,11 @@ export const CoverImage = ({ imageUrl, position }: CoverImageProps) => {
             isLoading ? 'cover-image-loading' : 'cover-image-placeholder'
           }
         />
+      )}
+      {action && (
+        <div className="tw:absolute tw:top-4 tw:right-4 tw:opacity-0 tw:transition-opacity tw:group-hover:opacity-100 tw:focus-within:opacity-100">
+          {action}
+        </div>
       )}
     </div>
   );

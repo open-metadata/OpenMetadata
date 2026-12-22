@@ -96,6 +96,19 @@ describe('DeleteEntityModal', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('names the dialog and the deletion choice after its header', async () => {
+    render(<DeleteEntityModal {...mockProps} />);
+
+    const header = await screen.findByTestId('modal-header');
+
+    expect(
+      screen.getByRole('dialog', { name: header.textContent ?? '' })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('radiogroup', { name: header.textContent ?? '' })
+    ).toBeInTheDocument();
+  });
+
   it('should confirm without requiring typed confirmation', async () => {
     render(<DeleteEntityModal {...mockProps} />);
 

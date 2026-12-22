@@ -18,7 +18,6 @@ import { UIThemePreference } from '../generated/configuration/uiThemePreference'
 import { User } from '../generated/entity/teams/user';
 import { EntityReference } from '../generated/entity/type';
 import { AuthenticationConfigurationWithScope } from '../interface/auth.interface';
-import { EntityUnion } from '../interface/entity-union.interface';
 import { ApplicationStore } from '../interface/store.interface';
 import { authCoordinator } from '../utils/Auth/AuthCoordinator/AuthCoordinator';
 import { isReauthRequiredError } from '../utils/Auth/AuthCoordinator/ReauthRequiredError';
@@ -135,7 +134,6 @@ export const useApplicationStore = create<ApplicationStore>()((set, get) => ({
   jwtPrincipalClaims: [],
   jwtPrincipalClaimsMapping: [],
   userProfilePics: {},
-  cachedEntityData: {},
   selectedPersona: undefined,
   searchCriteria: '',
   inlineAlertDetails: undefined,
@@ -339,20 +337,6 @@ export const useApplicationStore = create<ApplicationStore>()((set, get) => ({
   updateUserProfilePics: ({ id, user }: { id: string; user: User }) => {
     set({
       userProfilePics: { ...get()?.userProfilePics, [id]: user },
-    });
-  },
-  updateCachedEntityData: ({
-    id,
-    entityDetails,
-  }: {
-    id: string;
-    entityDetails: EntityUnion;
-  }) => {
-    set({
-      cachedEntityData: {
-        ...get()?.cachedEntityData,
-        [id]: entityDetails,
-      },
     });
   },
   updateNewUser: (user) => {

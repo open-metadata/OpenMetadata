@@ -27,7 +27,7 @@ import org.openmetadata.service.util.FreshReadScope;
 /** One authorized, bounded view of mutable ontology content under its state lock. */
 public final class OntologyWorkingSnapshot {
   private static final int PAGE_SIZE = 1_000;
-  static final Duration TIMEOUT = Duration.ofSeconds(30);
+  static final Duration TIMEOUT = Duration.ofSeconds(120);
   static final int UNLOCKED_ATTEMPTS = 3;
   private static final long TIMEOUT_NANOS = TIMEOUT.toNanos();
   private final OntologyRepository ontologies;
@@ -36,6 +36,11 @@ public final class OntologyWorkingSnapshot {
   public record Entry(MemberKind kind, OntologyDefinition definition) {}
 
   public record Snapshot(OntologyState state, List<Entry> entries) {
+    public UUID draftId() {
+      final String key = "draft:" + root().getId() + ":" + state.getWorkingRevision();
+      return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
+    }
+
     public Ontology root() {
       return (Ontology) entries.getFirst().definition();
     }
@@ -57,7 +62,9 @@ public final class OntologyWorkingSnapshot {
             MemberKind.PROPERTY,
             (OntologyEntityRepository<?>) Entity.getEntityRepository(Entity.ONTOLOGY_PROPERTY),
             MemberKind.AXIOM,
-            (OntologyEntityRepository<?>) Entity.getEntityRepository(Entity.ONTOLOGY_AXIOM)));
+            (OntologyEntityRepository<?>) Entity.getEntityRepository(Entity.ONTOLOGY_AXIOM),
+            MemberKind.SHAPE,
+            (OntologyEntityRepository<?>) Entity.getEntityRepository(Entity.ONTOLOGY_SHAPE)));
   }
 
   /** Reads under the `ontology_state` row lock, so the callback runs with every writer excluded. */

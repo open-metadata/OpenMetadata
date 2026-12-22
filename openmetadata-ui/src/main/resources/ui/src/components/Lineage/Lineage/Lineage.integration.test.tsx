@@ -17,7 +17,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
-import { ReactNode, useEffect } from 'react';
+import { ReactNode, useEffect, useLayoutEffect, useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { Node, ReactFlowInstance } from 'reactflow';
 import {
@@ -74,6 +74,14 @@ jest.mock('../../Entity/EntityInfoDrawer/EdgeInfoDrawer.component', () => ({
   __esModule: true,
   default: () => <div data-testid="edge-info-drawer" />,
 }));
+
+jest.mock(
+  '../../Explore/EntitySummaryPanel/EntitySummaryPanel.component',
+  () => ({
+    __esModule: true,
+    default: () => <div data-testid="entity-summary-panel" />,
+  })
+);
 
 jest.mock(
   '../../Entity/EntityLineage/AppPipelineModel/AddPipeLineModal',
@@ -186,6 +194,28 @@ const UpdateEntityDataConsumer = () => {
         } as SourceType)
       }>
       Update Entity
+    </button>
+  );
+};
+
+// The canvas and the impact-analysis table sync their entity from an effect.
+const EffectEntityDataConsumer = () => {
+  const { updateEntityData } = useLineageHandlers();
+  const [fqn, setFqn] = useState<string>();
+
+  useLayoutEffect(() => {
+    if (fqn) {
+      updateEntityData(EntityType.TABLE, {
+        id: 'e3',
+        name: 't3',
+        fullyQualifiedName: fqn,
+      } as SourceType);
+    }
+  }, [fqn]);
+
+  return (
+    <button data-testid="sync-entity" onClick={() => setFqn('svc.db.s.t3')}>
+      Sync Entity
     </button>
   );
 };
@@ -401,6 +431,130 @@ describe('Lineage integration', () => {
     expect(state.activeNode?.id).toBe('table1');
     expect(state.selectedNode).toEqual(nodeClickFixture.data.node);
     expect(state.tracedNodes.has('table1')).toBe(true);
+  });
+
+  it('traces upstream and downstream reachable nodes and excludes disconnected nodes', async () => {
+    const makeEntity = (id: string, name: string) => ({
+      entity: {
+        id,
+        type: 'table',
+        entityType: 'table',
+        name,
+        fullyQualifiedName: `svc.db.s.${name}`,
+        columns: [],
+      },
+      paging: {},
+    });
+    (getLineageDataByFQN as jest.Mock).mockResolvedValueOnce({
+      nodes: {
+        z: makeEntity('node-z', 'z'),
+        a: makeEntity('node-a', 'a'),
+        b: makeEntity('node-b', 'b'),
+        c: makeEntity('node-c', 'c'),
+        e: makeEntity('node-e', 'e'),
+        d: makeEntity('node-d', 'd'),
+      },
+      upstreamEdges: {
+        za: {
+          fromEntity: {
+            id: 'node-z',
+            type: 'table',
+            fullyQualifiedName: 'svc.db.s.z',
+          },
+          toEntity: {
+            id: 'node-a',
+            type: 'table',
+            fullyQualifiedName: 'svc.db.s.a',
+          },
+        },
+        ab: {
+          fromEntity: {
+            id: 'node-a',
+            type: 'table',
+            fullyQualifiedName: 'svc.db.s.a',
+          },
+          toEntity: {
+            id: 'node-b',
+            type: 'table',
+            fullyQualifiedName: 'svc.db.s.b',
+          },
+        },
+      },
+      downstreamEdges: {
+        bc: {
+          fromEntity: {
+            id: 'node-b',
+            type: 'table',
+            fullyQualifiedName: 'svc.db.s.b',
+          },
+          toEntity: {
+            id: 'node-c',
+            type: 'table',
+            fullyQualifiedName: 'svc.db.s.c',
+          },
+        },
+        ce: {
+          fromEntity: {
+            id: 'node-c',
+            type: 'table',
+            fullyQualifiedName: 'svc.db.s.c',
+          },
+          toEntity: {
+            id: 'node-e',
+            type: 'table',
+            fullyQualifiedName: 'svc.db.s.e',
+          },
+        },
+      },
+    });
+
+    const MiddleNodeClickConsumer = () => {
+      const { onNodeClick } = useLineageHandlers();
+
+      return (
+        <button
+          data-testid="click-middle-node"
+          onClick={() => {
+            const nodeB = useLineageStore
+              .getState()
+              .nodes.find((n) => n.id === 'node-b');
+            if (nodeB) {
+              onNodeClick(nodeB);
+            }
+          }}>
+          Click B
+        </button>
+      );
+    };
+
+    render(
+      <MemoryRouter>
+        <Lineage
+          entity={{
+            ...entityFixture,
+            id: 'node-b',
+            name: 'b',
+            fullyQualifiedName: 'svc.db.s.b',
+          }}
+          entityFqn="svc.db.s.b"
+          entityType={EntityType.TABLE}
+          isPlatformLineage={false}>
+          <ReactFlowInitConsumer />
+          <MiddleNodeClickConsumer />
+        </Lineage>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(useLineageStore.getState().nodes).toHaveLength(6);
+      expect(useLineageStore.getState().edges).toHaveLength(4);
+    });
+
+    fireEvent.click(screen.getByTestId('click-middle-node'));
+
+    expect(useLineageStore.getState().tracedNodes).toEqual(
+      new Set(['node-z', 'node-a', 'node-b', 'node-c', 'node-e'])
+    );
   });
 
   it('keeps the handlers context value stable when the nodes change', () => {
@@ -701,6 +855,34 @@ describe('Lineage integration', () => {
     await waitFor(() => {
       expect(useLineageStore.getState().loading).toBe(false);
     });
+  });
+
+  it('updateEntityData can be called from an effect without flushSync warnings', async () => {
+    (getLineageDataByFQN as jest.Mock).mockResolvedValue({
+      nodes: {},
+      downstreamEdges: {},
+      upstreamEdges: {},
+    });
+    render(
+      <MemoryRouter>
+        <Lineage entityFqn="" isPlatformLineage={false}>
+          <EffectEntityDataConsumer />
+        </Lineage>
+      </MemoryRouter>
+    );
+    const consoleError = jest.spyOn(console, 'error');
+
+    fireEvent.click(screen.getByTestId('sync-entity'));
+
+    expect(useLineageStore.getState().entityFqn).toBe('svc.db.s.t3');
+    expect(consoleError.mock.calls.flat().map(String).join('\n')).not.toContain(
+      'flushSync was called from inside a lifecycle'
+    );
+
+    await waitFor(() => {
+      expect(useLineageStore.getState().loading).toBe(false);
+    });
+    consoleError.mockRestore();
   });
 
   it('fetches lineage when switching from impact-analysis mode to lineage mode', async () => {
@@ -1012,5 +1194,9 @@ describe('Lineage integration', () => {
     await waitFor(() => {
       expect(useLineageStore.getState().dataQualityLineage).toEqual(dqResponse);
     });
+
+    expect((getDataQualityLineage as jest.Mock).mock.calls[0][1]).toEqual(
+      expect.objectContaining({ type: EntityType.TABLE })
+    );
   });
 });

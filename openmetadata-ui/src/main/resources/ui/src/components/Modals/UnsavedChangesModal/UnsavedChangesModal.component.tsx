@@ -40,15 +40,16 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
 
   return (
     <ModalOverlay
-      isDismissable
+      isDismissable={!loading}
+      isKeyboardDismissDisabled={loading}
       isOpen={open}
       onOpenChange={(isOpen) => !isOpen && onCancel?.()}>
       <Modal>
         <Dialog
-          showCloseButton
           aria-label={title || t('message.unsaved-changes')}
           data-testid="unsaved-changes-modal"
           dividers="scroll"
+          showCloseButton={!loading}
           width={400}
           onClose={onCancel}>
           <Box className="tw:p-6" direction="col" gap={4}>
@@ -74,6 +75,7 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
                 className="tw:flex-1"
                 color="secondary"
                 data-testid="unsaved-changes-modal-discard"
+                isDisabled={loading}
                 onPress={onDiscard}>
                 {discardText || t('message.unsaved-changes-discard')}
               </Button>

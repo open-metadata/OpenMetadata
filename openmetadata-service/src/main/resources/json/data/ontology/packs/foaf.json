@@ -24,6 +24,13 @@
     }
   ],
   "name": "FOAF",
+  "namespaces": [
+    "http://purl.org/dc/elements/1.1/",
+    "http://www.w3.org/2003/01/geo/wgs84_pos#",
+    "http://www.w3.org/2003/06/sw-vocab-status/ns#",
+    "http://xmlns.com/foaf/0.1/",
+    "http://xmlns.com/wot/0.1/"
+  ],
   "publisher": "Dan Brickley and Libby Miller",
   "sourceUrl": "http://xmlns.com/foaf/spec/",
   "standard": "Friend of a Friend (FOAF) vocabulary",

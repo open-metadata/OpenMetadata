@@ -16,4 +16,5 @@ import { describeAdvancedSearchField } from './advancedSearchField.contract';
 describeAdvancedSearchField({
   id: 'Database',
   name: 'database.displayName.keyword',
+  suggestField: { index: 'database', field: 'displayName.keyword' },
 });

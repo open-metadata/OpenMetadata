@@ -13,6 +13,7 @@ import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.OntologyRelease;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.OntologyReleaseMember;
 import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -119,7 +120,8 @@ public final class OntologyReleaseReader {
           case CONCEPT -> OntologyConcept.class;
           case PROPERTY -> OntologyProperty.class;
           case AXIOM -> OntologyAxiom.class;
-          default -> throw new BadRequestException(
+          case SHAPE -> OntologyShape.class;
+          case ASSOCIATION -> throw new BadRequestException(
               "Unsupported ontology release member: " + member.getMemberKind());
         };
     final var value = JsonUtils.convertValueLenient(member.getPayload(), type);

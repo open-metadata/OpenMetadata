@@ -51,4 +51,20 @@ class ListCursorsTest {
         IllegalArgumentException.class,
         () -> ListCursors.unseal(sealed.substring(0, sealed.length() - 4) + "AAAA"));
   }
+
+  @Test
+  void onlyACursorSealedHereCountsAsSealed() {
+    assertTrue(ListCursors.sealsCursors());
+    assertTrue(ListCursors.isSealed(ListCursors.seal(CURSOR)));
+    assertFalse(ListCursors.isSealed(CURSOR));
+    assertFalse(ListCursors.isSealed(null));
+  }
+
+  @Test
+  void withNoKeyCursorsAreNotSealed() {
+    Fernet.getInstance().setFernetKey((String) null);
+
+    assertFalse(ListCursors.sealsCursors());
+    assertEquals(CURSOR, ListCursors.seal(CURSOR));
+  }
 }

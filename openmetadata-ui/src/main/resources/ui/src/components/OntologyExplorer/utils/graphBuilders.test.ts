@@ -470,6 +470,49 @@ describe('buildGraphFromAllTerms', () => {
     expect(result.edges).toHaveLength(0);
   });
 
+  it('keeps edges to terms drawn by an earlier page', () => {
+    const drawnId = '99999999-9999-9999-9999-999999999999';
+    const terms: GlossaryTerm[] = [
+      {
+        id: '11111111-1111-1111-1111-111111111111',
+        name: 'KPI 1',
+        fullyQualifiedName: 'Finance.KPI 1',
+        glossary: { id: 'gloss-finance-id', name: 'Finance', type: 'glossary' },
+        relatedTerms: [
+          {
+            term: { id: drawnId, type: 'glossaryTerm' },
+            relationType: 'relatedTo',
+          },
+        ],
+        children: [
+          { id: '22222222-2222-2222-2222-222222222222', type: 'glossaryTerm' },
+          { id: drawnId, type: 'glossaryTerm' },
+        ],
+      } as GlossaryTerm,
+    ];
+
+    const result = buildGraphFromAllTerms(
+      terms,
+      [baseGlossary],
+      tStub,
+      new Set([drawnId])
+    );
+
+    expect(result.nodes).toHaveLength(1);
+    expect(result.edges).toEqual([
+      expect.objectContaining({
+        from: terms[0].id,
+        to: drawnId,
+        relationType: 'relatedTo',
+      }),
+      expect.objectContaining({
+        from: terms[0].id,
+        to: drawnId,
+        relationType: 'parentOf',
+      }),
+    ]);
+  });
+
   it('propagates persisted relationship identity and governance metadata', () => {
     const relationId = '33333333-3333-3333-3333-333333333333';
     const terms = [

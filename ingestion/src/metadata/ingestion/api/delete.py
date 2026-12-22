@@ -125,7 +125,7 @@ def delete_entity_from_source(
     :param dispatch_async: For the legacy fallback path, route the sink delete through the
         server-side async endpoint (returns 202 + jobId, runs cascade on the server's
         executor) so ingestion does not block on large hierarchies — see issue #4003. The
-        server-side bulk deleteStale path is already async by design and ignores this flag.
+        server-side deleteStale path ignores this flag; it deletes within the request.
     :param source_listing: What the connector listed for ``entity_type`` this run, see
         :class:`SourceListing`.
     """
@@ -164,10 +164,15 @@ def delete_entity_from_source(
         yield Either(  # pyright: ignore[reportCallIssue]
             left=StackTraceError(
                 name="Delete Entity",
-                error=f"Error deleting {entity_type.__class__}: {exc}",
+                error=f"Error deleting stale {entity_type.__name__} in {_describe_scope(params)}: {exc}",
                 stackTrace=traceback.format_exc(),
             )
         )
+
+
+def _describe_scope(params: dict[str, str] | None) -> str:
+    """``databaseSchema [svc.db.sch]``: the scope of a stale deletion, for its error message."""
+    return ", ".join(f"{scope_type} [{scope_fqn}]" for scope_type, scope_fqn in (params or {}).items()) or "no scope"
 
 
 def _delete_stale_entities_legacy(
@@ -224,7 +229,7 @@ def delete_entity_by_name(
         yield Either(  # pyright: ignore[reportCallIssue]
             left=StackTraceError(
                 name="Delete Entity",
-                error=f"Error deleting {entity_type.__class__}: {exc}",
+                error=f"Error deleting {entity_type.__name__}: {exc}",
                 stackTrace=traceback.format_exc(),
             )
         )

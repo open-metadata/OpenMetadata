@@ -13,23 +13,30 @@
 
   <properties>
     <unitTests.forkCount>1C</unitTests.forkCount>
+    <!--
+      Each fork gets a fixed heap. Without one every fork may grow to a quarter of the machine's
+      memory, and on a 16 GB, 4-vCPU CI runner the forks plus Maven and the TLC child JVM ran it out
+      of memory until GitHub lost the runner. JaCoCo's prepare-agent replaces the empty argLine.
+      ADR:2026-11-24-service-unit-tests-are-mock-only-and-run-in-parallel-forks
+    -->
+    <unitTests.maxHeap>1536m</unitTests.maxHeap>
+    <argLine/>
     <dropwizard.swagger.version>4.0.5-1</dropwizard.swagger.version>
     <azure-identity.version>1.19.0</azure-identity.version>
-    <azure-kv.version>4.13.1</azure-kv.version>
+    <azure-kv.version>4.13.2</azure-kv.version>
     <azure-identity-extensions.version>1.3.1</azure-identity-extensions.version>
     <expiring.map.version>0.5.11</expiring.map.version>
     <java.saml>2.9.0</java.saml>
     <xmlsec.version>2.3.4</xmlsec.version>
     <quartz.version>2.5.2</quartz.version>
-    <pac4j.version>6.6.1</pac4j.version>
+    <pac4j.version>6.7.1</pac4j.version>
     <socket.io-client.version>2.1.2</socket.io-client.version>
     <!-- 2.6.1 clears CVE-2026-113602 (strict-mode trailing data check). -->
     <json-smart.version>2.6.1</json-smart.version>
-    <jetty.version>12.1.15</jetty.version>
+    <jetty.version>12.1.16</jetty.version>
     <logback-core.version>1.5.38</logback-core.version>
     <logback-classic.version>1.5.38</logback-classic.version>
     <resilience4j-ratelimiter.version>2.4.0</resilience4j-ratelimiter.version>
-    <!-- Matches the reasoner worker in the openmetadata/fuseki image (open-metadata/jena). -->
     <owlapi.version>5.5.1</owlapi.version>
   </properties>
 
@@ -52,7 +59,7 @@
       <dependency>
         <groupId>com.google.cloud</groupId>
         <artifactId>libraries-bom</artifactId>
-        <version>26.94.0</version>
+        <version>26.95.0</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
@@ -109,7 +116,7 @@
     <dependency>
       <groupId>com.nimbusds</groupId>
       <artifactId>nimbus-jose-jwt</artifactId>
-      <version>10.10</version>
+      <version>10.11.1</version>
     </dependency>
     <dependency>
       <groupId>org.pac4j</groupId>
@@ -135,12 +142,12 @@
     <dependency>
       <groupId>com.google.api-client</groupId>
       <artifactId>google-api-client</artifactId>
-      <version>2.9.2</version>
+      <version>2.9.4</version>
     </dependency>
     <dependency>
       <groupId>com.google.oauth-client</groupId>
       <artifactId>google-oauth-client</artifactId>
-      <version>1.39.0</version>
+      <version>1.40.0</version>
     </dependency>
     <dependency>
       <groupId>com.google.http-client</groupId>
@@ -568,17 +575,17 @@
     <dependency>
       <groupId>ai.djl</groupId>
       <artifactId>api</artifactId>
-      <version>0.40.0</version>
+      <version>0.41.0</version>
     </dependency>
     <dependency>
       <groupId>ai.djl.pytorch</groupId>
       <artifactId>pytorch-engine</artifactId>
-      <version>0.40.0</version>
+      <version>0.41.0</version>
     </dependency>
     <dependency>
       <groupId>ai.djl.huggingface</groupId>
       <artifactId>tokenizers</artifactId>
-      <version>0.40.0</version>
+      <version>0.41.0</version>
     </dependency>
 
     <dependency>
@@ -626,13 +633,11 @@
       <version>3.27.7</version>
       <scope>test</scope>
     </dependency>
-    <!-- Parses the ontology projection the way the reasoner worker does and runs the OWL 2 DL
-         profile check over it. Test scope only: the server never reasons in process. -->
+    <!-- Offline OWL syntax import and OWL profile interoperability tests. -->
     <dependency>
       <groupId>net.sourceforge.owlapi</groupId>
       <artifactId>owlapi-apibinding</artifactId>
       <version>${owlapi.version}</version>
-      <scope>test</scope>
       <exclusions>
         <!-- RDF4J Rio parsers, JSON-LD and Apache HttpClient: the tests parse local Turtle. -->
         <exclusion>
@@ -644,6 +649,12 @@
           <artifactId>owlapi-oboformat</artifactId>
         </exclusion>
       </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.ow2.asm</groupId>
+      <artifactId>asm-analysis</artifactId>
+      <version>${asm-analysis.version}</version>
+      <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>com.tngtech.archunit</groupId>
@@ -902,11 +913,15 @@
       <artifactId>junit-platform-commons</artifactId>
       <scope>test</scope>
     </dependency>
-    <!-- No Testcontainers here: unit tests are mock-only, and a test that needs a database, search
+    <!-- No Testcontainers here: unit tests are container-free, and a test that needs a database, search
          engine, Redis or AWS service is an IT in openmetadata-integration-tests. -->
     <dependency>
       <groupId>info.picocli</groupId>
       <artifactId>picocli</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.google.auth</groupId>
+      <artifactId>google-auth-library-oauth2-http</artifactId>
     </dependency>
     <dependency>
       <groupId>com.google.cloud</groupId>
@@ -926,13 +941,13 @@
     <dependency>
       <groupId>com.slack.api</groupId>
       <artifactId>bolt-servlet</artifactId>
-      <version>1.56.0</version>
+      <version>1.59.0</version>
       <scope>compile</scope>
     </dependency>
     <dependency>
       <groupId>com.slack.api</groupId>
       <artifactId>slack-api-client</artifactId>
-      <version>1.56.0</version>
+      <version>1.59.0</version>
     </dependency>
     <dependency>
       <groupId>com.sun.activation</groupId>
@@ -1152,17 +1167,17 @@
     <dependency>
       <groupId>org.apache.poi</groupId>
       <artifactId>poi</artifactId>
-      <version>6.0.0</version>
+      <version>6.0.1</version>
     </dependency>
     <dependency>
       <groupId>org.apache.poi</groupId>
       <artifactId>poi-ooxml</artifactId>
-      <version>6.0.0</version>
+      <version>6.0.1</version>
     </dependency>
     <dependency>
       <groupId>org.apache.poi</groupId>
       <artifactId>poi-scratchpad</artifactId>
-      <version>6.0.0</version>
+      <version>6.0.1</version>
     </dependency>
   </dependencies>
 
@@ -1188,7 +1203,7 @@
       <plugin>
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>buildnumber-maven-plugin</artifactId>
-        <version>3.4.0</version>
+        <version>3.4.1</version>
         <configuration>
           <doCheck>false</doCheck>
           <doUpdate>false</doUpdate>
@@ -1280,6 +1295,7 @@
           <!-- Separate JVMs, so the static Entity registry and per-fork test containers stay isolated. -->
           <forkCount>${unitTests.forkCount}</forkCount>
           <reuseForks>true</reuseForks>
+          <argLine>@{argLine} -Xmx${unitTests.maxHeap}</argLine>
           <!--
             Entity schema used only by SchemaFieldExtractorTest to prove that schema lookup follows
             the directory layout. Kept out of src/test/resources so that it stays out of the
@@ -1288,7 +1304,38 @@
           <additionalClasspathElements>
             <additionalClasspathElement>${project.basedir}/src/test/schema-probe</additionalClasspathElement>
           </additionalClasspathElements>
+          <systemPropertyVariables>
+            <tla2tools.jar>${project.build.directory}/tla/tla2tools.jar</tla2tools.jar>
+          </systemPropertyVariables>
         </configuration>
+      </plugin>
+      <!--
+        TlaSpecificationsTest runs the TLC model checker over specs/tla/. TLC releases are not
+        published to Maven Central (only a third-party repackage is), so the official pinned jar is
+        fetched here, checked against its SHA-256 and cached in the local Maven repository.
+      -->
+      <plugin>
+        <groupId>com.googlecode.maven-download-plugin</groupId>
+        <artifactId>download-maven-plugin</artifactId>
+        <version>1.13.0</version>
+        <executions>
+          <execution>
+            <id>tla2tools</id>
+            <phase>generate-test-resources</phase>
+            <goals>
+              <goal>wget</goal>
+            </goals>
+            <configuration>
+              <skip>${skipTests}</skip>
+              <uri>https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar</uri>
+              <sha256>936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88</sha256>
+              <outputDirectory>${project.build.directory}/tla</outputDirectory>
+              <outputFileName>tla2tools.jar</outputFileName>
+              <readTimeOut>120000</readTimeOut>
+              <retries>3</retries>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>

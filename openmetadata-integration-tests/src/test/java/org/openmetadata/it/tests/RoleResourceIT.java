@@ -302,6 +302,28 @@ public class RoleResourceIT extends BaseEntityIT<Role, CreateRole> {
   }
 
   @Test
+  void patch_removeLastPolicy_rejected(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String roleId = createEntity(createMinimalRequest(ns)).getId().toString();
+    JsonNode removeAllPolicies =
+        new ObjectMapper().readTree("[{\"op\":\"replace\",\"path\":\"/policies\",\"value\":[]}]");
+
+    InvalidRequestException patchError =
+        assertThrows(
+            InvalidRequestException.class,
+            () ->
+                client
+                    .getHttpClient()
+                    .execute(
+                        HttpMethod.PATCH, "/v1/roles/" + roleId, removeAllPolicies, Role.class));
+    assertEquals(400, patchError.getStatusCode());
+    assertTrue(
+        patchError.getMessage().contains("At least one policy is required in a role"),
+        patchError.getMessage());
+    assertFalse(client.roles().get(roleId, "policies").getPolicies().isEmpty());
+  }
+
+  @Test
   void test_roleNamedAdminIsRejected(TestNamespace ns) {
     for (String reservedName : List.of("Admin", "admin")) {
       CreateRole request = createRequest(reservedName, ns);

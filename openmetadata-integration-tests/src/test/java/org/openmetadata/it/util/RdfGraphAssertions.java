@@ -18,6 +18,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
+import java.util.HashSet;
+import java.util.Set;
 import org.awaitility.Awaitility;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -64,6 +66,19 @@ public final class RdfGraphAssertions {
 
   public static String mentions(final String resourceIri) {
     return "{ " + resourceIri + " ?p ?o } UNION { ?s ?p " + resourceIri + " }";
+  }
+
+  /** The distinct values {@code ?value} takes in {@code pattern} in the knowledge graph. */
+  public static Set<String> values(final String pattern) {
+    final String query =
+        "SELECT DISTINCT ?value WHERE { GRAPH <" + KNOWLEDGE_GRAPH + "> { " + pattern + " } }";
+    final String response = RdfTestUtils.executeSparqlSelect(query);
+    assertNotNull(response, "SPARQL select failed: " + query);
+    final JsonNode bindings = JsonUtils.readTree(response).path("results").path("bindings");
+    assertTrue(bindings.isArray(), "SPARQL select result is missing");
+    final Set<String> values = new HashSet<>();
+    bindings.forEach(binding -> values.add(binding.path("value").path("value").asText()));
+    return values;
   }
 
   /**

@@ -114,6 +114,11 @@ export const fillSupersetFormDetails = async ({
     database,
   },
 }: FillSupersetFormProps) => {
+  // Callers close the test connection modal right before refilling the form. Its
+  // exit restores focus to the test connection button, which dismisses any select
+  // popover opened in the meantime and leaves the option click waiting forever.
+  await expect(page.getByTestId('test-connection-status-modal')).toBeHidden();
+
   await page.locator(String.raw`#root\/hostPort`).clear();
   await page.fill(String.raw`#root\/hostPort`, hostPort);
 
@@ -126,11 +131,17 @@ export const fillSupersetFormDetails = async ({
     );
 
     if (provider) {
-      await page.getByRole('button', { name: 'db Provider *' }).click();
-      await page
-        .locator(`.core-select-widget-popover:visible`)
-        .getByRole('option', { name: provider })
-        .click();
+      const trigger = page
+        .getByTestId('select-widget-root/connection/provider')
+        .getByRole('button');
+      const option = page
+        .locator('.core-select-widget-popover')
+        .getByRole('option', { name: provider, exact: true });
+
+      await trigger.click();
+      await expect(option).toBeVisible();
+      await option.click();
+      await expect(trigger).toContainText(provider);
     }
   } else if (
     connectionType === 'PostgresConnection' ||

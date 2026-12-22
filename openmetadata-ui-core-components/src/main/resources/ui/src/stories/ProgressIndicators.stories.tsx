@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import {
   ProgressBar,
   ProgressBarBase,
@@ -48,6 +48,20 @@ export const BasicBar: StoryObj = {
       <ProgressBarBase value={50} />
       <ProgressBarBase value={75} />
       <ProgressBarBase value={100} />
+    </div>
+  ),
+};
+
+export const WithProjectedValue: StoryObj = {
+  render: () => (
+    <div
+      style={{ display: 'flex', flexDirection: 'column', gap: 12, width: 300 }}>
+      <ProgressBarBase
+        aria-valuetext="64 today, 78 with plan"
+        projectedValue={78}
+        value={64}
+      />
+      <ProgressBarBase projectedValue={60} value={20} />
     </div>
   ),
 };

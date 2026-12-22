@@ -68,8 +68,7 @@ export interface AlertProps
   /** success, warning, error, brand or gray */
   variant: AlertVariant;
   /**
-   * Bold heading text. Optional: an alert may carry only a body, which is how
-   * antd's `description`-only alerts are shaped, and requiring a title there
+   * Bold heading text. Optional: an alert may carry only a body, and requiring a title there
    * would mean inventing user-facing copy at the call site.
    */
   title?: ReactNode;
@@ -77,7 +76,7 @@ export interface AlertProps
   children?: ReactNode;
   /** Override the default variant icon */
   icon?: FC<{ className?: string }>;
-  /** Set false to drop the leading icon, like antd's Alert without `showIcon`. */
+  /** Set false to drop the leading icon, for a body-only alert. */
   showIcon?: boolean;
   /** Size forwarded to FeaturedIcon — defaults to 'md' */
   iconSize?: 'sm' | 'md' | 'lg' | 'xl';
@@ -97,6 +96,18 @@ export interface AlertProps
   onClose?: () => void;
 }
 
+/**
+ * **What it is:** an inline banner with `variant` success / warning / error / brand / gray, a title,
+ * text and optional actions.
+ *
+ * **Use for** page- or section-level notices: a limit reached, a feature unavailable, a failed run.
+ * **Don't use** for transient confirmation (`toast`) or field errors (`Input hint`).
+ *
+ * **In AI mode:** mostly `warning` and `error`; actions as `Button color="secondary"`
+ * or `link-color` `size="sm"` in `rightContent`.
+ *
+ * **Typography:** title 14/600, body 14/400.
+ */
 export const Alert = ({
   variant,
   title,

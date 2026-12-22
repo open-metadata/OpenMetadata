@@ -207,7 +207,7 @@ public class ContextMemoryIndex implements TaggableIndex {
 
   private void applyEntityReferences(Map<String, Object> doc) {
     Map<UUID, Boolean> publicFiles = new HashMap<>();
-    doc.put("primaryEntity", indexReference(memory.getPrimaryEntity(), publicFiles));
+    doc.put("primaryEntity", indexPrimaryEntity(publicFiles));
     doc.put(
         "relatedEntities",
         listOrEmpty(memory.getRelatedEntities()).stream()
@@ -217,6 +217,13 @@ public class ContextMemoryIndex implements TaggableIndex {
     doc.put("parentMemory", getEntityWithDisplayName(memory.getParentMemory()));
     doc.put("sourceEntity", indexReference(memory.getSourceEntity(), publicFiles));
     doc.put("sourceFile", indexReference(sourceFileOf(memory), publicFiles));
+  }
+
+  private EntityReference indexPrimaryEntity(Map<UUID, Boolean> publicFiles) {
+    final EntityReference anchor = memory.getPrimaryEntity();
+    return anchor != null && Boolean.TRUE.equals(anchor.getDeleted())
+        ? new EntityReference().withId(anchor.getId()).withType(anchor.getType()).withDeleted(true)
+        : indexReference(anchor, publicFiles);
   }
 
   /** A memory's search audience can include people who cannot read its source file. */

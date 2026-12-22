@@ -82,14 +82,19 @@ import org.openmetadata.service.monitoring.LatencyPhase;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.search.IndexManagementClient.IndexStats;
 import org.openmetadata.service.search.OntologyTermSearch;
+import org.openmetadata.service.search.ReadOperation;
+import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.SearchClient;
+import org.openmetadata.service.search.SearchGateway;
 import org.openmetadata.service.search.SearchHealthStatus;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchResultCsvExporter;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.indexes.SearchIndex;
-import org.openmetadata.service.search.security.PrivateSearchFields;
+import org.openmetadata.service.search.lineage.SearchHitLineageFilter;
+import org.openmetadata.service.search.security.ContextMemorySearchEvidence;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.mask.TestCaseSearchMasker;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
@@ -113,10 +118,12 @@ public class SearchResource {
   private static final String MUST_BE_NON_NEGATIVE = "must be greater than or equal to 0";
   private final SearchRepository searchRepository;
   private final Authorizer authorizer;
+  private final ContextMemorySearchEvidence memoryEvidence;
 
   public SearchResource(Authorizer authorizer) {
     this.searchRepository = Entity.getSearchRepository();
     this.authorizer = authorizer;
+    this.memoryEvidence = new ContextMemorySearchEvidence(Entity::getAuthorizer);
   }
 
   @GET
@@ -277,8 +284,13 @@ public class SearchResource {
             .withExplain(explain)
             .withIncludeAggregations(includeAggregations);
 
+    final SearchAccessDecision decision = SearchAccessDecision.capture();
     return filterSearchResponses(
-        cachedSearch(request, subjectContext), securityContext, request, subjectContext);
+        memoryEvidence.redact(cachedSearch(request, subjectContext, decision), subjectContext),
+        securityContext,
+        request,
+        subjectContext,
+        decision);
   }
 
   @POST
@@ -336,17 +348,33 @@ public class SearchResource {
             .withSearchAfter(body.getSearchAfter())
             .withExplain(body.getExplain())
             .withIncludeAggregations(body.getIncludeAggregations());
+    final SearchAccessDecision decision = SearchAccessDecision.capture();
     return filterSearchResponses(
-        cachedSearch(request, subjectContext), securityContext, request, subjectContext);
+        memoryEvidence.redact(cachedSearch(request, subjectContext, decision), subjectContext),
+        securityContext,
+        request,
+        subjectContext,
+        decision);
   }
 
+  /**
+   * The search response as the caller may see it. {@code decision} is the Search enforcement
+   * decision the hits were read under, so what the hits name follows the same decision.
+   */
   private Response filterSearchResponses(
       Response response,
       SecurityContext securityContext,
       SearchRequest request,
-      SubjectContext subject)
+      SubjectContext subject,
+      SearchAccessDecision decision)
       throws IOException {
-    final var filtered = filterTestCaseResponses(response, securityContext, request);
+    final var filtered =
+        SearchHitLineageFilter.filter(
+            filterTestCaseResponses(response, securityContext, request),
+            authorizer,
+            securityContext,
+            subject,
+            decision);
     return subject.isAdmin()
             && searchRepository
                 .getEntityTypesForIndex(request.getIndex())
@@ -361,13 +389,17 @@ public class SearchResource {
         response, authorizer, securityContext, searchRepository, request);
   }
 
-  private Response cachedSearch(SearchRequest request, SubjectContext subjectContext)
+  private Response cachedSearch(
+      SearchRequest request, SubjectContext subjectContext, SearchAccessDecision decision)
       throws IOException {
-    return cachedSearch(request, subjectContext, CachedSearchLayer.Operation.QUERY);
+    return cachedSearch(request, subjectContext, CachedSearchLayer.Operation.QUERY, decision);
   }
 
   private Response cachedSearch(
-      SearchRequest request, SubjectContext subjectContext, CachedSearchLayer.Operation operation)
+      SearchRequest request,
+      SubjectContext subjectContext,
+      CachedSearchLayer.Operation operation,
+      SearchAccessDecision decision)
       throws IOException {
     // Auth-aware response cache (Item 1). Bots bypass — they do bulk indexing reads with
     // cardinalities that would pollute the user-keyed cache. Uses the layer's loadOrCompute
@@ -378,12 +410,11 @@ public class SearchResource {
     String principal = subjectContext.user() != null ? subjectContext.user().getName() : null;
     boolean cacheable = searchCache != null && searchCache.enabled() && !subjectContext.isBot();
     if (!cacheable) {
-      return executeSearch(request, subjectContext, operation);
+      return executeSearch(request, subjectContext, operation, decision);
     }
 
-    // Buffer the upstream response body once so the cache stores exactly what we return. The
-    // single-flight wrapper holds the stripe lock around the supplier; we keep the supplier
-    // tight to minimize lock-hold time.
+    // Filter embedded references after reading the engine cache so each response checks current
+    // access.
     //
     // The supplier captures the Response object into `capturedResponse[0]` so a non-cacheable
     // outcome (non-200 or non-String body) can be returned directly without a SECOND call to
@@ -398,7 +429,7 @@ public class SearchResource {
             operation,
             () -> {
               try {
-                Response upstream = executeSearch(request, subjectContext, operation);
+                Response upstream = executeSearch(request, subjectContext, operation, decision);
                 capturedResponse[0] = upstream;
                 if (upstream.getStatus() != 200) {
                   return null; // don't cache non-200; loadOrCompute treats null as "no cache write"
@@ -426,15 +457,20 @@ public class SearchResource {
     // response was non-cacheable, so the cache stayed empty and we received body=null. Fall
     // through to a live call (this is rare and only affects the second+ caller of a query
     // that's currently returning errors).
-    return executeSearch(request, subjectContext, operation);
+    return executeSearch(request, subjectContext, operation, decision);
   }
 
   private Response executeSearch(
-      SearchRequest request, SubjectContext subjectContext, CachedSearchLayer.Operation operation)
+      SearchRequest request,
+      SubjectContext subjectContext,
+      CachedSearchLayer.Operation operation,
+      SearchAccessDecision decision)
       throws IOException {
+    SearchGateway gateway = searchRepository.getSearchGateway();
+    AccessScope scope = AccessScope.forUser(subjectContext);
     return operation == CachedSearchLayer.Operation.ENTITY_TYPE_COUNTS
-        ? searchRepository.getEntityTypeCounts(request, request.getIndex(), subjectContext)
-        : searchRepository.search(request, subjectContext);
+        ? gateway.countByType(request, request.getIndex(), scope)
+        : gateway.search(request, scope, decision);
   }
 
   @GET
@@ -595,17 +631,20 @@ public class SearchResource {
     SubjectContext subjectContext = getSubjectContext(securityContext);
     // The job searches later, so a search it would refuse is refused now rather than as a failed
     // job.
-    PrivateSearchFields.refuseReferences(
-        subjectContext,
-        buildExportSearchRequest(
-            subjectContext,
-            query,
-            index,
-            deleted,
-            queryFilter,
-            postFilter,
-            sortFieldParam,
-            sortOrder));
+    searchRepository
+        .getSearchGateway()
+        .requireReadable(
+            new ReadOperation.SearchForExport(
+                buildExportSearchRequest(
+                    subjectContext,
+                    query,
+                    index,
+                    deleted,
+                    queryFilter,
+                    postFilter,
+                    sortFieldParam,
+                    sortOrder)),
+            AccessScope.forUser(subjectContext));
     CsvAsyncJobArgs.SearchExportArgs searchExport =
         new CsvAsyncJobArgs.SearchExportArgs()
             .setQuery(query)
@@ -673,8 +712,10 @@ public class SearchResource {
             .withIncludeSourceFields(previewRequest.getIncludeSourceFields())
             .withExplain(previewRequest.getExplain());
 
-    return searchRepository.previewSearch(
-        searchRequest, subjectContext, previewRequest.getSearchSettings());
+    return searchRepository
+        .getSearchGateway()
+        .previewSearch(
+            searchRequest, previewRequest.getSearchSettings(), AccessScope.forUser(subjectContext));
   }
 
   private static void requireNonNegative(String fieldName, Integer value) {
@@ -794,11 +835,13 @@ public class SearchResource {
             .withSearchAfter(SearchUtils.searchAfter(searchAfter))
             .withExplain(explain);
 
+    final SearchAccessDecision decision = SearchAccessDecision.capture();
     return filterSearchResponses(
         searchRepository.searchWithNLQ(request, subjectContext),
         securityContext,
         request,
-        subjectContext);
+        subjectContext,
+        decision);
   }
 
   @GET
@@ -868,11 +911,16 @@ public class SearchResource {
       throws IOException {
 
     final var subject = getSubjectContext(securityContext);
+    final SearchAccessDecision decision = SearchAccessDecision.capture();
     return filterSearchResponses(
-        searchRepository.searchByField(fieldName, fieldValue, index, deleted, from, size, subject),
+        searchRepository
+            .getSearchGateway()
+            .searchByField(
+                fieldName, fieldValue, index, deleted, from, size, AccessScope.forUser(subject)),
         securityContext,
         new SearchRequest().withIndex(index),
-        subject);
+        subject,
+        decision);
   }
 
   @GET
@@ -895,10 +943,16 @@ public class SearchResource {
       @Parameter(description = "source url") @QueryParam("sourceUrl") String sourceUrl)
       throws IOException {
 
-    return filterTestCaseResponses(
-        searchRepository.searchBySourceUrl(sourceUrl, getSubjectContext(securityContext)),
+    final var subject = getSubjectContext(securityContext);
+    final SearchAccessDecision decision = SearchAccessDecision.capture();
+    return filterSearchResponses(
+        searchRepository
+            .getSearchGateway()
+            .searchBySourceUrl(sourceUrl, AccessScope.forSecurityContext(securityContext)),
         securityContext,
-        new SearchRequest().withIndex("all"));
+        new SearchRequest().withIndex("all"),
+        subject,
+        decision);
   }
 
   @GET
@@ -966,12 +1020,7 @@ public class SearchResource {
             .withDeleted(deleted)
             .withQueryText(queryText);
 
-    SubjectContext subjectContext = getSubjectContext(securityContext);
-    return TestCaseSearchMasker.maskAggregation(
-        aggregationRequest,
-        authorizer,
-        securityContext,
-        new TestCaseSearchMasker.AggregationContext(searchRepository, subjectContext));
+    return aggregateAsCallerMaySee(aggregationRequest, securityContext);
   }
 
   @POST
@@ -994,12 +1043,24 @@ public class SearchResource {
       @Context SecurityContext securityContext,
       @Valid AggregationRequest aggregationRequest)
       throws IOException {
-    SubjectContext subjectContext = getSubjectContext(securityContext);
-    return TestCaseSearchMasker.maskAggregation(
-        aggregationRequest,
+    return aggregateAsCallerMaySee(aggregationRequest, securityContext);
+  }
+
+  /** Bucket top hits return document sources, so what they name follows the caller's access. */
+  private Response aggregateAsCallerMaySee(
+      AggregationRequest aggregationRequest, SecurityContext securityContext) throws IOException {
+    final SubjectContext subjectContext = getSubjectContext(securityContext);
+    final SearchAccessDecision decision = SearchAccessDecision.capture();
+    return SearchHitLineageFilter.filter(
+        TestCaseSearchMasker.maskAggregation(
+            aggregationRequest,
+            authorizer,
+            securityContext,
+            new TestCaseSearchMasker.AggregationContext(searchRepository, subjectContext)),
         authorizer,
         securityContext,
-        new TestCaseSearchMasker.AggregationContext(searchRepository, subjectContext));
+        subjectContext,
+        decision);
   }
 
   @GET
@@ -1103,7 +1164,11 @@ public class SearchResource {
             .withIncludeAggregations(false);
 
     request.setIndex(index);
-    return cachedSearch(request, subjectContext, CachedSearchLayer.Operation.ENTITY_TYPE_COUNTS);
+    return cachedSearch(
+        request,
+        subjectContext,
+        CachedSearchLayer.Operation.ENTITY_TYPE_COUNTS,
+        SearchAccessDecision.capture());
   }
 
   @POST
@@ -1386,7 +1451,7 @@ public class SearchResource {
       indexStatsList.add(indexStat);
     }
 
-    OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner();
+    OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner(Entity.getCollectionDAO());
     List<OrphanedIndexCleaner.OrphanedIndex> orphanedIndexes =
         cleaner.findOrphanedRebuildIndices(searchClient);
 
@@ -1466,7 +1531,7 @@ public class SearchResource {
     }
 
     SearchClient searchClient = searchRepository.getSearchClient();
-    OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner();
+    OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner(Entity.getCollectionDAO());
     OrphanedIndexCleaner.CleanupResult result = cleaner.cleanupOrphanedIndices(searchClient);
 
     OrphanCleanupResponse response = new OrphanCleanupResponse();
@@ -1595,7 +1660,8 @@ public class SearchResource {
 
   private boolean isDistributedJobRunning() {
     try {
-      List<String> activeStatuses = List.of("INITIALIZING", "READY", "RUNNING");
+      List<String> activeStatuses =
+          List.of("INITIALIZING", "READY", "RUNNING", "PROMOTING", "STOPPING");
       List<CollectionDAO.SearchIndexJobDAO.SearchIndexJobRecord> activeJobs =
           Entity.getCollectionDAO().searchIndexJobDAO().findByStatuses(activeStatuses);
 

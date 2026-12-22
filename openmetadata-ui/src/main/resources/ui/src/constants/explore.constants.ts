@@ -26,6 +26,12 @@ export const TAG_FQN_KEY = 'tags.tagFQN';
 
 export const MAX_RESULT_HITS = 10000;
 
+// Filters the Explore bar shows before the rest move under "More filters".
+// Six (Data Assets through Tier) keeps the bar and the menu trigger on one row
+// down to ~1380px wide with core trigger sizes; eight wraps even at 1512px.
+// ADR:2026-12-18-explore-filter-bar-shows-six-filters-and-a-more-filters-menu
+export const EXPLORE_MAX_VISIBLE_FILTERS = 6;
+
 export const SUPPORTED_EMPTY_FILTER_FIELDS = [
   EntityFields.OWNERS,
   EntityFields.DOMAINS,
@@ -159,8 +165,8 @@ export const SORT_ORDER_OPTIONS: Record<string, SortOrderOption[]> = {
 };
 
 export const COMMON_FILTERS_FOR_DIFFERENT_TABS = [
-  'owner.displayName',
-  'tags.tagFQN',
+  EntityFields.OWNERS,
+  EntityFields.TAG,
 ];
 
 export const FAILED_TO_FIND_INDEX_ERROR = 'Failed to to find index';

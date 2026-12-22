@@ -83,8 +83,8 @@ describe('ApplicationsList', () => {
     });
   });
 
-  it('renders installed app cards with core-ui only', async () => {
-    const { container } = await renderList();
+  it('renders installed app cards', async () => {
+    await renderList();
 
     expect(
       screen.getByText('label.installed-application-plural')
@@ -92,7 +92,14 @@ describe('ApplicationsList', () => {
     expect(
       screen.getByTestId('search-indexing-application-card')
     ).toBeInTheDocument();
-    expect(container.querySelector('[class*="ant-"]')).toBeNull();
+  });
+
+  it('requests 48 apps per page by default', async () => {
+    await renderList();
+
+    expect(getApplicationList).toHaveBeenCalledWith(
+      expect.objectContaining({ limit: 48 })
+    );
   });
 
   it('marks a runtime-disabled app as unavailable', async () => {

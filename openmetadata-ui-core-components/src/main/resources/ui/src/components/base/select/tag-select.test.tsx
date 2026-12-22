@@ -105,4 +105,19 @@ describe('TagSelect', () => {
     ).toBeNull();
     expect(within(screen.getByRole('grid')).queryByRole('button')).toBeNull();
   });
+
+  it('names a chip with an element label by its text', () => {
+    render(
+      <TagSelect
+        label="Tags"
+        options={[{ id: 'pii', label: <strong>PII</strong> }]}
+        value={['pii']}
+        onChange={vi.fn()}
+      />
+    );
+
+    expect(
+      within(screen.getByRole('grid')).getByRole('row', { name: 'pii' })
+    ).toBeInTheDocument();
+  });
 });

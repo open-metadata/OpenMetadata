@@ -1,13 +1,17 @@
 ---
 name: test-enforcement
-description: Use after implementing any feature or fix to ensure comprehensive test coverage. Enforces 90% line coverage in openmetadata-service, integration tests for all API endpoints in openmetadata-integration-tests, and browser tests for UI page behaviour + Playwright E2E for cross-feature journeys.
+description: Use after implementing any feature or fix to ensure comprehensive test coverage. Finds untested changed lines in openmetadata-service (coverage finds gaps; it is not a target), checks integration tests for changed API endpoints in openmetadata-integration-tests, and browser tests for UI page behaviour + Playwright E2E for cross-feature journeys.
 user-invocable: true
 argument-hint: "[PR number, branch name, or file paths]"
 ---
 
 # Test Enforcement for OpenMetadata
 
-Ensure every code change has comprehensive tests — 90% line coverage for service code, integration tests for APIs, and browser tests for UI page behaviour + Playwright E2E for cross-feature journeys.
+Before writing tests, run the `test-plan` skill. It applies `.claude/rules/java-tests.md` and
+`java-it.md`; this skill keeps the commands for finding gaps and running the planned tests. For
+Java, coverage finds gaps and is not a target (E9): each changed line or branch no test runs gets a
+test that meets E1 to E8, or the plan says why it needs none. UI page behaviour needs browser tests,
+and cross-feature journeys need Playwright E2E.
 
 ## When to Use
 
@@ -44,7 +48,7 @@ Classify each changed file:
 
 | File path pattern | Layer | Required tests |
 |---|---|---|
-| `openmetadata-service/src/main/` | Java backend | Unit tests (90% coverage) + integration tests |
+| `openmetadata-service/src/main/` | Java backend | The tests the `test-plan` skill lists, at the lowest kind (E2); no untested changed line without a reason (E9) |
 | `openmetadata-spec/src/main/resources/json/schema/` | Schema | Regeneration verification + downstream tests |
 | `openmetadata-integration-tests/` | Integration tests | Self — verify they pass |
 | `ingestion/src/metadata/` | Python ingestion | pytest unit tests (90% coverage) |
@@ -73,7 +77,7 @@ mvn test -pl openmetadata-service -P static-code-analysis -Dtest=<TestClass>
 # Coverage report: openmetadata-service/target/site/jacoco/index.html
 ```
 
-#### 2c. Verify 90% line coverage for changed code
+#### 2c. Find changed lines no test runs
 
 After running tests, check the JaCoCo report for the specific classes you changed:
 
@@ -84,11 +88,11 @@ REPORT="openmetadata-service/target/site/jacoco/jacoco.xml"
 grep -A5 "name=\"YourClassName\"" "$REPORT"
 ```
 
-**Target: 90% line coverage on all changed/new classes.**
+**Coverage finds gaps; it is not a target (E9).** List each changed line or branch no test runs.
 
 #### 2d. Generate missing tests
 
-If coverage is below 90%, create tests following these patterns:
+For each gap, add a test that meets E1 to E8, or state in the test plan why it needs none:
 
 **Unit tests** (`openmetadata-service/src/test/`):
 - Test public methods with meaningful inputs
@@ -97,7 +101,7 @@ If coverage is below 90%, create tests following these patterns:
 - Use descriptive test names: `testCreateEntityWithValidInput`, `testDeleteEntityNotFound`
 
 **Do NOT:**
-- Mock internal OpenMetadata classes — write integration tests instead
+- Mock internal OpenMetadata classes: use a fake (U1, E4) and choose the kind with E2
 - Test obvious getters/setters
 - Write tests that only verify mock wiring
 
@@ -156,6 +160,7 @@ class MyEntityIT extends BaseEntityIT<MyEntity, CreateMyEntity> {
 
 **Key patterns:**
 - Use `TestNamespace` for test isolation (not `TestInfo`)
+- Isolation and locks follow I3 and I4; data and assertions follow R3 and R4 (`.claude/rules/java-it.md`)
 - Use `OpenMetadataClient` SDK for API calls
 - Use typed exceptions, not raw HTTP status codes
 - Create entities via API, assert on API responses
@@ -175,7 +180,7 @@ If an API endpoint lacks integration test coverage:
    ```
    PR CI does not run integration tests; see the `java-affected-tests` skill.
 
-### Step 4: Check Playwright E2E Tests
+### Step 4: Check Browser Tests, Then Playwright for Journeys
 
 For any changes under `openmetadata-ui/src/main/resources/ui/src/`:
 
@@ -191,59 +196,52 @@ git diff main...HEAD --name-only | grep -E '\.(tsx?|component\.tsx)$'
 # Check the component's imports and route usage
 ```
 
-#### 4b. Check existing Playwright coverage
+#### 4b. Check existing coverage
 
 ```bash
-# Find specs that test the affected feature
-find openmetadata-ui/src/main/resources/ui/playwright/e2e -name "*.spec.ts" | xargs grep -l "<feature-keyword>"
+cd openmetadata-ui/src/main/resources/ui
 
-# List all spec files by category
-ls openmetadata-ui/src/main/resources/ui/playwright/e2e/Features/
-ls openmetadata-ui/src/main/resources/ui/playwright/e2e/Pages/
-ls openmetadata-ui/src/main/resources/ui/playwright/e2e/Flow/
+# Browser tests that cover the affected page or feature
+find src -name "*.browser.test.tsx" | xargs grep -l "<feature-keyword>"
+
+# Playwright journeys that touch it
+find playwright/e2e -name "*.spec.ts" | xargs grep -l "<feature-keyword>"
 ```
 
-#### 4c. Determine if new Playwright tests are needed
+#### 4c. Pick the layer for each missing check
 
-**First decide the layer** (`.claude/rules/frontend-browser-tests.md`): a page's own behaviour (paging,
-forms, pickers, permission-driven controls, empty/error states) gets a Vitest browser test
-(`*.browser.test.tsx`), not a Playwright test. The rest of this step is for real journeys.
+Decide per check (`.claude/rules/frontend-browser-tests.md`):
 
-**New Playwright tests ARE needed when:**
+**A browser test (`*.browser.test.tsx`) is needed when** a page or feature's own behaviour changed:
 - A new page or major UI section was added
-- User-facing workflow was changed (e.g., entity creation flow)
-- New permissions or role-based behavior was added
+- Paging, search, sort, URL state, forms and validation, pickers, empty/error states changed
+- New permissions or role-based controls were added
 - A UI bug was fixed (regression test)
 
-**New Playwright tests are NOT needed when:**
+**A Playwright spec is needed only when** a journey across features against a real server changed:
+the real search index, cross-page state, auth/SSO, async jobs, or the production build. If the
+assertion would still mean something with the backend mocked, it belongs in a browser test.
+
+**Neither is needed when:**
 - Only internal refactoring with no visible behavior change
 - Style-only changes (colors, spacing)
-- Changes already covered by existing specs (verify by running them)
+- Changes already covered by existing tests (verify by running them)
 
-#### 4d. Generate missing Playwright tests
+#### 4d. Write the missing tests
 
-Use the `/playwright` skill to generate tests. At minimum, verify:
-
-1. **Read the Playwright Developer Handbook first:**
+1. **Browser tests:** follow `.claude/rules/frontend-browser-tests.md` and
+   `src/test/browser/README.md` (`renderApp`, MSW fixtures; assert what the user sees and the request
+   the page sent). Run:
+   ```bash
+   cd openmetadata-ui/src/main/resources/ui
+   yarn test:ui:run <path/to/X.browser.test.tsx>
    ```
-   openmetadata-ui/src/main/resources/ui/playwright/PLAYWRIGHT_DEVELOPER_HANDBOOK.md
-   ```
 
-2. **Required test coverage for new features:**
-   - Happy path — feature works as expected
-   - Permission boundaries — admin vs. data consumer vs. data steward
-   - Data persistence — changes survive page reload
-   - Error states — invalid input, network errors
-   - Navigation — feature accessible from expected entry points
-
-3. **Run and verify:**
+2. **Playwright journeys:** use the `/playwright` skill, after reading
+   `openmetadata-ui/src/main/resources/ui/playwright/PLAYWRIGHT_DEVELOPER_HANDBOOK.md`. Run and lint:
    ```bash
    cd openmetadata-ui/src/main/resources/ui
    yarn playwright:run --grep "<test name>"
-   ```
-
-4. **Run the linter:**
-   ```bash
    yarn lint:playwright
    ```
 
@@ -288,20 +286,25 @@ Produce a summary for the PR:
 ## Test Coverage Report
 
 ### Java Service (openmetadata-service)
-| Class | Lines | Branches | Status |
+| Class | Changed lines or branches no test runs | Reason, if left untested | Status |
 |-------|-------|----------|--------|
-| NewFeature.java | 92% | 85% | PASS |
-| ModifiedClass.java | 88% | 80% | NEEDS WORK |
+| NewFeature.java | 0 | | PASS |
+| ModifiedClass.java | 2 (L41, L57) | none given | NEEDS WORK |
 
 ### Integration Tests (openmetadata-integration-tests)
 | Endpoint | Create | Get | List | Update | Delete | Custom |
 |----------|--------|-----|------|--------|--------|--------|
 | /api/v1/myEntity | PASS | PASS | PASS | PASS | PASS | PASS |
 
-### Playwright E2E
-| Feature | Happy Path | Permissions | Persistence | Status |
-|---------|------------|-------------|-------------|--------|
+### Browser Tests (page behaviour)
+| Page | Happy Path | Permissions | Empty/Error | Status |
+|------|------------|-------------|-------------|--------|
 | New Feature Page | PASS | PASS | PASS | PASS |
+
+### Playwright E2E (cross-feature journeys)
+| Journey | Status |
+|---------|--------|
+| Create entity, then find it in search | PASS |
 
 ### Python Ingestion
 | Module | Lines | Status |
@@ -315,7 +318,7 @@ Produce a summary for the PR:
 
 | Layer | Metric | Target | How to measure |
 |-------|--------|--------|----------------|
-| openmetadata-service | Line coverage | 90% | JaCoCo with `-P static-code-analysis` |
+| openmetadata-service | Changed lines no test runs | each one tested or explained (E9) | JaCoCo with `-P static-code-analysis` |
 | openmetadata-integration-tests | API endpoint coverage | 100% of changed endpoints | Manual check against resource classes |
 | Browser tests (UI page behaviour) | Page behaviour coverage | New/changed page behaviour | `yarn test:ui:coverage` |
 | Playwright | Feature coverage | New/changed cross-feature UI journeys | Spec file existence + test pass |

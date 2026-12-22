@@ -144,6 +144,18 @@ public interface FeedDAOs {
       insertTask(task.getId().toString(), JsonUtils.pojoToJson(task), task.getFullyQualifiedName());
     }
 
+    /**
+     * The ids of the suggestion tasks that propose a test case, closed ones included. Reads the
+     * index on {@code testCaseClassId}, which is the class named by the proposal and is empty for
+     * every other task.
+     */
+    @SqlQuery("SELECT id FROM task_entity WHERE testCaseClassId IS NOT NULL")
+    List<String> findTestCaseSuggestionIds();
+
+    /** The ids of the suggestion tasks that propose a test case generated for the class. */
+    @SqlQuery("SELECT id FROM task_entity WHERE testCaseClassId = :classId")
+    List<String> findTestCaseSuggestionIdsOfClass(@Bind("classId") String classId);
+
     @ConnectionAwareSqlUpdate(
         value = "UPDATE task_entity SET json = :json WHERE id = :id",
         connectionType = MYSQL)
@@ -178,10 +190,10 @@ public interface FeedDAOs {
             "UPDATE task_entity SET json = JSON_SET(json, '$.aboutFqnHash', "
                 + "CONCAT(:newFqnHash, SUBSTRING(aboutFqnHash, CHAR_LENGTH(:oldFqnHash) + 1))) "
                 + "WHERE (aboutFqnHash = :oldFqnHash AND EXISTS ("
-                + TASK_ABOUT_FROM
+                + MYSQL_TASK_ABOUT_FROM
                 + "= :entityType)) "
                 + "OR (aboutFqnHash LIKE CONCAT(:oldFqnHash, '.%') AND EXISTS ("
-                + TASK_ABOUT_FROM
+                + MYSQL_TASK_ABOUT_FROM
                 + "IN (<nestedTypes>)))",
         connectionType = MYSQL)
     @ConnectionAwareSqlUpdate(
@@ -204,10 +216,14 @@ public interface FeedDAOs {
         @BindList(value = "nestedTypes", onEmpty = BindList.EmptyHandling.NULL_STRING)
             List<String> nestedTypes);
 
-    /** Opens the {@code about} relationship check; the caller appends the entity-type predicate. */
-    String TASK_ABOUT_FROM =
-        "SELECT 1 FROM entity_relationship er WHERE er.toId = task_entity.id "
-            + "AND er.toEntity = 'task' AND er.relation = :relation AND er.fromEntity ";
+    String TASK_ABOUT_RELATIONSHIP =
+        "SELECT 1 FROM entity_relationship er WHERE er.toEntity = 'task' "
+            + "AND er.relation = :relation AND er.toId = ";
+    String TASK_ABOUT_FROM = TASK_ABOUT_RELATIONSHIP + "task_entity.id AND er.fromEntity ";
+    // UUIDs are ASCII. Converting the outer value lets the indexed relationship column use its
+    // own collation, including on catalogs created before task_entity used utf8mb4_0900_ai_ci.
+    String MYSQL_TASK_ABOUT_FROM =
+        TASK_ABOUT_RELATIONSHIP + "CONVERT(task_entity.id USING ascii) AND er.fromEntity ";
 
     @Override
     default void update(UUID id, String fqn, String json) {
@@ -298,16 +314,6 @@ public interface FeedDAOs {
 
     @SqlQuery(
         "SELECT json FROM task_entity "
-            + "WHERE aboutFqnHash = :aboutFqnHash AND category = :category AND status = :status "
-            + "AND (deleted = false OR deleted IS NULL) "
-            + "LIMIT 1")
-    String findByAboutAndCategoryAndStatus(
-        @BindFQN("aboutFqnHash") String aboutFqn,
-        @Bind("category") String category,
-        @Bind("status") String status);
-
-    @SqlQuery(
-        "SELECT json FROM task_entity "
             + "WHERE aboutFqnHash = :aboutFqnHash AND category = :category "
             + "AND status IN (<statuses>) "
             + "AND (deleted = false OR deleted IS NULL) "
@@ -316,6 +322,26 @@ public interface FeedDAOs {
         @BindFQN("aboutFqnHash") String aboutFqn,
         @Bind("category") String category,
         @BindList("statuses") List<String> statuses);
+
+    /**
+     * One page, in id order after {@code afterId}, of the tasks in the given statuses about the
+     * entity or anything under it by FQN. Every hash part is a fixed-length hex digest, so the hash
+     * followed by {@code %} matches the entity and its descendants only. The pattern is bound whole,
+     * computed by the caller, so both engines read it as a constant prefix and use the index; a
+     * same-hash entity of another type matches too, which callers must tolerate.
+     */
+    @SqlQuery(
+        "SELECT json FROM task_entity "
+            + "WHERE status IN (<statuses>) "
+            + "AND aboutFqnHash LIKE :aboutFqnHashPrefix "
+            + "AND (deleted = false OR deleted IS NULL) "
+            + "AND id > :afterId "
+            + "ORDER BY id LIMIT :limit")
+    List<String> listUnderAboutByStatuses(
+        @Bind("aboutFqnHashPrefix") String aboutFqnHashPrefix,
+        @BindList("statuses") List<String> statuses,
+        @Bind("afterId") String afterId,
+        @Bind("limit") int limit);
 
     @SqlUpdate("DELETE FROM task_entity WHERE createdById = :createdById AND type = :type")
     void deleteByCreatorAndType(@Bind("createdById") String createdById, @Bind("type") String type);

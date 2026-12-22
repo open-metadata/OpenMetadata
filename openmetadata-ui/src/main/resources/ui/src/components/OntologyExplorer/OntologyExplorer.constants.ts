@@ -433,6 +433,8 @@ export const FIT_VIEW_ZOOM_OUT_DATA_MODE = 0.85;
 export const ONTOLOGY_FIT_VIEW_PADDING = 40;
 export const ONTOLOGY_LARGE_GRAPH_NODE_COUNT = 1500;
 export const ONTOLOGY_TERMS_PAGE_SIZE = 300;
+// Terms per page of the global graph, the same page as the glossary Relations graph.
+export const ONTOLOGY_GRAPH_PAGE_SIZE = 50;
 export const ONTOLOGY_HEALTH_PREVIEW_SIZE = 5;
 export const DATA_MODE_MAX_RENDER_COUNT = 60;
 export const DATA_MODE_SEED_PAGE_SIZE = 12;

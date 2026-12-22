@@ -31,7 +31,7 @@ public class StarRocksConnectionClassConverter extends ClassConverter {
   public Object convert(Object object) {
     StarRocksConnection starrocksConnection =
         (StarRocksConnection) JsonUtils.convertValue(object, this.clazz);
-    tryToConvert(starrocksConnection.getSslConfig(), SSL_SOURCE_CLASS)
+    tryToConvert("sslConfig", starrocksConnection.getSslConfig(), SSL_SOURCE_CLASS)
         .ifPresent(starrocksConnection::setSslConfig);
     return starrocksConnection;
   }

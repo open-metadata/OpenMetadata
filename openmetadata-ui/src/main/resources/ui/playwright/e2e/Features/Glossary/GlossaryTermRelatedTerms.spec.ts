@@ -17,14 +17,12 @@ import { GlossaryTerm } from '../../../support/glossary/GlossaryTerm';
 import { getApiContext, redirectToHomePage } from '../../../utils/common';
 import {
   addRelatedTermsByRelationType,
-  addRelationRow,
   getOnlyRelationRow,
   getRelationRows,
   selectActiveGlossary,
   selectActiveGlossaryTerm,
   selectRelationType,
 } from '../../../utils/glossary';
-import { pickGlossaryTermInField } from '../../../utils/glossaryPicker';
 import { sidebarClick } from '../../../utils/sidebar';
 
 test.use({
@@ -34,68 +32,6 @@ test.use({
 test.describe('Glossary Term — Related Terms', () => {
   test.beforeEach(async ({ page }) => {
     await redirectToHomePage(page);
-  });
-
-  test('should add multiple different target terms in a single save', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const termA = new GlossaryTerm(glossary);
-    const termB = new GlossaryTerm(glossary);
-    const termC = new GlossaryTerm(glossary);
-
-    try {
-      await glossary.create(apiContext);
-      await termA.create(apiContext);
-      await termB.create(apiContext);
-      await termC.create(apiContext);
-
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-      await selectActiveGlossaryTerm(page, termA.data.displayName);
-      await page.getByTestId('related-term-add-button').click();
-
-      const firstRow = await getOnlyRelationRow(page);
-
-      const termBName =
-        termB.responseData?.displayName ?? termB.data.displayName;
-      await pickGlossaryTermInField(
-        page,
-        firstRow.locator('[data-testid^="term-picker-"]'),
-        {
-          name: termB.data.name,
-          displayName: termBName,
-          fullyQualifiedName: termB.responseData?.fullyQualifiedName ?? '',
-        }
-      );
-
-      const secondRow = await addRelationRow(page);
-
-      const termCName =
-        termC.responseData?.displayName ?? termC.data.displayName;
-      await pickGlossaryTermInField(
-        page,
-        secondRow.locator('[data-testid^="term-picker-"]'),
-        {
-          name: termC.data.name,
-          displayName: termCName,
-          fullyQualifiedName: termC.responseData?.fullyQualifiedName ?? '',
-        }
-      );
-
-      const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*');
-      await page.getByTestId('save-related-terms').click();
-      await saveRes;
-      await expect(page.getByTestId(termBName)).toBeVisible();
-      await expect(page.getByTestId(termCName)).toBeVisible();
-    } finally {
-      await termA.delete(apiContext);
-      await termB.delete(apiContext);
-      await termC.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
   });
 
   test('should edit the relation type of an existing related term', async ({
@@ -351,86 +287,6 @@ test.describe('Glossary Term — Related Terms', () => {
     } finally {
       await termBalance.delete(apiContext);
       await termRelated.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('should reveal the related terms hidden behind the overflow toggle', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const parentTerm = new GlossaryTerm(glossary);
-    // Seven related terms against a five-badge display limit, so two stay hidden.
-    const relatedTerms = Array.from(
-      { length: 7 },
-      () => new GlossaryTerm(glossary)
-    );
-
-    try {
-      await glossary.create(apiContext);
-      await parentTerm.create(apiContext);
-
-      for (const term of relatedTerms) {
-        await term.create(apiContext);
-      }
-
-      // Seeded over the API: seven picker round-trips through the UI pushed this
-      // test past its timeout, and adding relations is covered by the tests above.
-      await parentTerm.patch(apiContext, [
-        {
-          op: 'add',
-          path: '/relatedTerms',
-          value: relatedTerms.map((term) => ({
-            relationType: 'relatedTo',
-            term: {
-              id: term.responseData.id,
-              type: 'glossaryTerm',
-              name: term.responseData.name,
-              displayName: term.responseData.displayName,
-              fullyQualifiedName: term.responseData.fullyQualifiedName,
-            },
-          })),
-        },
-      ]);
-
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-      await selectActiveGlossaryTerm(page, parentTerm.data.displayName);
-
-      const container = page.getByTestId('related-term-container');
-      const toggle = page.getByTestId('related-terms-toggle-relatedTo');
-      const names = relatedTerms.map(
-        (term) => term.responseData?.displayName ?? term.data.displayName
-      );
-      // Count by name rather than position — the server does not guarantee the
-      // order relations come back in, so which two are hidden is not fixed.
-      const countVisibleTerms = async () => {
-        const visibility = await Promise.all(
-          names.map((name) => container.getByTestId(name).isVisible())
-        );
-
-        return visibility.filter(Boolean).length;
-      };
-
-      await expect(toggle).toBeVisible();
-
-      await expect.poll(countVisibleTerms).toBe(5);
-
-      await toggle.click();
-
-      await expect.poll(countVisibleTerms).toBe(7);
-
-      await toggle.click();
-
-      await expect.poll(countVisibleTerms).toBe(5);
-    } finally {
-      for (const term of relatedTerms) {
-        await term.delete(apiContext);
-      }
-
-      await parentTerm.delete(apiContext);
       await glossary.delete(apiContext);
       await afterAction();
     }

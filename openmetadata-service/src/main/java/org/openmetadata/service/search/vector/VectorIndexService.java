@@ -1,11 +1,18 @@
 package org.openmetadata.service.search.vector;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -19,19 +26,13 @@ public interface VectorIndexService {
 
   String VECTOR_EMBEDDING_ALIAS = "dataAssetEmbeddings";
 
-  /**
-   * Starts the error of a partition failed for good by {@link
-   * #requireStagedChunkFailuresRecorded}, so the coordinator can keep the run's chunk generation
-   * from going live.
-   */
-  String UNRECORDED_STAGED_DELETE = "Unrecorded staged chunk delete";
-
   EmbeddingClient getEmbeddingClient();
 
   /**
    * The engine's kNN clause over the embedding field, for use inside a {@code bool} or {@code
    * function_score} query. Carries the structured filters, the query filter and the context memory
-   * visibility rule of {@code parameters}. {@code parameters.threshold()} is on the cosine score
+   * visibility rule of {@code parameters}. A captured Search decision controls the compiled row
+   * policy and its chunk version guard. {@code parameters.threshold()} is on the cosine score
    * scale {@code (1 + cosine) / 2}; 0 or less means top-k. An index whose mapping has no embedding
    * field contributes no match instead of failing its shard.
    */
@@ -52,8 +53,109 @@ public interface VectorIndexService {
     updateEntityEmbeddings(entity, indexName);
   }
 
-  /** Remove all chunk documents for the given parent entity (hard/soft delete cleanup). */
+  /**
+   * Remove all chunk documents for the given parent entity (hard/soft delete cleanup). Throws when
+   * the live index could not be cleared, so the caller can retry the delete.
+   */
   void deleteEntityChunks(String parentId);
+
+  /**
+   * {@link #deleteEntityChunks} for many parents, in a few requests per batch rather than a few per
+   * parent. Returns, for each parent whose chunks the live index may still hold, why; the caller
+   * retries those.
+   */
+  Map<String, Exception> deleteEntitiesChunks(List<String> parentIds);
+
+  /**
+   * Removes, once per chunk index, the chunk documents no chunk header counts, which chunk sets
+   * written before the header was a conditional write can hold, and records on the index that it
+   * holds none. Returns what was removed, or empty when the index already carried the record or
+   * does not exist. Throws when the pass could not finish, and the record stays unset. {@link
+   * ChunkSetHealRunner} runs it at startup until it succeeds.
+   */
+  Optional<ChunkSetsBounded> removeChunksNoHeaderCounts() throws IOException;
+
+  /** What one heal pass removed from {@code index}. */
+  record ChunkSetsBounded(String index, int parents, int chunks) {}
+
+  /**
+   * Removes, once per chunk index, the chunks of entities that no longer exist or are soft deleted,
+   * which recursive deletes left behind before the vector handler cleaned up their descendants, and
+   * records on the index that it holds none. {@code live} says which entities exist and are not
+   * deleted. Returns what was removed, or empty when the index already carried the record or does
+   * not exist. Throws when the pass could not finish, and the record stays unset. {@link
+   * ChunkSetHealRunner} runs it at startup, after the heal, until it succeeds. A staged generation
+   * starts without the record, so it runs again once a generation goes live.
+   */
+  Optional<DeletedEntityChunksRemoved> removeChunksOfDeletedEntities(LiveEntities live)
+      throws IOException;
+
+  /**
+   * Starts, in the background, {@link #removeChunksNoHeaderCounts} and then {@link
+   * #removeChunksOfDeletedEntities} on the live chunk index, on one server at a time, until it
+   * records both. Startup calls it, and so does a staged generation going live. The first call also
+   * starts the check that runs the same pass whenever the live index lacks a record, so a server
+   * that stops part way leaves the pass to another.
+   */
+  void startChunkIndexCleanup();
+
+  /**
+   * Whether the live chunk index records both of its one-time cleanups, or there is no live chunk
+   * index. Reads the index's metadata only.
+   */
+  boolean chunkIndexCleanupsRecorded() throws IOException;
+
+  /** Which entities exist and are not soft deleted. */
+  @FunctionalInterface
+  interface LiveEntities {
+    /** Those of {@code ids}, entities of {@code entityType}, that exist and are not deleted. */
+    Set<String> of(String entityType, List<String> ids);
+  }
+
+  /** How many entities' chunk sets one sweep removed from {@code index}. */
+  record DeletedEntityChunksRemoved(String index, int parents) {}
+
+  /**
+   * Writes the access fields of each entity, as it is now, over its stored chunks without
+   * re-embedding them, so a parent's owner, domain or tag change reaches the chunks of its children.
+   * Chunks whose access fingerprint is already current are left alone. Their text and vectors keep
+   * the old values until the entity's next update or a reindex re-embeds them.
+   */
+  default ChunkAccessRefresh refreshChunkAccess(List<? extends EntityInterface<?>> entities) {
+    return refreshChunkAccess(
+        entities.stream().<UUID>map(EntityInterface::getId).toList(), ids -> entities);
+  }
+
+  /**
+   * As {@link #refreshChunkAccess(List)} for the entities {@code ids}, which {@code read} reads only
+   * after their chunk headers were read, so a write that lands between the two reads is either in
+   * the entity read or changes the header version and is detected.
+   */
+  default ChunkAccessRefresh refreshChunkAccess(
+      List<UUID> ids, Function<List<UUID>, List<? extends EntityInterface<?>>> read) {
+    return ChunkAccessRefresh.NONE;
+  }
+
+  /**
+   * Of the entities given, how many had stored chunks and how many of those were rewritten, and the
+   * entities whose chunk 0 another writer changed after it was read: their headers were left as that
+   * writer wrote them but with no access fingerprint, so they are written again in full when read
+   * anew and compared, whoever does it.
+   */
+  record ChunkAccessRefresh(int stored, int rewritten, List<UUID> changedMeanwhile) {
+    public static final ChunkAccessRefresh NONE = new ChunkAccessRefresh(0, 0);
+
+    public ChunkAccessRefresh(int stored, int rewritten) {
+      this(stored, rewritten, List.of());
+    }
+
+    /** The same counts, with {@code others} reported as changed meanwhile too. */
+    public ChunkAccessRefresh withAlsoChanged(List<UUID> others) {
+      List<UUID> changed =
+          Stream.concat(changedMeanwhile.stream(), others.stream()).distinct().toList();
+      return new ChunkAccessRefresh(stored, rewritten, changed);
+    }
+  }
 
   /**
    * Strip the embedding fields from an entity document. Entity-doc embedding writes are partial
@@ -104,10 +206,33 @@ public interface VectorIndexService {
 
   /**
    * The {@code textToLLMContext} of the {@code k} chunks of one parent entity most relevant to
-   * {@code query}, resolving context memory visibility for {@code subjectContext}.
+   * {@code query}, applying visibility for {@code subjectContext}.
    */
-  List<String> searchChunksByParent(
+  default List<String> searchChunksByParent(
+      String parentId, String query, int k, SubjectContext subjectContext) {
+    return searchChunkHitsByParent(parentId, query, k, subjectContext).stream()
+        .map(ChunkHit::textToLLMContext)
+        .toList();
+  }
+
+  record ChunkHit(int chunkIndex, int chunkCount, String textToLLMContext) {}
+
+  /** Ranked chunks of one parent, including their stored coordinates. */
+  List<ChunkHit> searchChunkHitsByParent(
       String parentId, String query, int k, SubjectContext subjectContext);
+
+  /** Ranked chunks of one parent, propagating embedding, search, and memory lookup failures. */
+  List<ChunkHit> requireChunkHitsByParent(
+      String parentId, String query, int k, SubjectContext subjectContext) throws IOException;
+
+  /** Ranked passages under the captured Search decision, propagating lookup failures. */
+  List<ChunkHit> requireChunkHitsByParent(
+      String parentId,
+      String query,
+      int k,
+      SubjectContext subjectContext,
+      SearchAccessDecision searchAccessDecision)
+      throws IOException;
 
   /**
    * Begins a staged recreate of the chunk index for a full-recreate run and returns the staged
@@ -121,7 +246,8 @@ public interface VectorIndexService {
   /**
    * Records whether one entity type's staged entity index replaced its live index, for the run
    * that staged {@code runGeneration}. Once every expected type has finalized, the staged chunk
-   * generation is promoted when all their entity indexes were.
+   * generation is checked against the database for deleted entities and promoted when all their
+   * entity indexes were.
    */
   void markEntityTypeReindexed(
       String entityType, boolean entityIndexPromoted, String runGeneration);
@@ -130,13 +256,6 @@ public interface VectorIndexService {
   void latchParticipantStagedTarget(String staged);
 
   void clearParticipantStagedTarget();
-
-  /**
-   * Throws {@link UnrecordedStagedChunkDeleteException} when this node missed a delete from the
-   * run's staged generation and could not record it, so the caller's partition fails for good and
-   * the generation is not promoted.
-   */
-  void requireStagedChunkFailuresRecorded();
 
   default VectorSearchResponse search(
       String query,
@@ -180,6 +299,9 @@ public interface VectorIndexService {
 
   /** Search with a compiled query filter in addition to the structured vector filters. */
   VectorSearchResponse search(VectorSearchParameters parameters);
+
+  /** Resolve the source anchors of file-extracted memories before ranking and paging. */
+  VectorSearchResponse searchFileMemories(VectorSearchParameters parameters);
 
   String getExistingFingerprint(String indexName, String entityId);
 

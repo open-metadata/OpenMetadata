@@ -148,7 +148,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
 
 jest.mock('@openmetadata/ui-core-components/icons', () => ({
   Copy01: () => <span />,
-  Database01: () => <span />,
+  Database: () => <span />,
   Eye: () => <span />,
   EyeOff: () => <span />,
   Key01: () => <span />,

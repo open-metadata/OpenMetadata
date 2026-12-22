@@ -23,7 +23,6 @@ import java.util.function.Supplier;
 import org.openmetadata.schema.api.rdf.AgentSparqlCompleteness;
 import org.openmetadata.schema.api.rdf.AgentSparqlErrorCode;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
-import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfSparqlService;
 import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
@@ -33,9 +32,9 @@ import org.openmetadata.service.rdf.agent.AgentSparqlException;
 import org.openmetadata.service.rdf.agent.AgentSparqlResult;
 import org.openmetadata.service.rdf.agent.AgentSparqlService;
 import org.openmetadata.service.rdf.federation.SparqlFederationGuard;
-import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 /**
  * Executes bounded, read-only SPARQL queries for MCP clients.
@@ -66,7 +65,8 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
 
   SparqlQueryTool(
       Supplier<RdfRepository> repositorySupplier, GuardedQueryExecutor guardedQueryExecutor) {
-    this(repositorySupplier, guardedQueryExecutor, RdfProjectionStateResolver::resolveConfigured);
+    super(repositorySupplier);
+    this.guardedQueryExecutor = Objects.requireNonNull(guardedQueryExecutor);
   }
 
   SparqlQueryTool(
@@ -123,15 +123,17 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
       throws IOException {
     McpToolParameters parameters = McpToolParameters.from(params);
     String sparql = parameters.requiredString("query");
-    return isAdministrator(securityContext)
-        ? executeAsAdministrator(securityContext, parameters, sparql)
-        : executeWithAgentProfile(securityContext, parameters, sparql);
+    AccessScope scope = callerScope(securityContext);
+    return scope.requiresUserPolicyPushdown()
+        ? executeWithAgentProfile(securityContext, parameters, sparql, scope)
+        : executeAsAdministrator(securityContext, parameters, sparql, scope);
   }
 
   private Result executeAsAdministrator(
       final CatalogSecurityContext securityContext,
       final McpToolParameters parameters,
-      final String sparql) {
+      final String sparql,
+      final AccessScope scope) {
     RdfSparqlService.ReadQuery query = RdfSparqlService.ReadQuery.parse(sparql);
     RdfRepository repository = repository();
     String inferenceLevel = parameters.optionalString(INFERENCE_LEVEL_PARAMETER);
@@ -141,9 +143,13 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
     RdfSparqlService.QueryResult queryResult =
         guardedQueryExecutor.execute(
             CommonUtils.principal(securityContext),
-            () ->
-                sparqlService.query(
-                    query, parameters.optionalString(FORMAT_PARAMETER), inferenceLevel));
+            ImpersonationContext.propagateResult(
+                () ->
+                    sparqlService.query(
+                        query,
+                        parameters.optionalString(FORMAT_PARAMETER),
+                        inferenceLevel,
+                        scope)));
     RdfBody.Bounded body = RdfBody.bound(queryResult.body(), maxBytes);
 
     return new Result(
@@ -158,11 +164,12 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
   private Result executeWithAgentProfile(
       final CatalogSecurityContext securityContext,
       final McpToolParameters parameters,
-      final String sparql) {
+      final String sparql,
+      final AccessScope scope) {
     RdfRepository repository = repository();
     AgentSparqlCaller caller =
-        AgentSparqlCaller.of(requirePrincipal(securityContext), serviceActor(securityContext));
-    AgentSparqlResult result = runAgentQuery(repository, caller, parameters, sparql);
+        AgentSparqlCaller.of(CommonUtils.principal(securityContext), serviceActor(securityContext));
+    AgentSparqlResult result = runAgentQuery(repository, caller, scope, parameters, sparql);
     RdfBody.Bounded body =
         RdfBody.bound(new String(result.body(), StandardCharsets.UTF_8), maxBytes(parameters));
 
@@ -183,16 +190,17 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
   private AgentSparqlResult runAgentQuery(
       final RdfRepository repository,
       final AgentSparqlCaller caller,
+      final AccessScope scope,
       final McpToolParameters parameters,
       final String sparql) {
     AgentSparqlService service =
-        AgentSparqlService.forRepository(() -> repository, projectionStateSupplier);
+        AgentSparqlService.forRepository(() -> repository, projectionStateResolver);
     try {
       return AgentSparqlAudit.record(
           caller,
           () -> {
             requireAgentProfileOptions(parameters);
-            return service.execute(caller.effectiveUser(), sparql);
+            return service.execute(caller.effectiveUser(), sparql, scope);
           });
     } catch (AgentSparqlException failure) {
       throw AgentSparqlToolErrors.toToolException(failure);
@@ -225,13 +233,6 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
           "'%s' must be '%s' unless you are an administrator; got '%s'"
               .formatted(name, allowed, requested));
     }
-  }
-
-  private static String requirePrincipal(final CatalogSecurityContext securityContext) {
-    if (securityContext.getUserPrincipal() == null) {
-      throw new AuthorizationException("An authenticated principal is required");
-    }
-    return CommonUtils.principal(securityContext);
   }
 
   /**

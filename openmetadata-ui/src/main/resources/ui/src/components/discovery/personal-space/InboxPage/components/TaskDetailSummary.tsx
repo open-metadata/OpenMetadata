@@ -29,6 +29,7 @@ import {
   User01,
   Users01,
 } from '@openmetadata/ui-core-components/icons';
+import classNames from 'classnames';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import ProfilePicture from '../../../../../components/common/ProfilePicture/ProfilePicture';
@@ -46,10 +47,12 @@ import {
 } from '../taskDetail.types';
 import ActivityChangePanel from './ActivityChangePanel';
 import TaskDetailListValue from './TaskDetailListValue';
+import { CALLOUT_TONE_ICON } from './TaskDetailSummary.constants';
 
 export interface TaskDetailSummaryProps {
   rows: TaskDetailRow[];
   change?: ActivityChange;
+  proposedChanges?: ActivityChange[];
   callout?: TaskDetailCallout;
 }
 
@@ -163,6 +166,40 @@ const RowValue: React.FC<{ value: TaskDetailRowValue; label: string }> = ({
   }
 };
 
+const CalloutBox: React.FC<{ callout: TaskDetailCallout }> = ({ callout }) => {
+  const tone = callout.tone ?? 'neutral';
+  const { Icon, className } = CALLOUT_TONE_ICON[tone];
+
+  return (
+    // The div is only the surface: Box stays colourless and no Card variant
+    // fits. With no border it must differ from both panes it sits on in dark,
+    // the Inbox's bg-secondary and the task page's bg-surface:
+    // bg-secondary_alt sinks below either.
+    <div
+      className="tw:rounded-xl tw:bg-secondary_alt tw:px-4 tw:py-3"
+      data-testid="task-detail-callout">
+      <Box direction="col" gap={1}>
+        <Box align="center" gap={2}>
+          <Icon
+            className={classNames('tw:shrink-0', className)}
+            data-testid="task-detail-callout-icon"
+            size={16}
+          />
+          <Typography color="secondary" size="text-sm">
+            {callout.label}
+          </Typography>
+        </Box>
+        {/* Descriptions, reasons and suggestions are markdown, with mentions. */}
+        <RichTextEditorPreviewerV1
+          className="tw:break-words tw:text-sm"
+          enableSeeMoreVariant={false}
+          markdown={getFrontEndFormat(callout.text)}
+        />
+      </Box>
+    </div>
+  );
+};
+
 /**
  * The task's key/value summary and its rationale callout, drawn from the
  * type's descriptor: each row an icon and label, then its value on the same
@@ -171,6 +208,7 @@ const RowValue: React.FC<{ value: TaskDetailRowValue; label: string }> = ({
 const TaskDetailSummary: React.FC<TaskDetailSummaryProps> = ({
   rows,
   change,
+  proposedChanges,
   callout,
 }) => (
   <Box data-testid="task-detail-summary" direction="col" gap={5}>
@@ -213,26 +251,11 @@ const TaskDetailSummary: React.FC<TaskDetailSummaryProps> = ({
 
     {change && <ActivityChangePanel change={change} />}
 
-    {callout && (
-      // A surface of its own, not a layout Box. In dark the pane behind is
-      // bg-secondary, so it lifts to bg-surface.
-      <div
-        className="tw:flex tw:flex-col tw:gap-1 tw:rounded-xl tw:border tw:border-l-2 tw:border-secondary tw:border-l-utility-brand-300 tw:bg-secondary tw:px-4 tw:py-3 tw:dark:bg-surface"
-        data-testid="task-detail-callout">
-        <Typography
-          className="tw:uppercase tw:text-tertiary tw:tracking-wide"
-          size="text-xs"
-          weight="semibold">
-          {callout.label}
-        </Typography>
-        {/* Descriptions, reasons and suggestions are markdown, with mentions. */}
-        <RichTextEditorPreviewerV1
-          className="tw:break-words tw:text-sm"
-          enableSeeMoreVariant={false}
-          markdown={getFrontEndFormat(callout.text)}
-        />
-      </div>
-    )}
+    {proposedChanges?.map((proposed) => (
+      <ActivityChangePanel change={proposed} key={proposed.label} />
+    ))}
+
+    {callout && <CalloutBox callout={callout} />}
   </Box>
 );
 

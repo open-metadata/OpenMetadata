@@ -11,7 +11,14 @@
  *  limitations under the License.
  */
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import { useTranslation } from 'react-i18next';
 import {
   DataContract,
   MaxLatencyUnit,
@@ -30,6 +37,11 @@ jest.mock('../../Customization/GenericProvider/GenericContext', () => ({
 
 const mockOnChange = jest.fn();
 const mockOnPrev = jest.fn();
+const mockOnRefreshValidityChange = jest.fn();
+const minuteRefresh = {
+  interval: 15,
+  unit: RefreshFrequencyUnit.Minute,
+};
 
 const mockContract: Partial<DataContract> = {
   sla: {
@@ -47,11 +59,26 @@ const renderForm = (initialValues?: Partial<DataContract>) =>
       initialValues={initialValues}
       onChange={mockOnChange}
       onPrev={mockOnPrev}
+      onRefreshValidityChange={mockOnRefreshValidityChange}
     />
   );
 
 const getNumberInput = (label: string) =>
   screen.getByRole('spinbutton', { name: label });
+
+const getRefreshIntervalInput = () =>
+  screen.getByRole('textbox', { name: 'label.interval' });
+
+const selectRefreshUnit = async (optionName: string) => {
+  const unitTrigger = within(
+    screen.getByTestId('refresh-frequency-unit-select')
+  ).getByRole('button');
+  fireEvent.pointerDown(unitTrigger);
+  fireEvent.click(unitTrigger);
+  const option = await screen.findByRole('option', { name: optionName });
+  fireEvent.pointerDown(option);
+  fireEvent.click(option);
+};
 
 describe('ContractSLAFormTab', () => {
   beforeEach(() => {
@@ -76,11 +103,386 @@ describe('ContractSLAFormTab', () => {
   it('prefills the values of an existing SLA', () => {
     renderForm(mockContract);
 
-    expect(getNumberInput('label.interval')).toHaveValue(1);
+    expect(getRefreshIntervalInput()).toHaveValue('1');
+    expect(getRefreshIntervalInput()).toHaveAttribute('inputmode', 'numeric');
     expect(getNumberInput('label.value')).toHaveValue(2);
     expect(getNumberInput('label.period')).toHaveValue(30);
     expect(screen.getAllByText('label.day').length).toBeGreaterThan(0);
     expect(screen.getAllByText('label.hour').length).toBeGreaterThan(0);
+  });
+
+  it('offers minutes and preserves a loaded minute interval during other SLA edits', () => {
+    renderForm({
+      sla: { ...mockContract.sla, refreshFrequency: minuteRefresh },
+    });
+
+    expect(
+      screen.getByTestId('refresh-frequency-unit-select')
+    ).toHaveTextContent('label.minute');
+
+    fireEvent.change(getNumberInput('label.period'), {
+      target: { value: '45' },
+    });
+
+    expect(mockOnChange).toHaveBeenLastCalledWith({
+      sla: {
+        ...mockContract.sla,
+        refreshFrequency: minuteRefresh,
+        retention: { period: 45, unit: RetentionUnit.Day },
+      },
+    });
+  });
+
+  it.each(['0', '15e', '15.5', '1.0', '2147483648', '-1'])(
+    'keeps the last valid refresh interval when the minute draft is %s',
+    async (interval) => {
+      renderForm({
+        sla: { ...mockContract.sla, refreshFrequency: minuteRefresh },
+      });
+
+      fireEvent.change(getRefreshIntervalInput(), {
+        target: { value: interval },
+      });
+      fireEvent.change(getNumberInput('label.period'), {
+        target: { value: '45' },
+      });
+
+      expect(getRefreshIntervalInput()).toHaveValue(interval);
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(false);
+      expect(mockOnChange).not.toHaveBeenCalled();
+      expect(
+        await screen.findByText('message.integer-value-out-of-range')
+      ).toBeInTheDocument();
+
+      fireEvent.change(getRefreshIntervalInput(), {
+        target: { value: '1' },
+      });
+
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(true);
+      expect(mockOnChange).toHaveBeenLastCalledWith({
+        sla: {
+          ...mockContract.sla,
+          refreshFrequency: { ...minuteRefresh, interval: 1 },
+          retention: { period: 45, unit: RetentionUnit.Day },
+        },
+      });
+    }
+  );
+
+  it('reports a minimum of 1 in the validation message when 0 is entered for Minute', async () => {
+    const defaultTranslation = useTranslation();
+    const mockT = jest.fn((key: string, options?: Record<string, unknown>) =>
+      options ? `${key}:${JSON.stringify(options)}` : key
+    );
+    jest.mocked(useTranslation).mockReturnValue({
+      ...defaultTranslation,
+      t: mockT as unknown as typeof defaultTranslation.t,
+    });
+
+    try {
+      renderForm({
+        sla: { ...mockContract.sla, refreshFrequency: minuteRefresh },
+      });
+
+      fireEvent.change(getRefreshIntervalInput(), {
+        target: { value: '0' },
+      });
+
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(false);
+      expect(mockOnChange).not.toHaveBeenCalled();
+      expect(
+        await screen.findByText(
+          'message.integer-value-out-of-range:{"min":1,"max":2147483647}'
+        )
+      ).toBeInTheDocument();
+    } finally {
+      jest.mocked(useTranslation).mockReturnValue(defaultTranslation);
+    }
+  });
+
+  it.each([
+    '0',
+    '0.25',
+    '2.5',
+    '2.5e1',
+    '1.0',
+    '15e',
+    '0x2',
+    '1e309',
+    '-1',
+    '2147483648',
+  ])(
+    'rejects %s for non-minute refresh units and requires a positive whole number',
+    async (interval) => {
+      renderForm({
+        sla: {
+          ...mockContract.sla,
+          refreshFrequency: { interval: 1, unit: RefreshFrequencyUnit.Hour },
+        },
+      });
+
+      fireEvent.change(getRefreshIntervalInput(), {
+        target: { value: interval },
+      });
+
+      expect(getRefreshIntervalInput()).toHaveValue(interval);
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(false);
+      expect(mockOnChange).not.toHaveBeenCalled();
+      expect(
+        await screen.findByText('message.integer-value-out-of-range')
+      ).toBeInTheDocument();
+
+      fireEvent.change(getRefreshIntervalInput(), {
+        target: { value: '2' },
+      });
+
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(true);
+      expect(mockOnChange).toHaveBeenLastCalledWith({
+        sla: {
+          ...mockContract.sla,
+          refreshFrequency: { interval: 2, unit: RefreshFrequencyUnit.Hour },
+        },
+      });
+    }
+  );
+
+  it('clears the validation error and pair when an invalid refresh interval is cleared', async () => {
+    renderForm({
+      sla: { ...mockContract.sla, refreshFrequency: minuteRefresh },
+    });
+
+    fireEvent.change(getRefreshIntervalInput(), {
+      target: { value: '0' },
+    });
+
+    expect(
+      await screen.findByText('message.integer-value-out-of-range')
+    ).toBeInTheDocument();
+
+    fireEvent.change(getRefreshIntervalInput(), {
+      target: { value: '' },
+    });
+
+    expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(true);
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText('message.integer-value-out-of-range')
+      ).not.toBeInTheDocument();
+    });
+
+    const { refreshFrequency: _refreshFrequency, ...remainingSla } =
+      mockContract.sla ?? {};
+
+    expect(mockOnChange).toHaveBeenLastCalledWith({ sla: remainingSla });
+  });
+
+  it('preserves an untouched stored zero interval when editing another SLA field', () => {
+    const legacyZeroRefresh = {
+      interval: 0,
+      unit: RefreshFrequencyUnit.Hour,
+    };
+
+    renderForm({
+      sla: { ...mockContract.sla, refreshFrequency: legacyZeroRefresh },
+    });
+
+    fireEvent.change(getNumberInput('label.period'), {
+      target: { value: '45' },
+    });
+
+    expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(true);
+    expect(mockOnChange).toHaveBeenLastCalledWith({
+      sla: {
+        ...mockContract.sla,
+        refreshFrequency: legacyZeroRefresh,
+        retention: { period: 45, unit: RetentionUnit.Day },
+      },
+    });
+  });
+
+  describe('legacy unit-only refreshFrequency (no interval)', () => {
+    // The backend deliberately keeps stored refreshFrequency values that carry a
+    // `unit` but no `interval` readable/round-trippable (see
+    // `RefreshFrequencyDeserializer`). The form cannot represent an
+    // interval-less frequency, so a draft that matches the stored legacy shape
+    // is the stored value itself and must stay savable — even after the refresh
+    // group has been touched by a stray unit change. The generated
+    // `RefreshFrequency` type requires `interval`, so cast the runtime-only
+    // legacy shape to satisfy TypeScript.
+    const unitOnlyRefresh = { unit: RefreshFrequencyUnit.Hour } as unknown as {
+      unit: RefreshFrequencyUnit;
+      interval: number;
+    };
+
+    it('preserves an untouched stored unit-only frequency when editing another SLA field', () => {
+      renderForm({
+        sla: { ...mockContract.sla, refreshFrequency: unitOnlyRefresh },
+      });
+
+      fireEvent.change(getNumberInput('label.period'), {
+        target: { value: '45' },
+      });
+
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(true);
+      expect(mockOnChange).toHaveBeenLastCalledWith({
+        sla: {
+          ...mockContract.sla,
+          refreshFrequency: unitOnlyRefresh,
+          retention: { period: 45, unit: RetentionUnit.Day },
+        },
+      });
+    });
+
+    it('still flags a non-stored unit selected without an interval as invalid', async () => {
+      renderForm({
+        sla: { ...mockContract.sla, refreshFrequency: unitOnlyRefresh },
+      });
+
+      // Selecting a *different* unit (day) with no interval is not a legacy
+      // stored shape, so it must remain invalid.
+      await selectRefreshUnit('label.day');
+
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(false);
+      expect(mockOnChange).not.toHaveBeenCalled();
+      expect(
+        await screen.findByText('message.field-text-is-required')
+      ).toBeInTheDocument();
+    });
+
+    it('restores validity and preserves the stored value when the refresh unit is reverted', async () => {
+      renderForm({
+        sla: { ...mockContract.sla, refreshFrequency: unitOnlyRefresh },
+      });
+
+      // Stray change to a different unit bricks validity (no matching stored
+      // legacy shape).
+      await selectRefreshUnit('label.day');
+
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(false);
+      expect(mockOnChange).not.toHaveBeenCalled();
+
+      // Reverting to the stored unit must recover validity (previously this
+      // stayed invalid for the whole session, locking out Save).
+      await selectRefreshUnit('label.hour');
+
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(true);
+      expect(mockOnChange).toHaveBeenLastCalledWith({
+        sla: {
+          ...mockContract.sla,
+          refreshFrequency: unitOnlyRefresh,
+        },
+      });
+    });
+
+    it('keeps emitting SLA changes for other fields after the refresh unit is reverted', async () => {
+      renderForm({
+        sla: { ...mockContract.sla, refreshFrequency: unitOnlyRefresh },
+      });
+
+      await selectRefreshUnit('label.day');
+      await selectRefreshUnit('label.hour');
+
+      // After recovery, editing an unrelated SLA field must still propagate —
+      // the form is no longer suppressing onChange for every field.
+      fireEvent.change(getNumberInput('label.period'), {
+        target: { value: '50' },
+      });
+
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(true);
+      expect(mockOnChange).toHaveBeenLastCalledWith({
+        sla: {
+          ...mockContract.sla,
+          refreshFrequency: unitOnlyRefresh,
+          retention: { period: 50, unit: RetentionUnit.Day },
+        },
+      });
+    });
+
+    it('restores validity after reverting the unit when the stored interval is null', async () => {
+      // The backend tolerates a missing OR null interval for non-minute units;
+      // null must behave exactly like a missing interval. The generated
+      // `RefreshFrequency.interval` type is `number`, so cast the runtime null.
+      const nullIntervalRefresh = {
+        ...unitOnlyRefresh,
+        interval: null as unknown as number,
+      };
+
+      renderForm({
+        sla: {
+          ...mockContract.sla,
+          refreshFrequency: nullIntervalRefresh,
+        },
+      });
+
+      await selectRefreshUnit('label.day');
+
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(false);
+      expect(mockOnChange).not.toHaveBeenCalled();
+
+      await selectRefreshUnit('label.hour');
+
+      expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(true);
+      expect(mockOnChange).toHaveBeenLastCalledWith({
+        sla: {
+          ...mockContract.sla,
+          refreshFrequency: nullIntervalRefresh,
+        },
+      });
+    });
+  });
+
+  it('requires both interval and unit when creating a refresh frequency', async () => {
+    renderForm();
+
+    fireEvent.change(getRefreshIntervalInput(), {
+      target: { value: '15' },
+    });
+
+    expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(false);
+    expect(mockOnChange).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText('message.field-text-is-required')
+    ).toBeInTheDocument();
+
+    const unitTrigger = within(
+      screen.getByTestId('refresh-frequency-unit-select')
+    ).getByRole('button');
+    fireEvent.pointerDown(unitTrigger);
+    fireEvent.click(unitTrigger);
+    const minuteOption = await screen.findByRole('option', {
+      name: 'label.minute',
+    });
+    fireEvent.pointerDown(minuteOption);
+    fireEvent.click(minuteOption);
+
+    expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(true);
+    expect(mockOnChange).toHaveBeenLastCalledWith({
+      sla: {
+        refreshFrequency: minuteRefresh,
+      },
+    });
+  });
+
+  it('requires an interval when only a refresh unit is selected', async () => {
+    renderForm();
+
+    const unitTrigger = within(
+      screen.getByTestId('refresh-frequency-unit-select')
+    ).getByRole('button');
+    fireEvent.pointerDown(unitTrigger);
+    fireEvent.click(unitTrigger);
+    const hourOption = await screen.findByRole('option', {
+      name: 'label.hour',
+    });
+    fireEvent.pointerDown(hourOption);
+    fireEvent.click(hourOption);
+
+    expect(mockOnRefreshValidityChange).toHaveBeenLastCalledWith(false);
+    expect(mockOnChange).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText('message.field-text-is-required')
+    ).toBeInTheDocument();
   });
 
   it('does not report changes when it seeds the form', () => {
@@ -92,7 +494,7 @@ describe('ContractSLAFormTab', () => {
   it('reports the whole SLA when one value changes', () => {
     renderForm(mockContract);
 
-    fireEvent.change(getNumberInput('label.interval'), {
+    fireEvent.change(getRefreshIntervalInput(), {
       target: { value: '6' },
     });
 

@@ -43,6 +43,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.bootstrap.FusekiTestImage;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.rdf.RdfLiveWriteStore;
@@ -50,10 +51,11 @@ import org.openmetadata.service.rdf.rebuild.RdfMutation;
 import org.openmetadata.service.rdf.rebuild.ReleaseGraphs;
 import org.openmetadata.service.rdf.storage.JenaFusekiStorage;
 import org.openmetadata.service.rdf.storage.RdfStorageInterface;
+import org.openmetadata.service.rdf.storage.RdfStorageUnsupportedException;
 import org.testcontainers.containers.GenericContainer;
 
 /** Durable delivery through real MySQL/PostgreSQL transactions and HTTP/TDB2 writes. */
-@Tag("rdf")
+@Tag(TestLane.RDF)
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")
 @Execution(ExecutionMode.SAME_THREAD)
 public class RdfLiveWriteRecoveryIT {
@@ -333,6 +335,36 @@ public class RdfLiveWriteRecoveryIT {
       assertEquals(2, fixture.other.pendingWrites());
       assertTrue(fixture.lastError().contains("JsonParsingException"));
       assertTrue(fixture.other.isDegraded());
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(RdfTestDatabase.Backend.class)
+  void aStoreThatCannotServeTheWriteDeadLettersItAtOnceAndDeliversTheNext(
+      final RdfTestDatabase.Backend backend) {
+    try (Fixture fixture = new Fixture(backend)) {
+      fixture.primary.enqueue("refused");
+      fixture.primary.enqueue(insert(1));
+      assertTrue(
+          fixture.primary.processNext(
+              payload -> {
+                if ("refused".equals(payload)) {
+                  throw new RdfStorageUnsupportedException("no Graph Store extension");
+                }
+                fixture.apply(payload);
+              }),
+          "A write the store can never accept must not hold the queue");
+      assertEquals(1, fixture.deadLetters());
+      assertTrue(fixture.other.isDegraded());
+      assertTrue(fixture.primary.processNext(fixture::apply));
+      assertEquals(0, fixture.primary.pendingWrites());
+      assertTrue(
+          fixture
+              .storage
+              .executeSparqlQuery(
+                  "ASK { GRAPH <" + GRAPH + "> { <urn:queued:1> <" + NAME + "> \"value\" } }",
+                  "json")
+              .contains("true"));
     }
   }
 

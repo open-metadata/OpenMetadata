@@ -18,6 +18,7 @@ one measure surfaced by several paths is still one entity.
 
 import logging
 import uuid
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -28,18 +29,22 @@ from looker_sdk.sdk.api40.models import (
     LookmlModelExploreJoins,
 )
 
+from metadata.generated.schema.api.data.createDashboardDataModel import CreateDashboardDataModelRequest
 from metadata.generated.schema.api.data.createMetric import CreateMetricRequest
 from metadata.generated.schema.entity.data.dashboardDataModel import (
     DashboardDataModel,
     DataModelType,
 )
+from metadata.generated.schema.entity.data.metric import Metric
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
 from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.generated.schema.type.tagLabel import LabelType, TagSource
 from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.models.ometa_lineage import OMetaFQNLineageRequest, OMetaLineageRequest
+from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.dashboard.looker.columns import get_columns_from_model
 from metadata.ingestion.source.dashboard.looker.measures import candidates_from_view, looker_metric_name
@@ -48,6 +53,7 @@ from metadata.ingestion.source.dashboard.looker.metadata import (
     LookerSource,
 )
 from metadata.ingestion.source.dashboard.looker.models import LookMlField, LookMlView
+from metadata.utils import fqn
 
 SERVICE = "test_looker"
 PROJECT = "my_project"
@@ -197,6 +203,7 @@ def _run_bulk_stage(
     db_service_prefixes: list[str] | None = None,
     views: dict[str, LookMlView] | None = None,
     explores: list[LookmlModelExplore] | None = None,
+    metadata: OpenMetadata | None = None,
 ):
     """Drive the bulk data-model stage the way the workflow does.
 
@@ -205,6 +212,8 @@ def _run_bulk_stage(
     """
     looker = _looker_source(**source_config)
     looker.context.get().__dict__["dashboard_service"] = SERVICE
+    if metadata is not None:
+        looker.metadata = metadata
 
     views = views if views is not None else _views()
 
@@ -511,3 +520,46 @@ def test_same_view_name_in_two_projects_keeps_each_metric_on_its_own_data_model(
 
         assert [edge.from_entity_fqn for edge in edges] == [f"{SERVICE}.model.{project}_model_orders_view"]
         assert model_str(looker._metric_assets(candidate)[0].name) == f"{project}_model_orders_view"
+
+
+@pytest.mark.parametrize(("override", "view_tier"), [(False, []), (True, ["Tier.Tier1"])])
+def test_view_and_measure_tiers_go_through_their_own_stored_tier(override, view_tier):
+    """Both call sites read the stored Tier of their own asset. Only the data model, written by the bulk
+    API, lets overrideMetadata replace it; a Metric's single PUT always merges, so its stored Tier stays."""
+    views = _views()
+    my_view = views["my_view"]
+    views["my_view"] = my_view.model_copy(
+        update={
+            "tags": ["Tier.Tier1"],
+            "measures": [
+                measure.model_copy(update={"tags": ["Tier.Tier2"]}) if measure.name == "total_revenue" else measure
+                for measure in my_view.measures
+            ],
+        }
+    )
+    stored = {
+        _view_model_fqn("my_view"): "Tier.Tier3",
+        fqn.quote_name(looker_metric_name(SERVICE, PROJECT, "my_view", "total_revenue")): "Tier.Tier3",
+    }
+
+    def read(entity, fqn, include=None, **_):
+        if entity in (DashboardDataModel, Metric):
+            tier = stored.get(fqn) if include == "all" else None
+            label = SimpleNamespace(
+                tagFQN=SimpleNamespace(root=tier), labelType=LabelType.Manual, source=TagSource.Classification
+            )
+            return SimpleNamespace(tags=[label]) if tier else None
+        return MagicMock() if fqn.startswith("Tier.") else None
+
+    metadata = MagicMock(spec=OpenMetadata)
+    metadata.get_by_name.side_effect = read
+    records = _run_bulk_stage({"includeMetrics": True, "overrideMetadata": override}, views=views, metadata=metadata)
+
+    view_request = next(
+        r.right
+        for r in records
+        if isinstance(r.right, CreateDashboardDataModelRequest) and model_str(r.right.name) == "my_model_my_view_view"
+    )
+    metric = next(metric for metric in _metrics(records) if metric.displayName == "Total Revenue")
+    assert [model_str(label.tagFQN) for label in view_request.tags or []] == view_tier
+    assert [model_str(label.tagFQN) for label in metric.tags or []] == []

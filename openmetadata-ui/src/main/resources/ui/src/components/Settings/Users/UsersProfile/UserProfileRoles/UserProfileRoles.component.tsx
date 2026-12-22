@@ -21,9 +21,9 @@ import {
 } from '@openmetadata/ui-core-components';
 import {
   ActivityOwnerChanged,
-  CloseCircleFilled,
+  Check,
   Edit01,
-  Save,
+  XClose,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { debounce, toLower, uniqBy } from 'lodash';
@@ -37,7 +37,6 @@ import { searchRoles } from '../../../../../rest/rolesAPIV1';
 import { getEntityName } from '../../../../../utils/EntityNameUtils';
 import { showErrorToast } from '../../../../../utils/ToastUtils';
 import Chip from '../../../../common/Chip/Chip.component';
-import '../../users.less';
 import UserProfileInheritedRoles from '../UserProfileInheritedRoles/UserProfileInheritedRoles.component';
 import { UserProfileRolesProps } from './UserProfileRoles.interface';
 
@@ -234,7 +233,7 @@ const UserProfileRoles = ({
       className="tw:flex tw:w-full tw:flex-col tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:px-5 tw:pt-5 tw:pb-2.5"
       data-testid="user-profile-roles">
       <div className="tw:mb-2 tw:flex tw:w-full tw:items-center tw:justify-start tw:gap-2">
-        <div className="tw:m-0.5 tw:flex tw:items-center tw:justify-center">
+        <div className="tw:m-0.5 tw:flex tw:size-4 tw:shrink-0 tw:items-center tw:justify-center">
           <ActivityOwnerChanged size={16} />
         </div>
         <div className="d-flex justify-between w-full">
@@ -262,7 +261,10 @@ const UserProfileRoles = ({
                     <div className="d-flex flex-start items-center">
                       <ActivityOwnerChanged size={16} />
                     </div>
-                    <Typography className="user-profile-edit-popover-card-title">
+                    <Typography
+                      className="user-profile-edit-popover-card-title"
+                      size="text-sm"
+                      weight="semibold">
                       {t('label.role-plural')}
                     </Typography>
                   </div>
@@ -293,7 +295,7 @@ const UserProfileRoles = ({
                     <ButtonUtility
                       color="primary"
                       data-testid="user-profile-edit-roles-cancel-button"
-                      icon={CloseCircleFilled}
+                      icon={XClose}
                       size="sm"
                       tooltip={t('label.cancel')}
                       onClick={handleCloseEditRole}
@@ -301,7 +303,7 @@ const UserProfileRoles = ({
                     <ButtonUtility
                       color="primary"
                       data-testid="user-profile-edit-roles-save-button"
-                      icon={Save}
+                      icon={Check}
                       isLoading={isLoading}
                       size="sm"
                       tooltip={t('label.save')}

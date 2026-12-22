@@ -12,6 +12,7 @@
  */
 
 import React, { useMemo } from 'react';
+import { defaultUrlTransform } from 'react-markdown';
 import { Link, useLocation } from 'react-router-dom';
 import { ROUTES } from '../../../../constants/constants';
 import { EntityType } from '../../../../enums/entity.enum';
@@ -113,16 +114,19 @@ const EntityLinkAnchor: React.FC<{
     }
   };
 
+  const linkClassName = `entity-markdown-link ${className || ''}`;
+
   return (
     <EntityPopOverCard
       entityFQN={entityInfo.fullyQualifiedName}
       entityType={entityInfo.entityType}>
-      <Link
-        className={`entity-markdown-link ${className || ''}`}
-        to={entityPath}
-        onClick={handleClick}>
-        {children}
-      </Link>
+      {entityUtilClassBase.isPagelessEntityType(entityInfo.entityType) ? (
+        <span className={linkClassName}>{children}</span>
+      ) : (
+        <Link className={linkClassName} to={entityPath} onClick={handleClick}>
+          {children}
+        </Link>
+      )}
     </EntityPopOverCard>
   );
 };
@@ -135,12 +139,13 @@ const ResolvedEntityLink: React.FC<EntityMarkdownLinkProps> = ({
   const parsedLink = useMemo(() => parseEntityLink(href || ''), [href]);
 
   if (!parsedLink.isEntityLink || !parsedLink.entityInfo) {
-    const isExternal = EXTERNAL_LINK_PATTERN.test(href ?? '');
+    const safeHref = href && defaultUrlTransform(href);
+    const isExternal = EXTERNAL_LINK_PATTERN.test(safeHref ?? '');
 
     return (
       <a
         className={className}
-        href={href}
+        href={safeHref}
         {...(isExternal && { rel: 'noopener noreferrer', target: '_blank' })}>
         {children}
       </a>

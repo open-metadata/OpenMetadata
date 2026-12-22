@@ -46,7 +46,7 @@ import {
   getEpochMillisForFutureDays,
   pickDateInCorePicker,
 } from './dateTime';
-import { searchAndClickOnOption } from './explore';
+import { openExploreQuickFilter, searchAndClickOnOption } from './explore';
 import {
   applyGlossaryPicker,
   glossaryWidgetTrigger,
@@ -71,6 +71,17 @@ export const waitForAllLoadersToDisappear = async (
   const loaders = scope.locator(`[data-testid="${dataTestId}"]`);
 
   await expect(loaders).toHaveCount(0, { timeout });
+};
+
+/**
+ * The entity header shows its first six properties and hides the rest behind
+ * "Show N more"; open it before asserting on a later property.
+ */
+export const expandHeaderProperties = async (page: Page) => {
+  const toggle = page.getByTestId('header-properties-toggle');
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 };
 
 /**
@@ -441,38 +452,6 @@ export const updateOwner = async ({
   ).toBeVisible();
 };
 
-export const removeOwnersFromList = async ({
-  page,
-  endpoint,
-  ownerNames,
-  dataTestId,
-}: {
-  page: Page;
-  endpoint: EntityTypeEndpoint;
-  ownerNames: string[];
-  dataTestId?: string;
-}) => {
-  await page.getByTestId('edit-owner').click();
-  await waitForAllLoadersToDisappear(page);
-
-  for (const ownerName of ownerNames) {
-    const ownerItem = page
-      .locator('[data-testid="owner-option"]')
-      .filter({ hasText: ownerName });
-
-    await ownerItem.click();
-  }
-  const patchRequest = page.waitForResponse(`/api/v1/${endpoint}/*`);
-  await page.click('[data-testid="selectable-list-update-btn"]');
-  await patchRequest;
-
-  for (const ownerName of ownerNames) {
-    await expect(
-      page.getByTestId(dataTestId ?? 'owner-link').getByTestId(ownerName)
-    ).not.toBeVisible();
-  }
-};
-
 // Removes All Owners
 export const removeOwner = async ({
   page,
@@ -712,7 +691,8 @@ export const removeTier = async (page: Page, endpoint: string) => {
 
   await waitForAllLoadersToDisappear(page);
 
-  await expect(page.getByTestId('Tier')).toContainText('--');
+  await expect(page.getByTestId('Tier')).not.toBeAttached();
+  await expect(page.getByTestId('edit-tier')).toHaveText('Add');
 };
 
 // The certification picker loads 50 at a time; searching reaches any certification.
@@ -802,7 +782,8 @@ export const removeCertification = async (page: Page, endpoint: string) => {
   expect(response.status()).toBe(200);
   await certificationMenu.waitFor({ state: 'hidden' });
 
-  await expect(page.getByTestId('certification-label')).toContainText('--');
+  await expect(page.getByTestId('certification-value')).not.toBeAttached();
+  await expect(page.getByTestId('edit-certification')).toHaveText('Add');
 };
 
 export const updateDescription = async (
@@ -2478,7 +2459,7 @@ export const checkItemNotExistsInQuickFilter = async (
   filterValue: string
 ) => {
   await sidebarClick(page, SidebarItem.EXPLORE);
-  await page.click(`[data-testid="search-dropdown-${filterLabel}"]`);
+  await openExploreQuickFilter(page, filterLabel);
   const testId = filterValue.toLowerCase();
 
   // testId should not be present
@@ -2566,7 +2547,7 @@ export const checkExploreSearchFilter = async (
 
   // Arm the wait before selecting: immediate-apply fires the query on the
   // option click; legacy mode fires it on the Update click below.
-  await page.getByTestId(`search-dropdown-${filterLabel}`).click();
+  await openExploreQuickFilter(page, filterLabel);
   await searchAndClickOnOption(
     page,
     {

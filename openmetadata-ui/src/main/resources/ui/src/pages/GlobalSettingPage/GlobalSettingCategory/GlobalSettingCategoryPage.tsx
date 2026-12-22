@@ -20,6 +20,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import ButtonSkeleton from '../../../components/common/Skeleton/CommonSkeletons/ControlElements/ControlElements.component';
 import TitleBreadcrumb from '../../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { TitleBreadcrumbProps } from '../../../components/common/TitleBreadcrumb/TitleBreadcrumb.interface';
+import PolicyEnforcementSection from '../../../components/discovery/personal-space/Profile/tabs/access-control/PolicyEnforcementSection';
 import PageHeader from '../../../components/PageHeader/PageHeader.component';
 import PageLayoutV1 from '../../../components/PageLayoutV1/PageLayoutV1';
 import SettingItemCard from '../../../components/Settings/SettingItemCard/SettingItemCard.component';
@@ -232,19 +233,27 @@ const GlobalSettingCategoryPage = () => {
           <Grid
             className={`layout-row layout-grid ${settingCategoryData?.key}`}
             style={{ ...getLayoutGutter(20, 20) }}>
-            {settingCategoryData?.items?.map((category) => (
+            {settingCategoryData?.items?.map((category, index) => (
               <Grid.Item
                 className="layout-column tw:col-span-24 tw:min-[576px]:col-span-24 tw:min-[768px]:col-span-12 tw:min-[992px]:col-span-8"
                 key={category?.key}>
                 <SettingItemCard
                   className="global-setting-card"
                   data={category}
+                  index={index}
                   onClick={handleSettingItemClick}
                 />
               </Grid.Item>
             ))}
           </Grid>
         </Grid.Item>
+
+        {settingCategory === GlobalSettingsMenuCategory.ACCESS &&
+          isAdminUser && (
+            <Grid.Item className="layout-column" span={24}>
+              <PolicyEnforcementSection className="tw:pt-2" />
+            </Grid.Item>
+          )}
       </Grid>
     </PageLayoutV1>
   );

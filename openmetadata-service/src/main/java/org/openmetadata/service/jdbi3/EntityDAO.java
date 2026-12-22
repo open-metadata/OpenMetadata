@@ -33,14 +33,17 @@ import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
 import org.jdbi.v3.sqlobject.customizer.BindMap;
+import org.jdbi.v3.sqlobject.customizer.BindMethods;
 import org.jdbi.v3.sqlobject.customizer.Define;
 import org.jdbi.v3.sqlobject.statement.BatchChunkSize;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
+import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
@@ -264,6 +267,40 @@ public interface EntityDAO<T extends EntityInterface<?>> {
     return listIdFqnByPrefixHash(getTableName(), getNameHashColumn(), prefixPattern);
   }
 
+  @SqlQuery(
+      "SELECT e.id FROM <table> e WHERE e.<nameHashColumn> LIKE :prefix AND ("
+          + "EXISTS (SELECT 1 FROM entity_relationship r "
+          + "WHERE r.fromId = e.id AND r.relation = :relation) "
+          + "OR EXISTS (SELECT 1 FROM entity_relationship r "
+          + "WHERE r.toId = e.id AND r.relation = :relation)) "
+          + "LIMIT :limit")
+  List<String> listIdsInRelationByPrefixHash(
+      @Define("table") String table,
+      @Define("nameHashColumn") String nameHashColumn,
+      @Bind("prefix") String prefix,
+      @Bind("relation") int relation,
+      @Bind("limit") int limit);
+
+  /**
+   * Ids of up to {@code limit} descendants of {@code fqn} that are an end of a lineage edge, deleted
+   * ones included as lineage keeps them. Empty for a type whose name-hash column is not {@code
+   * fqnHash}: such a type has no FQN parent.
+   */
+  default List<UUID> listDescendantIdsWithLineage(String fqn, int limit) {
+    if (!getNameHashColumn().equals("fqnHash")) {
+      return List.of();
+    }
+    return listIdsInRelationByPrefixHash(
+            getTableName(),
+            getNameHashColumn(),
+            FullyQualifiedName.buildHash(fqn) + ".%",
+            Relationship.UPSTREAM.ordinal(),
+            limit)
+        .stream()
+        .map(UUID::fromString)
+        .toList();
+  }
+
   /**
    * Like {@link #listIdFqnByPrefixHash} but excludes soft-deleted rows. Used by the bulk
    * stale-deletion path which only considers currently-live entities when deciding what the
@@ -300,6 +337,48 @@ public interface EntityDAO<T extends EntityInterface<?>> {
     String prefixPattern = FullyQualifiedName.buildHash(scopeFqn) + ".%";
     return listIdFqnByPrefixHashNonDeleted(getTableName(), getNameHashColumn(), prefixPattern);
   }
+
+  /**
+   * One page, in name-hash order after {@code afterHash}, of the non-deleted entities under {@code
+   * scopeFqn}; empty for entity types whose name-hash column is not {@code fqnHash}. Paging by the
+   * hash follows its index, so a page reads only its own rows however many sit under the scope.
+   */
+  default List<EntityIdFqnPair> listDescendantsAfter(String scopeFqn, String afterHash, int limit) {
+    List<EntityIdFqnPair> page = List.of();
+    if (getNameHashColumn().equals("fqnHash")) {
+      page =
+          listIdFqnByPrefixHashAfter(
+              getTableName(),
+              getNameHashColumn(),
+              FullyQualifiedName.buildHash(scopeFqn) + ".%",
+              afterHash == null ? "" : afterHash,
+              limit);
+    }
+    return page;
+  }
+
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(json, '$.fullyQualifiedName')) AS fqn FROM <table> "
+              + "WHERE <nameHashColumn> LIKE :prefix AND <nameHashColumn> > :afterHash "
+              + "AND (JSON_EXTRACT(json, '$.deleted') IS NULL "
+              + "OR JSON_UNQUOTE(JSON_EXTRACT(json, '$.deleted')) = 'false') "
+              + "ORDER BY <nameHashColumn> LIMIT :limit",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, json->>'fullyQualifiedName' AS fqn FROM <table> "
+              + "WHERE <nameHashColumn> LIKE :prefix AND <nameHashColumn> > :afterHash "
+              + "AND (json->>'deleted' IS NULL OR json->>'deleted' = 'false') "
+              + "ORDER BY <nameHashColumn> LIMIT :limit",
+      connectionType = POSTGRES)
+  @RegisterRowMapper(EntityIdFqnPairMapper.class)
+  List<EntityIdFqnPair> listIdFqnByPrefixHashAfter(
+      @Define("table") String table,
+      @Define("nameHashColumn") String nameHashColumn,
+      @Bind("prefix") String prefix,
+      @Bind("afterHash") String afterHash,
+      @Bind("limit") int limit);
 
   final class EntityIdFqnPair {
     public final UUID id;
@@ -640,6 +719,13 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       @BindFQN("name") String name,
       @Define("cond") String cond);
 
+  @SqlQuery("SELECT json FROM <table> WHERE <nameColumnHash> = :name <cond> FOR UPDATE")
+  String findByNameForUpdate(
+      @Define("table") String table,
+      @Define("nameColumnHash") String nameColumn,
+      @BindFQN("name") String name,
+      @Define("cond") String cond);
+
   @SqlQuery("SELECT <nameColumnHash>, json FROM <table> WHERE <nameColumnHash> IN (<names>) <cond>")
   @RegisterRowMapper(EntityNameColumnHashJsonPairMapper.class)
   List<EntityNameColumnHashJsonPair> findByNames(
@@ -674,6 +760,11 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   // field, which exhausts sort_buffer_size and throws ER_OUT_OF_SORTMEMORY ("Out of sort memory")
   // on wide entities (e.g. table_entity with many columns) once a single sort row exceeds the
   // buffer. See idx_<table>_name_id and #28888.
+  // PostgreSQL takes the cursor as a row value, which becomes an index bound on (name, id), so a
+  // page starts at the cursor instead of walking the index from the first row. MySQL keeps the OR
+  // form, which it range-scans; behind another predicate a row value only uses the index prefix
+  // (MySQL manual, "Row Constructor Expression Optimization").
+  // Recorded in ADR:2026-11-03-entity-list-cursors-are-row-values-on-postgres-only.
   @ConnectionAwareSqlQuery(
       value =
           "SELECT <table>.json FROM <table> "
@@ -690,7 +781,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
           "SELECT <table>.json FROM <table> "
               + "INNER JOIN ("
               + "SELECT <table>.id FROM <table> <postgresCond> AND "
-              + "(<table>.name < :beforeName OR (<table>.name = :beforeName AND <table>.id < :beforeId)) "
+              + "(<table>.name, <table>.id) < (:beforeName, :beforeId) "
               + "ORDER BY <table>.name DESC,<table>.id DESC "
               + "LIMIT :limit"
               + ") last_rows_subquery ON <table>.id = last_rows_subquery.id "
@@ -721,7 +812,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
           "SELECT <table>.json FROM <table> "
               + "INNER JOIN ("
               + "SELECT <table>.id FROM <table> <postgresCond> AND "
-              + "(<table>.name > :afterName OR (<table>.name = :afterName AND <table>.id > :afterId)) "
+              + "(<table>.name, <table>.id) > (:afterName, :afterId) "
               + "ORDER BY <table>.name,<table>.id "
               + "LIMIT :limit"
               + ") next_rows_subquery ON <table>.id = next_rows_subquery.id "
@@ -735,6 +826,113 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       @Bind("limit") int limit,
       @Bind("afterName") String afterName,
       @Bind("afterId") String afterId);
+
+  /** SQL tokens for one keyset scan direction, so the paged queries never assemble them ad hoc. */
+  record KeysetDirection(String order, String reverseOrder, String forward, String backward) {
+    private static final KeysetDirection ASCENDING = new KeysetDirection("ASC", "DESC", ">", "<");
+    private static final KeysetDirection DESCENDING = new KeysetDirection("DESC", "ASC", "<", ">");
+
+    static KeysetDirection of(boolean ascending) {
+      return ascending ? ASCENDING : DESCENDING;
+    }
+  }
+
+  // The label a list shows - the display name, or the name when it is blank - lower-cased and cut
+  // to 256 characters so it fits an index. TRIM makes a display name of only spaces blank on both
+  // engines: MySQL's PAD SPACE collation already equates it with '', PostgreSQL would not. MySQL
+  // keeps it in the generated column displayNameSort;
+  // PostgreSQL indexes this same expression, which a query must repeat verbatim to use the index.
+  // A cursor carries the raw label and the database applies the same LOWER(LEFT(...)) to it, so
+  // Java never has to reproduce the database's case folding.
+  // ADR:2026-12-10-name-sorted-entity-lists-page-on-a-database-sort-key
+  String MYSQL_DISPLAY_NAME_SORT_KEY = "<table>.displayNameSort";
+  String POSTGRES_DISPLAY_NAME_SORT_KEY =
+      "LOWER(LEFT(COALESCE(NULLIF(TRIM(<table>.json ->> 'displayName'), ''), <table>.json ->> 'name'), 256))";
+  String DISPLAY_NAME_CURSOR_KEY = "LOWER(LEFT(:cursorKey, 256))";
+
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT <table>.json FROM <table> INNER JOIN ("
+              + "SELECT <table>.id FROM <table> <join> <cond> "
+              + "ORDER BY "
+              + MYSQL_DISPLAY_NAME_SORT_KEY
+              + " <order>, <table>.id <order> LIMIT :limit"
+              + ") sorted_page ON <table>.id = sorted_page.id "
+              + "ORDER BY "
+              + MYSQL_DISPLAY_NAME_SORT_KEY
+              + " <order>, <table>.id <order>",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT <table>.json FROM <table> INNER JOIN ("
+              + "SELECT <table>.id FROM <table> <join> <cond> "
+              + "ORDER BY "
+              + POSTGRES_DISPLAY_NAME_SORT_KEY
+              + " <order>, <table>.id <order> LIMIT :limit"
+              + ") sorted_page ON <table>.id = sorted_page.id "
+              + "ORDER BY "
+              + POSTGRES_DISPLAY_NAME_SORT_KEY
+              + " <order>, <table>.id <order>",
+      connectionType = POSTGRES)
+  List<String> listFirstPageByDisplayName(
+      @Define("table") String table,
+      @Define("join") String join,
+      @BindMap Map<String, ?> params,
+      @Define("cond") String cond,
+      @Define("order") String order,
+      @Bind("limit") int limit);
+
+  // Deferred join as in listAfter: the page is resolved on (sort key, id) in the derived table and
+  // json is fetched by primary key for the paged rows only. A backward page scans in <scanOrder>,
+  // the reverse of <order>, and the outer ORDER BY puts it back in the requested order. MySQL keeps
+  // the OR cursor and PostgreSQL the row value, as the name-ordered listing does
+  // (ADR:2026-11-03-entity-list-cursors-are-row-values-on-postgres-only).
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT <table>.json FROM <table> INNER JOIN ("
+              + "SELECT <table>.id FROM <table> <join> <cond> AND ("
+              + MYSQL_DISPLAY_NAME_SORT_KEY
+              + " <op> "
+              + DISPLAY_NAME_CURSOR_KEY
+              + " OR ("
+              + MYSQL_DISPLAY_NAME_SORT_KEY
+              + " = "
+              + DISPLAY_NAME_CURSOR_KEY
+              + " AND <table>.id <op> :cursorId)) "
+              + "ORDER BY "
+              + MYSQL_DISPLAY_NAME_SORT_KEY
+              + " <scanOrder>, <table>.id <scanOrder> LIMIT :limit"
+              + ") sorted_page ON <table>.id = sorted_page.id "
+              + "ORDER BY "
+              + MYSQL_DISPLAY_NAME_SORT_KEY
+              + " <order>, <table>.id <order>",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT <table>.json FROM <table> INNER JOIN ("
+              + "SELECT <table>.id FROM <table> <join> <cond> AND ("
+              + POSTGRES_DISPLAY_NAME_SORT_KEY
+              + ", <table>.id) <op> ("
+              + DISPLAY_NAME_CURSOR_KEY
+              + ", :cursorId) "
+              + "ORDER BY "
+              + POSTGRES_DISPLAY_NAME_SORT_KEY
+              + " <scanOrder>, <table>.id <scanOrder> LIMIT :limit"
+              + ") sorted_page ON <table>.id = sorted_page.id "
+              + "ORDER BY "
+              + POSTGRES_DISPLAY_NAME_SORT_KEY
+              + " <order>, <table>.id <order>",
+      connectionType = POSTGRES)
+  List<String> listPageByDisplayName(
+      @Define("table") String table,
+      @Define("join") String join,
+      @BindMap Map<String, ?> params,
+      @Define("cond") String cond,
+      @BindMap Map<String, String> cursor,
+      @Define("order") String order,
+      @Define("scanOrder") String scanOrder,
+      @Define("op") String op,
+      @Bind("limit") int limit);
 
   @ConnectionAwareSqlQuery(value = "SELECT count(*) FROM <table>", connectionType = MYSQL)
   @ConnectionAwareSqlQuery(value = "SELECT count(*) FROM <table>", connectionType = POSTGRES)
@@ -756,7 +954,9 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   // Deferred join (see listBefore/listAfter above): resolve the cursor page index-only on (name,
   // id) in the derived table (groupBy collapses any JOIN fan-out to one id per row), then fetch
   // json by primary key for only the paged rows so the json blob never enters the filesort. Callers
-  // must group on the (name, id) key, not on <table>.json.
+  // must group on the (name, id) key, not on <table>.json. PostgreSQL keeps the OR cursor here: the
+  // GROUP BY reduces to the primary key, so the page is hashed and sorted rather than read in
+  // (name, id) index order, and a row-value cursor gains little.
   @ConnectionAwareSqlQuery(
       value =
           "SELECT <table>.json FROM <table> "
@@ -826,15 +1026,28 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   // Deferred join (see the ConnectionAware listBefore/listAfter above): resolve the cursor page
   // index-only on (name, id), then fetch json by primary key for only the :limit paged rows so the
   // ORDER BY ... LIMIT filesort never materializes the json blob and cannot exhaust sort memory.
-  @SqlQuery(
-      "SELECT <table>.json FROM <table> "
-          + "INNER JOIN ("
-          + "SELECT <table>.id FROM <table> <cond> AND "
-          + "(<table>.name < :beforeName OR (<table>.name = :beforeName AND <table>.id < :beforeId)) "
-          + "ORDER BY <table>.name DESC, <table>.id DESC "
-          + "LIMIT :limit"
-          + ") last_rows_subquery ON <table>.id = last_rows_subquery.id "
-          + "ORDER BY <table>.name,<table>.id")
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT <table>.json FROM <table> "
+              + "INNER JOIN ("
+              + "SELECT <table>.id FROM <table> <cond> AND "
+              + "(<table>.name < :beforeName OR (<table>.name = :beforeName AND <table>.id < :beforeId)) "
+              + "ORDER BY <table>.name DESC, <table>.id DESC "
+              + "LIMIT :limit"
+              + ") last_rows_subquery ON <table>.id = last_rows_subquery.id "
+              + "ORDER BY <table>.name,<table>.id",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT <table>.json FROM <table> "
+              + "INNER JOIN ("
+              + "SELECT <table>.id FROM <table> <cond> AND "
+              + "(<table>.name, <table>.id) < (:beforeName, :beforeId) "
+              + "ORDER BY <table>.name DESC, <table>.id DESC "
+              + "LIMIT :limit"
+              + ") last_rows_subquery ON <table>.id = last_rows_subquery.id "
+              + "ORDER BY <table>.name,<table>.id",
+      connectionType = POSTGRES)
   List<String> listBefore(
       @Define("table") String table,
       @BindMap Map<String, ?> params,
@@ -843,15 +1056,28 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       @Bind("beforeName") String beforeName,
       @Bind("beforeId") String beforeId);
 
-  @SqlQuery(
-      "SELECT <table>.json FROM <table> "
-          + "INNER JOIN ("
-          + "SELECT <table>.id FROM <table> <cond> AND "
-          + "(<table>.name > :afterName OR (<table>.name = :afterName AND <table>.id > :afterId)) "
-          + "ORDER BY <table>.name,<table>.id "
-          + "LIMIT :limit"
-          + ") next_rows_subquery ON <table>.id = next_rows_subquery.id "
-          + "ORDER BY <table>.name,<table>.id")
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT <table>.json FROM <table> "
+              + "INNER JOIN ("
+              + "SELECT <table>.id FROM <table> <cond> AND "
+              + "(<table>.name > :afterName OR (<table>.name = :afterName AND <table>.id > :afterId)) "
+              + "ORDER BY <table>.name,<table>.id "
+              + "LIMIT :limit"
+              + ") next_rows_subquery ON <table>.id = next_rows_subquery.id "
+              + "ORDER BY <table>.name,<table>.id",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT <table>.json FROM <table> "
+              + "INNER JOIN ("
+              + "SELECT <table>.id FROM <table> <cond> AND "
+              + "(<table>.name, <table>.id) > (:afterName, :afterId) "
+              + "ORDER BY <table>.name,<table>.id "
+              + "LIMIT :limit"
+              + ") next_rows_subquery ON <table>.id = next_rows_subquery.id "
+              + "ORDER BY <table>.name,<table>.id",
+      connectionType = POSTGRES)
   List<String> listAfter(
       @Define("table") String table,
       @BindMap Map<String, ?> params,
@@ -906,6 +1132,32 @@ public interface EntityDAO<T extends EntityInterface<?>> {
 
   record CursorRow(String name, String id) {}
 
+  record PermissionKey(String name, String id, boolean inPageRange) {}
+
+  record PermissionScan(String pivotName, String pivotId, boolean backwards, int batchSize) {}
+
+  class PermissionKeyMapper implements RowMapper<PermissionKey> {
+    @Override
+    public PermissionKey map(ResultSet rs, StatementContext ctx) throws SQLException {
+      return new PermissionKey(
+          rs.getString("name"), rs.getString("id"), rs.getBoolean("inPageRange"));
+    }
+  }
+
+  /** The database compares the original page cursor using the same collation as the keyset scan. */
+  @SqlQuery(
+      "SELECT name, id, CASE WHEN :scan.backwards THEN (name, id) < (:scan.pivotName, :scan.pivotId) "
+          + "ELSE (name, id) > (:scan.pivotName, :scan.pivotId) END AS inPageRange "
+          + "FROM <table> <cond> AND (name > :last.name OR (name = :last.name AND id > :last.id)) "
+          + "ORDER BY name, id LIMIT :scan.batchSize")
+  @RegisterRowMapper(PermissionKeyMapper.class)
+  List<PermissionKey> listPermissionKeys(
+      @Define("table") String table,
+      @Define("cond") String condition,
+      @BindMap Map<String, ?> params,
+      @BindMethods("scan") PermissionScan scan,
+      @BindMethods("last") PermissionKey last);
+
   class CursorRowMapper implements RowMapper<CursorRow> {
     @Override
     public CursorRow map(ResultSet rs, StatementContext ctx) throws SQLException {
@@ -932,6 +1184,34 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       @Define("table") String table,
       @BindMap Map<String, ?> params,
       @Define("cond") String cond,
+      @Bind("offset") int offset);
+
+  /**
+   * The key {@code offset} rows past the {@code (afterName, afterId)} key, in {@code listAfter}
+   * order: the keyset form of {@link #getCursorAtOffset}, so a caller can step from one known key
+   * to the next without re-scanning from the first row. Reads only the key columns for the same
+   * index-only reason. Empty-string keys start from the first row. A DAO that overrides {@code
+   * getCursorAtOffset} to change the order or the rows has to override this the same way.
+   */
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT name, id FROM <table> <cond> AND "
+              + "(<table>.name > :afterName OR (<table>.name = :afterName AND <table>.id > :afterId)) "
+              + "ORDER BY name, id LIMIT 1 OFFSET :offset",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT name, id FROM <table> <cond> AND "
+              + "(<table>.name, <table>.id) > (:afterName, :afterId) "
+              + "ORDER BY name, id LIMIT 1 OFFSET :offset",
+      connectionType = POSTGRES)
+  @RegisterRowMapper(CursorRowMapper.class)
+  CursorRow getCursorAfter(
+      @Define("table") String table,
+      @BindMap Map<String, ?> params,
+      @Define("cond") String cond,
+      @Bind("afterName") String afterName,
+      @Bind("afterId") String afterId,
       @Bind("offset") int offset);
 
   /**
@@ -1246,24 +1526,70 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   default List<String> listBefore(
       ListFilter filter, int limit, String beforeName, String beforeId) {
     // Quoted name is stored in fullyQualifiedName column and not in the name column
-    return listBefore(
-        getTableName(),
-        filter.getQueryParams(),
-        filter.getConditionForEntity(getTableName()),
-        limit,
-        beforeName,
-        beforeId);
+    return filter.isDisplayNameSort()
+        ? listByDisplayName(filter, limit, beforeName, beforeId, false)
+        : listBefore(
+            getTableName(),
+            filter.getQueryParams(),
+            filter.getConditionForEntity(getTableName()),
+            limit,
+            beforeName,
+            beforeId);
   }
 
   default List<String> listAfter(ListFilter filter, int limit, String afterName, String afterId) {
     // Quoted name is stored in fullyQualifiedName column and not in the name column
-    return listAfter(
-        getTableName(),
-        filter.getQueryParams(),
-        filter.getConditionForEntity(getTableName()),
-        limit,
-        afterName,
-        afterId);
+    return filter.isDisplayNameSort()
+        ? listByDisplayName(filter, limit, afterName, afterId, true)
+        : listAfter(
+            getTableName(),
+            filter.getQueryParams(),
+            filter.getConditionForEntity(getTableName()),
+            limit,
+            afterName,
+            afterId);
+  }
+
+  /**
+   * A page of a listing ordered by the label shown (display name, falling back to name), in the
+   * filter's sort order. Only tables that carry the display-name sort key may be listed this way;
+   * the resources that accept {@code sortBy=displayName} are exactly those.
+   */
+  default List<String> listByDisplayName(
+      ListFilter filter, int limit, String cursorKey, String cursorId, boolean forward) {
+    KeysetDirection direction = KeysetDirection.of(!filter.isDescending());
+    ListScope scope = displayNameSortScope(filter);
+    return CommonUtil.nullOrEmpty(cursorId)
+        ? listFirstPageByDisplayName(
+            getTableName(),
+            scope.join(),
+            scope.params(),
+            scope.condition(),
+            direction.order(),
+            limit)
+        : listPageByDisplayName(
+            getTableName(),
+            scope.join(),
+            scope.params(),
+            scope.condition(),
+            Map.of("cursorKey", cursorKey == null ? "" : cursorKey, "cursorId", cursorId),
+            direction.order(),
+            forward ? direction.order() : direction.reverseOrder(),
+            forward ? direction.forward() : direction.backward(),
+            limit);
+  }
+
+  /** The rows a listing pages over: an optional join, the WHERE condition and its binds. */
+  record ListScope(String join, String condition, Map<String, ?> params) {}
+
+  /**
+   * The rows a display-name sorted page reads. A DAO whose listing narrows the rows with a join or
+   * an extra condition (a root-only listing, say) overrides this, so the sorted page keeps exactly
+   * the rows the name-ordered listing returns.
+   */
+  default ListScope displayNameSortScope(ListFilter filter) {
+    String condition = filter.getConditionForEntity(getTableName());
+    return new ListScope("", condition, filter.getQueryParams());
   }
 
   default List<String> listAll(String startHash, String endHash) {
@@ -1305,6 +1631,17 @@ public interface EntityDAO<T extends EntityInterface<?>> {
         getTableName(),
         filter.getQueryParams(),
         filter.getConditionForEntity(getTableName()),
+        offset);
+  }
+
+  default CursorRow getCursorAfter(
+      ListFilter filter, String afterName, String afterId, int offset) {
+    return getCursorAfter(
+        getTableName(),
+        filter.getQueryParams(),
+        filter.getConditionForEntity(getTableName()),
+        afterName,
+        afterId,
         offset);
   }
 

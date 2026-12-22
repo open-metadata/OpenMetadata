@@ -40,6 +40,12 @@ import { TierUpdatePayload } from '../../../../generated/type/tierUpdatePayload'
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { getFeedChangeFieldLabel } from '../../../../utils/FeedUtilsPure';
 import Fqn from '../../../../utils/Fqn';
+import {
+  extractProposedChanges,
+  getProposedChangeText,
+  isRichTextProposedValue,
+  ProposedChange,
+} from '../../../../utils/ProposedChangesUtils';
 import { isTagsTaskType } from '../../../../utils/TaskActionUtils';
 import { parseTaskFieldPath } from '../../../../utils/TaskFieldPathUtils';
 import { getNormalizedTaskPayload } from '../../../../utils/TaskPayloadUtils';
@@ -360,7 +366,11 @@ const describeIncident = (
     // Severity sits in the asset card's tiles, beside the failing test.
     rows: getCommonRows(task, t),
     callout: payload.failureReason
-      ? { label: t('label.failure-comment'), text: payload.failureReason }
+      ? {
+          label: t('label.failure-comment'),
+          text: payload.failureReason,
+          tone: 'error',
+        }
       : undefined,
   };
 };
@@ -561,6 +571,41 @@ const describeOwnershipUpdate = (
   };
 };
 
+interface StatusUpdatePayload {
+  currentStatus?: string;
+  newStatus?: string;
+  reason?: string;
+}
+
+const describeStatusUpdate = (
+  task: Task,
+  t: Translate
+): Partial<TaskDetailDescriptor> => {
+  const payload = getPayload<StatusUpdatePayload>(task);
+
+  return {
+    subtitleKey: 'message.task-requested',
+    rows: [
+      ...textRow(
+        'newStatus',
+        'shield',
+        t('label.new-entity', { entity: t('label.status') }),
+        payload.newStatus
+      ),
+      ...textRow(
+        'currentStatus',
+        'shield',
+        t('label.current-entity', { entity: t('label.status') }),
+        payload.currentStatus
+      ),
+      ...getCommonRows(task, t, 'label.requested-on'),
+    ],
+    callout: payload.reason
+      ? { label: t('label.reason'), text: payload.reason }
+      : undefined,
+  };
+};
+
 const describeTierUpdate = (
   task: Task,
   t: Translate
@@ -610,6 +655,43 @@ const describeDomainUpdate = (
       : undefined,
   };
 };
+
+// A text card shows one value a side, so a field with several reads as chips, each as its text.
+const toProposedActivityChange = ([field, { added, removed }]: [
+  string,
+  ProposedChange
+]): ActivityChange => {
+  const isText =
+    removed.length <= 1 &&
+    added.length <= 1 &&
+    [...removed, ...added].some((value) =>
+      isRichTextProposedValue(field, value)
+    );
+  const toValues = (values: string[]) =>
+    isText
+      ? values
+      : values.map((value) => getProposedChangeText(field, value));
+
+  return {
+    labelKey: 'label.field',
+    label: getFieldPathLabel(field),
+    before: toValues(removed),
+    after: toValues(added),
+    isText,
+  };
+};
+
+// An approval lists the edits it gates, one change per field, under its context.
+const describeApprovalRequest = (
+  task: Task,
+  t: Translate
+): Partial<TaskDetailDescriptor> => ({
+  rows: getCommonRows(task, t),
+  callout: descriptionCallout(task, t('label.context')),
+  proposedChanges: Object.entries(
+    extractProposedChanges(task.payload) ?? {}
+  ).map(toProposedActivityChange),
+});
 
 // The fields still missing and whether the stage's conditions hold, which the server rewrites as
 // they change; the fixed instruction sits where other types put their requester's context.
@@ -683,8 +765,10 @@ const DESCRIBERS: Record<string, Describer> = {
   [TaskType.Suggestion]: describeSuggestion,
   [TaskType.OwnershipUpdate]: describeOwnershipUpdate,
   [TaskType.TierUpdate]: describeTierUpdate,
+  [TaskType.StatusUpdate]: describeStatusUpdate,
   [TaskType.DomainUpdate]: describeDomainUpdate,
   [TaskType.MetadataCompletion]: describeMetadataCompletion,
+  [TaskType.RequestApproval]: describeApprovalRequest,
 };
 
 /**

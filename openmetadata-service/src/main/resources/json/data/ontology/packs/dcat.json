@@ -24,6 +24,10 @@
     }
   ],
   "name": "DCAT 3",
+  "namespaces": [
+    "http://www.w3.org/ns/dcat#",
+    "http://xmlns.com/foaf/0.1/"
+  ],
   "publisher": "W3C",
   "sourceUrl": "https://www.w3.org/TR/vocab-dcat-3/",
   "standard": "Data Catalog Vocabulary (DCAT) Version 3",

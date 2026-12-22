@@ -1,10 +1,10 @@
 # A negated condition on a list field is stored as a negation of the whole list
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-26 (initial)
+- **Revisions:** v1 2026-10-26 (initial) · v2 2026-12-11 (Guard: the Playwright spec is replaced by a browser test)
 - **Deciders:** Ram Narayan Balaji
 - **Guard:** `openmetadata-ui/src/main/resources/ui/src/utils/queryBuilder/jsonLogicNegation.test.ts`;
-  `playwright/e2e/Features/Workflows/WorkflowCheckConditionNegation.spec.ts`;
+  `openmetadata-ui/src/main/resources/ui/src/test/browser/workflows/WorkflowBuilder.browser.test.tsx`;
   `MigrationUtilTest` (v208), `NegatedListRuleMigrationIT`
 - **Related:** customer report on workflow tag rules (Collate issue 7854)
 
@@ -39,3 +39,10 @@ semantics and the entity rules settings. From the upgrade on, a rule runs as its
 someone relied on in its old per-element meaning changes behaviour then, which the release notes
 must say. The migration and the editor use the same rewrite, tested against one case table, so a
 migrated rule saves back unchanged. Revisit if the engine gains list-level negated operators.
+
+## Amendment: Guard moves to a browser test (2026-12-11)
+
+`WorkflowCheckConditionNegation.spec.ts` was migrated in Governance wave 2e (#39954) and deleted
+under #39985. The editor half of its check now lives in `WorkflowBuilder.browser.test.tsx`
+('a negated single tag rule reads as "Is Not"', '"Is Not" on tags saves as "no tag is X"'). The rule
+is unchanged.

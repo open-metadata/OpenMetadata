@@ -1,9 +1,14 @@
 package org.openmetadata.service.rdf;
 
+import com.apicatalog.jsonld.JsonLdError;
+import com.apicatalog.jsonld.JsonLdOptions;
 import java.util.List;
 import java.util.function.Consumer;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.Resource;
+import org.apache.jena.riot.system.jsonld.JenaToTitanium;
+import org.apache.jena.shared.JenaException;
+import org.apache.jena.sparql.core.DatasetGraphFactory;
 import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.api.data.OntologyReleaseExportOptions;
 import org.openmetadata.schema.entity.data.Ontology;
@@ -11,6 +16,7 @@ import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.OntologyRelease;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.OntologyReleaseMember;
 import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
 import org.openmetadata.service.exception.BadRequestException;
@@ -57,6 +63,9 @@ public final class OntologyReleaseExporter {
       final OntologyReleaseExportOptions options,
       final BoundAssetLinks assetLinks) {
     requireSupported(format, options);
+    if (format == OntologyExportFormat.SHACL) {
+      return shacl(release, members);
+    }
     return format.isGraph()
         ? graph(release, members, format, options, assetLinks)
         : csv(release, members, options);
@@ -64,7 +73,7 @@ public final class OntologyReleaseExporter {
 
   private static void requireSupported(
       final OntologyExportFormat format, final OntologyReleaseExportOptions options) {
-    if (!format.isGraph() && options.getIncludeBoundAssets()) {
+    if (!format.isOntologyGraph() && options.getIncludeBoundAssets()) {
       throw new BadRequestException(
           "Bound asset links cannot be written to " + format.wire().value());
     }
@@ -81,9 +90,28 @@ public final class OntologyReleaseExporter {
       if (options.getIncludeBoundAssets()) {
         addBoundAssets(model, release, members, assetLinks);
       }
-      return RdfGraphSerializer.asString(model, format.serialization());
+      return switch (format) {
+        case JSON_LD -> expandedJsonLd(model);
+        case RDF_XML -> RdfGraphSerializer.ontologyRdfXml(model);
+        default -> RdfGraphSerializer.asString(model, format.serialization());
+      };
     } finally {
       model.close();
+    }
+  }
+
+  /** Protégé Desktop reads expanded nodes with absolute property IRIs. */
+  private static String expandedJsonLd(final Model model) {
+    if (!RdfGraphSerializer.canRepresent(model, RdfSerializationFormat.JSON_LD)) {
+      throw new UnsupportedRdfSerializationException(RdfSerializationFormat.JSON_LD);
+    }
+    try {
+      // JSON-LD @list omits an explicit rdf:type rdf:List on its cells.
+      final var options = new JsonLdOptions();
+      options.setUseRdfType(true);
+      return JenaToTitanium.convert(DatasetGraphFactory.wrap(model.getGraph()), options).toString();
+    } catch (JsonLdError error) {
+      throw new JenaException("Could not serialize ontology as JSON-LD", error);
     }
   }
 
@@ -122,6 +150,22 @@ public final class OntologyReleaseExporter {
             asset ->
                 subject.addProperty(
                     OntologyRdfVocabulary.BOUND_ASSET, model.createResource(asset.toString())));
+  }
+
+  private static String shacl(
+      final OntologyRelease release, final List<OntologyReleaseMember> members) {
+    final List<OntologyShape> shapes =
+        members.stream()
+            .filter(member -> member.getMemberKind() == MemberKind.SHAPE)
+            .map(member -> (OntologyShape) OntologyReleaseReader.definition(release, member))
+            .toList();
+    final Model model =
+        OntologyShaclWriter.write(OntologyReleaseReader.root(release, members), shapes);
+    try {
+      return RdfGraphSerializer.asString(model, RdfSerializationFormat.TURTLE);
+    } finally {
+      model.close();
+    }
   }
 
   private static String csv(

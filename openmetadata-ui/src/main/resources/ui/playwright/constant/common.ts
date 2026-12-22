@@ -20,9 +20,9 @@ export const LONG_ACTION_TIMEOUT = 120_000;
 export const EXTENDED_TEST_TIMEOUT = 120_000;
 
 export const TAG_INVALID_NAMES = {
-  MIN_LENGTH: 'c',
-  MAX_LENGTH: 'a87439625b1c2d3e4f5061728394a5b6c7d8e90a1b2c3d4e5f67890ab',
-  WITH_SPECIAL_CHARS: '!@#$%^&*()',
+  MIN_LENGTH: '   ',
+  MAX_LENGTH: 'a'.repeat(257),
+  WITH_SPECIAL_CHARS: 'ABC::DEF',
 };
 
 export const INVALID_NAMES = {
@@ -32,10 +32,10 @@ export const INVALID_NAMES = {
 };
 
 export const NAME_VALIDATION_ERROR =
-  'Name must contain only letters, numbers, underscores, hyphens, periods, parenthesis, and ampersands.';
+  'Name cannot contain double colons (::), greater-than (>), double quotes ("), or control characters.';
 
 export const NAME_MIN_MAX_LENGTH_VALIDATION_ERROR =
-  'Name size must be between 2 and 64';
+  'Name size must be between 1 and 256';
 
 export const NAME_MAX_LENGTH_VALIDATION_ERROR =
   'Name size must be between 1 and 128';
@@ -68,24 +68,4 @@ export const COMMON_TIER_TAG = [
     name: 'Tier5',
     fullyQualifiedName: 'Tier.Tier5',
   },
-];
-
-// Stable, locale-independent search keys (EntityFields) for the asset-filter
-// quick-filter dropdowns. Keyed off field.key rather than the translated label
-// so the selectors survive i18n/label changes.
-export const ASSET_FILTER_KEYS = [
-  'entityType',
-  'domains.displayName.keyword',
-  'ownerDisplayName',
-  'tags.tagFQN',
-  'tier.tagFQN',
-  'service.displayName.keyword',
-  'serviceType',
-];
-
-export const KEY_PROFILE_METRICS = [
-  'Uniqueness',
-  'Nullness',
-  'Distinct',
-  'Value Count',
 ];
