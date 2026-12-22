@@ -144,10 +144,9 @@ class IndexMappingNestedFieldConsistencyTest {
   void growableCollectionsAreNotNested() {
     // A nested field costs one hidden document per element, and the engine refuses a document with
     // more than index.mapping.nested_objects.limit (10,000) of them, so a nested collection caps
-    // how
-    // many elements an entity can have. This checks the collection itself, not nested fields
-    // inside its elements (such as columns.customPropertiesTyped). testCase tags were nested before
-    // this rule.
+    // how many elements an entity can have. This checks the collection itself, not nested fields
+    // inside its elements (such as columns.customPropertiesTyped). testCase tags were nested
+    // before this rule.
     assertEquals(
         Set.of(
             "testCase[en] tags",
