@@ -16,8 +16,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,7 +26,6 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Consumer;
 import java.util.function.Function;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,6 +36,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.data.Database;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
@@ -111,36 +112,34 @@ class ReplayedParentClaimTest {
   }
 
   @AfterEach
-  void tearDown() throws Exception {
-    Entity.setSearchRepository(null);
-    Entity.setJobDAO(null);
-    final Field repoMapField = Entity.class.getDeclaredField("ENTITY_REPOSITORY_MAP");
-    repoMapField.setAccessible(true);
-    @SuppressWarnings("unchecked")
-    final Map<String, Object> repoMap = (Map<String, Object>) repoMapField.get(null);
-    MOCK_ENTITY_TYPES.forEach(repoMap::remove);
-    org.openmetadata.service.search.capability.EntityIndexCapabilityRegistry.clear();
+  void tearDown() {
+    Entity.cleanup();
   }
 
-  @SuppressWarnings("unchecked")
-  private void registerMockEntityRepositories() throws Exception {
-    final Field repoMapField = Entity.class.getDeclaredField("ENTITY_REPOSITORY_MAP");
-    repoMapField.setAccessible(true);
-    final Map<String, Object> repoMap = (Map<String, Object>) repoMapField.get(null);
-    for (final String entityType : MOCK_ENTITY_TYPES) {
-      final EntityRepository<?> mockRepo = mock(EntityRepository.class);
-      doReturn(
-              List.of(
-                  new PropagationDescriptor(
-                      "owners", PropagationDescriptor.PropagationType.ENTITY_REFERENCE_LIST, null)))
-          .when(mockRepo)
-          .getSearchPropagationDescriptors();
-      doReturn(mock(EntityDAO.class)).when(mockRepo).getDao();
-      doReturn(true).when(mockRepo).isSearchIndexable(any());
-      repoMap.put(entityType, mockRepo);
-      org.openmetadata.service.search.capability.EntityIndexCapabilityRegistry.register(
-          org.openmetadata.service.search.capability.EntityIndexCapability.forEntity(entityType));
+  private void registerMockEntityRepositories() {
+    final Map<String, Class<? extends EntityInterface<?>>> types =
+        Map.of(
+            Entity.TABLE, Table.class,
+            Entity.GLOSSARY_TERM, GlossaryTerm.class,
+            Entity.DATABASE_SERVICE, DatabaseService.class,
+            Entity.DATABASE, Database.class);
+    for (final Map.Entry<String, Class<? extends EntityInterface<?>>> type : types.entrySet()) {
+      registerMockRepository(type.getValue(), type.getKey());
     }
+  }
+
+  @SuppressWarnings({"unchecked", "rawtypes"})
+  private void registerMockRepository(final Class type, final String entityType) {
+    final EntityRepository mockRepo = mock(EntityRepository.class);
+    doReturn(
+            List.of(
+                new PropagationDescriptor(
+                    "owners", PropagationDescriptor.PropagationType.ENTITY_REFERENCE_LIST, null)))
+        .when(mockRepo)
+        .getSearchPropagationDescriptors();
+    doReturn(mock(EntityDAO.class)).when(mockRepo).getDao();
+    doReturn(true).when(mockRepo).isSearchIndexable(any());
+    Entity.registerEntity(type, entityType, mockRepo);
   }
 
   private SearchRepository newRepository(
@@ -184,20 +183,6 @@ class ReplayedParentClaimTest {
             List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withNewValue(List.of(owner))))
         .withFieldsUpdated(List.of())
         .withFieldsDeleted(List.of());
-  }
-
-  private Object invokePrivateMethod(
-      Object target, String methodName, Class<?>[] parameterTypes, Object... args)
-      throws Exception {
-    Method method = SearchRepository.class.getDeclaredMethod(methodName, parameterTypes);
-    method.setAccessible(true);
-    return method.invoke(target, args);
-  }
-
-  private void setPrivateField(Object target, String fieldName, Object value) throws Exception {
-    Field field = SearchRepository.class.getDeclaredField(fieldName);
-    field.setAccessible(true);
-    field.set(target, value);
   }
 
   /** A replay's chunk refresh that fails, at once or later, counts one attempt on the held row. */
@@ -346,9 +331,7 @@ class ReplayedParentClaimTest {
                   Entity.TABLE,
                   TABLE_MAPPING),
               CLUSTER);
-      setPrivateField(
-          repo,
-          "inheritedReferences",
+      repo.useInheritedReferences(
           new InheritedReferenceReconciler(
               reconcile -> {
                 reconciles.incrementAndGet();
@@ -359,7 +342,7 @@ class ReplayedParentClaimTest {
               Runnable::run,
               Duration.ZERO));
       chunkAccess = refresh.apply(inlineRefresh ? Runnable::run : waiting);
-      setPrivateField(repo, "childChunkAccess", chunkAccess);
+      repo.useChildChunkAccess(chunkAccess);
       final UUID parentId = UUID.randomUUID();
       parent = mockEntity(parentType, parentId, "db");
       if (reconciled) {
@@ -404,27 +387,17 @@ class ReplayedParentClaimTest {
     }
 
     /** The chunk refresh the replay's reconcile schedules for the glossary terms it wrote. */
-    @SuppressWarnings("unchecked")
     private void scheduleNestedGlossaryRefresh(
         final InheritedReferenceReconciler.Reconcile reconcile) {
-      try {
-        final Consumer<List<EntityReference>> nested =
-            (Consumer<List<EntityReference>>)
-                invokePrivateMethod(
-                    repo,
-                    "nestedChunkRefresh",
-                    new Class<?>[] {InheritedReferenceReconciler.Reconcile.class},
-                    new InheritedReferenceReconciler.Reconcile(
-                        Entity.GLOSSARY_TERM,
-                        reconcile.parents(),
-                        reconcile.fields(),
-                        reconcile.skipped()));
-        nested.accept(
-            List.of(
-                new EntityReference().withId(UUID.randomUUID()).withType(Entity.GLOSSARY_TERM)));
-      } catch (Exception e) {
-        throw new IllegalStateException(e);
-      }
+      repo.nestedChunkRefresh(
+              new InheritedReferenceReconciler.Reconcile(
+                  Entity.GLOSSARY_TERM,
+                  reconcile.parents(),
+                  reconcile.fields(),
+                  reconcile.skipped()))
+          .accept(
+              List.of(
+                  new EntityReference().withId(UUID.randomUUID()).withType(Entity.GLOSSARY_TERM)));
     }
 
     List<Runnable> queuedRefreshes() {
