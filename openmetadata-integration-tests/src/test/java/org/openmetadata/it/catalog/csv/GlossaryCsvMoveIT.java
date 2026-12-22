@@ -106,6 +106,33 @@ class GlossaryCsvMoveIT {
   }
 
   @Test
+  void rowMayNameTheOldPathOfATermWhoseOldParentMovedAgain() throws IOException {
+    createTermUnder("oldParent", "term");
+    final String child = createTermUnder("oldParent.term", "child");
+    final String leaf = id(createTerm(glossary, "", "leaf"));
+
+    importFile(
+        row("newParent", "term")
+            + batchOfNewTerms()
+            + row("oldParent", "child")
+            + row("", "term")
+            + batchOfNewTerms()
+            + row("oldParent.term.child", "leaf"));
+
+    assertEquals(fqn("oldParent.child"), fqnOf(child));
+    assertEquals(fqn("oldParent.child.leaf"), fqnOf(leaf));
+  }
+
+  @Test
+  void lastRowOfARepeatedTermWins() throws IOException {
+    final String term = createTermUnder("oldParent", "term");
+
+    importFile(row("oldParent", "term") + row("newParent", "term"));
+
+    assertEquals(fqn("newParent.term"), fqnOf(term));
+  }
+
+  @Test
   void emptiedCellsAreClearedOnEveryRow() throws IOException {
     property = "moves" + suffix;
     CustomPropertyTestSupport.registerStringProperty(

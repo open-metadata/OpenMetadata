@@ -4264,7 +4264,11 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       written = super.updateManyEntitiesForImport(originals, updates, updatedBy, impersonatedBy);
     } else {
       final List<GlossaryTerm> renamed = renames.stream().map(updates::get).toList();
-      final List<GlossaryTerm> others = rowsByRename.get(false).stream().map(updates::get).toList();
+      final List<GlossaryTerm> others =
+          rowsByRename.get(false).stream()
+              .filter(row -> !isRenamedLater(row, renames, updates))
+              .map(updates::get)
+              .toList();
       checkModificationsAllowed(renamed);
       authorizeImportedDomains(
           renames.stream().map(originals::get).toList(),
@@ -4277,6 +4281,14 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
               readAgainAfterRename(others), others, updatedBy, impersonatedBy));
     }
     return written;
+  }
+
+  // The last row of a term wins, so a row before the one that renames the term is not written.
+  private static boolean isRenamedLater(
+      final int row, final List<Integer> renames, final List<GlossaryTerm> updates) {
+    return renames.stream()
+        .anyMatch(
+            rename -> rename > row && updates.get(rename).getId().equals(updates.get(row).getId()));
   }
 
   private static boolean renames(final GlossaryTerm original, final GlossaryTerm update) {

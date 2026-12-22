@@ -434,6 +434,10 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     private Map<UUID, String> propertyCells = Map.of();
     // The terms this import moves or renames, by the fully qualified name they had before.
     private final Map<String, GlossaryTerm> movedTerms = new HashMap<>();
+    // Ids by the fully qualified names terms had when the file first moved one, and by the names
+    // its
+    // rows gave them since. A row may name a parent by any of these.
+    private final Map<String, UUID> termIdsByOldFqn = new HashMap<>();
     // True while no row of this import can have anything to keep or check; computed on the first
     // row and dropped as soon as a row names a property.
     private Boolean withoutProperties;
@@ -549,9 +553,17 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     }
 
     private void recordMove(String storedFqn, GlossaryTerm term) {
-      movedTerms.remove(term.getFullyQualifiedName());
-      if (!storedFqn.equals(term.getFullyQualifiedName())) {
+      String fqn = term.getFullyQualifiedName();
+      movedTerms.remove(fqn);
+      if (!storedFqn.equals(fqn)) {
+        if (termIdsByOldFqn.isEmpty()) {
+          Entity.getEntityRepository(GLOSSARY_TERM)
+              .getDao()
+              .listDescendantIdFqnByPrefix(glossary.getFullyQualifiedName())
+              .forEach(stored -> termIdsByOldFqn.put(stored.fqn, stored.id));
+        }
         movedTerms.put(storedFqn, term);
+        termIdsByOldFqn.put(fqn, term.getId());
       }
     }
 
@@ -617,27 +629,26 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       return parent;
     }
 
-    // Several levels of an old path may have moved, so the closest moved term is resolved first and
-    // the result again, until it names no moved term by an old path.
+    // The closest known term on the path is resolved first and the result again, because the rest
+    // of
+    // the path may name another moved term.
     private String currentFqn(String fqn) {
       Set<String> resolved = new HashSet<>();
       String current = fqn;
       while (resolved.add(current)) {
-        String path = current;
-        String moved =
-            movedTerms.keySet().stream()
-                .filter(old -> path.equals(old) || FullyQualifiedName.isParent(path, old))
-                .max(Comparator.comparingInt(String::length))
-                .orElse(null);
-        if (moved != null) {
-          current = storedFqn(movedTerms.get(moved)) + path.substring(moved.length());
+        String known = current;
+        while (known != null && !termIdsByOldFqn.containsKey(known)) {
+          known = FullyQualifiedName.getParentFQN(known);
+        }
+        if (known != null) {
+          current = storedFqn(termIdsByOldFqn.get(known)) + current.substring(known.length());
         }
       }
       return current;
     }
 
-    private String storedFqn(GlossaryTerm term) {
-      return Entity.getEntityReferenceById(GLOSSARY_TERM, term.getId(), Include.ALL)
+    private String storedFqn(UUID termId) {
+      return Entity.getEntityReferenceById(GLOSSARY_TERM, termId, Include.ALL)
           .getFullyQualifiedName();
     }
 
