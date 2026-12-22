@@ -29,18 +29,28 @@ from the wrong side.
   presented label: a one-way inverse makes that label lossy, so rebuilding can reverse the edge.
   - Matching: an added relation matches a deleted one towards the same other term under the same
     presented type; among those candidates an equal relation id is preferred, but a missing or
-    regenerated id still matches. The stored row is then taken by the deleted relation's id when
-    a stored row carries it, otherwise only when exactly one stored row towards that term could
-    present under the added type (the stored type, or its inverse in either direction); with
+    regenerated id still matches. The stored row is then taken by the deleted or added relation's
+    id when a stored row carries it, otherwise only when exactly one stored row towards that term
+    could present under the added type (the stored type, or its inverse in either direction); with
     more than one compatible row and no id match, the stored row is not guessed and the relation
     falls through to re-authoring. Matches consume deleted and stored rows one-to-one, so two
-    relations cannot restore the same row.
+    relations cannot restore the same row. An added relation with no deleted counterpart also
+    restores when its id names a stored row towards the same term under a compatible type, so an
+    unrelated edit merged into an earlier same-session edit cannot re-author the relation from
+    the editing term and reverse it.
   - Restore: the stored row's id, `createdBy`/`createdAt`, stored type, `sourceTermId` and
-    `authoredRelationType` are kept exactly; only status and provenance take the edited values
-    (a null edited value keeps the stored one). The relation returned to the caller carries the
-    restored id and audit fields, so an id-less edit does not hand back an id that was never
-    stored. A legacy row missing id or audit fields adopts the prepared values so storage and
-    response agree.
+    `authoredRelationType` are kept exactly; only status and provenance take the edited values.
+    An update carrying the stored relation id that omits status or provenance keeps the stored
+    values instead of the prepare-time defaults; an id-less relation takes the defaults. The
+    relation returned to the caller carries the restored id and audit fields, so an id-less edit
+    does not hand back an id that was never stored. A legacy row missing id or audit fields
+    adopts the prepared values, or the editing user and current time when there are none, so
+    storage and response agree.
+  - A restored relation is not a new addition for cardinality: approving an incoming relation
+    from its target does not count as a second outgoing relation of the presented type.
+  - The RDF replay check accepts a stored row's authored triple (and its inverse form) as well
+    as the stored label, so adding an inverse to a type later does not drop a relation stored
+    under its authored label before the inverse existed.
   - Anything that does not match, including a type change, is authored afresh from the editing
     term.
 - Rows the 2.1.0 migration backfilled have `sourceTermId` equal to `fromId`, so they read as stored.
@@ -53,4 +63,8 @@ stored row can be identified, with or without the relation id in the request. Re
 before this record still follow the current inverse configuration, and relations from before
 2.1.0 cannot be recovered, since their authoring side was never stored. The term page still
 lists an incoming relation of a type without an inverse under the authored label; showing it
-as incoming needs a direction on `TermRelation` and is left to a follow-up.
+as incoming needs a direction on `TermRelation` and is left to a follow-up. Ontology
+Explorer's default Model view has the same limit: it draws edges from each term's
+`relatedTerms`, so for a type without an inverse the arrow can start at whichever term loads
+first and point backwards. Fixing that view needs the same direction on `TermRelation` and is
+left to the same follow-up; this change does not claim to fix it.

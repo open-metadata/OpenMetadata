@@ -339,6 +339,47 @@ class GlossaryTermRepositoryOntologyTest {
   }
 
   @Test
+  void restoredRdfEdgeKeepsAuthoredTripleForKeptAndFlippedRows() {
+    UUID authoredSource = UUID.fromString("22222222-2222-2222-2222-222222222222");
+    UUID authoredTarget = UUID.fromString("11111111-1111-1111-1111-111111111111");
+    Map<String, RelationshipType> types =
+        Map.of(
+            "produces", relationshipType("produces", "producedBy"),
+            "producedBy", relationshipType("producedBy", "produces"));
+
+    // Kept row: authored without an inverse, so storage kept the authored type. The
+    // inverse added afterwards must not change the triple a status edit writes back.
+    TermRelationMetadata keptMetadata =
+        new TermRelationMetadata()
+            .withRelationType("produces")
+            .withAuthoredRelationType("produces")
+            .withSourceTermId(authoredSource)
+            .withProvenance(RelationProvenance.MANUAL)
+            .withStatus(EntityStatus.APPROVED);
+    var keptTriple =
+        GlossaryTermRepository.restoredRdfEdge(authoredTarget, authoredSource, keptMetadata, types);
+    assertEquals(authoredSource, keptTriple.getFrom());
+    assertEquals(authoredTarget, keptTriple.getTo());
+    assertEquals("produces", keptTriple.getRelationType());
+
+    // Flipped row: authored with an inverse pair, so storage flipped the type. The
+    // triple is still the authored one, not the stored label read from the target.
+    TermRelationMetadata flippedMetadata =
+        new TermRelationMetadata()
+            .withRelationType("producedBy")
+            .withAuthoredRelationType("produces")
+            .withSourceTermId(authoredSource)
+            .withProvenance(RelationProvenance.MANUAL)
+            .withStatus(EntityStatus.APPROVED);
+    var flippedTriple =
+        GlossaryTermRepository.restoredRdfEdge(
+            authoredTarget, authoredSource, flippedMetadata, types);
+    assertEquals(authoredSource, flippedTriple.getFrom());
+    assertEquals(authoredTarget, flippedTriple.getTo());
+    assertEquals("produces", flippedTriple.getRelationType());
+  }
+
+  @Test
   void detectsInversePartnersInEitherDirection() {
     RelationshipType produces = relationshipType("produces", "producedBy");
     RelationshipType producedBy = relationshipType("producedBy", "produces");

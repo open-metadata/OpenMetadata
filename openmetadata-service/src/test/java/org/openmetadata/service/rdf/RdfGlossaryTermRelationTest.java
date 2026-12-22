@@ -147,6 +147,75 @@ class RdfGlossaryTermRelationTest {
     assertTrue(graph.isEmpty());
   }
 
+  @Test
+  void replayAcceptsAuthoredTripleAfterInverseIsAdded() {
+    // Stored as (smaller, larger, customForward) authored from the larger term before
+    // customForward had an inverse; replaying the authored triple must keep it even
+    // though today's inverse no longer matches the stored label in reverse.
+    storeAuthoredRelation(smallerUuid(), largerUuid(), "customForward", largerUuid());
+    replay(
+        new RdfLiveWrite.GlossaryRelationChange(
+            largerUuid(), smallerUuid(), "customForward", false));
+    assertEquals(1, graph.size());
+    // The inverse form of the same authored relation is accepted too.
+    replay(
+        new RdfLiveWrite.GlossaryRelationChange(
+            smallerUuid(), largerUuid(), "customInverse", false));
+    assertEquals(2, graph.size());
+  }
+
+  @Test
+  void replayAcceptsAuthoredTripleForFlippedRow() {
+    // Authored as customKept with an inverse, so storage flipped the label to
+    // customInverse; the inverse was then cleared, so today's reverse check no
+    // longer matches the stored label and only the authored triple accepts it.
+    storeAuthoredRelation(smallerUuid(), largerUuid(), "customInverse", "customKept", largerUuid());
+    replay(
+        new RdfLiveWrite.GlossaryRelationChange(largerUuid(), smallerUuid(), "customKept", false));
+    assertEquals(1, graph.size());
+  }
+
+  @Test
+  void replayRejectsTripleAuthoredFromTheOtherSide() {
+    storeAuthoredRelation(smallerUuid(), largerUuid(), "customForward", smallerUuid());
+    repository.addGlossaryTermRelation(largerUuid(), smallerUuid(), "customForward");
+    assertEquals(1, graph.size());
+    replay(
+        new RdfLiveWrite.GlossaryRelationChange(
+            largerUuid(), smallerUuid(), "customForward", false));
+    assertTrue(graph.isEmpty());
+  }
+
+  private void storeAuthoredRelation(
+      final UUID storedFrom, final UUID storedTo, final String storedType, final UUID source) {
+    storeAuthoredRelation(storedFrom, storedTo, storedType, "customForward", source);
+  }
+
+  private void storeAuthoredRelation(
+      final UUID storedFrom,
+      final UUID storedTo,
+      final String storedType,
+      final String authoredType,
+      final UUID source) {
+    storedGlossaryRelations.add(
+        EntityRelationshipObject.builder()
+            .fromId(storedFrom.toString())
+            .toId(storedTo.toString())
+            .fromEntity(Entity.GLOSSARY_TERM)
+            .toEntity(Entity.GLOSSARY_TERM)
+            .relation(Relationship.RELATED_TO.ordinal())
+            .relationType(storedType)
+            .json(
+                "{\"relationType\":\""
+                    + storedType
+                    + "\",\"authoredRelationType\":\""
+                    + authoredType
+                    + "\",\"sourceTermId\":\""
+                    + source
+                    + "\"}")
+            .build());
+  }
+
   private void storeCanonicalRelation(
       final UUID source, final UUID target, final RelationshipType type) {
     final boolean swap = source.compareTo(target) > 0;
@@ -271,6 +340,7 @@ class RdfGlossaryTermRelationTest {
       types.add(customType("customForward", "urn:custom:forward", "customInverse"));
       types.add(customType("customInverse", "urn:custom:inverse", "customForward"));
       types.add(customType("noInverse", "urn:custom:without-inverse", null));
+      types.add(customType("customKept", "urn:custom:kept", null));
       types.add(apiType(API_FORWARD, "urn:custom:api-forward", API_INVERSE));
       types.add(apiType(API_INVERSE, "urn:custom:api-inverse", API_FORWARD));
       return types;
