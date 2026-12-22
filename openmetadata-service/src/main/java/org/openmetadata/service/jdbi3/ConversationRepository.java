@@ -362,8 +362,10 @@ public class ConversationRepository {
   }
 
   /**
-   * Whether the caller may read the conversation as {@link #get} reads it, without throwing (e.g. to
-   * decide which conversation change events a caller receives).
+   * Whether the caller may read the stored conversation, without throwing (e.g. to decide which
+   * conversation change events a caller receives). It applies the domain and view checks {@link
+   * #get} applies, but not its User-source rule: an activity container also holds the activity's
+   * target and domains, so the same checks cover the activity read.
    */
   public boolean canRead(
       SecurityContext securityContext, Authorizer authorizer, Conversation conversation) {

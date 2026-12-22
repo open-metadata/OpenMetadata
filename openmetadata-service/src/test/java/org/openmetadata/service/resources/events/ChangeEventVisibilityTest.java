@@ -203,6 +203,25 @@ class ChangeEventVisibilityTest {
   }
 
   @Test
+  void conversationWhoseCheckFailsIsDroppedAndThePageStillReturns() {
+    final ChangeEvent failing = conversationEvent(Entity.TABLE);
+    final ChangeEvent readable = conversationEvent(Entity.TABLE);
+    final UUID failingId = failing.getEntityId();
+    conversationReadable =
+        conversation -> {
+          if (failingId.equals(conversation.getId())) {
+            throw new IllegalStateException("policy lookup failed");
+          }
+          return true;
+        };
+
+    final List<ChangeEvent> result =
+        visibility(false, type -> true).filter(securityContext, List.of(failing, readable));
+
+    assertEquals(List.of(readable), result);
+  }
+
+  @Test
   void everyEventOfAHardDeletedEntityIsJudgedOnItsSnapshot() {
     final UUID domainA = UUID.randomUUID();
     final UUID deletedId = UUID.randomUUID();

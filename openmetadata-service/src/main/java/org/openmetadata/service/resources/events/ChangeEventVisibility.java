@@ -229,9 +229,18 @@ public class ChangeEventVisibility {
         conversation != null
             && !mayHide.test(CONVERSATION)
             && (about == null || about.getType() == null || !mayHide.test(about.getType()));
-    return unchecked
-        || (conversation != null
-            && checks.conversationAccess().canRead(securityContext, conversation));
+    return unchecked || (conversation != null && canRead(securityContext, conversation));
+  }
+
+  // A row whose check fails is hidden, not the whole page, as ViewPermissionFilter does.
+  private boolean canRead(SecurityContext securityContext, Conversation conversation) {
+    boolean readable = false;
+    try {
+      readable = checks.conversationAccess().canRead(securityContext, conversation);
+    } catch (RuntimeException e) {
+      LOG.debug("Hiding conversation change event {}: {}", conversation.getId(), e.getMessage());
+    }
+    return readable;
   }
 
   private ResourceContextInterface snapshotContext(ChangeEvent event) {
