@@ -13,21 +13,29 @@
 
 package org.openmetadata.it.architecture;
 
+import com.tngtech.archunit.core.domain.JavaAnnotation;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.it.util.SharedResourceLocks;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.service.architecture.TestGuardrailSupport;
 
 /**
@@ -42,7 +50,13 @@ class IntegrationTestArchitectureTest {
   private static final String BASE_ENTITY_IT = "org.openmetadata.it.tests.BaseEntityIT";
   private static final String SERVICE_PACKAGE = "org.openmetadata.service";
   private static final String RDF_AGENT_ENDPOINT = "/v1/rdf/sparql/agent";
+  private static final String TAG_ANNOTATION = "org.junit.jupiter.api.Tag";
+  private static final String TAGS_ANNOTATION = "org.junit.jupiter.api.Tags";
+  private static final String VALUE_ATTRIBUTE = "value";
+  private static final Set<String> RUNS_ALONE_WITH_RDF = Set.of(TestLane.RDF, TestLane.SERIAL);
   private static final String JAVA_EXTENSION = ".java";
+  private static final String SHARED_RESOURCE_LOCKS_RULE = "shared_resource_locks";
+  private static final String SERIAL_LANE_RULE = "serial_lane";
   private static final Set<String> EXCLUDED =
       Set.of(IntegrationTestArchitectureTest.class.getName());
   private static final JavaClasses CLASSES =
@@ -68,9 +82,8 @@ class IntegrationTestArchitectureTest {
   private static void collectConcurrencyRules(final Map<String, SortedSet<String>> current) {
     current.put(
         "no_thread_sleep", TestGuardrailSupport.classesCallingSleep(CLASSES, IT_NAMES, EXCLUDED));
-    current.put(
-        "no_isolated_lock",
-        TestGuardrailSupport.classesWithConcurrencyLocks(CLASSES, IT_NAMES, EXCLUDED));
+    current.put("no_isolated_lock", classesWithUnnamedLocks());
+    current.put(SHARED_RESOURCE_LOCKS_RULE, sharedResourceLockNames());
     current.put(
         "no_test_ordering",
         TestGuardrailSupport.classesWithTestOrdering(CLASSES, IT_NAMES, EXCLUDED));
@@ -89,6 +102,26 @@ class IntegrationTestArchitectureTest {
     current.put(
         "no_it_in_service_package",
         TestGuardrailSupport.classesInPackage(CLASSES, IT_NAMES, EXCLUDED, SERVICE_PACKAGE));
+    current.put(SERIAL_LANE_RULE, serialLaneClasses());
+  }
+
+  // A class fixed but left in the baseline would let its violation come back unnoticed.
+  @Test
+  void baselineListsOnlyCurrentViolations() {
+    final Map<String, SortedSet<String>> current = collectCurrentRules();
+    final SortedSet<String> stale = new TreeSet<>();
+    BASELINE.forEach(
+        (rule, entries) ->
+            entries.stream()
+                .filter(entry -> !current.getOrDefault(rule, new TreeSet<>()).contains(entry))
+                .forEach(entry -> stale.add(rule + ": " + entry)));
+    if (!stale.isEmpty()) {
+      throw new AssertionError(
+          "Baseline entries that no longer violate their rule; remove them from "
+              + BASELINE_RESOURCE
+              + ":\n  - "
+              + String.join("\n  - ", stale));
+    }
   }
 
   @Test
@@ -104,9 +137,48 @@ class IntegrationTestArchitectureTest {
   void integrationTestsDoNotAddConcurrencyLocks() {
     TestGuardrailSupport.assertNoNewViolations(
         "no_isolated_lock",
-        TestGuardrailSupport.classesWithConcurrencyLocks(CLASSES, IT_NAMES, EXCLUDED),
+        classesWithUnnamedLocks(),
         BASELINE,
-        "Isolate data with TestNamespace instead of locking the shared IT server with @Isolated, @ResourceLock, or @Execution(SAME_THREAD).");
+        "Isolate data with TestNamespace. A class that must run alone carries its TestLane tag instead of @Isolated or @Execution(SAME_THREAD); a resource a few classes share takes a SharedResourceLocks constant, never another @ResourceLock key.");
+  }
+
+  // A lock on a SharedResourceLocks constant blocks only the classes that name that resource.
+  private static SortedSet<String> classesWithUnnamedLocks() {
+    return TestGuardrailSupport.classesWithConcurrencyLocks(
+        CLASSES, IT_NAMES, EXCLUDED, namedSharedResources());
+  }
+
+  @Test
+  void sharedResourceLocksStayAClosedList() {
+    TestGuardrailSupport.assertNoNewViolations(
+        SHARED_RESOURCE_LOCKS_RULE,
+        sharedResourceLockNames(),
+        BASELINE,
+        "A new SharedResourceLocks constant lets more classes block each other. Isolate the data with TestNamespace instead; if a resource truly cannot be scoped, add its name to the baseline, which code owners review.");
+  }
+
+  private static Set<String> namedSharedResources() {
+    return lockFields()
+        .map(IntegrationTestArchitectureTest::constantValue)
+        .collect(Collectors.toUnmodifiableSet());
+  }
+
+  private static SortedSet<String> sharedResourceLockNames() {
+    return lockFields().map(Field::getName).collect(Collectors.toCollection(TreeSet::new));
+  }
+
+  private static Stream<Field> lockFields() {
+    return Arrays.stream(SharedResourceLocks.class.getDeclaredFields())
+        .filter(field -> Modifier.isStatic(field.getModifiers()))
+        .filter(field -> field.getType() == String.class);
+  }
+
+  private static String constantValue(final Field field) {
+    try {
+      return (String) field.get(null);
+    } catch (final IllegalAccessException e) {
+      throw new IllegalStateException("Cannot read SharedResourceLocks." + field.getName(), e);
+    }
   }
 
   @Test
@@ -155,19 +227,61 @@ class IntegrationTestArchitectureTest {
   }
 
   @Test
-  void rdfAgentSparqlTestsMustBeIsolated() {
-    final SortedSet<String> unisolated = new TreeSet<>();
+  void integrationTestsDoNotAddSerialLaneClasses() {
+    TestGuardrailSupport.assertNoNewViolations(
+        SERIAL_LANE_RULE,
+        serialLaneClasses(),
+        BASELINE,
+        "A SERIAL class runs alone and holds its shard while it does. Isolate its data with TestNamespace so it runs concurrently; if it truly changes server-wide state, name that state in its Javadoc and add it to the baseline, which code owners review.");
+  }
+
+  // JUnit's @Tag is inherited, so a class extending a SERIAL class runs in the serial lane too.
+  private static SortedSet<String> serialLaneClasses() {
+    return TestGuardrailSupport.collectMatching(
+        CLASSES,
+        IT_NAMES,
+        EXCLUDED,
+        javaClass -> javaClass.getEnclosingClass().isEmpty() && inheritsSerialTag(javaClass));
+  }
+
+  private static boolean inheritsSerialTag(final JavaClass javaClass) {
+    return Stream.iterate(
+            Optional.of(javaClass),
+            Optional::isPresent,
+            current -> current.get().getRawSuperclass())
+        .map(Optional::get)
+        .anyMatch(current -> laneTags(current).contains(TestLane.SERIAL));
+  }
+
+  @Test
+  void rdfAgentSparqlTestsMustRunAlone() {
+    final SortedSet<String> notAlone = new TreeSet<>();
     for (final String className : findRdfAgentSparqlTestClasses()) {
-      final JavaClass javaClass = CLASSES.get(className);
-      if (!TestGuardrailSupport.isAnnotatedWithIsolated(javaClass)) {
-        unisolated.add(className);
+      if (!laneTags(CLASSES.get(className)).containsAll(RUNS_ALONE_WITH_RDF)) {
+        notAlone.add(className);
       }
     }
     TestGuardrailSupport.assertNoNewViolations(
         "rdf_agent_sparql_requires_isolation",
-        unisolated,
+        notAlone,
         Map.of(),
-        "ITs querying /v1/rdf/sparql/agent read global RdfProjectionStateResolver readiness and must be annotated with @Isolated.");
+        "ITs querying /v1/rdf/sparql/agent read global RdfProjectionStateResolver readiness, so they run alone: tag the top-level class @Tag(TestLane.RDF) and @Tag(TestLane.SERIAL).");
+  }
+
+  private static Set<String> laneTags(final JavaClass javaClass) {
+    return javaClass.getAnnotations().stream()
+        .flatMap(IntegrationTestArchitectureTest::tagValues)
+        .collect(Collectors.toSet());
+  }
+
+  private static Stream<String> tagValues(final JavaAnnotation<?> annotation) {
+    final Object value = annotation.get(VALUE_ATTRIBUTE).orElse("");
+    return switch (annotation.getRawType().getName()) {
+      case TAG_ANNOTATION -> Stream.of(String.valueOf(value));
+      case TAGS_ANNOTATION -> Arrays.stream((Object[]) value)
+          .flatMap(tag -> tagValues((JavaAnnotation<?>) tag));
+      default -> Stream.empty();
+    };
   }
 
   private static SortedSet<String> findRdfAgentSparqlTestClasses() {

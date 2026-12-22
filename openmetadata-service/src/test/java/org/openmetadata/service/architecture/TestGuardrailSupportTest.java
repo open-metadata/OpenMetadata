@@ -32,10 +32,15 @@ import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.ResourceLocks;
+import org.junit.jupiter.api.parallel.Resources;
 import org.mockito.Mockito;
 
 class TestGuardrailSupportTest {
   private static final String OWNER = TestGuardrailSupportTest.class.getName();
+  private static final String NAMED_RESOURCE = "namedSharedResource";
 
   @Test
   void matchesAllSurefireAndFailsafeRunnableTestNames() {
@@ -77,6 +82,44 @@ class TestGuardrailSupportTest {
         Set.of(),
         TestGuardrailSupport.classesWithMutableStaticFields(
             clean, TestGuardrailSupport.SERVICE_TEST_NAME, Set.of()));
+  }
+
+  @Test
+  void aLockOnANamedSharedResourceIsAllowedAndAnyOtherLockIsNot() {
+    final JavaClasses locks =
+        new ClassFileImporter()
+            .importClasses(
+                NamedLockFixtureTest.class,
+                UnnamedLockFixtureTest.class,
+                GlobalLockFixtureTest.class);
+    final Set<String> named = Set.of(NAMED_RESOURCE);
+
+    assertEquals(
+        Set.of(OWNER),
+        TestGuardrailSupport.classesWithConcurrencyLocks(
+            new ClassFileImporter().importClasses(UnnamedLockFixtureTest.class),
+            TestGuardrailSupport.SERVICE_TEST_NAME,
+            Set.of(),
+            named));
+    assertEquals(
+        Set.of(),
+        TestGuardrailSupport.classesWithConcurrencyLocks(
+            new ClassFileImporter().importClasses(NamedLockFixtureTest.class),
+            TestGuardrailSupport.SERVICE_TEST_NAME,
+            Set.of(),
+            named));
+    assertEquals(
+        Set.of(OWNER),
+        TestGuardrailSupport.classesWithConcurrencyLocks(
+            new ClassFileImporter().importClasses(GlobalLockFixtureTest.class),
+            TestGuardrailSupport.SERVICE_TEST_NAME,
+            Set.of(),
+            named));
+    assertEquals(
+        Set.of(OWNER),
+        TestGuardrailSupport.classesWithConcurrencyLocks(
+            locks, TestGuardrailSupport.SERVICE_TEST_NAME, Set.of()),
+        "without named resources every lock counts");
   }
 
   @Test
@@ -170,6 +213,15 @@ class TestGuardrailSupportTest {
 
   @Execution(ExecutionMode.SAME_THREAD)
   static class SameThreadFixtureTest {}
+
+  @ResourceLock(value = NAMED_RESOURCE, mode = ResourceAccessMode.READ)
+  static class NamedLockFixtureTest {}
+
+  @ResourceLock("unnamed")
+  static class UnnamedLockFixtureTest {}
+
+  @ResourceLocks({@ResourceLock(NAMED_RESOURCE), @ResourceLock(Resources.GLOBAL)})
+  static class GlobalLockFixtureTest {}
 
   @Isolated
   @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
