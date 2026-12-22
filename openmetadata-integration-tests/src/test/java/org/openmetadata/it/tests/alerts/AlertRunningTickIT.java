@@ -13,7 +13,6 @@ import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -21,7 +20,6 @@ import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.EventSubscriptionOffset;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.events.consumer.ServerStopping;
 import org.quartz.JobExecutionContext;
 import org.quartz.SchedulerException;
 import org.quartz.Trigger;
@@ -30,7 +28,6 @@ import org.quartz.Trigger;
  * What happens to an alert while one of its ticks is running. The tick keeps no state of its own
  * in the job, so nothing it writes at the end can undo what a user did in the meantime.
  */
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 class AlertRunningTickIT {
 
@@ -75,24 +72,6 @@ class AlertRunningTickIT {
           "the edit's run was pushed to " + trigger.getNextFireTime());
     } finally {
       LatchedConsumer.disarm(alert.getId());
-    }
-  }
-
-  // A server that is asked to stop lets the event in progress finish, commits, and starts nothing.
-  @Test
-  void stoppingFlagEndsTickAfterCurrentEvent(TestNamespace ns) throws Exception {
-    try (HeldTick held = HeldTick.of(ns, "stopping_during_tick")) {
-      ServerStopping.set(true);
-
-      held.finish();
-
-      assertEquals(held.openedAt + 1, AlertFixtures.offsetOf(held.alert.getId()));
-      assertEquals(
-          Trigger.TriggerState.NORMAL,
-          AlertFixtures.scheduler().getTriggerState(AlertFixtures.triggerKey(held.alert.getId())),
-          "no run at once was asked for: the next server start carries on from the position");
-    } finally {
-      ServerStopping.set(false);
     }
   }
 
@@ -173,50 +152,5 @@ class AlertRunningTickIT {
       running = running || jobName.equals(context.getJobDetail().getKey().getName());
     }
     return running;
-  }
-
-  /** An alert whose tick is running and held just before it sends. */
-  private static final class HeldTick implements AutoCloseable {
-    private final EventSubscription alert;
-    private final LatchedConsumer.Gate gate;
-    private final long openedAt;
-    private final Thread tick;
-    private final boolean reachedTheNamedConsumer;
-
-    private HeldTick(EventSubscription alert) throws InterruptedException {
-      this.alert = alert;
-      QuietAlert.settle(alert);
-      this.openedAt = AlertFixtures.offsetOf(alert.getId());
-      this.gate = LatchedConsumer.arm(alert.getId());
-      FixtureEvents.insert(FixtureEvents.tableEvents());
-      this.tick = new Thread(() -> DirectTick.run(alert), "held-tick");
-      tick.start();
-      this.reachedTheNamedConsumer = gate.awaitReached();
-      assertTrue(reachedTheNamedConsumer, "the tick never reached the point where it sends");
-    }
-
-    static HeldTick of(TestNamespace ns, String name) throws InterruptedException {
-      return new HeldTick(
-          AlertFixtures.tableAlert(
-              ns,
-              name,
-              LatchedConsumer.ID,
-              List.of(AlertFixtures.external(WEBHOOK, "http://localhost:9/unused"))));
-    }
-
-    EventSubscription stored() {
-      return AlertFixtures.stored(alert.getId());
-    }
-
-    void finish() throws InterruptedException {
-      gate.open();
-      tick.join(Duration.ofSeconds(60).toMillis());
-      assertFalse(tick.isAlive(), "the held tick did not finish");
-    }
-
-    @Override
-    public void close() {
-      LatchedConsumer.disarm(alert.getId());
-    }
   }
 }

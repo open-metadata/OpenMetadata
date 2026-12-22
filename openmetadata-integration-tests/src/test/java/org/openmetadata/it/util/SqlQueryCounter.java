@@ -7,6 +7,7 @@ import java.util.function.Predicate;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
 import org.jdbi.v3.core.statement.StatementContext;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 
 /** Counts matching SQL statements via a thread-safe multiplexed {@link SqlLogger}. */
@@ -44,6 +45,17 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
    */
   public static SqlQueryCounter forRequests(final Jdbi jdbi, final String fragment) {
     return forRequests(jdbi, fragment, EXCLUDING_SUBJECT_CACHE_RELOADS);
+  }
+
+  /** As {@link #forRequests(Jdbi, String)}, on the server's own {@link Jdbi} (R2c). */
+  public static SqlQueryCounter forRequests(final String fragment) {
+    return forRequests(Entity.getJdbi(), fragment);
+  }
+
+  /** As {@link #forRequests(Jdbi, String, Predicate)}, on the server's own {@link Jdbi} (R2c). */
+  public static SqlQueryCounter forRequests(
+      final String fragment, final Predicate<StatementContext> statement) {
+    return forRequests(Entity.getJdbi(), fragment, statement);
   }
 
   /**
