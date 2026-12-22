@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SERVICE_INGESTION_PIPELINE_TYPES } from '../../../constants/Services.constant';
 import { TabSpecificField } from '../../../enums/entity.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
@@ -49,6 +49,7 @@ interface LastRunEvent {
 }
 
 const RUN_HISTORY_LIMIT = 100;
+const COMPLETION_STATUS_RETRY_DELAYS_MS = [500, 1500];
 const TERMINAL_PIPELINE_STATES = new Set([
   PipelineState.Success,
   PipelineState.PartialSuccess,
@@ -365,11 +366,11 @@ const mergePipelineProgress = (
  * agents live via one service-scoped SSE connection
  * (`/services/ingestionPipelines/progress/service/{serviceType}/{serviceFqn}/stream`).
  * The backend replays active-run snapshots on connect and pushes every
- * subsequent ProgressUpdate, so no polling is needed.
+ * subsequent ProgressUpdate.
  *
- * Database Auto Classification reconciles terminal verdicts from pipeline status.
- * Other agents reconcile once all
- * running agents have finished.
+ * Database Auto Classification reconciles terminal verdicts from pipeline status,
+ * with bounded retries when completion is unconfirmed. Other agents reconcile
+ * once all running agents have finished.
  */
 export const useMetadataAgents = (
   pipelines: IngestionPipeline[],
@@ -382,6 +383,12 @@ export const useMetadataAgents = (
   const [discoveredCount, setDiscoveredCount] = useState(0);
   const agentsRef = useRef(agents);
   agentsRef.current = agents;
+  const serviceScope = useMemo(
+    () => ({ serviceCategory, serviceFqn }),
+    [serviceCategory, serviceFqn]
+  );
+  const serviceScopeRef = useRef(serviceScope);
+  serviceScopeRef.current = serviceScope;
 
   const discoveredPipelinesRef = useRef<Map<string, IngestionPipeline>>(
     new Map()
@@ -437,6 +444,25 @@ export const useMetadataAgents = (
     setAgents(nextAgents);
   }, []);
 
+  const getCurrentAttemptAgent = useCallback(
+    (fqn: string, terminalEvent: LastRunEvent) => {
+      if (
+        !isMountedRef.current ||
+        serviceScopeRef.current !== serviceScope ||
+        !terminalEvent.live ||
+        lastRunEventRef.current.get(fqn) !== terminalEvent
+      ) {
+        return;
+      }
+
+      return agentsRef.current.find(
+        (agent) =>
+          agent.fqn === fqn && agent.currentRunId === terminalEvent.runId
+      );
+    },
+    [serviceScope]
+  );
+
   const refetchAgent = useCallback(
     async (fqn: string, terminalEvent?: LastRunEvent) => {
       try {
@@ -451,12 +477,8 @@ export const useMetadataAgents = (
 
           return;
         }
-        const current = agentsRef.current.find((agent) => agent.fqn === fqn);
-        if (
-          !terminalEvent.live ||
-          lastRunEventRef.current.get(fqn) !== terminalEvent ||
-          current?.currentRunId !== terminalEvent.runId
-        ) {
+        const current = getCurrentAttemptAgent(fqn, terminalEvent);
+        if (!current) {
           return;
         }
         const status = getTerminalStatus(
@@ -480,7 +502,7 @@ export const useMetadataAgents = (
         // A terminal stream event can precede the persisted status or its availability.
       }
     },
-    [replaceAgent, serviceCategory]
+    [getCurrentAttemptAgent, replaceAgent, serviceCategory]
   );
 
   const syncCompletedAgents = useCallback(() => {
@@ -549,16 +571,39 @@ export const useMetadataAgents = (
       replaceAgent(next);
 
       if (isClassification && isTerminal) {
-        void refetchAgent(event.pipelineFqn, nextRunEvent).then(() => {
+        void refetchAgent(event.pipelineFqn, nextRunEvent).then(async () => {
           nextRunEvent.blocksCompletedRefresh = false;
           syncCompletedAgents();
+          if (nextRunEvent.updateType !== ProgressUpdateType.PipelineComplete) {
+            return;
+          }
+
+          const isCompletionUnconfirmed = () =>
+            getCurrentAttemptAgent(event.pipelineFqn, nextRunEvent)?.status ===
+            'none';
+          for (const delay of COMPLETION_STATUS_RETRY_DELAYS_MS) {
+            if (!isCompletionUnconfirmed()) {
+              return;
+            }
+            await new Promise<void>((resolve) => setTimeout(resolve, delay));
+            if (!isCompletionUnconfirmed()) {
+              return;
+            }
+            await refetchAgent(event.pipelineFqn, nextRunEvent);
+          }
         });
       } else if (isTerminal) {
         completedThisSessionRef.current.add(event.pipelineFqn);
         syncCompletedAgents();
       }
     },
-    [replaceAgent, syncCompletedAgents, refetchAgent, serviceCategory]
+    [
+      getCurrentAttemptAgent,
+      replaceAgent,
+      syncCompletedAgents,
+      refetchAgent,
+      serviceCategory,
+    ]
   );
 
   useServiceProgressStream({

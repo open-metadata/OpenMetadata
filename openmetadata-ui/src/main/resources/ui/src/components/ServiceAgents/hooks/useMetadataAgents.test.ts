@@ -335,6 +335,10 @@ describe('classification status reconciliation', () => {
 
   beforeEach(() => jest.clearAllMocks());
 
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   it('resets progress and stale errors on same-run discovery without fetching status', () => {
     const { result } = renderAgentsHook([pipeline()]);
     act(() => {
@@ -454,7 +458,8 @@ describe('classification status reconciliation', () => {
     expect(result.current.agents[0]).toMatchObject({ status: 'stopped' });
   });
 
-  it('uses one terminal read and preserves counts without inferring a verdict', async () => {
+  it('bounds completion retries and preserves counts if the verdict remains unavailable', async () => {
+    jest.useFakeTimers();
     mockGetIngestionPipelineByFqn.mockRejectedValue(new Error('unavailable'));
     const { result } = renderAgentsHook([
       pipeline(),
@@ -466,6 +471,12 @@ describe('classification status reconciliation', () => {
     });
 
     expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5_000);
+    });
+
+    expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(3);
     expect(result.current.agents[0]).toMatchObject({
       status: 'none',
       assets: 100,
@@ -473,6 +484,95 @@ describe('classification status reconciliation', () => {
     });
     expect(result.current.agents[1].status).toBe('running');
   });
+
+  it.each(['failed read', 'late status row'])(
+    'recovers the final verdict after a %s',
+    async (firstRead) => {
+      jest.useFakeTimers();
+      if (firstRead === 'failed read') {
+        mockGetIngestionPipelineByFqn.mockRejectedValueOnce(
+          new Error('unavailable')
+        );
+      } else {
+        mockGetIngestionPipelineByFqn.mockResolvedValueOnce(pipeline());
+      }
+      mockGetIngestionPipelineByFqn.mockResolvedValueOnce(
+        pipeline('run-1', PipelineState.PartialSuccess, 97)
+      );
+      const { result } = renderAgentsHook([pipeline()]);
+
+      await act(async () => {
+        emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(5_000);
+      });
+
+      expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(2);
+      expect(result.current.agents[0]).toMatchObject({
+        status: 'partial',
+        assets: 97,
+        recentRuns: [{ id: 'run-1', status: 'partial' }],
+      });
+    }
+  );
+
+  it('stops retrying completion when a replacement starts with the same run ID', async () => {
+    jest.useFakeTimers();
+    mockGetIngestionPipelineByFqn.mockRejectedValueOnce(
+      new Error('unavailable')
+    );
+    mockGetIngestionPipelineByFqn.mockResolvedValue(
+      pipeline('run-1', PipelineState.PartialSuccess, 97)
+    );
+    const { result } = renderAgentsHook([pipeline()]);
+    await act(async () => {
+      emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+    });
+    act(() => {
+      emit(ProgressUpdateType.Discovery, 102, 'run-1', 0);
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5_000);
+    });
+
+    expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(1);
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'running',
+      assets: 0,
+      currentRunId: 'run-1',
+    });
+  });
+
+  it.each([false, true])(
+    'stops retrying completion after switching services (returning: %s)',
+    async (returnsToService) => {
+      jest.useFakeTimers();
+      mockGetIngestionPipelineByFqn.mockRejectedValue(new Error('unavailable'));
+      const pipelines = [pipeline()];
+      const { rerender } = renderHook(
+        ({ serviceFqn }) =>
+          useMetadataAgents(
+            pipelines,
+            ServiceCategory.DATABASE_SERVICES,
+            serviceFqn
+          ),
+        { initialProps: { serviceFqn: 'testSnowflake' } }
+      );
+      await act(async () => {
+        emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+      });
+      rerender({ serviceFqn: 'otherService' });
+      if (returnsToService) {
+        rerender({ serviceFqn: 'testSnowflake' });
+      }
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(5_000);
+      });
+
+      expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it.each([PipelineState.Running, PipelineState.Queued])(
     'shows unavailable for an unconfirmed terminal status %s',
@@ -868,6 +968,7 @@ describe('classification status reconciliation', () => {
   it.each(['unavailable', 'wrong run', 'running', 'queued'])(
     'keeps a terminal parent status when the targeted read returns %s',
     async (reply) => {
+      jest.useFakeTimers();
       const read = holdStatusRead();
       const { result, rerender } = renderAgentsHook([pipeline()]);
       act(() => {
@@ -892,8 +993,10 @@ describe('classification status reconciliation', () => {
             reply === 'running' ? PipelineState.Running : PipelineState.Queued;
           read.resolve(pipeline('run-1', state, 10));
         }
+        await jest.advanceTimersByTimeAsync(5_000);
       });
 
+      expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(1);
       expect(result.current.agents[0]).toMatchObject({
         currentRunId: 'run-1',
         status: 'partial',
