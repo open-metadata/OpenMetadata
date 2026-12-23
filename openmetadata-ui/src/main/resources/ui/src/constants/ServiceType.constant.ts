@@ -176,7 +176,6 @@ export const BETA_SERVICES = [
   DatabaseServiceType.SapSuccessFactors,
   MetadataServiceType.Purview,
   DatabaseServiceType.BurstIQ,
-  DatabaseServiceType.StarRocks,
   DriveServiceType.SharePoint,
   DatabaseServiceType.Informix,
   DatabaseServiceType.MicrosoftAccess,
