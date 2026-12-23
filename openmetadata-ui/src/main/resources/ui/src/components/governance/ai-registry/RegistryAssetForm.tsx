@@ -11,21 +11,26 @@
  *  limitations under the License.
  */
 import {
+  Accordion,
+  AccordionHeader,
+  AccordionItem,
+  AccordionPanel,
+  Alert,
   Box,
   Button,
+  FeaturedIcon,
   FieldTypes,
   getField,
+  Grid,
   HookForm,
   TextArea,
+  Typography,
 } from '@openmetadata/ui-core-components';
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-} from '@openmetadata/ui-core-components/icons';
+import { CheckCircle } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
+import type { TFunction } from 'i18next';
 import { pick } from 'lodash';
-import { Fragment, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { REGISTRY_RESOURCES } from '../../../constants/aiRegistryPermissions.constants';
@@ -35,6 +40,7 @@ import { useRegistryCreateTypes } from '../../../hooks/governance/useRegistryCre
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import {
   createRegistryAsset,
+  getRegistryAsset,
   patchRegistryAsset,
   RegistryAsset,
   RegistryAssetType,
@@ -42,10 +48,12 @@ import {
 } from '../../../rest/aiRegistryAPI';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast } from '../../../utils/ToastUtils';
+import ConfirmationModal from '../../Modals/ConfirmationModal/ConfirmationModal';
 import RegistryAssetField from './RegistryAssetField';
 import {
   IDENTITY_FIELDS,
   REGISTRY_TYPE_LABELS,
+  REGISTRY_TYPE_STYLES,
   SKILL_GIT_FIELDS,
 } from './RegistryAssetForm.constants';
 import type {
@@ -61,19 +69,41 @@ import {
   getRegistryFormDefaults,
   getRegistrySteps,
   hasRegistryEditAccess,
-  hasRegistryReviewers,
   initialRegistryType,
+  inlineTypeName,
   registryDefaultKind,
   registryFieldName,
   registryIsAgent,
   registryKindDefaults,
+  registrySummaryValue,
   selectedDomainFqns,
+  toRegistryId,
 } from './RegistryAssetForm.utils';
 import RegistryIntakeDialog from './RegistryIntakeDialog';
+import RegistryIntakeFooter from './RegistryIntakeFooter';
 import RegistryIntakeSummary from './RegistryIntakeSummary';
 import RegistryPackageFields from './RegistryPackageFields';
+import RegistryPromptVariables from './RegistryPromptVariables';
 import RegistrySkillSource from './RegistrySkillSource';
 import { useDomainScopedDataProducts } from './useRegistryReferences';
+
+type Kind = RegistryAssetType | 'agent';
+
+// These types are saved under their name alone, so a taken name can be caught on the first step.
+const NAME_IS_FQN: Set<RegistryAssetType> = new Set([
+  'aiApplication',
+  'promptTemplate',
+  'aiSkill',
+]);
+
+const registryDialogTitle = (
+  t: TFunction,
+  typeName: string,
+  asset?: RegistryAsset
+) =>
+  asset
+    ? t('label.edit-entity', { entity: asset.displayName || asset.name })
+    : t('label.add-entity', { entity: inlineTypeName(typeName) });
 
 export default function RegistryAssetForm({
   asset,
@@ -89,17 +119,25 @@ export default function RegistryAssetForm({
   );
   const [step, setStep] = useState(0);
   const [created, setCreated] = useState<RegistryAsset>();
+  const [sent, setSent] = useState<RegistryAsset>();
+  const [sendFailed, setSendFailed] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string | number>>(new Set());
   const [reviewNote, setReviewNote] = useState('');
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const defaultKind = registryDefaultKind(type, asset, initialType);
+  const kindOption = (id: Kind) => ({
+    id,
+    label: t(`label.${REGISTRY_TYPE_LABELS[id]}`),
+    icon: REGISTRY_TYPE_STYLES[id].icon,
+  });
   const form = useForm<RegistryValues>({
+    // Re-checks a field as it changes once it has an error, so a fixed answer clears it.
+    mode: 'onChange',
     defaultValues: {
       ...getRegistryFormDefaults(type, asset),
-      assetKind: {
-        id: defaultKind,
-        label: t(`label.${REGISTRY_TYPE_LABELS[defaultKind]}`),
-      },
+      assetKind: kindOption(defaultKind),
       ...registryKindDefaults(initialType),
     },
   });
@@ -119,29 +157,34 @@ export default function RegistryAssetForm({
   const editable = asset
     ? hasRegistryEditAccess(type, permissions)
     : allowedTypes.includes(type);
-  const kind = form.watch('assetKind') as { id: RegistryAssetType | 'agent' };
+  const kind = form.watch('assetKind') as { id: Kind };
   const isAgent = registryIsAgent(type, kind.id, form.watch('applicationType'));
   const domainFqns = selectedDomainFqns({ domains: form.watch('domains') });
   useDomainScopedDataProducts(form, type, domainFqns, permissions, asset);
   const steps = getRegistrySteps(type, isAgent, metadataOnly);
   const final = step === steps.length - 1;
   const current = steps[step];
-  const kindOption = (id: RegistryAssetType | 'agent') => ({
-    id,
-    label: t(`label.${REGISTRY_TYPE_LABELS[id]}`),
-  });
-  const setKind = (selected: RegistryAssetType | 'agent') => {
+  const shownKind: Kind = isAgent ? 'agent' : type;
+  const typeName = t(`label.${REGISTRY_TYPE_LABELS[shownKind]}`);
+  const allowSubmit = !asset && canRequestReview;
+  const uploadMode = form.watch('uploadMode');
+  const packageName = form.watch('uploadedPackageName');
+  const displayName = form.watch('displayName');
+  const { errors, isDirty } = form.formState;
+
+  const setKind = (selected: Kind) => {
     const next = selected === 'agent' ? 'aiApplication' : selected;
     if (!allowedTypes.includes(next)) {
       return;
     }
+    const agentType = {
+      id: ApplicationType.Agent,
+      label: ApplicationType.Agent,
+    };
     if (next === type) {
       form.setValue('assetKind', kindOption(selected));
       if (selected === 'agent') {
-        form.setValue('applicationType', {
-          id: ApplicationType.Agent,
-          label: ApplicationType.Agent,
-        });
+        form.setValue('applicationType', agentType);
       } else if (isAgent) {
         form.setValue('applicationType', null);
       }
@@ -160,174 +203,155 @@ export default function RegistryAssetForm({
       ...getRegistryFormDefaults(next),
       ...common,
       assetKind: kindOption(selected),
-      ...(selected === 'agent'
-        ? {
-            applicationType: {
-              id: ApplicationType.Agent,
-              label: ApplicationType.Agent,
-            },
-          }
-        : {}),
+      ...(selected === 'agent' ? { applicationType: agentType } : {}),
     });
   };
-  const uploadMode = form.watch('uploadMode');
-  const packageName = form.watch('uploadedPackageName');
-  const needsPackage =
-    current.label === 'source-and-usage' && uploadMode && !packageName;
+
+  const stepFields = (index: number) => [
+    ...steps[index].fields,
+    ...(steps[index].more?.fields ?? []),
+  ];
+  const errorCount = stepFields(step).filter(
+    (field) => errors[registryFieldName(field)]
+  ).length;
+
+  const nameTaken = async () => {
+    if (asset || created || !NAME_IS_FQN.has(type)) {
+      return false;
+    }
+    try {
+      await getRegistryAsset(type, toRegistryId(displayName), 'id');
+
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const nextStep = async () => {
-    if (needsPackage) {
+    if (current.label === 'skill' && uploadMode && !packageName) {
       return;
     }
-    if (await form.trigger(current.fields.map(registryFieldName))) {
-      setStep(step + 1);
+    const valid = await form.trigger(stepFields(step).map(registryFieldName));
+    const more = current.more;
+    if (
+      more &&
+      more.fields.some(
+        (field) => form.getFieldState(registryFieldName(field)).error
+      )
+    ) {
+      setExpanded(new Set([...expanded, more.label]));
     }
+    if (!valid) {
+      return;
+    }
+    if (step === 0 && (await nameTaken())) {
+      form.setError('displayName', {
+        message: t('message.registry-name-taken'),
+      });
+
+      return;
+    }
+    setStep(step + 1);
   };
-  const finish = (saved: RegistryAsset) => {
-    onSaved(type, saved);
-    onClose();
+
+  const persist = async (values: RegistryValues) => {
+    if (!asset) {
+      const saved =
+        created ??
+        (await createRegistryAsset(
+          type,
+          buildRegistryCreate(type, {
+            ...values,
+            name: toRegistryId(values.displayName),
+          })
+        ));
+      setCreated(saved);
+
+      return saved;
+    }
+    const patch = buildRegistryPatch(
+      type,
+      asset,
+      metadataOnly
+        ? pick(values, IDENTITY_FIELDS.map(registryFieldName))
+        : values
+    );
+
+    return patch.length
+      ? patchRegistryAsset(type, asset.id, patch, asset.version)
+      : asset;
   };
+
+  const requestReview = async (saved: RegistryAsset) => {
+    const access = getDerivedPermissionFlags(
+      await getEntityPermission(REGISTRY_RESOURCES[type], saved.id),
+      saved.deleted
+    );
+    if (!canRequestRegistryReview(type, access)) {
+      showErrorToast(t('message.no-permission-for-action'));
+
+      return;
+    }
+    const reviewed = await transitionRegistryAsset(
+      type,
+      saved.id,
+      'submitForReview',
+      reviewNote,
+      saved.version
+    );
+    onSaved(type, reviewed);
+    setSent(reviewed);
+  };
+
   const save = async (submit: boolean) => {
     if (saving.current || !editable || !final) {
       return;
     }
+    if (submit && !(await form.trigger('reviewers'))) {
+      return;
+    }
     saving.current = true;
     setBusy(true);
+    setSendFailed(false);
     try {
-      const values = form.getValues();
-      let saved: RegistryAsset;
-      if (asset) {
-        const patch = buildRegistryPatch(
-          type,
-          asset,
-          metadataOnly
-            ? pick(values, IDENTITY_FIELDS.map(registryFieldName))
-            : values
-        );
-        saved = patch.length
-          ? await patchRegistryAsset(type, asset.id, patch, asset.version)
-          : asset;
-      } else {
-        saved =
-          created ??
-          (await createRegistryAsset(type, buildRegistryCreate(type, values)));
-        setCreated(saved);
-      }
+      const saved = await persist(form.getValues());
       if (submit) {
-        const access = getDerivedPermissionFlags(
-          await getEntityPermission(REGISTRY_RESOURCES[type], saved.id),
-          saved.deleted
-        );
-        if (!canRequestRegistryReview(type, access)) {
-          showErrorToast(t('message.no-permission-for-action'));
-
-          return;
-        }
-        saved = await transitionRegistryAsset(
-          type,
-          saved.id,
-          'submitForReview',
-          reviewNote,
-          saved.version
-        );
+        await requestReview(saved);
+      } else {
+        onSaved(type, saved);
+        onClose();
       }
-      finish(saved);
     } catch (error) {
-      showErrorToast(error as AxiosError);
+      setSendFailed(submit);
+      if (!submit) {
+        showErrorToast(error as AxiosError);
+      }
     } finally {
       saving.current = false;
       setBusy(false);
     }
   };
-  const close = () => {
-    if (!saving.current) {
-      if (created) {
-        finish(created);
-      } else {
-        onClose();
-      }
-    }
-  };
-  const kinds = allowedTypes.flatMap(
-    (item): Array<RegistryAssetType | 'agent'> =>
-      item === 'aiApplication' ? [item, 'agent'] : [item]
-  );
-  const hasReviewers = hasRegistryReviewers({
-    reviewers: form.watch('reviewers'),
-  });
-  const summary = form.getValues();
-  const allowSubmit = !asset && canRequestReview;
-  const renderSaveActions = () => (
-    <>
-      {!created && (
-        <Button
-          color={asset ? 'primary' : 'secondary'}
-          isDisabled={!editable || busy}
-          onPress={() => save(false)}>
-          {t(asset ? 'label.save' : 'label.save-as-draft')}
-        </Button>
-      )}
-      {allowSubmit && (
-        <Button
-          iconLeading={Check}
-          isDisabled={!editable || !hasReviewers}
-          isLoading={busy}
-          onPress={() => save(true)}>
-          {t('label.submit-for-review')}
-        </Button>
-      )}
-    </>
-  );
-  const renderFooter = () => (
-    <>
-      <Button
-        className="tw:mr-auto"
-        color="link-color"
-        isDisabled={busy}
-        onPress={close}>
-        {t(created ? 'label.close' : 'label.cancel')}
-      </Button>
-      {step > 0 && !created && (
-        <Button
-          color="secondary"
-          iconLeading={ArrowLeft}
-          isDisabled={busy}
-          onPress={() => setStep(step - 1)}>
-          {t('label.back')}
-        </Button>
-      )}
-      {final ? (
-        renderSaveActions()
-      ) : (
-        <Button
-          iconTrailing={ArrowRight}
-          isDisabled={!editable || needsPackage}
-          onPress={nextStep}>
-          {t('label.continue-intake')}
-        </Button>
-      )}
-    </>
-  );
-  const statusMessage = () => {
-    if (!editable) {
-      return t(
-        permissions.isLoading && asset
-          ? 'label.loading'
-          : 'message.no-permission-for-action'
-      );
-    }
-    if (created) {
-      return t('message.registry-draft-saved');
-    }
-    if (final && allowSubmit && !hasReviewers) {
-      return t('message.registry-reviewer-required');
-    }
 
-    return undefined;
+  const close = () => {
+    if (saving.current) {
+      return;
+    }
+    if (created && !sent) {
+      onSaved(type, created);
+    }
+    if (!sent && !created && isDirty) {
+      setDiscarding(true);
+    } else {
+      onClose();
+    }
   };
+
   const editDisabled = (field: RegistryField) =>
     !editable ||
     Boolean(asset && !canEditRegistryField(field, permissions)) ||
     Boolean(asset && field.path === 'applicationType' && kind.id === 'agent');
+
   const renderControl = (field: RegistryField) => {
     const disabled = editDisabled(field);
     if (field.path === 'source.type') {
@@ -348,12 +372,21 @@ export default function RegistryAssetForm({
         />
       );
     }
+    if (field.kind === 'variables') {
+      return <RegistryPromptVariables disabled={disabled} form={form} />;
+    }
 
     return (
       <RegistryAssetField
+        control={form.control}
         disabled={disabled}
         domainFqns={domainFqns}
         field={field}
+        idHint={
+          field.path === 'displayName'
+            ? asset?.name ?? toRegistryId(displayName)
+            : undefined
+        }
         type={type}
         onChoiceChange={
           !asset && field.path === 'applicationType'
@@ -369,14 +402,20 @@ export default function RegistryAssetForm({
       />
     );
   };
+
+  const kinds = allowedTypes.flatMap((item): Kind[] =>
+    item === 'aiApplication' ? ['agent', item] : [item]
+  );
+  // Editing shows the asset's own type even when this user cannot create that type.
+  const kindChoices: Kind[] = asset ? [defaultKind] : kinds;
   const renderAssetType = () =>
     getField({
       name: 'assetKind',
       type: FieldTypes.SELECT,
       label: t('label.asset-type'),
       props: {
-        isDisabled: Boolean(asset),
-        options: kinds.map(kindOption),
+        isDisabled: Boolean(asset || created),
+        options: kindChoices.map(kindOption),
         onSelectionChange: (key) => {
           const selected = kinds.find((id) => id === key);
           if (selected) {
@@ -385,102 +424,224 @@ export default function RegistryAssetForm({
         },
       },
     });
-  const sourceType = form.watch('source_type');
-  const renderFields = () => (
-    <div className="registry-intake-fields">
-      {current.fields.map((field) => {
-        const name = registryFieldName(field);
-        if (!asset && field.path === 'reviewers') {
-          return null;
-        }
-        if (
-          SKILL_GIT_FIELDS.includes(field) &&
-          (sourceType?.id === 'Git' || !summary[name] || uploadMode)
-        ) {
-          return null;
-        }
-        if (uploadMode && ['files', 'instructions'].includes(field.path)) {
-          return null;
-        }
 
-        return (
-          <Fragment key={field.path}>
-            <div data-field={field.path} data-kind={field.kind}>
-              {renderControl(field)}
-            </div>
-            {field.path === 'name' && (
-              <div data-field="assetKind">{renderAssetType()}</div>
-            )}
-          </Fragment>
-        );
-      })}
-    </div>
+  const shown = (field: RegistryField) =>
+    !SKILL_GIT_FIELDS.includes(field) &&
+    !(uploadMode && ['files', 'instructions'].includes(field.path));
+
+  const renderGrid = (fields: RegistryField[]) => (
+    <Grid colGap="4" rowGap="5">
+      {step === 0 && <Grid.Item span={12}>{renderAssetType()}</Grid.Item>}
+      {fields.filter(shown).map((field) => (
+        <Grid.Item
+          data-field={field.path}
+          key={field.path}
+          span={
+            field.half || (step === 0 && field.path === 'displayName') ? 12 : 24
+          }>
+          {renderControl(field)}
+        </Grid.Item>
+      ))}
+    </Grid>
   );
-  const message = statusMessage();
 
-  const title = asset
-    ? t('label.edit-entity', { entity: asset.displayName || asset.name })
-    : t('label.register-ai-asset');
-  const renderReview = () => {
-    const skillRegistration = !asset && type === 'aiSkill';
-    const reviewerField =
-      !asset && !created
-        ? IDENTITY_FIELDS.find((field) => field.path === 'reviewers')
-        : undefined;
-    const fields = steps
-      .flatMap((item) => item.fields)
-      .filter((field) => field !== reviewerField);
+  const renderMore = () => {
+    const more = current.more;
+    if (!more) {
+      return null;
+    }
+    const labels = more.fields
+      .filter(shown)
+      .map((field) => t(`label.${field.label}`))
+      .join(', ');
 
     return (
-      <Box direction="col" gap={skillRegistration ? 0 : 1}>
-        <RegistryIntakeSummary
-          fields={fields}
-          kind={isAgent ? 'agent' : type}
-          skillRegistration={skillRegistration}
-          values={summary}
-        />
-        {(allowSubmit || reviewerField) && (
-          <div className="registry-intake-review-fields">
-            {allowSubmit && (
-              <TextArea
-                className="registry-intake-note"
-                hint={t('message.registry-review-note-hint')}
-                isDisabled={busy}
-                label={t('label.notes-for-the-reviewer')}
-                placeholder={t('message.registry-review-note-placeholder')}
-                rows={2}
-                size="sm"
-                value={reviewNote}
-                onChange={setReviewNote}
-              />
-            )}
-            {reviewerField && renderControl(reviewerField)}
-          </div>
-        )}
-      </Box>
+      <Accordion
+        expandedKeys={expanded}
+        onExpandedChange={(keys) => setExpanded(new Set(keys))}>
+        <AccordionItem id={more.label}>
+          <AccordionHeader>
+            <Box align="baseline" gap={2} wrap="wrap">
+              <Typography size="text-sm" weight="semibold">
+                {t(`label.${more.label}`)}
+              </Typography>
+              <Typography color="secondary" size="text-xs" weight="regular">
+                {t('message.registry-optional-fields', { fields: labels })}
+              </Typography>
+            </Box>
+          </AccordionHeader>
+          <AccordionPanel>{renderGrid(more.fields)}</AccordionPanel>
+        </AccordionItem>
+      </Accordion>
     );
   };
 
-  return (
-    <RegistryIntakeDialog
+  const reviewerField = IDENTITY_FIELDS.find(
+    (field) => field.path === 'reviewers'
+  ) as RegistryField;
+  const renderReview = () => (
+    <Box direction="col" gap={5}>
+      {sendFailed && (
+        <Alert title={t('message.registry-send-failed')} variant="error" />
+      )}
+      {(allowSubmit || asset) && (
+        <RegistryAssetField
+          control={form.control}
+          disabled={editDisabled(reviewerField)}
+          field={{ ...reviewerField, required: allowSubmit }}
+          type={type}
+        />
+      )}
+      {allowSubmit && (
+        <TextArea
+          isDisabled={busy}
+          label={t('label.note-for-the-reviewers')}
+          placeholder={t('message.registry-review-note-placeholder')}
+          rows={2}
+          value={reviewNote}
+          onChange={setReviewNote}
+        />
+      )}
+      <RegistryIntakeSummary
+        steps={steps.slice(0, -1)}
+        values={form.getValues()}
+        onEdit={setStep}
+      />
+    </Box>
+  );
+
+  const renderSent = () => (
+    <Box align="center" className="tw:py-6" direction="col" gap={4}>
+      <FeaturedIcon
+        color="success"
+        icon={CheckCircle}
+        size="lg"
+        theme="light"
+      />
+      <Box align="center" direction="col" gap={1}>
+        <Typography
+          as="h3"
+          className="not-prose tw:m-0"
+          size="text-lg"
+          weight="semibold">
+          {t('label.sent-for-review')}
+        </Typography>
+        <Typography className="tw:text-center" color="secondary" size="text-sm">
+          {t('message.registry-waiting-for-approval', {
+            name: sent?.displayName || sent?.name,
+            reviewers: registrySummaryValue(form.getValues('reviewers')),
+          })}
+        </Typography>
+      </Box>
+      <Box gap={3}>
+        <Button
+          color="secondary"
+          onPress={() => {
+            setSent(undefined);
+            setCreated(undefined);
+            setStep(0);
+            setReviewNote('');
+            form.reset({
+              ...getRegistryFormDefaults(type),
+              assetKind: kindOption(shownKind),
+              ...registryKindDefaults(shownKind),
+            });
+          }}>
+          {t('label.add-another')}
+        </Button>
+        <Button onPress={onClose}>
+          {t('label.view-entity', { entity: inlineTypeName(typeName) })}
+        </Button>
+      </Box>
+    </Box>
+  );
+
+  const blocked = Boolean(
+    current.label === 'skill' && uploadMode && !packageName
+  );
+  const renderFooter = () => (
+    <RegistryIntakeFooter
       busy={busy}
-      footer={renderFooter()}
-      message={message}
-      registrationReview={allowSubmit}
-      step={step}
-      steps={steps.map((item) => item.label)}
-      title={title}
-      onClose={close}>
-      <HookForm
-        form={form}
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!final) {
-            void nextStep();
-          }
-        }}>
-        {final ? renderReview() : renderFields()}
-      </HookForm>
-    </RegistryIntakeDialog>
+      errorCount={errorCount}
+      next={
+        final
+          ? undefined
+          : { disabled: !editable || blocked, onPress: nextStep }
+      }
+      save={
+        final && !created
+          ? {
+              editing: Boolean(asset),
+              disabled: !editable,
+              onPress: () => save(false),
+            }
+          : undefined
+      }
+      submit={
+        final && allowSubmit
+          ? {
+              failed: sendFailed,
+              disabled: !editable,
+              onPress: () => save(true),
+            }
+          : undefined
+      }
+      onBack={step > 0 && !created ? () => setStep(step - 1) : undefined}
+    />
+  );
+
+  const renderForm = () => (
+    <HookForm
+      form={form}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!final) {
+          void nextStep();
+        }
+      }}>
+      {final ? (
+        renderReview()
+      ) : (
+        <Box direction="col" gap={5}>
+          {renderGrid(current.fields)}
+          {renderMore()}
+        </Box>
+      )}
+    </HookForm>
+  );
+
+  const view = sent
+    ? { body: renderSent(), footer: undefined, steps: [] }
+    : {
+        body: renderForm(),
+        footer: renderFooter(),
+        steps: steps.map((item) => item.label),
+      };
+
+  return (
+    <>
+      <RegistryIntakeDialog
+        busy={busy}
+        footer={view.footer}
+        kind={shownKind}
+        step={step}
+        steps={view.steps}
+        title={registryDialogTitle(t, typeName, asset)}
+        onClose={close}>
+        {view.body}
+      </RegistryIntakeDialog>
+      <ConfirmationModal
+        isDestructive
+        bodyText={t('message.registry-discard-body')}
+        cancelText={t('label.keep-editing')}
+        confirmText={t('label.discard')}
+        header={t('message.registry-discard-title', {
+          type: inlineTypeName(typeName),
+        })}
+        visible={discarding}
+        onCancel={() => setDiscarding(false)}
+        onConfirm={onClose}
+      />
+    </>
   );
 }

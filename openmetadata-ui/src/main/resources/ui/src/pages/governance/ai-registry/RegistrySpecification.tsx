@@ -30,6 +30,7 @@ import { startCase } from 'lodash';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
+import { REGISTRY_TYPE_STYLES } from '../../../components/governance/ai-registry/RegistryAssetForm.constants';
 import { EntityType } from '../../../enums/entity.enum';
 import { EntityReference } from '../../../generated/type/entityReference';
 import { getEntityLinkFromType } from '../../../utils/EntityLinkUtils';
@@ -40,7 +41,6 @@ import { useRegistryEditor } from './RegistryDetailEditor';
 import {
   REGISTRY_FIELD_FALLBACK_STYLE,
   REGISTRY_FIELD_STYLES,
-  REGISTRY_TYPE_STYLES,
 } from './RegistryPresentation.constants';
 
 const VISIBLE_VALUES = 3;
@@ -158,25 +158,22 @@ function ValueList({ value }: { value: string[] | EntityReference[] }) {
     </button>
   );
 
-  return typeof value[0] === 'string' ? (
+  return (
     <Box className="tw:mt-1" gap={1} wrap="wrap">
-      {(shown as string[]).map((item) => (
-        <Badge key={item} size="sm" type="modern">
-          {item}
-        </Badge>
-      ))}
-      {more}
-    </Box>
-  ) : (
-    <Box align="start" direction="col">
-      {(shown as EntityReference[]).map((item) => (
-        <span className="tw:max-w-full tw:truncate" key={item.id}>
-          <RegistryReference
-            className="tw:text-primary tw:hover:text-brand-secondary"
-            entity={item}
-          />
-        </span>
-      ))}
+      {typeof value[0] === 'string'
+        ? (shown as string[]).map((item) => (
+            <Badge key={item} size="sm" type="modern">
+              {item}
+            </Badge>
+          ))
+        : (shown as EntityReference[]).map((item) => (
+            <Badge key={item.id} size="sm" type="modern">
+              <RegistryReference
+                className="tw:max-w-full tw:truncate tw:text-current tw:hover:text-brand-secondary"
+                entity={item}
+              />
+            </Badge>
+          ))}
       {more}
     </Box>
   );

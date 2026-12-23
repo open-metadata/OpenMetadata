@@ -164,7 +164,7 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
         </span>
         <Box className="tw:min-w-0" direction="col">
           <Link
-            className={`tw:min-w-0 tw:truncate tw:font-semibold tw:text-primary tw:hover:text-brand-secondary ${styles.name}`}
+            className={`tw:min-w-0 tw:truncate tw:font-medium tw:text-primary tw:hover:text-brand-secondary ${styles.name}`}
             title={getEntityName(row)}
             to={getAIRegistryDetailPath(
               row.entityType,

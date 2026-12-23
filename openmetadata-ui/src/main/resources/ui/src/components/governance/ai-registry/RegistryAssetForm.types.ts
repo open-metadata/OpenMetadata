@@ -34,7 +34,8 @@ export type RegistryField = {
     | 'tools'
     | 'files'
     | 'integer'
-    | 'lines';
+    | 'lines'
+    | 'variables';
   choices?: string[];
   defaultChoice?: string;
   indices?: SearchIndex[];
@@ -42,7 +43,22 @@ export type RegistryField = {
   immutable?: boolean;
   createAsFqn?: boolean;
   euAssessment?: boolean;
+  /** Takes half the row; consecutive halves share it. */
+  half?: boolean;
+  /** A short choice shown as a segmented control instead of a select. */
+  segments?: boolean;
+  /** Monospace text, for prompts and instructions. */
+  code?: boolean;
+  placeholder?: string;
+  hint?: string;
 };
+
+export interface RegistryStep {
+  label: string;
+  fields: RegistryField[];
+  /** Optional fields kept in a section that opens on demand. */
+  more?: { label: string; fields: RegistryField[] };
+}
 
 export interface RegistryOption extends FormSelectItem {
   value?: EntityReference;

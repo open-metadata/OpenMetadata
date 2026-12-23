@@ -380,8 +380,13 @@ it('keeps permitted catalog edits available without opening the masked skill pac
   await page.getByRole('button', { name: 'Actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
   const dialog = page.getByRole('dialog');
+
+  await expect
+    .element(dialog.getByRole('button', { name: /Asset Type/i }))
+    .toHaveTextContent(/AI Skill/);
+
   await dialog
-    .getByRole('textbox', { name: 'Display Name' })
+    .getByRole('textbox', { name: 'Name', exact: true })
     .fill('Seasonal forecast');
   await dialog.getByRole('button', { name: 'Continue' }).click();
 

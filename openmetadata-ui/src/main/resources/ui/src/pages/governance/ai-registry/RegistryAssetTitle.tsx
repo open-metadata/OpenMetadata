@@ -55,7 +55,7 @@ export default function RegistryAssetTitle({
       </span>
       <Box className="tw:min-w-0 tw:flex-1" direction="col">
         <Link
-          className="tw:truncate tw:text-sm tw:font-semibold tw:text-primary tw:hover:text-brand-secondary"
+          className="tw:truncate tw:text-sm tw:font-medium tw:text-primary tw:hover:text-brand-secondary"
           title={name}
           to={getAIRegistryDetailPath(row.entityType, row.fullyQualifiedName)}>
           {name}

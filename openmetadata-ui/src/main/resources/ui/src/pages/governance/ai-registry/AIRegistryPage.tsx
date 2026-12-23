@@ -33,6 +33,7 @@ import HeaderBreadcrumb from '../../../components/common/HeaderBreadcrumb/Header
 import Loader from '../../../components/common/Loader/Loader';
 import Searchbar from '../../../components/common/SearchBarComponent/SearchBar.component';
 import RegistryAssetForm from '../../../components/governance/ai-registry/RegistryAssetForm';
+import { REGISTRY_TYPE_STYLES } from '../../../components/governance/ai-registry/RegistryAssetForm.constants';
 import { useRegistryCreateTypes } from '../../../hooks/governance/useRegistryCreateTypes';
 import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useDomainStore } from '../../../hooks/useDomainStore';
@@ -42,7 +43,6 @@ import RegistryFilterBar from './RegistryFilterBar';
 import {
   REGISTRY_ADD_OPTIONS,
   REGISTRY_PAGE_SIZE,
-  REGISTRY_TYPE_STYLES,
 } from './RegistryPresentation.constants';
 import RegistryResults from './RegistryResults';
 

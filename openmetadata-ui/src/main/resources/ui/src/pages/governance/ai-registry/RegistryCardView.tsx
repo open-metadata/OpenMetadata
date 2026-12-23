@@ -83,77 +83,74 @@ export default function RegistryCardView({
 
         return (
           <Card className="tw:min-w-0" key={row.id} size="sm">
-            <Card.Content>
-              <Box direction="col" gap={3}>
-                <RegistryAssetTitle
-                  row={row}
-                  trailing={
-                    row.status && (
-                      <BadgeWithDot
-                        color={getRegistryStatusColor(row.status)}
-                        size="sm"
-                        type="pill-color">
-                        {t(REGISTRY_STATUS_LABELS[row.status] ?? row.status)}
-                      </BadgeWithDot>
-                    )
-                  }
-                />
-                <Typography
-                  as="div"
-                  className="tw:min-h-10 tw:text-secondary"
-                  ellipsis={{ rows: 2 }}
-                  size="text-sm">
-                  {(row.description &&
-                    getTextFromHtmlString(row.description)) ||
-                    t('label.no-description')}
-                </Typography>
-                <Box
-                  align="center"
-                  className="tw:min-h-6 tw:text-xs tw:text-tertiary"
-                  gap={1}
-                  wrap="wrap">
-                  {row.domains?.length ? (
-                    row.domains.map((ref) => (
-                      <DomainTag key={ref.id} label={getEntityName(ref)} />
-                    ))
-                  ) : (
-                    <Typography size="text-xs">
-                      {t('label.no-entity', {
-                        entity: t('label.domain-lowercase'),
-                      })}
+            <Box className="tw:p-4" direction="col" gap={3}>
+              <RegistryAssetTitle
+                row={row}
+                trailing={
+                  row.status && (
+                    <BadgeWithDot
+                      color={getRegistryStatusColor(row.status)}
+                      size="sm"
+                      type="pill-color">
+                      {t(REGISTRY_STATUS_LABELS[row.status] ?? row.status)}
+                    </BadgeWithDot>
+                  )
+                }
+              />
+              <Typography
+                as="div"
+                className="tw:min-h-10 tw:text-secondary"
+                ellipsis={{ rows: 2 }}
+                size="text-sm">
+                {(row.description && getTextFromHtmlString(row.description)) ||
+                  t('label.no-description')}
+              </Typography>
+              <Box
+                align="center"
+                className="tw:min-h-6 tw:text-xs tw:text-tertiary"
+                gap={1}
+                wrap="wrap">
+                {row.domains?.length ? (
+                  row.domains.map((ref) => (
+                    <DomainTag key={ref.id} label={getEntityName(ref)} />
+                  ))
+                ) : (
+                  <Typography size="text-xs">
+                    {t('label.no-entity', {
+                      entity: t('label.domain-lowercase'),
+                    })}
+                  </Typography>
+                )}
+                {facts(row).map(({ key, text, alert }) => (
+                  <Box align="center" gap={1} key={key}>
+                    <Typography aria-hidden color="quaternary" size="text-xs">
+                      ·
+                    </Typography>
+                    <Typography
+                      color={alert ? 'danger' : undefined}
+                      size="text-xs"
+                      weight={alert ? 'medium' : undefined}>
+                      {text}
+                    </Typography>
+                  </Box>
+                ))}
+              </Box>
+              <Box
+                align="center"
+                className="tw:min-h-6 tw:border-t tw:border-secondary tw:pt-3 tw:text-xs"
+                gap={3}
+                justify="between">
+                <RegistryOwner owners={row.owners} />
+                <Box align="center" className="tw:shrink-0" gap={2}>
+                  {updated && (
+                    <Typography color="quaternary" size="text-xs">
+                      {t('message.updated-date', { date: updated })}
                     </Typography>
                   )}
-                  {facts(row).map(({ key, text, alert }) => (
-                    <Box align="center" gap={1} key={key}>
-                      <Typography aria-hidden color="quaternary" size="text-xs">
-                        ·
-                      </Typography>
-                      <Typography
-                        color={alert ? 'danger' : undefined}
-                        size="text-xs"
-                        weight={alert ? 'medium' : undefined}>
-                        {text}
-                      </Typography>
-                    </Box>
-                  ))}
-                </Box>
-                <Box
-                  align="center"
-                  className="tw:min-h-6 tw:border-t tw:border-secondary tw:pt-3 tw:text-xs"
-                  gap={3}
-                  justify="between">
-                  <RegistryOwner owners={row.owners} />
-                  <Box align="center" className="tw:shrink-0" gap={2}>
-                    {updated && (
-                      <Typography color="quaternary" size="text-xs">
-                        {t('message.updated-date', { date: updated })}
-                      </Typography>
-                    )}
-                    {reviewAction(row)}
-                  </Box>
+                  {reviewAction(row)}
                 </Box>
               </Box>
-            </Card.Content>
+            </Box>
           </Card>
         );
       })}

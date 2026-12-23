@@ -46,8 +46,6 @@ import {
   Server01,
   Settings01,
   Shield01,
-  Sparkle,
-  Stars01,
   SwitchHorizontal01,
   Table,
   Tag01,
@@ -56,6 +54,7 @@ import {
   Users01,
   Zap,
 } from '@openmetadata/ui-core-components/icons';
+import { REGISTRY_TYPE_STYLES } from '../../../components/governance/ai-registry/RegistryAssetForm.constants';
 import { AI_REGISTRY_ASSETS } from '../../../constants/aiRegistry.constants';
 import { ROUTES } from '../../../constants/constants';
 import type { RegistryAssetType } from '../../../rest/aiRegistryAPI';
@@ -76,42 +75,6 @@ const TONES = {
   pink: 'tw:bg-utility-pink-50 tw:text-utility-pink-700',
   gray: 'tw:bg-tertiary tw:text-fg-tertiary',
 };
-
-export const REGISTRY_TYPE_STYLES = {
-  aiApplication: {
-    icon: CpuChip01,
-    className: 'tw:bg-utility-brand-50 tw:text-utility-brand-600',
-    badgeColor: 'brand',
-  },
-  agent: {
-    icon: Sparkle,
-    className: 'tw:bg-utility-orange-50 tw:text-utility-orange-700',
-    badgeColor: 'orange',
-  },
-  llmModel: {
-    icon: MlModel,
-    className: TONES.purple,
-    badgeColor: 'purple',
-  },
-  mcpServer: {
-    icon: Server01,
-    className: 'tw:bg-utility-success-50 tw:text-utility-success-700',
-    badgeColor: 'success',
-  },
-  promptTemplate: {
-    icon: MessageTextSquare01,
-    className: TONES.purple,
-    badgeColor: 'purple',
-  },
-  aiSkill: {
-    icon: Stars01,
-    className: 'tw:bg-utility-pink-50 tw:text-utility-pink-700',
-    badgeColor: 'pink',
-  },
-} satisfies Record<
-  RegistryAssetType | 'agent',
-  { icon: typeof CpuChip01; className: string; badgeColor: BadgeColors }
->;
 
 // Classic shows Home > AI Registry above the header; AI mode puts the registry
 // icon crumb inside the header instead.

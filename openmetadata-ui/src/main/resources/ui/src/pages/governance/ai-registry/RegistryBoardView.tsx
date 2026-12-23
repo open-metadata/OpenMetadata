@@ -70,7 +70,13 @@ export default function RegistryBoardView({
       rows: rows.filter((row) => (row.status ?? '') === status),
     }));
 
-    return [...known, ...extra];
+    const all = [...known, ...extra];
+
+    // Columns with assets come first so the board opens on what is there; order is otherwise kept.
+    return [
+      ...all.filter((column) => column.rows.length),
+      ...all.filter((column) => !column.rows.length),
+    ];
   }, [rows]);
   const statusLabel = (status: string) =>
     status ? t(REGISTRY_STATUS_LABELS[status] ?? status) : t('label.no-status');
@@ -111,61 +117,57 @@ export default function RegistryBoardView({
 
     return (
       <Card className="tw:shrink-0" key={row.id} size="sm">
-        <Card.Content>
-          <Box direction="col" gap={3}>
-            <RegistryAssetTitle row={row} trailing={reviewAction(row)} />
-            <dl className="tw:m-0 tw:grid tw:grid-cols-[120px_1fr_64px] tw:gap-2">
-              {stacked(
-                t('label.stage'),
-                row.developmentStage ? (
-                  <Badge
-                    color={
-                      REGISTRY_STAGE_COLORS[row.developmentStage] ?? 'gray'
-                    }
-                    size="sm"
-                    type="color">
-                    {t(
-                      REGISTRY_STAGE_LABELS[row.developmentStage] ??
-                        row.developmentStage
-                    )}
-                  </Badge>
-                ) : (
-                  NO_VALUE
-                )
-              )}
-              {stacked(
-                t('label.risk'),
-                risk ? (
-                  <BadgeWithDot color={risk.color} size="sm" type="pill-color">
-                    {t(risk.labelKey)}
-                  </BadgeWithDot>
-                ) : (
-                  NO_VALUE
-                )
-              )}
-              {stacked(t('label.pii-uppercase'), pii(row))}
-            </dl>
-            <dl className="tw:m-0 tw:flex tw:flex-col tw:gap-2 tw:border-t tw:border-secondary tw:pt-3">
-              {inline(
-                t('label.domain'),
-                row.domains?.length ? (
-                  <Box gap={1} wrap="wrap">
-                    {row.domains.map((ref) => (
-                      <DomainTag key={ref.id} label={getEntityName(ref)} />
-                    ))}
-                  </Box>
-                ) : (
-                  t('label.no-entity', { entity: t('label.domain-lowercase') })
-                )
-              )}
-              {inline(t('label.owner'), <RegistryOwner owners={row.owners} />)}
-              {inline(
-                t('label.updated'),
-                formatReviewCreatedAt(row.updatedAt, i18n.language) || NO_VALUE
-              )}
-            </dl>
-          </Box>
-        </Card.Content>
+        <Box className="tw:p-4" direction="col" gap={3}>
+          <RegistryAssetTitle row={row} trailing={reviewAction(row)} />
+          <dl className="tw:m-0 tw:grid tw:grid-cols-[120px_1fr_64px] tw:gap-2">
+            {stacked(
+              t('label.stage'),
+              row.developmentStage ? (
+                <Badge
+                  color={REGISTRY_STAGE_COLORS[row.developmentStage] ?? 'gray'}
+                  size="sm"
+                  type="color">
+                  {t(
+                    REGISTRY_STAGE_LABELS[row.developmentStage] ??
+                      row.developmentStage
+                  )}
+                </Badge>
+              ) : (
+                NO_VALUE
+              )
+            )}
+            {stacked(
+              t('label.risk'),
+              risk ? (
+                <BadgeWithDot color={risk.color} size="sm" type="pill-color">
+                  {t(risk.labelKey)}
+                </BadgeWithDot>
+              ) : (
+                NO_VALUE
+              )
+            )}
+            {stacked(t('label.pii-uppercase'), pii(row))}
+          </dl>
+          <dl className="tw:m-0 tw:flex tw:flex-col tw:gap-2 tw:border-t tw:border-secondary tw:pt-3">
+            {inline(
+              t('label.domain'),
+              row.domains?.length ? (
+                <Box gap={1} wrap="wrap">
+                  {row.domains.map((ref) => (
+                    <DomainTag key={ref.id} label={getEntityName(ref)} />
+                  ))}
+                </Box>
+              ) : (
+                t('label.no-entity', { entity: t('label.domain-lowercase') })
+              )
+            )}
+            {inline(t('label.owner'), <RegistryOwner owners={row.owners} />)}
+            {inline(
+              t('label.updated'),
+              formatReviewCreatedAt(row.updatedAt, i18n.language) || NO_VALUE
+            )}
+          </dl>
+        </Box>
       </Card>
     );
   };

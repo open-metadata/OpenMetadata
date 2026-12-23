@@ -255,7 +255,7 @@ it('titles the AI-mode registry once in its page header with search, Add and sor
     .element(form.getByRole('button', { name: /Asset type/i }))
     .toHaveTextContent(/Agent/);
 
-  await form.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await form.getByRole('button', { name: 'Close', exact: true }).click();
 
   await page.getByPlaceholder('Search Assets').fill('forecast');
 
@@ -778,7 +778,7 @@ it('shows referenced assets in the skill definition and consuming applications i
   expect(lineageRequests).toBe(0);
 });
 
-it('keeps board columns in status order, keeps empty ones in place and flags risky assets on cards', async () => {
+it('puts board columns with assets first, keeps status order otherwise and flags risky assets on cards', async () => {
   useAppModeStore.getState().setMode(AI_APP_MODE);
   const risky = {
     ...named('claims', 1),
@@ -813,11 +813,11 @@ it('keeps board columns in status order, keeps empty ones in place and flags ris
   ).map((column) => column.getAttribute('aria-label'));
 
   expect(columns).toEqual([
+    'In Review, 1',
+    'Approved, 1',
     'Unprocessed, 0',
     'Draft, 0',
-    'In Review, 1',
     'Registered, 0',
-    'Approved, 1',
     'Rejected, 0',
     'Shadow AI, 0',
   ]);
