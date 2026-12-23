@@ -433,6 +433,8 @@ class DatalakeMetricsTest(TestCase):
                 count,
                 min,
                 max,
+                Metrics.minLength.value,
+                Metrics.maxLength.value,
                 first_quartile,
                 third_quartile,
                 iqr,
@@ -446,6 +448,11 @@ class DatalakeMetricsTest(TestCase):
 
         assert age_histogram
         assert len(age_histogram["frequencies"]) == 2
+        assert res[User.comments.name][Metrics.histogram.name] == {
+            "boundaries": ["11.000 to 13.667", "13.667 to 16.333", "16.333 and up"],
+            "frequencies": [2, 0, 2],
+        }
+        assert res[User.name.name][Metrics.histogram.name] is None
 
     def test_max(self):
         """

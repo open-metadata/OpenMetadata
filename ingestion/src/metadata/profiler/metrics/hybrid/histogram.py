@@ -27,7 +27,9 @@ from metadata.profiler.metrics.composed.iqr import InterQuartileRange
 from metadata.profiler.metrics.core import HybridMetric
 from metadata.profiler.metrics.static.count import Count
 from metadata.profiler.metrics.static.max import Max
+from metadata.profiler.metrics.static.max_length import MaxLength
 from metadata.profiler.metrics.static.min import Min
+from metadata.profiler.metrics.static.min_length import MinLength
 from metadata.profiler.orm.functions.length import LenFn
 from metadata.profiler.orm.registry import (
     is_concatenable,
@@ -45,8 +47,8 @@ class Histogram(HybridMetric):
     """
     Histogram Metric
 
-    Given a quantifiable column, return its histogram as a dict of
-    bin boundaries and frequencies.
+    Return a histogram of numeric values or string lengths as a dict
+    of bin boundaries and frequencies.
 
     The bins are computed with the Freedman-Diaconis rule, falling back
     to Sturges' rule (and capped at 100 bins) when needed.
@@ -71,15 +73,23 @@ class Histogram(HybridMetric):
             return 1
         return 2 * iqr * row_count ** (-1 / 3)
 
-    @staticmethod
-    def _get_res(res: dict[str, Any]):
+    def _get_res(self, res: dict[str, Any]):
         # get the metric need for the freedman-diaconis rule
         res_iqr = res.get(InterQuartileRange.name())
         res_row_count = res.get(Count.name())
         res_min = res.get(Min.name())
         res_max = res.get(Max.name())
 
+        if self.col is not None and is_concatenable(self.col.type):
+            if res_min is None or res_max is None:
+                res_min = res.get(MinLength.name())
+                res_max = res.get(MaxLength.name())
+            if res_min == res_max:
+                return None
+
         if any(var is None for var in [res_row_count, res_min, res_max]):
+            return None
+        if is_value_non_numeric(res_min) or is_value_non_numeric(res_max):
             return None
 
         return (
@@ -152,9 +162,7 @@ class Histogram(HybridMetric):
         if not session:
             raise AttributeError("We are missing the session attribute to compute the Histogram.")
 
-        if not is_quantifiable(self.col.type) or (
-            is_value_non_numeric(res.get(Min.name())) or is_value_non_numeric(res.get(Max.name()))
-        ):
+        if self.col is None or not (is_quantifiable(self.col.type) or is_concatenable(self.col.type)):
             return None
 
         # get the metric need for the freedman-diaconis rule
@@ -223,7 +231,7 @@ class Histogram(HybridMetric):
         import numpy as np
         import pandas as pd
 
-        if self.col is None or not is_quantifiable(self.col.type):
+        if self.col is None or not (is_quantifiable(self.col.type) or is_concatenable(self.col.type)):
             return None
 
         # get the metric need for the freedman-diaconis rule
@@ -245,19 +253,17 @@ class Histogram(HybridMetric):
 
         bins.append(np.inf)  # add the last bin
 
-        frequencies = np.zeros(num_bins)
+        frequencies = np.zeros(num_bins, dtype=int)
 
         if dfs is None:
             return None
 
         for df in dfs:
-            if not frequencies.any():
-                frequencies = (
-                    pd.cut(df[self.col.name], bins, right=False).value_counts().to_numpy()
-                )  # right boundary is exclusive
-                continue
+            values = df[self.col.name]
+            if is_concatenable(self.col.type):
+                values = values.dropna().astype(str).str.len()
             frequencies += (
-                pd.cut(df[self.col.name], bins, right=False).value_counts().to_numpy()
+                pd.cut(values, bins, right=False).value_counts(sort=False).to_numpy()
             )  # right boundary is exclusive
 
         if frequencies.size > 0:  # pyright: ignore[reportAttributeAccessIssue]

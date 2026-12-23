@@ -432,7 +432,26 @@ class MetricsTest(TestCase):
         assert len(age_histogram["frequencies"]) == 1
         assert id_histogram
         assert len(id_histogram["frequencies"]) == 2
-        assert comments_histogram is None
+        assert comments_histogram == {"boundaries": ["11.000 and up"], "frequencies": [2]}
+
+    def test_histogram_string_lengths(self):
+        res = (
+            Profiler(
+                Metrics.histogram.value,
+                Metrics.valuesCount.value,
+                Metrics.min.value,
+                Metrics.max.value,
+                profiler_interface=self.sqa_profiler_interface,
+            )
+            .compute_metrics()
+            ._column_results
+        )
+
+        assert res[User.comments.name][Metrics.histogram.name] == {
+            "boundaries": ["11.000 to 15.000", "15.000 and up"],
+            "frequencies": [1, 1],
+        }
+        assert res[User.name.name][Metrics.histogram.name] is None
 
     def test_cardinality_distribution(self):
         """
