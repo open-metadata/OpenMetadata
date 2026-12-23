@@ -135,7 +135,7 @@ public class StoredProcedureRepository extends EntityRepository<StoredProcedure>
       DatabaseSchema schema =
           loadInheritanceParentLeniently(
               storedProcedure.getDatabaseSchema(),
-              getInheritableFields(DATABASE_SCHEMA),
+              inheritableFieldsFor(fields, DATABASE_SCHEMA),
               DatabaseSchema.class);
       applyInheritance(storedProcedure, fields, schema);
     }

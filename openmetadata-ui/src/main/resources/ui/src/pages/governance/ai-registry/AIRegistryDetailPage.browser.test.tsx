@@ -672,6 +672,33 @@ it('opens the selected run’s data and checks, performance and current contract
   await expect.element(page.getByText('Retention agreement')).toBeVisible();
 });
 
+it('votes on a prompt template', async () => {
+  const prompt = { ...named('forecast', 1), templateContent: 'Forecast' };
+  let votes = { upVotes: 0, downVotes: 0, upVoters: [], downVoters: [] };
+  const requests: unknown[] = [];
+  serveSearch('promptTemplate', []);
+  worker.use(
+    http.get('/api/v1/promptTemplates/name/:fqn', () =>
+      HttpResponse.json({ ...prompt, votes })
+    ),
+    http.put('/api/v1/promptTemplates/:id/vote', async ({ request }) => {
+      requests.push(await request.json());
+      votes = { ...votes, upVotes: 1 };
+
+      return HttpResponse.json({});
+    })
+  );
+  await renderApp('/ai-registry/promptTemplate/forecast');
+  const upVote = page.getByTestId('up-vote-btn');
+
+  await expect.element(upVote).toHaveTextContent('0');
+
+  await upVote.click();
+
+  await expect.element(upVote).toHaveTextContent('1');
+  expect(requests).toEqual([{ updatedVoteType: 'votedUp' }]);
+});
+
 it('follows a skill and soft deletes it only after confirmation', async () => {
   const skill = {
     ...named('forecast', 1),
@@ -758,7 +785,13 @@ it('adds a domain from the header picker with one versioned patch', async () => 
     {
       op: 'add',
       path: '/domains',
-      value: [{ id: DOMAINS[0].id, type: 'domain' }],
+      value: [
+        expect.objectContaining({
+          id: DOMAINS[0].id,
+          type: 'domain',
+          fullyQualifiedName: DOMAINS[0].fullyQualifiedName,
+        }),
+      ],
     },
   ]);
 });

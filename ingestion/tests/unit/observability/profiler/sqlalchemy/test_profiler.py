@@ -262,11 +262,10 @@ class ProfilerTest(TestCase):
             profiler_interface=self.sqa_profiler_interface,
         )
 
-        profiler._check_profile_and_handle(
-            CreateTableProfileRequest(
-                tableProfile=TableProfile(timestamp=Timestamp(int(datetime.now().timestamp())), columnCount=10)
-            )
+        profile = CreateTableProfileRequest(
+            tableProfile=TableProfile(timestamp=Timestamp(int(datetime.now().timestamp())), columnCount=10)
         )
+        assert profiler._check_profile_and_handle(profile) is profile
 
         with pytest.raises(Exception):  # noqa: B017
             profiler._check_profile_and_handle(
@@ -277,6 +276,19 @@ class ProfilerTest(TestCase):
                     )
                 )
             )
+
+    def test__check_profile_and_handle_column_profile(self):
+        profiler = Profiler(
+            Metrics.valuesCount.value,
+            profiler_interface=self.sqa_profiler_interface,
+        )
+        timestamp = Timestamp(int(datetime.now().timestamp()))
+        profile = CreateTableProfileRequest(
+            tableProfile=TableProfile(timestamp=timestamp),
+            columnProfile=[ColumnProfile(name="id", timestamp=timestamp, valuesCount=0)],
+        )
+
+        assert profiler._check_profile_and_handle(profile) is profile
 
     def test__prepare_column_metrics(self):
         """test _prepare_column_metrics returns as expected"""

@@ -1149,6 +1149,11 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
     }
   }
 
+  /** The cursor of a listing ordered by update time that stands on {@code file}. */
+  public String updatedAtCursor(final ContextFile file) {
+    return RestUtil.encodeCursor(updatedAtCursorValue(file));
+  }
+
   private String updatedAtCursorValue(ContextFile file) {
     return JsonUtils.pojoToJson(
         Map.of("updatedAt", String.valueOf(file.getUpdatedAt()), "id", file.getId().toString()));

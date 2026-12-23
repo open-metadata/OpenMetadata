@@ -12,6 +12,7 @@
  */
 import { applyPatch } from 'fast-json-patch';
 import type { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
+import { EntityType } from '../../../enums/entity.enum';
 import {
   AIApplication,
   ApplicationType,
@@ -19,7 +20,10 @@ import {
 } from '../../../generated/entity/ai/aiApplication';
 import { RegistryAsset } from '../../../rest/aiRegistryAPI';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
+import { getEntityRulesValidation } from '../../../utils/RuleEnforcementUtils';
+import { REGISTRY_CONFIGURATION } from './RegistryAssetForm.constants';
 import {
+  brokenAssignmentRule,
   buildRegistryCreate,
   buildRegistryPatch,
   getRegistryFormDefaults,
@@ -27,6 +31,7 @@ import {
   initialRegistryType,
   registryDefaultKind,
   registryKindDefaults,
+  keepsDataProducts,
 } from './RegistryAssetForm.utils';
 
 describe('registry authoring', () => {
@@ -279,12 +284,14 @@ describe('registry authoring', () => {
 
     expect(
       getRegistryLifecycle(
+        'aiApplication',
         { ...asset, entityStatus: 'Unprocessed' } as RegistryAsset,
         allow
       ).canSubmit
     ).toBe(false);
     expect(
       getRegistryLifecycle(
+        'aiApplication',
         { ...asset, entityStatus: 'In Review' } as RegistryAsset,
         allow
       ).inReview
@@ -292,11 +299,93 @@ describe('registry authoring', () => {
 
     const draft = { ...asset, entityStatus: 'Draft' } as RegistryAsset;
 
-    expect(getRegistryLifecycle(draft, allow)).toMatchObject({
+    expect(getRegistryLifecycle('aiApplication', draft, allow)).toMatchObject({
       canSubmit: true,
       missingReviewer: true,
     });
-    expect(getRegistryLifecycle(draft, deny).canSubmit).toBe(false);
+    expect(getRegistryLifecycle('aiApplication', draft, deny).canSubmit).toBe(
+      false
+    );
+  });
+
+  it('lets a user who may edit only the description request a review', () => {
+    const draft = { ...asset, entityStatus: 'Draft' } as RegistryAsset;
+    const partial = getDerivedPermissionFlags({
+      EditAll: false,
+      EditDescription: true,
+    } as OperationPermission);
+
+    expect(
+      getRegistryLifecycle('aiApplication', draft, partial).canSubmit
+    ).toBe(true);
+  });
+
+  it('starts a model as a base model and keeps its type required', () => {
+    expect(getRegistryFormDefaults('llmModel').modelType).toMatchObject({
+      id: 'BaseModel',
+    });
+    expect(
+      REGISTRY_CONFIGURATION.llmModel.find(({ path }) => path === 'modelType')
+        ?.required
+    ).toBe(true);
+  });
+
+  it('keeps data products only while the asset stays inside their domain', () => {
+    expect(keepsDataProducts(['Sales'], ['Sales.Retail'])).toBe(true);
+    expect(keepsDataProducts(['Sales.Retail'], ['Sales'])).toBe(false);
+    expect(keepsDataProducts(['Sales'], ['Finance'])).toBe(false);
+    expect(keepsDataProducts(['Sales'], [])).toBe(false);
+  });
+
+  describe('assignment rules', () => {
+    const relaxed = getEntityRulesValidation([], EntityType.AI_SKILL);
+    const strict = {
+      ...relaxed,
+      canAddMultipleTeamOwner: false,
+      canAddMultipleDomains: false,
+      requireDomainForDataProduct: true,
+    };
+    const pick = (...types: string[]) =>
+      types.map((type, index) => ({
+        id: `${type}-${index}`,
+        label: type,
+        value: { id: `${type}-${index}`, type },
+      }));
+
+    it.each([
+      ['owners', pick('user', 'user'), [], undefined],
+      ['owners', pick('team'), [], undefined],
+      [
+        'owners',
+        pick('team', 'user'),
+        [],
+        'message.owner-multiple-users-or-single-team',
+      ],
+      ['domains', pick('domain'), [], undefined],
+      [
+        'domains',
+        pick('domain', 'domain'),
+        [],
+        'message.select-only-one-domain',
+      ],
+      [
+        'dataProducts',
+        pick('dataProduct'),
+        [],
+        'message.select-domain-to-add-data-product',
+      ],
+      ['dataProducts', pick('dataProduct'), ['Sales'], undefined],
+      ['dataProducts', [], [], undefined],
+    ])('checks %s %#', (path, value, domains, expected) => {
+      const field = { path, label: path };
+
+      expect(brokenAssignmentRule(field, value, strict, domains)).toBe(
+        expected
+      );
+      expect(
+        brokenAssignmentRule(field, value, relaxed, domains)
+      ).toBeUndefined();
+    });
   });
 
   it('opens the form as an AI Application of type Agent when asked for an agent', () => {

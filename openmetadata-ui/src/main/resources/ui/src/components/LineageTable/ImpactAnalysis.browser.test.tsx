@@ -543,10 +543,12 @@ describe('Impact analysis on a table’s Lineage tab', () => {
 
       await expect.poll(rowKeys).toHaveLength(COLUMN_PAIRS.length);
 
+      const requestsBeforeAssetLevel = entityCount.length;
       await toLevel('Asset Level');
 
       await expect.poll(rowKeys).toHaveLength(6);
-      expect(last(entityCount).searchParams.get('query_filter')).toBeNull();
+      // The unfiltered rows loaded on open come back from the lineage cache.
+      expect(entityCount).toHaveLength(requestsBeforeAssetLevel);
     },
     scaled(90_000)
   );

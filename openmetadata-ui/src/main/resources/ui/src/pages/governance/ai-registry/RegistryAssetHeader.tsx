@@ -79,7 +79,7 @@ const asReferences = (
   value: EntityReference | EntityReference[] | undefined
 ): EntityReference[] =>
   (Array.isArray(value) ? value : [value]).flatMap((ref) =>
-    ref ? [{ id: ref.id, type: 'domain' }] : []
+    ref ? [{ ...ref, type: ref.type ?? 'domain' }] : []
   );
 
 type Editor = ReturnType<typeof useRegistryEditor>;
@@ -102,7 +102,7 @@ const peopleEditor =
       <UserTeamSelectableList
         hasPermission
         label={label}
-        multiple={{ user: true, team: false }}
+        multiple={{ user: true, team: path === 'owners' }}
         owner={asset[path]}
         previewSelected={path === 'reviewers'}
         triggerClassName="tw:flex"
@@ -262,10 +262,16 @@ function getStageProperty({ asset, t, editor }: PropertyContext): Property {
     ),
     // The stage has no inline picker: its pencil opens the asset form.
     renderEditor: edit
-      ? (trigger) =>
-          cloneElement(trigger as ReactElement<{ onPress?: () => void }>, {
-            onPress: edit,
-          })
+      ? (trigger) => {
+          const button = trigger as ReactElement<{ onPress?: () => void }>;
+
+          return cloneElement(button, {
+            onPress: () => {
+              button.props.onPress?.();
+              edit();
+            },
+          });
+        }
       : undefined,
   };
 }

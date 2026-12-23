@@ -57,6 +57,7 @@ import {
   buildRegistryCreate,
   buildRegistryPatch,
   canEditRegistryField,
+  canRequestRegistryReview,
   getRegistryFormDefaults,
   getRegistrySteps,
   hasRegistryEditAccess,
@@ -66,11 +67,13 @@ import {
   registryFieldName,
   registryIsAgent,
   registryKindDefaults,
+  selectedDomainFqns,
 } from './RegistryAssetForm.utils';
 import RegistryIntakeDialog from './RegistryIntakeDialog';
 import RegistryIntakeSummary from './RegistryIntakeSummary';
 import RegistryPackageFields from './RegistryPackageFields';
 import RegistrySkillSource from './RegistrySkillSource';
+import { useDomainScopedDataProducts } from './useRegistryReferences';
 
 export default function RegistryAssetForm({
   asset,
@@ -102,9 +105,12 @@ export default function RegistryAssetForm({
   });
   const { permissions: resourcePermissions, getEntityPermission } =
     usePermissionProvider();
-  const canRequestReview = getDerivedPermissionFlags(
-    resourcePermissions[REGISTRY_RESOURCES[type]] ?? resourcePermissions.all
-  ).canEditStatus;
+  const canRequestReview = canRequestRegistryReview(
+    type,
+    getDerivedPermissionFlags(
+      resourcePermissions[REGISTRY_RESOURCES[type]] ?? resourcePermissions.all
+    )
+  );
   const permissions = useEntityPermissions(
     REGISTRY_RESOURCES[type],
     { id: asset?.id ?? '' },
@@ -115,6 +121,8 @@ export default function RegistryAssetForm({
     : allowedTypes.includes(type);
   const kind = form.watch('assetKind') as { id: RegistryAssetType | 'agent' };
   const isAgent = registryIsAgent(type, kind.id, form.watch('applicationType'));
+  const domainFqns = selectedDomainFqns({ domains: form.watch('domains') });
+  useDomainScopedDataProducts(form, type, domainFqns, permissions, asset);
   const steps = getRegistrySteps(type, isAgent, metadataOnly);
   const final = step === steps.length - 1;
   const current = steps[step];
@@ -209,7 +217,7 @@ export default function RegistryAssetForm({
           await getEntityPermission(REGISTRY_RESOURCES[type], saved.id),
           saved.deleted
         );
-        if (!access.canEditStatus) {
+        if (!canRequestRegistryReview(type, access)) {
           showErrorToast(t('message.no-permission-for-action'));
 
           return;
@@ -224,7 +232,7 @@ export default function RegistryAssetForm({
       }
       finish(saved);
     } catch (error) {
-      showErrorToast(AxiosError.from(error));
+      showErrorToast(error as AxiosError);
     } finally {
       saving.current = false;
       setBusy(false);
@@ -344,7 +352,9 @@ export default function RegistryAssetForm({
     return (
       <RegistryAssetField
         disabled={disabled}
+        domainFqns={domainFqns}
         field={field}
+        type={type}
         onChoiceChange={
           !asset && field.path === 'applicationType'
             ? (key) =>
