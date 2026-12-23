@@ -521,6 +521,14 @@ def resolve_bigquery(metadata, name):
     )
 
 
+def test_usage_of_a_bigquery_information_schema_view_is_not_counted_on_a_same_named_table(sdk):
+    metadata, transport = sdk
+    same_named = table("my_service.my_db.my_schema.jobs")
+    transport.entities[same_named.fullyQualifiedName.root] = same_named
+    assert ids(resolve_bigquery(metadata, "jobs")) == [same_named.id]
+    assert resolve_bigquery(metadata, "my_db.region-eu.information_schema.jobs") == ()
+
+
 def test_bigquery_concrete_precedence_and_decorator(sdk):
     metadata, transport = sdk
     family = bigquery_family()
@@ -627,8 +635,9 @@ def test_failed_reference_preserves_other_sql_lineage(sdk, reference):
 
 @pytest.mark.parametrize("parser_type", [QueryParserType.SqlGlot, QueryParserType.SqlFluff])
 def test_bigquery_information_schema_view_is_not_linked_to_a_same_named_table(sdk, parser_type):
-    """Issue #40789: `project.region.INFORMATION_SCHEMA.JOBS` used to resolve as a bare `jobs`,
-    which matched a user table of that name in the query's own dataset."""
+    """Issue #40789: a four-part `project.region.INFORMATION_SCHEMA.JOBS` used to resolve as a bare
+    `jobs`, which matched a user table of that name in the query's own dataset. SqlFluff returns
+    four parts; SqlGlot returns two until collate-sqllineage keeps the project and region."""
     metadata, transport = sdk
     add_bigquery_service(transport)
     ordinary, same_named, target = (
