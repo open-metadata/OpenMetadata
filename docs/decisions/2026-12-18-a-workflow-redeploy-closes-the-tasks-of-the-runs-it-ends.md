@@ -1,7 +1,7 @@
 # A workflow redeploy closes the tasks of the runs it ends
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-18 (initial); v2 2026-12-22 (tasks closed after the deploy; decided tasks kept; held edits redelivered)
+- **Revisions:** v1 2026-12-18 (initial); v2 2026-12-22 (tasks closed after the deploy; decided tasks kept; held edits redelivered); v3 2026-12-22 (the runs to end are read from the list the delete goes through)
 - **Deciders:** Governance workflows team
 - **Guard:** `WorkflowApprovalRunIT.redeployCancelsTheRunAndClosesItsOpenTask`, `WorkflowApprovalRunIT.redeployHandsAHeldEditToANewReview`, `WorkflowTaskCloserTest`
 - **Related:** #40982, #40983
@@ -36,3 +36,22 @@ scan, which only retries undelivered requests, never picked it up.
 No open task is left without a run behind it, and the run history says why it ended. The entity
 keeps the status the ended run gave it (a glossary term stays In Review); editing it starts a new
 run with a new task. A workflow delete closes its runs' tasks the same way.
+
+## Amendment v3 (2026-12-22): the runs to end are read from the list the delete goes through
+A run's task is stored before Flowable commits the run, so a reviewer, or a test, can see the task
+and redeploy while the run is still starting. The runs to end were listed once, before the delete
+listed the processes again. A run that committed between the two was deleted without its task being
+closed, and the held edit it reviewed was never handed back.
+
+- The delete reads a run and its tasks right before it deletes that process, one process at a time.
+  A process that ended meanwhile is left as it ended.
+- A run that commits after its definition's processes were listed makes the foreign key refuse the
+  deployment's delete. The delete then lists and ends the processes again, at most 3 times, 200 ms
+  apart. It does the same when another thread was working on a process or a job.
+- The drain of old versions after an ordinary workflow edit deletes no process and no job of one. A
+  run that commits while it works keeps its version through the same foreign key and finishes on it.
+- A run that has not committed when its definition goes fails to start. The task it had already
+  opened is closed, the run is recorded as CANCELLED, and the change request it reviewed is handed
+  back (`CreateTask.registerOnRollback`).
+- The reviews are handed back also when the new deploy fails. Their requests are then retried like
+  any failed delivery, and requeued by the next deploy once those retries are used up.
