@@ -618,7 +618,7 @@ const WorkflowBuilderInternal: React.FC<WorkflowBuilderInternalProps> = ({
 
   const renderConnectionOverlay = () =>
     isConnectionModalOpen ? (
-      <div className="tw:fixed tw:inset-0 tw:bg-black/30 tw:z-9999" />
+      <div className="tw:fixed tw:inset-0 tw:bg-overlay/50 tw:z-9999" />
     ) : null;
 
   const renderTabPanel = () =>
