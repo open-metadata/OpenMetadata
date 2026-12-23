@@ -447,14 +447,9 @@ test.describe('Context Center - Dashboard', () => {
       const createdQuickLink = (await createRes.json()) as { id: string };
       contextArticleIdsToCleanup.add(createdQuickLink.id);
 
-      const articleCard = page.getByTestId('article-detail-card');
-      const seededQuickLink = articleCard.getByText(quickLink.displayName);
-      const isStillInTopThree = await seededQuickLink
-        .isVisible({ timeout: 5_000 })
-        .catch(() => false);
-      if (isStillInTopThree) {
-        await expect(seededQuickLink).toBeVisible();
-      }
+      await expect(
+        page.getByTestId('article-detail-card').getByText(quickLink.displayName)
+      ).toBeVisible();
     });
   });
 

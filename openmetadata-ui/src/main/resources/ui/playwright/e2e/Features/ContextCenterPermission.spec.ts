@@ -2097,6 +2097,7 @@ test.describe('Context Center Permissions', () => {
     test('admin user can edit and save a memory owned by another user', async ({
       browser,
     }) => {
+      const adminContent = `Updated by admin ${uuid()}`;
       const { page: adminPage, afterAction } = await performAdminLogin(
         browser,
         { navigate: true }
@@ -2134,7 +2135,7 @@ test.describe('Context Center Permissions', () => {
           await editDialog
             .getByTestId('memory-content-input')
             .locator('textarea')
-            .fill('Updated by admin via Playwright permission test.');
+            .fill(adminContent);
 
           const saveResPromise = adminPage.waitForResponse(
             (res) =>
@@ -2148,6 +2149,13 @@ test.describe('Context Center Permissions', () => {
 
           expect(saveRes.status()).toBe(200);
           await expect(editDialog).not.toBeVisible();
+
+          await row.click();
+          await expect(
+            adminPage
+              .getByRole('dialog')
+              .getByTestId('description-field-preview')
+          ).toContainText(adminContent);
         });
       } finally {
         await afterAction();
