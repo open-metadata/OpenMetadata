@@ -1,7 +1,7 @@
 # Organise ingestion tests by package and run only the tests a pull request can break
 
 - **Status:** Implemented on the PR stack behind [#40259](https://github.com/open-metadata/OpenMetadata/pull/40259)
-  (open against `main`). CI wiring in `ci-pr.yml` is not done; see [Rollout](#rollout).
+  (open against `main`), including the CI wiring; see [Rollout](#rollout).
 - **Date:** 2026-12-21
 - **Baseline:** `4e550887023`, whose content reached the stack branch through #40332. Numbers below are measured at that commit.
 - **Decision record:** ADR:2026-12-10-python-tests-live-under-their-owning-package-and-prs-run-what-a-change-can-break
@@ -30,7 +30,7 @@ Goals:
 
 Non-goals:
 - Python CI environments and the connector CLI E2E v2 migration (tracked separately).
-- Editing `.github/workflows/**`. That needs a maintainer (see [Rollout](#rollout)).
+- Workflow changes beyond the integration shard paths and the `python-unit` job in `ci-pr.yml`.
 - A runtime coverage map. Static imports are enough to start; the ADR names when to revisit.
 
 ## Design
@@ -176,7 +176,7 @@ At plan time the suite had 107 / 242 / 310 / 87 smelly tests. After #40367 it ha
 
 | Event | Unit tests | Why |
 | --- | --- | --- |
-| Pull request | selected, once `ci-pr.yml` turns on `select-tests` | fast feedback |
+| Pull request | selected (`ci-pr.yml` sets `select-tests`) | fast feedback |
 | Merge queue | full (`select-tests` off) | catches misses before `main` |
 | Nightly | full matrix, plus `ingestion/tests/tooling` | covers changes merged without the queue, and runtime-only paths |
 
@@ -225,23 +225,22 @@ and `standards/testing` skills point at the new paths.
 | --- | --- |
 | Layer map and inventory (`docs/plans/2026-12-09-python-test-layers.md`) | Done; named reviewer still pending |
 | Move unit tests | Done, #40331 |
-| Move integration tests as directories | Tests moved, #40332. **The merge-queue shard paths in `reusable-py-integration.yml` are not updated** (see below) |
+| Move integration tests as directories | Tests moved, #40332; shard paths in `reusable-py-integration.yml` updated in #40259 (see below) |
 | Selector, smell guard, `select-tests` input, ADR | Done, #40333 |
 | Fix assertion smells | First pass done, #40367; continues layer by layer |
 | Smell check on every PR, tooling tests nightly | Done, #40332 |
 | Conftest imports count for every test in scope; layer check on every Python change; conftest connector-import check | Done, #40259 (review follow-up) |
-| `ci-pr.yml`: `fetch-depth: 2` and `select-tests: 'true'` for pull requests | **Not done.** Needs a maintainer to edit the workflow and approve the run-everything fallback |
+| `ci-pr.yml`: `fetch-depth: 2` and `select-tests: 'true'` for pull requests | Done, #40259 (approved by a maintainer) |
 
 The stack (#40331 → #40332 → #40333 → #40367) merges into `main` through
 [#40259](https://github.com/open-metadata/OpenMetadata/pull/40259).
 
-**Blocker before #40259 merges.** Shards 1 and 2 in `reusable-py-integration.yml` still name the old
+**Integration shard paths (fixed in #40259).** Shards 1 and 2 in `reusable-py-integration.yml` named the old
 directories: `tests/integration/{mysql,postgres,powerbi,sas,superset,alationsink,datalake,sources,sql_server,ssrs}`.
-Those directories no longer exist, so shards 1 and 2 fail with "file or directory not found". Shard 3
-`--ignore`s only the old paths, so it collects the moved suites (1,140 tests). The moved suites still
-run once, but in the wrong shard. The shard lists need their new paths, and shard 3's `--ignore`s must
-name the same new paths. With the lists below, the shards collect 103, 216 and 984 tests: 1,303, the
-whole integration suite, with none run twice:
+After the move those directories no longer existed, so shards 1 and 2 failed with "file or directory
+not found", and shard 3, which `--ignore`d only the old paths, collected the moved suites (1,140 tests).
+The shards now name the new paths, and shard 3 `--ignore`s the same 15 paths. They collect 103, 216 and
+984 tests: 1,303, the whole integration suite, with none missing or run twice:
 
 | Old path | New path(s) |
 | --- | --- |
@@ -256,8 +255,7 @@ whole integration suite, with none run twice:
 | `tests/integration/alationsink` | `tests/integration/ingestion/source/metadata/alationsink` |
 | `tests/integration/sources` | `tests/integration/ingestion/source/database/exasol` and `tests/integration/ingestion/source/mlmodel/mlflow` |
 
-`automations`, `data_quality`, `auto_classification` and `profiler` did not move. That edit is to a
-workflow file, so a maintainer has to make or authorise it.
+`automations`, `data_quality`, `auto_classification` and `profiler` did not move.
 
 ## Open questions
 
