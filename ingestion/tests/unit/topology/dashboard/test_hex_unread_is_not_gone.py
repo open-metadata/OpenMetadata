@@ -123,6 +123,16 @@ def stale_deletions(source: HexSource) -> tuple[list, list]:
     return yielded, source.metadata.stale_deletions
 
 
+def stored_dashboard(*chart_names: str) -> Dashboard:
+    return Dashboard(
+        id=uuid.uuid4(),
+        name="proj_1",
+        fullyQualifiedName=f"{SERVICE}.proj_1",
+        service=EntityReference(id=uuid.uuid4(), type="dashboardService"),
+        charts=EntityReferenceList([EntityReference(id=uuid.uuid4(), type="chart", name=name) for name in chart_names]),
+    )
+
+
 def model_fqn(name: str) -> str:
     return f"{SERVICE}.model.{name}"
 
@@ -268,6 +278,33 @@ class TestFailedLookups:
         assert charts == ["comp_1"]
         assert source.chart_listing.has_failed is False
         assert len(list(source.yield_dashboard(project))) == 1
+
+    def test_a_denied_export_keeps_the_stored_charts_and_fails_the_run_once(self, make_source):
+        source = make_source()
+        source.client.client.export = HTTPError(response=SimpleNamespace(status_code=403))
+        source.metadata.entities[f"{SERVICE}.proj_1"] = stored_dashboard("comp_1")
+        project, other_project = source.get_dashboard()
+
+        charts = list(source.yield_dashboard_chart(project))
+        other_charts = list(source.yield_dashboard_chart(other_project))
+        source.context.get().__dict__["charts"] = [either.right.name.root for either in charts if either.right]
+        (dashboard,) = source.yield_dashboard(project)
+
+        assert [either.left.name for either in charts + other_charts if either.left] == ["Hex project export"]
+        assert "lacks export permission" in charts[0].left.error
+        assert [chart.root for chart in dashboard.right.charts] == [f"{SERVICE}.comp_1"]
+        _, sent = stale_deletions(source)
+        assert ("Chart", [f"{SERVICE}.comp_1"]) in sent
+
+    def test_a_project_without_an_export_has_no_charts(self, make_source):
+        source = make_source()
+        source.client.client.export = HTTPError(response=SimpleNamespace(status_code=404))
+        source.metadata.entities[f"{SERVICE}.proj_1"] = stored_dashboard("comp_1")
+        project = next(iter(source.get_dashboard()))
+
+        assert list(source.yield_dashboard_chart(project)) == []
+        (dashboard,) = source.yield_dashboard(project)
+        assert dashboard.right.charts == []
 
     def test_close_releases_the_connections_when_percentiles_fail(self, make_source):
         source = make_source()

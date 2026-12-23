@@ -37,7 +37,7 @@ from metadata.ingestion.models.patch_request import (
     RESTRICT_UPDATE_LIST,
     build_patch,
 )
-from metadata.ingestion.source.dashboard.hex.client import HexApiClient
+from metadata.ingestion.source.dashboard.hex.client import HexAccessDeniedError, HexApiClient
 from metadata.ingestion.source.dashboard.hex.metadata import HexSource
 from metadata.ingestion.source.dashboard.hex.models import AppViews, ProjectAnalytics
 
@@ -264,11 +264,18 @@ class TestHexApiClient:
         assert client.get_project_cells("proj_1") is None
         client.client.post.assert_called_once()
 
-    def test_no_components_when_the_token_cannot_export(self, make_source):
+    def test_no_components_when_the_project_has_no_export(self, make_source):
+        client = make_source().client
+        client.client.post = MagicMock(side_effect=HTTPError(response=SimpleNamespace(status_code=404)))
+
+        assert client.get_component_ids("proj_1") == []
+
+    def test_a_token_that_may_not_export_is_denied_not_empty(self, make_source):
         client = make_source().client
         client.client.post = MagicMock(side_effect=HTTPError(response=SimpleNamespace(status_code=403)))
 
-        assert client.get_component_ids("proj_1") == []
+        with pytest.raises(HexAccessDeniedError, match="lacks export permission"):
+            client.get_component_ids("proj_1")
 
 
 class TestComponentsAsCharts:

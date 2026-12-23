@@ -525,7 +525,7 @@ def test_an_unreadable_workspace_reply_is_not_asked_again(reply):
 
 def test_a_denied_export_is_reported_once(caplog):
     def post(path, json=None):
-        raise HTTPError(response=SimpleNamespace(status_code=403))
+        raise HTTPError(response=SimpleNamespace(status_code=404))
 
     client = _client(post=post)
     client.client.get = MagicMock(return_value={"values": [], "pagination": None})
@@ -538,7 +538,7 @@ def test_a_denied_export_is_reported_once(caplog):
     warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
     assert len(warnings) == 1
     assert "proj_1" in warnings[0].getMessage()
-    assert "403" in warnings[0].getMessage()
+    assert "404" in warnings[0].getMessage()
 
 
 if __name__ == "__main__":

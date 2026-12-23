@@ -147,14 +147,19 @@ class HexApiClient:
 
     def get_component_ids(self, project_id: str) -> list[str] | None:
         """
-        The components the project imports, in notebook order. Only the export names
-        them, so a token that can't export sees none; None when it failed this time.
+        The components the project imports, in notebook order. Only the export names them:
+        a project with no export (404) imports none, a token that may not export (403) raises
+        HexAccessDeniedError, and None means the export failed this time.
         """
         try:
             return _flatten_component_ids(self._get_export(project_id).get("cells") or [])
         except Exception as exc:
             logger.debug(traceback.format_exc())
-            if _status_code(exc) in UNAVAILABLE_STATUSES:
+            if _status_code(exc) == 403:
+                raise HexAccessDeniedError(
+                    f"Hex denied the export of project {project_id} (HTTP 403): the token lacks export permission"
+                ) from exc
+            if _status_code(exc) == 404:
                 return []
             logger.warning("Could not read the components of Hex project %s: %s", project_id, exc)
             return None
@@ -172,9 +177,9 @@ class HexApiClient:
                 if _status_code(exc) in UNAVAILABLE_STATUSES and not self._export_denied_logged:
                     self._export_denied_logged = True
                     logger.warning(
-                        "Hex denied the export of project %s (HTTP %s): without exports, imported components"
-                        " are not ingested as charts and SQL cells reading another cell's dataframe get no"
-                        " lineage. Further denied exports are logged at DEBUG: %s",
+                        "Hex denied the export of project %s (HTTP %s): without exports, SQL cells reading"
+                        " another cell's dataframe get no lineage, and imported components are not read."
+                        " Further denied exports are logged at DEBUG: %s",
                         project_id,
                         _status_code(exc),
                         exc,

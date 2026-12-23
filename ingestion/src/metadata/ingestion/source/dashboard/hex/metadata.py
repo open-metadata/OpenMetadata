@@ -142,6 +142,7 @@ class HexSource(DashboardServiceSource):
 
     # The project whose imported but unlisted components keep their existing charts, with those charts' FQNs
     _kept_charts: tuple[str, list[str]] | None = None
+    _export_denied_reported = False
     # The project whose charts neither Hex nor OpenMetadata could tell, so its dashboard is left as stored
     _unknown_charts_project: str | None = None
 
@@ -439,7 +440,12 @@ class HexSource(DashboardServiceSource):
         projects is the same chart under each of their dashboards.
         """
         existing = None
-        component_ids = self.client.get_component_ids(dashboard_details.id)
+        try:
+            component_ids = self.client.get_component_ids(dashboard_details.id)
+        except HexAccessDeniedError as exc:
+            # Denied is not empty: the dashboard keeps the charts it has, as for a failed export
+            component_ids = None
+            yield from self._report_denied_export(exc)
         if component_ids is None:
             # Unread is not gone: the charts the dashboard has keep their links and aren't deleted
             existing = component_ids = self._existing_chart_names(dashboard_details)
@@ -515,6 +521,22 @@ class HexSource(DashboardServiceSource):
             self.chart_source_state.update(kept)
         self._kept_charts = (project.id, kept)
         return True
+
+    def _report_denied_export(self, exc: HexAccessDeniedError) -> Iterable[Either[CreateChartRequest]]:
+        """Once per run: a token without export permission is denied every project alike"""
+        if self._export_denied_reported:
+            logger.debug("%s; its stored charts are kept", exc)
+            return
+        self._export_denied_reported = True
+        yield Either(  # pyright: ignore[reportCallIssue]
+            left=StackTraceError(
+                name="Hex project export",
+                error=(
+                    f"{exc}. The charts already ingested for each project Hex won't export are kept as they are;"
+                    " further denied projects are logged at DEBUG"
+                ),
+            )
+        )
 
     def _charts_unknown(self, project: Project) -> Either[CreateChartRequest]:
         """
