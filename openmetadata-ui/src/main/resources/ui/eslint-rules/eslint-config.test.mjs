@@ -110,6 +110,42 @@ test('keeps production JSX checks and excludes Jest rules from production', asyn
   assert.equal(config.rules['jest/no-focused-tests'], undefined);
 });
 
+const newTabLinkRuleIds = async (code) => {
+  const [result] = await eslint.lintText(code, { filePath: 'src/Example.tsx' });
+
+  return result.messages
+    .map(({ ruleId }) => ruleId)
+    .filter((ruleId) => ruleId === 'react/jsx-no-target-blank');
+};
+
+test('requires rel on links that open in a new tab', async () => {
+  for (const link of [
+    '<a href={url} target="_blank">x</a>',
+    '<Link target="_blank" to={path}>x</Link>',
+    "<Link target={isExternal ? '_blank' : '_self'} to={path}>x</Link>",
+    '<Button href={url} target="_blank">x</Button>',
+  ]) {
+    assert.deepEqual(
+      await newTabLinkRuleIds(`export const Example = () => ${link};`),
+      ['react/jsx-no-target-blank'],
+      link
+    );
+  }
+});
+
+test('accepts new-tab links that set rel', async () => {
+  for (const link of [
+    '<Link rel="noopener noreferrer" target="_blank" to={path}>x</Link>',
+    "<Link rel={isExternal ? 'noopener noreferrer' : undefined} target={isExternal ? '_blank' : '_self'} to={path}>x</Link>",
+  ]) {
+    assert.deepEqual(
+      await newTabLinkRuleIds(`export const Example = () => ${link};`),
+      [],
+      link
+    );
+  }
+});
+
 test('rejects focused tests and asynchronous describe callbacks', async () => {
   const [result] = await eslint.lintText(
     "describe('suite', async () => { it.only('checks value', () => { expect(true).toBe(true); }); });",

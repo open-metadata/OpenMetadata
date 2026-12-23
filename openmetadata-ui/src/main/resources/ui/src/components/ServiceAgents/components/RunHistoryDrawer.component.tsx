@@ -402,6 +402,7 @@ const RunHistoryDrawer: FC<RunHistoryDrawerProps> = ({
               data-testid="agent-link-button"
               href={agentLinkProps.href}
               iconTrailing={LinkExternal01}
+              rel="noopener noreferrer"
               target="_blank">
               {agentLinkProps.label}
             </Button>

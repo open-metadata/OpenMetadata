@@ -131,6 +131,10 @@ export default [
       react: {
         version: 'detect',
       },
+      linkComponents: [
+        { name: 'Link', linkAttribute: ['to', 'href'] },
+        { name: 'Button', linkAttribute: 'href' },
+      ],
       jest: {
         version: 'detect',
       },
@@ -435,6 +439,7 @@ export default [
       'react/jsx-no-constructed-context-values': 'error',
       'react/no-unstable-nested-components': 'error',
       'react/no-danger': 'error',
+      'react/jsx-no-target-blank': ['error', { enforceDynamicLinks: 'always' }],
       // Cleared to zero and locked by the ESLint-cleanup stack — redundant `!`
       // removed / narrowed where safe, documented disables where the value is
       // non-null by invariant. `!` is compile-time only, so no `!`→`?.` rewrites
