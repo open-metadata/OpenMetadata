@@ -23,8 +23,7 @@ export const APP_MODE_SIDEBAR_CUSTOMIZATION_KEY = 'askCollateSidebar';
  * Number of nav items shown directly in the app-mode sidebar; the rest go
  * under "More". The default visible slice covers the first entries in
  * `navOrder`, with the overflow collapsing into the "More" popover. Collate fills
- * all 10 slots, so a new module's `navOrder` must not push Context Center out:
- * ADR:2026-12-21-context-center-stays-in-collates-visible-ai-mode-sidebar
+ * all 10 slots, so a new module sorting below 70 pushes Marketplace into "More".
  */
 export const APP_MODE_SIDEBAR_VISIBLE_ITEM_COUNT = 10;
 

@@ -171,6 +171,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NonNull;
 import lombok.Setter;
@@ -958,6 +959,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * @see TableRepository#prepare(Table, boolean) for an example implementation
    */
   protected abstract void prepare(T entity, boolean update);
+
+  /** The schema's minimum length still accepts a name made only of spaces or invisible characters. */
+  protected static void requireVisibleName(EntityInterface<?> entity) {
+    if (entity.getName() == null || entity.getName().matches("[\\s\\p{Z}\\p{C}]*")) {
+      throw new BadRequestException("name must not be blank");
+    }
+  }
 
   /**
    * An entity is stored in the backend database as JSON document. The JSON includes some attributes of the entity and
@@ -12203,6 +12211,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     private boolean entityChanged = false;
     private boolean versionChanged = false;
     private boolean entityStored = false;
+    private boolean movesOwnStage = false;
 
     /**
      * Diff produced by THIS request. Every {@code EntityUpdater} entry point must populate this
@@ -12218,7 +12227,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
     // Set when the update applies a change request a reviewer approved: its stage change was
     // decided by the review, so only the lifecycle's moves still apply to it.
-    @Setter private boolean approvedChange;
+    @Setter
+    @Getter(AccessLevel.PROTECTED)
+    private boolean approvedChange;
+
     private String permittedStageOwner;
 
     // When set (bulk path with overrideMetadata=true), bot updates are allowed to overwrite
@@ -12248,6 +12260,21 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // 'previous',
     // which would cause original.getFullyQualifiedName() to return an outdated value.
     @Getter private final String originalFqn;
+
+    /**
+     * Call when this update itself moves the stage, along with any field that mirrors it. A patch
+     * that did not name them still records the change, and the later passes of a session
+     * consolidation do not check the move as if the user had asked for it.
+     */
+    protected final void trackOwnStageMove(String... mirroredFields) {
+      movesOwnStage = true;
+      if (patchedFields != null) {
+        final Set<String> tracked = new HashSet<>(patchedFields);
+        tracked.add(FIELD_ENTITY_STATUS);
+        tracked.addAll(List.of(mirroredFields));
+        patchedFields = tracked;
+      }
+    }
 
     protected boolean shouldCompare(String fieldName) {
       if (patchedFields == null || fieldName == null) {
@@ -12567,6 +12594,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       versionChanged = snapshot.versionChanged;
       entityStored = snapshot.entityStored;
       majorVersionChange = snapshot.majorVersionChange;
+      movesOwnStage = false;
       // The flush body repopulates deferredReactOperations via deferReactOperation; clear them
       // so a deadlock replay does not double-enqueue.
       deferredReactOperations.clear();
@@ -13091,7 +13119,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       String from = entityLifecycle.adapter().read(original);
       String to = entityLifecycle.adapter().read(updated);
       if (!Objects.equals(from, to)) {
-        if (!consolidatingChanges && !isDiffFromSessionStart()) {
+        if (!consolidatingChanges && !isDiffFromSessionStart() && !movesOwnStage) {
           validateEntityStatusChange(from, to);
         }
         recordChange(FIELD_ENTITY_STATUS, original.getEntityStatus(), updated.getEntityStatus());

@@ -100,12 +100,8 @@
         "org.openmetadata.it.tests.ChildFieldEdgeMatrixIT": 22.15,
         "org.openmetadata.it.tests.ChildFieldPaginationIT": 15.89,
         "org.openmetadata.it.tests.ClassificationResourceIT": 119.31,
-        "org.openmetadata.it.tests.ColumnBulkUpdateIT": 146.29,
         "org.openmetadata.it.tests.ColumnChildTypesIT": 19.98,
-        "org.openmetadata.it.tests.ColumnCsvImportIT": 13.81,
         "org.openmetadata.it.tests.ColumnCustomPropertiesIT": 142.71,
-        "org.openmetadata.it.tests.ColumnGridNewTypesIT": 2.33,
-        "org.openmetadata.it.tests.ColumnGridResourceIT": 169.75,
         "org.openmetadata.it.tests.ColumnLineageReconciliationIT": 4.46,
         "org.openmetadata.it.tests.ColumnResourceIT": 59.46,
         "org.openmetadata.it.tests.ColumnSearchIndexIT": 17.52,
@@ -1517,13 +1513,6 @@
           ],
           "seen": "50619653302"
         },
-        "org.openmetadata.it.tests.ColumnBulkUpdateIT": {
-          "seconds": [
-            145.74,
-            146.83
-          ],
-          "seen": "50619653302"
-        },
         "org.openmetadata.it.tests.ColumnChildTypesIT": {
           "seconds": [
             23.94,
@@ -1531,31 +1520,10 @@
           ],
           "seen": "50619653302"
         },
-        "org.openmetadata.it.tests.ColumnCsvImportIT": {
-          "seconds": [
-            16.58,
-            11.04
-          ],
-          "seen": "50619653302"
-        },
         "org.openmetadata.it.tests.ColumnCustomPropertiesIT": {
           "seconds": [
             142.06,
             143.36
-          ],
-          "seen": "50619653302"
-        },
-        "org.openmetadata.it.tests.ColumnGridNewTypesIT": {
-          "seconds": [
-            2.28,
-            2.38
-          ],
-          "seen": "50619653302"
-        },
-        "org.openmetadata.it.tests.ColumnGridResourceIT": {
-          "seconds": [
-            142.0,
-            197.5
           ],
           "seen": "50619653302"
         },
@@ -7149,12 +7117,8 @@
         "org.openmetadata.it.tests.ChildFieldEdgeMatrixIT": 29.78,
         "org.openmetadata.it.tests.ChildFieldPaginationIT": 25.2,
         "org.openmetadata.it.tests.ClassificationResourceIT": 58.26,
-        "org.openmetadata.it.tests.ColumnBulkUpdateIT": 115.98,
         "org.openmetadata.it.tests.ColumnChildTypesIT": 14.82,
-        "org.openmetadata.it.tests.ColumnCsvImportIT": 20.96,
         "org.openmetadata.it.tests.ColumnCustomPropertiesIT": 168.85,
-        "org.openmetadata.it.tests.ColumnGridNewTypesIT": 2.06,
-        "org.openmetadata.it.tests.ColumnGridResourceIT": 91.79,
         "org.openmetadata.it.tests.ColumnLineageReconciliationIT": 4.27,
         "org.openmetadata.it.tests.ColumnResourceIT": 50.5,
         "org.openmetadata.it.tests.ColumnSearchIndexIT": 12.16,
@@ -8566,13 +8530,6 @@
           ],
           "seen": "50619653302"
         },
-        "org.openmetadata.it.tests.ColumnBulkUpdateIT": {
-          "seconds": [
-            97.39,
-            134.57
-          ],
-          "seen": "50619653302"
-        },
         "org.openmetadata.it.tests.ColumnChildTypesIT": {
           "seconds": [
             12.31,
@@ -8580,31 +8537,10 @@
           ],
           "seen": "50619653302"
         },
-        "org.openmetadata.it.tests.ColumnCsvImportIT": {
-          "seconds": [
-            27.53,
-            14.38
-          ],
-          "seen": "50619653302"
-        },
         "org.openmetadata.it.tests.ColumnCustomPropertiesIT": {
           "seconds": [
             167.7,
             170.01
-          ],
-          "seen": "50619653302"
-        },
-        "org.openmetadata.it.tests.ColumnGridNewTypesIT": {
-          "seconds": [
-            2.32,
-            1.8
-          ],
-          "seen": "50619653302"
-        },
-        "org.openmetadata.it.tests.ColumnGridResourceIT": {
-          "seconds": [
-            94.41,
-            89.17
           ],
           "seen": "50619653302"
         },
@@ -14194,12 +14130,8 @@
     "org.openmetadata.it.tests.ChildFieldEdgeMatrixIT": 29.78,
     "org.openmetadata.it.tests.ChildFieldPaginationIT": 25.2,
     "org.openmetadata.it.tests.ClassificationResourceIT": 119.31,
-    "org.openmetadata.it.tests.ColumnBulkUpdateIT": 146.29,
     "org.openmetadata.it.tests.ColumnChildTypesIT": 19.98,
-    "org.openmetadata.it.tests.ColumnCsvImportIT": 20.96,
     "org.openmetadata.it.tests.ColumnCustomPropertiesIT": 168.85,
-    "org.openmetadata.it.tests.ColumnGridNewTypesIT": 2.33,
-    "org.openmetadata.it.tests.ColumnGridResourceIT": 169.75,
     "org.openmetadata.it.tests.ColumnLineageReconciliationIT": 4.46,
     "org.openmetadata.it.tests.ColumnResourceIT": 59.46,
     "org.openmetadata.it.tests.ColumnSearchIndexIT": 17.52,
