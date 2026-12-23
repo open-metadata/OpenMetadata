@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -64,6 +65,7 @@ import org.openmetadata.schema.type.RelationProvenance;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.network.HttpMethod;
 
 /**
@@ -349,7 +351,7 @@ public class GlossaryTermRelationEdgeIT {
       GlossaryTerm f = createTerm("CappedF");
       postRelation(d.getId(), e.getId(), type, RelationProvenance.MANUAL);
       GlossaryTerm fetchedD =
-          client.glossaryTerms().getByName(d.getFullyQualifiedName(), "relatedTerms");
+          otherUser.glossaryTerms().getByName(d.getFullyQualifiedName(), "relatedTerms");
       fetchedD.getRelatedTerms().forEach(relation -> relation.setStatus(EntityStatus.UNPROCESSED));
       fetchedD
           .getRelatedTerms()
@@ -359,11 +361,11 @@ public class GlossaryTermRelationEdgeIT {
                   .withRelationType(type)
                   .withProvenance(RelationProvenance.MANUAL)
                   .withStatus(EntityStatus.APPROVED));
-      var capped =
-          RelationshipTypeTestSupport.send(
-              "PUT", "/v1/glossaryTerms/" + d.getId(), MAPPER.writeValueAsString(fetchedD));
-      assertEquals(400, capped.status(), capped.message());
-      assertTrue(capped.message().contains("exceeds source cardinality"), capped.message());
+      InvalidRequestException capped =
+          assertThrows(
+              InvalidRequestException.class,
+              () -> otherUser.glossaryTerms().update(d.getId().toString(), fetchedD));
+      assertTrue(capped.getMessage().contains("exceeds source cardinality"), capped.getMessage());
     } finally {
       RelationshipTypeTestSupport.deleteType(typeId, true);
     }
