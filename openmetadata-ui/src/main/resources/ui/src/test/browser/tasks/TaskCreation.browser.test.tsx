@@ -21,6 +21,7 @@
  */
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { EntityTabs } from '../../../enums/entity.enum';
 import { CreateTask, TaskType } from '../../../generated/api/tasks/createTask';
 import { EntityReference } from '../../../generated/type/entityReference';
 import {
@@ -75,6 +76,9 @@ const openDrawer = async (trigger = 'request-description') => {
   await networkIdle();
 };
 
+const feedTabCount = () =>
+  page.getByTestId(EntityTabs.ACTIVITY_FEED).getByTestId('count');
+
 const descriptionEditor = () =>
   drawer().getByCSS('.om-block-editor[contenteditable="true"]');
 
@@ -107,8 +111,10 @@ const filed = async (server: TaskServer): Promise<CreateTask> => {
 };
 
 describe('Task creation from a table', suiteTimeout(150_000), () => {
-  test('requesting a description assigns the owner and lands on the new task', async () => {
+  test('requesting a description assigns the owner and counts the new task', async () => {
     const server = await openTable([userRef(OWNER)]);
+
+    await expect.element(feedTabCount()).toHaveTextContent('0');
 
     await openDrawer();
 
@@ -129,6 +135,7 @@ describe('Task creation from a table', suiteTimeout(150_000), () => {
         payload: expect.objectContaining({ fieldPath: 'description' }),
       })
     );
+    await expect.element(feedTabCount()).toHaveTextContent('1');
   });
 
   test('a column’s description update is filed about that column', async () => {

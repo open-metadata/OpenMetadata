@@ -12,6 +12,7 @@
  */
 import { Box } from '@openmetadata/ui-core-components';
 import { MessagePlusSquare } from '@openmetadata/ui-core-components/icons';
+import { useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { isEmpty, noop } from 'lodash';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -31,6 +32,7 @@ import {
 import { isDescriptionContentEmpty } from '../../utils/BlockEditorPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import { getEntityFeedLink } from '../../utils/EntityPureUtils';
+import { getEntityTaskCountsQueryKey } from '../../utils/FeedUtilsPure';
 import { submitAndClose } from '../../utils/FormDrawerUtils';
 import { fetchEntityDetail } from '../../utils/TaskEntityFetchUtils';
 import { buildTaskFieldPath } from '../../utils/TaskFieldPathUtils';
@@ -89,6 +91,7 @@ const TaskRequestDrawer = ({
 }: TaskRequestDrawerProps) => {
   const { t } = useTranslation();
   const { currentUser } = useApplicationStore();
+  const queryClient = useQueryClient();
   const [entityData, setEntityData] = useState<EntityData>({} as EntityData);
   const [taskFormSchema, setTaskFormSchema] = useState<TaskFormSchema>();
   const [extraPayload, setExtraPayload] = useState<TaskPayload>({});
@@ -194,6 +197,9 @@ const TaskRequestDrawer = ({
           },
           taskFormSchema?.formSchema
         ),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: getEntityTaskCountsQueryKey(entityFqn),
       });
       showSuccessToast(
         t('server.create-entity-success', { entity: t('label.task') })

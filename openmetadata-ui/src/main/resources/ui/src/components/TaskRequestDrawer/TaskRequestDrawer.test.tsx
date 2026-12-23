@@ -10,7 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { EntityField } from '../../constants/Feeds.constants';
 import { EntityType } from '../../enums/entity.enum';
 import { Option } from '../../pages/TasksPage/TasksPage.interface';
@@ -20,6 +21,8 @@ import {
   TaskEntityType,
   TaskPriority,
 } from '../../rest/tasksAPI';
+import { renderWithQueryClient } from '../../test/unit/test-utils';
+import { getEntityTaskCountsQueryKey } from '../../utils/FeedUtilsPure';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import TaskRequestDrawer from './TaskRequestDrawer';
 import {
@@ -145,15 +148,30 @@ const columnTarget: TaskRequestTarget = {
   value: 'customer_id',
 };
 
+const taskCountsKey = getEntityTaskCountsQueryKey(
+  'sample_data.ecommerce_db.shopify.dim_customer'
+);
+
 const renderDrawer = async (
   target: TaskRequestTarget = columnTarget,
   onClose = jest.fn()
 ) => {
-  render(<TaskRequestDrawer open target={target} onClose={onClose} />);
+  const { queryClient } = renderWithQueryClient(
+    <TaskRequestDrawer open target={target} onClose={onClose} />
+  );
+  queryClient.setQueryDefaults(taskCountsKey, { gcTime: Infinity });
+  queryClient.setQueryData(taskCountsKey, {
+    openTaskCount: 0,
+    closedTaskCount: 0,
+    totalTasksCount: 0,
+  });
   await screen.findByTestId('description-editor');
 
-  return onClose;
+  return { onClose, queryClient };
 };
+
+const areTaskCountsInvalidated = (queryClient: QueryClient) =>
+  queryClient.getQueryState(taskCountsKey)?.isInvalidated;
 
 const submit = async () => {
   await act(async () => {
@@ -201,7 +219,7 @@ describe('TaskRequestDrawer', () => {
   });
 
   it('blocks an update that does not change the description', async () => {
-    const onClose = await renderDrawer();
+    const { onClose } = await renderDrawer();
 
     await submit();
 
@@ -228,7 +246,7 @@ describe('TaskRequestDrawer', () => {
   });
 
   it('creates the update task with the schema payload and closes', async () => {
-    const onClose = await renderDrawer();
+    const { onClose, queryClient } = await renderDrawer();
     await typeDescription('Unique customer key');
 
     expect(screen.getByTestId('words-added')).toHaveTextContent('+2');
@@ -252,6 +270,7 @@ describe('TaskRequestDrawer', () => {
     });
     expect(showSuccessToast).toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
+    expect(areTaskCountsInvalidated(queryClient)).toBe(true);
   });
 
   it('shows the word diff under Changes', async () => {
@@ -297,7 +316,7 @@ describe('TaskRequestDrawer', () => {
 
   it('keeps the drawer open when the task cannot be created', async () => {
     (createTask as jest.Mock).mockRejectedValueOnce(new Error('failed'));
-    const onClose = await renderDrawer();
+    const { onClose, queryClient } = await renderDrawer();
     await typeDescription('Unique customer key');
 
     await submit();
@@ -305,5 +324,6 @@ describe('TaskRequestDrawer', () => {
     expect(showErrorToast).toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByTestId('task-request-drawer')).toBeInTheDocument();
+    expect(areTaskCountsInvalidated(queryClient)).toBe(false);
   });
 });
