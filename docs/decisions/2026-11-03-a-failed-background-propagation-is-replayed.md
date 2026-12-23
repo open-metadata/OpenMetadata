@@ -1,9 +1,9 @@
 # A background inherited-field propagation the engine failed is replayed through the search retry queue
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-03 (initial) · v2 2026-12-10 (a script error is not replayed) · v3 2026-12-14 (a task that skipped documents on version conflicts, or was cancelled, is replayed; what a replay is built from; what is bounded) · v4 2026-12-17 (a change queued on a parent's waiting row joins the change there instead of replacing it)
+- **Revisions:** v1 2026-11-03 (initial) · v2 2026-12-10 (a script error is not replayed) · v3 2026-12-14 (a task that skipped documents on version conflicts, or was cancelled, is replayed; what a replay is built from; what is bounded) · v4 2026-12-17 (a change queued on a parent's waiting row joins the change there instead of replacing it) · v5 2026-12-22 (owners and domains of a reconciled level no longer take this path)
 - **Deciders:** Ram Narayan Balaji
-- **Guard:** `InheritedFieldPropagationCheckTest`, `ElasticSearchChildUpdateStatusTest`, `OpenSearchChildUpdateStatusTest`, `SearchRepositoryBehaviorTest`, `InheritedFieldPropagationRecoveryIT`, `InheritedFieldPropagationConflictIT`, `InheritedDomainReplayVisibilityIT`, `SearchIndexRetryQueueTest`, `SearchIndexRetryQueueIT`
+- **Guard:** `InheritedFieldPropagationCheckTest`, `ElasticSearchChildUpdateStatusTest`, `OpenSearchChildUpdateStatusTest`, `SearchRepositoryBehaviorTest`, `InheritedFieldPropagationRecoveryIT`, `InheritedFieldPropagationConflictIT`, `SearchIndexRetryQueueTest`, `SearchIndexRetryQueueIT`
 - **Related:** #31112 (inherited-field propagation runs as a background update-by-query), #40249 (a blank script replayed into the compile-rate limit)
 
 ## Context
@@ -148,3 +148,10 @@ written again or the index is rebuilt. v1 treated such a task as complete.
     but a concurrent column reindex can still make it skip a column) and the tag update of
     time-series children (`propagateTagChangesToTimeSeriesChildren`). Watching them needs a replay
     that redoes those writes, which the retry worker does not do today.
+
+## Amendment v5 (2026-12-22): owners and domains of a reconciled level take another path
+The owners and domains a database service, API service, glossary or drive level passes down are
+written by the reconcile of ADR:2026-12-16-inherited-owners-and-domains-in-search-follow-the-nearest-source,
+which retries a version conflict instead of skipping the document. This record still covers the
+other propagated fields, such as tags and display names, so `InheritedFieldPropagationConflictIT`
+now drives tag and display name changes. `InheritedDomainReplayVisibilityIT` guards the reconcile.
