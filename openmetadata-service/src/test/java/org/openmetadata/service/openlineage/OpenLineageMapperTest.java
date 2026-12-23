@@ -1152,7 +1152,7 @@ class OpenLineageMapperTest {
       String eventTime, long expectedEpochMillis) {
     EntityReference inputRef = createEntityReference("i1", "svc.db.schema.input_table");
     EntityReference outputRef = createEntityReference("o1", "svc.db.schema.output_table");
-    when(entityResolver.resolveDataset(any(OpenLineageOutputDataset.class), eq(UPDATED_BY)))
+    when(entityResolver.resolveDataset(any(OpenLineageOutputDataset.class), eq(UPDATED_BY), any()))
         .thenReturn(dataset(outputRef));
     when(entityResolver.resolveDataset(any(OpenLineageInputDataset.class), eq(UPDATED_BY)))
         .thenReturn(dataset(inputRef));
@@ -1187,7 +1187,7 @@ class OpenLineageMapperTest {
   void mapRunEvent_missingEventTime_fallsBackToNominalStartTimeThenCurrentTime() {
     EntityReference inputRef = createEntityReference("i1", "svc.db.schema.input_table");
     EntityReference outputRef = createEntityReference("o1", "svc.db.schema.output_table");
-    when(entityResolver.resolveDataset(any(OpenLineageOutputDataset.class), eq(UPDATED_BY)))
+    when(entityResolver.resolveDataset(any(OpenLineageOutputDataset.class), eq(UPDATED_BY), any()))
         .thenReturn(dataset(outputRef));
     when(entityResolver.resolveDataset(any(OpenLineageInputDataset.class), eq(UPDATED_BY)))
         .thenReturn(dataset(inputRef));

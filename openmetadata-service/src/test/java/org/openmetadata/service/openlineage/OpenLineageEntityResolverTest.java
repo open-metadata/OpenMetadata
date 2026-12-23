@@ -31,8 +31,8 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import java.net.URI;
+import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -2525,7 +2525,7 @@ class OpenLineageEntityResolverTest {
 
   private static OpenLineageRunEvent runEvent(List<String> inputs, List<String> outputs) {
     return new OpenLineageRunEvent()
-        .withEventTime(new Date())
+        .withEventTime(Instant.now().toString())
         .withProducer(URI.create("https://test.openlineage.io/producer"))
         .withSchemaURL(URI.create("https://openlineage.io/spec/1-0-5/OpenLineage.json"))
         .withEventType(EventType.COMPLETE)
