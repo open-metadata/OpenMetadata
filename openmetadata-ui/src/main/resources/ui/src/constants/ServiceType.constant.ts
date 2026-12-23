@@ -171,13 +171,9 @@ export const SERVICE_TYPES_ENUM = {
 
 export const BETA_SERVICES = [
   SearchServiceType.Solr,
-  DatabaseServiceType.Epic,
   DashboardServiceType.Omni,
-  DatabaseServiceType.SapSuccessFactors,
   MetadataServiceType.Purview,
-  DatabaseServiceType.BurstIQ,
   DriveServiceType.SharePoint,
-  DatabaseServiceType.Informix,
   MessagingServiceType.Nats,
   DatabaseServiceType.Data360,
   PipelineServiceType.Data360Pipeline,
