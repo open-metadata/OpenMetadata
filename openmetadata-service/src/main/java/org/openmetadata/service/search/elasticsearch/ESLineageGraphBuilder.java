@@ -1030,6 +1030,53 @@ public class ESLineageGraphBuilder
     return documents;
   }
 
+  @Override
+  protected Map<String, Map<String, Object>> documentsById(
+      Set<String> ids, List<String> includeFields, Boolean includeDeleted) throws IOException {
+    SearchRequest searchRequest =
+        EsUtils.getSearchRequest(
+            (LineageDirection) null,
+            GLOBAL_SEARCH_ALIAS,
+            null,
+            null,
+            Map.of(DOCUMENT_ID, ids),
+            0,
+            ids.size(),
+            includeDeleted,
+            includeFields,
+            SOURCE_FIELDS_TO_EXCLUDE);
+    Map<String, Map<String, Object>> documents = new HashMap<>();
+    for (Hit<JsonData> hit : esClient.search(searchRequest, JsonData.class).hits().hits()) {
+      if (hit.source() != null) {
+        documents.put(hit.id(), EsUtils.jsonDataToMap(hit.source()));
+      }
+    }
+    return documents;
+  }
+
+  @Override
+  protected Set<String> searchMatchingIds(Set<String> ids, String queryFilter) throws IOException {
+    SearchRequest searchRequest =
+        EsUtils.getSearchRequest(
+            (LineageDirection) null,
+            GLOBAL_SEARCH_ALIAS,
+            queryFilter,
+            null,
+            Map.of(DOCUMENT_ID, ids),
+            0,
+            ids.size(),
+            null,
+            List.of(FQN_FIELD),
+            null);
+    SearchResponse<JsonData> response = esClient.search(searchRequest, JsonData.class);
+    LineageUtil.rejectTimedOutSearch(response.timedOut(), GLOBAL_SEARCH_ALIAS);
+    Set<String> matches = new HashSet<>();
+    for (Hit<JsonData> hit : response.hits().hits()) {
+      matches.add(hit.id());
+    }
+    return matches;
+  }
+
   /**
    * Applies column filtering with metadata support (tags, glossary terms).
    * Checks if the filter requires metadata and loads column metadata from parent entities if needed.
