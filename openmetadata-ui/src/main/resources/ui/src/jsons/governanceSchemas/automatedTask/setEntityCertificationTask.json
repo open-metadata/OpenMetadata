@@ -14,12 +14,6 @@
         "Certification.Gold",
         "Certification.Silver",
         "Certification.Bronze"
-      ],
-      "enumNames": [
-        "None",
-        "Gold",
-        "Silver",
-        "Bronze"
       ]
     },
     "certificationConfiguration": {
