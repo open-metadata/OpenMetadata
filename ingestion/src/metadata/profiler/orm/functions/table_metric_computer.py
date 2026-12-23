@@ -484,7 +484,10 @@ class TimescaleTableMetricComputer(PostgresTableMetricComputer):
         if not self._is_hypertable():
             return super().compute()
         try:
-            fqn = f'"{self.schema_name}"."{self.table_name}"'
+            # regclass parses the bound value as an identifier, so embedded quotes must be doubled.
+            schema_name = str(self.schema_name).replace('"', '""')
+            table_name = str(self.table_name).replace('"', '""')
+            fqn = f'"{schema_name}"."{table_name}"'
             result = self.runner._session.execute(
                 sa_text(TIMESCALE_GET_APPROXIMATE_METRICS),
                 {"fqn": fqn},
