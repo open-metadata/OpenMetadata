@@ -587,6 +587,17 @@ class AbstractLineageGraphBuilderTest {
       return searchFqnsMatches;
     }
 
+    @Override
+    protected Map<String, Map<String, Object>> documentsById(
+        Set<String> ids, List<String> includeFields, Boolean includeDeleted) {
+      return Map.of();
+    }
+
+    @Override
+    protected Set<String> searchMatchingIds(Set<String> ids, String queryFilter) {
+      return Set.of();
+    }
+
     public SearchLineageResult searchFilteredLineageForTest(
         SearchLineageRequest request, LineageWalk lineageWalk) throws IOException {
       return super.searchFilteredLineage(request, lineageWalk);
