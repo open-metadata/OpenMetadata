@@ -343,8 +343,13 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
           /\(UTC\+05:30\)$/
         );
       } finally {
-        await setZone(originalZone);
-        await afterAction();
+        try {
+          const restored = await setZone(originalZone);
+
+          expect(restored.ok()).toBe(true);
+        } finally {
+          await afterAction();
+        }
       }
 
       // The page still holds the app as it was before the zone was restored;
