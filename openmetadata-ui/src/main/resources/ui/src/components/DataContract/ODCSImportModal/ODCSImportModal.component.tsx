@@ -1213,7 +1213,9 @@ const ContractImportModal: React.FC<ContractImportModalProps> = ({
         </Card>
 
         <RadioGroup
-          aria-label={t('label.import-mode')}
+          aria-label={t('label.import-entity', {
+            entity: t('label.mode'),
+          })}
           className="tw:gap-0"
           value={importMode}
           onChange={handleImportModeChange}>

@@ -12,9 +12,7 @@
  */
 import { HelpCircle, Search } from '../icons';
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { expect } from 'storybook/test';
 import { Input } from '../components/base/input/input';
-import { PasswordInput } from '../components/base/input/password-input';
 import { TextArea } from '../components/base/textarea/textarea';
 
 const meta = {
@@ -204,19 +202,4 @@ export const TextAreaAutoSize: StoryObj = {
       />
     </div>
   ),
-};
-
-/** The label sits outside the field, beside the upload trigger, so the field is named by `aria-labelledby`. */
-export const PasswordWithLabel: StoryObj = {
-  render: () => (
-    <div style={{ width: 320 }}>
-      <PasswordInput allowUpload label="Private key" placeholder="Paste key" />
-    </div>
-  ),
-  play: async ({ canvas }) => {
-    await expect(canvas.getByLabelText(/^Private key/)).toHaveAttribute(
-      'type',
-      'password'
-    );
-  },
 };

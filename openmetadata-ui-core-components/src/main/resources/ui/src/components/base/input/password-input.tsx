@@ -116,9 +116,13 @@ export const PasswordInput = forwardRef<
       {labelRow}
       <TextField
         {...props}
-        aria-label={props['aria-label'] ?? (label ? undefined : placeholder)}
+        aria-label={
+          props['aria-label'] ??
+          (label || props['aria-labelledby'] ? undefined : placeholder)
+        }
         aria-labelledby={
-          props['aria-labelledby'] ?? (label ? labelId : undefined)
+          props['aria-labelledby'] ??
+          (label && !props['aria-label'] ? labelId : undefined)
         }
         value={value ?? ''}>
         {multiline ? (

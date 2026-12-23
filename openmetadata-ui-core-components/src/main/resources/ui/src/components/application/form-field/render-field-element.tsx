@@ -105,7 +105,7 @@ const acceptAllOptions = () => true;
 export const renderFieldElement = (
   controller: UseControllerReturn,
   fieldConfig: FieldProp,
-  labelId?: string
+  labelId: string
 ): ReactNode => {
   const { field, fieldState } = controller;
   const { type, id, label, placeholder, props = {} } = fieldConfig;
@@ -127,10 +127,11 @@ export const renderFieldElement = (
     ...rest
   } = props;
   const isInvalid = fieldState.invalid;
+  // Field renders the visible label with this id; pointing at it names the
+  // field for string and rich (ReactNode) labels alike.
+  const ariaLabelledBy = label ? labelId : undefined;
+  // Custom pickers below take only a string name.
   const ariaLabel = typeof label === 'string' && label ? label : undefined;
-  // A non-string label (e.g. text plus a badge) can only name the field by reference.
-  const ariaLabelledBy =
-    !ariaLabel && label && typeof label !== 'string' ? labelId : undefined;
   const selectItems = getItems(props);
 
   if (AUTOCOMPLETE_FIELD_TYPES.has(type)) {
@@ -168,7 +169,6 @@ export const renderFieldElement = (
 
     return (
       <Autocomplete
-        aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
         id={id}
         isInvalid={isInvalid}
@@ -202,7 +202,6 @@ export const renderFieldElement = (
     case FieldTypes.TEXT:
       return (
         <Input
-          aria-label={ariaLabel}
           aria-labelledby={ariaLabelledBy}
           id={id}
           isInvalid={isInvalid}
@@ -233,7 +232,6 @@ export const renderFieldElement = (
     case FieldTypes.PASSWORD:
       return (
         <Input
-          aria-label={ariaLabel}
           aria-labelledby={ariaLabelledBy}
           autoComplete="off"
           id={id}
@@ -266,7 +264,6 @@ export const renderFieldElement = (
     case FieldTypes.NUMBER:
       return (
         <Input
-          aria-label={ariaLabel}
           aria-labelledby={ariaLabelledBy}
           id={id}
           isInvalid={isInvalid}
@@ -299,7 +296,6 @@ export const renderFieldElement = (
     case FieldTypes.DESCRIPTION:
       return (
         <TextArea
-          aria-label={ariaLabel}
           aria-labelledby={ariaLabelledBy}
           id={id}
           isInvalid={isInvalid}
@@ -332,7 +328,6 @@ export const renderFieldElement = (
     case FieldTypes.CRON_EDITOR:
       return (
         <TextArea
-          aria-label={ariaLabel}
           aria-labelledby={ariaLabelledBy}
           id={id}
           isInvalid={isInvalid}
@@ -357,7 +352,6 @@ export const renderFieldElement = (
     case FieldTypes.SWITCH:
       return (
         <Toggle
-          aria-label={ariaLabel}
           aria-labelledby={ariaLabelledBy}
           id={id}
           isSelected={field.value ?? false}
@@ -378,7 +372,6 @@ export const renderFieldElement = (
     case FieldTypes.CHECKBOX:
       return (
         <Checkbox
-          aria-label={ariaLabel}
           aria-labelledby={ariaLabelledBy}
           id={id}
           isInvalid={isInvalid}
@@ -400,6 +393,7 @@ export const renderFieldElement = (
     case FieldTypes.SLIDER:
       return (
         <Slider
+          aria-labelledby={ariaLabelledBy}
           id={id}
           value={field.value ?? 0}
           {...rest}
@@ -470,7 +464,6 @@ export const renderFieldElement = (
 
       return (
         <Select
-          aria-label={ariaLabel}
           aria-labelledby={ariaLabelledBy}
           id={id}
           isInvalid={isInvalid}

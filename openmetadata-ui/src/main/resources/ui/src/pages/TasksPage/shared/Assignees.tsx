@@ -70,7 +70,7 @@ const Assignees = ({
   // Form rules validate selected identities; the search query clears after selection.
   return (
     <Autocomplete
-      aria-label={t('label.assignee-plural')}
+      aria-label={rest.label ? undefined : t('label.assignee-plural')}
       {...rest}
       data-testid="select-assignee"
       filterOption={() => true}

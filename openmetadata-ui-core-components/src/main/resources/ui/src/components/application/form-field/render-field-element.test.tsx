@@ -78,8 +78,8 @@ describe('renderFieldElement – accessible name', () => {
       </FormWrapper>
     );
 
-  it('names the field by a string label', () => {
-    renderField('Owner');
+  it('names the field by a string label, not its placeholder', () => {
+    renderField('Owner', 'Enter value');
 
     expect(screen.getByRole('textbox', { name: 'Owner' })).toBeInTheDocument();
   });
@@ -88,7 +88,8 @@ describe('renderFieldElement – accessible name', () => {
     renderField(
       <>
         Owner <span>Team</span>
-      </>
+      </>,
+      'Enter value'
     );
 
     expect(

@@ -361,7 +361,10 @@ export const Input = forwardRef<HTMLInputElement, Omit<InputProps, 'ref'>>(
   ) {
     return (
       <TextField
-        aria-label={ariaLabel ?? (label ? undefined : placeholder)}
+        aria-label={
+          ariaLabel ??
+          (label || props['aria-labelledby'] ? undefined : placeholder)
+        }
         {...props}
         className={className}>
         {({ isRequired, isInvalid, isDisabled }) => (

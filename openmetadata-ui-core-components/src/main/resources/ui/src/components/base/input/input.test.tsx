@@ -114,6 +114,14 @@ describe('PasswordInput', () => {
     );
   });
 
+  it('uses an explicit aria-label alone, not joined with its visible label', () => {
+    render(<PasswordInput aria-label="Secret" label="Client Secret" />);
+
+    expect(
+      screen.getByLabelText('Secret', { exact: true })
+    ).not.toHaveAttribute('aria-labelledby');
+  });
+
   it('keeps the placeholder as the name when aria-label is passed as undefined', () => {
     render(<PasswordInput aria-label={undefined} placeholder="Secret" />);
 

@@ -230,9 +230,7 @@ function DestinationSelectItem({
             <div>
               <Select
                 isRequired
-                aria-label={t('label.entity-type-plural', {
-                  entity: t('label.destination'),
-                })}
+                aria-label={t('label.type')}
                 data-testid={`destination-type-select-${id}`}
                 isDisabled={isViewMode}
                 placeholder={t('label.select-field', {
