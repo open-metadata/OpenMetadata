@@ -83,6 +83,9 @@
          java-operator-sdk.version in openmetadata-k8s-operator/pom.xml
          (ADR:2026-11-30-omjob-status-carries-only-the-fields-the-chart-crd-declares). -->
     <fabric8.version>8.0.0</fabric8.version>
+    <!-- fabric8 8.0.0 pulls vertx 5.2.0 (CVE-2026-102476/102479/102467, fixed in 5.2.1);
+         drop this pin once a fabric8 release ships a fixed vertx. -->
+    <vertx.version>5.2.5</vertx.version>
     <tools-jackson.version>3.3.1</tools-jackson.version>
     <plexus-utils.version>4.3.0</plexus-utils.version>
     <!-- Single source for the AWS SDK v2 BOM version, consumed by the root BOM
@@ -246,6 +249,39 @@
         <version>${fabric8.version}</version>
         <type>pom</type>
         <scope>import</scope>
+      </dependency>
+      <!-- Explicit pins rather than the vertx-dependencies BOM: that BOM also manages netty,
+           jackson, slf4j, log4j and guava, which this pom pins elsewhere. These are the io.vertx
+           artifacts kubernetes-httpclient-vertx-5 resolves. -->
+      <dependency>
+        <groupId>io.vertx</groupId>
+        <artifactId>vertx-core</artifactId>
+        <version>${vertx.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.vertx</groupId>
+        <artifactId>vertx-core-logging</artifactId>
+        <version>${vertx.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.vertx</groupId>
+        <artifactId>vertx-web-client</artifactId>
+        <version>${vertx.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.vertx</groupId>
+        <artifactId>vertx-web-common</artifactId>
+        <version>${vertx.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.vertx</groupId>
+        <artifactId>vertx-uri-template</artifactId>
+        <version>${vertx.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.vertx</groupId>
+        <artifactId>vertx-auth-common</artifactId>
+        <version>${vertx.version}</version>
       </dependency>
       <dependency>
         <groupId>org.junit</groupId>
