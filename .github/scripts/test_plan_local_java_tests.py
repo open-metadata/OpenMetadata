@@ -10,6 +10,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -996,6 +997,7 @@ def neighbours(plan) -> set[str]:
 
 def test_focused_scope_runs_the_its_named_like_an_edited_one() -> None:
     planner = PLANNER.Planner(REPO, IMPACT_MAP)
+    planner.it_seconds = {}
     edited = "InheritedFieldPropagationConflictIT"
 
     plan = planner.plan([f"{IT_TESTS}/{edited}.java"], scope="focused")
@@ -1003,6 +1005,63 @@ def test_focused_scope_runs_the_its_named_like_an_edited_one() -> None:
     assert "NearestInheritedDatabaseValuePropagationIT" in neighbours(plan)
     assert edited not in neighbours(plan)
     assert plan.triggers[PLANNER.NEIGHBOUR_REASON] == {edited}
+    # The focused step runs the edited IT and more, so nothing of the full plan is missing.
+    assert plan.deferred_commands == []
+
+
+def test_neighbours_rank_by_the_rarest_shared_words() -> None:
+    names = [
+        "TableLineageIT",
+        "AlphaTableIT",
+        "BetaTableIT",
+        "UnrelatedIT",
+        "ZetaLineageIT",
+        "ZuluTableLineageIT",
+    ]
+    planner = PLANNER.Planner(REPO, IMPACT_MAP)
+    planner.repo = SimpleNamespace(it_classes={name: name for name in names})
+    planner._lane_its = lambda: set(names)
+
+    assert planner._ranked_by_name({"TableLineageIT"}) == [
+        "ZuluTableLineageIT",
+        "ZetaLineageIT",
+        "AlphaTableIT",
+        "BetaTableIT",
+    ]
+
+
+@pytest.mark.parametrize(("ci_seconds", "runs"), [(60.0, True), (61.0, False)])
+def test_a_class_over_the_limit_is_never_a_neighbour(
+    ci_seconds: float, runs: bool
+) -> None:
+    planner = PLANNER.Planner(REPO, IMPACT_MAP)
+    nearest = "NearestInheritedDatabaseValuePropagationIT"
+    planner.it_seconds = {f"org.openmetadata.it.tests.{nearest}": ci_seconds}
+
+    plan = planner.plan(
+        [f"{IT_TESTS}/InheritedFieldPropagationConflictIT.java"], scope="focused"
+    )
+
+    assert (nearest in neighbours(plan)) is runs
+
+
+def test_neighbours_of_several_edited_its_join_only_the_steps_those_need() -> None:
+    planner = PLANNER.Planner(REPO, IMPACT_MAP)
+    planner.it_seconds = {}
+    # These two run in different lanes on different engines.
+    edited = [
+        f"{IT_TESTS}/InheritedFieldPropagationConflictIT.java",
+        f"{IT_TESTS}/InheritedFieldPropagationRecoveryIT.java",
+    ]
+
+    plan = planner.plan(edited, scope="focused")
+
+    def steps(commands) -> set[tuple[str, str]]:
+        return {(c.engine, c.lane) for c in commands if c.kind == "integration"}
+
+    assert neighbours(plan)
+    assert len(steps(plan.commands)) == 2
+    assert steps(plan.commands) == steps(planner.plan(edited).commands)
 
 
 def test_focused_neighbours_never_start_another_server() -> None:
@@ -1039,7 +1098,7 @@ def test_focused_neighbours_stay_in_the_cap_and_in_the_edited_its_step(
     edited = PLANNER.Plan(changed_files=[path])
     planner._add_it(edited, relative, "changed", planner._engines_for(path))
 
-    broader = planner._add_neighbours(edited)
+    planner._add_neighbours(edited)
     planner._drop_unrunnable(edited)
 
     added = {
@@ -1055,33 +1114,42 @@ def test_focused_neighbours_stay_in_the_cap_and_in_the_edited_its_step(
         for r, sel in edited.integration_tests.items()
     }
     assert len(steps) <= 1
-    assert broader >= 0
 
 
 def test_the_plan_says_what_the_neighbour_cap_left_out(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     planner = PLANNER.Planner(REPO, IMPACT_MAP)
+    planner.it_seconds = {}
     plan = planner.plan([f"{IT_TESTS}/TableResourceIT.java"], scope="focused")
 
     PLANNER.print_plan(plan, planner)
 
     assert plan.neighbours_left_out > 0
-    assert f"{plan.neighbours_left_out} more" in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert f"{plan.neighbours_left_out} not run" in printed
+    # Full scope does not select by name, so it would not run them either.
+    assert "left to --scope full" not in printed
 
 
 def test_the_neighbour_cap_counts_local_time_not_ci_time() -> None:
     planner = PLANNER.Planner(REPO, IMPACT_MAP)
-    planner.it_seconds = {"org.openmetadata.it.tests.TestCaseDeleteResilienceIT": 10.0}
+    serial = "org/openmetadata/it/tests/InheritedFieldPropagationRecoveryIT.java"
+    planner.it_seconds = {
+        "org.openmetadata.it.tests.TestCaseDeleteResilienceIT": 10.0,
+        "org.openmetadata.it.tests.InheritedFieldPropagationRecoveryIT": 10.0,
+    }
 
-    assert planner._it_class_seconds(RESILIENCE_IT) == 10.0 * PLANNER.LOCAL_SLOWDOWN
+    # Three times CI's time, shared by four workers where classes run side by side.
+    assert planner._it_wall_seconds(RESILIENCE_IT) == 7.5
+    assert planner._it_wall_seconds(serial) == 30.0
 
 
 def test_an_it_without_a_recorded_time_still_counts_against_the_cap() -> None:
     planner = PLANNER.Planner(REPO, IMPACT_MAP)
     planner.it_seconds = {}
 
-    assert planner._it_wall_seconds(RESILIENCE_IT) > 0
+    assert planner._it_wall_seconds(RESILIENCE_IT) == 30.0
 
 
 def test_focused_scope_requires_a_test_when_broad_coverage_exists() -> None:

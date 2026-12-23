@@ -48,11 +48,16 @@ similar one it does not, and that one failed only after the merge
 
 - When a PR edits an IT, focused scope also selects the ITs whose names share the most telling words
   with it, closest first, up to about 5 minutes of extra run time. The estimate is
-  CI's timing in `.github/java-tests/it-timings.json` times three, the slowdown measured locally.
+  CI's timing in `.github/java-tests/it-timings.json` times three, the slowdown of one measured
+  local run, shared by the four workers of the parallel lane. An IT with no timing counts as 40 CI
+  seconds, the mean, and one estimated above 3 minutes is never added.
 - They join a Maven step the edited ITs already need, so no extra server starts, and a PR that edits
-  no IT gets none. The plan prints how many it added and how many it left to `--scope full`.
+  no IT gets none. The plan prints how many it added and how many it did not run. Full scope does
+  not select by name, so it does not run those either.
 - This stays a sample. It does not see effects between unrelated names, the merge queue remains the
   gate, and a focused pass still never means merge ready.
 
-Rules built on shared helpers, on the impact map's reasons and on production class names were
-replayed on the same past breaks. None caught clearly more for the same time.
+Replayed on the 29 past breaks we could trace, focused scope alone caught 11 and this rule 6 more.
+The rule was chosen on those same breaks, so expect fewer in future. Rules built on shared helpers,
+on the impact map's reasons and on production class names caught no more in an earlier comparison
+that counted CI time; they were not replayed at the final cap.

@@ -162,6 +162,16 @@ class Command:
     engine: str = ""
     lane: str = ""
 
+    def covers(self, other: Command) -> bool:
+        """Whether this command runs every test the other one does, in the same Maven step."""
+        return (
+            (self.kind, self.engine, self.lane)
+            == (other.kind, other.engine, other.lane)
+            and set(other.expected_classes) <= set(self.expected_classes)
+            and set(other.report_dirs) <= set(self.report_dirs)
+            and set(other.full_suite_dirs) <= set(self.full_suite_dirs)
+        )
+
 
 @dataclass
 class Plan:
@@ -180,7 +190,7 @@ class Plan:
     # Engines the changed code (anything but a test class) runs on; smoke runs on each.
     smoke_engines: set[str] = field(default_factory=set)
     smoke_on_default_engine: bool = False
-    # Similarly named ITs a focused run skipped because of the time cap or their Maven step.
+    # Similarly named ITs no local scope runs: over the time cap, too long, or in another Maven step.
     neighbours_left_out: int = 0
     commands: list[Command] = field(default_factory=list)
 
@@ -955,9 +965,8 @@ class Planner:
         self._add_author_choices(focused, add_its, add_units, add_areas, reason)
         self._drop_unrunnable(focused)
         focused.commands = self._commands(focused)
-        selected = {tuple(c.argv) for c in focused.commands}
         focused.deferred_commands = [
-            c for c in broad.commands if tuple(c.argv) not in selected
+            c for c in broad.commands if not any(f.covers(c) for f in focused.commands)
         ]
         if broad.commands and not focused.commands:
             raise SystemExit(
@@ -2017,7 +2026,7 @@ def print_plan(plan: Plan, planner: Planner) -> None:
         if neighbours or plan.neighbours_left_out:
             print(
                 f"ITs named like the edited ones: {neighbours} added, "
-                f"{plan.neighbours_left_out} more left to --scope full"
+                f"{plan.neighbours_left_out} not run (time cap, long class or another Maven step)"
             )
     if not plan.has_tests():
         print(

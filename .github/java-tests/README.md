@@ -6,7 +6,7 @@ For implementation, push and PR-creation tasks use `make java_affected ARGS="--s
 and `make java_affected_run ARGS="--scope focused"`. Focused scope runs changed test classes,
 convention-named unit tests and explicit `--add-it`/`--add-unit` choices with `--reason`.
 When the change edits an IT, it also runs the ITs named most like it, up to about 5 minutes of extra
-run time and only in the Maven steps the edited ITs already use.
+run time and only in the Maven steps the edited ITs already use. Full scope does not select by name.
 It reports broader commands as deferred, and refuses an empty focused selection when the full
 plan has runnable checks. Use `--add-area` only when that area is the intended verification scope.
 A focused pass does not establish merge readiness. The default `--scope full` preserves existing
