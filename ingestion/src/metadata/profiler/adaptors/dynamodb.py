@@ -12,9 +12,10 @@
 DyanmoDB adaptor for the NoSQL profiler.
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from metadata.generated.schema.entity.data.table import Column, Table
+from metadata.ingestion.ometa.utils import model_str
 from metadata.profiler.adaptors.nosql_adaptor import NoSQLAdaptor
 
 if TYPE_CHECKING:
@@ -35,5 +36,10 @@ class DynamoDB(NoSQLAdaptor):
 
     def scan(self, table: Table, columns: list[Column], limit: int) -> list[dict[str, any]]:
         table = self.client.Table(table.name.root)
-        response = table.scan(Limit=limit)
+        scan_kwargs: dict[str, Any] = {"Limit": limit}
+        if columns:
+            attribute_names = {f"#col{index}": model_str(column.name) for index, column in enumerate(columns)}
+            scan_kwargs["ProjectionExpression"] = ", ".join(attribute_names)
+            scan_kwargs["ExpressionAttributeNames"] = attribute_names
+        response = table.scan(**scan_kwargs)
         return response["Items"]
