@@ -174,14 +174,17 @@ const searchFor = (term: string) =>
     term
   );
 
-/** Picks or unpicks `label` in the Type column filter, which applies it. */
+/** Picks or unpicks `label` in the Type column filter, which applies it, then closes the menu. */
 const toggleType = async (label: string) => {
   await userEvent.click(page.getByTestId('filter-icon'));
-  const dropdown = page.getByTestId('filter-dropdown');
+  const menu = page.getByTestId('drop-down-menu');
 
-  await expect.element(dropdown).toBeVisible();
+  await expect.element(menu).toBeVisible();
 
-  await userEvent.click(dropdown.getByText(label, { exact: true }));
+  await userEvent.click(menu.getByText(label, { exact: true }));
+  await userEvent.keyboard('{Escape}');
+
+  await expect.element(menu).not.toBeInTheDocument();
 };
 
 /** The `should` parts of every bool clause in a search's `must`. */

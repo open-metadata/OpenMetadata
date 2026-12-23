@@ -60,7 +60,6 @@ import { PagingHandlerParams } from '../../../../common/NextPrevious/NextPreviou
 import { ColumnsType } from '../../../../common/Table/Table.interface';
 import Table from '../../../../common/Table/TableV2';
 import { useGenericContext } from '../../../../Customization/GenericProvider/GenericContext';
-import { ColumnFilter } from '../../../../Database/ColumnFilter/ColumnFilter.component';
 import TableDescription from '../../../../Database/TableDescription/TableDescription.component';
 import TableTags from '../../../../Database/TableTags/TableTags.component';
 import {
@@ -436,7 +435,6 @@ const ModelTab = () => {
         width: 250,
         filters: tagFilter.Classification,
         filterIcon: columnFilterIcon,
-        filterDropdown: ColumnFilter,
         filteredValue: tagFilterState[TABLE_COLUMNS_KEYS.TAGS] ?? null,
         render: (tags: TagLabel[], record: Column, index: number) => (
           <TableTags<Column>
@@ -459,7 +457,6 @@ const ModelTab = () => {
         width: 250,
         filterIcon: columnFilterIcon,
         filters: tagFilter.Glossary,
-        filterDropdown: ColumnFilter,
         filteredValue: tagFilterState[TABLE_COLUMNS_KEYS.GLOSSARY] ?? null,
         render: (tags: TagLabel[], record: Column, index: number) => (
           <TableTags<Column>

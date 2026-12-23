@@ -78,7 +78,6 @@ import { PagingHandlerParams } from '../../common/NextPrevious/NextPrevious.inte
 import { ColumnsType } from '../../common/Table/Table.interface';
 import Table from '../../common/Table/TableV2';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
-import { ColumnFilter } from '../../Database/ColumnFilter/ColumnFilter.component';
 import TableDescription from '../../Database/TableDescription/TableDescription.component';
 import TableTags from '../../Database/TableTags/TableTags.component';
 const ModalWithMarkdownEditor = withSuspenseFallback(
@@ -170,11 +169,6 @@ export const PipelineTaskTab = () => {
   const { searchText, searchedData, searchProps } =
     useColumnSearch(filteredData);
 
-  // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
-  useEffect(() => {
-    setDisplayedColumns(searchedData);
-  }, [searchedData, setDisplayedColumns]);
-
   useEffect(() => {
     handlePagingChange({ total: searchedData.length });
     const maxPage = Math.max(1, Math.ceil(searchedData.length / pageSize));
@@ -203,6 +197,11 @@ export const PipelineTaskTab = () => {
 
     return nameSort === 'desc' ? ascending.reverse() : ascending;
   }, [searchedData, nameSort]);
+
+  // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
+  useEffect(() => {
+    setDisplayedColumns(sortedTasks);
+  }, [sortedTasks, setDisplayedColumns]);
 
   const tasksInternal = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
@@ -429,7 +428,6 @@ export const PipelineTaskTab = () => {
           />
         ),
         filters: tagFilter.Classification,
-        filterDropdown: ColumnFilter,
         filteredValue: tagFilterState[TABLE_COLUMNS_KEYS.TAGS] ?? null,
       },
       {
@@ -439,7 +437,6 @@ export const PipelineTaskTab = () => {
         width: 300,
         filterIcon: columnFilterIcon,
         filters: tagFilter.Glossary,
-        filterDropdown: ColumnFilter,
         filteredValue: tagFilterState[TABLE_COLUMNS_KEYS.GLOSSARY] ?? null,
         render: (tags, record, index) => (
           <TableTags<Task>

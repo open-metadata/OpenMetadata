@@ -143,11 +143,12 @@ describe('Pipeline › Tasks description edit', suiteTimeout(150_000), () => {
       page
         .getByRole('columnheader', { name: 'Tags' })
         .getByTestId('filter-trigger'),
-      page.getByTestId('filter-dropdown')
+      page.getByTestId('drop-down-menu')
     );
     await userEvent.click(
-      page.getByTestId('filter-dropdown').getByText('PII Sensitive')
+      page.getByTestId('drop-down-menu').getByText('PII Sensitive')
     );
+    await userEvent.keyboard('{Escape}');
 
     await expect.poll(rowNames).toEqual(['task_a', 'task_b']);
 

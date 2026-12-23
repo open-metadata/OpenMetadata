@@ -43,6 +43,10 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../../../utils/EntitySearchUtils';
+import {
+  columnSorter,
+  dataTypeSorter,
+} from '../../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import { columnFilterIcon } from '../../../../utils/TableColumn.util';
 import {
@@ -62,7 +66,6 @@ import { EntityAttachmentProvider } from '../../../common/EntityDescription/Enti
 import { ColumnsType } from '../../../common/Table/Table.interface';
 import Table from '../../../common/Table/TableV2';
 import { useGenericContext } from '../../../Customization/GenericProvider/GenericContext';
-import { ColumnFilter } from '../../../Database/ColumnFilter/ColumnFilter.component';
 import TableDescription from '../../../Database/TableDescription/TableDescription.component';
 import TableTags from '../../../Database/TableTags/TableTags.component';
 
@@ -162,6 +165,7 @@ function FileColumnsTable() {
       {
         title: t('label.name'),
         dataIndex: TABLE_COLUMNS_KEYS.NAME,
+        sorter: columnSorter,
         key: TABLE_COLUMNS_KEYS.NAME,
         fixed: 'left',
         width: 300,
@@ -206,6 +210,7 @@ function FileColumnsTable() {
       {
         title: t('label.type'),
         dataIndex: TABLE_COLUMNS_KEYS.DATA_TYPE_DISPLAY,
+        sorter: dataTypeSorter,
         key: TABLE_COLUMNS_KEYS.DATA_TYPE_DISPLAY,
         ellipsis: true,
         width: 220,
@@ -256,7 +261,6 @@ function FileColumnsTable() {
         width: 300,
         filterIcon: columnFilterIcon,
         filters: tagFilter.Classification,
-        filterDropdown: ColumnFilter,
         filteredValue: tagFilterState[TABLE_COLUMNS_KEYS.TAGS] ?? null,
         render: (tags: TagLabel[], record: Column, index: number) => (
           <TableTags<Column>
@@ -279,7 +283,6 @@ function FileColumnsTable() {
         width: 300,
         filterIcon: columnFilterIcon,
         filters: tagFilter.Glossary,
-        filterDropdown: ColumnFilter,
         filteredValue: tagFilterState[TABLE_COLUMNS_KEYS.GLOSSARY] ?? null,
         render: (tags: TagLabel[], record: Column, index: number) => (
           <TableTags<Column>

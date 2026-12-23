@@ -41,7 +41,7 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../../utils/EntitySearchUtils';
-import { columnSorter } from '../../../utils/EntitySortUtils';
+import { columnSorter, getColumnSorter } from '../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { getChartDetailsPath } from '../../../utils/RouterUtils';
@@ -56,7 +56,6 @@ import { EntityAttachmentProvider } from '../../common/EntityDescription/EntityA
 import { ColumnsType } from '../../common/Table/Table.interface';
 import Table from '../../common/Table/TableV2';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
-import { ColumnFilter } from '../../Database/ColumnFilter/ColumnFilter.component';
 import TableDescription from '../../Database/TableDescription/TableDescription.component';
 import TableTags from '../../Database/TableTags/TableTags.component';
 import {
@@ -331,6 +330,7 @@ export const DashboardChartTable = ({
           entity: t('label.type'),
         }),
         dataIndex: TABLE_COLUMNS_KEYS.CHART_TYPE,
+        sorter: getColumnSorter<ChartType, 'chartType'>('chartType'),
         key: TABLE_COLUMNS_KEYS.CHART_TYPE,
         width: 120,
       },
@@ -381,7 +381,6 @@ export const DashboardChartTable = ({
           );
         },
         filters: tagFilter.Classification,
-        filterDropdown: ColumnFilter,
         filteredValue: tagFilterState[TABLE_COLUMNS_KEYS.TAGS] ?? null,
       },
       {
@@ -404,7 +403,6 @@ export const DashboardChartTable = ({
           />
         ),
         filters: tagFilter.Glossary,
-        filterDropdown: ColumnFilter,
         filteredValue: tagFilterState[TABLE_COLUMNS_KEYS.GLOSSARY] ?? null,
       },
     ],

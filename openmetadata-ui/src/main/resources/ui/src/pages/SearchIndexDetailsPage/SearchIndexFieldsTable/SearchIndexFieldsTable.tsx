@@ -36,7 +36,6 @@ import { EntityAttachmentProvider } from '../../../components/common/EntityDescr
 import Table from '../../../components/common/Table/TableV2';
 import ToggleExpandButton from '../../../components/common/ToggleExpandButton/ToggleExpandButton';
 import { useGenericContext } from '../../../components/Customization/GenericProvider/GenericContext';
-import { ColumnFilter } from '../../../components/Database/ColumnFilter/ColumnFilter.component';
 import TableDescription from '../../../components/Database/TableDescription/TableDescription.component';
 import TableTags from '../../../components/Database/TableTags/TableTags.component';
 import { NO_DATA_PLACEHOLDER } from '../../../constants/constants';
@@ -66,7 +65,7 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../../utils/EntitySearchUtils';
-import { columnSorter } from '../../../utils/EntitySortUtils';
+import { columnSorter, dataTypeSorter } from '../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getEntityDetailsUrl } from '../../../utils/RouterUtils';
 import { makeData } from '../../../utils/SearchIndexUtils';
@@ -335,6 +334,7 @@ const SearchIndexFieldsTable = ({
       {
         title: t('label.type'),
         dataIndex: TABLE_COLUMNS_KEYS.DATA_TYPE_DISPLAY,
+        sorter: dataTypeSorter,
         key: TABLE_COLUMNS_KEYS.DATA_TYPE_DISPLAY,
         ellipsis: true,
         width: 180,
@@ -354,7 +354,6 @@ const SearchIndexFieldsTable = ({
         width: 250,
         filterIcon: columnFilterIcon,
         filters: tagFilter.Classification,
-        filterDropdown: ColumnFilter,
         filteredValue: tagFilterState[TABLE_COLUMNS_KEYS.TAGS] ?? null,
         render: (tags: TagLabel[], record: SearchIndexField, index: number) => (
           <TableTags<SearchIndexField>
@@ -377,7 +376,6 @@ const SearchIndexFieldsTable = ({
         width: 250,
         filterIcon: columnFilterIcon,
         filters: tagFilter.Glossary,
-        filterDropdown: ColumnFilter,
         filteredValue: tagFilterState[TABLE_COLUMNS_KEYS.GLOSSARY] ?? null,
         render: (tags: TagLabel[], record: SearchIndexField, index: number) => (
           <TableTags<SearchIndexField>

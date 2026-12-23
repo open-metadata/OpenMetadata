@@ -83,7 +83,6 @@ import RichTextEditorPreviewerV1 from '../../common/RichTextEditor/RichTextEdito
 import RichTextEditorPreviewerNew from '../../common/RichTextEditor/RichTextEditorPreviewNew';
 import ButtonSkeleton from '../../common/Skeleton/CommonSkeletons/ControlElements/ControlElements.component';
 import { ColumnsType, TableProps } from '../../common/Table/Table.interface';
-import { ColumnFilter } from '../../Database/ColumnFilter/ColumnFilter.component';
 import PageHeader from '../../PageHeader/PageHeader.component';
 import { NO_URL_FILTERS } from './Services.constants';
 
@@ -463,7 +462,6 @@ const Services = ({ serviceName }: ServicesProps) => {
         dataIndex: TABLE_COLUMNS_KEYS.SERVICE_TYPE,
         key: TABLE_COLUMNS_KEYS.SERVICE_TYPE,
         width: 200,
-        filterDropdown: ColumnFilter,
         filterIcon: columnFilterIcon,
         filtered: !isEmpty(serviceTypeFilter),
         filteredValue: serviceTypeFilter,

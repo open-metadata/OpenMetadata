@@ -1604,6 +1604,7 @@
     "filter": "Фильтр",
     "filter-audit-logs": "Фильтрация журналов аудита",
     "filter-by-entity-type": "Фильтровать по типу объекта",
+    "filter-entity": "Фильтр: {{entity}}",
     "filter-pattern": "Шаблон фильтра",
     "filter-pattern-plural": "Шаблоны фильтров",
     "filter-plural": "Фильтры",

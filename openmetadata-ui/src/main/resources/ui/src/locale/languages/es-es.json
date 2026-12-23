@@ -1604,6 +1604,7 @@
     "filter": "Filtro",
     "filter-audit-logs": "Filtrar registros de auditoría",
     "filter-by-entity-type": "Filtrar por tipo de entidad",
+    "filter-entity": "Filtrar {{entity}}",
     "filter-pattern": "Patrón de Filtro",
     "filter-pattern-plural": "Patrones de filtro",
     "filter-plural": "Filtros",

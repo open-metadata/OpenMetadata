@@ -1604,6 +1604,7 @@
     "filter": "Filter",
     "filter-audit-logs": "Auditlogboeken filteren",
     "filter-by-entity-type": "Filteren op entiteitstype",
+    "filter-entity": "{{entity}} filteren",
     "filter-pattern": "Filterpatroon",
     "filter-pattern-plural": "Filterpatronen",
     "filter-plural": "Filters",

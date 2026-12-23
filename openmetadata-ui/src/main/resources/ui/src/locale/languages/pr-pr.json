@@ -1604,6 +1604,7 @@
     "filter": "فیلتر",
     "filter-audit-logs": "فیلتر گزارش‌های حسابرسی",
     "filter-by-entity-type": "فیلتر بر اساس نوع موجودیت",
+    "filter-entity": "فیلتر {{entity}}",
     "filter-pattern": "الگوی فیلتر",
     "filter-pattern-plural": "Padrões de filtro",
     "filter-plural": "فیلترها",

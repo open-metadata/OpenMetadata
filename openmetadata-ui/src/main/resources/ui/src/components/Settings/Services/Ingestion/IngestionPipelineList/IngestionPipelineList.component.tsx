@@ -52,7 +52,6 @@ import {
   TableProps,
   TableRowSelection,
 } from '../../../../common/Table/Table.interface';
-import { ColumnFilter } from '../../../../Database/ColumnFilter/ColumnFilter.component';
 import IngestionListTable from '../IngestionListTable/IngestionListTable';
 
 /**
@@ -118,7 +117,6 @@ export const IngestionPipelineList = ({
         title: t('label.type'),
         dataIndex: 'pipelineType',
         key: 'pipelineType',
-        filterDropdown: ColumnFilter,
         filterIcon: columnFilterIcon,
         width: 150,
         filters: map(PipelineType, (value) => ({

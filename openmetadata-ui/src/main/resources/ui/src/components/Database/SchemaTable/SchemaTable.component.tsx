@@ -130,7 +130,6 @@ import TestCaseStatusSummaryIndicator from '../../common/TestCaseStatusSummaryIn
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import EntityNameModal from '../../Modals/EntityNameModal/EntityNameModal.component';
 import { EntityName } from '../../Modals/EntityNameModal/EntityNameModal.interface';
-import { ColumnFilter } from '../ColumnFilter/ColumnFilter.component';
 import TableDescription from '../TableDescription/TableDescription.component';
 import TableTags from '../TableTags/TableTags.component';
 import { getCustomPropertyColumns } from './ColumnCustomPropertyCell.utils';
@@ -1017,7 +1016,6 @@ const SchemaTable = () => {
             isDisplayLabel: true,
           },
         ],
-        filterDropdown: ColumnFilter,
         filteredValue: activeColumnFilter.missingDescription
           ? [MISSING_DESCRIPTION_FILTER_VALUE]
           : null,
@@ -1042,7 +1040,6 @@ const SchemaTable = () => {
           />
         ),
         filters: tagFilter.Classification,
-        filterDropdown: ColumnFilter,
         filteredValue: activeColumnFilter.tags.length
           ? activeColumnFilter.tags
           : null,
@@ -1067,7 +1064,6 @@ const SchemaTable = () => {
           />
         ),
         filters: tagFilter.Glossary,
-        filterDropdown: ColumnFilter,
         filteredValue: activeColumnFilter.glossaryTerms.length
           ? activeColumnFilter.glossaryTerms
           : null,

@@ -1058,6 +1058,7 @@ const FilterSelect = ({
                   </span>
                 }
                 size="xs"
+                slot={null}
                 onChange={handleSelectAll}
               />
             </div>

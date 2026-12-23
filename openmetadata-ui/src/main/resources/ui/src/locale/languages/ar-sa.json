@@ -1604,6 +1604,7 @@
     "filter": "تصفية",
     "filter-audit-logs": "تصفية سجلات التدقيق",
     "filter-by-entity-type": "التصفية حسب نوع الكيان",
+    "filter-entity": "تصفية {{entity}}",
     "filter-pattern": "نمط المرشح",
     "filter-pattern-plural": "أنماط التصفية",
     "filter-plural": "مرشحات",

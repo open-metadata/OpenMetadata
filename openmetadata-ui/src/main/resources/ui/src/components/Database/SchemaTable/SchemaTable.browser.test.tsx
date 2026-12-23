@@ -104,9 +104,10 @@ const showOnlyColumnsWithNoDescription = async () => {
   );
   await userEvent.click(
     page
-      .getByTestId('filter-dropdown')
+      .getByTestId('drop-down-menu')
       .getByText('No description', { exact: true })
   );
+  await userEvent.keyboard('{Escape}');
 };
 
 /** Columns order_col_001.. with no description, served like the real server. */

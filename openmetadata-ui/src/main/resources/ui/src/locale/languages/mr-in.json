@@ -1604,6 +1604,7 @@
     "filter": "फिल्टर",
     "filter-audit-logs": "ऑडिट लॉग फिल्टर करा",
     "filter-by-entity-type": "एंटिटी प्रकारानुसार फिल्टर करा",
+    "filter-entity": "{{entity}} फिल्टर करा",
     "filter-pattern": "फिल्टर पॅटर्न",
     "filter-pattern-plural": "फिल्टर नमुने",
     "filter-plural": "फिल्टर्स",

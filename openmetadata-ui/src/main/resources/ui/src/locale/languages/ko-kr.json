@@ -1604,6 +1604,7 @@
     "filter": "필터",
     "filter-audit-logs": "감사 로그 필터링",
     "filter-by-entity-type": "엔터티 유형별로 필터링",
+    "filter-entity": "{{entity}} 필터",
     "filter-pattern": "필터 패턴",
     "filter-pattern-plural": "필터 패턴",
     "filter-plural": "필터들",

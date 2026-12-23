@@ -1604,6 +1604,7 @@
     "filter": "ตัวกรอง",
     "filter-audit-logs": "กรองบันทึกการตรวจสอบ",
     "filter-by-entity-type": "กรองตามประเภทเอนทิตี",
+    "filter-entity": "กรอง {{entity}}",
     "filter-pattern": "รูปแบบตัวกรอง",
     "filter-pattern-plural": "รูปแบบตัวกรอง",
     "filter-plural": "ตัวกรองหลายรายการ",

@@ -71,9 +71,6 @@ jest.mock(
     )),
   })
 );
-jest.mock('../../Database/ColumnFilter/ColumnFilter.component', () => ({
-  ColumnFilter: jest.fn(() => <div data-testid="column-filter">Filter</div>),
-}));
 jest.mock('../../Database/TableDescription/TableDescription.component', () =>
   jest.fn(({ hasEditPermission }) => (
     <div data-testid="table-description">
@@ -386,6 +383,23 @@ describe('PipelineTaskTab task search', () => {
       cursorType: null,
       cursorValue: undefined,
     });
+  });
+
+  it('keeps the panel navigation in the Name sort order', () => {
+    render(<PipelineTaskTab />, {
+      wrapper: ({ children }) => (
+        <MemoryRouter initialEntries={['/?nameSort=desc']}>
+          {children}
+        </MemoryRouter>
+      ),
+    });
+
+    expect(rowNames()).toEqual(['load', 'extract']);
+    expect(
+      (mockUseGenericContextResult.setDisplayedColumns as jest.Mock).mock.calls
+        .at(-1)[0]
+        .map((task: Task) => task.name)
+    ).toEqual(['load', 'extract']);
   });
 
   it('shows the no-results placeholder when nothing matches', () => {

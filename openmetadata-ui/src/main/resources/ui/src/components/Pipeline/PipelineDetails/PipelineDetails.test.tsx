@@ -136,10 +136,6 @@ jest.mock('../Execution/Execution.component', () => {
   return jest.fn().mockImplementation(() => <p>Executions</p>);
 });
 
-jest.mock('../../Database/ColumnFilter/ColumnFilter.component', () => {
-  return jest.fn().mockImplementation(() => <p>ColumnFilter</p>);
-});
-
 jest.mock('../../Database/TableDescription/TableDescription.component', () => {
   return jest.fn().mockImplementation(() => <p>TableDescription</p>);
 });
