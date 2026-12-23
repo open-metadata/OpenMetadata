@@ -1,7 +1,8 @@
 # The Glue test connection probes what ingestion reads, within a fixed table budget
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-27 (initial)
+- **Revisions:** v1 2026-10-27 (initial) · v2 2026-12-10 (the pipeline's patterns reach the probe through
+  `BaseConnection.scope_to`; see the amendment)
 - **Deciders:** Ingestion team
 - **Guard:** `ingestion/tests/unit/source/database/glue/test_connection.py`
   (`test_glue_source_probes_with_a_pipeline_only_schema_filter`,
@@ -49,3 +50,11 @@ show that every kept database is readable, and ingestion reports any later denie
 per-schema failure. The two budgets keep the check to about ten `GetDatabases` and ten `GetTables`
 pages; revisit it if the step timeout changes or a catalog's kept tables routinely sort behind more
 than 1000 excluded ones.
+
+## Amendment — 2026-12-10: the handover moved to the shared scope
+
+ADR:2026-12-10-test-connection-probes-what-ingestion-reads supersedes the "Which patterns" bullet's
+mechanism: `GlueConnection.scope_to` and the handover in `GlueSource` are gone, and
+`DatabaseServiceSource` hands the pipeline's patterns to every connection as a `ProbeScope` through
+`BaseConnection.scope_to`. Which patterns apply is unchanged, and so are the matching rules and both
+budgets above.
