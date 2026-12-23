@@ -225,12 +225,12 @@ test.afterAll('Cleanup: delete the seeded fixtures', async ({ browser }) => {
         .filter((table) => table !== undefined)
         .map((table) => table.delete(apiContext)),
       ...testDataProducts
-        .filter((dataProduct) => dataProduct.responseData.id !== undefined)
+        .filter((dataProduct) => dataProduct.responseData?.id !== undefined)
         .map((dataProduct) => dataProduct.delete(apiContext)),
     ]);
     await settleAll(
       [testDomain, adminUser]
-        .filter((entity) => entity?.responseData.id !== undefined)
+        .filter((entity) => entity?.responseData?.id !== undefined)
         .map((entity) => entity.delete(apiContext))
     );
   } finally {

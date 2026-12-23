@@ -305,7 +305,9 @@ test.describe('Bots Panel in AI Profile Modal', { tag: '@basic' }, () => {
     await page.getByTestId('submit-btn').click();
     await userResponsePromise;
     const botResponse = await botResponsePromise;
-    formBotNames.push((await botResponse.json()).name);
+    const { name: createdBotName } = await botResponse.json();
+    expect(createdBotName).toBeTruthy();
+    formBotNames.push(createdBotName);
 
     await expect(page.getByTestId('bots-list-panel')).toBeVisible();
   });

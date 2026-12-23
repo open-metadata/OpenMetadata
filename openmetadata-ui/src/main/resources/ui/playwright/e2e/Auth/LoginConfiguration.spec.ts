@@ -83,6 +83,10 @@ test.describe(
     });
 
     test.afterAll(async ({ browser }) => {
+      // Nothing was captured if beforeAll failed; don't add a second failure.
+      if (originalSetting === undefined) {
+        return;
+      }
       const { apiContext, afterAction } = await createNewPage(browser);
       try {
         const response = await apiContext.put('/api/v1/system/settings', {
