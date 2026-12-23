@@ -32,10 +32,17 @@ from _openmetadata_testutils.helpers.database_images import mysql_source_image
 from metadata.profiler.orm.functions.median import MedianFn
 
 try:
-    from testcontainers.core.wait_strategies import LogMessageWaitStrategy
+    from testcontainers.core.waiting_utils import wait_for_logs
     from testcontainers.mysql import MySqlContainer
 except ImportError:
     pytest.skip("testcontainers not installed", allow_module_level=True)
+
+
+class ReadyMySqlContainer(MySqlContainer):
+    def _connect(self):
+        # Wait for the main server on the TCP port, since startup can exceed
+        # the default wait and the temporary server may log readiness first.
+        wait_for_logs(self, r"ready for connections.*port: 3306\b", timeout=120)
 
 
 class Base(DeclarativeBase):
@@ -45,11 +52,11 @@ class Base(DeclarativeBase):
 class MedianTestData(Base):
     __tablename__ = "test_data"
     id = Column(Integer, primary_key=True)
-    value = Column(Float, nullable=False)
+    value = Column(Float)
     category = Column(String(50), nullable=False)
 
 
-# Test data: 10 rows, 2 categories of 5.
+# Test data: 10 non-null values, 2 categories of 5, plus NULLs.
 # Whole table sorted: [10, 20, 30, 40, 50, 100, 200, 300, 400, 500]
 #   p=0.50 → ROUND(5.00)=5 → 5th =  50
 #   p=0.25 → ROUND(2.50)=3 → 3rd =  30
@@ -68,6 +75,13 @@ TEST_ROWS = [
     (8, 300.0, "b"),
     (9, 400.0, "b"),
     (10, 500.0, "b"),
+    (11, None, "a"),
+    (12, None, "a"),
+    (13, None, "a"),
+    (14, None, "b"),
+    (15, None, "b"),
+    (16, None, "b"),
+    (17, None, "c"),
 ]
 
 
@@ -85,13 +99,7 @@ def _compile_median_fn(session, col_name, table_name, percentile, dimension_col=
 
 @pytest.fixture(scope="module")
 def mysql_engine():
-    # MySQL 8 cold-start commonly exceeds the 10s default; wait up to 120s
-    # for the single "ready for connections" log line from the main server
-    # (the testcontainers default regex expects two occurrences which only
-    # MariaDB emits — MySQL emits one).
-    container = MySqlContainer(image=mysql_source_image(), dbname="test_db").waiting_for(
-        LogMessageWaitStrategy("ready for connections").with_startup_timeout(120)
-    )
+    container = ReadyMySqlContainer(image=mysql_source_image(), dbname="test_db")
     with container as container:
         url = container.get_connection_url()
         if url.startswith("mysql://"):
@@ -99,15 +107,12 @@ def mysql_engine():
         engine = create_engine(url)
         with engine.connect() as conn:
             conn.execute(
-                text(
-                    "CREATE TABLE test_data ("
-                    "id INTEGER PRIMARY KEY, "
-                    "value DOUBLE NOT NULL, "
-                    "category VARCHAR(50) NOT NULL)"
-                )
+                text("CREATE TABLE test_data (id INTEGER PRIMARY KEY, value DOUBLE, category VARCHAR(50) NOT NULL)")
             )
-            values = ", ".join(f"({row[0]}, {row[1]}, '{row[2]}')" for row in TEST_ROWS)
-            conn.execute(text(f"INSERT INTO test_data (id, value, category) VALUES {values}"))
+            conn.execute(
+                text("INSERT INTO test_data (id, value, category) VALUES (:id, :value, :category)"),
+                [{"id": row_id, "value": value, "category": category} for row_id, value, category in TEST_ROWS],
+            )
             conn.commit()
         yield engine
         engine.dispose()
@@ -121,25 +126,25 @@ def session(mysql_engine):
 
 class TestMySQLMedianFn:
     def test_median_non_correlated(self, session):
-        """p=0.5 over 10-row table picks the 5th sorted element (50)."""
+        """p=0.5 over 10 non-null values picks the 5th sorted element (50)."""
         compiled = _compile_median_fn(session, "value", "test_data", 0.50)
         result = session.execute(text(f"SELECT {compiled} AS median_val FROM test_data LIMIT 1")).scalar()
         assert result == pytest.approx(50.0)
 
     def test_first_quartile_non_correlated(self, session):
-        """p=0.25 over 10-row table picks the 3rd sorted element (30)."""
+        """p=0.25 over 10 non-null values picks the 3rd sorted element (30)."""
         compiled = _compile_median_fn(session, "value", "test_data", 0.25)
         result = session.execute(text(f"SELECT {compiled} AS q1_val FROM test_data LIMIT 1")).scalar()
         assert result == pytest.approx(30.0)
 
     def test_third_quartile_non_correlated(self, session):
-        """p=0.75 over 10-row table picks the 8th sorted element (300)."""
+        """p=0.75 over 10 non-null values picks the 8th sorted element (300)."""
         compiled = _compile_median_fn(session, "value", "test_data", 0.75)
         result = session.execute(text(f"SELECT {compiled} AS q3_val FROM test_data LIMIT 1")).scalar()
         assert result == pytest.approx(300.0)
 
     def test_median_with_dimension_col(self, session):
-        """Per-group median: 3rd element of each 5-row group."""
+        """Per-group median: 3rd element of each group with 5 non-null values."""
         compiled = _compile_median_fn(session, "value", "test_data", 0.50, "category")
         results = session.execute(
             text(f"SELECT DISTINCT category, {compiled} AS median_val FROM test_data ORDER BY category")
@@ -147,9 +152,10 @@ class TestMySQLMedianFn:
         medians = {row[0]: row[1] for row in results}
         assert medians["a"] == pytest.approx(30.0)
         assert medians["b"] == pytest.approx(300.0)
+        assert medians["c"] is None
 
     def test_first_quartile_with_dimension_col(self, session):
-        """Per-group Q1: 1st element of each 5-row group."""
+        """Per-group Q1: 1st element of each group with 5 non-null values."""
         compiled = _compile_median_fn(session, "value", "test_data", 0.25, "category")
         results = session.execute(
             text(f"SELECT DISTINCT category, {compiled} AS q1_val FROM test_data ORDER BY category")
@@ -157,9 +163,10 @@ class TestMySQLMedianFn:
         q1s = {row[0]: row[1] for row in results}
         assert q1s["a"] == pytest.approx(10.0)
         assert q1s["b"] == pytest.approx(100.0)
+        assert q1s["c"] is None
 
     def test_third_quartile_with_dimension_col(self, session):
-        """Per-group Q3: 4th element of each 5-row group."""
+        """Per-group Q3: 4th element of each group with 5 non-null values."""
         compiled = _compile_median_fn(session, "value", "test_data", 0.75, "category")
         results = session.execute(
             text(f"SELECT DISTINCT category, {compiled} AS q3_val FROM test_data ORDER BY category")
@@ -167,6 +174,7 @@ class TestMySQLMedianFn:
         q3s = {row[0]: row[1] for row in results}
         assert q3s["a"] == pytest.approx(40.0)
         assert q3s["b"] == pytest.approx(400.0)
+        assert q3s["c"] is None
 
     def test_compiled_sql_uses_window_order_by(self, session):
         """Regression sentinel: ROW_NUMBER() OVER must include ORDER BY {col}.
@@ -218,4 +226,8 @@ class TestMySQLMedianFn:
             .distinct()
             .order_by(table.c.category)
         )
-        assert dict(session.execute(query).fetchall()) == {"a": pytest.approx(30.0), "b": pytest.approx(300.0)}
+        assert dict(session.execute(query).fetchall()) == {
+            "a": pytest.approx(30.0),
+            "b": pytest.approx(300.0),
+            "c": None,
+        }
