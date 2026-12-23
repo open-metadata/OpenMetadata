@@ -18,9 +18,11 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
     percentile = clauses[2].value
     dimension_col = clauses[3].value if len(clauses) > 3 else None
     if dimension_col:
+        quoted_table = compiler.preparer.quote_identifier(table)
+        quoted_dimension_col = compiler.preparer.quote_identifier(dimension_col)
         return (
             f"(SELECT approx_percentile({col}, {percentile:.2f}) "
-            f"FROM {table} AS median_inner "
-            f"WHERE median_inner.{dimension_col} = {table}.{dimension_col})"
+            f"FROM {quoted_table} AS median_inner "
+            f"WHERE median_inner.{quoted_dimension_col} = {quoted_table}.{quoted_dimension_col})"
         )
     return f"approx_percentile({col}, {percentile:.2f})"

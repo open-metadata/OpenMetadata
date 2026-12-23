@@ -182,6 +182,9 @@
       "description": "Lifecycle stage of the prompt template.",
       "$ref": "../../type/status.json"
     },
+    "certification": {
+      "$ref": "../../type/assetCertification.json"
+    },
     "owners": {
       "description": "Owners of this Prompt Template",
       "$ref": "../../type/entityReferenceList.json"

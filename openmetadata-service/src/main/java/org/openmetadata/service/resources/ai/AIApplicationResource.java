@@ -33,6 +33,7 @@ import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.List;
 import java.util.UUID;
+import org.openmetadata.schema.api.VoteRequest;
 import org.openmetadata.schema.api.ai.CreateAIApplication;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.entity.ai.AIApplication;
@@ -406,6 +407,33 @@ public class AIApplicationResource extends EntityResource<AIApplication, AIAppli
           @PathParam("userId")
           UUID userId) {
     return deleteFollowerInternal(securityContext, id, userId);
+  }
+
+  @PUT
+  @Path("/{id}/vote")
+  @Operation(
+      operationId = "updateVoteForAIApplication",
+      summary = "Update the caller's vote on this AI application",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = ChangeEvent.class))),
+        @ApiResponse(
+            responseCode = "404",
+            description = "AI application for instance {id} is not found")
+      })
+  public Response updateVote(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @Parameter(description = "Id of the AI application", schema = @Schema(type = "UUID"))
+          @PathParam("id")
+          UUID id,
+      @Valid VoteRequest request) {
+    return updateVoteInternal(securityContext, id, request);
   }
 
   @GET

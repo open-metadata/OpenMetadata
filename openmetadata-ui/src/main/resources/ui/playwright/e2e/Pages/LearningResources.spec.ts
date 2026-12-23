@@ -15,7 +15,7 @@ import { GlobalSettingOptions } from '../../constant/settings';
 import { SidebarItem } from '../../constant/sidebar';
 import { expect, test } from '../../support/fixtures/base';
 import { AdminClass } from '../../support/user/AdminClass';
-import { selectOptionWithRetry, uuid } from '../../utils/common';
+import { getApiContext, selectOptionWithRetry, uuid } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import { settingClick, sidebarClick } from '../../utils/sidebar';
 
@@ -109,7 +109,94 @@ async function scrollDrawerToShowResource(page: Page, resourceText: string) {
   await targetElement.scrollIntoViewIfNeeded();
   await expect(targetElement).toBeVisible();
 }
+test.describe(
+  'Learning Resources Admin Page',
+  { tag: ['@Pages', '@Platform'] },
+  () => {
+    test.beforeEach(async ({ page }) => {
+      await goToLearningResourcesAdmin(page);
+    });
 
+    test('should create a new learning resource', async ({ page }) => {
+      const uniqueId = uuid();
+      const resourceName = `PW_Create_E2E_${uniqueId}`;
+      await page.getByTestId('create-resource').click();
+      await expect(
+        page.getByTestId('learning-resource-form-drawer')
+      ).toBeVisible();
+
+      await fillResourceForm(page, {
+        resourceName,
+        description: 'E2E test learning resource',
+        type: 'Video',
+        category: 'Discovery',
+        context: 'Glossary',
+        url: 'https://www.youtube.com/watch?v=DqIT4vWALGk',
+        status: 'Active',
+      });
+
+      const createResponse = page.waitForResponse(
+        (r) =>
+          r.url().includes('/api/v1/learning/resources') &&
+          r.request().method() === 'POST'
+      );
+      await page.getByTestId('save-resource').click();
+      await createResponse;
+
+      await expect(
+        page.getByTestId('learning-resource-form-drawer')
+      ).not.toBeVisible();
+      await waitForAllLoadersToDisappear(page);
+    });
+
+    test('should create a Link learning resource', async ({ page }) => {
+      const resourceName = `PW_Create_Link_${uuid()}`;
+      const guideUrl = 'https://docs.example.com/data-seeker-guide';
+      const { apiContext, afterAction } = await getApiContext(page);
+
+      await test.step('Fill the form with the Link type', async () => {
+        await page.getByTestId('create-resource').click();
+        await expect(
+          page.getByTestId('learning-resource-form-drawer')
+        ).toBeVisible();
+
+        await fillResourceForm(page, {
+          resourceName,
+          description: 'Internal guidance linked from the learning drawer',
+          type: 'Link',
+          category: 'Discovery',
+          context: 'Domain',
+          url: guideUrl,
+          status: 'Active',
+        });
+      });
+
+      await test.step('Save and verify a Link resource is created', async () => {
+        const createResponse = page.waitForResponse(
+          (r) =>
+            r.url().includes('/api/v1/learning/resources') &&
+            r.request().method() === 'POST'
+        );
+        await page.getByTestId('save-resource').click();
+        const response = await createResponse;
+
+        expect(response.status()).toBe(201);
+        const created = await response.json();
+        expect(created.resourceType).toBe('Link');
+        expect(created.source.url).toBe(guideUrl);
+        await expect(
+          page.getByTestId('learning-resource-form-drawer')
+        ).not.toBeVisible();
+
+        await apiContext.delete(
+          `/api/v1/learning/resources/${created.id}?hardDelete=true`
+        );
+      });
+
+      await afterAction();
+    });
+  }
+);
 test.describe(
   'Learning Resources E2E Flow',
   { tag: ['@Flow', '@Platform'] },

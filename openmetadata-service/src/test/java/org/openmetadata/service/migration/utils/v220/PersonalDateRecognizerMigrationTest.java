@@ -67,6 +67,48 @@ class PersonalDateRecognizerMigrationTest {
   }
 
   @Test
+  void correctsTheStockDateRuleSavedWithAnEmptyEntityList() {
+    final ObjectNode stored = tag();
+    config(stored, 0).put("supportedLanguage", "en").putArray("context");
+    config(stored, 0).putArray("supportedEntities");
+    entry(stored, 0).put("confidenceThreshold", 0.9);
+    final ObjectNode expected = stored.deepCopy();
+    entry(expected, 0).put("displayName", "Personal Date Recognizer");
+    entry(expected, 0).put("description", "Recognize actual dates with personal-date context.");
+    config(expected, 0).put("name", "PersonalDateRecognizer");
+
+    assertTrue(PersonalDateRecognizerMigration.updateDateRecognizerWithEmptyEntities(stored));
+    assertEquals(expected, stored);
+    assertFalse(PersonalDateRecognizerMigration.updateDateRecognizerWithEmptyEntities(stored));
+  }
+
+  @Test
+  void correctionSkipsAbsentNonemptyAndMalformedEntityLists() {
+    assertCorrectionLeavesTagUnchanged(tag());
+    for (final String entities : List.of("[\"DATE_TIME\"]", "null", "{}", "\"\"", "false", "0")) {
+      final ObjectNode stored = tag();
+      config(stored, 0).set("supportedEntities", JsonUtils.readTree(entities));
+      assertCorrectionLeavesTagUnchanged(stored);
+    }
+  }
+
+  @Test
+  void correctionSkipsCustomizedDateRulesEvenWithEmptyEntities() {
+    for (final String change :
+        List.of(
+            "\"context\":[\"dob\"]",
+            "\"supportedLanguage\":\"de\"",
+            "\"customSetting\":true",
+            "\"type\":\"custom\"",
+            "\"name\":\"OtherDateRecognizer\"")) {
+      final ObjectNode stored = tag();
+      config(stored, 0).putArray("supportedEntities");
+      config(stored, 0).setAll((ObjectNode) JsonUtils.readTree("{" + change + "}"));
+      assertCorrectionLeavesTagUnchanged(stored);
+    }
+  }
+
+  @Test
   void acceptsBothReleasedSpaCyContextsAndMaterializedDefaults() {
     for (final String context : List.of("[]", SHIPPED_SPACY_CONTEXT)) {
       final ObjectNode stored = tag();
@@ -142,6 +184,12 @@ class PersonalDateRecognizerMigrationTest {
     final ObjectNode deleted = tag();
     deleted.put("deleted", true);
     assertUnchanged(deleted);
+  }
+
+  private static void assertCorrectionLeavesTagUnchanged(final ObjectNode stored) {
+    final ObjectNode before = stored.deepCopy();
+    assertFalse(PersonalDateRecognizerMigration.updateDateRecognizerWithEmptyEntities(stored));
+    assertEquals(before, stored);
   }
 
   private static void assertUnchanged(final ObjectNode stored) {
