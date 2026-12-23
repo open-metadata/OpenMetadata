@@ -870,6 +870,7 @@ public class TeamRepository extends EntityRepository<Team> {
   @Override
   protected void postDelete(Team entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
+    evictOwnedAssets(entity.getId());
     // Descendants cache this team as their parent, and members inherit its roles and policies.
     SubjectCache.invalidateAll();
     // A soft-deleted team already drops out of every membership, so conditions naming it match
@@ -886,11 +887,13 @@ public class TeamRepository extends EntityRepository<Team> {
   @Override
   protected void postRestore(Team entity) {
     super.postRestore(entity);
+    evictOwnedAssets(entity.getId());
     SubjectCache.invalidateAll();
   }
 
   @Override
   protected void entitySpecificCleanup(Team team) {
+    evictOwnedAssets(team.getId());
     TaskAssigneeCleanup.removeAssignee(team.getId(), TEAM);
     // When a team is deleted, if the children team don't have another parent, set Organization as
     // the parent

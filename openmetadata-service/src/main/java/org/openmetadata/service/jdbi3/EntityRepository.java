@@ -4390,6 +4390,21 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
+   * Evicts the cached reads of the assets {@code ownerId} owns. They hold the owners without the
+   * deleted ones, so they go stale when the owner is deleted or restored, although no row of the
+   * asset changes. A hard delete calls this before it deletes the ownership rows, which name the
+   * assets. Without the shared cache, owners are read from the database each time.
+   */
+  protected final void evictOwnedAssets(UUID ownerId) {
+    if (CacheBundle.getCachedRelationshipDao() != null) {
+      daoCollection
+          .relationshipDAO()
+          .findTo(ownerId, entityType, Relationship.OWNS.ordinal())
+          .forEach(asset -> invalidateCacheForEntity(asset.getType(), asset.getId(), null));
+    }
+  }
+
+  /**
    * Call after a direct {@code tag_usage} write commits. Bulk tag and glossary operations bypass
    * {@code EntityUpdater}, so they must evict the asset before reindexing; column writes pass the
    * parent table reference.

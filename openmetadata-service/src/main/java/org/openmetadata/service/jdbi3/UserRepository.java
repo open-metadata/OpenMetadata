@@ -712,6 +712,7 @@ public class UserRepository extends EntityRepository<User> {
   }
 
   protected void entitySpecificCleanup(User entityInterface) {
+    evictOwnedAssets(entityInterface.getId());
     TaskAssigneeCleanup.removeAssignee(entityInterface.getId(), USER);
     CollectionDAO transactionDAO = RepositoryTransactionContext.currentDAO();
     (transactionDAO == null ? daoCollection : transactionDAO)
@@ -2016,6 +2017,7 @@ public class UserRepository extends EntityRepository<User> {
   @Override
   protected void postDelete(User entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
+    evictOwnedAssets(entity.getId());
     invalidateTeamMembershipNowAndAfterCommit();
     JwtFilter.invalidateResolvedEmailIdentity(entity.getEmail());
     revokeLiveSessions(entity);
@@ -2044,6 +2046,7 @@ public class UserRepository extends EntityRepository<User> {
   @Override
   protected void postRestore(User entity) {
     super.postRestore(entity);
+    evictOwnedAssets(entity.getId());
     invalidateTeamMembershipNowAndAfterCommit();
     Credentials.changed(entity.getName());
   }
