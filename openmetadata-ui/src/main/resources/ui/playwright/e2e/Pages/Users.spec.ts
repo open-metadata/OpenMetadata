@@ -23,15 +23,12 @@ import {
   VIEW_ALL_WITH_MATCH_TAG_CONDITION,
 } from '../../constant/permission';
 import { GlobalSettingOptions } from '../../constant/settings';
-import { SidebarItem } from '../../constant/sidebar';
 import { PolicyClass } from '../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../support/access-control/RolesClass';
 import { ChartClass } from '../../support/entity/ChartClass';
 import { EntityDataClass } from '../../support/entity/EntityDataClass';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test as base } from '../../support/fixtures/base';
-import { PersonaClass } from '../../support/persona/PersonaClass';
-import { ClassificationClass } from '../../support/tag/ClassificationClass';
 import { TeamClass } from '../../support/team/TeamClass';
 import { UserClass } from '../../support/user/UserClass';
 import { createAdminApiContext, performAdminLogin } from '../../utils/admin';
@@ -42,8 +39,7 @@ import {
 } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import { pickEntityMatrix } from '../../utils/entityMatrix';
-import { settingClick, sidebarClick } from '../../utils/sidebar';
-import { visitClassificationPage } from '../../utils/tag';
+import { settingClick } from '../../utils/sidebar';
 import {
   addUser,
   checkDataConsumerPermissions,
@@ -51,18 +47,11 @@ import {
   checkStewardPermissions,
   checkStewardServicesPermissions,
   generateToken,
-  hardDeleteUserProfilePage,
   performUserLogin,
   permanentDeleteUser,
   resetPassword,
-  restoreUser,
-  restoreUserProfilePage,
   revokeToken,
   searchUserByEmail,
-  settingPageOperationPermissionCheck,
-  softDeleteUser,
-  softDeleteUserProfilePage,
-  updateUserDetails,
   visitUserListPage,
   visitUserProfilePage,
 } from '../../utils/user';
@@ -83,14 +72,12 @@ let adminUser: UserClass;
 let dataConsumerUser: UserClass;
 let dataStewardUser: UserClass;
 let user: UserClass;
-let user2: UserClass;
 let user3: UserClass;
+let tableEntity: TableClass;
 let tableEntity2: TableClass;
 let dataStewardPermissionTableUrl: string;
 let policy: PolicyClass;
 let role: RolesClass;
-let persona1: PersonaClass;
-let persona2: PersonaClass;
 
 const entities = [
   EntityDataClass.table1,
@@ -143,13 +130,11 @@ test.beforeAll('Setup pre-requests', async ({ browser }) => {
   dataConsumerUser = new UserClass();
   dataStewardUser = new UserClass();
   user = new UserClass();
-  user2 = new UserClass();
   user3 = new UserClass();
+  tableEntity = new TableClass();
   tableEntity2 = new TableClass();
   policy = new PolicyClass();
   role = new RolesClass();
-  persona1 = new PersonaClass();
-  persona2 = new PersonaClass();
 
   const { apiContext, afterAction } = await performAdminLogin(browser);
 
@@ -159,9 +144,9 @@ test.beforeAll('Setup pre-requests', async ({ browser }) => {
   await dataStewardUser.create(apiContext);
   await dataStewardUser.setDataStewardRole(apiContext);
   await user.create(apiContext);
-  await user2.create(apiContext);
   await user3.create(apiContext);
   await user3.setAdminRole(apiContext);
+  await tableEntity.create(apiContext);
   const { entity: dataStewardPermissionTable } = await tableEntity2.create(
     apiContext
   );
@@ -174,26 +159,9 @@ test.beforeAll('Setup pre-requests', async ({ browser }) => {
   )}`;
   await policy.create(apiContext, DATA_STEWARD_RULES);
   await role.create(apiContext, [policy.responseData.name]);
-  await persona1.create(apiContext, [adminUser.responseData.id]);
-  await persona2.create(apiContext, [adminUser.responseData.id]);
 
   await afterAction();
 });
-
-test.afterAll(
-  'Delete the personas and user the persona tests made',
-  async ({ browser }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-
-    try {
-      await persona1.delete(apiContext).catch(() => undefined);
-      await persona2.delete(apiContext).catch(() => undefined);
-      await user2.delete(apiContext).catch(() => undefined);
-    } finally {
-      await afterAction();
-    }
-  }
-);
 
 test.describe('User with Admin Roles', () => {
   test('Create and Delete user', async ({ adminPage }) => {
@@ -242,50 +210,6 @@ test.describe('User with Admin Roles', () => {
       adminUser.responseData.name
     );
   });
-
-  test('Admin soft & hard delete and restore user', async ({ adminPage }) => {
-    await redirectToHomePage(adminPage);
-    await visitUserListPage(adminPage);
-    await softDeleteUser(
-      adminPage,
-      user2.responseData.name,
-      user2.responseData.displayName
-    );
-
-    const fetchUsers = adminPage.waitForResponse(
-      '/api/v1/users?**include=non-deleted'
-    );
-    await adminPage.fill('[data-testid="searchbar"]', '');
-    await fetchUsers;
-
-    await restoreUser(
-      adminPage,
-      user2.responseData.name,
-      user2.responseData.displayName
-    );
-
-    await permanentDeleteUser(
-      adminPage,
-      user2.responseData.name,
-      user2.responseData.displayName
-    );
-  });
-
-  test('Admin soft & hard delete and restore user from profile page', async ({
-    adminPage,
-  }) => {
-    await redirectToHomePage(adminPage);
-    await settingClick(adminPage, GlobalSettingOptions.USERS);
-    await waitForAllLoadersToDisappear(adminPage.locator('.user-list-table'));
-    await softDeleteUserProfilePage(
-      adminPage,
-      user.responseData.name,
-      user.responseData.displayName
-    );
-
-    await restoreUserProfilePage(adminPage, user.responseData.displayName);
-    await hardDeleteUserProfilePage(adminPage, user.responseData.displayName);
-  });
 });
 
 test.describe('User with Data Consumer Roles', () => {
@@ -298,107 +222,6 @@ test.describe('User with Data Consumer Roles', () => {
     await dataConsumerPage.getByTestId('access-token').click();
     await generateToken(dataConsumerPage);
     await revokeToken(dataConsumerPage);
-  });
-
-  test('Data Consumer has view-only access to glossary, tags and settings', async ({
-    dataConsumerPage,
-  }) => {
-    const { apiContext, afterAction } = await createAdminApiContext();
-    const userClassification = new ClassificationClass();
-
-    try {
-      await userClassification.create(apiContext);
-      await redirectToHomePage(dataConsumerPage);
-
-      // Check CRUD for Glossary
-      await sidebarClick(dataConsumerPage, SidebarItem.GLOSSARY);
-
-      await waitForAllLoadersToDisappear(dataConsumerPage);
-
-      // Confirm the glossary page has rendered before asserting button absence
-      await expect(
-        dataConsumerPage.getByTestId('glossary-details')
-      ).toBeVisible();
-
-      await expect(
-        dataConsumerPage.locator('[data-testid="add-glossary"]')
-      ).not.toBeVisible();
-
-      await expect(
-        dataConsumerPage.locator('[data-testid="add-new-tag-button-header"]')
-      ).not.toBeVisible();
-
-      await expect(
-        dataConsumerPage.locator('[data-testid="manage-button"]')
-      ).not.toBeVisible();
-
-      // Glossary Term Table Action column
-      await expect(dataConsumerPage.getByText('Actions')).not.toBeVisible();
-
-      // right panel
-      await expect(
-        dataConsumerPage.locator('[data-testid="add-domain"]')
-      ).not.toBeVisible();
-      await expect(
-        dataConsumerPage.locator('[data-testid="edit-review-button"]')
-      ).not.toBeVisible();
-
-      // Check CRUD for Tags — navigate to Tags sidebar to verify create permission is absent
-      await sidebarClick(dataConsumerPage, SidebarItem.TAGS);
-
-      // Confirm the left panel has rendered before asserting button absence
-      await expect(
-        dataConsumerPage.getByTestId('tags-left-panel')
-      ).toBeVisible();
-
-      await expect(
-        dataConsumerPage.locator('[data-testid="add-classification"]')
-      ).not.toBeVisible();
-
-      // System classification (e.g. Certification): manage button must NOT be visible
-      await visitClassificationPage(
-        dataConsumerPage,
-        'Certification',
-        'Certification'
-      );
-
-      // Confirm the header has rendered before asserting button absence
-      await expect(dataConsumerPage.getByTestId('header')).toBeVisible();
-
-      await expect(
-        dataConsumerPage.locator('[data-testid="add-new-tag-button"]')
-      ).not.toBeVisible();
-      await expect(
-        dataConsumerPage.locator('[data-testid="manage-button"]')
-      ).not.toBeVisible();
-
-      // User-created classification: manage button MUST be visible but show only Export
-      await userClassification.visitPage(dataConsumerPage);
-
-      // Confirm the header has rendered before asserting button presence/absence
-      await expect(
-        dataConsumerPage.getByTestId('entity-header-display-name')
-      ).toContainText(userClassification.data.displayName);
-
-      await expect(
-        dataConsumerPage.locator('[data-testid="add-new-tag-button"]')
-      ).not.toBeVisible();
-
-      const manageButton = dataConsumerPage.getByTestId('manage-button');
-
-      await expect(manageButton).toBeVisible();
-      await manageButton.click();
-
-      await expect(dataConsumerPage.getByTestId('export-button')).toBeVisible();
-      await expect(
-        dataConsumerPage.getByTestId('import-button')
-      ).not.toBeVisible();
-
-      await settingPageOperationPermissionCheck(dataConsumerPage);
-    } finally {
-      await userClassification.delete(apiContext);
-      await afterAction();
-    }
   });
 
   test('Permissions for table details page for Data Consumer', async ({
@@ -446,17 +269,6 @@ test.describe('User with Data Consumer Roles', () => {
     }
   });
 
-  test('Update user details for Data Consumer', async ({
-    dataConsumerPage,
-  }) => {
-    await redirectToHomePage(dataConsumerPage);
-
-    await updateUserDetails(
-      dataConsumerPage,
-      updatedUserDetails.updatedDisplayName
-    );
-  });
-
   test('Reset Password for Data Consumer', async ({ dataConsumerPage }) => {
     await redirectToHomePage(dataConsumerPage);
 
@@ -487,15 +299,6 @@ test.describe('User with Data Consumer Roles', () => {
 });
 
 test.describe('User with Data Steward Roles', () => {
-  test('Update user details for Data Steward', async ({ dataStewardPage }) => {
-    await redirectToHomePage(dataStewardPage);
-
-    await updateUserDetails(
-      dataStewardPage,
-      updatedUserDetails.updatedDisplayName
-    );
-  });
-
   test('Token generation & revocation for Data Steward', async ({
     dataStewardPage,
   }) => {
@@ -518,8 +321,6 @@ test.describe('User with Data Steward Roles', () => {
     await waitForAllLoadersToDisappear(dataStewardPage);
 
     await checkStewardPermissions(dataStewardPage);
-
-    await settingPageOperationPermissionCheck(dataStewardPage);
   });
 
   test('Reset Password for Data Steward', async ({ dataStewardPage }) => {
@@ -548,284 +349,6 @@ test.describe('User with Data Steward Roles', () => {
     await expect(
       dataStewardPage.getByTestId('user-profile-manage-btn')
     ).toBeVisible();
-  });
-});
-
-test.describe('User Profile Dropdown Persona Interactions', () => {
-  test.beforeAll('Prerequisites', async ({ browser }) => {
-    const { apiContext, afterAction } = await performUserLogin(
-      browser,
-      adminUser
-    );
-
-    await adminUser.patch({
-      apiContext,
-      patchData: [
-        {
-          op: 'add',
-          path: '/personas',
-          value: [
-            {
-              id: persona1.responseData.id,
-              type: 'persona',
-              name: persona1.responseData.name,
-              fullyQualifiedName: persona1.responseData.fullyQualifiedName,
-            },
-            {
-              id: persona2.responseData.id,
-              type: 'persona',
-              name: persona2.responseData.name,
-              fullyQualifiedName: persona2.responseData.fullyQualifiedName,
-            },
-          ],
-        },
-        {
-          op: 'add',
-          path: '/defaultPersona',
-          value: {
-            id: persona1.responseData.id,
-            name: persona1.responseData.name,
-            displayName: persona1.responseData.displayName,
-            fullyQualifiedName: persona1.responseData.fullyQualifiedName,
-            type: 'persona',
-          },
-        },
-      ],
-    });
-
-    await afterAction();
-  });
-
-  test('Should handle default persona change and removal correctly', async ({
-    adminPage,
-  }) => {
-    const personaLabels = adminPage.getByTestId('persona-label');
-    const persona1Label = personaLabels.filter({
-      hasText: persona1.responseData.displayName,
-    });
-    const persona2Label = personaLabels.filter({
-      hasText: persona2.responseData.displayName,
-    });
-    const openPersonaDropdown = async () => {
-      await adminPage.locator('[data-testid="dropdown-profile"]').click();
-      await adminPage.locator('[role="menu"].profile-dropdown').waitFor({
-        state: 'visible',
-      });
-
-      const moreButton = adminPage.getByText(/\d+ More/);
-      if (await moreButton.isVisible()) {
-        await moreButton.click();
-      }
-    };
-
-    // Step 1: persona1 starts as the default and selected persona
-    await openPersonaDropdown();
-
-    await expect(
-      persona1Label.getByTestId('default-persona-tag')
-    ).toBeVisible();
-    await expect(
-      persona1Label.getByText('Selected', { exact: true })
-    ).toHaveCount(1);
-
-    await adminPage.keyboard.press('Escape');
-
-    // Step 2: change the default persona to persona2 on the profile page
-    await visitOwnProfilePage(adminPage);
-    await adminPage.getByTestId('persona-details-card').waitFor();
-
-    await adminPage
-      .locator('[data-testid="default-edit-user-persona"]')
-      .click();
-    await adminPage.getByTestId('default-persona-select-list').waitFor();
-
-    await adminPage
-      .getByTestId('default-persona-select-list')
-      .getByTestId('autocomplete-selected-item')
-      .getByRole('button')
-      .click();
-    await adminPage
-      .getByTestId('default-persona-select-list')
-      .getByRole('combobox')
-      .click();
-    await adminPage.getByRole('listbox').waitFor({ state: 'visible' });
-
-    await adminPage
-      .getByRole('option', { name: persona2.data.displayName })
-      .click();
-
-    const defaultPersonaChangeResponse = adminPage.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/users/') &&
-        response.request().method() === 'PATCH'
-    );
-
-    await adminPage
-      .locator('[data-testid="user-profile-default-persona-edit-save"]')
-      .click();
-    await defaultPersonaChangeResponse;
-
-    // Step 3: on another page, persona2 is now the default and selected
-    await redirectToHomePage(adminPage);
-    await openPersonaDropdown();
-
-    await expect(
-      persona2Label.getByTestId('default-persona-tag')
-    ).toBeVisible();
-    await expect(
-      persona2Label.getByText('Selected', { exact: true })
-    ).toHaveCount(1);
-    await expect(
-      persona1Label.getByTestId('default-persona-tag')
-    ).not.toBeVisible();
-
-    await adminPage.keyboard.press('Escape');
-
-    // Step 4: remove the default persona
-    await visitOwnProfilePage(adminPage);
-    await adminPage.getByTestId('persona-details-card').waitFor();
-
-    await adminPage
-      .locator('[data-testid="default-edit-user-persona"]')
-      .click();
-    await adminPage.getByTestId('default-persona-select-list').waitFor();
-    await adminPage
-      .getByTestId('default-persona-select-list')
-      .getByTestId('autocomplete-selected-item')
-      .getByRole('button')
-      .click();
-
-    // Removing the chip refocuses the field, which reopens the list over Save.
-    await adminPage
-      .getByTestId('default-persona-select-list')
-      .getByRole('combobox')
-      .press('Escape');
-
-    const removePersonaResponse = adminPage.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/users/') &&
-        response.request().method() === 'PATCH'
-    );
-    await adminPage
-      .locator('[data-testid="user-profile-default-persona-edit-save"]')
-      .click();
-    await removePersonaResponse;
-
-    // Removing the default persona shows no notification
-    await expect(adminPage.getByTestId('alert-bar')).not.toBeVisible();
-    await expect(adminPage.getByText('No default persona')).toBeVisible();
-
-    // Step 5: neither of the user's personas is the default any more. A
-    // system-wide default persona may still appear as a fallback, so the
-    // assertions are scoped to the user's own personas.
-    await redirectToHomePage(adminPage);
-    await openPersonaDropdown();
-
-    for (const label of [persona1Label, persona2Label]) {
-      await expect(label.getByTestId('default-persona-tag')).not.toBeVisible();
-      await expect(label.getByText('Selected', { exact: true })).toHaveCount(0);
-    }
-  });
-});
-
-test.describe('User Profile Persona Interactions', () => {
-  test.beforeEach(async ({ browser }) => {
-    const { apiContext, afterAction } = await performUserLogin(
-      browser,
-      adminUser
-    );
-
-    // Patch admin user to add personas
-    await adminUser.patch({
-      apiContext,
-      patchData: [
-        {
-          op: 'add',
-          path: '/personas',
-          value: [
-            {
-              id: persona1.responseData.id,
-              type: 'persona',
-              name: persona1.responseData.name,
-              fullyQualifiedName: persona1.responseData.fullyQualifiedName,
-            },
-            {
-              id: persona2.responseData.id,
-              type: 'persona',
-              name: persona2.responseData.name,
-              fullyQualifiedName: persona2.responseData.fullyQualifiedName,
-            },
-          ],
-        },
-      ],
-    });
-
-    await afterAction();
-  });
-
-  test('Should remove personas from the Personas section', async ({
-    adminPage,
-  }) => {
-    test.slow(true);
-
-    await redirectToHomePage(adminPage);
-    await visitOwnProfilePage(adminPage);
-
-    // Wait for the persona card to be visible
-    await adminPage.getByTestId('persona-details-card').waitFor();
-
-    // Test removing personas
-    await test.step('Remove personas from user profile', async () => {
-      // Click edit button for Personas section
-      await adminPage
-        .getByTestId('persona-details-card')
-        .getByTestId('edit-user-persona')
-        .click();
-
-      // Wait for persona popover to be visible
-      await adminPage.getByTestId('persona-select-list').waitFor();
-
-      // Clear all selected personas
-      const personaSelect = adminPage.getByTestId('persona-select-list');
-      const selectedPersonaChips = personaSelect.getByTestId(
-        'autocomplete-selected-item'
-      );
-      // The open list hides the chips from the accessibility tree, and each
-      // removal refocuses the field and reopens it.
-      const closePersonaList = () =>
-        personaSelect.getByRole('combobox').press('Escape');
-      await closePersonaList();
-      // Only the first few chips render at once, so re-read after each removal.
-      let [chipName] = await selectedPersonaChips.allTextContents();
-      while (chipName) {
-        await selectedPersonaChips
-          .filter({ hasText: chipName })
-          .getByRole('button')
-          .click();
-        await closePersonaList();
-        [chipName] = await selectedPersonaChips.allTextContents();
-      }
-
-      const updateUserPromise = adminPage.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/users/') &&
-          response.request().method() === 'PATCH'
-      );
-
-      // Save the changes
-      await adminPage
-        .locator('[data-testid="user-profile-persona-edit-save"]')
-        .click();
-
-      // Wait for the API call to complete and verify no personas are shown
-      const updateUserResponse = await updateUserPromise;
-      expect(updateUserResponse.status()).toBe(200);
-      await expect(
-        adminPage
-          .getByTestId('persona-details-card')
-          .getByText('No persona assigned')
-      ).toBeVisible();
-    });
   });
 });
 

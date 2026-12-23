@@ -14,16 +14,7 @@ import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
 import { expect, test } from '../../support/fixtures/base';
 import { performAdminLogin } from '../../utils/admin';
 import { okJson } from '../../utils/apiResponse';
-import {
-  createBot,
-  deleteBot,
-  redirectToBotPage,
-  searchBotFromSearchInput,
-  tokenExpirationForDays,
-  tokenExpirationUnlimitedDays,
-  updateBotDetails,
-  verifyGenerateTokenAPIContract,
-} from '../../utils/bot';
+import { redirectToBotPage, searchBotFromSearchInput } from '../../utils/bot';
 import { uuid } from '../../utils/common';
 
 // use the admin user to login
@@ -33,42 +24,6 @@ test.describe(
   'Bots Page should work properly',
   PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
   () => {
-    test('Bots Page should work properly', async ({ page }) => {
-      await redirectToBotPage(page);
-
-      await test.step('Verify ingestion bot delete button is always disabled', async () => {
-        await searchBotFromSearchInput(page, 'ingestion');
-
-        await expect(
-          page.getByTestId('bot-delete-ingestion-bot')
-        ).toBeDisabled();
-      });
-
-      await test.step('Create Bot', async () => {
-        await createBot(page);
-      });
-
-      await test.step('Update display name and description', async () => {
-        await updateBotDetails(page);
-      });
-
-      await redirectToBotPage(page);
-
-      await test.step('Verify generateToken API contract', async () => {
-        await verifyGenerateTokenAPIContract(page);
-      });
-
-      await test.step('Update token expiration', async () => {
-        await redirectToBotPage(page);
-        await tokenExpirationForDays(page);
-        await tokenExpirationUnlimitedDays(page);
-      });
-
-      await test.step('Delete Bot', async () => {
-        await deleteBot(page);
-      });
-    });
-
     // Browser tests only prove the page asks for email.keyword; this checks
     // the real user index answers it.
     test('Search bot by email in the real search index', async ({

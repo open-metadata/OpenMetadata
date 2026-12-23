@@ -10,33 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { expect, Locator, Page } from '@playwright/test';
+import { Locator, Page } from '@playwright/test';
 import { waitForAllLoadersToDisappear } from './entity';
-import { waitForResponseWithStatus } from './waitHelpers';
-
-export const removePolicyFromRole = async (
-  page: Page,
-  policyName: string,
-  roleName: string,
-  expectedStatus = 200
-) => {
-  await page.locator(`[data-testid="remove-action-${policyName}"]`).click();
-
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText(
-    `Are you sure you want to remove the ${policyName} from ${roleName}?`
-  );
-
-  const patchResponse = waitForResponseWithStatus(
-    page,
-    (response) =>
-      response.request().method() === 'PATCH' &&
-      response.url().includes('/api/v1/roles/'),
-    expectedStatus
-  );
-  await dialog.getByRole('button', { name: 'Confirm' }).click();
-  await patchResponse;
-};
 
 // TODO: Remove this function once we have a better way to get locator using SearchBar
 export const getElementWithPagination = async (

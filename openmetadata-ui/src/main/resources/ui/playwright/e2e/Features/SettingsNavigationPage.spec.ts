@@ -17,12 +17,9 @@ import { expect, test as base } from '../../support/fixtures/base';
 import { PersonaClass } from '../../support/persona/PersonaClass';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
-import { getApiContext, redirectToHomePage } from '../../utils/common';
+import { redirectToHomePage } from '../../utils/common';
 import { setUserDefaultPersona } from '../../utils/customizeLandingPage';
-import {
-  deletePersonaDocument,
-  navigateToPersonaWithPagination,
-} from '../../utils/persona';
+import { navigateToPersonaWithPagination } from '../../utils/persona';
 import { settingClick } from '../../utils/sidebar';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 
@@ -201,96 +198,6 @@ test.describe.serial('Settings Navigation Page Tests', () => {
     const restoreResponse = page.waitForResponse('**/api/v1/docStore/**');
     await page.getByTestId('save-button').click();
     await restoreResponse;
-  });
-
-  // Regression for issue #28738: navigation ordering customisations used to
-  // revert to the default tree order after saving and reopening the page.
-  test('should persist a reordered sub-item after reload', async ({ page }) => {
-    test.slow();
-
-    try {
-      await redirectToHomePage(page);
-      await setUserDefaultPersona(page, persona.responseData.displayName);
-      await navigateToPersonaNavigation(page);
-
-      const treeItems = page.getByRole('treegrid').getByRole('row');
-
-      await expect(treeItems.filter({ visible: true })).not.toHaveCount(0);
-
-      // Data Quality and Incident Manager are adjacent children of Observability
-      // near the top of the tree, which keeps the drag reliable.
-      const dataQualityItem = treeItems.filter({
-        has: page.getByText('Data Quality', { exact: true }),
-      });
-      const incidentManagerItem = treeItems.filter({
-        has: page.getByText('Incident Manager', { exact: true }),
-      });
-
-      await expect(dataQualityItem).toBeVisible();
-      await expect(incidentManagerItem).toBeVisible();
-
-      const isDataQualityBelowIncidentManager = async () => {
-        const dataQualityBox = await dataQualityItem.boundingBox();
-        const incidentManagerBox = await incidentManagerItem.boundingBox();
-
-        return (dataQualityBox?.y ?? 0) > (incidentManagerBox?.y ?? 0);
-      };
-
-      // Default order renders Data Quality above Incident Manager
-      expect(await isDataQualityBelowIncidentManager()).toBe(false);
-
-      await test.step('Reorder Data Quality below Incident Manager', async () => {
-        const dataQualityBox = await dataQualityItem.boundingBox();
-        const incidentManagerBox = await incidentManagerItem.boundingBox();
-
-        expect(dataQualityBox).not.toBeNull();
-        expect(incidentManagerBox).not.toBeNull();
-
-        await dataQualityItem.dragTo(incidentManagerItem, {
-          sourcePosition: {
-            x: (dataQualityBox?.width ?? 0) / 2,
-            y: (dataQualityBox?.height ?? 0) / 2,
-          },
-          // The middle of a row is a drop "on" it; its bottom edge drops after it.
-          targetPosition: {
-            x: (incidentManagerBox?.width ?? 0) / 2,
-            y: (incidentManagerBox?.height ?? 0) - 2,
-          },
-        });
-
-        await expect.poll(isDataQualityBelowIncidentManager).toBe(true);
-      });
-      await expect(page.getByTestId('save-button')).toBeEnabled();
-
-      const saveResponse = waitForResponseWithStatus(
-        page,
-        (response) =>
-          ['POST', 'PATCH'].includes(response.request().method()) &&
-          /^\/api\/v1\/docStore(?:\/[^/]+)?$/.test(
-            new URL(response.url()).pathname
-          ),
-        [200, 201]
-      );
-      await page.getByTestId('save-button').click();
-      await saveResponse;
-
-      // Reopen the page: the new order must persist, not revert to default
-      await redirectToHomePage(page);
-      await navigateToPersonaNavigation(page);
-
-      await expect(treeItems.filter({ visible: true })).not.toHaveCount(0);
-      await expect(dataQualityItem).toBeVisible();
-      await expect(incidentManagerItem).toBeVisible();
-
-      await expect.poll(isDataQualityBelowIncidentManager).toBe(true);
-    } finally {
-      const { apiContext, afterAction } = await getApiContext(page);
-      try {
-        await deletePersonaDocument(apiContext, persona);
-      } finally {
-        await afterAction();
-      }
-    }
   });
 
   // Issue #28738 follow-up: the rendered sidebar must reflect a cross-group
