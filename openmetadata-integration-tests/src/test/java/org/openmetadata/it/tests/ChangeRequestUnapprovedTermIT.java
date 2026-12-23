@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.awaitOpenApprovalTask;
+import static org.openmetadata.it.tests.ChangeRequestITSupport.createTagLabels;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.deployHookWorkflowFor;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.filterScopedTo;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.requestsFor;
@@ -29,15 +30,18 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
-import org.openmetadata.it.bootstrap.SharedEntities;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
+import org.openmetadata.it.util.OwnedUser;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateGlossary;
@@ -63,14 +67,22 @@ import org.openmetadata.service.util.FullyQualifiedName;
  * like any other. When the review approves it, the edit is published, but the term is held back as
  * a pending label, as any write holds it, until the term itself is approved.
  */
-// Each test deploys its own Enforce workflow, which receives the signals of every event on its
-// entity type, so the class runs alone instead of beside the shared-lane tests.
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+@ResourceLock(
+    value = SharedResourceLocks.GOVERNANCE_HOOK_WORKFLOWS,
+    mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 class ChangeRequestUnapprovedTermIT {
   private static final String GATE_TAGS = "\"tags\"";
   private static final String JSON_PATCH = "application/json-patch+json";
+
+  // The test's own table owner, who reviews; it can do everything through a role of its own.
+  private OwnedUser owner;
+
+  @BeforeEach
+  void createOwner(TestNamespace ns) {
+    owner = OwnedUser.createAllowAll(ns, "owner");
+  }
 
   @Test
   void heldEditWithUnapprovedTermWaitsForReview(TestNamespace ns) throws Exception {
@@ -123,7 +135,7 @@ class ChangeRequestUnapprovedTermIT {
         patchTable(
             table,
             "[{\"op\":\"add\",\"path\":\"/tags/-\",\"value\":%s}]"
-                .formatted(JsonUtils.pojoToJson(SharedEntities.get().PII_SENSITIVE_TAG_LABEL)));
+                .formatted(JsonUtils.pojoToJson(createTagLabels(ns).get(0))));
 
     assertEquals(Response.Status.ACCEPTED.getStatusCode(), response.statusCode(), response.body());
     assertEquals(1, requestsFor(table.getId()).size());
@@ -145,9 +157,9 @@ class ChangeRequestUnapprovedTermIT {
     assertEquals(1, pendingTargets(term).size());
   }
 
-  private static void approveAndAwaitApplied(Table table) {
+  private void approveAndAwaitApplied(Table table) {
     resolveAs(
-        SdkClients.user1Client(),
+        owner.client(),
         awaitOpenApprovalTask(table.getFullyQualifiedName()),
         "approve",
         TaskResolutionType.Approved,
@@ -169,7 +181,7 @@ class ChangeRequestUnapprovedTermIT {
             100);
   }
 
-  private static Table gatedTable(TestNamespace ns, String name, String gatedField) {
+  private Table gatedTable(TestNamespace ns, String name, String gatedField) {
     CreateTable create = tableRequest(ns, DatabaseSchemaTestFactory.createSimple(ns), name);
     return gate(ns, createTable(create), gatedField);
   }
@@ -192,12 +204,10 @@ class ChangeRequestUnapprovedTermIT {
   }
 
   // The owner reviews a table's change requests; without one the review approves itself.
-  private static Table createTable(CreateTable create) {
+  private Table createTable(CreateTable create) {
     return SdkClients.adminClient()
         .tables()
-        .create(
-            JsonUtils.deepCopy(create, CreateTable.class)
-                .withOwners(List.of(SharedEntities.get().USER1.getEntityReference())));
+        .create(JsonUtils.deepCopy(create, CreateTable.class).withOwners(List.of(owner.ref())));
   }
 
   private static HttpResponse<String> patchTable(Table table, String opsJson) throws Exception {

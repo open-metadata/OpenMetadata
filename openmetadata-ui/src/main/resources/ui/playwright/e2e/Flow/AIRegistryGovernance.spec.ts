@@ -23,7 +23,11 @@ import {
   waitForRegistryReviewTask,
 } from '../../utils/aiRegistryReview';
 import { deleteFixtureEntity, okJson } from '../../utils/apiResponse';
-import { getWorkerAdminAPIContext, uuid } from '../../utils/common';
+import {
+  chooseSelectOption,
+  getWorkerAdminAPIContext,
+  uuid,
+} from '../../utils/common';
 import { waitForSearchIndexed } from '../../utils/polling';
 import { switchToAiModeViaSidebarSwitcher } from '../Utils/appMode';
 
@@ -81,10 +85,12 @@ test(
           .getByRole('button', { name: /^Register (?:an )?AI asset$/i })
           .click();
         const form = page.getByTestId('registry-asset-form');
-        await form.getByRole('button', { name: /Asset type/i }).click();
-        await page
-          .getByRole('option', { name: 'AI Skill', exact: true })
-          .click();
+        const assetType = form.getByRole('button', { name: /Asset type/i });
+        await chooseSelectOption(
+          assetType,
+          page.getByRole('option', { name: 'AI Skill', exact: true }),
+          assetType.filter({ hasText: 'AI Skill' })
+        );
         await form
           .getByRole('textbox', { name: 'Name', exact: true })
           .fill(skill);
@@ -287,11 +293,11 @@ test(
       const form = page.getByTestId('registry-asset-form');
       await form.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
       const assetType = form.getByRole('button', { name: /Asset type/i });
-      await assetType.click();
-      await page
-        .getByRole('option', { name: 'Prompt Template', exact: true })
-        .click();
-      await expect(assetType).toHaveText(/Prompt Template/);
+      await chooseSelectOption(
+        assetType,
+        page.getByRole('option', { name: 'Prompt Template', exact: true }),
+        assetType.filter({ hasText: 'Prompt Template' })
+      );
       const next = form.getByRole('button', { name: 'Continue', exact: true });
       await next.click();
       await form

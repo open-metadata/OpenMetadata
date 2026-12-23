@@ -29,15 +29,16 @@ import java.util.stream.IntStream;
 import org.jdbi.v3.core.transaction.TransactionException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.EntityInterface;
@@ -105,10 +106,11 @@ import org.openmetadata.service.util.RequestEntityCache;
  * (the Snowflake driver, for one) would happily use as a real password.
  *
  * <p>The suite's server runs the {@code db} secrets manager, so the class swaps in the in-memory
- * external manager for the duration of the test and restores the original afterwards. {@code
- * @Isolated} keeps any other test class from observing the swapped singleton.
+ * external manager for the duration of the test and restores the original afterwards. {@link
+ * TestLane#SERIAL} keeps any other test class from observing the swapped singleton.
  */
-@Isolated("swaps the process-wide secrets manager singleton")
+// swaps the process-wide secrets manager singleton
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class SecretsManagerNullSecretIT {
 

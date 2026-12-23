@@ -42,6 +42,8 @@ INVENTORY = ContractInventory(
             "filter.schema.exclude-wins",
             "filter.database.include-one",
             "profile.metrics",
+            "profile.views",
+            "profile.multi-project",
             "profile.system",
             "profile.partition.default",
             "sample.limit",
