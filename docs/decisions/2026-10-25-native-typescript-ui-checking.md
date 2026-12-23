@@ -96,8 +96,8 @@ range accepts i18next 26.
 The v3 cleanup left both compiler commands at zero diagnostics, but no CI job ran them.
 By 2026-12-18 `yarn tsc:check` reported 53 errors again, all in tests. After those were
 cleared, one more landed within five days. The UI CI lint job therefore runs
-`yarn tsc:check` and `yarn tsc:playwright` after checkstyle, even when checkstyle fails,
-and a diagnostic fails the job. The step runs whenever the planner selects the ui
+`yarn tsc:check` and `yarn tsc:playwright` after checkstyle, as separate steps that each
+run even when checkstyle or the other check fails, and a diagnostic fails the job. The step runs whenever the planner selects the ui
 workload: UI source, core components, the JSON schemas that generate its types, or the
 ANTLR grammars that generate its FQN parser. A cold run takes about 15 seconds. The
 Consequences sentence about existing application and Playwright errors no longer applies.

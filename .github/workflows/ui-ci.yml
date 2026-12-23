@@ -50,9 +50,12 @@ jobs:
         # Also after a checkstyle failure, so a PR sees lint and type errors in one round.
         if: ${{ !cancelled() }}
         working-directory: openmetadata-ui/src/main/resources/ui
-        run: |
-          yarn tsc:check
-          yarn tsc:playwright
+        run: yarn tsc:check
+      # A separate step, so an application type error does not hide the Playwright ones.
+      - name: Type check (Playwright)
+        if: ${{ !cancelled() }}
+        working-directory: openmetadata-ui/src/main/resources/ui
+        run: yarn tsc:playwright
 
   unit:
     name: unit (shard ${{ matrix.shard }})
