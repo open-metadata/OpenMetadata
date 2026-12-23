@@ -687,6 +687,36 @@ class TestGetTableEntities:
         assert EMPLOYEES_TABLE not in result
         assert result == [ORDERS_TABLE]
 
+    @pytest.mark.parametrize("use_fqn", [False, True])
+    def test_deferred_schema_exclude_requests_schema_reference(self, use_fqn):
+        fetcher = _make_fetcher(
+            {
+                "schemaFilterPattern": {"excludes": [r"^my_service\.prod\.hr$" if use_fqn else "^hr$"]},
+                "tableFilterPattern": {"includes": [".*"]},
+                "useFqnForFiltering": use_fqn,
+            }
+        )
+        ometa = object.__new__(OpenMetadata)
+        ometa._use_raw_data = False
+        ometa.client = MagicMock()
+
+        def list_tables(*, path, **kwargs):
+            fields = parse_qs(urlsplit(path).query)["fields"][0].split(",")
+            data = [table.model_dump(mode="json", exclude_none=True) for table in (ORDERS_TABLE, SALARY_TABLE)]
+            if "databaseSchema" not in fields:
+                for table in data:
+                    table.pop("databaseSchema")
+            # Even a requested reference can be missing from an incomplete table record.
+            data.append(EMPLOYEES_TABLE.model_dump(mode="json", exclude={"databaseSchema"}, exclude_none=True))
+            return {"data": data, "paging": {"total": len(data)}}
+
+        ometa.client.get.side_effect = list_tables
+        fetcher.metadata = ometa
+
+        result = list(fetcher._get_table_entities(PROD_DB))
+
+        assert [table.fullyQualifiedName.root for table in result] == [ORDERS_TABLE.fullyQualifiedName.root]
+
     def test_conflicting_modes_substring_table_exclude_drops_table_client_side(self):
         fetcher = _make_fetcher(
             {

@@ -245,14 +245,19 @@ class DatabaseFetcherStrategy(FetcherStrategy):
         schema_filter = self.schema_filter_pattern
         table_filter = self.table_filter_pattern
 
-        if schema_filter and schema_filter.mode == "exclude" and table.databaseSchema:
+        if schema_filter and schema_filter.mode == "exclude":
             exclude_only = FilterPattern(excludes=self.source_config.schemaFilterPattern.excludes)
-            schema_name = (
-                table.databaseSchema.fullyQualifiedName
-                if self.source_config.useFqnForFiltering
-                else table.databaseSchema.name
-            )
-            if schema_name and _filter_server_compatible(exclude_only, schema_name):
+            schema_name = None
+            if table.databaseSchema:
+                schema_name = (
+                    table.databaseSchema.fullyQualifiedName
+                    if self.source_config.useFqnForFiltering
+                    else table.databaseSchema.name
+                )
+            if not schema_name:
+                self.status.filter(table.name.root, "Cannot apply schema exclusion without a schema name")
+                return True
+            if _filter_server_compatible(exclude_only, schema_name):
                 self.status.filter(
                     schema_name,
                     f"Schema pattern not allowed for schema {schema_name}",
@@ -280,11 +285,12 @@ class DatabaseFetcherStrategy(FetcherStrategy):
         has_classification_filter = bool(
             classification_filter and (classification_filter.includes or classification_filter.excludes)
         )
-        fields = (
-            [*FIELDS, "tags"]
-            if has_classification_filter or getattr(self.source_config, "enableAutoClassification", False)
-            else FIELDS
-        )
+        fields = [*FIELDS]
+        if has_classification_filter or getattr(self.source_config, "enableAutoClassification", False):
+            fields.append("tags")
+        has_deferred = self._has_conflicting_filter_modes()
+        if has_deferred and self.schema_filter_pattern and self.schema_filter_pattern.mode == "exclude":
+            fields.append("databaseSchema")
         tables = self.metadata.list_all_entities(
             entity=Table,
             fields=fields,
@@ -292,8 +298,6 @@ class DatabaseFetcherStrategy(FetcherStrategy):
             skip_on_failure=True,
             on_skip=self._record_unparseable_table,
         )
-
-        has_deferred = self._has_conflicting_filter_modes()
 
         for table in tables:
             if has_deferred and self._filter_deferred_excludes(table):
