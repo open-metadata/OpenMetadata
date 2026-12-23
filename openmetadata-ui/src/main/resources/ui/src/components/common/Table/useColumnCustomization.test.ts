@@ -57,6 +57,23 @@ describe('useColumnCustomization with a saved column that no longer exists', () 
     ]);
   });
 
+  it('keeps it when every column is shown, and drops it when all are hidden', () => {
+    const result = renderWithSaved(['columnCustomProperty.loading']);
+    const saved = () =>
+      usePersistentStorage.getState().preferences.alice
+        .selectedEntityTableColumns;
+
+    act(() => result.current.customizeDropdownProps.onBulkAction());
+
+    expect(saved()).toEqual({
+      list: ['columnCustomProperty.loading', 'owners', 'tags'],
+    });
+
+    act(() => result.current.customizeDropdownProps.onBulkAction());
+
+    expect(saved()).toEqual({ list: [] });
+  });
+
   it('keeps it in the saved choice when another column is toggled', () => {
     const result = renderWithSaved(['columnCustomProperty.loading']);
 

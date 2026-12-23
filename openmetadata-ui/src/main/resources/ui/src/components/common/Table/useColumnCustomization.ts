@@ -135,9 +135,20 @@ export const useColumnCustomization = <T extends object>({
       updateSelections(
         dropdownColumnList.length === listedSelections.length
           ? []
-          : dropdownColumnList.map((option) => option.value)
+          : // Keeps a saved column that is not listed yet, such as a custom property still loading.
+            [
+              ...new Set([
+                ...columnDropdownSelections,
+                ...dropdownColumnList.map((option) => option.value),
+              ]),
+            ]
       ),
-    [dropdownColumnList, listedSelections, updateSelections]
+    [
+      dropdownColumnList,
+      listedSelections,
+      columnDropdownSelections,
+      updateSelections,
+    ]
   );
 
   useEffect(() => {
