@@ -25,6 +25,7 @@ import {
 import React, {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -229,6 +230,7 @@ const TaskActionCommentModal: React.FC<TaskActionCommentModalProps> = ({
   onCancel,
 }) => {
   const { t } = useTranslation();
+  const titleId = useId();
   const [comment, setComment] = useState('');
   const [rootCause, setRootCause] = useState<string>();
   const [assignee, setAssignee] = useState<EntityReference>();
@@ -313,7 +315,7 @@ const TaskActionCommentModal: React.FC<TaskActionCommentModalProps> = ({
       <Modal>
         <Dialog
           showCloseButton
-          aria-label={title}
+          aria-labelledby={titleId}
           width={512}
           onClose={handleClose}>
           <div ref={dialogRef} onPointerDownCapture={dismissOpenPicker}>
@@ -321,7 +323,7 @@ const TaskActionCommentModal: React.FC<TaskActionCommentModalProps> = ({
               {/* min-w-0 all the way down, so a long subtitle truncates inside
                 the dialog instead of stretching past its edge. */}
               <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
-                <Typography size="text-lg" weight="semibold">
+                <Typography id={titleId} size="text-lg" weight="semibold">
                   {title}
                 </Typography>
                 {subtitle && (

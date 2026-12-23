@@ -852,21 +852,8 @@ export const ContextRuleEditor = ({
       form: formBody,
       hookForm: form,
       submitLabel: t('label.save-rule'),
-      ariaLabel: ruleTitle,
-      title: (
-        <Box className="tw:gap-0.5" direction="col">
-          <Typography
-            as="h4"
-            data-testid="form-heading"
-            size="text-md"
-            weight="medium">
-            {ruleTitle}
-          </Typography>
-          <Typography className="tw:text-tertiary" size="text-sm">
-            {t('message.persona-context-rule-subtitle')}
-          </Typography>
-        </Box>
-      ),
+      title: ruleTitle,
+      header: { subtitle: t('message.persona-context-rule-subtitle') },
       width: 720,
       onClose: handleDismiss,
       onSubmit: handleSubmit,

@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Typography } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { FC, useCallback, useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -175,16 +174,9 @@ const TestDefinitionForm: FC<TestDefinitionFormProps> = ({
     />
   );
 
-  const drawerTitle = (
-    <Typography data-testid="form-heading" size="text-md" weight="medium">
-      {resolvedTitle}
-    </Typography>
-  );
-
   const { formDrawer } = useFormDrawerWithHook<TestDefinitionFormValues>({
-    ariaLabel: typeof resolvedTitle === 'string' ? resolvedTitle : undefined,
     className: 'test-definition-form-drawer',
-    title: drawerTitle,
+    title: resolvedTitle,
     hookForm: form,
     form: formBody,
     formHint: {

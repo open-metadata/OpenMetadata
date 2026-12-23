@@ -1,3 +1,4 @@
+import { useId } from 'react';
 /*
  *  Copyright 2026 Collate.
  *  Licensed under the Apache License, Version 2.0 (the "License");
@@ -27,6 +28,7 @@ import { FilePreviewModalProps } from './FilePreviewModal.types';
 
 const FilePreviewModal = ({ file, isOpen, onClose }: FilePreviewModalProps) => {
   const { t } = useTranslation();
+  const titleId = useId();
   const { status, blob } = useFilePreviewContent(file, {
     enabled: isOpen,
     onError: onClose,
@@ -76,7 +78,7 @@ const FilePreviewModal = ({ file, isOpen, onClose }: FilePreviewModalProps) => {
       <Modal>
         <Dialog
           showCloseButton
-          aria-label={dialogTitle}
+          aria-labelledby={titleId}
           width={900}
           onClose={onClose}>
           <Dialog.Header className="tw:border-b tw:border-subtle tw:pb-4 tw:pr-12">
@@ -85,6 +87,7 @@ const FilePreviewModal = ({ file, isOpen, onClose }: FilePreviewModalProps) => {
               as="h2"
               className="tw:text-primary"
               data-testid="file-preview-title"
+              id={titleId}
               size="text-md"
               slot="title"
               title={dialogTitle}

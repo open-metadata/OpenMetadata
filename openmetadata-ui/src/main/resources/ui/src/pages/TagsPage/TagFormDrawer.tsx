@@ -17,7 +17,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { isUndefined } from 'lodash';
-import { FC, useCallback, useRef } from 'react';
+import { FC, useCallback, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ProviderType } from '../../generated/api/classification/createTag';
 import TagsForm from './TagsForm';
@@ -36,6 +36,7 @@ const TagFormDrawer: FC<TagFormDrawerProps> = ({
   onSubmit,
 }) => {
   const { t } = useTranslation();
+  const titleId = useId();
   const submitRef = useRef<() => void>(() => void 0);
 
   const handleOpenChange = useCallback(
@@ -49,7 +50,7 @@ const TagFormDrawer: FC<TagFormDrawerProps> = ({
 
   return (
     <SlideoutMenu
-      aria-label={tagsFormHeader}
+      aria-labelledby={titleId}
       className="tw:z-999"
       data-testid="tag-form-drawer"
       isOpen={open}
@@ -58,7 +59,7 @@ const TagFormDrawer: FC<TagFormDrawerProps> = ({
       {({ close }) => (
         <>
           <SlideoutMenu.Header data-testid="drawer-header" onClose={close}>
-            <Typography as="h4" data-testid="drawer-heading">
+            <Typography as="h4" data-testid="drawer-heading" id={titleId}>
               {tagsFormHeader}
             </Typography>
           </SlideoutMenu.Header>

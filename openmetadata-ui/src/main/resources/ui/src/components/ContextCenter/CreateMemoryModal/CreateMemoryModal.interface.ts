@@ -50,6 +50,7 @@ export type TFunc = (key: string, options?: Record<string, unknown>) => string;
 
 export interface MemoryModalHeaderProps {
   modalTitle: string;
+  titleId: string;
   memoryToEdit?: ContextMemory;
   memorySource?: EntityReference;
   memorySourceLink?: string;

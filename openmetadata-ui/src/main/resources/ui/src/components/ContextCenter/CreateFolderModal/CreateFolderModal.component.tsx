@@ -21,7 +21,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import { FolderPlus } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { FC, useState } from 'react';
+import { FC, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Folder } from '../../../generated/entity/data/folder';
 import { createFolder } from '../../../rest/assetAPI';
@@ -39,6 +39,7 @@ const CreateFolderModal: FC<CreateFolderModalProps> = ({
   onCreated,
 }) => {
   const { t } = useTranslation();
+  const titleId = useId();
   const [name, setName] = useState('');
   const [isCreating, setIsCreating] = useState(false);
 
@@ -77,14 +78,18 @@ const CreateFolderModal: FC<CreateFolderModalProps> = ({
       <Modal>
         <Dialog
           showCloseButton
-          aria-label={t('label.create-new-folder')}
+          aria-labelledby={titleId}
           width={440}
           onClose={handleClose}>
           <Dialog.Content className="tw:flex tw:flex-col tw:gap-4 tw:pb-6">
             <div className="tw:bg-brand-primary tw:p-2 tw:mb-2 tw:w-max tw:leading-0 tw:rounded-xl">
               <FolderPlus className="tw:text-fg-brand-primary" size={32} />
             </div>
-            <Typography className="tw:mb-3" size="text-md" weight="semibold">
+            <Typography
+              className="tw:mb-3"
+              id={titleId}
+              size="text-md"
+              weight="semibold">
               {t('label.create-new-folder')}
             </Typography>
             <div className="tw:flex tw:flex-col tw:gap-1.5">

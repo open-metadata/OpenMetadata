@@ -21,7 +21,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import { Announcement02 } from '@openmetadata/ui-core-components/icons';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import React, { useMemo } from 'react';
+import React, { useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import Loader from '../../../components/common/Loader/Loader';
 import {
@@ -74,6 +74,7 @@ const AllAnnouncementsDialog: React.FC<AllAnnouncementsDialogProps> = ({
   onDismiss,
 }) => {
   const { t } = useTranslation();
+  const titleId = useId();
 
   // Deferred until the dialog is opened — most sessions never open it, and the
   // rail's own query already covers the first few.
@@ -185,9 +186,7 @@ const AllAnnouncementsDialog: React.FC<AllAnnouncementsDialogProps> = ({
       <Modal>
         <Dialog
           showCloseButton
-          aria-label={t('label.all-entity', {
-            entity: t('label.announcement-plural'),
-          })}
+          aria-labelledby={titleId}
           dividers="scroll"
           width={720}
           onClose={onClose}>
@@ -199,7 +198,7 @@ const AllAnnouncementsDialog: React.FC<AllAnnouncementsDialogProps> = ({
               <div className="tw:flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-lg tw:bg-utility-blue-50 tw:text-utility-blue-700">
                 <Announcement02 height={16} width={16} />
               </div>
-              <Typography size="text-sm" weight="semibold">
+              <Typography id={titleId} size="text-sm" weight="semibold">
                 {t('label.all-entity', {
                   entity: t('label.announcement-plural'),
                 })}

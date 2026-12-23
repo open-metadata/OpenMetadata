@@ -17,7 +17,7 @@ import {
   SlideoutMenu,
   Typography,
 } from '@openmetadata/ui-core-components';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   getLearningResourcesByContext,
@@ -41,6 +41,7 @@ export const LearningDrawer: React.FC<LearningDrawerProps> = ({
   onClose,
 }) => {
   const { t } = useTranslation();
+  const titleId = useId();
   const [resources, setResources] = useState<LearningResource[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
@@ -151,7 +152,7 @@ export const LearningDrawer: React.FC<LearningDrawerProps> = ({
     <>
       <SlideoutMenu
         isDismissable
-        aria-label={t('label.entity-resource', { entity: getPageTitle() })}
+        aria-labelledby={titleId}
         data-testid="learning-drawer"
         dialogClassName="tw:gap-0"
         isOpen={open}
@@ -162,6 +163,7 @@ export const LearningDrawer: React.FC<LearningDrawerProps> = ({
             <Typography
               as="h5"
               className="tw:m-0 tw:text-primary"
+              id={titleId}
               size="text-md"
               weight="semibold">
               {t('label.entity-resource', { entity: getPageTitle() })}

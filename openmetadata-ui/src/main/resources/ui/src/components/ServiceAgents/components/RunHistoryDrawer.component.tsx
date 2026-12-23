@@ -25,7 +25,15 @@ import {
   PlayFilled,
 } from '@openmetadata/ui-core-components/icons';
 import { isEmpty, isUndefined } from 'lodash';
-import { FC, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  FC,
+  ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   formatDuration,
@@ -337,6 +345,7 @@ const RunHistoryDrawer: FC<RunHistoryDrawerProps> = ({
   agentLinkProps,
   renderRunAction,
 }) => {
+  const titleId = useId();
   const { t } = useTranslation();
   const { isPending, isUnavailable } = useAgentActionAvailability();
   const { runs, isLoading } = useAgentRuns(agent.fqn, true, fetchRuns);
@@ -369,7 +378,7 @@ const RunHistoryDrawer: FC<RunHistoryDrawerProps> = ({
   return (
     <SlideoutMenu
       isDismissable
-      aria-label={agent.name}
+      aria-labelledby={titleId}
       className="tw:z-50"
       data-testid="run-history-drawer"
       dialogClassName="tw:gap-0"
@@ -389,6 +398,7 @@ const RunHistoryDrawer: FC<RunHistoryDrawerProps> = ({
                 ignores the theme and fires even when the name is not clipped. */}
             <Typography
               ellipsis={{ rows: 1, tooltip: true }}
+              id={titleId}
               size="text-md"
               weight="bold">
               {agent.name}

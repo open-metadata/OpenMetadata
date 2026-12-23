@@ -27,6 +27,7 @@ import {
   ReactNode,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -240,6 +241,7 @@ export const ContextPreviewModal = ({
   onDocumentLoaded,
 }: ContextPreviewModalProps) => {
   const { t, i18n } = useTranslation();
+  const titleId = useId();
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
   const sectionRefs = useRef<Array<HTMLDivElement | null>>([]);
   const onDocumentLoadedRef = useRef(onDocumentLoaded);
@@ -515,9 +517,7 @@ export const ContextPreviewModal = ({
       }}>
       <Modal>
         <Dialog
-          aria-label={t('label.ai-context-for-entity', {
-            entity: personaDisplayName,
-          })}
+          aria-labelledby={titleId}
           data-testid="persona-context-preview-modal"
           width={1150}>
           <Box className="tw:max-h-[85vh]" direction="col">
@@ -525,7 +525,11 @@ export const ContextPreviewModal = ({
               <Box align="center" gap={4} justify="between">
                 <Box align="center" className="tw:min-w-0" gap={2}>
                   <Stars01 className="tw:size-5 tw:shrink-0 tw:text-brand-secondary" />
-                  <Typography ellipsis size="text-lg" weight="semibold">
+                  <Typography
+                    ellipsis
+                    id={titleId}
+                    size="text-lg"
+                    weight="semibold">
                     {t('label.ai-context-for-entity', {
                       entity: personaDisplayName,
                     })}

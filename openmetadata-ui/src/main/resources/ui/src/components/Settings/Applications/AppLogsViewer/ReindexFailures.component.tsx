@@ -23,6 +23,7 @@ import { AxiosError } from 'axios';
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -92,6 +93,7 @@ const ReindexFailures = ({
   appName,
 }: ReindexFailuresProps) => {
   const { t } = useTranslation();
+  const titleId = useId();
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<ReindexFailureRecord[]>([]);
   const [total, setTotal] = useState(0);
@@ -257,7 +259,7 @@ const ReindexFailures = ({
   return (
     <SlideoutMenu
       isDismissable
-      aria-label={t('label.reindex-failure-plural')}
+      aria-labelledby={titleId}
       data-testid="reindex-failures-drawer"
       isOpen={visible}
       width={900}
@@ -265,7 +267,7 @@ const ReindexFailures = ({
       {({ close }) => (
         <>
           <SlideoutMenu.Header onClose={close}>
-            <Typography size="text-lg" weight="semibold">
+            <Typography id={titleId} size="text-lg" weight="semibold">
               {t('label.reindex-failure-plural')}
             </Typography>
           </SlideoutMenu.Header>

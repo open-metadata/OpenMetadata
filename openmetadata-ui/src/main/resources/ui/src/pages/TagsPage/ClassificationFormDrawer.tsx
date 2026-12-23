@@ -17,7 +17,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { isUndefined } from 'lodash';
-import { FC, useCallback, useRef } from 'react';
+import { FC, useCallback, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import TagsForm from './TagsForm';
 import { ClassificationFormDrawerProps } from './TagsPage.interface';
@@ -35,6 +35,7 @@ const ClassificationFormDrawer: FC<ClassificationFormDrawerProps> = ({
   onSubmit,
 }) => {
   const { t } = useTranslation();
+  const titleId = useId();
   const submitRef = useRef<() => void>(() => void 0);
   const isEditing = !isUndefined(editClassification);
 
@@ -53,7 +54,7 @@ const ClassificationFormDrawer: FC<ClassificationFormDrawerProps> = ({
 
   return (
     <SlideoutMenu
-      aria-label={title}
+      aria-labelledby={titleId}
       className="tw:z-999"
       data-testid="classification-form-drawer"
       isOpen={open}
@@ -62,7 +63,7 @@ const ClassificationFormDrawer: FC<ClassificationFormDrawerProps> = ({
       {({ close }) => (
         <>
           <SlideoutMenu.Header data-testid="drawer-header" onClose={close}>
-            <Typography as="h4" data-testid="drawer-heading">
+            <Typography as="h4" data-testid="drawer-heading" id={titleId}>
               {title}
             </Typography>
           </SlideoutMenu.Header>

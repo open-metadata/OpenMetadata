@@ -53,6 +53,7 @@ import {
   SetStateAction,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -284,6 +285,7 @@ const MemoryModalHeader: FC<MemoryModalHeaderProps> = ({
   memorySourceLink,
   onNavigate,
   t,
+  titleId,
 }) => (
   <div className="tw:flex tw:items-center tw:gap-3 tw:pt-5 tw:pb-4 tw:shrink-0 tw:px-6">
     <div className="tw:flex tw:items-center tw:justify-center tw:w-10 tw:h-10 tw:rounded-lg tw:bg-utility-brand-50 tw:border tw:border-utility-indigo-100 tw:shrink-0">
@@ -291,7 +293,7 @@ const MemoryModalHeader: FC<MemoryModalHeaderProps> = ({
     </div>
     <div className="tw:flex tw:flex-col tw:gap-0.5 tw:flex-1">
       <div className="tw:max-w-112">
-        <Typography ellipsis size="text-lg" weight="semibold">
+        <Typography ellipsis id={titleId} size="text-lg" weight="semibold">
           {modalTitle}
         </Typography>
       </div>
@@ -940,6 +942,7 @@ const CreateMemoryModal: FC<CreateMemoryModalProps> = ({
   const [isViewOnly, setIsViewOnly] = useState(viewOnly);
   const isEditMode = Boolean(memoryToEdit) && !isViewOnly;
 
+  const titleId = useId();
   let modalTitle = t('label.add-entity', { entity: t(MEMORY_LABEL_KEY) });
   if (isEditMode) {
     modalTitle = t('label.edit-entity', { entity: t(MEMORY_LABEL_KEY) });
@@ -1275,7 +1278,7 @@ const CreateMemoryModal: FC<CreateMemoryModalProps> = ({
       onOpenChange={(open) => !open && !decidingStatus && handleClose()}>
       <Modal>
         <Dialog
-          aria-label={modalTitle}
+          aria-labelledby={titleId}
           data-testid="memory-modal"
           showCloseButton={!decidingStatus}
           width={600}
@@ -1292,6 +1295,7 @@ const CreateMemoryModal: FC<CreateMemoryModalProps> = ({
                 memoryToEdit={memoryToEdit}
                 modalTitle={modalTitle}
                 t={t}
+                titleId={titleId}
                 onNavigate={handleNavigate}
               />
 

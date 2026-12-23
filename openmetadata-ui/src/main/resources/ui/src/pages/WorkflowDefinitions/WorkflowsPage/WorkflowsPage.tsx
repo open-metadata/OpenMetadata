@@ -468,7 +468,6 @@ const WorkflowsPage = () => {
       </div>
 
       <SlideoutMenu
-        aria-label={t('label.create-new-workflow')}
         className="tw:z-9999"
         isOpen={allowCreateWorkflow && isModalOpen}
         variant="floating"
