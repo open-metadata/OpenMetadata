@@ -60,7 +60,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
-import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.Pair;
 import org.openmetadata.common.utils.CommonUtil;
@@ -976,7 +975,6 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   }
 
   @Override
-  @SneakyThrows
   public void updateLineage(
       String indexName, Pair<String, String> fieldAndValue, EsLineageData lineageData) {
     if (!isClientAvailable) {
@@ -1001,9 +999,18 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
                                 .params(params))
                     .refresh(true));
 
-    runReconciled("updateLineage", request, true);
+    runLineageUpdate(indexName, request);
 
     LOG.info("Successfully updated lineage in ElasticSearch for index: {}", indexName);
+  }
+
+  private void runLineageUpdate(final String indexName, final UpdateByQueryRequest request) {
+    try {
+      runReconciled("updateLineage", request, true);
+    } catch (IOException e) {
+      throw new SearchException(
+          String.format("Could not update lineage in index %s: %s", indexName, e.getMessage()));
+    }
   }
 
   @Override
