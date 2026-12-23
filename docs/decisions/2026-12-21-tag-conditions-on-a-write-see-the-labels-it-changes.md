@@ -64,7 +64,7 @@ a deny on `EditTags` never matches, so they were not checked for labels at all.
 - A PUT or import that drops a column drops that column's labels with it, and they count as
   removed labels.
 - Bots are checked like users. A deny that should not reach ingestion or auto-classification (which
-  writes classification tags) needs a role or `!isBot()` exemption in its condition.
+  writes classification tags) needs a role or `!isBotUser()` exemption in its condition.
 - A governance workflow that sets a label for a user (`SetEntityAttribute`, a task's field action)
   writes as that user impersonated by `governance-bot`, which is not a system write, so the user's
   denies apply to it, as they already do to the domain it sets.
