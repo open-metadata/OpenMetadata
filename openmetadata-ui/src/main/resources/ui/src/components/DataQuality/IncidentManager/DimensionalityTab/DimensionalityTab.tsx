@@ -329,6 +329,7 @@ const DimensionalityTab = () => {
             {`${t('label.select-dimension')}:`}
           </p>
           <Select
+            aria-label={t('label.select-dimension')}
             className="tw:min-w-37.5 tw:h-8"
             data-testid="dimension-select"
             fontSize="xs"
