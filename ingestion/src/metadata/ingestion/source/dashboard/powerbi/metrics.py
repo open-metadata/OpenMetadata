@@ -146,8 +146,8 @@ def map_metric_type(aggregation: str | None) -> MetricType:
 
 
 def map_unit_of_measurement(format_string: str | None) -> UnitOfMeasurement | None:
-    """``0.00%`` is a percentage, ``\\$#,0.00`` currency. ``DOLLARS`` is the enum's only
-    currency, so other currencies stay unset."""
+    """``0.00%`` is a percentage, ``\\$#,0.00`` currency. Other currencies stay unset for
+    now, including euros (ADR:2026-12-23-euros-is-a-built-in-metric-unit)."""
     fmt = format_string or ""
     if "%" in fmt:
         return UnitOfMeasurement.PERCENTAGE

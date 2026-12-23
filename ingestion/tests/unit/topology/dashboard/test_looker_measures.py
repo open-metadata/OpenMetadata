@@ -355,7 +355,7 @@ def test_value_format_maps_to_unit_of_measurement(value_format_name, expected, e
     [("gbp", "GBP"), ("gbp_0", "GBP"), ("eur", "EUR"), ("eur_0", "EUR")],
 )
 def test_a_non_dollar_currency_is_named_rather_than_relabelled_as_dollars(value_format_name, expected_custom):
-    """`DOLLARS` is the enum's only currency, and a pound is not a dollar.
+    """A pound is not a dollar, and a euro is not one either.
 
     Calling a GBP measure `DOLLARS` is a wrong assertion about the data; `OTHER` plus the
     currency in `customUnitOfMeasurement` says exactly what the measure is denominated in.

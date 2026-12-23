@@ -206,8 +206,9 @@ def _column_description(column: MetricViewColumn) -> str | None:
 def _unit_of_measurement(column: MetricViewColumn) -> tuple[UnitOfMeasurement | None, str | None]:
     """Map a measure's ``format:`` block to ``(unitOfMeasurement, custom unit)``.
 
-    A non-USD currency has no matching enum member, so it rides along as OTHER plus
-    the ISO code rather than being flattened onto DOLLARS.
+    A non-USD currency rides along as OTHER plus the ISO code rather than being
+    flattened onto DOLLARS. EUR has an enum member now
+    (ADR:2026-12-23-euros-is-a-built-in-metric-unit); moving this mapping onto it is a follow-up.
     """
     fmt = column.format
     if fmt is None or not fmt.type:

@@ -81,6 +81,7 @@
       "enum": [
             "COUNT",
             "DOLLARS",
+            "EUROS",
             "PERCENTAGE",
             "TIMESTAMP",
             "SIZE",

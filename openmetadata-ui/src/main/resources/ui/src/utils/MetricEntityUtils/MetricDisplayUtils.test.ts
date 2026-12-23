@@ -55,6 +55,7 @@ describe('MetricDisplayUtils', () => {
       'Standard Deviation'
     );
     expect(getMetricEnumLabel(fallbackT, 'DOLLARS')).toBe('Dollars');
+    expect(getMetricEnumLabel(fallbackT, 'EUROS')).toBe('Euros');
   });
 
   it.each([
