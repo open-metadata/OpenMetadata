@@ -164,6 +164,7 @@ export default function RegistryAssetActions({
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const { inReview, canSubmit, missingReviewer } = getRegistryLifecycle(
+    type,
     asset,
     permissions
   );
@@ -185,7 +186,7 @@ export default function RegistryAssetActions({
         await transitionRegistryAsset(type, asset.id, 'submitForReview')
       );
     } catch (error) {
-      showErrorToast(AxiosError.from(error));
+      showErrorToast(error as AxiosError);
     } finally {
       setBusy(false);
       pending.current = false;

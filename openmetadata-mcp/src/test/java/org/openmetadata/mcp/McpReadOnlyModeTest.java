@@ -37,7 +37,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -310,6 +312,22 @@ class McpReadOnlyModeTest {
     assertTrue(call(succeedingToolContext(), "patch_entity", config).isError());
   }
 
+  // Checked on any other thread, a visible tool can go missing from the list:
+  // ADR:2026-12-22-mcp-calls-run-on-the-request-thread
+  @Test
+  void toolsListChecksEveryToolOnTheRequestThread() {
+    final Set<Thread> checkedOn = ConcurrentHashMap.newKeySet();
+
+    listTools(
+        new McpServer(),
+        () -> {
+          checkedOn.add(Thread.currentThread());
+          return READ_ONLY;
+        });
+
+    assertEquals(Set.of(Thread.currentThread()), checkedOn);
+  }
+
   @Test
   void toolsListUsesTheDistributionAllowlist() {
     final var config = configOffering(ONTOLOGY_PRESET, SEMANTIC_SEARCH);
@@ -350,9 +368,13 @@ class McpReadOnlyModeTest {
   }
 
   private static List<String> listTools(McpServer mcpServer, MCPConfiguration config) {
+    return listTools(mcpServer, () -> config);
+  }
+
+  private static List<String> listTools(McpServer mcpServer, Supplier<MCPConfiguration> config) {
     McpStatelessServerTransport transport = mock(McpStatelessServerTransport.class);
     McpStatelessSyncServer server =
-        mcpServer.buildServer(transport, mcpServer.buildServerCapabilities(), () -> config);
+        mcpServer.buildServer(transport, mcpServer.buildServerCapabilities(), config);
     mcpServer.addToolsToServer(server, mcpServer.getTools());
     ArgumentCaptor<McpStatelessServerHandler> handler =
         ArgumentCaptor.forClass(McpStatelessServerHandler.class);
