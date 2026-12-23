@@ -153,7 +153,6 @@
         "openmetadata-ui/src/main/resources/ui/src/pages/DatabaseSchemaVersionPage/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/DatabaseVersionPage/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/ServiceVersionPage/**",
-        "openmetadata-ui/src/main/resources/ui/src/pages/ColumnBulkOperations/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/CustomizeDetailsPage/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/entity/**"
       ],
@@ -181,7 +180,8 @@
         "playwright/e2e/Flow/NestedChildrenUpdates.spec.ts",
         "playwright/e2e/VersionPages/EntityVersionPages.spec.ts",
         "playwright/e2e/VersionPages/ServiceEntityVersionPage.spec.ts",
-        "playwright/e2e/Features/DataAssetRules*.spec.ts"
+        "playwright/e2e/Features/DataAssetRules*.spec.ts",
+        "playwright/e2e/Features/RestoreEntityInheritedFields.spec.ts"
       ]
     },
     {
@@ -384,7 +384,8 @@
         "playwright/e2e/Flow/ServiceCreationPermissions.spec.ts",
         "playwright/e2e/Flow/ServiceDocPanel.spec.ts",
         "playwright/e2e/Flow/ServiceForm.spec.ts",
-        "playwright/e2e/Flow/IngestionPipelineAlertLink.spec.ts"
+        "playwright/e2e/Flow/IngestionPipelineAlertLink.spec.ts",
+        "playwright/e2e/Flow/PasswordFieldClear.spec.ts"
       ]
     },
     {
@@ -415,7 +416,8 @@
         "playwright/e2e/Features/BlockEditor*.spec.ts",
         "playwright/e2e/Features/Announcements/**/*.spec.ts",
         "playwright/e2e/Features/AIMode/EntityActivityFeed.spec.ts",
-        "playwright/e2e/Features/AIMode/Inbox*.spec.ts"
+        "playwright/e2e/Features/AIMode/Inbox*.spec.ts",
+        "playwright/e2e/Features/Activity*.spec.ts"
       ]
     },
     {
@@ -629,7 +631,9 @@
         "playwright/e2e/Features/PersonaSessionPersistence.spec.ts",
         "playwright/e2e/Features/ProfileGovernance.spec.ts",
         "playwright/e2e/Features/ProfilePlatformSettings.spec.ts",
-        "playwright/e2e/Features/ProfilePreferences.spec.ts"
+        "playwright/e2e/Features/ProfilePreferences.spec.ts",
+        "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
+        "playwright/e2e/Pages/AuditLogs.spec.ts"
       ]
     },
     {
@@ -871,7 +875,8 @@
       ],
       "specs": [
         "playwright/e2e/Features/Tasks/**/*.spec.ts",
-        "playwright/e2e/Pages/TasksUIFlow.spec.ts"
+        "playwright/e2e/Pages/TasksUIFlow.spec.ts",
+        "playwright/e2e/Features/ActivityFeed.spec.ts"
       ]
     },
     {
@@ -1174,7 +1179,8 @@
         "playwright/e2e/Flow/LineageSettings.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
-        "playwright/e2e/Pages/TaskFormSettings.spec.ts"
+        "playwright/e2e/Pages/TaskFormSettings.spec.ts",
+        "playwright/e2e/Pages/OmdURLConfiguration.spec.ts"
       ]
     },
     {
@@ -1662,15 +1668,6 @@
       ]
     },
     {
-      "_comment": "The ColumnBulkOperations page and columnAPI. Mapped to no specs: their Playwright checks moved to browser tests under src/test/browser/, which run outside this suite.",
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/src/pages/ColumnBulkOperations/**",
-        "openmetadata-ui/src/main/resources/ui/src/rest/columnAPI.ts"
-      ],
-      "projects": ["chromium"],
-      "specs": []
-    },
-    {
       "_comment": "Customize pages (Details and AppMode sidebar) plus the customizable-widgets component tree feed the CustomizeDetailPage and CustomizeNavigation specs. Data Insight is included because the customize flow ships a data-insight preview.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/pages/CustomizeAppModeSidebarPage/**",
@@ -1939,7 +1936,8 @@
         "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
         "playwright/e2e/Pages/TaskFormSettings.spec.ts",
-        "playwright/e2e/Pages/TestSuite*.spec.ts"
+        "playwright/e2e/Pages/TestSuite*.spec.ts",
+        "playwright/e2e/Pages/OmdURLConfiguration.spec.ts"
       ]
     },
     {
