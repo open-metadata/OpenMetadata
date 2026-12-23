@@ -175,7 +175,6 @@ export const BETA_SERVICES = [
   DashboardServiceType.Hex,
   DashboardServiceType.Omni,
   DatabaseServiceType.SapSuccessFactors,
-  DatabaseServiceType.ServiceNow,
   DatabaseServiceType.Dremio,
   MetadataServiceType.Collibra,
   MetadataServiceType.Purview,
