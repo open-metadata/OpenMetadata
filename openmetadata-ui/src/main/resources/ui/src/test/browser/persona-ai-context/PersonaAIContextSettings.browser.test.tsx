@@ -261,17 +261,21 @@ describe('Persona AI context settings', suiteTimeout(300_000), () => {
       .not.toBeInTheDocument();
 
     // "Copied" resets after 1.2 s; a slow run checked after it had gone. Hold
-    // the reset timer until the label is asserted, then let it run.
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    onTestFinished(() => vi.useRealTimers());
+    // the reset timer until the label is asserted, then let it run. Restored in
+    // finally, not onTestFinished: that runs after afterEach, whose cleanup would
+    // otherwise run on a frozen clock when an assertion here fails.
     const copy = page.getByTestId('copy-persona-context');
-    await userEvent.click(copy);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await userEvent.click(copy);
 
-    await expect.poll(() => writeText.mock.calls[0]?.[0]).toBe(MARKDOWN);
-    await expect.element(copy).toHaveTextContent('Copied');
+      await expect.poll(() => writeText.mock.calls[0]?.[0]).toBe(MARKDOWN);
+      await expect.element(copy).toHaveTextContent('Copied');
 
-    vi.advanceTimersByTime(1_200);
-    vi.useRealTimers();
+      vi.advanceTimersByTime(1_200);
+    } finally {
+      vi.useRealTimers();
+    }
 
     await expect.element(copy).toHaveTextContent('Copy');
 
