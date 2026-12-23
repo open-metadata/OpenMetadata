@@ -24,6 +24,17 @@ Please refer to the documentation here: [docs.open-metadata.org/connectors](http
 
 <img referrerpolicy="no-referrer-when-downgrade" src="https://static.scarf.sh/a.png?x-pxid=c1a30c7c-6dc7-4928-95bf-6ee08ca6aa6a" />
 
+### Upgrade notice for pandas regex data quality tests
+
+`columnValuesToMatchRegex` and `columnValuesToNotMatchRegex` now use RE2 for pandas
+validation, including failed-row samples. Review existing patterns when upgrading from
+Python's `re` engine. RE2 shorthand character classes such as `\d`, `\w` and `\s`
+match ASCII characters only. For example, a forbidden pattern of `\d` no longer
+flags the Arabic-Indic digit `١`. Use `\p{Nd}` to match Unicode decimal digits.
+Patterns using backreferences or lookaround must be rewritten, and expressions longer
+than 4096 characters abort validation. Database-side regex evaluation is unaffected.
+See the [RE2 syntax reference](https://github.com/google/re2/wiki/Syntax).
+
 ### TopologyRunner
 
 All the Ingestion Workflows run through the TopologyRunner.

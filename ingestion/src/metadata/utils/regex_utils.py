@@ -37,9 +37,8 @@ def regex_match_mask(values: "Series", expression: str) -> "Series":
         pattern = re2.compile(expression, options=options)
     except re2.error as exc:
         raise RegexPatternError(f"Invalid or unsupported RE2 regex pattern: {exc}") from exc
-    return (
-        values.astype(str)
-        .map(lambda value: pattern.search(value) is not None, na_action="ignore")
-        .fillna(False)
-        .astype(bool)
+    mask = values.notna()
+    mask.loc[mask] = (
+        values.loc[mask].astype(str).map(lambda value: pattern.search(value) is not None).to_numpy(dtype=bool)
     )
+    return mask

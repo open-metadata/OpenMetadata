@@ -10,7 +10,7 @@
     {
       "name": "forbiddenRegex",
       "displayName": "RegEx Pattern",
-      "description": "The regular expression the column entries should not match. For database without regex support (i.e. MSSQL, AzureSQL) this test will use `NOT LIKE`.",
+      "description": "The regular expression the column entries should not match. Pandas tests use RE2 syntax (maximum 4096 characters). Shorthand classes such as `\\d` are ASCII-only. Use `\\p{Nd}` for Unicode decimal digits. Backreferences and lookaround are unsupported. For database without regex support (i.e. MSSQL, AzureSQL) this test will use `NOT LIKE`.",
       "dataType": "STRING",
       "required": true
     },

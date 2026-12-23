@@ -197,7 +197,7 @@ class ColumnValuesToMatchRegexValidator(
     def filter(self):
         expression = self._get_test_parameters()[self.REGEX]
         column_name = self.get_column().name
-        return lambda chunk: ~regex_match_mask(chunk[column_name], expression)
+        return lambda chunk: chunk[column_name].notna() & ~regex_match_mask(chunk[column_name], expression)
 
     def fetch_failed_rows_sample(self):
         cols, rows = self._get_failed_rows_sample()

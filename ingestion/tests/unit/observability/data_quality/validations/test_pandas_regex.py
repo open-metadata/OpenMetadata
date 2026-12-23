@@ -12,7 +12,7 @@
 """Regression tests for bounded pandas regex evaluation."""
 
 import pytest
-from pandas import DataFrame
+from pandas import DataFrame, Series
 
 from metadata.data_quality.validations.column.pandas.columnValuesToMatchRegex import (
     ColumnValuesToMatchRegexValidator,
@@ -22,6 +22,7 @@ from metadata.data_quality.validations.column.pandas.columnValuesToNotMatchRegex
 )
 from metadata.generated.schema.tests.basic import TestCaseStatus
 from metadata.profiler.processor.runner import PandasRunner
+from metadata.utils.regex_utils import regex_match_mask
 
 
 @pytest.fixture(
@@ -103,3 +104,44 @@ def test_regex_validation_aborts_for_oversized_patterns(regex_validator):
 
     assert result.testCaseStatus == TestCaseStatus.Aborted
     assert "Regex pattern exceeds 4096 characters" in result.result
+
+
+@pytest.mark.parametrize("expression, matches", [(r"\d", False), (r"\p{Nd}", True)])
+def test_regex_unicode_digit_status_and_sample(regex_validator, expression, matches):
+    arabic_indic_digit = "\u0661"
+    validator = regex_validator(expression, [arabic_indic_digit])
+    fails = matches != isinstance(validator, ColumnValuesToMatchRegexValidator)
+
+    result = validator.run_validation()
+    sample = validator.fetch_failed_rows_sample()
+
+    assert result.testCaseStatus == (TestCaseStatus.Failed if fails else TestCaseStatus.Success)
+    assert result.failedRows == int(fails)
+    assert sample.rows == ([[arabic_indic_digit]] if fails else [])
+
+
+@pytest.mark.parametrize(
+    "expression, match_failed, forbidden_failed",
+    [(r"^[A-Za-z]+$", "123", "abc"), (r"^\d+$", "abc", "123")],
+)
+def test_regex_excludes_nulls_from_failures_and_samples(regex_validator, expression, match_failed, forbidden_failed):
+    validator = regex_validator(expression, [None, "123"], ["abc", None])
+    match_validator = isinstance(validator, ColumnValuesToMatchRegexValidator)
+    failed_value = match_failed if match_validator else forbidden_failed
+
+    result = validator.run_validation()
+    sample = validator.fetch_failed_rows_sample()
+
+    assert result.testCaseStatus == TestCaseStatus.Failed
+    assert result.failedRows == 1
+    assert result.passedRows == (1 if match_validator else 3)
+    assert sample.rows == [[failed_value]]
+
+
+def test_regex_mask_preserves_duplicate_index_with_nulls():
+    values = Series([None, "123", "abc", None], index=[2, 2, 1, 1])
+
+    mask = regex_match_mask(values, r"^[A-Za-z]+$")
+
+    assert mask.index.equals(values.index)
+    assert mask.tolist() == [False, False, True, False]
