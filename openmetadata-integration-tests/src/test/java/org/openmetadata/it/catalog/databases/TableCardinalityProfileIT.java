@@ -67,7 +67,59 @@ class TableCardinalityProfileIT {
     assertProfileAccess(table, reader);
   }
 
-  private static long addProfile(Table table) {
+  @Test
+  void parentOnlySearchMasksProfileWhenChildIsSensitive(TestNamespace ns) {
+    Table table = ShortStackFactory.table(ns);
+    User user = UserTestFactory.createUser(ns, "nested_samples");
+    OpenMetadataClient reader =
+        SdkClients.createClient(user.getName(), user.getEmail(), new String[] {});
+    OpenMetadataClient admin = SdkClients.adminClient();
+    admin
+        .tables()
+        .patch(
+            table.getId(),
+            JsonUtils.readTree(
+                """
+                [{"op":"add","path":"/columns/-","value":{
+                  "name":"contact","dataType":"STRUCT","dataTypeDisplay":"struct<email:string>",
+                  "children":[{"name":"email","dataType":"STRING"}]}}]
+                """));
+    // Adding a parent only persists its own tags, so tag the child once it exists.
+    admin
+        .tables()
+        .patch(
+            table.getId(),
+            JsonUtils.readTree(
+                """
+                [{"op":"add","path":"/columns/2/children/0/tags/-","value":{
+                  "tagFQN":"PII.Sensitive","source":"Classification",
+                  "labelType":"Manual","state":"Confirmed"}}]
+                """));
+    admin
+        .tables()
+        .updateSampleData(
+            table.getId(),
+            new TableData()
+                .withColumns(List.of("contact"))
+                .withRows(List.of(List.of("private-plan"))));
+    addProfile(table, "contact");
+
+    TableData sample = reader.tables().getSampleData(table.getId()).getSampleData();
+    assertThat(sample.getRows().getFirst()).containsExactly(PIIMasker.MASKED_VALUE);
+    String latestPath = "/v1/tables/" + table.getFullyQualifiedName() + "/tableProfile/latest";
+    JsonNode latest = get(reader, latestPath).at("/columns/2");
+    assertThat(latest.path("name").asText()).isEqualTo("contact " + PIIMasker.MASKED_NAME);
+    assertThat(latest.hasNonNull("profile")).isFalse();
+
+    String searchPath = "/v1/tables/" + table.getId() + "/columns/search?q=contact&fields=profile";
+    assertVisible(get(admin, searchPath).at("/data/0/profile/cardinalityDistribution"));
+    JsonNode result = get(reader, searchPath).at("/data/0");
+    assertThat(result.path("name")).isEqualTo(latest.path("name"));
+    assertThat(result.path("children").isEmpty()).isTrue();
+    assertThat(result.hasNonNull("profile")).isFalse();
+  }
+
+  private static long addProfile(Table table, String columnName) {
     long timestamp = System.currentTimeMillis();
     OpenMetadataClient admin = SdkClients.adminClient();
     admin
@@ -80,7 +132,7 @@ class TableCardinalityProfileIT {
                 .withColumnProfile(
                     List.of(
                         new ColumnProfile()
-                            .withName("v")
+                            .withName(columnName)
                             .withTimestamp(timestamp)
                             .withDistinctCount(2.0)
                             .withCardinalityDistribution(
@@ -94,7 +146,7 @@ class TableCardinalityProfileIT {
   }
 
   private static void assertProfileAccess(Table table, OpenMetadataClient reader) {
-    long timestamp = addProfile(table);
+    long timestamp = addProfile(table, "v");
     String fqn = table.getFullyQualifiedName();
     String latestPath = "/v1/tables/" + fqn + "/tableProfile/latest";
     String window = "?startTs=" + (timestamp - 1000) + "&endTs=" + (timestamp + 1000);
