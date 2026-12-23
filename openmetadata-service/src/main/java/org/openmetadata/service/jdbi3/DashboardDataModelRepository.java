@@ -21,6 +21,7 @@ import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTag
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -457,7 +458,7 @@ public class DashboardDataModelRepository extends EntityRepository<DashboardData
     if (query == null || query.trim().isEmpty()) {
       matchingColumns = flattenedColumns;
     } else {
-      String searchTerm = query.toLowerCase().trim();
+      String searchTerm = query.toLowerCase(Locale.ROOT).trim();
       matchingColumns =
           flattenedColumns.stream()
               .filter(

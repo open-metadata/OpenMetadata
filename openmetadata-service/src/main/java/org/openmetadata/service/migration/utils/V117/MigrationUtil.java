@@ -2,6 +2,7 @@ package org.openmetadata.service.migration.utils.V117;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.jdbi.v3.core.Handle;
@@ -43,7 +44,7 @@ public class MigrationUtil {
     }
     Map<String, String> tableMap = new HashMap<>();
     for (String fqn : fqnList) {
-      tableMap.put(fqn.toLowerCase(), fqn);
+      tableMap.put(fqn.toLowerCase(Locale.ROOT), fqn);
     }
 
     for (TestCase testCase : testCases) {
@@ -53,7 +54,7 @@ public class MigrationUtil {
       String fqn = entityLink.getEntityFQN();
       Table table = tableRepository.findByNameOrNull(fqn, Include.ALL);
       if (table == null) {
-        String findTableFQN = tableMap.get(fqn.toLowerCase());
+        String findTableFQN = tableMap.get(fqn.toLowerCase(Locale.ROOT));
         MessageParser.EntityLink newEntityLink =
             new MessageParser.EntityLink(entityLink.getEntityType(), findTableFQN);
         testCase.setEntityLink(newEntityLink.getLinkString());

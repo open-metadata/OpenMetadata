@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -348,7 +349,7 @@ public class RdfModelGenerator {
     String fileName = schemaPath.getFileName().toString();
     if (fileName.endsWith(".json")) {
       String name = fileName.substring(0, fileName.length() - 5);
-      return name.substring(0, 1).toLowerCase() + name.substring(1);
+      return name.substring(0, 1).toLowerCase(Locale.ROOT) + name.substring(1);
     }
     return null;
   }
@@ -365,6 +366,6 @@ public class RdfModelGenerator {
     if (str == null || str.isEmpty()) {
       return str;
     }
-    return str.substring(0, 1).toUpperCase() + str.substring(1);
+    return str.substring(0, 1).toUpperCase(Locale.ROOT) + str.substring(1);
   }
 }

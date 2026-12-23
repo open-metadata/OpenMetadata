@@ -1,6 +1,7 @@
 package org.openmetadata.sdk;
 
 import java.lang.reflect.Method;
+import java.util.Locale;
 import java.util.UUID;
 import org.openmetadata.schema.type.EntityReference;
 
@@ -51,7 +52,7 @@ public final class EntityReferences {
     String entityType = invokeGetter(entity, "getEntityType", String.class);
     if (entityType == null) {
       // Fallback: derive type from class name
-      entityType = entity.getClass().getSimpleName().toLowerCase();
+      entityType = entity.getClass().getSimpleName().toLowerCase(Locale.ROOT);
     }
 
     String name = invokeGetter(entity, "getName", String.class);

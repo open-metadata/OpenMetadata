@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -342,11 +343,11 @@ public class SemanticSearchEngine {
 
   private double calculateContextBoost(List<Map<String, String>> relationships, String query) {
     // Simple keyword matching in relationships
-    String[] queryTerms = query.toLowerCase().split("\\s+");
+    String[] queryTerms = query.toLowerCase(Locale.ROOT).split("\\s+");
     int matches = 0;
 
     for (Map<String, String> rel : relationships) {
-      String relString = rel.values().toString().toLowerCase();
+      String relString = rel.values().toString().toLowerCase(Locale.ROOT);
       for (String term : queryTerms) {
         if (relString.contains(term)) {
           matches++;
@@ -359,8 +360,8 @@ public class SemanticSearchEngine {
 
   private List<String> getEntitiesOfType(String entityType) {
     // Query from the appropriate named graph with both om: and dcat: types
-    String graphUri = "https://open-metadata.org/graph/" + entityType.toLowerCase();
-    String omType = entityType.substring(0, 1).toUpperCase() + entityType.substring(1);
+    String graphUri = "https://open-metadata.org/graph/" + entityType.toLowerCase(Locale.ROOT);
+    String omType = entityType.substring(0, 1).toUpperCase(Locale.ROOT) + entityType.substring(1);
     String sparql =
         """
       PREFIX om: <https://open-metadata.org/ontology/>
