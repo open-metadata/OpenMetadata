@@ -1151,7 +1151,6 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Column*",
         "openmetadata-spec/src/main/resources/json/schema/entity/column/**",
         "openmetadata-spec/src/main/resources/json/schema/api/data/*Column*",
-        "openmetadata-spec/src/main/resources/json/schema/api/data/*column*",
         "openmetadata-spec/src/main/resources/json/schema/api/data/updateColumn.json"
       ],
       "tests": [
@@ -1328,6 +1327,7 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Mcp*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/ContextMemory*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/PromptTemplate*",
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/RegistryDefinition*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/AiGovernance*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/AuditReport*",
         "openmetadata-service/src/main/resources/json/data/aiGovernance/**",

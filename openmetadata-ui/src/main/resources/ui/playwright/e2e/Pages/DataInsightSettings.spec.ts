@@ -49,9 +49,17 @@ test.describe.serial(
     });
 
     test('Edit data insight application', async ({ page }) => {
-      const appResponse = page.waitForResponse(
-        `/api/v1/apps/name/DataInsightsApplication?fields=owners%2Cpipelines&include=all`
-      );
+      // Compare decoded params: qs 6.17.2 stopped percent-encoding the comma it
+      // joins arrays with, so a raw-URL glob on `%2C` never matches.
+      const appResponse = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+
+        return (
+          url.pathname.endsWith('/api/v1/apps/name/DataInsightsApplication') &&
+          url.searchParams.get('fields') === 'owners,pipelines' &&
+          url.searchParams.get('include') === 'all'
+        );
+      });
 
       await page.click(
         '[data-testid="data-insights-application-card"] [data-testid="config-btn"]'

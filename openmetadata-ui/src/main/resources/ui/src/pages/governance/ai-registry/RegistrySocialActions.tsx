@@ -29,7 +29,7 @@ import {
   RegistryAsset,
   RegistryAssetType,
   setRegistryFollowing,
-  voteOnRegistrySkill,
+  voteOnRegistryAsset,
 } from '../../../rest/aiRegistryAPI';
 import { getEntityVoteStatus } from '../../../utils/EntityVoteUtils';
 import { getAIRegistryDetailPath } from '../../../utils/RouterUtils';
@@ -56,7 +56,7 @@ export default function RegistrySocialActions({
     onSuccess: async () => {
       await onRefresh();
     },
-    onError: (error) => showErrorToast(AxiosError.from(error)),
+    onError: (error) => showErrorToast(error as AxiosError),
   });
 
   return (
@@ -70,17 +70,17 @@ export default function RegistrySocialActions({
           onClick={() => follow.mutate(userId)}
         />
       )}
-      {type === 'aiSkill' && userId && (
+      {userId && (
         <Voting
           disabled={asset.deleted}
           voteStatus={getEntityVoteStatus(userId, asset.votes)}
           votes={asset.votes}
           onUpdateVote={async (vote) => {
             try {
-              await voteOnRegistrySkill(asset.id, vote);
+              await voteOnRegistryAsset(type, asset.id, vote);
               await onRefresh();
             } catch (error) {
-              showErrorToast(AxiosError.from(error));
+              showErrorToast(error as AxiosError);
             }
           }}
         />
