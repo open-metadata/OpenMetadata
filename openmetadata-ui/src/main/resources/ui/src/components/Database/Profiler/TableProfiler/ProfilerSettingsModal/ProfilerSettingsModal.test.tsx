@@ -208,12 +208,17 @@ describe('Test ProfilerSettingsModal component', () => {
     expect(mockOnVisibilityChange).toHaveBeenCalledWith(false);
   });
 
-  it('should render the floating drawer, named by its title', async () => {
-    render(<ProfilerSettingsModal {...mockProps} />);
+  it('should render the floating drawer with its title', async () => {
+    await act(async () => {
+      render(<ProfilerSettingsModal {...mockProps} />);
+    });
 
     expect(
-      await screen.findByRole('dialog', { name: 'label.setting-plural' })
+      screen.getByRole('dialog', { name: 'label.setting-plural' })
     ).toHaveAttribute('data-variant', 'floating');
+    expect(screen.getByTestId('form-heading')).toHaveTextContent(
+      'label.setting-plural'
+    );
   });
 
   it('should load initial profiler config', async () => {
