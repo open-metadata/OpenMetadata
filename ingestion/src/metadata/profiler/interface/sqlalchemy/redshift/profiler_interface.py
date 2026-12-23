@@ -14,6 +14,7 @@ Interfaces with database for all database engine
 supporting sqlalchemy abstraction layer
 """
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, cast
 
 from metadata.generated.schema.entity.data.table import SystemProfile
@@ -41,7 +42,7 @@ class RedshiftProfilerInterface(SQAProfilerInterface):
         runner: QueryRunner,
         *args,
         **kwargs,
-    ) -> list[SystemProfile]:
+    ) -> Iterable[SystemProfile]:
         logger.debug(f"Computing {metrics.name()} metric for {runner.table_name}")
         computer = cast("type[RedshiftSystemMetricsComputer]", self.system_metrics_class)
         instance = computer(

@@ -2721,6 +2721,48 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
   }
 
   @Test
+  void systemProfile_batchesPublishOnlyCompleteScans(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = createEntity(createRequest(ns.prefix("profile_batches"), ns));
+    String fqn = table.getFullyQualifiedName();
+    writeFullProfile(client, table);
+    Table before = getLatestTableProfile(client, fqn);
+    long timestamp = before.getProfile().getTimestamp();
+    String path = "/v1/tables/" + table.getId() + "/systemProfile/" + UUID.randomUUID();
+    List<SystemProfile> first = List.of(systemEvent(timestamp, DmlOperationType.INSERT, 9));
+    List<SystemProfile> last = List.of(systemEvent(timestamp - 1000, DmlOperationType.DELETE, 2));
+    var http = client.getHttpClient();
+    http.executeForString(HttpMethod.PUT, path + "/0", first);
+    http.executeForString(HttpMethod.PUT, path + "/2", last);
+
+    String complete = path + "/complete?batchCount=3";
+    OpenMetadataException missing =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> http.executeForString(HttpMethod.PUT, complete, null));
+    assertEquals(400, missing.getStatusCode());
+    List<SystemProfile> interrupted = listSystemProfiles(client, fqn);
+    assertEquals(1, interrupted.size());
+    assertEventRowsAffected(interrupted, timestamp, DmlOperationType.INSERT, 42);
+
+    http.executeForString(HttpMethod.PUT, path + "/0", first);
+    http.executeForString(
+        HttpMethod.PUT, path + "/1", List.of(systemEvent(timestamp, DmlOperationType.UPDATE, 5)));
+    http.executeForString(HttpMethod.PUT, complete, null);
+    http.executeForString(HttpMethod.PUT, complete, null);
+
+    List<SystemProfile> published = listSystemProfiles(client, fqn);
+    assertEquals(3, published.size());
+    assertEventRowsAffected(published, timestamp, DmlOperationType.INSERT, 9);
+    assertEventRowsAffected(published, timestamp, DmlOperationType.UPDATE, 5);
+    assertEventRowsAffected(published, timestamp - 1000, DmlOperationType.DELETE, 2);
+    Table after = getLatestTableProfile(client, fqn);
+    assertEquals(before.getProfile(), after.getProfile());
+    assertEquals(
+        before.getColumns().getFirst().getProfile(), after.getColumns().getFirst().getProfile());
+  }
+
+  @Test
   void delete_hardDeletePurgesProfilerData(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     CreateTable createRequest = createRequest(ns.prefix("profile_purge_table"), ns);

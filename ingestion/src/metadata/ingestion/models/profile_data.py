@@ -12,12 +12,21 @@
 Custom models for profile models
 """
 
+from dataclasses import dataclass
+from uuid import UUID
+
 from pydantic import BaseModel
 
 from metadata.generated.schema.api.data.createTableProfile import (
     CreateTableProfileRequest,
 )
 from metadata.generated.schema.entity.data.table import Table
+
+
+@dataclass(frozen=True)
+class SystemProfileScan:
+    id: UUID
+    batch_count: int
 
 
 class OMetaTableProfileSampleData(BaseModel):

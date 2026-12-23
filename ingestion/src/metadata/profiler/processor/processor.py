@@ -82,6 +82,9 @@ class ProfilerProcessor(Processor):
         profiler_runner: Profiler = record.profiler_source.get_profiler_runner(record.entity, self.profiler_config)
 
         try:
+            profiler_runner.profiler_interface.stage_system_profiles = (
+                self.config.sink is not None and self.config.sink.type == "metadata-rest"
+            )
             profile: ProfilerResponse = profiler_runner.process()
         except Exception as exc:
             self.status.failed(

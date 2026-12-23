@@ -25,6 +25,7 @@ from metadata.generated.schema.api.data.createTableProfile import (
 )
 from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.tests.customMetric import CustomMetric
+from metadata.ingestion.models.profile_data import SystemProfileScan
 from metadata.profiler.metrics.core import Metric, MetricTypes
 from metadata.profiler.processor.models import ProfilerDef
 from metadata.sampler.models import DatabaseAndSchemaConfig, TableConfig
@@ -59,6 +60,7 @@ class ProfilerResponse(ConfigModel):
 
     table: Table
     profile: CreateTableProfileRequest
+    system_profile_scan: SystemProfileScan | None = None
 
     def __str__(self):
         """Return the table name being processed"""

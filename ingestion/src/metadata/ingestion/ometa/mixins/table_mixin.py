@@ -22,6 +22,8 @@ import json
 import math
 import traceback
 import uuid
+from collections.abc import Callable, Iterable
+from itertools import islice
 from typing import TypeVar
 
 from pydantic import BaseModel, validate_call
@@ -48,6 +50,7 @@ from metadata.generated.schema.type.basic import FullyQualifiedEntityName, Uuid
 from metadata.generated.schema.type.bulkOperationResult import BulkOperationResult
 from metadata.generated.schema.type.pipelineObservability import PipelineObservability
 from metadata.generated.schema.type.usageRequest import UsageRequest
+from metadata.ingestion.models.profile_data import SystemProfileScan
 from metadata.ingestion.ometa.client import REST
 from metadata.ingestion.ometa.models import EntityList
 from metadata.ingestion.ometa.utils import model_str, quote
@@ -56,6 +59,7 @@ from metadata.utils.logger import ometa_logger
 logger = ometa_logger()
 
 LRU_CACHE_SIZE = 4096
+SYSTEM_PROFILE_BATCH_SIZE = 500
 T = TypeVar("T", bound=BaseModel)
 
 
@@ -167,6 +171,7 @@ class OMetaTableMixin:
     """
 
     client: REST
+    get_suffix: Callable[..., str]
 
     def ingest_table_sample_data(self, table: Table, sample_data: TableData) -> TableData | None:
         """
@@ -347,6 +352,23 @@ class OMetaTableMixin:
                 )
 
         return None
+
+    def stage_system_profiles(self, table: Table, profiles: Iterable[SystemProfile | dict]) -> SystemProfileScan | None:
+        """Only return a publishable scan after exhaustion and acknowledgement of every batch."""
+        scan_id = uuid.uuid4()
+        path = f"{self.get_suffix(Table)}/{table.id.root}/systemProfile/{scan_id}"
+        rows = (SystemProfile.model_validate(row).model_dump(mode="json") for row in profiles)
+        index = 0
+        while batch := list(islice(rows, SYSTEM_PROFILE_BATCH_SIZE)):
+            if self.client.put(f"{path}/{index}", json=batch) != index:
+                raise RuntimeError(f"Missing acknowledgement for system profile batch {index} of {scan_id}")
+            index += 1
+        return SystemProfileScan(scan_id, index) if index else None
+
+    def publish_system_profiles(self, table: Table, scan: SystemProfileScan) -> None:
+        path = f"{self.get_suffix(Table)}/{table.id.root}/systemProfile/{scan.id}/complete"
+        if self.client.put(f"{path}?batchCount={scan.batch_count}") != scan.batch_count:
+            raise RuntimeError(f"Missing acknowledgement for system profile scan {scan.id}")
 
     def ingest_profile_data(self, table: Table, profile_request: CreateTableProfileRequest) -> Table:
         """

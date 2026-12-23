@@ -14,6 +14,7 @@ Interfaces with database for all database engine
 supporting sqlalchemy abstraction layer
 """
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, cast
 
 from sqlalchemy import Column
@@ -54,7 +55,7 @@ class DatabricksProfilerInterface(SQAProfilerInterface):
         runner: QueryRunner,
         *args,
         **kwargs,
-    ) -> list[SystemProfile]:
+    ) -> Iterable[SystemProfile]:
         if self.table_entity.tableType in (TableType.View, TableType.MaterializedView):
             logger.debug(f"Skipping {metrics.name()} metric for view {runner.table_name}")
             return []

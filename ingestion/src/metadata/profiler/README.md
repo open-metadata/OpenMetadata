@@ -87,6 +87,22 @@ metadata profile -c path/to/config.yaml
 All classes should use `logger = logging.getLogger("Profiler")`. This way we can easily find logs specific
 to the Profiler.
 
+### System profile writes
+
+Collectors can return a list or an iterator of `SystemProfile` events. With the `metadata-rest` sink,
+the profiler stages up to 500 events per request and waits for acknowledgment before reading the
+next batch. SQLAlchemy collectors can use the worker session throughout iteration. Empty scans leave
+system history untouched.
+
+Readers see the previous system history until all numbered batches for a table are published in one
+transaction. The sink then writes table and column profiles once in a separate request. If that
+request fails, the complete system scan remains visible.
+
+After an interruption or a lost response, replay the whole window with a new scan ID. Each event
+replaces the value for its table, operation timestamp and operation. Collectors must supply the
+complete count for that key. Retrying publication with the original ID and batch count is safe.
+Starting a new scan for the table clears abandoned batches and publication receipts older than a day.
+
 ### Class Structure
 The profiler is built in a way that makes it flexible enough to suite different engine and asset types. The workflow creates a profiler source which is responsible to 1) instantiate an interface (handles the logic to compute the different metrics) and 2) instantiate a `Profiler` class (responsible to configure the profiler).
 

@@ -1137,6 +1137,9 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
 
         record.profile.columnProfile = column_profile
 
+        if record.system_profile_scan:
+            self.metadata.publish_system_profiles(record.table, record.system_profile_scan)
+
         table = self.metadata.ingest_profile_data(
             table=record.table,
             profile_request=record.profile,

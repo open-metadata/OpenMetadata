@@ -22,6 +22,7 @@ import threading
 import time
 import traceback
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
@@ -393,7 +394,7 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
         runner: QueryRunner,
         *args,
         **kwargs,
-    ) -> list[SystemProfile]:
+    ) -> Iterable[SystemProfile]:
         """Get system metric for tables. Override this in the interface if you want to use a metric source with
         for other sources.
 
@@ -434,6 +435,7 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
         initial_backoff = 5
         max_backoff = 30
         row = None
+        stage_system = metric_func.metric_type == MetricTypes.System and self.stage_system_profiles
 
         while retry_count < max_retries:
             with Session() as session:
@@ -447,9 +449,12 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                         column=metric_func.column,
                         sample=runner.dataset,
                     )
-                    if isinstance(row, dict):
+                    if stage_system and row is not None:
+                        # A lazy collector may still be reading from this worker's session.
+                        row = self.ometa_client.stage_system_profiles(self.table_entity, row)
+                    elif isinstance(row, dict):
                         row = self._validate_nulls(row)
-                    if isinstance(row, list):
+                    elif isinstance(row, list):
                         row = [self._validate_nulls(r) if isinstance(r, dict) else r for r in row]
 
                     # On success, log the scan and break out of the retry loop
@@ -478,6 +483,8 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                             time.sleep(backoff)
                             continue
                         logger.error(f"Max retries ({max_retries}) exceeded for disconnection")
+                    if stage_system:
+                        raise
                     error = (
                         f"{metric_func.column if metric_func.column is not None else metric_func.table.__tablename__} "
                         f"metric_type.value: {exc}"
@@ -545,7 +552,7 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                     pool.shutdown39(wait=True, cancel_futures=True)
                     logger.debug(traceback.format_exc())
                     logger.error(f"Operation was cancelled due to TimeoutError - {exc}")
-                    raise concurrent.futures.TimeoutError  # noqa: B904
+                    raise
                 except KeyboardInterrupt:
                     pool.shutdown39(wait=True, cancel_futures=True)
                     raise

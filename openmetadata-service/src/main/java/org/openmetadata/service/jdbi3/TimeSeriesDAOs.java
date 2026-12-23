@@ -59,6 +59,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
+import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlBatch;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
@@ -962,6 +963,11 @@ public interface TimeSeriesDAOs {
   }
 
   interface EntityExtensionTimeSeriesDAO extends EntityTimeSeriesDAO {
+    @SqlUpdate(
+        "DELETE FROM entity_extension_time_series WHERE entityFQNHash = :tableId "
+            + "AND extension LIKE 'systemProfile.scan.%' AND timestamp < :cutoff")
+    void expireSystemProfileScans(@BindFQN("tableId") String tableId, @Bind("cutoff") long cutoff);
+
     @Override
     default String getTimeSeriesTableName() {
       return "entity_extension_time_series";
@@ -1290,6 +1296,20 @@ public interface TimeSeriesDAOs {
     String TABLE_PROFILE_EXTENSION = "table.tableProfile";
     String SYSTEM_PROFILE_EXTENSION = "table.systemProfile";
     String TABLE_COLUMN_PROFILE_EXTENSION = "table.columnProfile";
+
+    @ConnectionAwareSqlBatch(
+        value =
+            "INSERT INTO profiler_data_time_series(entityFQNHash, extension, jsonSchema, json) "
+                + "VALUES (:fqn, 'table.systemProfile', 'systemProfile', :json) "
+                + "ON DUPLICATE KEY UPDATE json = VALUES(json)",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlBatch(
+        value =
+            "INSERT INTO profiler_data_time_series(entityFQNHash, extension, jsonSchema, json) "
+                + "VALUES (:fqn, 'table.systemProfile', 'systemProfile', CAST(:json AS jsonb)) "
+                + "ON CONFLICT (entityFQNHash, extension, operation, timestamp) DO UPDATE SET json = EXCLUDED.json",
+        connectionType = POSTGRES)
+    void upsertSystemProfiles(@BindFQN("fqn") String fqn, @BindJson("json") List<String> profiles);
 
     @ConnectionAwareSqlUpdate(
         value =

@@ -15,6 +15,7 @@ supporting sqlalchemy abstraction layer
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -69,6 +70,7 @@ class ProfilerInterface(Root, ABC):
     """Protocol interface for the profiler processor"""
 
     system_metrics_window: SystemMetricsWindow
+    stage_system_profiles: bool = False
 
     def __init__(  # pylint: disable=too-many-arguments
         self,
@@ -220,7 +222,7 @@ class ProfilerInterface(Root, ABC):
         runner,
         *args,
         **kwargs,
-    ) -> list[SystemProfile]:
+    ) -> Iterable[SystemProfile]:
         """Get metrics"""
         raise NotImplementedError
 

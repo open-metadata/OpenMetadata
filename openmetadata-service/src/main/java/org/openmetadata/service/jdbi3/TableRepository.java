@@ -1119,13 +1119,7 @@ public class TableRepository extends EntityRepository<Table> {
     if (systemProfiles != null && !systemProfiles.isEmpty()) {
       try (var ignored = phase("tableProfileDataStoreSystem")) {
         for (SystemProfile systemProfile : createTableProfile.getSystemProfile()) {
-          entityProfile =
-              new EntityProfile()
-                  .withProfileData(systemProfile)
-                  .withId(UUID.randomUUID())
-                  .withProfileType(CreateEntityProfile.ProfileTypeEnum.SYSTEM)
-                  .withTimestamp(systemProfile.getTimestamp())
-                  .withEntityReference(table.getEntityReference());
+          entityProfile = systemEntityProfile(table, systemProfile);
           // system metrics timestamp is the one of the operation. We'll need to
           // update the entry if it already exists in the database
           String storedSystemProfile =
@@ -1156,6 +1150,29 @@ public class TableRepository extends EntityRepository<Table> {
     // Profiles are time-series rows that no entity hook sees; the graph carries the latest one.
     RdfUpdater.updateEntity(table);
     return table.withProfile(createTableProfile.getTableProfile());
+  }
+
+  static EntityProfile systemEntityProfile(Table table, SystemProfile profile) {
+    return new EntityProfile()
+        .withProfileData(profile)
+        .withId(UUID.randomUUID())
+        .withProfileType(CreateEntityProfile.ProfileTypeEnum.SYSTEM)
+        .withTimestamp(profile.getTimestamp())
+        .withEntityReference(table.getEntityReference());
+  }
+
+  public void stageSystemProfiles(
+      UUID tableId, UUID scanId, int batch, List<SystemProfile> profiles) {
+    find(tableId, NON_DELETED);
+    var scan = new TableSystemProfileScan(tableId.toString(), scanId);
+    daoCollection.useTransaction(
+        dao -> scan.stage(dao.entityExtensionTimeSeriesDao(), batch, profiles));
+  }
+
+  public void publishSystemProfiles(UUID tableId, UUID scanId, int batchCount) {
+    Table table = find(tableId, NON_DELETED);
+    var scan = new TableSystemProfileScan(tableId.toString(), scanId);
+    daoCollection.useTransaction(dao -> scan.publish(dao, table, batchCount));
   }
 
   private void validateProfilerTimestamps(CreateTableProfile createTableProfile) {

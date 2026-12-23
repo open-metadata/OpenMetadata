@@ -14,6 +14,7 @@ Interfaces with database for all database engine
 supporting sqlalchemy abstraction layer
 """
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, cast
 
 from metadata.generated.schema.entity.data.table import SystemProfile, TableType
@@ -76,7 +77,7 @@ class SnowflakeProfilerInterface(SQAProfilerInterface):
         runner: QueryRunner,
         *args,
         **kwargs,
-    ) -> list[SystemProfile]:
+    ) -> Iterable[SystemProfile]:
         computer = cast("type[SnowflakeSystemMetricsComputer]", self.system_metrics_class)
         instance = computer(
             session=self.session,

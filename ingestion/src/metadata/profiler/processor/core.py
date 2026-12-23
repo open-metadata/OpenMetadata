@@ -43,6 +43,7 @@ from metadata.generated.schema.tests.customMetric import (
     CustomMetric as CustomMetricEntity,  # noqa: TC001
 )
 from metadata.generated.schema.type.basic import ProfileSampleType, Timestamp
+from metadata.ingestion.models.profile_data import SystemProfileScan
 from metadata.profiler.api.models import ProfilerResponse, ThreadPoolMetrics
 from metadata.profiler.constants import COLUMN_COUNT, CREATE_DATETIME, SIZE_IN_BYTES
 from metadata.profiler.interface.profiler_interface import ProfilerInterface  # noqa: TC001
@@ -121,7 +122,7 @@ class Profiler(Generic[TMetric]):
         # Initialize profiler results
         self._table_results: dict[str, Any] = {}
         self._column_results: dict[str, Any] = {}
-        self._system_results: list[dict] | None = []
+        self._system_results: SystemProfileScan | list[SystemProfile] | None = None
 
         # We will get columns from the property
         self._columns: list[Column] | None = None
@@ -442,7 +443,16 @@ class Profiler(Generic[TMetric]):
         )
         self._table_results = profile_results["table"]
         self._column_results = profile_results["columns"]
-        self._system_results = profile_results.get("system")
+        system = profile_results.get("system")
+        if (
+            system is not None
+            and not isinstance(system, SystemProfileScan)
+            and self.profiler_interface.stage_system_profiles
+        ):
+            system = self.profiler_interface.ometa_client.stage_system_profiles(
+                self.profiler_interface.table_entity, system
+            )
+        self._system_results = system
 
     def compute_metrics(self) -> Profiler:
         """Run the whole profiling using multithreading"""
@@ -469,6 +479,7 @@ class Profiler(Generic[TMetric]):
         table_profile = ProfilerResponse(
             table=self.profiler_interface.table_entity,
             profile=profile,
+            system_profile_scan=self._system_results if isinstance(self._system_results, SystemProfileScan) else None,
         )
 
         return table_profile  # noqa: RET504
@@ -536,15 +547,12 @@ class Profiler(Generic[TMetric]):
                 customMetrics=self._table_results.get("customMetrics"),
             )
 
-            if self._system_results:
-                system_profile = [SystemProfile.model_validate(system_result) for system_result in self._system_results]
-            else:
-                system_profile = None
-
             return CreateTableProfileRequest(
                 tableProfile=table_profile,
                 columnProfile=column_profile,
-                systemProfile=system_profile,
+                systemProfile=None
+                if isinstance(self._system_results, SystemProfileScan)
+                else self._system_results or None,
             )
 
         except ValidationError as err:
