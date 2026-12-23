@@ -1870,6 +1870,14 @@ class TestAirflow(TestCase):
         assert get_by_name.call_count == 1
         assert self.airflow._tier_labels.maxsize == TIER_CACHE_SIZE
 
+    def test_tier_tags_are_not_looked_up_when_tags_are_not_ingested(self):
+        with (
+            patch.object(self.airflow.source_config, "includeTags", False),
+            patch.object(self.airflow.metadata, "get_by_name", side_effect=TIERS) as get_by_name,
+        ):
+            assert self.airflow.tier_label("Tier.Tier1") is None
+        get_by_name.assert_not_called()
+
     def test_failed_tier_lookup_keeps_the_tag_and_is_retried(self):
         with patch.object(self.airflow.metadata, "get_by_name", side_effect=[RuntimeError("503"), _tier("Tier.Tier1")]):
             assert self.airflow.tier_label("Tier.Tier1") is None
