@@ -174,9 +174,8 @@ them.
 
 - PR checks: Java unit tests. `Collate CI` builds Collate and runs its unit tests against
   your change.
-- Merge queue: the full IT suite on MySQL+ES and PostgreSQL+OS (both required), PostgreSQL+ES+Redis
-  (required once #35761 completes the rollout in
-  ADR:2026-10-19-the-redis-cache-lane-gates-the-merge-queue, informational until then).
+- Merge queue: the full IT suite on MySQL+ES and on PostgreSQL+OS with the Redis cache, both required
+  through `backend-checks-status`.
 - Not run at all against your change: the Collate ITs. `openmetadata-collate` runs them in its own merge
   queue, only when its own backend changes, so a break there shows up after you merge.
 - Full IT suite on a branch before queueing, for a large refactor:

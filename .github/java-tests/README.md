@@ -27,7 +27,7 @@ Where each Java suite runs:
 | Suite | PR checks | Merge queue | Nightly | For merge readiness |
 | --- | --- | --- | --- | --- |
 | Unit tests (`openmetadata-service`, `openmetadata-k8s-operator`) | full | full | — | impacted classes |
-| Integration tests (`openmetadata-integration-tests`, every lane, MySQL+ES / PostgreSQL+OS / +Redis) | reports skipped | full | — | impacted classes |
+| Integration tests (`openmetadata-integration-tests`, every lane, MySQL+ES / PostgreSQL+OS+Redis) | reports skipped | full | — | impacted classes |
 | search-it (`@Tag(TestLane.SEARCH_CLUSTER)`, `tests/search/*IT`) | — | — | openmetadata-nightly | impacted classes |
 | JavaUIIT (`*UIIT`) and scale-it (`tests/search/scale/**`) | — | — | openmetadata-nightly | not run; reported |
 | Collate build + unit tests against the OSS change (`Collate CI`) | yes | — | — | — |
