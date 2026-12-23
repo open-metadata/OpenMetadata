@@ -213,16 +213,29 @@ export default function RegistryBoardView({
           <section
             aria-label={`${label}, 0`}
             className={classNames(
-              'tw:flex tw:w-11 tw:shrink-0 tw:flex-col tw:items-center tw:gap-3 tw:py-3',
+              'tw:flex tw:w-11 tw:shrink-0 tw:flex-col tw:p-1.5',
               COLUMN_SURFACE
             )}
             key={status || 'none'}>
-            <Badge color="gray" size="sm" type="pill-color">
-              0
-            </Badge>
-            <h2 className="tw:m-0 tw:text-sm tw:font-semibold tw:text-tertiary tw:[writing-mode:vertical-rl]">
-              {label}
-            </h2>
+            <Box
+              align="center"
+              className={classNames('tw:rounded-lg tw:py-2.5', header)}
+              direction="col"
+              gap={2}>
+              <Badge color="gray" size="sm" type="modern">
+                0
+              </Badge>
+              <span
+                aria-hidden
+                className={classNames(
+                  'tw:size-2 tw:rounded-full tw:bg-current',
+                  dot
+                )}
+              />
+              <h2 className="tw:m-0 tw:text-sm tw:font-semibold tw:text-primary tw:[writing-mode:vertical-rl]">
+                {label}
+              </h2>
+            </Box>
           </section>
         );
       })}
