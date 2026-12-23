@@ -119,8 +119,7 @@ let stopHeartbeat = () => undefined as void;
 
 afterEach(() => stopHeartbeat());
 
-// TODO: hangs on main since #40689 (lineage "Load more" ordering) and times out the browser shard; re-enable once fixed
-describe.skip('Lineage tab with a very large lineage response', () => {
+describe('Lineage tab with a very large lineage response', () => {
   test(
     'keeps the page responsive while it processes 52,550 edges',
     async () => {
