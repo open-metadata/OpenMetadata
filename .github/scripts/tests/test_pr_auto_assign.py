@@ -34,6 +34,8 @@ def test_assigns_internal_authors_and_selected_external_reviewers():
 
     assert set(event["types"]) == {"opened", "review_requested"}
     assert "context.payload.requested_reviewer?.login" in script
+    assert "github.rest.pulls.listRequestedReviewers" in script
+    assert "pr.number % assignableReviewers.length" in script
     assert "github.rest.issues.setAssignees" in script
     assert "github.rest.issues.addAssignees" not in script
 

@@ -80,18 +80,33 @@ jobs:
               return core.info(`External PR #${pr.number} has no selected reviewer yet`);
             }
 
-            const reviewer = context.payload.requested_reviewer?.login;
+            const { data } = await github.rest.pulls.listRequestedReviewers({
+              owner,
+              repo,
+              pull_number: pr.number,
+            });
+            const reviewers = [...new Set([
+              context.payload.requested_reviewer?.login,
+              ...data.users.map((user) => user.login),
+            ].filter(Boolean))].sort((left, right) => left.toLowerCase() < right.toLowerCase() ? -1 : 1);
 
-            if (!reviewer) {
+            if (!reviewers.length) {
               return core.info(
                 `GitHub has not selected an individual reviewer for #${pr.number}`
               );
             }
 
-            if (!(await canPush(reviewer))) {
-              return core.warning(
-                `Selected reviewer ${reviewer} cannot be assigned to #${pr.number}`
-              );
+            const assignableReviewers = [];
+            for (const reviewer of reviewers) {
+              if (await canPush(reviewer)) {
+                assignableReviewers.push(reviewer);
+              }
             }
+            if (!assignableReviewers.length) {
+              return core.warning(`No selected reviewer can be assigned to #${pr.number}`);
+            }
+
+            const reviewer = assignableReviewers[pr.number % assignableReviewers.length];
+            core.info(`Selected ${reviewer} from ${assignableReviewers.length} reviewers for #${pr.number}`);
 
             return setAssignee(reviewer);

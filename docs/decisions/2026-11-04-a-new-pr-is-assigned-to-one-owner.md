@@ -1,7 +1,7 @@
 # A new PR is assigned to one owner: its author, or GitHub's selected code reviewer
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-04 (initial) · v2 2026-11-12 (team owners resolve through GitHub teams listed in `team-config.yml`) · v3 2026-12-23 (follow GitHub's selected reviewer)
+- **Revisions:** v1 2026-11-04 (initial) · v2 2026-11-12 (team owners resolve through GitHub teams listed in `team-config.yml`) · v3 2026-12-23 (follow GitHub's selected reviewer) · v4 2026-12-23 (choose fairly among multiple reviewers)
 - **Deciders:** Chirag Madlani
 - **Guard:** reviewer
 - **Related:** #37048, #37131, ADR:2026-10-14-pr-code-never-runs-on-pull-request-target
@@ -22,7 +22,9 @@ team or an outside contributor.
   a requested CODEOWNER team. The selected reviewer from the `review_requested` event (or the
   requested-reviewers API when the event has no user) becomes the sole assignee.
 - A team-only review request contributes no assignee; the workflow waits for GitHub's individual
-  auto-assignment event rather than duplicating GitHub's round-robin algorithm.
+  auto-assignment event. When several individual reviewers are selected, the workflow sorts their
+  logins and chooses `pr.number % reviewerCount`, so event arrival order cannot make the last team
+  the permanent assignee.
 
 ## Consequences
 
@@ -55,9 +57,13 @@ external PRs and uses `setAssignees` so the selected reviewer is the only assign
 continue to assign their write-capable author on `opened`, including PRs with no code-owner
 review request.
 
-This contract assumes each GitHub team is configured to select exactly one reviewer. Changing
-that setting requires a new assignment policy; the workflow deliberately does not implement
-last-event-wins behavior for multiple selected reviewers.
-
 The local `.github/team-config.yml` roster and the members:read App credentials are no longer
 needed and are removed.
+
+## Amendment — v4: choose fairly among multiple reviewers
+
+GitHub may select more than one individual reviewer when a team is configured that way. The
+workflow now collects the current requested individual reviewers, adds the reviewer from the
+event payload, removes users who cannot be assigned, sorts the remaining logins, and chooses one
+using the PR number modulo the candidate count. The assignee remains singular, but it is no longer
+dependent on which team's event arrived last.
