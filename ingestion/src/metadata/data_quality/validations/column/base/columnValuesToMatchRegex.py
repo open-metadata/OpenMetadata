@@ -60,6 +60,8 @@ class BaseColumnValuesToMatchRegexValidator(BaseTestValidator):
                 column,
                 expression=test_params[self.REGEX],
             )
+            if count is None or match_count is None:
+                raise ValueError(f"Value or regex count is unavailable for column {column.name}")
 
             metric_values = {
                 Metrics.valuesCount.name: count,
