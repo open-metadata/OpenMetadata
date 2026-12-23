@@ -1266,6 +1266,11 @@ public class TableRepository extends EntityRepository<Table> {
     columnProfileResultList.setData(
         PIIMasker.getColumnProfile(
             fqn, columnProfileResultList.getData(), authorizer, securityContext));
+    EntityProfileRepository.maskCategoryValues(
+        FullyQualifiedName.getTableFQN(fqn),
+        columnProfileResultList.getData(),
+        authorizer,
+        securityContext);
 
     return columnProfileResultList;
   }
@@ -1298,7 +1303,11 @@ public class TableRepository extends EntityRepository<Table> {
         systemProfiles, startTs.toString(), endTs.toString(), systemProfiles.size());
   }
 
-  private void setColumnProfile(List<Column> columnList) {
+  private void setColumnProfile(
+      String tableFqn,
+      List<Column> columnList,
+      Authorizer authorizer,
+      SecurityContext securityContext) {
     List<Column> flattenedColumns = EntityUtil.getFlattenedEntityField(columnList);
     if (flattenedColumns.isEmpty()) {
       return;
@@ -1317,6 +1326,11 @@ public class TableRepository extends EntityRepository<Table> {
       }
       column.setProfile(columnProfile);
     }
+    EntityProfileRepository.maskCategoryValues(
+        tableFqn,
+        flattenedColumns.stream().map(Column::getProfile).toList(),
+        authorizer,
+        securityContext);
   }
 
   private Map<String, EntityProfile> batchFetchLatestColumnProfiles(List<Column> columns) {
@@ -1380,7 +1394,7 @@ public class TableRepository extends EntityRepository<Table> {
 
     if (includeColumnProfile) {
       try (var ignored = phase("tableProfileLatestLoadColumnProfiles")) {
-        setColumnProfile(table.getColumns());
+        setColumnProfile(fqn, table.getColumns(), authorizer, securityContext);
       }
     }
 
@@ -3380,7 +3394,7 @@ public class TableRepository extends EntityRepository<Table> {
       List<EntityReference> piiOwners,
       Authorizer authorizer,
       SecurityContext securityContext) {
-    setColumnProfile(columns);
+    setColumnProfile(table.getFullyQualifiedName(), columns, authorizer, securityContext);
     if (!fieldsParam.contains("tags")) {
       populateEntityFieldTags(entityType, columns, table.getFullyQualifiedName(), true);
     }
@@ -3448,7 +3462,7 @@ public class TableRepository extends EntityRepository<Table> {
       metadataLoader.stripColumnReferences(singleton);
     }
     if (fieldsParam.contains("profile")) {
-      setColumnProfile(singleton);
+      setColumnProfile(table.getFullyQualifiedName(), singleton, authorizer, securityContext);
       maskSingleColumnProfile(table, column, singleton, piiOwners, authorizer, securityContext);
     }
     return column;
@@ -3809,7 +3823,8 @@ public class TableRepository extends EntityRepository<Table> {
     }
 
     if (fieldsParam != null && fieldsParam.contains("profile")) {
-      setColumnProfile(paginatedColumns);
+      setColumnProfile(
+          table.getFullyQualifiedName(), paginatedColumns, authorizer, securityContext);
       populateEntityFieldTags(entityType, paginatedColumns, table.getFullyQualifiedName(), true);
       PIIMasker.getTableProfile(
           table.getFullyQualifiedName(), paginatedColumns, authorizer, securityContext);
