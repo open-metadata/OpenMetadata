@@ -50,4 +50,8 @@ export interface DisplayNameProps {
    * empty field, and saving it unchanged would remove the stored display name.
    */
   entityDisplayName?: string;
+  /**
+   * Show `name` beneath the display name, for column tables where the two differ.
+   */
+  showName?: boolean;
 }

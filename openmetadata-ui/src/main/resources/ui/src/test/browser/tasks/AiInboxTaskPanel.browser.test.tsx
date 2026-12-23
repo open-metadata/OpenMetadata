@@ -23,6 +23,7 @@
  * link, asset card and layout. Resolving, commenting and mentioning are UI
  * writes and stay in Playwright.
  */
+import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
@@ -34,6 +35,7 @@ import { LabelType, State, TagSource } from '../../../generated/type/tagLabel';
 import { serveActivityViews } from '../activity-feed/feedServer';
 import { ADMIN } from '../fixtures/personas';
 import { makeTable } from '../fixtures/table';
+import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { currentUrl, renderAiApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
@@ -232,6 +234,10 @@ describe('Triage task detail', suiteTimeout(300_000), () => {
   });
 
   test('links the task’s asset in the header to its Tasks tab', async () => {
+    // The table page the link opens counts the table's queries.
+    worker.use(
+      http.get('/api/v1/queries', () => HttpResponse.json(EMPTY_LIST))
+    );
     await openTriageTask(DESCRIPTION_TASK);
     const link = panel().getByTestId('task-about-link');
 
@@ -244,6 +250,11 @@ describe('Triage task detail', suiteTimeout(300_000), () => {
     await expect
       .poll(currentUrl)
       .toBe(`/table/${ASSET_FQN}/activity_feed/tasks`);
+    await expect
+      .element(page.getByRole('tab', { name: /^Tasks/ }), {
+        timeout: scaled(60_000),
+      })
+      .toHaveAttribute('aria-selected', 'true');
   });
 
   test('shows the task detail as one pane: asset, events and composer', async () => {

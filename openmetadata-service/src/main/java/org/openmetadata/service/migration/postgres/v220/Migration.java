@@ -76,5 +76,10 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         DisplayNameSortKeys.STEP_NAME,
         () -> DisplayNameSortKeys.addOnPostgres(handle));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        PersonalDateRecognizerMigration.EMPTY_ENTITIES_STEP_NAME,
+        () -> PersonalDateRecognizerMigration.migrateEmptyEntities(handle, POSTGRES));
   }
 }
