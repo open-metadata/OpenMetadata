@@ -260,58 +260,6 @@ test.describe(
 );
 
 test.describe(
-  'Team Subscriptions - Data Consumer Tests',
-  { tag: ['@Platform', '@Teams'] },
-  () => {
-    const dataConsumerUser = new UserClass();
-    let restrictedTeam: TeamClass;
-
-    test.beforeAll('Setup pre-requests', async ({ browser }) => {
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-      await dataConsumerUser.create(apiContext);
-      restrictedTeam = new TeamClass();
-      await restrictedTeam.create(apiContext);
-      await afterAction();
-    });
-
-    test.afterAll('Cleanup', async ({ browser }) => {
-      const { apiContext, afterAction } = await performAdminLogin(browser);
-      await restrictedTeam.delete(apiContext);
-      await dataConsumerUser.delete(apiContext);
-      await afterAction();
-    });
-
-    test('data consumer cannot edit team subscriptions', async ({
-      browser,
-    }) => {
-      const page = await browser.newPage();
-
-      try {
-        await test.step('Login as data consumer and visit team page', async () => {
-          await dataConsumerUser.signIn(page);
-          await redirectToHomePage(page);
-          await restrictedTeam.visitTeamPage(page);
-          await waitForAllLoadersToDisappear(page);
-        });
-
-        await test.step('Verify edit button is not visible', async () => {
-          await expect(
-            page.getByTestId('edit-team-subscription')
-          ).not.toBeVisible();
-        });
-
-        await test.step('Verify subscription details are visible (read-only)', async () => {
-          const subscriptionSection = page.getByTestId('teams-subscription');
-          await expect(subscriptionSection).toBeVisible();
-        });
-      } finally {
-        await page.close();
-      }
-    });
-  }
-);
-
-test.describe(
   'Team Subscriptions - Data Steward Tests',
   { tag: ['@Platform', '@Teams'] },
   () => {

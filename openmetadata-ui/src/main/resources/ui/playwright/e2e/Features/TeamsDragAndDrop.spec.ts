@@ -12,6 +12,7 @@
  */
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
 import { expect, test } from '../../support/fixtures/base';
+import { TeamClass } from '../../support/team/TeamClass';
 import {
   createNewPage,
   getApiContext,
@@ -23,24 +24,12 @@ import {
   dragAndDropElement,
   openDragDropDropdown,
 } from '../../utils/dragDrop';
-import {
-  addTeamHierarchy,
-  hardDeleteTeamsByName,
-  visitTeamsPage,
-} from '../../utils/team';
+import { hardDeleteTeamsByName, visitTeamsPage } from '../../utils/team';
 
 // use the admin user to login
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
 test.describe.configure({ mode: 'serial' });
-
-const commonTeamDetails = {
-  username: 'Aaron Johnson',
-  userId: 'aaron_johnson0',
-  assetname: 'dim_address',
-  email: 'team1@gmail.com',
-  updatedEmail: 'updatedemail@gmail.com',
-};
 
 const teamNameGroup = `team-ct-test-${uuid()}`;
 const teamNameBusiness = `team-ct-test-${uuid()}`;
@@ -56,37 +45,6 @@ const TEAM_TYPE_BY_NAME = {
 
 const teams = [teamNameBusiness, teamNameDivision, teamNameDepartment];
 
-const DRAG_AND_DROP_TEAM_DETAILS = [
-  {
-    name: teamNameBusiness,
-    updatedName: `${teamNameBusiness}-updated`,
-    teamType: 'BusinessUnit',
-    description: `This is ${teamNameBusiness} description`,
-    ...commonTeamDetails,
-  },
-  {
-    name: teamNameDivision,
-    updatedName: `${teamNameDivision}-updated`,
-    teamType: 'Division',
-    description: `This is ${teamNameDivision} description`,
-    ...commonTeamDetails,
-  },
-  {
-    name: teamNameDepartment,
-    updatedName: `${teamNameDepartment}-updated`,
-    teamType: 'Department',
-    description: `This is ${teamNameDepartment} description`,
-    ...commonTeamDetails,
-  },
-  {
-    name: teamNameGroup,
-    updatedName: `${teamNameGroup}-updated`,
-    teamType: 'Group',
-    description: `This is ${teamNameGroup} description`,
-    ...commonTeamDetails,
-  },
-];
-
 test.describe(
   'Teams drag and drop should work properly',
   PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
@@ -94,6 +52,24 @@ test.describe(
     test.beforeEach(async ({ page }) => {
       await redirectToHomePage(page);
       await visitTeamsPage(page);
+    });
+
+    // The teams are set-up data: the Add Team form is covered by Teams.spec.ts and TeamsHierarchy.spec.ts.
+    test.beforeAll(async ({ browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+
+      try {
+        for (const [name, teamType] of Object.entries(TEAM_TYPE_BY_NAME)) {
+          await new TeamClass({
+            name,
+            displayName: name,
+            description: `This is ${name} description`,
+            teamType,
+          }).create(apiContext);
+        }
+      } finally {
+        await afterAction();
+      }
     });
 
     test.afterAll(async ({ browser }) => {
@@ -108,17 +84,6 @@ test.describe(
         ]);
       } finally {
         await afterAction();
-      }
-    });
-
-    test('Add teams in hierarchy', async ({ page }) => {
-      test.slow(true);
-      for (const teamDetails of DRAG_AND_DROP_TEAM_DETAILS) {
-        await addTeamHierarchy(page, teamDetails);
-
-        await expect(
-          page.locator(`[data-row-key="${teamDetails.name}"]`)
-        ).toContainText(teamDetails.description, { timeout: 60000 });
       }
     });
 

@@ -650,54 +650,6 @@ export const verifyTeamListingAssetCount = async (
   ).toHaveText(expectedCount.toString());
 };
 
-export const addUserInTeam = async (page: Page, user: UserClass) => {
-  const userName = user.data.email.split('@')[0];
-  const fetchUsersResponse = waitForResponseWithStatus(
-    page,
-    (response) =>
-      response.url().includes('/api/v1/users') &&
-      response.url().includes('limit=25') &&
-      response.request().method() === 'GET',
-    200
-  );
-  await page.locator('[data-testid="add-new-user"]').click();
-  await fetchUsersResponse;
-
-  // Search and select the user
-  await page
-    .locator('[data-testid="selectable-list"] [data-testid="searchbar"]')
-    .fill(user.getUserDisplayName());
-
-  await page
-    .locator(
-      `[data-testid="selectable-list"] .selectable-list-item:has-text("${user.getUserDisplayName()}")`
-    )
-    .click();
-
-  await expect(
-    page.locator(
-      `[data-testid="selectable-list"] .selectable-list-item:has-text("${user.getUserDisplayName()}")`
-    )
-  ).toHaveClass(/active/);
-
-  const updateTeamResponse = page.waitForResponse(
-    (response) =>
-      /\/api\/v1\/teams\/[^/]+\/users$/.test(
-        new URL(response.url()).pathname
-      ) && response.request().method() === 'PUT'
-  );
-
-  // Update the team with the new user
-  await page.locator('[data-testid="selectable-list-update-btn"]').click();
-  expect((await updateTeamResponse).status()).toBe(200);
-
-  // Verify the user is added to the team
-
-  await expect(
-    page.locator(`[data-testid="${userName.toLowerCase()}"]`)
-  ).toBeVisible();
-};
-
 export const checkTeamTabCount = async (page: Page) => {
   const fetchResponse = page.waitForResponse(
     '/api/v1/teams?parentTeam=Organization&include=non-deleted&fields=**'

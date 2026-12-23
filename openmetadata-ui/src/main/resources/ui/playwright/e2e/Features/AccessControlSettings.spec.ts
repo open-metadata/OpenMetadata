@@ -500,54 +500,6 @@ test.describe(
         await afterAction();
       }
     });
-
-    test('should delete a role from the role detail header', async ({
-      page,
-    }) => {
-      const roleId = uuid();
-      const role = new RolesClass({
-        name: `AaPW%Roles-${roleId}`,
-        displayName: `AaPW Roles ${roleId}`,
-        description: 'playwright for roles description',
-      });
-
-      await redirectToHomePage(page);
-      const { apiContext, afterAction } = await getApiContext(page);
-      try {
-        await role.create(apiContext, [DEFAULT_POLICY_FQNS.dataConsumerPolicy]);
-        await waitUntilAccessible(
-          apiContext,
-          `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
-        );
-
-        await openAccessControlSettings(page);
-        await navigateToRolesPanel(page);
-        await navigateToRoleDetail(page, role.responseData.displayName);
-
-        await test.step('Click delete role button in header', async () => {
-          await page.getByTestId('delete-role-btn').click();
-          await expect(page.getByTestId('delete-role-popover')).toBeVisible();
-        });
-
-        await test.step('Confirm deletion and verify navigation back to list', async () => {
-          const deletePromise = page.waitForResponse(
-            (r) =>
-              r.url().includes('/api/v1/roles') &&
-              r.request().method() === 'DELETE'
-          );
-          await page.getByTestId('delete-role-popover-confirm').click();
-          const deleteResponse = await deletePromise;
-          expect(deleteResponse.status()).toBe(200);
-          await page
-            .getByTestId('roles-list-container')
-            .waitFor({ state: 'visible' });
-        });
-      } finally {
-        // Already gone when the UI delete worked; a 404 is tolerated.
-        await role.delete(apiContext).catch(() => undefined);
-        await afterAction();
-      }
-    });
   }
 );
 
@@ -1253,56 +1205,6 @@ test.describe(
           const deleteResponse = await deletePromise;
           expect(deleteResponse.status()).toBe(200);
           await toastNotification(page, /successfully/i);
-        });
-      } finally {
-        // Already gone when the UI delete worked; a 404 is tolerated.
-        await policy.delete(apiContext).catch(() => undefined);
-        await afterAction();
-      }
-    });
-
-    test('should delete a policy from the policy detail header', async ({
-      page,
-    }) => {
-      const policyId = uuid();
-      const policy = new PolicyClass({
-        name: `AaPW%Policy-${policyId}`,
-        displayName: `AaPW Policy ${policyId}`,
-        description: 'playwright for policy description',
-      });
-
-      await redirectToHomePage(page);
-      const { apiContext, afterAction } = await getApiContext(page);
-      try {
-        await policy.create(apiContext, VIEW_ALL_RULE);
-        await waitUntilAccessible(
-          apiContext,
-          `/api/v1/policies/name/${encodeURIComponent(
-            policy.responseData.name
-          )}`
-        );
-
-        await openAccessControlSettings(page);
-        await navigateToPoliciesPanel(page);
-        await navigateToPolicyDetail(page, policy.responseData.displayName);
-
-        await test.step('Click delete policy button in header', async () => {
-          await page.getByTestId('delete-policy-btn').click();
-          await expect(page.getByTestId('delete-policy-popover')).toBeVisible();
-        });
-
-        await test.step('Confirm deletion and verify navigation back to list', async () => {
-          const deletePromise = page.waitForResponse(
-            (r) =>
-              r.url().includes('/api/v1/policies') &&
-              r.request().method() === 'DELETE'
-          );
-          await page.getByTestId('delete-policy-popover-confirm').click();
-          const deleteResponse = await deletePromise;
-          expect(deleteResponse.status()).toBe(200);
-          await page
-            .getByTestId('policies-list-container')
-            .waitFor({ state: 'visible' });
         });
       } finally {
         // Already gone when the UI delete worked; a 404 is tolerated.

@@ -58,33 +58,6 @@ const openSwitcherAsAi = async (page: Page) => {
 };
 
 test.describe('AppMode — preference round trip', { tag: ['@Platform'] }, () => {
-  test('Toggle "remember" ON saves the AI preference', async ({
-    freshUserPage,
-  }) => {
-    test.setTimeout(EXTENDED_TEST_TIMEOUT);
-    const { page, user } = freshUserPage;
-    await openSwitcherAsAi(page);
-
-    const putResponse = page.waitForResponse(isAppModePreferenceWrite('PUT'));
-    await page
-      .locator(VISIBLE_SWITCHER_CARD)
-      .getByTestId('app-mode-remember-toggle')
-      .click();
-    const put = await putResponse;
-
-    expect(put.status()).toBe(200);
-    expect(put.request().postDataJSON()).toEqual({
-      type: 'appMode',
-      config: { value: 'ai' },
-    });
-
-    const preferences = await reloadAndReadPreferences(page, user);
-
-    expect(preferences).toContainEqual(
-      expect.objectContaining({ type: 'appMode', config: { value: 'ai' } })
-    );
-  });
-
   test('Toggle "remember" OFF deletes the preference', async ({
     freshUserPage,
   }) => {

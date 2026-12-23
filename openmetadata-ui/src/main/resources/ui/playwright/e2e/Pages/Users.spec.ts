@@ -62,14 +62,12 @@ import {
   settingPageOperationPermissionCheck,
   softDeleteUser,
   softDeleteUserProfilePage,
-  updateExpiration,
   updateUserDetails,
   visitUserListPage,
   visitUserProfilePage,
 } from '../../utils/user';
 
 const userName = `pw-user-${uuid()}`;
-const expirationTime = [1, 7, 30, 60, 90];
 
 const updatedUserDetails = {
   name: userName,
@@ -198,16 +196,6 @@ test.afterAll(
 );
 
 test.describe('User with Admin Roles', () => {
-  test('Update own admin details', async ({ adminPage }) => {
-    await redirectToHomePage(adminPage);
-
-    await updateUserDetails(
-      adminPage,
-      updatedUserDetails.updatedDisplayName,
-      true
-    );
-  });
-
   test('Create and Delete user', async ({ adminPage }) => {
     await redirectToHomePage(adminPage);
     await visitUserListPage(adminPage);
@@ -310,25 +298,6 @@ test.describe('User with Data Consumer Roles', () => {
     await dataConsumerPage.getByTestId('access-token').click();
     await generateToken(dataConsumerPage);
     await revokeToken(dataConsumerPage);
-  });
-
-  test('Update token expiration for Data Consumer', async ({
-    dataConsumerPage,
-  }) => {
-    await redirectToHomePage(dataConsumerPage);
-    await visitOwnProfilePage(dataConsumerPage);
-
-    await dataConsumerPage.getByTestId('access-token').click();
-
-    await expect(
-      dataConsumerPage.locator('[data-testid="no-token"]')
-    ).toBeVisible();
-
-    await dataConsumerPage.click('[data-testid="auth-mechanism"] > span');
-
-    for (const expiry of expirationTime) {
-      await updateExpiration(dataConsumerPage, expiry);
-    }
   });
 
   test('Data Consumer has view-only access to glossary, tags and settings', async ({

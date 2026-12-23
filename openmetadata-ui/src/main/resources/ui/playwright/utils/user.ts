@@ -35,7 +35,6 @@ import {
   toastNotification,
   visitOwnProfilePage,
 } from './common';
-import { customFormatDateTime, getEpochMillisForFutureDays } from './dateTime';
 import { waitForAllLoadersToDisappear } from './entity';
 import { clickUpdateButtonIfVisible } from './explore';
 import { getCellByName } from './scopedLocators';
@@ -473,33 +472,6 @@ export const revokeToken = async (page: Page, isBot?: boolean) => {
   await page.click('[data-testid="save-button"]');
 
   await expect(page.locator('[data-testid="revoke-button"]')).not.toBeVisible();
-};
-
-export const updateExpiration = async (page: Page, expiry: number) => {
-  await page.click('[data-testid="token-expiry"]');
-  await page
-    .getByRole('option', {
-      name: `${expiry} day${expiry > 1 ? 's' : ''}`,
-      exact: true,
-    })
-    .click();
-
-  const expiryDate = customFormatDateTime(
-    getEpochMillisForFutureDays(expiry as number),
-    `ccc d'th' MMMM, yyyy`
-  );
-
-  await page.click('[data-testid="save-edit"]');
-
-  await expect(
-    page.locator('[data-testid="center-panel"] [data-testid="revoke-button"]')
-  ).toBeVisible();
-
-  await expect(page.locator('[data-testid="token-expiry"]')).toContainText(
-    `Expires on ${expiryDate}`
-  );
-
-  await revokeToken(page);
 };
 
 export const checkDataConsumerPermissions = async (page: Page) => {

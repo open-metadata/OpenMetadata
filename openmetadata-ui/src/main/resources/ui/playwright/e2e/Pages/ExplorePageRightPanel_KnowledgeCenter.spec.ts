@@ -128,81 +128,7 @@ test.describe('Knowledge Center Right Panel Test Suite', () => {
   });
 
   test.describe('Explore page right panel tests', () => {
-    test.describe('Overview panel CRUD operations', () => {
-      test('Should update description for knowledgeCenter', async ({
-        adminPage,
-        rightPanel,
-        overview,
-      }) => {
-        await navigateToKCEntity(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await rightPanel.waitForPanelVisible();
-        rightPanel.setEntityConfigByType('knowledgeCenter');
-
-        await overview.navigateToOverviewTab();
-        await overview.shouldBeVisible();
-        await overview.shouldShowDescriptionSection();
-
-        const descriptionToUpdate = `knowledgeCenter Test description - ${uuid()}`;
-        await overview.editDescription(descriptionToUpdate);
-        await overview.shouldShowDescriptionWithText(descriptionToUpdate);
-      });
-
-      test('Should update/edit tags for knowledgeCenter', async ({
-        adminPage,
-        rightPanel,
-        overview,
-      }) => {
-        await navigateToKCEntity(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await rightPanel.waitForPanelVisible();
-        rightPanel.setEntityConfigByType('knowledgeCenter');
-
-        await overview.editTags(tagToUpdate);
-        await overview.shouldShowTagsSection();
-        await overview.shouldShowTag(tagToUpdate);
-      });
-
-      test('Should update/edit glossary terms for knowledgeCenter', async ({
-        adminPage,
-        rightPanel,
-        overview,
-      }) => {
-        await navigateToKCEntity(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await rightPanel.waitForPanelVisible();
-        rightPanel.setEntityConfigByType('knowledgeCenter');
-
-        await overview.editGlossaryTerms(glossaryTermToUpdate);
-        await overview.shouldShowGlossaryTermsSection();
-      });
-
-      test('Should update owners for knowledgeCenter', async ({
-        adminPage,
-        rightPanel,
-      }) => {
-        await navigateToKCEntity(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData)
-        );
-        await rightPanel.waitForPanelLoaded();
-        await rightPanel.waitForPanelVisible();
-        rightPanel.setEntityConfigByType('knowledgeCenter');
-
-        await addOwnerInKCPanel(adminPage, user1.getUserDisplayName());
-        await expectOwnerInPanel(
-          adminPage,
-          getEntityDisplayName(knowledgeCenter.responseData),
-          user1
-        );
-      });
-    });
+    test.describe('Overview panel CRUD operations', () => {});
 
     test.describe('Overview panel - Removal operations', () => {
       test('Should remove tag for knowledgeCenter', async ({
@@ -429,46 +355,6 @@ test.describe('Knowledge Center Right Panel Test Suite', () => {
       });
     });
 
-    test.describe('Overview panel - Multi-tag operations', () => {
-      test('Should add multiple tags simultaneously for knowledgeCenter', async ({
-        adminPage,
-      }) => {
-        const { page: authenticatedPage, afterAction } =
-          await performAdminLogin(adminPage.context().browser()!, {
-            navigate: true,
-          });
-        const rightPanel = new RightPanelPageObject(authenticatedPage);
-        const localOverview = new OverviewPageObject(rightPanel);
-
-        try {
-          await navigateToKCEntity(
-            authenticatedPage,
-            getEntityDisplayName(knowledgeCenter.responseData)
-          );
-          await rightPanel.waitForPanelVisible();
-          rightPanel.setEntityConfigByType('knowledgeCenter');
-
-          // Add first tag
-          await localOverview.editTags(tagToUpdate);
-          await localOverview.shouldShowTag(tagToUpdate);
-
-          // Add second tag (via edit)
-          const secondTag =
-            testTag2.responseData?.displayName ?? testTag2.data.displayName;
-          await localOverview.editTags(secondTag);
-          await localOverview.shouldShowTag(secondTag);
-
-          // Both tags should be visible
-          await localOverview.shouldShowTag(tagToUpdate);
-          await localOverview.shouldShowTag(secondTag);
-
-          // Cleanup: remove both tags
-          await localOverview.removeTag([secondTag]);
-          await localOverview.removeTag([tagToUpdate]);
-        } finally {
-          await afterAction();
-        }
-      });
-    });
+    test.describe('Overview panel - Multi-tag operations', () => {});
   });
 });

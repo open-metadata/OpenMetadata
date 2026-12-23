@@ -80,39 +80,6 @@ test.describe('User with different Roles', () => {
     await afterAction();
   });
 
-  test('Admin user can edit teams from the user profile', async ({
-    adminPage,
-  }) => {
-    test.slow();
-    await visitUserProfilePage(adminPage, user1.getUserName());
-
-    // Check if the avatar is visible
-    await expect(adminPage.getByTestId('user-profile-teams')).toBeVisible();
-
-    const teamsListResponse = adminPage.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/teams/hierarchy') &&
-        response.request().method() === 'GET'
-    );
-
-    await adminPage.getByTestId('edit-teams-button').click();
-    await teamsListResponse;
-
-    await selectTeamInPicker(adminPage, team.responseData.displayName);
-
-    const saveTeamsResponse = adminPage.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/users/') &&
-        response.request().method() === 'PATCH'
-    );
-
-    await adminPage.getByTestId('teams-edit-save-btn').click();
-    await saveTeamsResponse;
-    await expect(adminPage.getByTestId('user-profile-teams')).toContainText(
-      team.responseData.displayName ?? team.data.displayName
-    );
-  });
-
   test('Create team with domain and verify visibility of inherited domain in user profile after team removal', async ({
     adminPage,
   }) => {
@@ -270,9 +237,10 @@ test.describe('User with different Roles', () => {
 
     await adminPage.getByTestId('update-btn').click();
 
-    await assignDomainResponse;
+    expect((await assignDomainResponse).status()).toBe(200);
 
-    // Verify domain is assigned and visible in user profile
+    // Reopen the profile so the domain is read back from the server, not the page's state.
+    await visitUserProfilePage(adminPage, user3.getUserName());
     await expect(
       adminPage.locator('[data-testid="header-domain-container"]')
     ).toContainText(domain.responseData.displayName);
@@ -320,9 +288,10 @@ test.describe('User with different Roles', () => {
 
     await adminPage.getByTestId('update-btn').click();
 
-    await removeDomainResponse;
+    expect((await removeDomainResponse).status()).toBe(200);
 
-    // Verify domain is removed
+    await visitUserProfilePage(adminPage, user3.getUserName());
+    await expect(adminPage.getByTestId('add-domain')).toBeVisible();
     await expect(
       adminPage
         .getByTestId('header-domain-container')

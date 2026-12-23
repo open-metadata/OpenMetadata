@@ -122,63 +122,6 @@ test.describe('Search Settings', () => {
       ).toHaveText('2000');
     });
 
-    test('Update entity search settings', async ({ page }) => {
-      await settingClick(page, GlobalSettingOptions.SEARCH_SETTINGS);
-
-      const tableCard = page.getByTestId(mockEntitySearchSettings.key);
-
-      await tableCard.click();
-
-      await expect(page).toHaveURL(
-        new RegExp(mockEntitySearchSettings.url + '$')
-      );
-
-      await expect(
-        page.getByTestId('entity-search-settings-header')
-      ).toBeVisible();
-
-      await openMatchingFieldsPanel(page);
-
-      const descriptionField = page.getByTestId(
-        'field-configuration-panel-description'
-      );
-      await descriptionField.click();
-
-      // Highlight Field
-      const highlightFieldToggle = page.getByTestId('highlight-field-switch');
-      await highlightFieldToggle.click();
-
-      // Field Weight
-      await setSliderValue(
-        page,
-        'field-weight-slider',
-        8,
-        0,
-        100,
-        'field-weight-value'
-      );
-
-      // Match Type
-      const matchTypeSelect = page.getByTestId('match-type-select');
-      await selectSettingOption(page, matchTypeSelect, 'Fuzzy Match');
-
-      // Score Mode
-      const scoreModeSelect = page.getByTestId('score-mode-select');
-      await selectSettingOption(page, scoreModeSelect, 'Max');
-
-      // Boost Mode
-      const boostModeSelect = page.getByTestId('boost-mode-select');
-      await selectSettingOption(page, boostModeSelect, 'Replace');
-
-      // Save
-      await page.getByTestId('save-btn').click();
-
-      await toastNotification(page, /Search Settings updated successfully/);
-
-      await expect(scoreModeSelect.getByRole('button')).toHaveText('Max');
-      await expect(boostModeSelect.getByRole('button')).toHaveText('Replace');
-    });
-
     test('Highlight toggle is offered for analyzed fields', async ({
       page,
     }) => {

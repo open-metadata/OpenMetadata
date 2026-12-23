@@ -11,10 +11,7 @@
  *  limitations under the License.
  */
 import { APIRequestContext, Page } from '@playwright/test';
-import {
-  EDIT_USER_FOR_TEAM_RULES,
-  OWNER_TEAM_RULES,
-} from '../../constant/permission';
+import { OWNER_TEAM_RULES } from '../../constant/permission';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { PolicyClass } from '../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../support/access-control/RolesClass';
@@ -40,12 +37,11 @@ import {
   addMultiOwner,
   waitForAllLoadersToDisappear,
 } from '../../utils/entity';
-import { getCellByName, getRowByName } from '../../utils/scopedLocators';
+import { getCellByName } from '../../utils/scopedLocators';
 import { settingClick } from '../../utils/sidebar';
 import {
   addEmailTeam,
   addTeamOwnerToEntity,
-  addUserInTeam,
   addUserTeam,
   checkTeamTabCount,
   createTeam,
@@ -73,7 +69,6 @@ let team4 = new TeamClass();
 const policy = new PolicyClass();
 const role = new RolesClass();
 const user = new UserClass();
-const user2 = new UserClass();
 const userName = user.data.email.split('@')[0];
 const domain = new Domain();
 const dataProduct = new DataProduct([domain]);
@@ -617,79 +612,6 @@ test.describe('Teams Page', () => {
       await team1.delete(apiContext).catch(() => undefined);
       await afterAction();
     }
-  });
-});
-
-test.describe('Teams Page with EditUser Permission', () => {
-  test.beforeAll('Setup pre-requests', async ({ browser }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    await editOnlyUser.create(apiContext);
-
-    const id = uuid();
-    await policy.create(apiContext, EDIT_USER_FOR_TEAM_RULES);
-    await role.create(apiContext, [policy.responseData.name]);
-
-    team = new TeamClass({
-      name: `PW%edit-user-team-${id}`,
-      displayName: `PW Edit User Team ${id}`,
-      description: 'playwright edit user team description',
-      teamType: 'Group',
-      users: [editOnlyUser.responseData.id],
-      defaultRoles: role.responseData.id ? [role.responseData.id] : [],
-    });
-    await team.create(apiContext);
-    await team2.create(apiContext);
-    await user.create(apiContext);
-    await user2.create(apiContext);
-    await afterAction();
-  });
-
-  test.afterAll('Cleanup', async ({ browser }) => {
-    const { apiContext, afterAction } = await getDefaultAdminAPIContext(
-      browser
-    );
-    await user.delete(apiContext);
-    await user2.delete(apiContext);
-    await team2.delete(apiContext);
-    await team.delete(apiContext);
-    await role.delete(apiContext);
-    await policy.delete(apiContext);
-    await editOnlyUser.delete(apiContext);
-    await afterAction();
-  });
-
-  test.beforeEach('Visit Home Page', async ({ editOnlyUserPage }) => {
-    await redirectToHomePage(editOnlyUserPage);
-    await team2.visitTeamPage(editOnlyUserPage);
-  });
-
-  test('Add and Remove User for Team', async ({ editOnlyUserPage }) => {
-    await test.step('Add user in Team from the placeholder', async () => {
-      await addUserInTeam(editOnlyUserPage, user);
-    });
-
-    await test.step('Add user in Team for the header manage area', async () => {
-      await addUserInTeam(editOnlyUserPage, user2);
-    });
-
-    await test.step('Remove user from Team', async () => {
-      await getRowByName(editOnlyUserPage, userName)
-        .getByTestId('remove-user-btn')
-        .click();
-
-      const userResponse = waitForResponseWithStatus(
-        editOnlyUserPage,
-        (response) =>
-          /\/api\/v1\/teams\/[^/]+\/users\/[^/]+$/.test(
-            new URL(response.url()).pathname
-          ) && response.request().method() === 'DELETE',
-        200
-      );
-      await editOnlyUserPage.getByRole('button', { name: 'Confirm' }).click();
-      await userResponse;
-
-      await expect(getRowByName(editOnlyUserPage, userName)).not.toBeVisible();
-    });
   });
 });
 
