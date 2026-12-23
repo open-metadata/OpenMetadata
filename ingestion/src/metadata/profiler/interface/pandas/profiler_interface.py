@@ -270,7 +270,6 @@ class PandasProfilerInterface(ProfilerInterface, PandasInterfaceMixin):
         Returns:
             dictionnary of results
         """
-        col_metric = None
         col_metric = metric(column).df_fn(runner)
         if not col_metric:
             return None

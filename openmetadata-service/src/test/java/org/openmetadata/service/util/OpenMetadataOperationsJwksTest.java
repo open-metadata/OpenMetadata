@@ -18,11 +18,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigInteger;
 import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.security.interfaces.RSAPublicKey;
 import java.security.spec.RSAPublicKeySpec;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
+import org.bouncycastle.jcajce.spec.MLDSAParameterSpec;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.security.jwt.JWKSResponse;
+import org.openmetadata.service.security.jwt.JwtSigningKey;
 
 class OpenMetadataOperationsJwksTest {
   // A 512-bit modulus with the high bit set, so BigInteger.toByteArray prepends 0x00 as the
@@ -76,5 +84,21 @@ class OpenMetadataOperationsJwksTest {
   @Test
   void jwksWithoutKeysDoesNotMatch() throws Exception {
     assertFalse(OpenMetadataOperations.jwksListsKey("{\"keys\":[]}", "new-key", key(MODULUS)));
+  }
+
+  @Test
+  void jwksListingMatchingMlDsaAkpKeyMatchesAndRejectsDifferentKeyOrKid() throws Exception {
+    KeyPairGenerator generator = KeyPairGenerator.getInstance("ML-DSA", new BouncyCastleProvider());
+    generator.initialize(MLDSAParameterSpec.ml_dsa_65);
+    KeyPair pairA = generator.generateKeyPair();
+    KeyPair pairB = generator.generateKeyPair();
+
+    JWKSResponse response = new JWKSResponse();
+    response.setJwsKeys(List.of(JwtSigningKey.toJwksKey("mldsa-1", pairA.getPublic())));
+    String jwks = JsonUtils.pojoToJson(response);
+
+    assertTrue(OpenMetadataOperations.jwksListsKey(jwks, "mldsa-1", pairA.getPublic()));
+    assertFalse(OpenMetadataOperations.jwksListsKey(jwks, "mldsa-2", pairA.getPublic()));
+    assertFalse(OpenMetadataOperations.jwksListsKey(jwks, "mldsa-1", pairB.getPublic()));
   }
 }
