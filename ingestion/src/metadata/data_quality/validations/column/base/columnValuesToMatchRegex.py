@@ -42,6 +42,16 @@ class BaseColumnValuesToMatchRegexValidator(BaseTestValidator):
 
     REGEX = "regex"
 
+    def _get_regex_counts(self, column: SQALikeColumn | Column, expression: str) -> tuple[int, int]:
+        count, match_count = self._run_results(
+            (Metrics.valuesCount, Metrics.regexCount),
+            column,
+            expression=expression,
+        )
+        if count is None or match_count is None:
+            raise ValueError(f"Value or regex count is unavailable for column {column.name}")
+        return count, match_count
+
     def _run_validation(self) -> TestCaseResult:
         """Execute the specific test validation logic
 
@@ -55,13 +65,7 @@ class BaseColumnValuesToMatchRegexValidator(BaseTestValidator):
 
         try:
             column: SQALikeColumn | Column = self.get_column()
-            count, match_count = self._run_results(
-                (Metrics.valuesCount, Metrics.regexCount),
-                column,
-                expression=test_params[self.REGEX],
-            )
-            if count is None or match_count is None:
-                raise ValueError(f"Value or regex count is unavailable for column {column.name}")
+            count, match_count = self._get_regex_counts(column, test_params[self.REGEX])
 
             metric_values = {
                 Metrics.valuesCount.name: count,
@@ -213,7 +217,7 @@ class BaseColumnValuesToMatchRegexValidator(BaseTestValidator):
         ]
 
     @abstractmethod
-    def _run_results(self, metric: Metrics, column: SQALikeColumn | Column, **kwargs):
+    def _run_results(self, metric: tuple[Metrics, Metrics], column: SQALikeColumn | Column, **kwargs):
         raise NotImplementedError
 
     @abstractmethod
