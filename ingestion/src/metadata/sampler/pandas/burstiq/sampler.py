@@ -24,6 +24,7 @@ import pandas as pd
 
 from metadata.generated.schema.entity.data.table import DataType
 from metadata.generated.schema.type.basic import ProfileSampleType
+from metadata.generated.schema.type.staticSamplingConfig import StaticSamplingConfig
 from metadata.sampler.config import resolve_static_sampling_config
 from metadata.sampler.pandas.sampler import DatalakeSampler
 from metadata.utils.datalake.datalake_utils import DatalakeColumnWrapper
@@ -75,6 +76,19 @@ class BurstIQSampler(DatalakeSampler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.client: BurstIQClient = cast("BurstIQClient", self.get_client())  # type: ignore[assignment]
+
+    def get_sampled_dataframe(self, raw_dataset: Callable, static: StaticSamplingConfig) -> Callable:
+        """Reuse the TQL sample for unpartitioned static percentages below 100%."""
+        configured = self.sample_config.profileSampleConfig
+        if (
+            configured
+            and isinstance(configured.config, StaticSamplingConfig)
+            and static.profileSampleType == ProfileSampleType.PERCENTAGE
+            and 0 < (static.profileSample or 0) < 100
+            and not self.partition_details
+        ):
+            return raw_dataset
+        return super().get_sampled_dataframe(raw_dataset, static)
 
     def get_dataframes(self, service_connection_config, client, table) -> DatalakeColumnWrapper:
         """Get the dataframes for burstIQ sampler.

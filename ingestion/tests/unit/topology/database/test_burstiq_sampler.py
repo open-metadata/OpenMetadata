@@ -34,7 +34,7 @@ from metadata.generated.schema.entity.services.connections.database.burstIQConne
 )
 from metadata.generated.schema.type.basic import ProfileSampleType
 from metadata.generated.schema.type.entityReference import EntityReference
-from metadata.generated.schema.type.samplingConfig import ProfileSampleConfig
+from metadata.generated.schema.type.samplingConfig import ProfileSampleConfig, SampleConfigType
 from metadata.generated.schema.type.staticSamplingConfig import StaticSamplingConfig
 from metadata.sampler.models import SampleConfig
 from metadata.sampler.pandas.burstiq.sampler import (
@@ -133,6 +133,58 @@ class TestBurstIQSamplerRawDataset:
         mock_client.get_chain_metrics.assert_called_once()
         mock_client.get_records_by_tql.assert_called_once_with("TestChain", limit=50, skip=0)
         assert sum(len(df) for df in dfs) == 50
+
+    @pytest.mark.parametrize(
+        "profile_sample,profile_sample_type,chain_size,expected_rows",
+        [
+            (1, ProfileSampleType.PERCENTAGE, 100, 1),
+            (10, ProfileSampleType.PERCENTAGE, 100, 10),
+            (50, ProfileSampleType.PERCENTAGE, 100, 50),
+            (50, ProfileSampleType.PERCENTAGE, 2 * (_PAGE_SIZE + 1), _PAGE_SIZE + 1),
+            (50, ProfileSampleType.ROWS, 100, 50),
+        ],
+    )
+    def test_static_sample_limits_profile_dataset_once(
+        self, sampler, mock_client, profile_sample, profile_sample_type, chain_size, expected_rows
+    ):
+        sampler.sample_config = SampleConfig(
+            profileSampleConfig=ProfileSampleConfig(
+                config=StaticSamplingConfig(
+                    profileSample=profile_sample,
+                    profileSampleType=profile_sample_type,
+                )
+            )
+        )
+        mock_client.get_chain_metrics.return_value = {"TestChain": chain_size}
+        mock_client.get_records_by_tql.side_effect = lambda chain, limit, skip: [
+            {"score": i} for i in range(skip, min(skip + limit, chain_size))
+        ]
+
+        assert sum(len(frame) for frame in sampler.get_dataset()()) == expected_rows
+        assert sum(len(frame) for frame in sampler.raw_dataset()) == expected_rows
+
+    def test_dynamic_percentage_samples_the_fetched_dataset(self, sampler, mock_client):
+        sampler.sample_config = SampleConfig(
+            profileSampleConfig=ProfileSampleConfig.model_validate(
+                {
+                    "sampleConfigType": SampleConfigType.DYNAMIC,
+                    "config": {
+                        "smartSampling": False,
+                        "thresholds": [
+                            {
+                                "rowCountThreshold": 100,
+                                "profileSample": 50,
+                                "profileSampleType": ProfileSampleType.PERCENTAGE,
+                            }
+                        ],
+                    },
+                }
+            )
+        )
+        mock_client.get_records_by_tql.return_value = [{"score": i} for i in range(100)]
+
+        assert sum(len(frame) for frame in sampler.get_dataset()()) == 50
+        assert sum(len(frame) for frame in sampler.raw_dataset()) == 100
 
     def test_no_sample_fetches_all_via_pagination(self, sampler, mock_client):
         sampler.sample_config = SampleConfig()
