@@ -419,6 +419,36 @@ class TestGetDatabaseEntities:
 class TestGetTableEntities:
     """Validate _get_table_entities generator, param passing, and client-side filters"""
 
+    @pytest.mark.parametrize(
+        ("source_config", "include_tags"),
+        [
+            ({}, False),
+            ({"classificationFilterPattern": {"includes": [], "excludes": []}}, False),
+            ({"classificationFilterPattern": {"includes": ["PII.*"]}}, True),
+            ({"classificationFilterPattern": {"excludes": ["PII.*"]}}, True),
+            ({"type": "AutoClassification", "includeViews": True}, True),
+            ({"type": "AutoClassification", "includeViews": True, "enableAutoClassification": False}, False),
+        ],
+    )
+    def test_requests_tags_only_when_needed(self, source_config, include_tags):
+        fetcher = _make_fetcher(source_config)
+        ometa = object.__new__(OpenMetadata)
+        ometa._use_raw_data = False
+        ometa.client = MagicMock()
+        ometa.client.get.return_value = {
+            "data": [SALARY_TABLE.model_dump(mode="json", exclude_none=True)],
+            "paging": {"total": 1},
+        }
+        fetcher.metadata = ometa
+
+        list(fetcher._get_table_entities(PROD_DB))
+
+        fields = parse_qs(urlsplit(ometa.client.get.call_args.kwargs["path"]).query)["fields"][0].split(",")
+        expected = ["tableProfilerConfig", "columns", "customMetrics"]
+        if include_tags:
+            expected.append("tags")
+        assert fields == expected
+
     def test_schema_and_table_includes_sent_as_regex(self):
         """With schemaFilterPattern=finance and tableFilterPattern=orders,
         the server returns only finance.orders — not hr tables or customers."""
@@ -1346,8 +1376,7 @@ def test_discovery_recovers_or_reports_incomplete_inventory(faults, seed_status,
         [None] + ["cursor-2"] * (4 if incomplete else faults + 1) + ([] if incomplete else ["cursor-3"])
     )
     assert all(
-        r[:4] == ("GET", "my_service.prod", 100, "tableProfilerConfig,columns,customMetrics,tags")
-        for r in full_requests
+        r[:4] == ("GET", "my_service.prod", 100, "tableProfilerConfig,columns,customMetrics") for r in full_requests
     )
     assert all(
         TABLE_BATCH_WINDOW.batch_for(t.fullyQualifiedName.root) is None for rows in tables.values() for t in rows
