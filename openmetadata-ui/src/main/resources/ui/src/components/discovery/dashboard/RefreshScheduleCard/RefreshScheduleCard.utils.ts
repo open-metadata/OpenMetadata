@@ -18,21 +18,41 @@ import {
   DataModelType,
 } from '../../../../generated/entity/data/dashboardDataModel';
 import { RefreshSchedule } from '../../../../generated/type/refreshSchedule';
+import { isRecordedLifeCycleTimestamp } from '../../../../utils/DataAssetsHeader.utils';
 import {
-  formatDateTime,
+  customFormatDateTime,
   getRelativeTime,
 } from '../../../../utils/date-time/DateTimeUtils';
-import { WEEK } from '../RefreshScheduleEntry/RefreshScheduleEntry.utils';
+import {
+  isUnscheduled,
+  WEEK,
+} from '../RefreshScheduleEntry/RefreshScheduleEntry.utils';
 
-/** A labelled fact on the card: a value and an optional second line. */
+/** A value on the card and the line or tooltip that explains it. */
 export interface RefreshFact {
   value: string;
-  hint?: string;
+  hint: string;
 }
+
+/** The Next refresh panel, tinted brand while a refresh is due and warning when nothing was reported. */
+export interface NextRefreshFact extends RefreshFact {
+  color: 'brand' | 'secondary' | 'warning';
+}
+
+/**
+ * Whether the model refreshes: "on" while a schedule runs, "off" when every
+ * schedule with a time or interval is switched off, "not-scheduled" when none
+ * has one, and "not-reported" when the source sent no schedule at all.
+ */
+export type RefreshStatus = 'on' | 'off' | 'not-scheduled' | 'not-reported';
 
 // Today plus a full week, so a weekly time that already passed today is
 // found on the same weekday next week.
 const DAYS_TO_SCAN = 8;
+
+// The next refresh is at most a week away, so its date leaves out the year.
+const NEXT_REFRESH_FORMAT = "MMM dd, hh:mm a 'UTC'ZZ";
+const REFRESHED_AT_FORMAT = "MMM dd, yyyy, hh:mm a 'UTC'ZZ";
 
 /**
  * Power BI semantic models always show the card, so a model whose schedule
@@ -97,40 +117,87 @@ export const getNextRefresh = (
     (run) => run.toMillis()
   );
 
-/** Every schedule is switched off, and at least one has times it would run at. */
-export const isEveryScheduleOff = (schedules: RefreshSchedule[] = []) =>
-  schedules.some((schedule) => !isEmpty(schedule.times)) &&
-  schedules.every((schedule) => schedule.enabled === false);
+export const getRefreshStatus = (
+  schedules: RefreshSchedule[] = []
+): RefreshStatus => {
+  const scheduled = schedules.filter((schedule) => !isUnscheduled(schedule));
+
+  if (isEmpty(schedules)) {
+    return 'not-reported';
+  }
+  if (isEmpty(scheduled)) {
+    return 'not-scheduled';
+  }
+
+  return scheduled.every((schedule) => schedule.enabled === false)
+    ? 'off'
+    : 'on';
+};
 
 /**
- * The soonest refresh in the viewer's own time, or "None" when every schedule
- * is off; undefined when no time can be named, which hides the section.
+ * What the Next refresh panel says: how long until the soonest refresh and
+ * when it is in the viewer's zone, or why there is none. Undefined while a
+ * schedule runs at no time that can be named, such as on an interval, which
+ * hides the panel.
  */
 export const getNextRefreshFact = (
   schedules: RefreshSchedule[],
+  { source, hasLastRefresh }: { source: string; hasLastRefresh: boolean },
   t: TFunction,
   now: DateTime = DateTime.now()
-): RefreshFact | undefined => {
-  const next = getNextRefresh(schedules, now)?.toMillis();
+): NextRefreshFact | undefined => {
+  switch (getRefreshStatus(schedules)) {
+    case 'not-reported':
+      return {
+        value: t('label.not-reported'),
+        // A last refresh read without a schedule is refresh data all the same.
+        hint: hasLastRefresh
+          ? t('message.refresh-schedule-not-reported', { source })
+          : t('message.refresh-schedule-no-refresh-data', { source }),
+        color: 'warning',
+      };
+    case 'not-scheduled':
+      return {
+        value: t('label.not-scheduled'),
+        hint: t('message.refresh-schedule-not-scheduled', { source }),
+        color: 'secondary',
+      };
+    case 'off':
+      return {
+        value: t('label.paused'),
+        hint: t('message.refresh-schedule-turned-off', { source }),
+        color: 'secondary',
+      };
+    default: {
+      const next = getNextRefresh(schedules, now)?.toMillis();
 
-  if (next !== undefined) {
-    return { value: formatDateTime(next), hint: getRelativeTime(next) };
+      return next === undefined
+        ? undefined
+        : {
+            value: getRelativeTime(next),
+            hint: customFormatDateTime(next, NEXT_REFRESH_FORMAT),
+            color: 'brand',
+          };
+    }
   }
-
-  return isEveryScheduleOff(schedules)
-    ? { value: t('message.refresh-schedule-none-while-off') }
-    : undefined;
 };
 
-/** When the source last completed a refresh, or why that is not known. */
-export const getLastRefreshFact = (
-  timestamp: number | undefined,
-  source: string,
-  t: TFunction
-): RefreshFact =>
-  timestamp === undefined
+/**
+ * How long ago the source last completed a refresh, and exactly when. Only
+ * Power BI records lifeCycle.updated from completed refreshes; other
+ * connectors store edit times there.
+ */
+export const getLastRefreshFact = ({
+  dataModelType,
+  lifeCycle,
+}: DashboardDataModel): RefreshFact | undefined => {
+  const timestamp = lifeCycle?.updated?.timestamp;
+
+  return dataModelType === DataModelType.PowerBIDataModel &&
+    isRecordedLifeCycleTimestamp(timestamp)
     ? {
-        value: t('label.not-available'),
-        hint: t('message.last-successful-refresh-not-available', { source }),
+        value: getRelativeTime(timestamp),
+        hint: customFormatDateTime(timestamp, REFRESHED_AT_FORMAT),
       }
-    : { value: formatDateTime(timestamp), hint: getRelativeTime(timestamp) };
+    : undefined;
+};

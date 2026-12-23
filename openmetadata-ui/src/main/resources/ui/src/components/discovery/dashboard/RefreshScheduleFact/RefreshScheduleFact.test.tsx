@@ -10,36 +10,65 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { RefreshScheduleFact } from './RefreshScheduleFact';
 
+// react-aria opens a tooltip on hover only once it has seen the pointer
+// move, which has not happened yet in a fresh test file.
+const hover = async (element: HTMLElement) => {
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+  await user.pointer({ target: document.body });
+  await user.hover(element);
+};
+
 describe('RefreshScheduleFact', () => {
-  it('shows the label, the value and the second line in reading order', () => {
+  it('shows the label over the value', () => {
     render(
       <RefreshScheduleFact
-        dataTestId="next-refresh"
-        hint="in 5 hours"
-        label="Next refresh"
-        value="Dec 21, 2026, 03:28 PM (UTC+00:00)"
+        dataTestId="last-successful-refresh"
+        label="Last successful refresh"
+        value="3 hours ago"
       />
     );
 
-    expect(screen.getByTestId('next-refresh')).toHaveTextContent(
-      'Next refreshDec 21, 2026, 03:28 PM (UTC+00:00)in 5 hours'
+    expect(screen.getByTestId('last-successful-refresh')).toHaveTextContent(
+      /^Last successful refresh3 hours ago$/
     );
   });
 
-  it('leaves out a second line it was not given', () => {
+  it('shows the exact value on hovering it', async () => {
     render(
       <RefreshScheduleFact
-        dataTestId="next-refresh"
-        label="Next refresh"
-        value="None while the schedule is off"
+        dataTestId="last-successful-refresh"
+        label="Last successful refresh"
+        tooltip="Dec 21, 2026, 07:28 AM UTC+00:00"
+        value="3 hours ago"
       />
     );
 
-    expect(screen.getByTestId('next-refresh')).toHaveTextContent(
-      /^Next refreshNone while the schedule is off$/
+    await hover(screen.getByText('3 hours ago'));
+
+    await waitFor(() =>
+      expect(screen.getByRole('tooltip')).toHaveTextContent(
+        'Dec 21, 2026, 07:28 AM UTC+00:00'
+      )
+    );
+  });
+
+  it('shows what it is given under the value', () => {
+    render(
+      <RefreshScheduleFact
+        dataTestId="refresh-schedule-entry"
+        label="Schedule"
+        value="Every day at 02:00">
+        <span>week</span>
+      </RefreshScheduleFact>
+    );
+
+    expect(screen.getByTestId('refresh-schedule-entry')).toHaveTextContent(
+      /^ScheduleEvery day at 02:00week$/
     );
   });
 });

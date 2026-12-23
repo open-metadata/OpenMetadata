@@ -10,32 +10,45 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box, Typography } from '@openmetadata/ui-core-components';
-import type { RefreshFact } from '../RefreshScheduleCard/RefreshScheduleCard.utils';
+import { Box, Tooltip, Typography } from '@openmetadata/ui-core-components';
+import type { ReactNode } from 'react';
 
-interface RefreshScheduleFactProps extends RefreshFact {
+interface RefreshScheduleFactProps {
   dataTestId: string;
-  label: string;
+  label: ReactNode;
+  value: string;
+  /** What hovering the value shows, such as the exact time behind "3 hours ago". */
+  tooltip?: string;
+  /** What shows under the value, such as the days a schedule runs on. */
+  children?: ReactNode;
 }
 
-/** One labelled section of the Refresh card, such as "Next refresh". */
+/** One labelled row of the Refresh card, such as "Last successful refresh". */
 export const RefreshScheduleFact = ({
   dataTestId,
   label,
   value,
-  hint,
+  tooltip,
+  children,
 }: RefreshScheduleFactProps) => (
-  <Box data-testid={dataTestId} direction="col" gap={1}>
-    <Typography color="secondary" size="text-sm">
+  <Box data-testid={dataTestId} direction="col">
+    <Typography color="secondary" size="text-xs">
       {label}
     </Typography>
-    <Typography size="text-sm" weight="medium">
-      {value}
-    </Typography>
-    {hint && (
-      <Typography color="secondary" size="text-sm">
-        {hint}
+    {tooltip ? (
+      <Tooltip
+        excludeTriggerFromTabOrder
+        title={tooltip}
+        triggerClassName="tw:mt-0.5 tw:self-start">
+        <Typography size="text-sm" weight="medium">
+          {value}
+        </Typography>
+      </Tooltip>
+    ) : (
+      <Typography className="tw:mt-0.5" size="text-sm" weight="medium">
+        {value}
       </Typography>
     )}
+    {children}
   </Box>
 );

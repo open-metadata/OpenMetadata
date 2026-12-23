@@ -21,7 +21,7 @@
 import { Settings, Zone } from 'luxon';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import {
   DashboardDataModel,
   DashboardServiceType,
@@ -108,22 +108,40 @@ describe('Refresh card on the data model page', suiteTimeout(120_000), () => {
     await expect.element(card().getByText('On', { exact: true })).toBeVisible();
     await expect
       .element(card().getByTestId('next-refresh'))
-      .toHaveTextContent('Dec 21, 2026, 03:28 PM (UTC+00:00)');
+      .toHaveTextContent('Next refreshin 5 hoursDec 21, 03:28 PM UTC+00:00');
     await expect
       .element(card().getByTestId('last-successful-refresh'))
-      .toHaveTextContent('Dec 07, 2026, 01:42 PM (UTC+00:00)');
+      .toHaveTextContent('Last successful refresh13 days ago');
     await expect.poll(() => top(card()) < top(dataProducts())).toBe(true);
+  });
+
+  test('gives the exact time of the last refresh on hover', async () => {
+    await openDataModel({
+      ...POWER_BI,
+      refreshSchedules: [DAILY_AT_15_28],
+      lifeCycle: { updated: { timestamp: REFRESHED_AT } },
+    });
+
+    // react-aria opens a tooltip on hover only once the page has had a
+    // pointer press, so press on the row's label first.
+    await userEvent.click(card().getByText('Last successful refresh'));
+    await userEvent.hover(card().getByText('13 days ago'));
+
+    await expect
+      .element(page.getByRole('tooltip'))
+      .toHaveTextContent('Dec 07, 2026, 01:42 PM UTC+00:00');
   });
 
   test('reads "Not reported" on a Power BI model with no schedule', async () => {
     await openDataModel(POWER_BI);
 
     await expect
-      .element(card().getByText('Not reported', { exact: true }))
-      .toBeVisible();
-    await expect
-      .element(card().getByTestId('last-successful-refresh'))
-      .toHaveTextContent('Not available');
+      .element(card().getByTestId('next-refresh'))
+      .toHaveTextContent('Not reportedNo refresh data from Power BI');
+
+    expect(
+      card().getByTestId('last-successful-refresh').elements()
+    ).toHaveLength(0);
   });
 
   test('shows another connector’s schedule without a last refresh', async () => {

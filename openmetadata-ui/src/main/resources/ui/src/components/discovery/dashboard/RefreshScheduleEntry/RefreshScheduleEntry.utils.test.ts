@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { DateTime } from 'luxon';
 import {
   RefreshSchedule,
   RefreshScheduleKind,
@@ -17,9 +18,9 @@ import {
 } from '../../../../generated/type/refreshSchedule';
 import { enUsT } from '../../../../test/unit/enUsTranslation';
 import {
-  getScheduleBadge,
+  getDaysLabel,
   getScheduleCadence,
-  getScheduleDetail,
+  getScheduleZone,
   getWeekdayChips,
 } from './RefreshScheduleEntry.utils';
 
@@ -33,6 +34,9 @@ const EVERY_DAY = [
   Weekday.Sunday,
 ];
 
+// A Monday in winter, when London keeps UTC+00:00 and New York UTC-05:00.
+const NOW = DateTime.fromISO('2026-12-21T10:33:00Z');
+
 const dataRefresh = (schedule: Partial<RefreshSchedule>): RefreshSchedule => ({
   kind: RefreshScheduleKind.DataRefresh,
   ...schedule,
@@ -45,9 +49,6 @@ const cacheRefresh = (schedule: Partial<RefreshSchedule>): RefreshSchedule => ({
 
 const cadence = (schedule: RefreshSchedule) =>
   getScheduleCadence(schedule, enUsT, 'en-US');
-
-const detail = (schedule: RefreshSchedule) =>
-  getScheduleDetail(schedule, 'Power BI', enUsT);
 
 describe('getScheduleCadence', () => {
   it.each([
@@ -63,21 +64,20 @@ describe('getScheduleCadence', () => {
     expect(cadence(dataRefresh({ days, times: ['15:28'] }))).toBe(expected);
   });
 
-  it('lists up to three times in order and counts the rest', () => {
+  it('lists every time in order, so a long schedule wraps instead of being cut short', () => {
     const schedule = dataRefresh({
-      days: EVERY_DAY,
-      times: ['23:00', '06:00', '00:30', '12:00', '18:00'],
+      days: [
+        Weekday.Monday,
+        Weekday.Tuesday,
+        Weekday.Wednesday,
+        Weekday.Friday,
+      ],
+      times: ['21:00', '06:00', '12:00', '09:00', '18:00', '15:00'],
     });
 
     expect(cadence(schedule)).toBe(
-      'Every day at 00:30, 06:00, 12:00 and 2 more'
+      'Mon, Tue, Wed, Fri at 06:00, 09:00, 12:00, 15:00, 18:00, 21:00'
     );
-  });
-
-  it('lists two times without a count', () => {
-    expect(
-      cadence(dataRefresh({ days: EVERY_DAY, times: ['14:30', '02:00'] }))
-    ).toBe('Every day at 02:00, 14:30');
   });
 
   it('gives only the times when the source sets no days', () => {
@@ -107,95 +107,66 @@ describe('getScheduleCadence', () => {
   });
 });
 
-describe('getScheduleDetail', () => {
-  it('labels a running schedule with its time zone', () => {
+describe('getScheduleZone', () => {
+  it.each([
+    ['Europe/London', 'UTC+00:00'],
+    ['America/New_York', 'UTC-05:00'],
+    ['Asia/Kolkata', 'UTC+05:30'],
+  ])('labels set times in %s with its offset', (timezone, label) => {
     expect(
-      detail(
-        dataRefresh({
-          enabled: true,
-          days: EVERY_DAY,
-          times: ['15:28'],
-          timezone: 'UTC',
-        })
+      getScheduleZone(
+        dataRefresh({ days: EVERY_DAY, times: ['06:00'], timezone }),
+        NOW
       )
-    ).toBe('UTC · scheduled refresh');
+    ).toEqual({ label, ianaId: timezone });
   });
 
-  it('says a switched-off schedule is paused at the source', () => {
+  it('labels times by the zone the source reported when it has no IANA id', () => {
     expect(
-      detail(
+      getScheduleZone(
         dataRefresh({
-          enabled: false,
-          days: EVERY_DAY,
-          times: ['02:00'],
-          timezone: 'Asia/Kolkata',
-        })
-      )
-    ).toBe('Asia/Kolkata · scheduled refresh, paused in Power BI');
-  });
-
-  it('falls back to the zone the source reported when it has no IANA id', () => {
-    expect(
-      detail(
-        dataRefresh({
-          enabled: true,
-          days: EVERY_DAY,
-          times: ['02:00'],
+          times: ['06:00'],
           sourceTimezone: 'Arabian Standard Time',
-        })
+        }),
+        NOW
       )
-    ).toBe('Arabian Standard Time · scheduled refresh');
+    ).toEqual({ label: 'Arabian Standard Time' });
   });
 
-  it('leaves the line out when no time zone is known', () => {
+  it('keeps a zone the browser does not know as it was given', () => {
     expect(
-      detail(dataRefresh({ enabled: true, days: EVERY_DAY, times: ['02:00'] }))
-    ).toBeUndefined();
-  });
-
-  it('labels a cache refresh at set times', () => {
-    expect(
-      detail(
-        cacheRefresh({ days: EVERY_DAY, times: ['23:30'], timezone: 'UTC' })
+      getScheduleZone(
+        dataRefresh({ times: ['06:00'], timezone: 'Mars/Olympus' }),
+        NOW
       )
-    ).toBe('UTC · query cache refresh');
+    ).toEqual({ label: 'Mars/Olympus' });
   });
 
-  it('explains an interval cache refresh without a time zone', () => {
-    expect(detail(cacheRefresh({ intervalMinutes: 60, timezone: 'UTC' }))).toBe(
-      'Query cache · data stays in the source'
-    );
-  });
-
-  it('says nothing is scheduled at the source', () => {
-    expect(detail(dataRefresh({ enabled: false, timezone: 'UTC' }))).toBe(
-      'No scheduled refresh is on in Power BI'
-    );
+  it.each([
+    ['on an interval', cacheRefresh({ intervalMinutes: 60, timezone: 'UTC' })],
+    ['without times', dataRefresh({ enabled: false, timezone: 'UTC' })],
+    ['in no known zone', dataRefresh({ times: ['06:00'] })],
+  ])('gives no zone for a schedule %s', (_, schedule) => {
+    expect(getScheduleZone(schedule, NOW)).toBeUndefined();
   });
 });
 
-describe('getScheduleBadge', () => {
-  const times = { days: EVERY_DAY, times: ['02:00'] };
-
+describe('getDaysLabel', () => {
   it.each([
-    ['on', dataRefresh({ ...times, enabled: true }), 'on'],
-    ['off', dataRefresh({ ...times, enabled: false }), 'off'],
-    ['a cache refresh', cacheRefresh(times), 'cache'],
+    ['all seven days', EVERY_DAY, 'Every day'],
+    ['Monday to Friday', EVERY_DAY.slice(0, 5), 'Monday to Friday'],
     [
-      'a switched-off cache refresh',
-      cacheRefresh({ ...times, enabled: false }),
-      'off',
+      'two days, in week order',
+      [Weekday.Thursday, Weekday.Monday],
+      'Monday and Thursday',
     ],
-  ])('marks %s', (_, schedule, expected) => {
-    expect(getScheduleBadge(schedule)).toBe(expected);
-  });
-
-  it('shows no on/off state the source does not report', () => {
-    expect(getScheduleBadge(dataRefresh(times))).toBeUndefined();
-  });
-
-  it('shows no state for a schedule with nothing to run', () => {
-    expect(getScheduleBadge(dataRefresh({ enabled: true }))).toBeUndefined();
+    [
+      'other days',
+      [Weekday.Monday, Weekday.Tuesday, Weekday.Wednesday, Weekday.Friday],
+      'Monday, Tuesday, Wednesday, and Friday',
+    ],
+  ])('names %s in full', (_, days, expected) => {
+    expect(getDaysLabel(days, enUsT, 'en-US')).toBe(expected);
   });
 });
 

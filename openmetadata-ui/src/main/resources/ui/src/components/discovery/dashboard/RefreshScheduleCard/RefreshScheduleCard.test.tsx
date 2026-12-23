@@ -30,17 +30,43 @@ import { RefreshScheduleCard } from './RefreshScheduleCard';
 
 jest.mock('../../../Customization/GenericProvider/GenericContext');
 
-// Monday 21 December 2026, 10:28 UTC.
+// Monday 21 December 2026, 10:28 UTC: London keeps UTC+00:00, New York UTC-05:00.
 const NOW = Date.UTC(2026, 11, 21, 10, 28);
-const TWO_WEEKS_AGO = NOW - 14 * 24 * 60 * 60 * 1000;
+const HOUR = 60 * ONE_MINUTE_IN_MILLISECOND;
+const DAY = 24 * HOUR;
 
-const dailyAt = (time: string, enabled: boolean): RefreshSchedule => ({
+const EVERY_DAY = Object.values(Weekday);
+const WEEKDAYS = [
+  Weekday.Monday,
+  Weekday.Tuesday,
+  Weekday.Wednesday,
+  Weekday.Thursday,
+  Weekday.Friday,
+];
+
+const dataRefresh = (schedule: Partial<RefreshSchedule>): RefreshSchedule => ({
   kind: RefreshScheduleKind.DataRefresh,
-  enabled,
-  days: Object.values(Weekday),
-  times: [time],
+  enabled: true,
+  ...schedule,
+});
+
+const dailyAt = (time: string, enabled: boolean) =>
+  dataRefresh({
+    enabled,
+    days: EVERY_DAY,
+    times: [time],
+    timezone: 'UTC',
+    sourceTimezone: 'UTC',
+  });
+
+const hourlyCache: RefreshSchedule = {
+  kind: RefreshScheduleKind.CacheRefresh,
+  intervalMinutes: 60,
   timezone: 'UTC',
-  sourceTimezone: 'UTC',
+};
+
+const refreshedAt = (timestamp: number) => ({
+  lifeCycle: { updated: { timestamp } },
 });
 
 const powerBIModel = (
@@ -68,6 +94,24 @@ const renderCard = (data: DashboardDataModel) => {
   return { filterWidgets };
 };
 
+const nextRefresh = () => screen.getByTestId('next-refresh');
+const entries = () => screen.queryAllByTestId('refresh-schedule-entry');
+const lastRefresh = () => screen.queryByTestId('last-successful-refresh');
+
+// The week strip as a sighted user reads it, Monday first: the letters of
+// the scheduled days, a dot for the rest.
+const weekStrip = (entry: HTMLElement) =>
+  Array.from(within(entry).getByTestId('refresh-schedule-days').children)
+    .map((cell) =>
+      (cell as HTMLElement).dataset.set === 'true' ? cell.textContent : '·'
+    )
+    .join('');
+
+const expectNoStatus = () => {
+  expect(screen.queryByText('On')).not.toBeInTheDocument();
+  expect(screen.queryByText('Off')).not.toBeInTheDocument();
+};
+
 describe('RefreshScheduleCard', () => {
   let zone: Zone;
   let now: () => number;
@@ -86,114 +130,194 @@ describe('RefreshScheduleCard', () => {
     Settings.now = now;
   });
 
-  it('shows a running schedule with its next and last successful refresh', () => {
+  it('1. Refresh on: counts down to the next refresh of a running schedule', () => {
     renderCard(
       powerBIModel({
-        refreshSchedules: [dailyAt('15:28', true)],
-        lifeCycle: { updated: { timestamp: TWO_WEEKS_AGO } },
+        refreshSchedules: [
+          dataRefresh({
+            days: WEEKDAYS,
+            times: ['06:00', '12:00', '18:00'],
+            timezone: 'Europe/London',
+          }),
+        ],
+        ...refreshedAt(NOW - 3 * HOUR),
       })
     );
-    const nextRefresh = within(screen.getByTestId('next-refresh'));
-    const lastRefresh = within(screen.getByTestId('last-successful-refresh'));
 
     expect(screen.getByText('Refresh schedule')).toBeInTheDocument();
-    expect(screen.getByText('Every day at 15:28')).toBeInTheDocument();
     expect(screen.getByText('On')).toBeInTheDocument();
-    expect(screen.getByText('UTC · scheduled refresh')).toBeInTheDocument();
+    expect(nextRefresh()).toHaveTextContent(
+      'Next refreshin 1 hourDec 21, 12:00 PM UTC+00:00'
+    );
+    expect(nextRefresh()).toHaveClass('tw:bg-utility-brand-50');
+    expect(screen.getByText('in 1 hour')).toHaveClass(
+      'tw:text-brand-secondary'
+    );
+    expect(entries()).toHaveLength(1);
+    expect(entries()[0]).toHaveTextContent(
+      'Schedule · UTC+00:00Weekdays at 06:00, 12:00, 18:00'
+    );
+    expect(weekStrip(entries()[0])).toBe('MTWTF··');
+    expect(lastRefresh()).toHaveTextContent(
+      'Last successful refresh3 hours ago'
+    );
+  });
+
+  it('2. Refresh off: says a switched-off schedule is paused', () => {
+    renderCard(
+      powerBIModel({
+        refreshSchedules: [
+          dataRefresh({
+            enabled: false,
+            days: [Weekday.Monday, Weekday.Thursday],
+            times: ['02:00'],
+            timezone: 'Asia/Kolkata',
+          }),
+        ],
+        ...refreshedAt(NOW - 9 * DAY),
+      })
+    );
+
+    expect(screen.getByText('Off')).toBeInTheDocument();
+    expect(nextRefresh()).toHaveTextContent(
+      'Next refreshPausedTurned off in Power BI'
+    );
+    expect(nextRefresh()).toHaveClass('tw:bg-secondary');
+    expect(entries()[0]).toHaveTextContent(
+      'Schedule · UTC+05:30Mon, Thu at 02:00'
+    );
+    expect(weekStrip(entries()[0])).toBe('M··T···');
+    expect(lastRefresh()).toHaveTextContent('9 days ago');
+  });
+
+  it('3. Refresh on + cache: lists the query cache under the schedule', () => {
+    renderCard(
+      powerBIModel({
+        refreshSchedules: [
+          dataRefresh({
+            days: EVERY_DAY,
+            times: ['04:00'],
+            timezone: 'America/New_York',
+          }),
+          hourlyCache,
+        ],
+        ...refreshedAt(NOW - 20 * HOUR),
+      })
+    );
+
+    expect(screen.getByText('On')).toBeInTheDocument();
+    expect(nextRefresh()).toHaveTextContent(
+      'Next refreshin 22 hoursDec 22, 09:00 AM UTC+00:00'
+    );
+    expect(entries().map((entry) => entry.textContent)).toEqual([
+      'Schedule · UTC-05:00Every day at 04:00MTWTFSS',
+      'Query cacheEvery hour',
+    ]);
+    expect(lastRefresh()).toHaveTextContent('20 hours ago');
+  });
+
+  it('4. Not scheduled: shows no status and no schedule row', () => {
+    renderCard(
+      powerBIModel({
+        refreshSchedules: [dataRefresh({ enabled: false })],
+        ...refreshedAt(Date.UTC(2026, 10, 21, 10, 28)),
+      })
+    );
+
+    expectNoStatus();
+
+    expect(nextRefresh()).toHaveTextContent(
+      'Next refreshNot scheduledNo scheduled refresh in Power BI'
+    );
+    expect(nextRefresh()).toHaveClass('tw:bg-secondary');
+    expect(entries()).toHaveLength(0);
+    expect(lastRefresh()).toHaveTextContent('1 month ago');
+  });
+
+  it('5. Not reported: warns that the source sent no refresh data', () => {
+    renderCard(powerBIModel());
+
+    expectNoStatus();
+
+    expect(nextRefresh()).toHaveTextContent(
+      'Next refreshNot reportedNo refresh data from Power BI'
+    );
+    expect(nextRefresh()).toHaveClass('tw:bg-utility-warning-50');
+    expect(entries()).toHaveLength(0);
+    expect(lastRefresh()).not.toBeInTheDocument();
+  });
+
+  it('6. Long schedule: lists every day and time in full', () => {
+    renderCard(
+      powerBIModel({
+        refreshSchedules: [
+          dataRefresh({
+            days: [
+              Weekday.Monday,
+              Weekday.Tuesday,
+              Weekday.Wednesday,
+              Weekday.Friday,
+            ],
+            times: ['06:00', '09:00', '12:00', '15:00', '18:00', '21:00'],
+            timezone: 'Europe/London',
+          }),
+        ],
+      })
+    );
+
     expect(
-      nextRefresh.getByText('Dec 21, 2026, 03:28 PM (UTC+00:00)')
+      screen.getByText(
+        'Mon, Tue, Wed, Fri at 06:00, 09:00, 12:00, 15:00, 18:00, 21:00'
+      )
     ).toBeInTheDocument();
-    expect(nextRefresh.getByText('in 5 hours')).toBeInTheDocument();
-    expect(
-      lastRefresh.getByText('Dec 07, 2026, 10:28 AM (UTC+00:00)')
-    ).toBeInTheDocument();
-    expect(lastRefresh.getByText('14 days ago')).toBeInTheDocument();
+    expect(weekStrip(entries()[0])).toBe('MTW·F··');
+  });
+
+  it('keeps the last refresh it read when the source reported no schedule', () => {
+    renderCard(powerBIModel(refreshedAt(NOW - 3 * HOUR)));
+
+    expect(nextRefresh()).toHaveTextContent(
+      'Next refreshNot reportedNo refresh schedule from Power BI'
+    );
+    expect(lastRefresh()).toHaveTextContent('3 hours ago');
+  });
+
+  it('names no next refresh for a query cache that runs on an interval', () => {
+    renderCard(powerBIModel({ refreshSchedules: [hourlyCache] }));
+
+    expect(screen.getByText('On')).toBeInTheDocument();
+    expect(screen.queryByTestId('next-refresh')).not.toBeInTheDocument();
+    expect(entries()[0]).toHaveTextContent('Query cacheEvery hour');
   });
 
   it('moves on to the following refresh once one passes while the page is open', () => {
     jest.useFakeTimers();
     renderCard(powerBIModel({ refreshSchedules: [dailyAt('10:29', true)] }));
-    const nextRefresh = () => within(screen.getByTestId('next-refresh'));
 
-    expect(
-      nextRefresh().getByText('Dec 21, 2026, 10:29 AM (UTC+00:00)')
-    ).toBeInTheDocument();
-    expect(nextRefresh().getByText('in 1 minute')).toBeInTheDocument();
+    expect(nextRefresh()).toHaveTextContent(
+      'in 1 minuteDec 21, 10:29 AM UTC+00:00'
+    );
 
     act(() => {
       Settings.now = () => NOW + 2 * ONE_MINUTE_IN_MILLISECOND;
       jest.advanceTimersByTime(ONE_MINUTE_IN_MILLISECOND);
     });
 
-    expect(
-      nextRefresh().getByText('Dec 22, 2026, 10:29 AM (UTC+00:00)')
-    ).toBeInTheDocument();
-    expect(nextRefresh().getByText('in 23 hours')).toBeInTheDocument();
-  });
-
-  it('says a switched-off schedule has no next refresh', () => {
-    renderCard(powerBIModel({ refreshSchedules: [dailyAt('02:00', false)] }));
-
-    expect(screen.getByText('Off')).toBeInTheDocument();
-    expect(
-      screen.getByText('UTC · scheduled refresh, paused in Power BI')
-    ).toBeInTheDocument();
-    expect(
-      within(screen.getByTestId('next-refresh')).getByText(
-        'None while the schedule is off'
-      )
-    ).toBeInTheDocument();
-  });
-
-  it('reads "Not reported" on a Power BI model whose schedule was never read', () => {
-    renderCard(powerBIModel());
-    const lastRefresh = within(screen.getByTestId('last-successful-refresh'));
-
-    expect(screen.getByText('Not reported')).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        'Power BI has not reported a refresh schedule for this model.'
-      )
-    ).toBeInTheDocument();
-    expect(screen.queryByTestId('next-refresh')).not.toBeInTheDocument();
-    expect(lastRefresh.getByText('Not available')).toBeInTheDocument();
-    expect(
-      lastRefresh.getByText(
-        'No completed refresh has been read from Power BI for this model.'
-      )
-    ).toBeInTheDocument();
-  });
-
-  it('lists every schedule a model reports', () => {
-    renderCard(
-      powerBIModel({
-        refreshSchedules: [
-          dailyAt('02:00', true),
-          { kind: RefreshScheduleKind.CacheRefresh, intervalMinutes: 60 },
-        ],
-      })
+    expect(nextRefresh()).toHaveTextContent(
+      'in 23 hoursDec 22, 10:29 AM UTC+00:00'
     );
-
-    expect(screen.getAllByTestId('refresh-schedule-entry')).toHaveLength(2);
-    expect(screen.getByText('Every hour')).toBeInTheDocument();
-    expect(screen.getByText('Cache')).toBeInTheDocument();
-    expect(
-      screen.getByText('Query cache · data stays in the source')
-    ).toBeInTheDocument();
   });
 
   it('shows another connector’s schedule without reading its edit time as a refresh', () => {
     renderCard(
       lookerModel({
         refreshSchedules: [dailyAt('15:28', true)],
-        lifeCycle: { updated: { timestamp: TWO_WEEKS_AGO } },
+        ...refreshedAt(NOW - 3 * HOUR),
       })
     );
 
     expect(screen.getByText('Every day at 15:28')).toBeInTheDocument();
-    expect(
-      screen.queryByTestId('last-successful-refresh')
-    ).not.toBeInTheDocument();
+    expect(lastRefresh()).not.toBeInTheDocument();
   });
 
   it('leaves no card or empty slot on a model without a schedule', () => {

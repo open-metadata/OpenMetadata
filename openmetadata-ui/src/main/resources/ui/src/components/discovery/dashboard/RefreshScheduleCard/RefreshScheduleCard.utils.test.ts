@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { DateTime } from 'luxon';
+import { DateTime, Settings, Zone } from 'luxon';
 import {
   DashboardDataModel,
   DataModelType,
@@ -20,9 +20,12 @@ import {
   RefreshScheduleKind,
   Weekday,
 } from '../../../../generated/type/refreshSchedule';
+import { enUsT } from '../../../../test/unit/enUsTranslation';
 import {
+  getLastRefreshFact,
   getNextRefresh,
-  isEveryScheduleOff,
+  getNextRefreshFact,
+  getRefreshStatus,
   isRefreshCardShown,
 } from './RefreshScheduleCard.utils';
 
@@ -38,6 +41,11 @@ const dataRefresh = (schedule: Partial<RefreshSchedule>): RefreshSchedule => ({
   days: EVERY_DAY,
   ...schedule,
 });
+
+const hourlyCache: RefreshSchedule = {
+  kind: RefreshScheduleKind.CacheRefresh,
+  intervalMinutes: 60,
+};
 
 const nextRefreshAt = (schedules: RefreshSchedule[]) =>
   getNextRefresh(schedules, NOW)?.toUTC().toISO({ suppressMilliseconds: true });
@@ -147,29 +155,141 @@ describe('getNextRefresh', () => {
   });
 });
 
-describe('isEveryScheduleOff', () => {
+describe('getRefreshStatus', () => {
   const off = dataRefresh({ enabled: false, times: ['02:00'] });
 
-  it('is true when every schedule with times is switched off', () => {
-    expect(isEveryScheduleOff([off])).toBe(true);
+  it.each([
+    ['not-reported', 'no schedules were reported', undefined],
+    ['not-reported', 'the list is empty', []],
+    [
+      'not-scheduled',
+      'no schedule has a time or interval',
+      [dataRefresh({ enabled: false })],
+    ],
+    ['off', 'every schedule is switched off', [off]],
+    ['on', 'a schedule runs', [dataRefresh({ times: ['02:00'] })]],
+    ['on', 'a cache refresh with no on/off switch runs', [hourlyCache]],
+    ['on', 'one of several runs', [off, hourlyCache]],
+  ])('is "%s" when %s', (expected, _, schedules) => {
+    expect(getRefreshStatus(schedules)).toBe(expected);
+  });
+});
+
+describe('getNextRefreshFact', () => {
+  let zone: Zone;
+  let now: () => number;
+
+  const fact = (schedules: RefreshSchedule[], hasLastRefresh = false) =>
+    getNextRefreshFact(
+      schedules,
+      { source: 'Power BI', hasLastRefresh },
+      enUsT,
+      NOW
+    );
+
+  beforeEach(() => {
+    zone = Settings.defaultZone;
+    now = Settings.now;
+    Settings.defaultZone = 'UTC';
+    Settings.now = () => NOW.toMillis();
   });
 
-  it.each([
-    ['one is on', [off, dataRefresh({ times: ['03:00'] })]],
-    [
-      'an interval cache refresh still runs',
-      [
-        off,
-        dataRefresh({
-          kind: RefreshScheduleKind.CacheRefresh,
-          enabled: undefined,
-          intervalMinutes: 60,
-        }),
-      ],
-    ],
-    ['nothing is scheduled', [dataRefresh({ enabled: false })]],
-    ['there are no schedules', []],
-  ])('is false when %s', (_, schedules) => {
-    expect(isEveryScheduleOff(schedules)).toBe(false);
+  afterEach(() => {
+    Settings.defaultZone = zone;
+    Settings.now = now;
+  });
+
+  it('counts down to the next refresh and gives its time in the viewer’s zone', () => {
+    expect(fact([dataRefresh({ times: ['15:28'] })])).toEqual({
+      value: 'in 4 hours',
+      hint: 'Dec 21, 03:28 PM UTC+00:00',
+      color: 'brand',
+    });
+  });
+
+  it('names no refresh while the only one that runs is on an interval', () => {
+    expect(fact([hourlyCache])).toBeUndefined();
+  });
+
+  it('says a switched-off schedule is paused at the source', () => {
+    expect(fact([dataRefresh({ enabled: false, times: ['02:00'] })])).toEqual({
+      value: 'Paused',
+      hint: 'Turned off in Power BI',
+      color: 'secondary',
+    });
+  });
+
+  it('says nothing is scheduled at the source', () => {
+    expect(fact([dataRefresh({ enabled: false })])).toEqual({
+      value: 'Not scheduled',
+      hint: 'No scheduled refresh in Power BI',
+      color: 'secondary',
+    });
+  });
+
+  it('says the source sent no refresh data', () => {
+    expect(fact([])).toEqual({
+      value: 'Not reported',
+      hint: 'No refresh data from Power BI',
+      color: 'warning',
+    });
+  });
+
+  it('says only the schedule is missing when a last refresh was read', () => {
+    expect(fact([], true)).toEqual({
+      value: 'Not reported',
+      hint: 'No refresh schedule from Power BI',
+      color: 'warning',
+    });
+  });
+});
+
+describe('getLastRefreshFact', () => {
+  const refreshedAt = (
+    timestamp: number,
+    dataModelType = DataModelType.PowerBIDataModel
+  ) =>
+    ({
+      dataModelType,
+      lifeCycle: { updated: { timestamp } },
+    } as DashboardDataModel);
+  let zone: Zone;
+  let now: () => number;
+
+  beforeEach(() => {
+    zone = Settings.defaultZone;
+    now = Settings.now;
+    Settings.defaultZone = 'UTC';
+    Settings.now = () => NOW.toMillis();
+  });
+
+  afterEach(() => {
+    Settings.defaultZone = zone;
+    Settings.now = now;
+  });
+
+  it('gives the time since the refresh, and the exact time with its year', () => {
+    expect(
+      getLastRefreshFact(refreshedAt(NOW.minus({ hours: 3 }).toMillis()))
+    ).toEqual({
+      value: '3 hours ago',
+      hint: 'Dec 21, 2026, 07:33 AM UTC+00:00',
+    });
+  });
+
+  it('gives nothing when no refresh was read', () => {
+    expect(
+      getLastRefreshFact({
+        dataModelType: DataModelType.PowerBIDataModel,
+      } as DashboardDataModel)
+    ).toBeUndefined();
+  });
+
+  it('ignores the update time of other connectors, which is an edit time', () => {
+    expect(
+      getLastRefreshFact(
+        refreshedAt(NOW.toMillis(), DataModelType.LookMlExplore)
+      )
+    ).toBeUndefined();
   });
 });

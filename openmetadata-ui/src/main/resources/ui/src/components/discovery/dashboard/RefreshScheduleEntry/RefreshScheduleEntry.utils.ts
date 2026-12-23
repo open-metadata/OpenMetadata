@@ -12,19 +12,22 @@
  */
 import type { TFunction } from 'i18next';
 import { isEmpty } from 'lodash';
-import { Info } from 'luxon';
+import { DateTime, Info } from 'luxon';
 import {
   RefreshSchedule,
-  RefreshScheduleKind,
   Weekday,
 } from '../../../../generated/type/refreshSchedule';
-
-export type ScheduleBadge = 'on' | 'off' | 'cache';
 
 export interface WeekdayChip {
   day: Weekday;
   label: string;
   isSet: boolean;
+}
+
+/** The zone a schedule's times are in, with the IANA id behind an offset label. */
+export interface ScheduleZone {
+  label: string;
+  ianaId?: string;
 }
 
 /** Monday first, the order of the schema's enum and of Luxon's weekday numbers. */
@@ -38,7 +41,6 @@ export const WEEK: Weekday[] = [
   Weekday.Sunday,
 ];
 
-const MAX_LISTED_TIMES = 3;
 const MINUTES_PER_HOUR = 60;
 
 export const isUnscheduled = (schedule: RefreshSchedule) =>
@@ -51,8 +53,11 @@ const isExactly = (days: Weekday[], expected: Weekday[]) =>
   days.length === expected.length &&
   expected.every((day) => days.includes(day));
 
-const joinList = (items: string[], locale: string) =>
-  new Intl.ListFormat(locale, { style: 'short', type: 'unit' }).format(items);
+const joinList = (
+  items: string[],
+  locale: string,
+  options: Intl.ListFormatOptions = { style: 'short', type: 'unit' }
+) => new Intl.ListFormat(locale, options).format(items);
 
 const getDaysText = (days: Weekday[], t: TFunction, locale: string) => {
   if (isExactly(days, WEEK)) {
@@ -72,16 +77,6 @@ const getDaysText = (days: Weekday[], t: TFunction, locale: string) => {
   );
 };
 
-const getTimesText = (times: string[], t: TFunction, locale: string) => {
-  const sorted = [...times].sort();
-  const listed = joinList(sorted.slice(0, MAX_LISTED_TIMES), locale);
-  const hidden = sorted.length - MAX_LISTED_TIMES;
-
-  return hidden > 0
-    ? t('message.text-and-count-more', { text: listed, count: hidden })
-    : listed;
-};
-
 const getIntervalText = (minutes: number, t: TFunction) => {
   if (minutes === 1) {
     return t('label.every-minute');
@@ -95,24 +90,10 @@ const getIntervalText = (minutes: number, t: TFunction) => {
     : t('label.every-minute-count', { count: minutes });
 };
 
-/** The badge beside a schedule: whether it runs, or that it refreshes a cache. */
-export const getScheduleBadge = (
-  schedule: RefreshSchedule
-): ScheduleBadge | undefined => {
-  if (isUnscheduled(schedule)) {
-    return undefined;
-  }
-  if (schedule.enabled === false) {
-    return 'off';
-  }
-  if (schedule.kind === RefreshScheduleKind.CacheRefresh) {
-    return 'cache';
-  }
-
-  return schedule.enabled ? 'on' : undefined;
-};
-
-/** When the schedule runs, as "Every day at 15:28" or "Every 15 min". */
+/**
+ * When the schedule runs, as "Every day at 15:28" or "Every 15 min". Every
+ * time is listed, so a long schedule wraps rather than hiding some.
+ */
 export const getScheduleCadence = (
   schedule: RefreshSchedule,
   t: TFunction,
@@ -125,42 +106,57 @@ export const getScheduleCadence = (
     return t('label.not-scheduled');
   }
   const days = inWeekOrder(schedule.days);
-  const times = getTimesText(schedule.times ?? [], t, locale);
+  const times = joinList([...(schedule.times ?? [])].sort(), locale);
 
   return days.length
     ? t('label.days-at-times', { days: getDaysText(days, t, locale), times })
     : t('label.at-times', { times });
 };
 
-/**
- * The line under the cadence: the time zone the times are in, and what the
- * schedule does. Undefined when set times have no known zone, since they
- * could then be read as the viewer's own.
- */
-export const getScheduleDetail = (
-  schedule: RefreshSchedule,
-  source: string,
-  t: TFunction
+/** The days of the week strip read in full, as "Monday to Friday". */
+export const getDaysLabel = (
+  days: Weekday[] = [],
+  t: TFunction,
+  locale: string
 ) => {
-  const zone = schedule.timezone ?? schedule.sourceTimezone;
-  const isCache = schedule.kind === RefreshScheduleKind.CacheRefresh;
+  const ordered = inWeekOrder(days);
 
-  if (isUnscheduled(schedule)) {
-    return t('message.refresh-schedule-not-scheduled', { source });
+  if (isExactly(ordered, WEEK)) {
+    return t('label.every-day');
   }
-  if (isCache && schedule.intervalMinutes) {
-    return t('message.refresh-schedule-cache-interval');
+  if (isExactly(ordered, WEEK.slice(0, 5))) {
+    return t('label.monday-to-friday');
   }
-  if (!zone) {
+  const longNames = Info.weekdays('long', { locale });
+
+  return joinList(
+    ordered.map((day) => longNames[WEEK.indexOf(day)]),
+    locale,
+    { type: 'conjunction' }
+  );
+};
+
+/**
+ * The zone a schedule's set times are read in: its UTC offset, with the IANA
+ * id kept for a tooltip, or the id as given when it is not one the browser
+ * knows. Undefined for an interval, which runs whatever the zone, and when no
+ * zone is known.
+ */
+export const getScheduleZone = (
+  schedule: RefreshSchedule,
+  now: DateTime = DateTime.now()
+): ScheduleZone | undefined => {
+  if (schedule.intervalMinutes || isEmpty(schedule.times)) {
     return undefined;
   }
-  if (isCache) {
-    return t('message.refresh-schedule-zone-cache', { zone });
-  }
+  const local = schedule.timezone ? now.setZone(schedule.timezone) : undefined;
 
-  return schedule.enabled === false
-    ? t('message.refresh-schedule-zone-paused', { zone, source })
-    : t('message.refresh-schedule-zone-scheduled', { zone });
+  if (local?.isValid) {
+    return { label: local.toFormat("'UTC'ZZ"), ianaId: schedule.timezone };
+  }
+  const given = schedule.timezone ?? schedule.sourceTimezone;
+
+  return given ? { label: given } : undefined;
 };
 
 /** The whole week, so each set day keeps its place; empty without days. */

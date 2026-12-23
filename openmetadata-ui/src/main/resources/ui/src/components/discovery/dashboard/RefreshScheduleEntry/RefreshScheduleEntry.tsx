@@ -10,90 +10,86 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  Badge,
-  BadgeWithDot,
-  Box,
-  Typography,
-} from '@openmetadata/ui-core-components';
+import { Box, Tooltip } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { RefreshSchedule } from '../../../../generated/type/refreshSchedule';
 import {
-  getScheduleBadge,
+  RefreshSchedule,
+  RefreshScheduleKind,
+} from '../../../../generated/type/refreshSchedule';
+import { RefreshScheduleFact } from '../RefreshScheduleFact/RefreshScheduleFact';
+import {
+  getDaysLabel,
   getScheduleCadence,
-  getScheduleDetail,
+  getScheduleZone,
   getWeekdayChips,
 } from './RefreshScheduleEntry.utils';
 
 interface RefreshScheduleEntryProps {
   schedule: RefreshSchedule;
-  /** Display name of the source, such as "Power BI". */
-  source: string;
 }
 
+/** A schedule's row on the Refresh card: what it refreshes, when, and on which days. */
 export const RefreshScheduleEntry = ({
   schedule,
-  source,
 }: RefreshScheduleEntryProps) => {
   const { t, i18n } = useTranslation();
-  const badge = getScheduleBadge(schedule);
-  const detail = getScheduleDetail(schedule, source, t);
+  const isCache = schedule.kind === RefreshScheduleKind.CacheRefresh;
+  const isRunning = schedule.enabled !== false;
+  const kind = isCache ? t('label.query-cache') : t('label.schedule');
+  const zone = getScheduleZone(schedule);
   const chips = getWeekdayChips(schedule, i18n.language);
+  const daysLabel = getDaysLabel(schedule.days, t, i18n.language);
 
   return (
-    <Box data-testid="refresh-schedule-entry" direction="col" gap={1}>
-      <Box align="start" gap={2} justify="between">
-        <Typography size="text-md" weight="semibold">
-          {getScheduleCadence(schedule, t, i18n.language)}
-        </Typography>
-        {badge === 'on' && (
-          <BadgeWithDot color="success" size="sm" type="pill-color">
-            {t('label.schedule-on')}
-          </BadgeWithDot>
-        )}
-        {badge === 'off' && (
-          <BadgeWithDot color="gray" size="sm" type="pill-color">
-            {t('label.schedule-off')}
-          </BadgeWithDot>
-        )}
-        {badge === 'cache' && (
-          <Badge color="gray" size="sm" type="color">
-            {t('label.cache')}
-          </Badge>
-        )}
-      </Box>
-      {detail && (
-        <Typography color="secondary" size="text-sm">
-          {detail}
-        </Typography>
-      )}
+    <RefreshScheduleFact
+      dataTestId="refresh-schedule-entry"
+      label={
+        zone ? (
+          <>
+            {kind}
+            {' · '}
+            {zone.ianaId ? (
+              <Tooltip excludeTriggerFromTabOrder title={zone.ianaId}>
+                <span>{zone.label}</span>
+              </Tooltip>
+            ) : (
+              zone.label
+            )}
+          </>
+        ) : (
+          kind
+        )
+      }
+      tooltip={isCache ? t('message.data-stays-in-source') : undefined}
+      value={getScheduleCadence(schedule, t, i18n.language)}>
       {chips.length > 0 && (
-        // The cadence line already names the days; the week strip only
-        // shows where they fall.
-        <ul
-          aria-hidden
-          className="tw:mt-1 tw:flex tw:gap-1"
-          data-testid="refresh-schedule-days">
-          {chips.map(({ day, label, isSet }) => (
-            <li
-              className={classNames(
-                'tw:flex tw:size-6 tw:items-center tw:justify-center tw:rounded-full tw:border tw:text-xs tw:font-medium',
-                {
-                  'tw:border-utility-brand-200 tw:bg-utility-brand-50 tw:text-utility-brand-700':
-                    isSet && badge !== 'off',
-                  'tw:border-utility-gray-200 tw:bg-utility-gray-50 tw:text-utility-gray-700':
-                    isSet && badge === 'off',
-                  'tw:border-secondary tw:text-quaternary': !isSet,
-                }
-              )}
-              data-set={isSet}
-              key={day}>
-              {label}
-            </li>
-          ))}
-        </ul>
+        // The cadence already names the days, so screen readers skip the strip.
+        <Tooltip
+          excludeTriggerFromTabOrder
+          title={daysLabel}
+          triggerClassName="tw:mt-2 tw:block">
+          <Box aria-hidden data-testid="refresh-schedule-days" gap={1}>
+            {chips.map(({ day, label, isSet }) => (
+              <span
+                className={classNames(
+                  'tw:flex tw:h-5 tw:flex-1 tw:items-center tw:justify-center tw:rounded tw:text-xs',
+                  {
+                    'tw:bg-secondary tw:text-tertiary': !isSet,
+                    'tw:bg-utility-brand-100 tw:font-semibold tw:text-utility-brand-700':
+                      isSet && isRunning,
+                    'tw:bg-quaternary tw:font-semibold tw:text-primary':
+                      isSet && !isRunning,
+                  }
+                )}
+                data-set={isSet}
+                key={day}>
+                {label}
+              </span>
+            ))}
+          </Box>
+        </Tooltip>
       )}
-    </Box>
+    </RefreshScheduleFact>
   );
 };

@@ -10,7 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { Settings } from 'luxon';
 import {
   RefreshScheduleKind,
   Weekday,
@@ -18,33 +20,57 @@ import {
 import { useEnUsTranslations } from '../../../../test/unit/enUsTranslation';
 import { RefreshScheduleEntry } from './RefreshScheduleEntry';
 
+// Monday 21 December 2026, when Berlin keeps UTC+01:00.
+const NOW = Date.UTC(2026, 11, 21, 10, 28);
+
+// react-aria opens a tooltip on hover only once it has seen the pointer
+// move, which has not happened yet in a fresh test file.
+const hover = async (element: HTMLElement) => {
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+  await user.pointer({ target: document.body });
+  await user.hover(element);
+};
+
+const MON_WED_FRI = [Weekday.Monday, Weekday.Wednesday, Weekday.Friday];
+
+const renderEntry = (enabled: boolean) =>
+  render(
+    <RefreshScheduleEntry
+      schedule={{
+        kind: RefreshScheduleKind.DataRefresh,
+        enabled,
+        days: MON_WED_FRI,
+        times: ['06:00'],
+        timezone: 'Europe/Berlin',
+      }}
+    />
+  );
+
+const strip = () => screen.getByTestId('refresh-schedule-days');
+
+const weekDays = () => within(strip()).getAllByText(/^[MTWFS]$/);
+
 describe('RefreshScheduleEntry', () => {
+  let now: () => number;
+
   beforeEach(() => {
+    now = Settings.now;
+    Settings.now = () => NOW;
     useEnUsTranslations();
   });
 
-  it('marks the set days on a week strip that assistive tech skips', () => {
-    render(
-      <RefreshScheduleEntry
-        schedule={{
-          kind: RefreshScheduleKind.DataRefresh,
-          enabled: true,
-          days: [Weekday.Monday, Weekday.Wednesday, Weekday.Friday],
-          times: ['06:00'],
-          timezone: 'Europe/Berlin',
-        }}
-        source="Power BI"
-      />
-    );
-    const week = screen.getByTestId('refresh-schedule-days');
-    const days = within(week).getAllByText(/^[MTWFS]$/);
+  afterEach(() => {
+    Settings.now = now;
+  });
 
-    expect(screen.getByText('Mon, Wed, Fri at 06:00')).toBeInTheDocument();
-    expect(
-      screen.getByText('Europe/Berlin · scheduled refresh')
-    ).toBeInTheDocument();
-    expect(week).toHaveAttribute('aria-hidden', 'true');
-    expect(days.map((day) => day.dataset.set)).toEqual([
+  it('labels a schedule with its zone and marks its days on a named week', () => {
+    renderEntry(true);
+
+    expect(screen.getByTestId('refresh-schedule-entry')).toHaveTextContent(
+      /^Schedule · UTC\+01:00Mon, Wed, Fri at 06:00/
+    );
+    expect(weekDays().map((day) => day.dataset.set)).toEqual([
       'true',
       'false',
       'true',
@@ -53,23 +79,64 @@ describe('RefreshScheduleEntry', () => {
       'false',
       'false',
     ]);
+    expect(weekDays()[0]).toHaveClass('tw:bg-utility-brand-100');
   });
 
-  it('shows no state or week for a schedule with nothing to run', () => {
+  it('names the days in full on hover, and leaves them to the cadence for screen readers', async () => {
+    renderEntry(true);
+
+    expect(strip()).toHaveAttribute('aria-hidden', 'true');
+
+    await hover(strip());
+
+    await waitFor(() =>
+      expect(screen.getByRole('tooltip')).toHaveTextContent(
+        'Monday, Wednesday, and Friday'
+      )
+    );
+  });
+
+  it('names the zone behind the offset on hover', async () => {
+    renderEntry(true);
+
+    await hover(screen.getByText('UTC+01:00'));
+
+    await waitFor(() =>
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Europe/Berlin')
+    );
+  });
+
+  it('draws the days of a switched-off schedule without the running colour', () => {
+    renderEntry(false);
+
+    expect(weekDays()[0]).toHaveClass('tw:bg-quaternary');
+    expect(weekDays()[0]).not.toHaveClass('tw:bg-utility-brand-100');
+  });
+
+  it('shows a query cache refresh by its interval, and why on hover', async () => {
     render(
       <RefreshScheduleEntry
-        schedule={{ kind: RefreshScheduleKind.DataRefresh, enabled: false }}
-        source="Power BI"
+        schedule={{
+          kind: RefreshScheduleKind.CacheRefresh,
+          intervalMinutes: 60,
+          timezone: 'UTC',
+        }}
       />
     );
 
-    expect(screen.getByText('Not scheduled')).toBeInTheDocument();
-    expect(
-      screen.getByText('No scheduled refresh is on in Power BI')
-    ).toBeInTheDocument();
-    expect(screen.queryByText('Off')).not.toBeInTheDocument();
+    expect(screen.getByTestId('refresh-schedule-entry')).toHaveTextContent(
+      /^Query cacheEvery hour$/
+    );
     expect(
       screen.queryByTestId('refresh-schedule-days')
     ).not.toBeInTheDocument();
+
+    await hover(screen.getByText('Every hour'));
+
+    await waitFor(() =>
+      expect(screen.getByRole('tooltip')).toHaveTextContent(
+        'Data stays in the source'
+      )
+    );
   });
 });
