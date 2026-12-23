@@ -1,7 +1,8 @@
 import { CloseButton } from '@/components/base/buttons/close-button';
+import { Typography } from '@/components/foundations/typography';
 import { useResizeObserver } from '@/hooks/use-resize-observer';
 import { cx } from '@/utils/cx';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import {
   createContext,
   useCallback,
@@ -148,6 +149,27 @@ const DialogHeader = ({ title, children, className }: DialogHeaderProps) => {
   );
 };
 
+type DialogTitleProps = ComponentProps<typeof Typography> & {
+  level?: number;
+};
+
+/**
+ * The dialog's visible title, for a header laid out by hand (an icon, tabs or
+ * actions beside the title) where `Dialog.Header title` does not fit. It names
+ * the dialog, so the dialog needs no `aria-label`. Takes `Typography` props
+ * (`size`, `weight`, `ellipsis`); defaults to 16/600 like `Dialog.Header title`.
+ * Works in any React Aria dialog, `SlideoutMenu` included.
+ */
+const DialogTitle = ({ level = 2, ...props }: DialogTitleProps) => (
+  // `m-0`: the app's legacy base CSS gives every heading a 0.5em bottom margin.
+  <Heading
+    className="tw:m-0 tw:min-w-0 tw:text-primary"
+    level={level}
+    slot="title">
+    <Typography size="text-md" weight="semibold" {...props} />
+  </Heading>
+);
+
 interface DialogContentProps {
   children?: ReactNode;
   className?: string;
@@ -235,6 +257,7 @@ interface DialogProps extends Omit<AriaDialogProps, 'children'> {
 
 type DialogComponent = ((props: DialogProps) => JSX.Element) & {
   Header: typeof DialogHeader;
+  Title: typeof DialogTitle;
   Content: typeof DialogContent;
   Footer: typeof DialogFooter;
 };
@@ -313,5 +336,6 @@ const DialogBase = ({
 
 export const Dialog = DialogBase as DialogComponent;
 Dialog.Header = DialogHeader;
+Dialog.Title = DialogTitle;
 Dialog.Content = DialogContent;
 Dialog.Footer = DialogFooter;
