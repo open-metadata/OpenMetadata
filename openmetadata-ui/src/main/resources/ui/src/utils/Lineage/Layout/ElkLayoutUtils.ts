@@ -37,15 +37,13 @@ import { getArchitectureLayerPartitions } from '../architectureLayerLayout.utils
  */
 const loadElkLayout = async () => (await import('./ELKUtil/ELKUtil')).default;
 
-const addParent = (
-  parentsByChild: Map<string, Set<string>>,
-  child: string,
-  parent: string
-) => {
-  parentsByChild.set(
-    child,
-    (parentsByChild.get(child) ?? new Set()).add(parent)
-  );
+const addLink = <T>(linksByNode: Map<string, T[]>, from: string, to: T) => {
+  const links = linksByNode.get(from);
+  if (links) {
+    links.push(to);
+  } else {
+    linksByNode.set(from, [to]);
+  }
 };
 
 /**
@@ -57,11 +55,11 @@ const addParent = (
  */
 const getLayoutRanks = (nodes: Node[], edges: Edge[]) => {
   const inputIndex = new Map(nodes.map((node, index) => [node.id, index]));
-  const downstreamParents = new Map<string, Set<string>>();
-  const upstreamParents = new Map<string, Set<string>>();
+  const downstreamChildren = new Map<string, string[]>();
+  const upstreamChildren = new Map<string, string[]>();
   edges.forEach(({ source, target }) => {
-    addParent(downstreamParents, target, source);
-    addParent(upstreamParents, source, target);
+    addLink(downstreamChildren, source, target);
+    addLink(upstreamChildren, target, source);
   });
 
   const ranks = new Map<string, number>();
@@ -70,23 +68,24 @@ const getLayoutRanks = (nodes: Node[], edges: Edge[]) => {
     ranks.set(root.id, 0);
   }
 
-  [downstreamParents, upstreamParents].forEach((parentsByChild) => {
+  [downstreamChildren, upstreamChildren].forEach((childrenByParent) => {
     let layer = root ? [root.id] : [];
     while (layer.length > 0) {
-      const current = new Set(layer);
-      const next: { id: string; parentRank: number; index: number }[] = [];
-      parentsByChild.forEach((parents, child) => {
-        const placed = [...parents].filter((parent) => current.has(parent));
-        if (!ranks.has(child) && placed.length > 0) {
-          const total = placed.reduce((sum, p) => sum + (ranks.get(p) ?? 0), 0);
-          next.push({
-            id: child,
-            parentRank: total / placed.length,
-            index: inputIndex.get(child) ?? 0,
-          });
-        }
+      const parentRanks = new Map<string, number[]>();
+      layer.forEach((parent) => {
+        const parentRank = ranks.get(parent) ?? 0;
+        childrenByParent.get(parent)?.forEach((child) => {
+          if (!ranks.has(child)) {
+            addLink(parentRanks, child, parentRank);
+          }
+        });
       });
-      layer = next
+      layer = [...parentRanks]
+        .map(([id, placed]) => ({
+          id,
+          parentRank: placed.reduce((sum, r) => sum + r, 0) / placed.length,
+          index: inputIndex.get(id) ?? 0,
+        }))
         .sort((a, b) => a.parentRank - b.parentRank || a.index - b.index)
         .map(({ id }) => id);
       layer.forEach((id) => ranks.set(id, ranks.size));
