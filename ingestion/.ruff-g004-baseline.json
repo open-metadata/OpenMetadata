@@ -2486,10 +2486,6 @@
       "c12a88ea56f4e74418fc8224fe1a1723b86119ee7c7feb4e02cdb402ef80d25a": 1,
       "c53663da984cdf5135697de0592a49f8d0e6cefc4a75e51dc89c08ff687e42e0": 1
     },
-    "ingestion/src/metadata/profiler/adaptors/adaptor_factory.py": {
-      "072903d38c89bd1c37b66b31a7343135b24cc8afe6b8ec2ac4f108920b088737": 1,
-      "e3a6c6d6aaae848679981a64af1e68a2b8761b2e031a3868659020bf6714aab9": 1
-    },
     "ingestion/src/metadata/profiler/interface/nosql/profiler_interface.py": {
       "01dbb5c598372b4ccbd8cf2d32405d4bd212db01e5f0abfc267189a082d63da6": 1,
       "50abe796505a7e3052f7967980a411450663cc6e7a85ab3a02998abdeecff8b0": 1,

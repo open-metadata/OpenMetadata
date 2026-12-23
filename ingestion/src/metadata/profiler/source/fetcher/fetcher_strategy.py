@@ -59,7 +59,7 @@ from metadata.utils.logger import profiler_logger
 
 logger = profiler_logger()
 
-FIELDS = ["tableProfilerConfig", "columns", "customMetrics", "tags"]
+FIELDS = ["tableProfilerConfig", "columns", "customMetrics"]
 CONTAINER_FIELDS = ["dataModel", "tags"]
 
 # The callback tracks recovered tables and returns the fresh tables and recovered count.
@@ -115,13 +115,13 @@ class FetcherStrategy(ABC):
         self.progress = progress
 
     def filter_classifications(self, entity: EntityInterfaceWithTags) -> bool:
-        """Given a list of entities, filter out entities that do not match the classification filter pattern
+        """Check whether an entity should be filtered out by the classification filter pattern.
 
         Args:
-            entities (List[EntityInterfaceWithTags]): List of entities to filter implemnenting the `tags` attribute
+            entity (EntityInterfaceWithTags): Entity whose tags are evaluated.
 
-        Raises:
-            NotImplementedError: Must be implemented by subclass
+        Returns:
+            bool: True if the entity is filtered out and recorded in the status, False otherwise.
         """
         classification_filter_pattern = getattr(self.source_config, "classificationFilterPattern", None)
         if not classification_filter_pattern:
@@ -280,9 +280,18 @@ class DatabaseFetcherStrategy(FetcherStrategy):
     def _get_table_entities(self, database: Database) -> Iterable[Table]:
         """Given a database, get all table entities"""
         params = self._build_table_params(database)
+        classification_filter = self.source_config.classificationFilterPattern
+        has_classification_filter = bool(
+            classification_filter and (classification_filter.includes or classification_filter.excludes)
+        )
+        fields = (
+            [*FIELDS, "tags"]
+            if has_classification_filter or getattr(self.source_config, "enableAutoClassification", False)
+            else FIELDS
+        )
         tables = self.metadata.list_all_entities(
             entity=Table,
-            fields=FIELDS,
+            fields=fields,
             params=params,
             skip_on_failure=True,
             on_skip=self._record_unparseable_table,
@@ -293,7 +302,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
         for table in tables:
             if has_deferred and self._filter_deferred_excludes(table):
                 continue
-            if self.source_config.classificationFilterPattern and self.filter_classifications(table):
+            if has_classification_filter and self.filter_classifications(table):
                 continue
             if self._filter_views(table):
                 continue

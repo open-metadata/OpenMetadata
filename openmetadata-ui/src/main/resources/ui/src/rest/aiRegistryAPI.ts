@@ -19,6 +19,8 @@ import {
 } from '../constants/constants';
 import { SearchIndex } from '../enums/search.enum';
 import type { EntityReference } from '../generated/type/entityReference';
+import { getDomainFqnsWithAncestors } from '../utils/DomainFilterUtils';
+import { buildDomainFilter } from '../utils/elasticsearchQueryBuilder';
 import { getTermQuery } from '../utils/SearchPureUtils';
 import { searchQuery } from './searchAPI';
 
@@ -183,7 +185,8 @@ const registryReferenceFilter = (indices: SearchIndex[]) => {
 export const searchRegistryReferences = async (
   indices: SearchIndex[],
   query: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  domainFqns?: string[]
 ): Promise<EntityReference[]> => {
   const response = await searchQuery({
     searchIndex: indices,
@@ -197,7 +200,12 @@ export const searchRegistryReferences = async (
       'fullyQualifiedName',
       'entityType',
     ],
-    queryFilter: registryReferenceFilter(indices),
+    // A data product also accepts assets from the subdomains of its own domain,
+    // which the header's active domain filter would hide.
+    skipDomainFilter: Boolean(domainFqns),
+    queryFilter: domainFqns
+      ? buildDomainFilter(getDomainFqnsWithAncestors(domainFqns))
+      : registryReferenceFilter(indices),
     signal,
   });
 
@@ -252,5 +260,8 @@ export async function setRegistryFollowing(
   }
 }
 
-export const voteOnRegistrySkill = (id: string, vote: QueryVote) =>
-  APIClient.put(`${collections.aiSkill}/${id}/vote`, vote);
+export const voteOnRegistryAsset = (
+  type: RegistryAssetType,
+  id: string,
+  vote: QueryVote
+) => APIClient.put(`${collections[type]}/${id}/vote`, vote);
