@@ -1,7 +1,7 @@
 # Looker time groups use generated field names for columns and lineage
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-01 (initial) · v2 2026-12-21 (lineage matches field names only; typed references; untyped groups are time groups)
+- **Revisions:** v1 2026-12-01 (initial) · v2 2026-12-21 (lineage matches field names only; typed references; untyped groups are time groups) · v3 2026-12-23 (declared fields keep their names)
 - **Deciders:** Looker connector contributors (open-metadata/OpenMetadata#39496)
 - **Guard:** `ingestion/tests/unit/topology/dashboard/test_looker_column_lineage.py`,
   `ingestion/tests/unit/topology/dashboard/test_looker_measures.py`
@@ -46,3 +46,12 @@ the view → Explore edge.
 - In a view that `extends` another, a time or untyped group that does not state its own `timeframes`
   and `sql` may inherit them (and its type), and the connector does not resolve `extends`, so the group
   is skipped rather than guessed. `timeframes: []` counts as stated: it selects Looker's defaults.
+
+## Amendment (v3, 2026-12-23)
+
+A generated field can still share a name with another field: a `yesno` timeframe takes the bare group
+name, and a dimension or measure can be called `<group>_<timeframe>`. Two columns with one name get the
+whole view data model rejected.
+
+- A generated field whose name a dimension, a measure or an earlier generated field already has is
+  skipped, with a debug log. The field declared in LookML keeps its column and its lineage.

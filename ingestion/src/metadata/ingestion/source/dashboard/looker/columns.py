@@ -171,6 +171,8 @@ def _(model: LookmlModelExplore) -> list[LookmlModelExploreField]:
 @get_model_fields.register
 def _(model: LookMlView) -> list[LookMlField]:
     fields = list(model.dimensions or [])
+    # OpenMetadata rejects a whole data model with duplicate column names, so declared fields keep theirs.
+    taken = {field.name for field in (*fields, *(model.measures or []))}
     extends_a_view = any(model.extends__all or [])
     for group in model.dimension_groups or []:
         if extends_a_view and group.type in (None, "time") and (group.timeframes is None or not group.sql):
@@ -183,6 +185,10 @@ def _(model: LookMlView) -> list[LookMlField]:
         for timeframe in dict.fromkeys(group.timeframes or DEFAULT_TIMEFRAMES):
             # Looker addresses the yesno timeframe by the group name without a suffix.
             name = group.name if timeframe == "yesno" else f"{group.name}_{timeframe}"
+            if name in taken:
+                logger.debug("Skipping [%s] in view [%s]: name already used", name, model.name)
+                continue
+            taken.add(name)
             label = group.label or group.name.replace("_", " ").title()
             if timeframe != "yesno":
                 suffix = timeframe.replace("_", " ").title().replace(" Of ", " of ")

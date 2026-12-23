@@ -173,6 +173,40 @@ view: orders {{
     }
 
 
+def test_yesno_timeframe_does_not_duplicate_a_dimension_of_the_same_name(looker_source: LookerSource) -> None:
+    view = _parse_view(
+        """
+view: orders {
+  dimension: published { type: yesno sql: ${TABLE}.is_published ;; }
+  dimension_group: published {
+    type: time
+    timeframes: [date, yesno]
+    sql: ${TABLE}.published_at ;;
+  }
+}
+"""
+    )
+
+    assert [model_str(column.name) for column in get_columns_from_model(view)] == ["published", "published_date"]
+    assert set(looker_source._extract_column_lineage(view)) == {
+        ("is_published", "published"),
+        ("published_at", "published_date"),
+    }
+
+
+def test_generated_time_field_does_not_duplicate_a_measure_of_the_same_name() -> None:
+    view = LookMlView(
+        name="orders",
+        dimension_groups=[LookMlField(name="created", type="time", timeframes=["date", "month"])],
+        measures=[LookMlField(name="created_date", type="count")],
+    )
+
+    assert [(model_str(column.name), column.dataType) for column in get_columns_from_model(view)] == [
+        ("created_month", DataType.DATE),
+        ("created_date", DataType.NUMBER),
+    ]
+
+
 @pytest.mark.parametrize(
     ("lookml", "expected_columns", "expected_lineage"),
     [
