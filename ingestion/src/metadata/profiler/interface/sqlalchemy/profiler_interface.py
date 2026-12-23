@@ -549,6 +549,13 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
                             }
                         )
                 except concurrent.futures.TimeoutError as exc:
+                    if requested_type == MetricTypes.System and self.stage_system_profiles:
+                        system_failed = True
+                        self.status.failed_profiler(
+                            f"System profile staging timed out after {self.timeout_seconds} seconds",
+                            traceback.format_exc(),
+                        )
+                        continue
                     pool.shutdown39(wait=True, cancel_futures=True)
                     logger.debug(traceback.format_exc())
                     logger.error(f"Operation was cancelled due to TimeoutError - {exc}")

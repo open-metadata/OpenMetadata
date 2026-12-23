@@ -2741,17 +2741,16 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     http.executeForString(HttpMethod.PUT, path + "/0", first);
     http.executeForString(HttpMethod.PUT, path + "/2", last);
 
-    String complete = path + "/complete?batchCount=3";
     OpenMetadataException missing =
         assertThrows(
             OpenMetadataException.class,
-            () -> http.executeForString(HttpMethod.PUT, complete, null));
+            () -> http.executeForString(HttpMethod.PUT, path + "/complete?batchCount=2", null));
     assertEquals(400, missing.getStatusCode());
     List<SystemProfile> interrupted = listSystemProfiles(client, fqn);
     assertEquals(1, interrupted.size());
     assertEventRowsAffected(interrupted, timestamp, DmlOperationType.INSERT, 42);
 
-    http.executeForString(HttpMethod.PUT, path + "/0", first);
+    String complete = path + "/complete?batchCount=3";
     http.executeForString(
         HttpMethod.PUT, path + "/1", List.of(systemEvent(timestamp, DmlOperationType.UPDATE, 5)));
     try (var pool = Executors.newFixedThreadPool(2)) {

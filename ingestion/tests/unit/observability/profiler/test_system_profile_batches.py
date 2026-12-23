@@ -8,6 +8,7 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
+import time
 from datetime import datetime, timezone
 from json import loads
 from types import SimpleNamespace
@@ -55,7 +56,7 @@ class Dataset:
     __tablename__ = "foo"
 
 
-def profile(client, events, sink_type="metadata-rest"):
+def profile(client, events, sink_type="metadata-rest", *, thread_count=1, timeout_seconds=43200):
     class SourceInterface(SQAProfilerInterface):
         def get_columns(self):
             return []
@@ -82,7 +83,15 @@ def profile(client, events, sink_type="metadata-rest"):
         sample_query=None,
         _sample_config=None,
     )
-    interface = SourceInterface(SQLiteConnection(), client, client.table, None, sampler, thread_count=1)
+    interface = SourceInterface(
+        SQLiteConnection(),
+        client,
+        client.table,
+        None,
+        sampler,
+        thread_count=thread_count,
+        timeout_seconds=timeout_seconds,
+    )
     source = SimpleNamespace(
         interface=interface,
         get_profiler_runner=lambda *_: Profiler(System, RowCount, profiler_interface=interface),
@@ -165,6 +174,26 @@ def test_failed_batch_stops_scan_and_replay_starts_at_zero(base_table, response_
     assert not profile(replay, events(1003))
     assert [row for batch in replay.batches for row in batch] == list(events(1003))
     assert replay.completed == [3]
+
+
+def test_late_batch_is_not_published_and_preserves_ordinary_profile(base_table):
+    client = ProfileClient(base_table)
+    put = client.put
+
+    def slow_batch(path, **kwargs):
+        if path.endswith("/0"):
+            time.sleep(1.25)
+        return put(path, **kwargs)
+
+    client.put = slow_batch
+    failures = profile(client, list(events(1)), thread_count=2, timeout_seconds=1)
+    assert "system" in failures[0].error.lower()
+    assert "timed out" in failures[0].error
+    assert client.batches == [list(events(1))]
+    assert not client.completed
+    assert len(client.table_writes) == 1
+    assert client.table_writes[0]["tableProfile"]["rowCount"] == 1
+    assert not client.table_writes[0].get("systemProfile")
 
 
 @pytest.mark.parametrize("collected", [0, 501])
