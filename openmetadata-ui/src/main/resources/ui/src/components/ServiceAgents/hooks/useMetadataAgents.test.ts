@@ -473,10 +473,10 @@ describe('classification status reconciliation', () => {
     expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      await jest.advanceTimersByTimeAsync(5_000);
+      await jest.advanceTimersByTimeAsync(10_000);
     });
 
-    expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(3);
+    expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(4);
     expect(result.current.agents[0]).toMatchObject({
       status: 'none',
       assets: 100,
@@ -516,6 +516,32 @@ describe('classification status reconciliation', () => {
       });
     }
   );
+
+  it('recovers the final verdict when the status row becomes readable after three seconds', async () => {
+    jest.useFakeTimers();
+    mockGetIngestionPipelineByFqn.mockResolvedValue(pipeline());
+    const { result } = renderAgentsHook([pipeline()]);
+
+    await act(async () => {
+      emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+      await jest.advanceTimersByTimeAsync(3_000);
+    });
+
+    expect(result.current.agents[0].status).toBe('none');
+
+    mockGetIngestionPipelineByFqn.mockResolvedValue(
+      pipeline('run-1', PipelineState.PartialSuccess, 97)
+    );
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(2_000);
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'success',
+      assets: 97,
+      recentRuns: [{ id: 'run-1', status: 'partial' }],
+    });
+  });
 
   it('stops retrying completion when a replacement starts with the same run ID', async () => {
     jest.useFakeTimers();

@@ -1,7 +1,7 @@
 # Auto Classification resumes from completed table checkpoints
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-17 (initial) · v2 2026-12-22 (UI run history and replacement status) · v3 2026-12-22 (table-only API and shared status handling) · v4 2026-12-22 (live table totals) · v5 2026-12-22 (terminal result handoff)
+- **Revisions:** v1 2026-12-17 (initial) · v2 2026-12-22 (UI run history and replacement status) · v3 2026-12-22 (table-only API and shared status handling) · v4 2026-12-22 (live table totals) · v5 2026-12-22 (terminal result handoff) · v6 2026-12-23 (terminal status retry)
 - **Deciders:** #39688 implementation owner
 - **Guard:** `IngestionPipelineCheckpointIT`, `test_classification_workflow.py`, `MetadataAgentsView.browser.test.tsx`, and `useMetadataAgents.test.ts`
 - **Related:** [#39688](https://github.com/open-metadata/OpenMetadata/issues/39688), [#39690](https://github.com/open-metadata/OpenMetadata/pull/39690)
@@ -100,3 +100,10 @@ When that row appears first, the UI resumes using the parent status list. A succ
 can hand off the view sooner. Runner timestamps cannot reliably order runs across hosts.
 A parent refresh whose list starts with a different run can leave the earlier run visible if
 the stream missed the successor. A page reload rebuilds the view from the persisted status list.
+
+## Amendment (v6, 2026-12-23)
+
+After `PIPELINE_COMPLETE`, the classification card requests the saved verdict. If the current
+attempt is still unconfirmed, it retries after 500 ms, then 1,500 ms, then 3,000 ms. Each delay
+starts after the preceding read settles. The last retry covers brief outages beyond the first
+two delays. If no read confirms the verdict, a later refresh can still reconcile it.

@@ -49,7 +49,7 @@ interface LastRunEvent {
 }
 
 const RUN_HISTORY_LIMIT = 100;
-const COMPLETION_STATUS_RETRY_DELAYS_MS = [500, 1500];
+const COMPLETION_STATUS_RETRY_DELAYS_MS = [500, 1500, 3000];
 const TERMINAL_PIPELINE_STATES = new Set([
   PipelineState.Success,
   PipelineState.PartialSuccess,
