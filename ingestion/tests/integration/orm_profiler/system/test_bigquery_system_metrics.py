@@ -96,12 +96,11 @@ def test_system_metrics_query_cost(days, monkeypatch, record_property):
     window = SystemMetricsWindow.for_run(datetime.now(timezone.utc), days)
     with Client(project=project, location=location) as client:
         query_and_wait = client.query_and_wait
-        bytes_processed = None
+        iterators = []
 
         def measure_query(*args, **kwargs):
-            nonlocal bytes_processed
             rows = query_and_wait(*args, **kwargs)
-            bytes_processed = rows.total_bytes_processed
+            iterators.append(rows)
             return rows
 
         monkeypatch.setattr(client, "query_and_wait", measure_query)
@@ -113,6 +112,8 @@ def test_system_metrics_query_cost(days, monkeypatch, record_property):
                 count = sum(1 for _ in rows)
                 record_property("elapsed_seconds", perf_counter() - started)
                 record_property("profile_bins", count)
+                assert len(iterators) == 1, "Expected one BigQuery execution per table"
+                bytes_processed = iterators[0].total_bytes_processed
                 assert bytes_processed is not None, "BigQuery did not report bytes processed"
                 record_property("bytes_processed", bytes_processed)
                 assert count > 0, "Select a table with recent successful DML in the configured project and region"
