@@ -19,6 +19,9 @@ import {
 import { EntityField } from '../../../constants/Feeds.constants';
 import { EntityType, FqnPart } from '../../../enums/entity.enum';
 import { TagSource } from '../../../generated/type/tagLabel';
+import { getFieldThreadElement } from '../../../utils/FeedElementUtils';
+import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
+import { getRequestTagsPath } from '../../../utils/TaskNavigationUtils';
 import EntityTasks from './EntityTasks.component';
 import { EntityTasksProps } from './EntityTasks.interface';
 
@@ -45,6 +48,7 @@ const mockProps: EntityTasksProps = {
 };
 
 jest.mock('../../../utils/TaskFieldUtils', () => ({
+  ...jest.requireActual('../../../utils/TaskFieldUtils'),
   getEntityTaskDetails: jest.fn().mockReturnValue({
     fqnPart: FqnPart.NestedColumn,
     entityField: EntityField.COLUMNS,
@@ -237,5 +241,67 @@ describe('Entity Task component', () => {
       mode: TaskRequestMode.Request,
     });
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  describe('API endpoint schema field', () => {
+    const apiEndpointFqn = 'api_service.collection.orders';
+    const apiProps: EntityTasksProps = {
+      ...mockProps,
+      data: { fqn: `${apiEndpointFqn}.responseSchema.default.name` },
+      entityFqn: apiEndpointFqn,
+      entityType: EntityType.API_ENDPOINT,
+    };
+
+    beforeEach(() => {
+      (getPartialNameFromTableFQN as jest.Mock).mockReturnValue(
+        'responseSchema.default.name'
+      );
+    });
+
+    afterEach(() => {
+      (getPartialNameFromTableFQN as jest.Mock).mockReturnValue('test');
+    });
+
+    it('requests the description under the schema the field sits in', async () => {
+      render(
+        <EntityTasks {...apiProps} entityTaskType={EntityField.DESCRIPTION} />
+      );
+
+      await act(async () => {
+        fireEvent.click(await screen.findByTestId('task-element'));
+      });
+
+      expect(mockOpenTaskRequest).toHaveBeenCalledWith({
+        kind: TaskRequestKind.Description,
+        mode: TaskRequestMode.Request,
+        entityType: EntityType.API_ENDPOINT,
+        entityFqn: apiEndpointFqn,
+        field: 'responseSchema.schemaFields',
+        value: '"default.name"',
+      });
+      expect(getFieldThreadElement).toHaveBeenCalledWith(
+        apiProps.onThreadLinkSelect,
+        EntityType.API_ENDPOINT,
+        apiEndpointFqn,
+        '"responseSchema.default.name"',
+        EntityField.COLUMNS,
+        EntityField.DESCRIPTION
+      );
+    });
+
+    it('requests tags under the schema the field sits in', async () => {
+      render(<EntityTasks {...apiProps} />);
+
+      await act(async () => {
+        fireEvent.click(await screen.findByTestId('task-element'));
+      });
+
+      expect(getRequestTagsPath).toHaveBeenCalledWith(
+        EntityType.API_ENDPOINT,
+        apiEndpointFqn,
+        'responseSchema.schemaFields',
+        '"default.name"'
+      );
+    });
   });
 });

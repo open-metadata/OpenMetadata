@@ -12,6 +12,7 @@
  */
 import {
   buildTaskFieldPath,
+  getTaskFieldContainer,
   getTaskFieldName,
   parseTaskFieldPath,
 } from './TaskFieldPathUtils';
@@ -83,5 +84,17 @@ describe('getTaskFieldName', () => {
       'profile.child'
     );
     expect(getTaskFieldName('description')).toBe('');
+  });
+});
+
+describe('getTaskFieldContainer', () => {
+  it.each([
+    ['requestSchema', 'requestSchema.schemaFields'],
+    ['messageSchema', 'messageSchema.schemaFields'],
+    ['columns', undefined],
+    ['constructor', undefined],
+    [undefined, undefined],
+  ])('resolves %s to %s', (field, container) => {
+    expect(getTaskFieldContainer(field)).toBe(container);
   });
 });

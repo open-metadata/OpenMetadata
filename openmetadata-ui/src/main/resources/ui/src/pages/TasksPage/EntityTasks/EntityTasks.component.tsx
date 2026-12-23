@@ -22,13 +22,16 @@ import {
   TaskRequestMode,
 } from '../../../components/TaskRequestDrawer/TaskRequestDrawer.interface';
 import { useTaskRequestDrawer } from '../../../components/TaskRequestDrawer/useTaskRequestDrawer';
-import { FQN_SEPARATOR_CHAR } from '../../../constants/char.constants';
 import { ENTITY_TASKS_TOOLTIP } from '../../../constants/entity.constants';
 import { EntityField } from '../../../constants/Feeds.constants';
 import { TagSource } from '../../../generated/type/tagLabel';
 import { getFieldThreadElement } from '../../../utils/FeedElementUtils';
 import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
-import { getEntityTaskDetails } from '../../../utils/TaskFieldUtils';
+import {
+  getEntityTaskDetails,
+  getEntityTaskTarget,
+  quoteTaskFieldName,
+} from '../../../utils/TaskFieldUtils';
 import {
   getRequestTagsPath,
   getUpdateTagsPath,
@@ -52,13 +55,15 @@ const EntityTasks = ({
     [entityType]
   );
 
-  const columnName = useMemo(() => {
-    const columnName = getPartialNameFromTableFQN(data.fqn ?? '', fqnPart);
-
-    return columnName.includes(FQN_SEPARATOR_CHAR)
-      ? `"${columnName}"`
-      : columnName;
-  }, [data.fqn]);
+  const fieldName = useMemo(
+    () => getPartialNameFromTableFQN(data.fqn ?? '', fqnPart),
+    [data.fqn, fqnPart]
+  );
+  const columnName = quoteTaskFieldName(fieldName);
+  const taskTarget = useMemo(
+    () => getEntityTaskTarget(entityType, fieldName),
+    [entityType, fieldName]
+  );
 
   const handleTask = (hasData: boolean) => {
     if (entityTaskType === EntityField.DESCRIPTION) {
@@ -67,16 +72,16 @@ const EntityTasks = ({
         mode: hasData ? TaskRequestMode.Update : TaskRequestMode.Request,
         entityType,
         entityFqn,
-        field: entityField,
-        value: columnName,
+        field: taskTarget.field,
+        value: taskTarget.value,
       });
     } else {
       navigate(
         (hasData ? getUpdateTagsPath : getRequestTagsPath)(
           entityType,
           entityFqn,
-          entityField,
-          columnName
+          taskTarget.field,
+          taskTarget.value
         )
       );
     }
