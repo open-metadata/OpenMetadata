@@ -12,7 +12,7 @@
  */
 
 import { ObjectFieldTemplatePropertyType } from '@rjsf/utils';
-import { cloneDeep, isString } from 'lodash';
+import { cloneDeep, isEmpty, isPlainObject, isString } from 'lodash';
 import { Children, isValidElement, ReactNode } from 'react';
 
 export function escapeBackwardSlashChar<T>(formData: T): T {
@@ -121,6 +121,87 @@ export function formatFormDataForRender<T extends object>(formData: T): T {
 
   return formData;
 }
+
+/**
+ * Puts back, as `undefined`, each field the user cleared that RJSF 6 left out of
+ * the submitted data. RJSF 5 kept a cleared field as an `undefined` key, and
+ * callers that spread the stored entity under the submitted data rely on that
+ * key to replace the stored value. Without it a cleared secret keeps its stored
+ * value. `state` is the form data the form last reported on change.
+ */
+export const restoreClearedFields = <T>(submitted: T, state: unknown): T => {
+  if (!isPlainObject(state)) {
+    return submitted;
+  }
+  const result: Record<string, unknown> = isPlainObject(submitted)
+    ? { ...(submitted as Record<string, unknown>) }
+    : {};
+
+  const restoreField = (key: string, value: unknown) => {
+    if (value === undefined && !(key in result)) {
+      result[key] = undefined;
+    } else if (isPlainObject(value) && isPlainObject(result[key])) {
+      result[key] = restoreClearedFields(result[key], value);
+    } else if (isPlainObject(value) && result[key] === undefined) {
+      // RJSF also drops an object that the clear left empty.
+      const restored = restoreClearedFields({}, value);
+      if (!isEmpty(restored)) {
+        result[key] = restored;
+      }
+    }
+  };
+
+  Object.entries(state as object).forEach(([key, value]) =>
+    restoreField(key, value)
+  );
+
+  return result as T;
+};
+
+const declaresTypeValue = (option: unknown): boolean => {
+  const type = (option as { properties?: { type?: Record<string, unknown> } })
+    ?.properties?.type;
+
+  return (
+    type?.const !== undefined ||
+    (Array.isArray(type?.enum) && type.enum.length === 1)
+  );
+};
+
+/**
+ * Marks `type` as the discriminator of each `oneOf` whose options name
+ * themselves by a single `type` value, as connection options do
+ * (`"type": { "enum": ["Mysql"] }`). RJSF 6 otherwise picks an option by which
+ * relaxed option the data validates against, and a loose option such as the
+ * Superset API connection can win over the one the user picked. `omitExtraData`
+ * then strips the picked option's fields. Ajv ignores the keyword
+ * (`discriminator: false`), so validation does not change.
+ */
+export const withTypeDiscriminators = <T>(schema: T): T => {
+  if (Array.isArray(schema)) {
+    return schema.map(withTypeDiscriminators) as T;
+  }
+  if (!isPlainObject(schema)) {
+    return schema;
+  }
+  const result = Object.fromEntries(
+    Object.entries(schema as Record<string, unknown>).map(([key, value]) => [
+      key,
+      withTypeDiscriminators(value),
+    ])
+  );
+  const options = result.oneOf;
+  const isTypeDiscriminated =
+    Array.isArray(options) &&
+    options.filter(declaresTypeValue).length > 1 &&
+    result.discriminator === undefined;
+
+  return (
+    isTypeDiscriminated
+      ? { ...result, discriminator: { propertyName: 'type' } }
+      : result
+  ) as T;
+};
 
 export const hasHiddenClassName = (className?: unknown): boolean =>
   typeof className === 'string' &&

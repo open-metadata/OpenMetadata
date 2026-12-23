@@ -16,10 +16,13 @@ import Form, { getDefaultRegistry, IChangeEvent } from '@rjsf/core';
 import { FieldProps } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
 import { noop } from 'lodash';
-import { forwardRef, useEffect, useMemo, useState } from 'react';
+import { FormEvent, forwardRef, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { transformErrors } from '../../../utils/formPureUtils';
-import { formatFormDataForRender } from '../../../utils/JSONSchemaFormUtils';
+import {
+  formatFormDataForRender,
+  restoreClearedFields,
+} from '../../../utils/JSONSchemaFormUtils';
 import CoreArrayField from './fields/CoreArrayField';
 import CoreBooleanField from './fields/CoreBooleanField';
 import CoreEnumMultiSelectField from './fields/CoreEnumMultiSelectField';
@@ -146,6 +149,14 @@ const FormBuilderV1 = forwardRef<Form, FormBuilderV1Props>(
       props.onChange?.(e);
     };
 
+    // RJSF 6 leaves a cleared field out of the submitted data; keep it, as RJSF 5
+    // did, so callers can tell a cleared field from one the form never had.
+    const handleSubmit = (e: IChangeEvent, event: FormEvent<HTMLFormElement>) =>
+      onSubmit?.(
+        { ...e, formData: restoreClearedFields(e.formData, localFormData) },
+        event
+      );
+
     const isSubmitting = status === 'waiting';
 
     const mergedFields = useMemo(
@@ -215,7 +226,7 @@ const FormBuilderV1 = forwardRef<Form, FormBuilderV1Props>(
           validator={props.validator ?? validator}
           widgets={mergedWidgets}
           onChange={handleFormChange}
-          onSubmit={onSubmit}>
+          onSubmit={handleSubmit}>
           {children}
           {/* When hideFooter is true, the parent card renders the footer to span full width
            * and keep the card's bottom border-radius visible during scroll. */}

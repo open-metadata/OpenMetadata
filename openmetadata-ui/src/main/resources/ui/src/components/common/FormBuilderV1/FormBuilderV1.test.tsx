@@ -92,6 +92,8 @@ jest.mock('../../../utils/JSONSchemaFormUtils', () => ({
   formatFormDataForRender: jest.fn((...args) =>
     mockFormatFormDataForRender(...args)
   ),
+  restoreClearedFields: jest.requireActual('../../../utils/JSONSchemaFormUtils')
+    .restoreClearedFields,
 }));
 
 jest.mock('../../../utils/formUtils', () => ({
@@ -197,7 +199,8 @@ describe('FormBuilderV1', () => {
 
     fireEvent.submit(screen.getByTestId('rjsf-form'));
 
-    expect(onSubmit).toHaveBeenCalledWith({
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][0]).toEqual({
       formData: submittedFormData,
     });
   });

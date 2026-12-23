@@ -167,6 +167,9 @@ jest.mock('../../../../utils/SearchServiceUtils', () => ({
 jest.mock('../../../../utils/JSONSchemaFormUtils', () => ({
   formatFormDataForRender: jest.fn((data) => data),
   formatFormDataForSubmit: jest.fn(),
+  withTypeDiscriminators: jest.requireActual(
+    '../../../../utils/JSONSchemaFormUtils'
+  ).withTypeDiscriminators,
 }));
 
 jest.mock('../../../../utils/ServiceConnectionUtils', () => ({
