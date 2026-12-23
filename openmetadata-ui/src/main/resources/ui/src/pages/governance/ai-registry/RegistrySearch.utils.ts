@@ -20,6 +20,7 @@ import { DISPLAY_NAME_SORT_FIELD } from '../../../utils/EntitySortUtils';
 import {
   buildRegistryFilter,
   RegistryFilters,
+  registryIndexTypes,
   RegistryRow,
   RegistrySort,
 } from './RegistryBrowse.utils';
@@ -92,9 +93,9 @@ export const fetchRegistryPage = async (
   sort: RegistrySort,
   signal: AbortSignal
 ) => {
-  const indexType = filters.type === 'agent' ? 'aiApplication' : filters.type;
+  const indexTypes = registryIndexTypes(filters.type);
   const indexes = AI_REGISTRY_ASSETS.filter(
-    (asset) => !indexType || asset.entityType === indexType
+    (asset) => !indexTypes.size || indexTypes.has(asset.entityType)
   ).map((asset) => asset.searchIndex);
   const response = await searchQuery({
     searchIndex: indexes,

@@ -269,6 +269,35 @@ it('titles the AI-mode registry once in its page header with search, Add and sor
     .toHaveTextContent('view=board');
 });
 
+it('filters by several statuses and asset types at once', async () => {
+  const skill = { ...named('triage', 1), entityType: 'aiSkill' };
+  const queries = serveSearch('aiSkill', [skill]);
+  await renderApp('/ai-registry');
+
+  await page.getByRole('button', { name: 'All Statuses' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Draft' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Rejected' }).click();
+
+  await expect
+    .element(page.getByTestId('__location'))
+    .toHaveTextContent('status=Draft&status=Rejected');
+  await expect
+    .poll(() => queries.at(-1)?.searchParams.get('query_filter') ?? '')
+    .toMatch(/Draft.*Rejected/);
+
+  await userEvent.keyboard('{Escape}');
+  await page.getByRole('button', { name: 'All Asset Types' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'AI Skill' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'LLM Model' }).click();
+
+  await expect
+    .element(page.getByTestId('__location'))
+    .toHaveTextContent('type=aiSkill&type=llmModel');
+  await expect
+    .element(page.getByRole('button', { name: '2 selected' }).first())
+    .toBeVisible();
+});
+
 it('keeps the search, filters, view controls and card links usable on a phone', async () => {
   const { innerWidth, innerHeight } = window;
   onTestFinished(() => page.viewport(innerWidth, innerHeight));
@@ -453,13 +482,13 @@ it('shows the saved instructions, applications and data for each skill version',
 
   await expect.element(page.getByText(prior.instructions)).toBeVisible();
   await expect
-    .element(page.getByRole('link', { name: 'warehouse.sales.archived_table' }))
+    .element(page.getByRole('link', { name: 'archived_table' }))
     .toHaveAttribute('href', '/table/warehouse.sales.archived_table');
   await expect
     .element(page.getByRole('link', { name: 'Archived app' }))
     .toBeVisible();
   await expect
-    .element(page.getByRole('link', { name: 'warehouse.sales.current_table' }))
+    .element(page.getByRole('link', { name: 'current_table' }))
     .not.toBeInTheDocument();
   await expect
     .element(page.getByText('Read-only', { exact: true }))
@@ -471,7 +500,7 @@ it('shows the saved instructions, applications and data for each skill version',
   await page.getByRole('button', { name: 'Back to latest' }).click();
 
   await expect
-    .element(page.getByRole('link', { name: 'warehouse.sales.current_table' }))
+    .element(page.getByRole('link', { name: 'current_table' }))
     .toBeVisible();
   await expect
     .element(page.getByRole('link', { name: 'Current app' }))
@@ -725,9 +754,7 @@ it('shows referenced assets in the skill definition and consuming applications i
     .element(page.getByText('Data referenced', { exact: true }))
     .toBeVisible();
   await expect
-    .element(
-      page.getByRole('link', { name: table.fullyQualifiedName, exact: true })
-    )
+    .element(page.getByRole('link', { name: table.name, exact: true }))
     .toHaveAttribute('href', '/table/warehouse.sales.orders');
   await expect
     .element(page.getByText('Loaded by', { exact: true }))
@@ -742,9 +769,14 @@ it('shows referenced assets in the skill definition and consuming applications i
 
     await expect.element(field).toBeVisible();
     expect(field.element().closest('dt')?.nextElementSibling?.textContent).toBe(
-      'None'
+      'Add'
     );
   }
+  await page.getByRole('button', { name: 'Add Data referenced' }).click();
+
+  await expect.element(page.getByRole('dialog')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Cancel' }).click();
   await page.getByRole('tab', { name: 'Used By' }).click();
 
   await expect

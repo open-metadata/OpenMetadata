@@ -13,18 +13,67 @@
 
 import type { BadgeColors } from '@openmetadata/ui-core-components';
 import {
+  Activity,
+  ArrowDown,
+  ArrowUp,
+  BarChart01,
+  BookOpen01,
+  Building07,
+  CheckCircle,
+  ClipboardCheck,
+  Clock,
+  Code01,
   CpuChip01,
+  Cube01,
+  Database01,
+  DollarBag,
+  File02,
+  File06,
+  FileCode01,
+  GitBranch01,
+  Globe01,
+  Hash02,
+  Hourglass01,
+  Key01,
+  LayersThree01,
+  Map01,
+  MarkerPin01,
   MessageTextSquare01,
   MlModel,
+  RefreshCw01,
+  Rocket02,
   Server01,
+  Settings01,
+  Shield01,
   Sparkle,
   Stars01,
+  SwitchHorizontal01,
+  Table,
+  Tag01,
+  Terminal,
+  Users01,
+  Zap,
 } from '@openmetadata/ui-core-components/icons';
 import { AI_REGISTRY_ASSETS } from '../../../constants/aiRegistry.constants';
 import type { RegistryAssetType } from '../../../rest/aiRegistryAPI';
 import { classifyApplication } from './RegistryBrowse.utils';
 
 import { getEntityStatusBadgeConfig } from '../../../utils/EntityStatusUtils';
+
+// One colour per kind of information, so a field looks the same on every asset type.
+// Teal and cyan have no utility colour that adapts to dark mode, so their dark colours are set here.
+const TONES = {
+  blue: 'tw:bg-utility-blue-50 tw:text-utility-blue-700',
+  purple: 'tw:bg-utility-purple-50 tw:text-utility-purple-700',
+  indigo: 'tw:bg-utility-indigo-50 tw:text-utility-indigo-700',
+  orange: 'tw:bg-utility-orange-50 tw:text-utility-orange-700',
+  yellow: 'tw:bg-utility-yellow-50 tw:text-utility-yellow-700',
+  teal: 'tw:bg-teal-50 tw:text-teal-700 tw:[.dark-mode_&]:bg-teal-950 tw:[.dark-mode_&]:text-teal-300',
+  cyan: 'tw:bg-cyan-50 tw:text-cyan-700 tw:[.dark-mode_&]:bg-cyan-950 tw:[.dark-mode_&]:text-cyan-300',
+  fuchsia: 'tw:bg-utility-fuchsia-50 tw:text-utility-fuchsia-700',
+  pink: 'tw:bg-utility-pink-50 tw:text-utility-pink-700',
+  gray: 'tw:bg-tertiary tw:text-fg-tertiary',
+};
 
 export const REGISTRY_TYPE_STYLES = {
   aiApplication: {
@@ -37,7 +86,7 @@ export const REGISTRY_TYPE_STYLES = {
   },
   llmModel: {
     icon: MlModel,
-    className: 'tw:bg-utility-purple-50 tw:text-utility-purple-700',
+    className: TONES.purple,
   },
   mcpServer: {
     icon: Server01,
@@ -45,7 +94,7 @@ export const REGISTRY_TYPE_STYLES = {
   },
   promptTemplate: {
     icon: MessageTextSquare01,
-    className: 'tw:bg-utility-purple-50 tw:text-utility-purple-700',
+    className: TONES.purple,
   },
   aiSkill: {
     icon: Stars01,
@@ -179,7 +228,67 @@ export const REGISTRY_TABLE_STYLES = {
 export const REGISTRY_TABLE_PILL =
   'tw:px-2.25 tw:py-0.75 tw:font-medium tw:leading-4.5';
 
-export const REGISTRY_FILTER_TRIGGER =
-  'tw:min-h-9 tw:max-w-full tw:gap-2 tw:px-2.75 tw:py-0 tw:text-[13px] tw:font-medium tw:[&_[data-text]]:px-0 tw:*:data-icon:size-3.5! ' +
-  'tw:@max-[16rem]:gap-1.5 tw:@max-[16rem]:px-2 tw:@max-[16rem]:*:data-[icon=trailing]:shrink ' +
-  'tw:@max-[16rem]:[&_[data-text]]:text-start tw:@max-[16rem]:[&_[data-text]]:leading-tight tw:@max-[16rem]:[&_[data-text]]:whitespace-normal';
+type FieldStyle = { icon: typeof CpuChip01; className: string };
+const style = (icon: FieldStyle['icon'], tone: keyof typeof TONES) => ({
+  icon,
+  className: TONES[tone],
+});
+
+export const REGISTRY_FIELD_FALLBACK_STYLE = style(Hash02, 'gray');
+
+// Keyed by row label.
+export const REGISTRY_FIELD_STYLES: Record<string, FieldStyle> = {
+  'label.application-type': style(CpuChip01, 'blue'),
+  'label.framework': style(LayersThree01, 'indigo'),
+  'label.last-run': style(Clock, 'orange'),
+  'label.source-code': style(GitBranch01, 'fuchsia'),
+  'label.deployment': style(Globe01, 'teal'),
+  'label.documentation': style(BookOpen01, 'pink'),
+  'label.test-suite-plural': style(ClipboardCheck, 'teal'),
+  'label.prompt-templates': REGISTRY_TYPE_STYLES.promptTemplate,
+  'label.mcp-servers': REGISTRY_TYPE_STYLES.mcpServer,
+  'label.tool-plural': REGISTRY_TYPE_STYLES.aiSkill,
+  'label.knowledge-base-plural': style(BookOpen01, 'cyan'),
+  'label.data-sources': style(Database01, 'yellow'),
+  'label.upstream': REGISTRY_TYPE_STYLES.aiApplication,
+  'label.downstream': REGISTRY_TYPE_STYLES.aiApplication,
+  'label.model-type': style(MlModel, 'purple'),
+  'label.base-model': style(Cube01, 'indigo'),
+  'label.provider': style(Building07, 'orange'),
+  'label.provider-model-id': style(Hash02, 'yellow'),
+  'label.version': style(Tag01, 'yellow'),
+  'label.llm-service': style(Server01, 'purple'),
+  'label.capabilities': style(Zap, 'purple'),
+  'label.deployment-type': style(Rocket02, 'teal'),
+  'label.region': style(MarkerPin01, 'blue'),
+  'label.availability-zone-plural': style(Map01, 'teal'),
+  'label.endpoint': style(Globe01, 'cyan'),
+  'label.input-cost-per-1k-tokens': style(ArrowDown, 'blue'),
+  'label.output-cost-per-1k-tokens': style(ArrowUp, 'purple'),
+  'label.estimated-tokens-per-month': style(BarChart01, 'indigo'),
+  'label.estimated-cost-per-month': style(DollarBag, 'teal'),
+  'label.server-type': style(Server01, 'blue'),
+  'label.template-type': style(MessageTextSquare01, 'blue'),
+  'label.transport-type': style(SwitchHorizontal01, 'indigo'),
+  'label.protocol-version': style(FileCode01, 'yellow'),
+  'label.server-name': style(Terminal, 'teal'),
+  'label.repository': style(GitBranch01, 'fuchsia'),
+  'label.timeout': style(Hourglass01, 'orange'),
+  'label.retry-plural': style(RefreshCw01, 'cyan'),
+  'label.access': style(Key01, 'teal'),
+  'label.sensitivity': style(Shield01, 'pink'),
+  'label.call-plural': style(Activity, 'indigo'),
+  'label.success-rate': style(CheckCircle, 'teal'),
+  'label.user-plural': style(Users01, 'blue'),
+  'label.average-response-time': style(Clock, 'orange'),
+  'label.p95-response-time': style(Hourglass01, 'yellow'),
+  'label.parent': REGISTRY_TYPE_STYLES.promptTemplate,
+  'label.runtime': style(Terminal, 'blue'),
+  'label.license': style(File06, 'orange'),
+  'label.file-plural': style(File02, 'indigo'),
+  'label.source-revision': style(GitBranch01, 'yellow'),
+  'label.source': style(Code01, 'fuchsia'),
+  'label.allowed-tools': style(Settings01, 'purple'),
+  'label.data-referenced': style(Table, 'cyan'),
+  'label.loaded-by': REGISTRY_TYPE_STYLES.agent,
+};

@@ -69,15 +69,12 @@ export default function AIRegistryPage() {
   const view = registryView(params.get('view'));
   const sort = registrySort(params.get('sort'));
   const search = params.get('q') ?? '';
-  const setParam = (key: string, value?: string) => {
+  const setParam = (key: string, value?: string | string[]) => {
     setParams(
       (current) => {
         const next = new URLSearchParams(current);
-        if (value) {
-          next.set(key, value);
-        } else {
-          next.delete(key);
-        }
+        next.delete(key);
+        [value ?? []].flat().forEach((item) => item && next.append(key, item));
         if (key !== 'page' && key !== 'view' && key !== 'sort') {
           next.delete('page');
         }
@@ -87,7 +84,9 @@ export default function AIRegistryPage() {
       { replace: key === 'q' }
     );
   };
-  const filtered = Boolean(search || Object.values(filters).some(Boolean));
+  const filtered = Boolean(
+    search || Object.values(filters).some((values) => values?.length)
+  );
   const clear = () => setParams(view === 'table' ? {} : { view });
   const result = useQuery({
     queryKey: ['ai-registry-list', activeDomain, search, filters, page, sort],

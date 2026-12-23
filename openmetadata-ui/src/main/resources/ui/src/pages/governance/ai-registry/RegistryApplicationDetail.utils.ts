@@ -11,9 +11,19 @@
  *  limitations under the License.
  */
 
-import { AIApplication } from '../../../generated/entity/ai/aiApplication';
+import { capitalize, lowerCase } from 'lodash';
+import {
+  AIApplication,
+  Purpose,
+} from '../../../generated/entity/ai/aiApplication';
+import { EntityReference } from '../../../generated/type/entityReference';
 import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
-import { RegistryBlock, RegistrySection } from './RegistryDetail.types';
+import {
+  RegistryBlock,
+  RegistryRow,
+  RegistrySection,
+  RegistryValue,
+} from './RegistryDetail.types';
 
 export const percentage = (ratio?: number) =>
   ratio == null
@@ -67,6 +77,42 @@ function performanceBlocks(asset: AIApplication): RegistryBlock[] {
   return blocks;
 }
 
+const titleCase = (key: string) => capitalize(lowerCase(key));
+
+function modelRecords(asset: AIApplication): RegistryValue[][] {
+  const models = asset.modelConfigurations?.length
+    ? asset.modelConfigurations
+    : [];
+  if (!models.length && asset.primaryModel) {
+    models.push({ model: asset.primaryModel, purpose: Purpose.Primary });
+  }
+
+  return models.map((c) => [
+    [c.model],
+    titleCase(c.purpose),
+    Object.entries(c.parameters ?? {}).map(
+      ([key, value]) =>
+        `${titleCase(key)} ${
+          typeof value === 'number' ? value.toLocaleString() : value
+        }`
+    ),
+  ]);
+}
+
+function relatedRows(asset: AIApplication): RegistryRow[] {
+  const rows: [string, EntityReference[] | undefined][] = [
+    ['label.prompt-templates', asset.promptTemplates],
+    ['label.mcp-servers', asset.mcpServers],
+    ['label.tool-plural', asset.tools],
+    ['label.knowledge-base-plural', asset.knowledgeBases],
+    ['label.data-sources', asset.dataSources],
+    ['label.upstream', asset.upstreamApplications],
+    ['label.downstream', asset.downstreamApplications],
+  ];
+
+  return rows.map(([label, value]) => [label, value ?? []]);
+}
+
 export function applicationSections(asset: AIApplication): RegistrySection[] {
   const { framework } = asset;
 
@@ -77,9 +123,15 @@ export function applicationSections(asset: AIApplication): RegistrySection[] {
       blocks: [
         {
           title: 'label.application',
+          layout: 'fields',
+          rowEditors: {
+            'label.application-type': 'applicationType',
+            'label.framework': 'framework.name',
+            'label.source-code': 'sourceCode',
+            'label.deployment': 'deploymentUrl',
+          },
           rows: [
             ['label.application-type', asset.applicationType],
-            ['label.stage', asset.developmentStage],
             [
               'label.framework',
               [
@@ -89,42 +141,33 @@ export function applicationSections(asset: AIApplication): RegistrySection[] {
                 .filter(Boolean)
                 .join(' · '),
             ],
-            ['label.source-code', asset.sourceCode],
-            ['label.deployment', asset.deploymentUrl],
-            ['label.documentation', asset.documentation],
-            ['label.test-suite-plural', asset.testSuites],
             [
               'label.last-run',
               asset.performanceMetrics?.lastExecutionAt == null
                 ? undefined
                 : formatDateTime(asset.performanceMetrics.lastExecutionAt),
             ],
+            ['label.source-code', asset.sourceCode],
+            ['label.deployment', asset.deploymentUrl],
+            ['label.documentation', asset.documentation],
+            ['label.test-suite-plural', asset.testSuites ?? []],
           ],
         },
         {
           title: 'label.model-plural',
           columns: ['label.model', 'label.purpose', 'label.parameter-plural'],
-          records:
-            asset.modelConfigurations?.map((c) => [
-              [c.model],
-              c.purpose,
-              c.parameters && JSON.stringify(c.parameters),
-            ]) ?? [],
-          rows: asset.primaryModel
-            ? [['label.primary-model', [asset.primaryModel]]]
-            : undefined,
+          records: modelRecords(asset),
         },
         {
           title: 'label.related-asset-plural',
-          rows: [
-            ['label.prompt-templates', asset.promptTemplates],
-            ['label.mcp-servers', asset.mcpServers],
-            ['label.tool-plural', asset.tools],
-            ['label.knowledge-base-plural', asset.knowledgeBases],
-            ['label.data-sources', asset.dataSources],
-            ['label.upstream', asset.upstreamApplications],
-            ['label.downstream', asset.downstreamApplications],
-          ],
+          layout: 'fields',
+          showTotal: true,
+          rowEditors: {
+            'label.prompt-templates': 'promptTemplates',
+            'label.mcp-servers': 'mcpServers',
+            'label.data-sources': 'dataSources',
+          },
+          rows: relatedRows(asset),
         },
       ],
     },

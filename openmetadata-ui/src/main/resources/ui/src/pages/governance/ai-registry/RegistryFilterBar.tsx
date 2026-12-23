@@ -17,7 +17,6 @@ import {
   Button,
   ButtonGroup,
   ButtonGroupItem,
-  FilterSelect,
 } from '@openmetadata/ui-core-components';
 import {
   Columns03,
@@ -28,18 +27,15 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import ConnectionsFilterButton from '../../../components/integration/ConnectionsPage/ConnectionsFilterButton';
 import { AI_REGISTRY_ASSETS } from '../../../constants/aiRegistry.constants';
 import {
   RegistryFilters,
   RegistrySort,
   RegistryView,
-  singleFilterSelection,
 } from './RegistryBrowse.utils';
 import RegistryFacet from './RegistryFacet';
-import {
-  REGISTRY_FILTER_TRIGGER,
-  REGISTRY_STATUS_LABELS,
-} from './RegistryPresentation.constants';
+import { REGISTRY_STATUS_LABELS } from './RegistryPresentation.constants';
 
 interface RegistryFilterBarProps {
   filters: RegistryFilters;
@@ -52,7 +48,7 @@ interface RegistryFilterBarProps {
   onClear: () => void;
   onFilterChange: (
     key: keyof RegistryFilters | 'q' | 'view' | 'sort',
-    value?: string
+    value?: string | string[]
   ) => void;
 }
 
@@ -88,9 +84,9 @@ export default function RegistryFilterBar({
       gap={2}
       wrap="wrap">
       {leading}
-      <FilterSelect
-        bordered
-        className={REGISTRY_FILTER_TRIGGER}
+      <ConnectionsFilterButton
+        multiple
+        iconLeading={FilterLines}
         label={t('label.all-entity', {
           entity: t('label.asset-type-plural'),
         })}
@@ -98,34 +94,28 @@ export default function RegistryFilterBar({
           ...typeOptions,
           { value: 'agent', label: t('label.ai-agent') },
         ]}
-        selectedValues={singleFilterSelection(filters.type)}
-        selectionMode="single"
-        triggerIcon={FilterLines}
-        triggerVariant="button"
-        onChange={(values) => onFilterChange('type', values[0])}
+        value={filters.type ?? []}
+        onChange={(values) => onFilterChange('type', values)}
       />
       <RegistryFacet
         field="domains.fullyQualifiedName"
-        value={filters.domain}
-        onChange={(value) => onFilterChange('domain', value)}
+        value={filters.domain ?? []}
+        onChange={(values) => onFilterChange('domain', values)}
       />
       <RegistryFacet
         field="dataProducts.fullyQualifiedName"
-        value={filters.product}
-        onChange={(value) => onFilterChange('product', value)}
+        value={filters.product ?? []}
+        onChange={(values) => onFilterChange('product', values)}
       />
-      <FilterSelect
-        bordered
-        className={REGISTRY_FILTER_TRIGGER}
+      <ConnectionsFilterButton
+        multiple
         label={t('label.all-entity', { entity: t('label.status-plural') })}
         options={Object.entries(REGISTRY_STATUS_LABELS).map(([value, key]) => ({
           value,
           label: t(key),
         }))}
-        selectedValues={singleFilterSelection(filters.status)}
-        selectionMode="single"
-        triggerVariant="button"
-        onChange={(values) => onFilterChange('status', values[0])}
+        value={filters.status ?? []}
+        onChange={(values) => onFilterChange('status', values)}
       />
       {filtered && (
         <Button color="link-color" size="sm" onPress={onClear}>
@@ -138,17 +128,13 @@ export default function RegistryFilterBar({
             {total.toLocaleString()}
           </Badge>
         )}
-        <FilterSelect
-          bordered
-          className={REGISTRY_FILTER_TRIGGER}
+        <ConnectionsFilterButton
+          iconLeading={SwitchVertical01}
           label={t('label.sort-by')}
           options={sortOptions}
-          selectedValues={[sort]}
-          selectionMode="single"
-          triggerIcon={SwitchVertical01}
-          triggerVariant="button"
-          onChange={(values) =>
-            onFilterChange('sort', values[0] === 'name' ? 'name' : undefined)
+          value={sort}
+          onChange={(value) =>
+            onFilterChange('sort', value === 'name' ? 'name' : undefined)
           }
         />
         <ButtonGroup
@@ -166,7 +152,7 @@ export default function RegistryFilterBar({
           {views.map((item) => (
             <ButtonGroupItem
               aria-label={item.label}
-              className="tw:px-1.5 tw:xl:px-2"
+              className="tw:px-1.5 tw:xl:px-2 tw:selected:bg-brand-primary tw:selected:text-brand-secondary"
               iconLeading={item.icon}
               id={item.id}
               key={item.id}

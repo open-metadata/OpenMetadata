@@ -159,7 +159,7 @@ it('opens a discoverable skill after a wildcard 403 without exposing its package
     .element(page.getByRole('heading', { name: skill.displayName }))
     .toBeVisible();
   await expect
-    .element(page.getByRole('link', { name: table.fullyQualifiedName }))
+    .element(page.getByRole('link', { name: table.displayName }))
     .toBeVisible();
   await expect
     .element(page.getByRole('link', { name: agent.displayName }))
@@ -503,9 +503,7 @@ it('shows only the skill relationships returned for the reader and selected revi
   await expect
     .element(page.getByText('release-2', { exact: true }))
     .toBeVisible();
-  await expect
-    .element(page.getByText(/2 files · entry SKILL.md/i))
-    .toBeVisible();
+  await expect.element(page.getByText(/2 files · SKILL.md/i)).toBeVisible();
 
   await page.getByRole('tab', { name: /^Files/i }).click();
 

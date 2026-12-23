@@ -52,6 +52,10 @@ interface ConnectionsFilterButtonBaseProps {
   searchable?: boolean;
   /** Custom label for the empty-state row, rendered as "No <emptyLabel>". Falls back to "No options". */
   emptyLabel?: string;
+  /** Lets a caller load its options only once the menu opens. */
+  onOpenChange?: (isOpen: boolean) => void;
+  /** Shows a loading row instead of the empty-state row while options are fetched. */
+  isLoading?: boolean;
 }
 
 interface SingleConnectionsFilterButtonProps
@@ -116,6 +120,8 @@ export const ConnectionsFilterButton: React.FC<ConnectionsFilterButtonProps> = (
     testId,
     searchable,
     emptyLabel,
+    onOpenChange,
+    isLoading,
   } = props;
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
@@ -169,6 +175,13 @@ export const ConnectionsFilterButton: React.FC<ConnectionsFilterButtonProps> = (
     }
   };
 
+  let emptyRowLabel = t('label.no-options');
+  if (isLoading) {
+    emptyRowLabel = t('label.loading');
+  } else if (emptyLabel) {
+    emptyRowLabel = t('label.no-entity', { entity: emptyLabel });
+  }
+
   const trigger = (
     <Button
       color="secondary"
@@ -187,6 +200,7 @@ export const ConnectionsFilterButton: React.FC<ConnectionsFilterButtonProps> = (
         if (!isOpen) {
           setQuery('');
         }
+        onOpenChange?.(isOpen);
       }}>
       {/* The trigger collapses to "N selected" once there is more than one, so the tooltip is the
           only way to see which. It wraps the button rather than the whole Dropdown.Root so the menu
@@ -230,9 +244,7 @@ export const ConnectionsFilterButton: React.FC<ConnectionsFilterButtonProps> = (
             <Dropdown.Item isDisabled id={NO_RESULTS_KEY} key={NO_RESULTS_KEY}>
               {() => (
                 <span className="tw:px-2.5 tw:py-2 tw:text-sm tw:text-tertiary">
-                  {emptyLabel
-                    ? t('label.no-entity', { entity: emptyLabel })
-                    : t('label.no-options')}
+                  {emptyRowLabel}
                 </span>
               )}
             </Dropdown.Item>
