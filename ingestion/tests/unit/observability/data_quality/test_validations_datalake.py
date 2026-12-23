@@ -56,6 +56,40 @@ EXECUTION_DATE = datetime.strptime("2021-07-03", "%Y-%m-%d")
 
 
 @pytest.mark.parametrize(
+    "chunks,status,expected_counts",
+    [
+        (
+            [DataFrame({"nickname": ["Jo"]}), DataFrame({"other": ["Ja"]})],
+            TestCaseStatus.Aborted,
+            [None, None],
+        ),
+        (
+            [DataFrame({"nickname": [None]}), DataFrame({"nickname": [None]})],
+            TestCaseStatus.Success,
+            ["0", "0"],
+        ),
+    ],
+    ids=["missing-column-in-later-chunk", "zero-non-null-values"],
+)
+def test_uniqueness_distinguishes_unavailable_count_from_zero(
+    test_case_column_values_to_be_unique, chunks, status, expected_counts
+):
+    validator = import_test_case_class("COLUMN", "pandas", "columnValuesToBeUnique", "ColumnValuesToBeUniqueValidator")(
+        PandasRunner(dataset=lambda: iter(chunks), raw_dataset=None),
+        test_case=test_case_column_values_to_be_unique,
+        execution_date=EXECUTION_DATE.timestamp(),
+    )
+
+    result = validator.run_validation()
+
+    assert result.testCaseStatus == status
+    assert [value.name for value in result.testResultValue] == ["valueCount", "uniqueCount"]
+    assert [value.value for value in result.testResultValue] == expected_counts
+    if status == TestCaseStatus.Aborted:
+        assert "Value count is unavailable for column nickname" in result.result
+
+
+@pytest.mark.parametrize(
     "contents,expected,status,values",
     [
         ('id,name\n1,"unterminated\n', 0, TestCaseStatus.Aborted, []),

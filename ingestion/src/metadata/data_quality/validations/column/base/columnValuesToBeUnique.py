@@ -141,6 +141,8 @@ class BaseColumnValuesToBeUniqueValidator(BaseTestValidator):
         try:
             column: SQALikeColumn | Column = self.get_column()
             count = self._run_results(Metrics.valuesCount, column)
+            if count is None:
+                raise ValueError(f"Value count is unavailable for column {column.name}")
             unique_count = self._get_unique_count(Metrics.uniqueCount, column)
 
             metric_values = {
