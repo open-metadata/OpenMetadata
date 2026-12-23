@@ -21,6 +21,7 @@ import {
 import {
   getPersonaPage,
   normalizePersonaDocument,
+  rebasePersonaDocument,
   resolvePersonaLandingPage,
   resolvePersonaViewMode,
   updatePersonaAppLayout,
@@ -119,6 +120,75 @@ describe('PersonaPage utilities', () => {
     expect(withDashboard.data.pages).toEqual([tablePage, dashboardPage]);
     expect(withReplacement.data.pages).toEqual([tablePage, replacement]);
     expect(withoutTable.data.pages).toEqual([replacement]);
+  });
+});
+
+describe('rebasePersonaDocument', () => {
+  const withData = (data: Document['data']): Document => ({
+    ...createDocument([]),
+    data,
+  });
+  const base = withData({
+    navigation: null,
+    askCollateSidebar: [{ id: 'home' }, { id: 'explore' }],
+    pages: [tablePage, dashboardPage],
+    personaPreferences: [
+      { personaId: 'p1', defaultLandingPage: '/explore', defaultViewModes: {} },
+    ],
+  });
+
+  it('keeps both the edits and what was saved meanwhile', () => {
+    const landingPage = { pageType: PageType.LandingPage, layout: [] };
+    const draft = withData({
+      ...base.data,
+      askCollateSidebar: [{ id: 'home' }],
+      pages: [dashboardPage],
+      personaPreferences: [
+        {
+          personaId: 'p1',
+          defaultLandingPage: '/explore',
+          defaultViewModes: { domains: PageViewMode.Tree },
+        },
+      ],
+    });
+    const latest = {
+      ...withData({
+        ...base.data,
+        pages: [tablePage, { ...dashboardPage, tabs: [] }, landingPage],
+        personaPreferences: [
+          { personaId: 'p1', defaultLandingPage: '/glossary' },
+        ],
+      }),
+      version: 0.3,
+    };
+
+    const rebased = rebasePersonaDocument(base, draft, latest as Document);
+
+    expect(rebased).toMatchObject({ version: 0.3 });
+    expect(rebased.data).toEqual({
+      navigation: null,
+      askCollateSidebar: [{ id: 'home' }],
+      pages: [{ ...dashboardPage, tabs: [] }, landingPage],
+      personaPreferences: [
+        {
+          personaId: 'p1',
+          defaultLandingPage: '/glossary',
+          defaultViewModes: { domains: PageViewMode.Tree },
+        },
+      ],
+    });
+  });
+
+  it('keeps the edit when both changed the same setting', () => {
+    const draft = withData({ ...base.data, askCollateSidebar: [] });
+    const latest = withData({
+      ...base.data,
+      askCollateSidebar: [{ id: 'explore' }],
+    });
+
+    expect(
+      rebasePersonaDocument(base, draft, latest).data.askCollateSidebar
+    ).toEqual([]);
   });
 });
 

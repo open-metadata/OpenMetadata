@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "Adapta o espaço de trabalho à função de {{name}}.",
     "default-persona-inherited-description": "Vem da sua equipe.",
     "default-persona-inherited-description-of-user": "Vem da equipe de {{name}}.",
+    "default-persona-reach-hint": "Esta é a persona padrão, portanto quem não tem uma persona própria também a recebe.",
     "default-persona-removed-successfully": "Persona padrão foi removida com sucesso.",
     "default-persona-set-successfully": "Persona padrão foi definida com sucesso.",
     "default-persona-update-error": "Falha ao atualizar persona padrão. Tente novamente.",

@@ -24,6 +24,7 @@ import {
 import { noop, startCase } from 'lodash';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { INERT_PROPS } from '../../../constants/Inert.constants';
 import {
   DetailPageWidgetKeys,
   GlossaryTermDetailPageWidgetKeys,
@@ -57,6 +58,9 @@ import { useGlossaryStore } from '../../Glossary/useGlossary.store';
 import { GenericProvider } from '../GenericProvider/GenericProvider';
 
 const CONFIGURABLE_WIDGET_KEYS = [DetailPageWidgetKeys.CUSTOM_PROPERTIES];
+
+const getEditorProps = (isConfigurable: boolean) =>
+  isConfigurable ? {} : INERT_PROPS;
 
 export const GenericWidget = (props: WidgetCommonProps) => {
   const { t } = useTranslation();
@@ -211,7 +215,9 @@ export const GenericWidget = (props: WidgetCommonProps) => {
         </Box>
       </Box>
       {isCustomPropertiesWidget ? (
-        <div className="tw:max-h-[calc(100%-48px)] tw:overflow-y-auto tw:p-4">
+        <div
+          className="tw:max-h-[calc(100%-48px)] tw:overflow-y-auto tw:p-4"
+          {...getEditorProps(isConfigurable)}>
           <CustomPropertiesWidgetEditor
             entityType={entityType}
             settings={customPropertiesSettings}

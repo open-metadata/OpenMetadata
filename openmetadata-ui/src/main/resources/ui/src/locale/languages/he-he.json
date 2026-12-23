@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "מתאים את סביבת העבודה לתפקיד של {{name}}.",
     "default-persona-inherited-description": "מגיע מהצוות שלך.",
     "default-persona-inherited-description-of-user": "מגיע מהצוות של {{name}}.",
+    "default-persona-reach-hint": "זוהי פרסונת ברירת המחדל, ולכן גם אנשים ללא פרסונה משלהם מקבלים אותה.",
     "default-persona-removed-successfully": "פרסונה ברירת המחדל הוסרה בהצלחה.",
     "default-persona-set-successfully": "פרסונה ברירת המחדל הוגדרה בהצלחה.",
     "default-persona-update-error": "נכשל לעדכן פרסונה ברירת מחדל. אנא נסה שוב.",

@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "فضای کاری را متناسب با نقش {{name}} تنظیم می‌کند.",
     "default-persona-inherited-description": "از تیم شما می‌آید.",
     "default-persona-inherited-description-of-user": "از تیم {{name}} می‌آید.",
+    "default-persona-reach-hint": "این پرسونای پیش‌فرض است، بنابراین افرادی که پرسونای خود را ندارند نیز آن را دریافت می‌کنند.",
     "default-persona-removed-successfully": "ਡਿਫਾਲਟ ਸ਼ਖਸੀਅਤ ਸਫਲਤਾਪੂਰਵਕ ਹਟਾ ਦਿੱਤੀ ਗਈ.",
     "default-persona-set-successfully": "ਡਿਫਾਲਟ ਸ਼ਖਸੀਅਤ ਸਫਲਤਾਪੂਰਵਕ ਸੈੱਟ ਕਰ ਦਿੱਤੀ ਗਈ.",
     "default-persona-update-error": "ਡਿਫਾਲਟ ਸ਼ਖਸੀਅਤ ਨੂੰ ਅਪਡੇਟ ਕਰਨ ਵਿੱਚ ਅਸਫਲ. ਕਿਰਪਾ ਕਰਕੇ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ.",

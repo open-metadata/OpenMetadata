@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "依據 {{name}} 的職務自訂工作區。",
     "default-persona-inherited-description": "來自您的團隊。",
     "default-persona-inherited-description-of-user": "來自 {{name}} 的團隊。",
+    "default-persona-reach-hint": "這是預設角色，沒有自己角色的人員也會使用它。",
     "default-persona-removed-successfully": "預設角色已成功移除。",
     "default-persona-set-successfully": "預設角色已成功設定。",
     "default-persona-update-error": "更新預設角色失敗。請再試一次。",

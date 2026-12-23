@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "ワークスペースを {{name}} のロールに合わせて調整します。",
     "default-persona-inherited-description": "チームから設定されています。",
     "default-persona-inherited-description-of-user": "{{name}} のチームから設定されています。",
+    "default-persona-reach-hint": "これはデフォルトのペルソナのため、自分のペルソナがないユーザーにも適用されます。",
     "default-persona-removed-successfully": "デフォルトペルソナが正常に削除されました。",
     "default-persona-set-successfully": "デフォルトペルソナが正常に設定されました。",
     "default-persona-update-error": "デフォルトペルソナの更新に失敗しました。再試行してください。",

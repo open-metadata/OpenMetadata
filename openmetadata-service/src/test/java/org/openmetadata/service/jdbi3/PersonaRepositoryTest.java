@@ -23,7 +23,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.entity.teams.Persona;
 import org.openmetadata.schema.type.PersonaContextDefinition;
+import org.openmetadata.schema.type.ProviderType;
 import org.openmetadata.schema.type.personaContext.ContextRule;
 import org.openmetadata.schema.type.personaContext.ContextSection;
 import org.openmetadata.service.Entity;
@@ -108,6 +110,22 @@ class PersonaRepositoryTest {
     assertTrue(PersonaRepository.requiresRuleValidation(enabled, List.of(enabled), true));
     assertFalse(PersonaRepository.requiresRuleValidation(disabled, List.of(disabled), true));
     assertTrue(PersonaRepository.requiresRuleValidation(disabled, List.of(), false));
+  }
+
+  @Test
+  void onlyShippedPersonasCarryTheSystemProvider() {
+    Persona custom = new Persona().withName("custom").withProvider(ProviderType.USER);
+    Persona unmarked = new Persona().withName("unmarked");
+    Persona shipped = new Persona().withName("shipped").withProvider(ProviderType.SYSTEM);
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PersonaRepository.validateNotMadeSystem(custom, shipped));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PersonaRepository.validateNotMadeSystem(unmarked, shipped));
+    assertDoesNotThrow(() -> PersonaRepository.validateNotMadeSystem(shipped, shipped));
+    assertDoesNotThrow(() -> PersonaRepository.validateNotMadeSystem(custom, unmarked));
   }
 
   private static final List<String> SUPPORTED_ENTITY_TYPES =

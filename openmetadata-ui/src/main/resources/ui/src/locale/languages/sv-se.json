@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "Anpassar arbetsytan efter {{name}}s roll.",
     "default-persona-inherited-description": "Kommer från ditt team.",
     "default-persona-inherited-description-of-user": "Kommer från {{name}}s team.",
+    "default-persona-reach-hint": "Det här är standardpersonan, så personer utan en egen persona får den också.",
     "default-persona-removed-successfully": "Standardpersonan togs bort.",
     "default-persona-set-successfully": "Standardpersonan angavs.",
     "default-persona-update-error": "Det gick inte att uppdatera standardpersonan. Försök igen.",

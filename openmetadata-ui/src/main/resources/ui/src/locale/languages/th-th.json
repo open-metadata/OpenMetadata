@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "ปรับพื้นที่ทำงานให้เหมาะกับบทบาทของ {{name}}",
     "default-persona-inherited-description": "มาจากทีมของคุณ",
     "default-persona-inherited-description-of-user": "มาจากทีมของ {{name}}",
+    "default-persona-reach-hint": "นี่คือเพอร์โซนาเริ่มต้น ดังนั้นผู้ที่ไม่มีเพอร์โซนาของตนเองจะได้รับเพอร์โซนานี้ด้วย",
     "default-persona-removed-successfully": "บุคลิกภาพเริ่มต้นถูกลบเรียบร้อยแล้ว",
     "default-persona-set-successfully": "บุคลิกภาพเริ่มต้นถูกตั้งค่าเรียบร้อยแล้ว",
     "default-persona-update-error": "ไม่สามารถอัปเดตบุคลิกภาพเริ่มต้น กรุณาลองใหม่อีกครั้ง",

@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "Tailors the workspace to {{name}}'s role.",
     "default-persona-inherited-description": "Comes from your team.",
     "default-persona-inherited-description-of-user": "Comes from {{name}}'s team.",
+    "default-persona-reach-hint": "This is the default persona, so people without a persona of their own get it too.",
     "default-persona-removed-successfully": "Default persona has been removed successfully.",
     "default-persona-set-successfully": "Default persona has been set successfully.",
     "default-persona-update-error": "Failed to update default persona. Please try again.",

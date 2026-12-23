@@ -221,6 +221,25 @@ const PrebuiltPersonaUsers = ({
     );
   };
 
+  const renderUnassigned = () => (
+    <Box className="tw:relative tw:min-h-72">
+      <CreatePlaceholder
+        description={t(
+          persona.default
+            ? 'message.default-persona-reach-hint'
+            : 'message.prebuilt-persona-no-users-description'
+        )}
+        icon={<Users01 />}
+        title={t(
+          persona.default
+            ? 'label.default-persona'
+            : 'message.no-one-has-persona'
+        )}
+        onCreate={canEdit ? () => setIsPickerOpen(true) : undefined}
+      />
+    </Box>
+  );
+
   const total = data?.total ?? 0;
   // A team can hold the persona before anyone has joined it.
   const isUnassigned = members.length === 0;
@@ -277,8 +296,9 @@ const PrebuiltPersonaUsers = ({
               </Typography>
             }
             onUpdate={async (selected) => {
-              await saveMembers(selected ?? []);
-              setIsPickerOpen(false);
+              if (await saveMembers(selected ?? [])) {
+                setIsPickerOpen(false);
+              }
             }}>
             <Button
               color="primary"
@@ -291,15 +311,14 @@ const PrebuiltPersonaUsers = ({
         )}
       </Box>
 
+      {persona.default && !isUnassigned && (
+        <Typography as="p" color="secondary" size="text-sm">
+          {t('message.default-persona-reach-hint')}
+        </Typography>
+      )}
+
       {isUnassigned ? (
-        <Box className="tw:relative tw:min-h-72">
-          <CreatePlaceholder
-            description={t('message.prebuilt-persona-no-users-description')}
-            icon={<Users01 />}
-            title={t('message.no-one-has-persona')}
-            onCreate={canEdit ? () => setIsPickerOpen(true) : undefined}
-          />
-        </Box>
+        renderUnassigned()
       ) : (
         <TableCard.Root size="compact" variant="muted">
           <Table

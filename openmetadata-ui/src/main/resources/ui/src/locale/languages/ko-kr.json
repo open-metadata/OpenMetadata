@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "{{name}}의 역할에 맞게 작업 공간을 조정합니다.",
     "default-persona-inherited-description": "팀에서 지정된 페르소나입니다.",
     "default-persona-inherited-description-of-user": "{{name}}의 팀에서 지정된 페르소나입니다.",
+    "default-persona-reach-hint": "기본 페르소나이므로 자신의 페르소나가 없는 사용자에게도 적용됩니다.",
     "default-persona-removed-successfully": "기본 페르소나가 성공적으로 제거되었습니다.",
     "default-persona-set-successfully": "기본 페르소나가 성공적으로 설정되었습니다.",
     "default-persona-update-error": "기본 페르소나 업데이트에 실패했습니다. 다시 시도해 주세요.",

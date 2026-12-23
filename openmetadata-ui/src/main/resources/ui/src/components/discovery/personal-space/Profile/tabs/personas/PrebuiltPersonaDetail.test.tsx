@@ -27,6 +27,7 @@ import {
   showErrorToast,
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
+import { APP_MODE_SIDEBAR_CUSTOMIZATION_CHANGED_EVENT } from '../../../../../platform/ai-shell/Sidebar/appModeSidebar.constants';
 import {
   duplicatePersona,
   resetToShippedLayout,
@@ -220,6 +221,12 @@ describe('PrebuiltPersonaDetail', () => {
     usePersonaCustomizeStore
       .getState()
       .start(PERSONA, { data: {} } as never, true);
+    const onSidebarChanged = jest.fn();
+    window.addEventListener(
+      APP_MODE_SIDEBAR_CUSTOMIZATION_CHANGED_EVENT,
+      onSidebarChanged,
+      { once: true }
+    );
     renderDetail();
     await act(async () => undefined);
     await openMenu();
@@ -241,6 +248,7 @@ describe('PrebuiltPersonaDetail', () => {
     );
 
     expect(usePersonaCustomizeStore.getState().draftDocument).toBeUndefined();
+    expect(onSidebarChanged).toHaveBeenCalled();
   });
 
   it('has nothing to reset while the layout is the shipped one', async () => {

@@ -123,7 +123,7 @@
   {
     "id": "settings-personas",
     "group": "Settings",
-    "path": "/my-data#personas",
+    "path": "/my-data#personas?type=custom",
     "ready": {
       "testId": "personas-landing"
     },

@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "Çalışma alanını {{name}} kullanıcısının rolüne göre uyarlar.",
     "default-persona-inherited-description": "Takımınızdan gelir.",
     "default-persona-inherited-description-of-user": "{{name}} kullanıcısının takımından gelir.",
+    "default-persona-reach-hint": "Bu varsayılan personadır; kendi personası olmayan kişiler de bunu alır.",
     "default-persona-removed-successfully": "Varsayılan kişilik başarıyla kaldırıldı.",
     "default-persona-set-successfully": "Varsayılan kişilik başarıyla ayarlandı.",
     "default-persona-update-error": "Varsayılan kişilik güncellenemedi. Lütfen tekrar deneyin.",

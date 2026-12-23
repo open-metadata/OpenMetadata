@@ -15,6 +15,7 @@ package org.openmetadata.it.identity.teams;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.util.ApiAssertions.assertBadRequest;
 
@@ -85,6 +86,24 @@ class PrebuiltPersonaIT {
             Persona.class);
 
     assertEquals(ProviderType.SYSTEM, admin.personas().get(prebuiltId).getProvider());
+  }
+
+  @Test
+  void customPersonaCannotBeMadeSystem(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Persona custom = admin.personas().create(new CreatePersona().withName(ns.prefix("custom")));
+    String customId = custom.getId().toString();
+    // A second change, because a patch of the provider alone would not be stored anyway.
+    JsonNode toSystem =
+        JsonUtils.readTree(
+            "[{\"op\": \"add\", \"path\": \"/provider\", \"value\": \"system\"},"
+                + "{\"op\": \"add\", \"path\": \"/description\", \"value\": \"changed\"}]");
+
+    assertBadRequest(
+        () -> admin.personas().patch(customId, toSystem),
+        "only personas shipped with the product are system ones");
+
+    assertNotEquals(ProviderType.SYSTEM, admin.personas().get(customId).getProvider());
   }
 
   @Test

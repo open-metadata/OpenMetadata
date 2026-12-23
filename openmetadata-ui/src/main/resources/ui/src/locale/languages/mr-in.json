@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "{{name}} च्या भूमिकेनुसार कार्यक्षेत्र अनुकूल करते.",
     "default-persona-inherited-description": "तुमच्या टीमकडून आले आहे.",
     "default-persona-inherited-description-of-user": "{{name}} च्या टीमकडून आले आहे.",
+    "default-persona-reach-hint": "हे मूलभूत व्यक्तिमत्व आहे, त्यामुळे स्वतःचे व्यक्तिमत्व नसलेल्या लोकांनाही ते मिळते.",
     "default-persona-removed-successfully": "डीफॉल्ट व्यक्तिमत्व यशस्वीरित्या काढले गेले.",
     "default-persona-set-successfully": "डीफॉल्ट व्यक्तिमत्व यशस्वीरित्या सेट केले गेले.",
     "default-persona-update-error": "डीफॉल्ट व्यक्तिमत्व अपडेट करण्यात अयशस्वी. कृपया पुन्हा प्रयत्न करा.",

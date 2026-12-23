@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "Stemt de werkruimte af op de rol van {{name}}.",
     "default-persona-inherited-description": "Komt van je team.",
     "default-persona-inherited-description-of-user": "Komt van het team van {{name}}.",
+    "default-persona-reach-hint": "Dit is de standaardpersona, dus mensen zonder eigen persona krijgen deze ook.",
     "default-persona-removed-successfully": "Standaard persona is succesvol verwijderd.",
     "default-persona-set-successfully": "Standaard persona is succesvol ingesteld.",
     "default-persona-update-error": "Fout bij het bijwerken van standaard persona. Probeer opnieuw.",

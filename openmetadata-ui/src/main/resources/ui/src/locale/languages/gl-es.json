@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "Adapta o espazo de traballo ao rol de {{name}}.",
     "default-persona-inherited-description": "Vén do teu equipo.",
     "default-persona-inherited-description-of-user": "Vén do equipo de {{name}}.",
+    "default-persona-reach-hint": "Esta é a persoa predeterminada, polo que tamén a reciben quen non ten unha propia.",
     "default-persona-removed-successfully": "A persona predeterminada elimináronse correctamente.",
     "default-persona-set-successfully": "A persona predeterminada establecéronse correctamente.",
     "default-persona-update-error": "Erro ao actualizar a persona predeterminada. Téntao de novo.",

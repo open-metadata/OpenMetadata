@@ -33,6 +33,7 @@ import org.openmetadata.schema.entity.teams.Persona;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.PersonaContextDefinition;
+import org.openmetadata.schema.type.ProviderType;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.type.personaContext.ContextRule;
@@ -590,6 +591,15 @@ public class PersonaRepository extends EntityRepository<Persona> {
     SubjectCache.invalidateUserContexts(affectedUsers);
   }
 
+  /** The provider marks what ships with the product; a persona marked by a client could never be deleted. */
+  static void validateNotMadeSystem(Persona original, Persona updated) {
+    if (ProviderType.SYSTEM.equals(updated.getProvider())
+        && !ProviderType.SYSTEM.equals(original.getProvider())) {
+      throw new IllegalArgumentException(
+          String.format("Persona [%s] can not be given the system provider.", original.getName()));
+    }
+  }
+
   /** Handles entity updated from PUT and POST operation. */
   public class PersonaUpdater extends EntityUpdater {
     public PersonaUpdater(Persona original, Persona updated, Operation operation) {
@@ -599,6 +609,7 @@ public class PersonaRepository extends EntityRepository<Persona> {
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
       restrictSystemProviderChange(updated::setProvider);
+      validateNotMadeSystem(original, updated);
       compareAndUpdate("users", () -> updateUsers(original, updated, consolidatingChanges));
       compareAndUpdate("default", () -> updateDefault(original, updated));
       compareAndUpdate(

@@ -15,7 +15,10 @@ import {
   isEmpty,
   isEqual,
   isNil,
+  isPlainObject,
   isUndefined,
+  keyBy,
+  mapValues,
   omit,
   omitBy,
   sortBy,
@@ -121,6 +124,68 @@ const toComparableData = (document?: Document) => ({
 /** Whether two layout documents show a member the same app. */
 export const hasSameLayoutData = (first?: Document, second?: Document) =>
   isEqual(toComparableData(first), toComparableData(second));
+
+type LayoutPart = Record<string, unknown>;
+
+const mergePart = (
+  base: unknown,
+  changed: unknown,
+  latest: unknown
+): unknown => {
+  if (isEqual(base, changed)) {
+    return latest;
+  }
+  if (![base, changed, latest].every(isPlainObject)) {
+    return changed;
+  }
+  const [from, to, onto] = [base, changed, latest] as LayoutPart[];
+
+  return omitBy(
+    mapValues({ ...onto, ...from, ...to }, (_, key) =>
+      mergePart(from[key], to[key], onto[key])
+    ),
+    isUndefined
+  );
+};
+
+const toKeyedData = ({ data }: Document): LayoutPart => ({
+  ...data,
+  pages: keyBy(data?.pages as Page[] | undefined, 'pageType'),
+  personaPreferences: keyBy(
+    data?.personaPreferences as PersonaPreferences[] | undefined,
+    'personaId'
+  ),
+});
+
+/**
+ * Carries the edits made between `base` and `draft` over to `latest`, so saving
+ * them keeps what others saved meanwhile. Where both changed the same setting,
+ * the draft wins.
+ */
+export const rebasePersonaDocument = (
+  base: Document,
+  draft: Document,
+  latest: Document
+): Document => {
+  const { pages, personaPreferences, ...rest } = mergePart(
+    toKeyedData(base),
+    toKeyedData(draft),
+    toKeyedData(latest)
+  ) as LayoutPart;
+
+  return {
+    ...latest,
+    data: {
+      ...rest,
+      pages: Object.values(pages as LayoutPart),
+      ...(isEmpty(personaPreferences)
+        ? {}
+        : {
+            personaPreferences: Object.values(personaPreferences as LayoutPart),
+          }),
+    },
+  };
+};
 
 export const updatePersonaDocumentPage = (
   document: Document,

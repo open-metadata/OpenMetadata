@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "Passt den Arbeitsbereich an die Rolle von {{name}} an.",
     "default-persona-inherited-description": "Stammt von Ihrem Team.",
     "default-persona-inherited-description-of-user": "Stammt vom Team von {{name}}.",
+    "default-persona-reach-hint": "Dies ist die Standard-Persona. Personen ohne eigene Persona erhalten sie daher ebenfalls.",
     "default-persona-removed-successfully": "Standard-Persona wurde erfolgreich entfernt.",
     "default-persona-set-successfully": "Standard-Persona wurde erfolgreich gesetzt.",
     "default-persona-update-error": "Fehler beim Aktualisieren der Standard-Persona. Bitte versuchen Sie es erneut.",

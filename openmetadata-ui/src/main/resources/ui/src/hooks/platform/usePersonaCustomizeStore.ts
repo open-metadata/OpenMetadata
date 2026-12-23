@@ -14,7 +14,10 @@
 import { create } from 'zustand';
 import { Document } from '../../generated/entity/docStore/document';
 import { Persona } from '../../generated/entity/teams/persona';
-import { hasSameLayoutData } from '../../utils/CustomizePage/PersonaPage.utils';
+import {
+  hasSameLayoutData,
+  rebasePersonaDocument,
+} from '../../utils/CustomizePage/PersonaPage.utils';
 
 interface PersonaCustomizeState {
   persona?: Persona;
@@ -29,8 +32,9 @@ interface PersonaCustomizeState {
 
 interface PersonaCustomizeStore extends PersonaCustomizeState {
   /**
-   * Opens a persona. Unsaved edits to the same persona are resumed, so leaving
-   * through Back or a link does not lose them.
+   * Opens a persona. Unsaved edits to the same persona are resumed on top of
+   * what is stored now, so leaving through Back or a link does not lose them,
+   * nor does saving them undo what someone else saved since.
    */
   start: (persona: Persona, document: Document, canEdit: boolean) => void;
   updateDraft: (update: (draft: Document) => Document) => void;
@@ -65,18 +69,23 @@ export const usePersonaCustomizeStore = create<PersonaCustomizeStore>()(
   (set) => ({
     ...INITIAL_STATE,
     start: (persona, document, canEdit) =>
-      set((state) =>
-        state.persona?.id === persona.id && selectIsDirty(state)
-          ? // Saving patches against `savedDocument`, so it has to be the latest.
-            { persona, canEdit, savedDocument: document }
-          : {
-              persona,
-              canEdit,
-              savedDocument: document,
-              draftDocument: document,
-              revision: state.revision + 1,
-            }
-      ),
+      set(({ savedDocument, draftDocument, revision, ...state }) => {
+        const hasEdits =
+          state.persona?.id === persona.id &&
+          savedDocument &&
+          draftDocument &&
+          !hasSameLayoutData(savedDocument, draftDocument);
+
+        return {
+          persona,
+          canEdit,
+          savedDocument: document,
+          draftDocument: hasEdits
+            ? rebasePersonaDocument(savedDocument, draftDocument, document)
+            : document,
+          revision: revision + 1,
+        };
+      }),
     updateDraft: (update) =>
       set(({ draftDocument }) =>
         draftDocument ? { draftDocument: update(draftDocument) } : {}

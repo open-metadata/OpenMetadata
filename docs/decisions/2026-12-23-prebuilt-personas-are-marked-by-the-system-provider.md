@@ -13,7 +13,8 @@ customizing one. Roles and policies already solve the first two with `provider`.
 
 ## Decision
 - A prebuilt persona is a seeded persona whose `provider` is `system`. A missing `provider` means a
-  custom persona, so existing personas need no migration. `createPersona` does not accept it.
+  custom persona, so existing personas need no migration. Only seeding sets it: `createPersona` does
+  not accept it, and an update that would mark a custom persona as `system` is rejected.
 - The server refuses to delete it or to change its `provider`. The UI also offers no rename or
   description edit, but the API still accepts them, as for system roles. Users, teams and layout
   are editable as on any persona.

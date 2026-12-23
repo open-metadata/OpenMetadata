@@ -37,6 +37,7 @@ import {
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
 import ConfirmationModal from '../../../../../Modals/ConfirmationModal/ConfirmationModal';
+import { APP_MODE_SIDEBAR_CUSTOMIZATION_CHANGED_EVENT } from '../../../../../platform/ai-shell/Sidebar/appModeSidebar.constants';
 import type { PersonaAppMode, PersonaView } from './Personas.types';
 import { PERSONA_APP_HOME_PAGE } from './Personas.utils';
 import {
@@ -132,6 +133,9 @@ const PrebuiltPersonaDetail = ({
       queryClient.setQueryData(docStoreQueryKey(documentFqn), saved);
       // Unsaved edits left in the customize mode would bring the old layout back.
       usePersonaCustomizeStore.getState().stop();
+      window.dispatchEvent(
+        new CustomEvent(APP_MODE_SIDEBAR_CUSTOMIZATION_CHANGED_EVENT)
+      );
       setIsResetOpen(false);
       showSuccessToast(
         t('server.update-entity-success', { entity: getEntityName(persona) })

@@ -63,17 +63,23 @@ describe('usePersonaCustomizeStore', () => {
     store().updateDraft(() => edited);
     store().start(persona, saved, false);
 
-    expect(store().draftDocument).toBe(edited);
+    expect(store().draftDocument?.data).toEqual(edited.data);
     expect(store().canEdit).toBe(false);
   });
 
-  it('saves resumed edits against the version read last', () => {
+  it('resumes edits on top of what someone else saved since', () => {
     const latest = documentWith(PageType.Domain, PageType.Metric);
     store().updateDraft(() => edited);
     store().start(persona, latest, true);
 
-    expect(store().savedDocument).toBe(latest);
-    expect(store().draftDocument).toBe(edited);
+    const { savedDocument, draftDocument } = store();
+
+    expect(savedDocument).toBe(latest);
+    expect(draftDocument?.data.pages).toEqual([
+      { pageType: PageType.Domain },
+      { pageType: PageType.Metric },
+      { pageType: PageType.Table },
+    ]);
   });
 
   it('drops the edits when another persona is opened', () => {

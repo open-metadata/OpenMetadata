@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { Persona } from '../../../../../../generated/entity/teams/persona';
@@ -42,13 +42,18 @@ jest.mock(
     }: {
       children: ReactNode;
       owner: EntityReference[];
-      popoverProps: { open: boolean };
+      popoverProps: { open: boolean; onOpenChange: (open: boolean) => void };
       teamsHint: ReactNode;
       onUpdate: (members: EntityReference[]) => Promise<void>;
     }) => (
       <div data-open={String(popoverProps.open)} data-testid="member-picker">
         {children}
         {teamsHint}
+        <button
+          data-testid="open-picker"
+          onClick={() => popoverProps.onOpenChange(true)}>
+          open
+        </button>
         <button
           data-testid="pick-bob"
           onClick={() =>
@@ -162,6 +167,41 @@ describe('PrebuiltPersonaUsers', () => {
         expect.objectContaining({ id: 'u9' }),
       ])
     );
+  });
+
+  it.each([
+    [false, 'stays open with the selection'],
+    [true, 'closes'],
+  ])('when saving resolves %s, the picker %s', async (isSaved) => {
+    mockOnMembersChange.mockResolvedValue(isSaved);
+    renderUsers();
+    fireEvent.click(screen.getByTestId('open-picker'));
+    fireEvent.click(screen.getByTestId('pick-bob'));
+    await act(async () => undefined);
+
+    expect(screen.getByTestId('member-picker')).toHaveAttribute(
+      'data-open',
+      String(!isSaved)
+    );
+  });
+
+  it('says that the default persona reaches more people than are listed', async () => {
+    renderUsers({ persona: { ...PERSONA, default: true } });
+
+    expect(
+      await screen.findByText('message.default-persona-reach-hint')
+    ).toBeInTheDocument();
+  });
+
+  it('does not claim that nobody has an unassigned default persona', () => {
+    renderUsers({
+      persona: { ...PERSONA, default: true, users: [], teams: undefined },
+    });
+
+    expect(screen.queryByText('message.no-one-has-persona')).toBeNull();
+    expect(
+      screen.getByText('message.default-persona-reach-hint')
+    ).toBeInTheDocument();
   });
 
   it('is read-only without edit permission', async () => {

@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "根据 {{name}} 的职能定制工作区。",
     "default-persona-inherited-description": "来自您的团队。",
     "default-persona-inherited-description-of-user": "来自 {{name}} 的团队。",
+    "default-persona-reach-hint": "这是默认用户角色，没有自己用户角色的人员也会使用它。",
     "default-persona-removed-successfully": "默认角色已成功移除。",
     "default-persona-set-successfully": "默认角色已成功设置。",
     "default-persona-update-error": "更新默认角色失败。请重试。",

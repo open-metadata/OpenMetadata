@@ -26,8 +26,8 @@ permissions, and an empty install would show nothing to click.
 - Details pages are the existing editors, with their own headers hidden.
 - Every edit goes to one draft (`usePersonaCustomizeStore`), and Save sends one document write. The
   open page and mode live in the URL hash. The draft is kept in memory, so leaving the mode without
-  closing it resumes the edits against the latest saved version. A reload or opening another persona
-  loses them; the browser warns about the reload only while the mode is open.
+  closing it resumes the edits, merged onto what is stored by then (`rebasePersonaDocument`), so
+  saving them does not undo someone else's save. A reload or opening another persona loses them; the browser warns about the reload only while the mode is open.
 
 ## Consequences
 Previews need no permissions or data and cannot leak or change any. The cost is that a listing shows

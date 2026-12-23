@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "Настраивает рабочее пространство под роль {{name}}.",
     "default-persona-inherited-description": "Задана вашей командой.",
     "default-persona-inherited-description-of-user": "Задана командой {{name}}.",
+    "default-persona-reach-hint": "Это персона по умолчанию, поэтому её получают и пользователи без собственной персоны.",
     "default-persona-removed-successfully": "Персона по умолчанию была успешно удалена.",
     "default-persona-set-successfully": "Персона по умолчанию была успешно установлена.",
     "default-persona-update-error": "Не удалось обновить персону по умолчанию. Попробуйте снова.",

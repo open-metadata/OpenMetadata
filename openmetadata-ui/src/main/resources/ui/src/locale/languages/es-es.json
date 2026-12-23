@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "Adapta el espacio de trabajo al rol de {{name}}.",
     "default-persona-inherited-description": "Proviene de tu equipo.",
     "default-persona-inherited-description-of-user": "Proviene del equipo de {{name}}.",
+    "default-persona-reach-hint": "Esta es la persona por defecto, por lo que también la reciben quienes no tienen una propia.",
     "default-persona-removed-successfully": "La persona predeterminada se ha eliminado correctamente.",
     "default-persona-set-successfully": "La persona predeterminada se ha establecido correctamente.",
     "default-persona-update-error": "Error al actualizar la persona predeterminada. Inténtelo de nuevo.",

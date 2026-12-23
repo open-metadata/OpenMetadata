@@ -5336,6 +5336,7 @@
     "default-persona-description-of-user": "يخصص مساحة العمل وفقًا لدور {{name}}.",
     "default-persona-inherited-description": "مصدرها فريقك.",
     "default-persona-inherited-description-of-user": "مصدرها فريق {{name}}.",
+    "default-persona-reach-hint": "هذه هي الشخصية الافتراضية، لذا يحصل عليها أيضًا الأشخاص الذين ليست لديهم شخصية خاصة بهم.",
     "default-persona-removed-successfully": "تمت إزالة الشخصية الافتراضية بنجاح.",
     "default-persona-set-successfully": "تم تعيين الشخصية الافتراضية بنجاح.",
     "default-persona-update-error": "فشل تحديث الشخصية الافتراضية. الرجاء المحاولة مرة أخرى.",
