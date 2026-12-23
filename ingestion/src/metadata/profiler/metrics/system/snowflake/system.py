@@ -53,10 +53,6 @@ from metadata.utils.time_utils import datetime_to_timestamp
 PUBLIC_SCHEMA = "PUBLIC"
 SHOW_TABLES_MATCH_LIMIT = 100
 logger = profiler_logger()
-RESULT_SCAN = """
-    SELECT *
-    FROM TABLE(RESULT_SCAN('{query_id}'));
-    """
 QUERY_PATTERN = r"(?:(INSERT\s*INTO\s*|INSERT\s*OVERWRITE\s*INTO\s*|UPDATE\s*|MERGE\s*INTO\s*|DELETE\s*FROM\s*))([\w._\"\'(),]+)(?=\s|;|$)"  # pylint: disable=line-too-long
 IDENTIFIER_PATTERN = r"(IDENTIFIER\(\')([\w._\"]+)(\'\))"
 
@@ -226,12 +222,14 @@ class SnowflakeTableResovler:
 
         """
         search_paths = []
-        if context_schema and self.table_exists(context_database, context_schema, table_name):
-            search_paths += ".".join([context_database, context_schema, table_name])
-            return context_database, context_schema, table_name
-        if context_schema != PUBLIC_SCHEMA and self.table_exists(context_database, PUBLIC_SCHEMA, table_name):
-            search_paths += ".".join([context_database, PUBLIC_SCHEMA, table_name])
-            return context_database, PUBLIC_SCHEMA, table_name
+        if context_schema:
+            search_paths.append(".".join([context_database, context_schema, table_name]))
+            if self.table_exists(context_database, context_schema, table_name):
+                return context_database, context_schema, table_name
+        if context_schema != PUBLIC_SCHEMA:
+            search_paths.append(".".join([context_database, PUBLIC_SCHEMA, table_name]))
+            if self.table_exists(context_database, PUBLIC_SCHEMA, table_name):
+                return context_database, PUBLIC_SCHEMA, table_name
         raise RuntimeError(
             "Could not find the table {search_paths}.".format(  # pylint: disable=consider-using-f-string
                 search_paths=" OR ".join(map(lambda x: f"[{x}]", search_paths))  # noqa: C417

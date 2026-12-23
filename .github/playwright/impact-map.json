@@ -180,7 +180,8 @@
         "playwright/e2e/Flow/NestedChildrenUpdates.spec.ts",
         "playwright/e2e/VersionPages/EntityVersionPages.spec.ts",
         "playwright/e2e/VersionPages/ServiceEntityVersionPage.spec.ts",
-        "playwright/e2e/Features/DataAssetRules*.spec.ts"
+        "playwright/e2e/Features/DataAssetRules*.spec.ts",
+        "playwright/e2e/Features/RestoreEntityInheritedFields.spec.ts"
       ]
     },
     {
@@ -383,7 +384,8 @@
         "playwright/e2e/Flow/ServiceCreationPermissions.spec.ts",
         "playwright/e2e/Flow/ServiceDocPanel.spec.ts",
         "playwright/e2e/Flow/ServiceForm.spec.ts",
-        "playwright/e2e/Flow/IngestionPipelineAlertLink.spec.ts"
+        "playwright/e2e/Flow/IngestionPipelineAlertLink.spec.ts",
+        "playwright/e2e/Flow/PasswordFieldClear.spec.ts"
       ]
     },
     {
@@ -414,7 +416,8 @@
         "playwright/e2e/Features/BlockEditor*.spec.ts",
         "playwright/e2e/Features/Announcements/**/*.spec.ts",
         "playwright/e2e/Features/AIMode/EntityActivityFeed.spec.ts",
-        "playwright/e2e/Features/AIMode/Inbox*.spec.ts"
+        "playwright/e2e/Features/AIMode/Inbox*.spec.ts",
+        "playwright/e2e/Features/Activity*.spec.ts"
       ]
     },
     {
@@ -628,7 +631,9 @@
         "playwright/e2e/Features/PersonaSessionPersistence.spec.ts",
         "playwright/e2e/Features/ProfileGovernance.spec.ts",
         "playwright/e2e/Features/ProfilePlatformSettings.spec.ts",
-        "playwright/e2e/Features/ProfilePreferences.spec.ts"
+        "playwright/e2e/Features/ProfilePreferences.spec.ts",
+        "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
+        "playwright/e2e/Pages/AuditLogs.spec.ts"
       ]
     },
     {
@@ -870,7 +875,8 @@
       ],
       "specs": [
         "playwright/e2e/Features/Tasks/**/*.spec.ts",
-        "playwright/e2e/Pages/TasksUIFlow.spec.ts"
+        "playwright/e2e/Pages/TasksUIFlow.spec.ts",
+        "playwright/e2e/Features/ActivityFeed.spec.ts"
       ]
     },
     {
@@ -1173,7 +1179,8 @@
         "playwright/e2e/Flow/LineageSettings.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
-        "playwright/e2e/Pages/TaskFormSettings.spec.ts"
+        "playwright/e2e/Pages/TaskFormSettings.spec.ts",
+        "playwright/e2e/Pages/OmdURLConfiguration.spec.ts"
       ]
     },
     {
@@ -1929,7 +1936,8 @@
         "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
         "playwright/e2e/Pages/TaskFormSettings.spec.ts",
-        "playwright/e2e/Pages/TestSuite*.spec.ts"
+        "playwright/e2e/Pages/TestSuite*.spec.ts",
+        "playwright/e2e/Pages/OmdURLConfiguration.spec.ts"
       ]
     },
     {

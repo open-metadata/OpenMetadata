@@ -294,9 +294,11 @@ class McpSource(Source):
                 serverVersion=server.server_info.get("version"),
             )
 
-        tools = self._convert_tools(server.tools) if server.tools else None
-        resources = self._convert_resources(server.resources) if server.resources else None
-        prompts = self._convert_prompts(server.prompts) if server.prompts else None
+        tools = self._convert_tools(server.tools) if server.tools or "tools" in server.listed else None
+        resources = (
+            self._convert_resources(server.resources) if server.resources or "resources" in server.listed else None
+        )
+        prompts = self._convert_prompts(server.prompts) if server.prompts or "prompts" in server.listed else None
 
         description = f"MCP server: {server.name}"
         if error:

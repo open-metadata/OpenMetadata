@@ -37,7 +37,9 @@ describe('TaskTitle', () => {
     const title = screen.getByTestId('clamped-text');
     const slot = screen.getByTestId('task-title-badge-slot');
 
-    expect(title.parentElement).toHaveClass('tw:max-w-3/4');
+    // The measured box is the nearest div: the tooltip's trigger span sits
+    // between it and the title.
+    expect(title.closest('div')).toHaveClass('tw:max-w-3/4');
     expect(title).not.toContainElement(slot);
     expect(slot).toHaveStyle({ left: '180px' });
     expect(slot).toHaveClass('tw:h-lh', 'tw:text-md');

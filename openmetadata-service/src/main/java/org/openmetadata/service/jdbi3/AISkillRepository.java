@@ -178,6 +178,9 @@ public class AISkillRepository extends EntityRepository<AISkill> {
 
   @Override
   protected void prepare(AISkill skill, boolean update) {
+    if (!update) {
+      requireVisibleName(skill);
+    }
     final String violations = ValidatorUtil.validate(skill);
     if (violations != null) {
       throw new BadRequestException(violations);
@@ -584,6 +587,7 @@ public class AISkillRepository extends EntityRepository<AISkill> {
               || !Objects.equals(
                   packageAt(original).withVersion(null), packageAt(updated).withVersion(null)))) {
         updated.setEntityStatus(EntityStatus.DRAFT);
+        trackOwnStageMove();
         recordChange(Entity.FIELD_ENTITY_STATUS, stage, EntityStatus.DRAFT);
       }
     }

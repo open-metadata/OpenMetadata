@@ -3279,7 +3279,7 @@ om:certificationAppliedAt a rdf:Property ;
         om:Container, om:Dashboard, om:DashboardDataModel, om:DataProduct,
         om:Database, om:DatabaseSchema, om:Directory, om:Domain,
         om:File, om:LLMModel, om:MLModel, om:McpServer,
-        om:Metric, om:MetricGroup, om:Pipeline, om:SearchIndex,
+        om:Metric, om:MetricGroup, om:Pipeline, om:PromptTemplate, om:SearchIndex,
         om:Spreadsheet, om:StoredProcedure, om:Table, om:Topic,
         om:Worksheet .
 
@@ -3291,7 +3291,7 @@ om:certificationExpiresAt a rdf:Property ;
         om:Container, om:Dashboard, om:DashboardDataModel, om:DataProduct,
         om:Database, om:DatabaseSchema, om:Directory, om:Domain,
         om:File, om:LLMModel, om:MLModel, om:McpServer,
-        om:Metric, om:MetricGroup, om:Pipeline, om:SearchIndex,
+        om:Metric, om:MetricGroup, om:Pipeline, om:PromptTemplate, om:SearchIndex,
         om:Spreadsheet, om:StoredProcedure, om:Table, om:Topic,
         om:Worksheet .
 
@@ -4101,7 +4101,7 @@ om:hasCertification a rdf:Property ;
         om:Container, om:Dashboard, om:DashboardDataModel, om:DataProduct,
         om:Database, om:DatabaseSchema, om:Directory, om:Domain,
         om:File, om:LLMModel, om:MLModel, om:McpServer,
-        om:Metric, om:MetricGroup, om:Pipeline, om:SearchIndex,
+        om:Metric, om:MetricGroup, om:Pipeline, om:PromptTemplate, om:SearchIndex,
         om:Spreadsheet, om:StoredProcedure, om:Table, om:Topic,
         om:Worksheet .
 
