@@ -99,6 +99,8 @@ import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRec
 import org.openmetadata.service.lineage.LineageEdgePipeline;
 import org.openmetadata.service.lineage.LineageGraphPruner;
 import org.openmetadata.service.lineage.LineageStores;
+import org.openmetadata.service.lineage.metrics.LineageMetrics;
+import org.openmetadata.service.lineage.metrics.LineageMetrics.EdgeResult;
 import org.openmetadata.service.lineage.model.EdgeEnds;
 import org.openmetadata.service.lineage.write.LineageWriter;
 import org.openmetadata.service.lineage.write.ReportedBatch;
@@ -118,6 +120,7 @@ import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.LineageDomainCoordinator;
 import org.openmetadata.service.util.LineageDomainRollups.DomainPair;
 import org.openmetadata.service.util.LineageUtil;
+import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil;
 
 @Slf4j
@@ -360,6 +363,7 @@ public class LineageRepository {
     if (eventType.isPresent()) {
       emitLineageChangeEvent(eventType.get(), from, to, lineageDetails, updatedBy);
     }
+    countEdge(lineageDetails, resultOf(eventType));
 
     // Add lineage to RDF
     if (RdfUpdater.isEnabled()) {
@@ -1682,6 +1686,7 @@ public class LineageRepository {
         invalidateCachedEdgeAfterCommit(from, to);
         emitLineageChangeEvent(
             EventType.ENTITY_LINEAGE_DELETED, from, to, lineageDetails, deletedBy);
+        countEdge(lineageDetails, EdgeResult.REMOVED);
       }
       return result;
     }
@@ -1857,6 +1862,7 @@ public class LineageRepository {
       deleteLineageFromSearch(from, to, lineageDetails);
       releaseDataProductLineage(from, to);
       emitLineageChangeEvent(EventType.ENTITY_LINEAGE_DELETED, from, to, lineageDetails, deletedBy);
+      countEdge(lineageDetails, EdgeResult.REMOVED);
     }
   }
 
@@ -2576,6 +2582,18 @@ public class LineageRepository {
   };
   private static final String LINEAGE_ENTITY_TYPE = "lineage";
   private static final String LINEAGE_FQN_DELIMITER = "--upstream-->";
+
+  private static EdgeResult resultOf(final Optional<EventType> eventType) {
+    return eventType
+        .map(type -> type == EventType.ENTITY_LINEAGE_ADDED ? EdgeResult.ADDED : EdgeResult.UPDATED)
+        .orElse(EdgeResult.UNCHANGED);
+  }
+
+  // After the commit: a write that is rolled back or run again stores the edge once at most.
+  private static void countEdge(final LineageDetails details, final EdgeResult result) {
+    final LineageDetails.Source source = details == null ? null : details.getSource();
+    PostCommitActionQueue.runOrDefer(() -> LineageMetrics.countEdge(source, result));
+  }
 
   private static Optional<EventType> decideEventType(
       LineageDetails prior, LineageDetails incoming) {

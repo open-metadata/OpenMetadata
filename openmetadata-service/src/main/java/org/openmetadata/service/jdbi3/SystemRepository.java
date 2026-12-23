@@ -129,6 +129,8 @@ import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.StoredSettingJson;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO.SecuritySettingsUpdate;
+import org.openmetadata.service.lineage.metrics.LineageFlag;
+import org.openmetadata.service.lineage.metrics.LineageMetrics;
 import org.openmetadata.service.llm.LLMClientHolder;
 import org.openmetadata.service.logstorage.LogStorageFactory;
 import org.openmetadata.service.logstorage.LogStorageInterface;
@@ -197,6 +199,9 @@ public class SystemRepository implements DeploymentSettingPreparer {
   private static final String REINDEX_STATUS_VALIDATION_KEY = "Search Reindex Status";
   private static final String SYSTEM_BOTS_VALIDATION_KEY = "System Bots";
   private static final String LLM_PROVIDER_VALIDATION_KEY = "LLM Provider";
+  private static final String LINEAGE_VALIDATION_KEY = "Lineage";
+  private static final String LINEAGE_DESCRIPTION =
+      "Lineage reads and writes on the server that answers this page work and are fast enough";
   private static final String DOMAIN_LINEAGE_VALIDATION_KEY = "Domain Lineage";
   private static final String DOMAIN_LINEAGE_DESCRIPTION =
       "Domain lineage edges count the lineage between the assets of each pair of domains";
@@ -1315,12 +1320,24 @@ public class SystemRepository implements DeploymentSettingPreparer {
     validation.setAdditionalProperty(REINDEX_STATUS_VALIDATION_KEY, getReindexStatusValidation());
     validation.setAdditionalProperty(
         SYSTEM_BOTS_VALIDATION_KEY, getSystemBotsValidation(applicationConfig, jwtFilter));
+    validation.setAdditionalProperty(LINEAGE_VALIDATION_KEY, getLineageValidation());
     validation.setAdditionalProperty(DOMAIN_LINEAGE_VALIDATION_KEY, getDomainLineageValidation());
     addKnowledgeGraphPolicyFilterValidation(validation, RdfRepository.getInstanceOrNull());
 
     addExtraValidations(applicationConfig, validation);
 
     return validation;
+  }
+
+  static StepValidation getLineageValidation() {
+    final List<LineageFlag> raised = LineageMetrics.raisedFlags();
+    return new StepValidation()
+        .withDescription(LINEAGE_DESCRIPTION)
+        .withPassed(raised.isEmpty())
+        .withMessage(
+            raised.isEmpty()
+                ? "No problem in the last 10 minutes"
+                : raised.stream().map(LineageFlag::nextStep).collect(Collectors.joining(" ")));
   }
 
   /**

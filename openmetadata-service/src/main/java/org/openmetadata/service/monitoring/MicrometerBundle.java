@@ -27,6 +27,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.glassfish.jersey.internal.inject.AbstractBinder;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.apps.bundles.searchIndex.ReindexingMetrics;
+import org.openmetadata.service.lineage.metrics.LineageMetrics;
+import org.openmetadata.service.lineage.metrics.LineageRequestFilter;
 
 /**
  * Dropwizard bundle for configuring Micrometer metrics with Prometheus backend.
@@ -80,6 +82,7 @@ public class MicrometerBundle implements ConfiguredBundle<OpenMetadataApplicatio
 
     ReindexingMetrics.initialize(prometheusMeterRegistry);
     OntologyMetrics.initialize(prometheusMeterRegistry);
+    LineageMetrics.initialize(prometheusMeterRegistry, configuration.getLineageConfiguration());
 
     // Create IngestionProgressTracker instance for real-time progress updates
     ingestionProgressTracker = new IngestionProgressTracker(prometheusMeterRegistry);
@@ -91,6 +94,7 @@ public class MicrometerBundle implements ConfiguredBundle<OpenMetadataApplicatio
     // Register metrics filter for HTTP requests
     environment.jersey().register(new MetricsRequestFilter(openMetadataMetrics));
     environment.jersey().register(LatencyPhaseFilter.class);
+    environment.jersey().register(LineageRequestFilter.class);
 
     // Register for dependency injection
     environment

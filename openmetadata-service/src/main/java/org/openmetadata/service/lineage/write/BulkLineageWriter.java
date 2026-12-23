@@ -17,6 +17,7 @@ import org.openmetadata.schema.type.api.BulkOperationResult;
 import org.openmetadata.schema.type.api.BulkResponse;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.LineageRepository;
+import org.openmetadata.service.lineage.metrics.LineageMetrics;
 import org.openmetadata.service.security.AuthorizationException;
 
 /**
@@ -57,6 +58,7 @@ public final class BulkLineageWriter {
                 replaced.getSource().value(),
                 new ReportedBatch(stored, rejected.stream().map(Rejected::edge).toList()),
                 caller.name()));
+    rejected.forEach(edge -> LineageMetrics.countRejected(edge.status().getStatusCode()));
     return result(stored, rejected);
   }
 

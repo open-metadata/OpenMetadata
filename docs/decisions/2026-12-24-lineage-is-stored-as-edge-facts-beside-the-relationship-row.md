@@ -1,0 +1,50 @@
+# Lineage is stored as edge facts beside the relationship row
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-24 (initial)
+- **Deciders:** Mohit Yadav
+- **Guard:** `LineageTablesCopyIT`, `LineageFactsIT`, `FactDifferenceTest`, `SourceCodesTest`, and `openmetadata-ops.sh check-lineage` on a running installation
+- **Related:** ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order, ADR:2026-11-11-a-data-migration-carries-its-own-logic, ADR:2026-12-24-a-lineage-batch-states-what-it-replaces
+
+## Context
+
+Lineage is one `entity_relationship` row for each pair of assets, with everything about the edge in
+one JSON value. Two pipelines that feed the same pair overwrite each other, column mappings can only
+be searched by reading every edge, and names go stale when a container moves.
+
+## Decision
+
+1. **An edge is stored as facts.** A fact is what one source said, last, about one pair through one
+   pipeline: `lineage_edge` is unique on from, to, pipeline and source. Column mappings are rows of
+   `lineage_column_edge`, and a column is named by its path inside its asset.
+2. **In 2.2 the relationship row stays the truth and is the only copy read.** Every write to a
+   lineage row states the same change to `LineageWriter` in the same transaction. They agree when:
+   - a pair with no row has no fact;
+   - a pair with a row has a fact with the row's source and pipeline that says what the row says.
+     Other facts of the pair are what the row could not hold.
+   `ChildAssets` rows count other edges and are not facts.
+3. **What a write replaces** is decided in `FactDifference` and nowhere else:
+   - a report replaces what the same source said about the pair before;
+   - a connector also replaces a fact stored as Manual by a bot, or with no source;
+   - an edit changes the fact the person was shown, and a mapping it removes leaves every fact.
+4. **Who drew a Manual edge is stored** (`UNATTRIBUTED` or `MANUAL`), from the authenticated caller
+   and not from the `updatedBy` a client can send. Facts of one pair rank: a person's, then the
+   connector seen last, then an AI agent's (`AILineage`).
+5. **The numbers of `LineageSource` are the stored format.** They are never reused or changed.
+6. **`lineage_change` names the assets whose neighbours changed**, not the edge: an edge that is
+   gone cannot say what it joined. It is written before anything reads it, so that during a later
+   rolling upgrade an older server's writes are already in it. It keeps one hour.
+7. **A column or table is added in the release that keeps it correct.** An asset's name, its deleted
+   flag, its service and its domains are not in these tables yet, because nothing reads them.
+
+The 2.2.0 migration fills the tables. Copying, repairing and checking are one operation
+(`LineageRowCopier`): make the tables say what the rows say, and report what differed.
+
+## Consequences
+
+- A changed edge costs about 5 to 9 ms more to write, and an unchanged one under 1 ms.
+- The upgrade copies about 1,500 edges a second on MySQL and 2,800 on PostgreSQL.
+- An older server that still writes during a rolling upgrade, or `lineage.writeTables: false`, leaves
+  the tables behind. Run `check-lineage --repair` afterwards.
+- Code that writes or deletes an `UPSTREAM` row itself must call `LineageStores.writeTables`.
+- Revisit point 2 when reads move to the tables: the row is then written from the merged facts.

@@ -14,11 +14,13 @@
 package org.openmetadata.service.jdbi3;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.lineage.metrics.LineageMetrics;
 import org.openmetadata.service.util.LineageUtil;
 import org.openmetadata.service.util.PostCommitActionQueue;
 
@@ -39,10 +41,20 @@ final class LineageWriteTransaction {
   static <R> R run(final Supplier<R> work) {
     final boolean ownsRetry = Entity.getJdbi() != null && EntityRepository.enterRetryableBoundary();
     try {
-      return ownsRetry ? DeadlockRetry.execute(() -> attempt(work)) : work.get();
+      return ownsRetry ? DeadlockRetry.execute(counted(() -> attempt(work))) : work.get();
     } finally {
       EntityRepository.exitRetryableBoundary(ownsRetry);
     }
+  }
+
+  private static <R> Supplier<R> counted(final Supplier<R> attempt) {
+    final AtomicBoolean again = new AtomicBoolean();
+    return () -> {
+      if (again.getAndSet(true)) {
+        LineageMetrics.countRetry();
+      }
+      return attempt.get();
+    };
   }
 
   private static <R> R attempt(final Supplier<R> work) {
