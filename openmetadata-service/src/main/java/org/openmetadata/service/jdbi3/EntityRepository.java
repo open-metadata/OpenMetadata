@@ -6816,6 +6816,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   /** Returns the holders whose custom-property values referenced the deleted entity. */
   private Set<UUID> cleanupFlushBody(String deletedBy, T entityInterface) {
     lockRowsForDelete(List.of(entityInterface));
+    deleteOwnedRows(List.of(entityInterface));
 
     // Perform Entity Specific Cleanup
     entitySpecificCleanup(deletedBy, entityInterface);
@@ -6901,6 +6902,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * row locks here, so the sweep cannot run ahead of a writer's uncommitted edge.
    */
   protected void lockRowsForDelete(List<T> entities) {}
+
+  /**
+   * Deletes rows that only these entities own and that a reader must not see without them. Runs in
+   * a hard delete's cleanup transaction, single or bulk, while the relationships still exist. A
+   * retry runs it again, so anything outside the database goes through {@link
+   * PostCommitActionQueue#runOrDefer}.
+   */
+  protected void deleteOwnedRows(List<T> entities) {}
 
   /**
    * Whether a hard delete removes the FQN-keyed rows under this entity: its field relationships,
@@ -9499,6 +9508,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * skips: the tables can hold millions of rows per parent under active ingestion (agent /
    * MCP executions, profile + queryCost time-series), and a synchronous bulk DELETE would
    * lock those tables for the duration of the parent cascade and stall the delete request.
+   * A test case is the exception: its incidents go with it, through {@link #deleteOwnedRows}
+   * (ADR:2026-12-23-a-test-case-and-its-incidents-are-deleted-in-one-transaction).
    * Orphan rows whose parent ref no longer resolves degrade safely via
    * {@code getFromEntityRef} returning {@code null} + the per-repo
    * {@code shouldSkipSearchResultOnInheritedFieldError} guard. The {@code DataRetention} app
@@ -9861,6 +9872,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   private void bulkDeleteReferencesAndRows(List<T> entities) {
     final List<UUID> ids = entityIds(entities);
     if (Entity.getJdbi() == null) {
+      deleteOwnedRows(entities);
       bulkCleanupReferences(entities);
       bulkDeleteEntityRows(entities);
       deleteCustomPropertyReferences(ids);
@@ -9873,6 +9885,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     flushInOneTransaction(
         () -> {
           lockRowsForDelete(entities);
+          deleteOwnedRows(entities);
           bulkCleanupReferences(entities);
           bulkDeleteEntityRows(entities);
           // After the entity rows' X locks, like the single-entity cleanup.

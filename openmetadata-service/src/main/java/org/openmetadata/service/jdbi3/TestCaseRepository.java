@@ -126,6 +126,7 @@ import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil;
 
 @Slf4j
@@ -1408,8 +1409,24 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
 
   @Override
   protected Runnable preparePostDeleteCleanup(List<TestCase> testCases) {
-    final List<String> testCaseFQNs =
-        testCases.stream().map(TestCase::getFullyQualifiedName).filter(Objects::nonNull).toList();
+    final List<String> testCaseFQNs = fullyQualifiedNames(testCases);
+    return () -> deleteAllTestCaseResults(testCaseFQNs);
+  }
+
+  private static List<String> fullyQualifiedNames(List<TestCase> testCases) {
+    return testCases.stream()
+        .map(TestCase::getFullyQualifiedName)
+        .filter(Objects::nonNull)
+        .toList();
+  }
+
+  /**
+   * Incidents go in the transaction that deletes their test case, so none is left without it
+   * (ADR:2026-12-23-a-test-case-and-its-incidents-are-deleted-in-one-transaction).
+   */
+  @Override
+  protected void deleteOwnedRows(List<TestCase> testCases) {
+    final List<String> testCaseFQNs = fullyQualifiedNames(testCases);
     final var statusDAO = daoCollection.testCaseResolutionStatusTimeSeriesDao();
     // Parent links retain stable ownership after a test moves; the summary's latestRecordId
     // still links pruned incidents whose audit rows have already expired.
@@ -1432,11 +1449,12 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
               childIds.stream().map(UUID::toString).toList(),
               statusDAO::listIncidentIdsForStatusRecords));
     }
-    // Capture identities before deletion: asynchronous cleanup must not touch a recreated FQN.
-    return () -> {
-      scheduleResolutionStatusCleanup(List.copyOf(childIds), List.copyOf(incidentIds));
-      deleteAllTestCaseResults(testCaseFQNs);
-    };
+    final Set<UUID> removedIds = new HashSet<>();
+    deleteIncidentHistory(
+        daoCollection, List.copyOf(childIds), List.copyOf(incidentIds), removedIds::addAll);
+    if (!removedIds.isEmpty()) {
+      PostCommitActionQueue.runOrDefer(() -> scheduleIncidentSearchCleanup(removedIds));
+    }
   }
 
   private List<UUID> resolutionStatusChildren(List<TestCase> testCases) {
@@ -1453,27 +1471,17 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
         .toList();
   }
 
-  private void scheduleResolutionStatusCleanup(List<UUID> childIds, List<String> incidentIds) {
-    if (!nullOrEmpty(childIds) || !nullOrEmpty(incidentIds)) {
-      AsyncService.getInstance()
-          .executeDatabaseTask(
-              DatabaseOperation.TEST_CASE_CLEANUP,
-              "resolution-status:"
-                  + (childIds.isEmpty() ? incidentIds.getFirst() : childIds.getFirst()),
-              () -> deleteResolutionStatusChildren(childIds, incidentIds));
-    }
-  }
-
-  private void deleteResolutionStatusChildren(List<UUID> childIds, List<String> incidentIds) {
-    deleteIncidentHistory(
-        daoCollection,
-        childIds,
-        incidentIds,
-        removedIds -> {
-          for (UUID id : removedIds) {
-            searchRepository.deleteTimeSeriesEntityById(new TestCaseResolutionStatus().withId(id));
-          }
-        });
+  private void scheduleIncidentSearchCleanup(Set<UUID> removedIds) {
+    AsyncService.getInstance()
+        .executeDatabaseTask(
+            DatabaseOperation.TEST_CASE_CLEANUP,
+            "resolution-status:" + removedIds.iterator().next(),
+            () -> {
+              for (UUID id : removedIds) {
+                searchRepository.deleteTimeSeriesEntityById(
+                    new TestCaseResolutionStatus().withId(id));
+              }
+            });
   }
 
   static void deleteIncidentHistory(
