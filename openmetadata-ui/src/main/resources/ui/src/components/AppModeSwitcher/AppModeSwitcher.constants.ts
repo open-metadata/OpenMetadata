@@ -19,6 +19,8 @@ import {
 export const OPTION_ICON_BOX =
   'tw:w-9 tw:h-9 tw:rounded-[10px] tw:bg-utility-blue-50 tw:border tw:border-utility-blue-100 tw:shrink-0';
 
+export const OPTION_ICON_SIZE = 23;
+
 export const CURRENT_CHECK_CLASS = 'tw:shrink-0 tw:text-fg-brand-primary';
 
 const UNSTYLED_BUTTON =

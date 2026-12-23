@@ -53,11 +53,13 @@ from metadata.generated.schema.type.basic import (
     FullyQualifiedEntityName,
     Markdown,
     SourceUrl,
+    Timestamp,
 )
 from metadata.generated.schema.type.entityLineage import ColumnLineage, LineageDetails
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
+from metadata.generated.schema.type.lifeCycle import AccessDetails, LifeCycle
 from metadata.ingestion.api.delete import SourceListing
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
@@ -70,7 +72,7 @@ from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.progress.modes import ProgressMode
 from metadata.ingestion.source.dashboard.dashboard_service import DashboardServiceSource
-from metadata.ingestion.source.dashboard.powerbi.client import project_filter_batches
+from metadata.ingestion.source.dashboard.powerbi.client import RefreshHistoryIssue, project_filter_batches
 from metadata.ingestion.source.dashboard.powerbi.constants import (
     BIGQUERY_QUERY_EXPRESSION_KW,
     DATABRICKS_QUERY_EXPRESSION_KW,
@@ -125,6 +127,8 @@ logger = ingestion_logger()
 
 ListedItemT = TypeVar("ListedItemT")
 
+REFRESH_HISTORY_ACCESS_GAPS = frozenset({RefreshHistoryIssue.NO_PERMISSION, RefreshHistoryIssue.WORKSPACE_UNREACHABLE})
+
 
 @dataclass(frozen=True)
 class LineageTargetSpec:
@@ -145,6 +149,40 @@ DASHBOARD_TARGET = LineageTargetSpec(
     entity_type=Dashboard,
     fqn_kwarg="dashboard_name",
 )
+
+# Enter-data tables embed their rows as a compressed blob in the M expression
+MAX_LOGGED_EXPRESSION_CHARS = 2000
+
+
+def _datamodel_label(datamodel_entity: DashboardDataModel) -> str:
+    """'<dataset name> [<dataset id>]': logs name the model the way users know it, not by id alone"""
+    dataset_id = model_str(datamodel_entity.name)
+    return f"'{datamodel_entity.displayName}' [{dataset_id}]" if datamodel_entity.displayName else dataset_id
+
+
+def _truncate(text: str) -> str:
+    if len(text) <= MAX_LOGGED_EXPRESSION_CHARS:
+        return text
+    return f"{text[:MAX_LOGGED_EXPRESSION_CHARS]}... ({len(text)} chars)"
+
+
+def _column_key(name: str) -> str:
+    return re.sub(r"[\W_]+", "", name).lower()
+
+
+def _renamed_column_fqn(table_entity: Table, column: str) -> str | None:
+    """
+    The warehouse column a model column was renamed from ('Card Number' from card_number): the
+    scan gives no sourceColumn, so names are compared ignoring case, spaces and punctuation, and
+    only a single match links
+    """
+    key = _column_key(column)
+    matches = [
+        model_str(tbl_column.fullyQualifiedName)
+        for tbl_column in table_entity.columns or []
+        if key and tbl_column.fullyQualifiedName and _column_key(tbl_column.name.root) == key
+    ]
+    return matches[0] if len(matches) == 1 else None
 
 
 class PowerbiSource(DashboardServiceSource):
@@ -920,6 +958,25 @@ class PowerbiSource(DashboardServiceSource):
         self.state.set_filtered_datamodels(filtered)
         return filtered
 
+    def _source_update_lifecycle(self, workspace_id: str, dataset: Dataset) -> LifeCycle | None:
+        """The model's latest successful refresh, recorded as its update at the source."""
+        if not dataset.keeps_refresh_history:
+            return None
+        read = self.client.api_client.fetch_dataset_last_successful_refresh(workspace_id, dataset.id)
+        if read.issue is RefreshHistoryIssue.UNSUPPORTED:
+            # A DirectQuery model the listing did not flag answers 415; that is expected, not a failure.
+            logger.debug("%s", read.detail)
+        elif read.issue in REFRESH_HISTORY_ACCESS_GAPS:
+            # A missing grant repeats on every run while the rest of the metadata ingests, and every warning
+            # logged during a run counts in its summary, so it stays at info level
+            # (ADR:2026-12-15-powerbi-lifecycle-uses-completed-refresh-history).
+            logger.info("%s", read.detail)
+        elif read.issue is not None:
+            logger.warning("%s", read.detail)
+        if read.completed_at is None:
+            return None
+        return LifeCycle(updated=AccessDetails(timestamp=Timestamp(read.completed_at)))
+
     def yield_datamodel(self, dashboard_details: Group) -> Iterable[Either[CreateDashboardDataModelRequest]]:
         """
         Get All the Powerbi Datasets
@@ -940,13 +997,12 @@ class PowerbiSource(DashboardServiceSource):
             return
         for dataset in datasets:
             try:
+                life_cycle = None
                 if isinstance(dataset, Dataset):
                     data_model_type = DataModelType.PowerBIDataModel.value
                     datamodel_columns = self._get_column_info(dataset)
-                    source_url = self._get_dataset_url(
-                        workspace_id=self.context.get().workspace.id,  # pyright: ignore[reportAttributeAccessIssue]
-                        dataset_id=dataset.id,
-                    )
+                    source_url = self._get_dataset_url(workspace_id=dashboard_details.id, dataset_id=dataset.id)
+                    life_cycle = self._source_update_lifecycle(dashboard_details.id, dataset)
                 elif isinstance(dataset, Dataflow):
                     data_model_type = DataModelType.PowerBIDataFlow.value
                     datamodel_columns = []
@@ -986,6 +1042,7 @@ class PowerbiSource(DashboardServiceSource):
                     project=self.get_project_name(dashboard_details=dataset),
                     owners=self.get_owner_ref(dashboard_details=dataset),
                     sourceUrl=SourceUrl(source_url),
+                    lifeCycle=life_cycle,
                 )
                 yield Either(right=data_model_request)  # pyright: ignore[reportCallIssue]
                 self.register_record_datamodel(datamodel_request=data_model_request)
@@ -1374,10 +1431,6 @@ class PowerbiSource(DashboardServiceSource):
 
             # Check if this is a direct BigQuery connection
             if "GoogleBigQuery.Database" not in source_expression:
-                logger.debug(
-                    "GoogleBigQuery.Database not found in source expression "
-                    f"for datamodel: {datamodel_entity.name.root}, table: {table.name}"
-                )
                 return None
 
             # Handle Value.NativeQuery with inline SQL
@@ -1662,53 +1715,87 @@ class PowerbiSource(DashboardServiceSource):
     def _parse_table_info_from_source_exp(
         self, table: PowerBiTable, datamodel_entity: DashboardDataModel
     ) -> list[dict] | None:
+        datamodel_label = _datamodel_label(datamodel_entity)
         try:
-            if not isinstance(table.source, list):
+            if not isinstance(table.source, list) or not table.source:
+                logger.debug(
+                    "PowerBI table '%s' of data model %s has no source in the scan result",
+                    table.name,
+                    datamodel_label,
+                )
                 return None
             source_expression = table.source[0].expression
-            if not source_expression:
-                logger.debug(f"No source expression found for table: {table.name}")
+            # the model validator joins a list expression into one string
+            if not source_expression or not isinstance(source_expression, str):
+                logger.debug(
+                    "PowerBI table '%s' of data model %s has an empty source expression", table.name, datamodel_label
+                )
                 return None
 
-            # parse snowflake source
-            table_info_list = self._parse_snowflake_source(source_expression, datamodel_entity)
-            if isinstance(table_info_list, list):
-                return table_info_list
-
-            # parse redshift source
-            table_info_list = self._parse_redshift_source(source_expression)
-            if isinstance(table_info_list, list):
-                return table_info_list
-
-            # parse bigquery source
-            table_info_list = self._parse_bigquery_source(source_expression, datamodel_entity, table)
-            if isinstance(table_info_list, list):
-                return table_info_list
-
-            # parse databricks source
-            table_info_list = self._parse_databricks_source(source_expression, datamodel_entity)
-            if isinstance(table_info_list, list):
-                return table_info_list
-
-            # parse generic Sql.Database source
-            # (inline query, native query, catalog access)
-            table_info_list = self._parse_sql_source(source_expression)
-            if isinstance(table_info_list, list):
-                return table_info_list
+            parsers = (
+                lambda: self._parse_snowflake_source(source_expression, datamodel_entity),
+                lambda: self._parse_redshift_source(source_expression),
+                lambda: self._parse_bigquery_source(source_expression, datamodel_entity, table),
+                lambda: self._parse_databricks_source(source_expression, datamodel_entity),
+                # generic Sql.Database source (inline query, native query, catalog access)
+                lambda: self._parse_sql_source(source_expression),
+            )
+            for parse in parsers:
+                table_info_list = parse()
+                if isinstance(table_info_list, list):
+                    logger.debug(
+                        "Parsed source of PowerBI table '%s' of data model %s: %s",
+                        table.name,
+                        datamodel_label,
+                        table_info_list,
+                    )
+                    return table_info_list
 
             # DirectLake entity partitions expose the source table as a bare name, without its
-            # lakehouse, so the same schema.table can exist in several lakehouses
+            # lakehouse, so the same schema.table can exist in several lakehouses. A lakehouse
+            # without schemas gives no schemaName
             # (ADR:2026-12-03-powerbi-directlake-lineage-links-only-a-unique-source-table)
             schema_name = table.source[0].schemaName
-            entity_name = source_expression.strip() if isinstance(source_expression, str) else ""
-            if schema_name and re.fullmatch(r"[\w-]+", entity_name):
+            entity_name = source_expression.strip()
+            if re.fullmatch(r"[\w-]+", entity_name):
+                logger.debug(
+                    "PowerBI table '%s' of data model %s is a DirectLake entity: %s (schemaName=%s)",
+                    table.name,
+                    datamodel_label,
+                    entity_name,
+                    schema_name,
+                )
                 return [{"schema": schema_name, "table": entity_name, "unique_match": True}]
 
+            # The expression is what support otherwise has to ask the customer to export.
+            logger.debug(
+                "No parser recognised the source of PowerBI table '%s' of data model %s"
+                " (schemaName=%s); expression: %s",
+                table.name,
+                datamodel_label,
+                schema_name,
+                _truncate(source_expression),
+            )
             return None  # noqa: TRY300
         except Exception as exc:
             logger.debug(f"Error to parse table source: {exc}")
             logger.debug(traceback.format_exc())
         return None
+
+    def _get_dataset_tables_lineage(
+        self, dataset: Dataset, datamodel_entity: DashboardDataModel, db_service_prefix: str | None
+    ) -> Iterable[Either[AddLineageRequest]]:
+        if not dataset.tables:
+            logger.debug(
+                "Data model %s has no tables in the scan result, so no table lineage",
+                _datamodel_label(datamodel_entity),
+            )
+        for table in dataset.tables or []:
+            yield from self._get_table_and_datamodel_lineage(
+                db_service_prefix=db_service_prefix,
+                table=table,
+                datamodel_entity=datamodel_entity,
+            )
 
     def _get_table_and_datamodel_lineage(
         self,
@@ -1745,6 +1832,11 @@ class PowerbiSource(DashboardServiceSource):
                         datamodel_entity.name,
                     )
                     return
+                logger.debug(
+                    "Searching for PowerBI table '%s' of data model %s by its model table name",
+                    table.name,
+                    _datamodel_label(datamodel_entity),
+                )
                 table_info_list = [{"table": table.name}]
             if isinstance(table_info_list, list):
                 for table_info in table_info_list:
@@ -1787,6 +1879,13 @@ class PowerbiSource(DashboardServiceSource):
                             )
                             continue
                         table_entity = table_entity[0]
+                    if not table_entity:
+                        logger.debug(
+                            "No table in OpenMetadata matches %s for PowerBI table '%s' of data model %s",
+                            fqn_search_string,
+                            table.name,
+                            _datamodel_label(datamodel_entity),
+                        )
                     if table_entity and datamodel_entity:
                         logger.debug(
                             "Creating lineage between db table=%s and datamodel=%s",
@@ -1840,7 +1939,9 @@ class PowerbiSource(DashboardServiceSource):
             return []
         column_lineage = []
         for column in columns_list:
-            from_column = get_column_fqn(table_entity=table_entity, column=column)
+            from_column = get_column_fqn(table_entity=table_entity, column=column) or _renamed_column_fqn(
+                table_entity, column
+            )
             to_column = self._get_data_model_column_fqn(
                 data_model_entity=datamodel_entity, column=column, table_name=table_name
             )
@@ -2482,15 +2583,12 @@ class PowerbiSource(DashboardServiceSource):
                     entity=DashboardDataModel,
                     fqn=datamodel_fqn,
                 )
+                if not datamodel_entity:
+                    logger.debug("Data model %s not found in OpenMetadata, skipping its lineage", datamodel_fqn)
                 if datamodel_entity:
                     if isinstance(datamodel, Dataset):
                         # 1. datamodel-db_table lineage
-                        for table in datamodel.tables or []:
-                            yield from self._get_table_and_datamodel_lineage(
-                                db_service_prefix=db_service_prefix,
-                                table=table,
-                                datamodel_entity=datamodel_entity,
-                            )
+                        yield from self._get_dataset_tables_lineage(datamodel, datamodel_entity, db_service_prefix)
                         # 2. dataset-upstreamDataflow lineage
                         yield from self.create_dataset_upstream_dataflow_lineage(datamodel, datamodel_entity)
                         # 3. dataset-upstreamDataset lineage

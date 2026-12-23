@@ -40,9 +40,9 @@ jest.mock(
   () =>
     jest
       .fn()
-      .mockReturnValue(
-        <div data-testid="richTextEditorPreviewer">RichTextEditorPreviewer</div>
-      )
+      .mockImplementation(({ markdown }) => (
+        <div data-testid="richTextEditorPreviewer">{markdown}</div>
+      ))
 );
 
 jest.mock('./DiffView/DiffView', () =>
@@ -109,6 +109,17 @@ describe('Test Description Tabs Component', () => {
     expect(screen.getByTestId('richTextEditor').parentElement).toHaveAttribute(
       'data-inert',
       'true'
+    );
+  });
+
+  it('Should show the current value the page sets after mounting', async () => {
+    const { rerender } = render(<DescriptionTabs {...mockProps} value="" />);
+
+    rerender(<DescriptionTabs {...mockProps} value="Column description" />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Current' }));
+
+    expect(screen.getByTestId('richTextEditorPreviewer')).toHaveTextContent(
+      'Column description'
     );
   });
 });

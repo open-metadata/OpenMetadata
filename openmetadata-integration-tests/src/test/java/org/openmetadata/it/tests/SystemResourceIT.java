@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests;
 
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -33,6 +34,7 @@ import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.listener.InMemoryListenerConfig;
 import com.unboundid.ldap.sdk.LDAPException;
 import com.unboundid.ldif.LDIFException;
+import jakarta.ws.rs.BadRequestException;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.URI;
@@ -51,16 +53,19 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.api.configuration.LogoConfiguration;
@@ -76,6 +81,7 @@ import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.AddGlossaryToAssetsRequest;
@@ -115,7 +121,6 @@ import org.openmetadata.schema.configuration.GlossarySettings;
 import org.openmetadata.schema.configuration.SecurityConfiguration;
 import org.openmetadata.schema.configuration.WorkflowSettings;
 import org.openmetadata.schema.entity.classification.Classification;
-import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -165,6 +170,8 @@ import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
 import org.openmetadata.service.jdbi3.oauth.OAuthRecords;
+import org.openmetadata.service.resources.settings.SettingsHook;
+import org.openmetadata.service.resources.settings.SettingsHooks;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.openmetadata.service.security.TestLoginCallbackPage;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
@@ -182,7 +189,7 @@ import org.openmetadata.service.util.EntityUtil;
  * search/system settings that can interfere with concurrently executing classes.
  */
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class SystemResourceIT {
 
@@ -536,6 +543,232 @@ public class SystemResourceIT {
     }
   }
 
+  @Test
+  void settingsHookRefusalStoresNothingOnPutAndPatch() throws Exception {
+    assumeFalse(OssTestServer.isExternalMode(), "Registers a settings hook in the embedded server");
+    String path = "/v1/system/settings/" + SettingsType.LINEAGE_SETTINGS.value();
+    JsonNode original = storedConfigValue(path);
+    ObjectNode refused = original.deepCopy();
+    refused.put("upstreamDepth", REFUSED_DEPTH);
+    ArrayNode refusedPatch = MAPPER.createArrayNode();
+    refusedPatch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/upstreamDepth")
+        .put("value", REFUSED_DEPTH);
+    int originalDepth = original.get("upstreamDepth").asInt();
+    int acceptedDepth = originalDepth % 5 + 1;
+    ArrayNode acceptedPatch = MAPPER.createArrayNode();
+    acceptedPatch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/upstreamDepth")
+        .put("value", acceptedDepth);
+    RefusingHook hook =
+        new RefusingHook(
+            settings ->
+                JsonUtils.convertValue(settings.getConfigValue(), LineageSettings.class)
+                        .getUpstreamDepth()
+                    == REFUSED_DEPTH);
+    SettingsHooks.register(SettingsType.LINEAGE_SETTINGS, hook);
+    try {
+      assertEquals(400, statusOf(() -> putSettings(SettingsType.LINEAGE_SETTINGS, refused)));
+      assertEquals(400, statusOf(() -> patchSettings(path, refusedPatch)));
+      assertEquals(original, storedConfigValue(path));
+      assertEquals(0, hook.afterSaves.get());
+
+      patchSettings(path, acceptedPatch);
+      assertEquals(1, hook.afterSaves.get());
+      assertEquals(acceptedDepth, hook.storedAtAfterSave.get().get("upstreamDepth").asInt());
+
+      putSettings(SettingsType.LINEAGE_SETTINGS, original);
+      assertEquals(2, hook.afterSaves.get());
+      assertEquals(originalDepth, hook.storedAtAfterSave.get().get("upstreamDepth").asInt());
+    } finally {
+      SettingsHooks.unregister(SettingsType.LINEAGE_SETTINGS);
+      putSettings(SettingsType.LINEAGE_SETTINGS, original);
+    }
+  }
+
+  @Test
+  void settingsHookRefusalStoresNothingOnGlossaryTermRelationPatch() throws Exception {
+    assumeFalse(OssTestServer.isExternalMode(), "Registers a settings hook in the embedded server");
+    String path = "/v1/system/settings/" + SettingsType.GLOSSARY_TERM_RELATION_SETTINGS.value();
+    JsonNode original = storedConfigValue(path);
+    ArrayNode unchangedPatch = MAPPER.createArrayNode();
+    unchangedPatch
+        .addObject()
+        .put("op", "test")
+        .put("path", "/relationTypes/0/name")
+        .set("value", original.path("relationTypes").path(0).path("name"));
+    RefusingHook hook = new RefusingHook(settings -> true);
+    SettingsHooks.register(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS, hook);
+    try {
+      assertEquals(400, statusOf(() -> patchSettings(path, unchangedPatch)));
+      assertEquals(original, storedConfigValue(path));
+      assertEquals(0, hook.afterSaves.get());
+    } finally {
+      SettingsHooks.unregister(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS);
+    }
+  }
+
+  @Test
+  void settingsHooksRunOnGlossaryTermRelationTypeEndpoints() throws Exception {
+    assumeFalse(OssTestServer.isExternalMode(), "Registers a settings hook in the embedded server");
+    String settingsPath =
+        "/v1/system/settings/" + SettingsType.GLOSSARY_TERM_RELATION_SETTINGS.value();
+    String typesPath = settingsPath + "/relationTypes";
+    String name = "hookCheck" + UUID.randomUUID().toString().substring(0, 8);
+    ObjectNode relationType = MAPPER.createObjectNode();
+    relationType.put("name", name).put("displayName", "Hook check").put("category", "associative");
+    JsonNode original = storedConfigValue(settingsPath);
+    RefusingHook refusing = new RefusingHook(settings -> true);
+    RefusingHook accepting = new RefusingHook(settings -> false);
+    try {
+      SettingsHooks.register(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS, refusing);
+      assertEquals(400, statusOf(() -> postJson(typesPath, relationType)));
+      assertEquals(original, storedConfigValue(settingsPath));
+      assertEquals(0, refusing.afterSaves.get());
+
+      SettingsHooks.register(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS, accepting);
+      postJson(typesPath, relationType);
+      assertEquals(1, accepting.afterSaves.get());
+    } finally {
+      SettingsHooks.unregister(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS);
+      SdkClients.adminClient()
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.DELETE, typesPath + "/" + name, null, RequestOptions.builder().build());
+    }
+  }
+
+  @Test
+  void contextHealthSettingsRoundTripAdminOnly() throws Exception {
+    String path = "/v1/system/settings/" + SettingsType.CONTEXT_HEALTH_SETTINGS.value();
+    String body =
+        MAPPER.writeValueAsString(
+            Map.of(
+                "config_type",
+                SettingsType.CONTEXT_HEALTH_SETTINGS.value(),
+                "config_value",
+                Map.of(
+                    "schedule",
+                    "0 3 * * *",
+                    "fixThresholds",
+                    Map.of("minConversations", 25, "minUsers", 4),
+                    "privacy",
+                    Map.of("sampleVisibility", "NOBODY"))));
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT, "/v1/system/settings", body, RequestOptions.builder().build());
+
+    String stored =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, path, null, RequestOptions.builder().build());
+    JsonNode sent = MAPPER.readTree(body).path("config_value");
+    JsonNode returned = MAPPER.readTree(stored).path("config_value");
+    sent.fieldNames().forEachRemaining(field -> assertEquals(sent.get(field), returned.get(field)));
+    assertEquals(
+        403,
+        statusOf(
+            () ->
+                SdkClients.user1Client()
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.GET, path, null, RequestOptions.builder().build())));
+  }
+
+  @Test
+  void contextHealthSettingsBelowTheSchemaMinimumAreRefusedWithoutAHook() throws Exception {
+    String path = "/v1/system/settings/" + SettingsType.CONTEXT_HEALTH_SETTINGS.value();
+    ObjectNode valid = MAPPER.createObjectNode();
+    valid.putObject("fixThresholds").put("minConversations", 25).put("minUsers", 4);
+    putSettings(SettingsType.CONTEXT_HEALTH_SETTINGS, valid);
+    JsonNode stored = storedConfigValue(path);
+    ObjectNode belowMinimum = valid.deepCopy();
+    ((ObjectNode) belowMinimum.get("fixThresholds")).put("minConversations", 0);
+    ArrayNode belowMinimumPatch = MAPPER.createArrayNode();
+    belowMinimumPatch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/fixThresholds/minUsers")
+        .put("value", 0);
+
+    assertEquals(
+        400, statusOf(() -> putSettings(SettingsType.CONTEXT_HEALTH_SETTINGS, belowMinimum)));
+    assertEquals(400, statusOf(() -> patchSettings(path, belowMinimumPatch)));
+    assertEquals(stored, storedConfigValue(path));
+  }
+
+  @Test
+  void contextHealthConflictCapsAcceptZeroAndRefuseValuesOutsideTheirBounds() throws Exception {
+    SettingsType type = SettingsType.CONTEXT_HEALTH_SETTINGS;
+    String path = "/v1/system/settings/" + type.value();
+    String original = Entity.getCollectionDAO().systemDAO().getConfigJsonWithKey(type.value());
+    ObjectNode valid = MAPPER.createObjectNode();
+    ObjectNode caps = valid.putObject("conflicts");
+    caps.put("maxJudgedPerRun", 12).put("maxSearchedPerRun", 34);
+    ArrayNode patch = MAPPER.createArrayNode();
+    patch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/conflicts/maxJudgedPerRun")
+        .put("value", 5001);
+
+    try {
+      putSettings(type, valid);
+      JsonNode stored = storedConfigValue(path);
+      caps.put("maxJudgedPerRun", 5001);
+      assertEquals(400, statusOf(() -> putSettings(type, valid)));
+      assertEquals(stored, storedConfigValue(path));
+
+      caps.put("maxJudgedPerRun", 12).put("maxSearchedPerRun", -1);
+      assertEquals(400, statusOf(() -> putSettings(type, valid)));
+      assertEquals(stored, storedConfigValue(path));
+
+      assertEquals(400, statusOf(() -> patchSettings(path, patch)));
+      assertEquals(stored, storedConfigValue(path));
+
+      caps.put("maxJudgedPerRun", 0).put("maxSearchedPerRun", 0);
+      assertEquals(200, putSettingsStatus(type, valid));
+      assertEquals(caps, storedConfigValue(path).path("conflicts"));
+    } finally {
+      if (original == null) {
+        Entity.getSystemRepository().deleteSettings(type);
+      } else {
+        putSettings(type, MAPPER.readTree(original));
+      }
+    }
+  }
+
+  @Test
+  void contextHealthSettingsUnknownSampleVisibilityIsRefused() throws Exception {
+    SettingsType type = SettingsType.CONTEXT_HEALTH_SETTINGS;
+    String path = "/v1/system/settings/" + type.value();
+    ObjectNode valid = MAPPER.createObjectNode();
+    valid.putObject("privacy").put("sampleVisibility", "NOBODY");
+    putSettings(type, valid);
+    JsonNode stored = storedConfigValue(path);
+    String unknownVisibility = "EVERYONE";
+    ObjectNode invalid = valid.deepCopy();
+    ((ObjectNode) invalid.get("privacy")).put("sampleVisibility", unknownVisibility);
+    ArrayNode patch = MAPPER.createArrayNode();
+    patch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/privacy/sampleVisibility")
+        .put("value", unknownVisibility);
+
+    assertAll(
+        () -> assertEquals(400, statusOf(() -> putSettings(type, invalid)), "PUT"),
+        () -> assertEquals(stored, storedConfigValue(path)),
+        () -> assertEquals(400, statusOf(() -> patchSettings(path, patch)), "PATCH"),
+        () -> assertEquals(stored, storedConfigValue(path)));
+  }
+
   private static String otherAppMode(String appConfigurationJson) throws Exception {
     String current =
         MAPPER.readTree(appConfigurationJson).path("config_value").path("defaultAppMode").asText();
@@ -565,6 +798,91 @@ public class SystemResourceIT {
             "/v1/system/settings/" + SettingsType.APP_CONFIGURATION.value(),
             null,
             RequestOptions.builder().build());
+  }
+
+  private static JsonNode storedConfigValue(String path) throws Exception {
+    return MAPPER
+        .readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(HttpMethod.GET, path, null, RequestOptions.builder().build()))
+        .path("config_value");
+  }
+
+  private static void putSettings(SettingsType type, JsonNode configValue) throws Exception {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/system/settings",
+            settingsBody(type, configValue),
+            RequestOptions.builder().build());
+  }
+
+  private static int putSettingsStatus(SettingsType type, JsonNode configValue) throws Exception {
+    HttpRequest request =
+        HttpRequest.newBuilder(URI.create(SdkClients.baseUrl() + "/v1/system/settings"))
+            .header("Authorization", "Bearer " + SdkClients.getAdminToken())
+            .header("Content-Type", "application/json")
+            .PUT(HttpRequest.BodyPublishers.ofString(settingsBody(type, configValue)))
+            .build();
+    int status;
+    try (HttpClient client = HttpClient.newHttpClient()) {
+      status = client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+    }
+    return status;
+  }
+
+  private static String settingsBody(SettingsType type, JsonNode configValue) throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("config_type", type.value());
+    body.set("config_value", configValue);
+    return MAPPER.writeValueAsString(body);
+  }
+
+  private static void postJson(String path, JsonNode body) throws Exception {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.POST,
+            path,
+            MAPPER.writeValueAsString(body),
+            RequestOptions.builder().build());
+  }
+
+  private static void patchSettings(String path, ArrayNode patch) {
+    SdkClients.adminClient().getHttpClient().executeForString(HttpMethod.PATCH, path, patch);
+  }
+
+  /**
+   * Refuses what {@code refused} matches, counts the after-save steps that run, and keeps the value
+   * stored in the database when the last one ran, to show it runs after the write.
+   */
+  private static final class RefusingHook implements SettingsHook {
+    private final AtomicInteger afterSaves = new AtomicInteger();
+    private final AtomicReference<JsonNode> storedAtAfterSave = new AtomicReference<>();
+    private final Predicate<Settings> refused;
+
+    private RefusingHook(Predicate<Settings> refused) {
+      this.refused = refused;
+    }
+
+    @Override
+    public void validate(Settings settings) {
+      if (refused.test(settings)) {
+        throw new BadRequestException("Refused by the test hook");
+      }
+    }
+
+    @Override
+    public void afterSave(Settings settings) {
+      storedAtAfterSave.set(
+          JsonUtils.readTree(
+              Entity.getCollectionDAO()
+                  .systemDAO()
+                  .getConfigJsonWithKey(settings.getConfigType().value())));
+      afterSaves.incrementAndGet();
+    }
   }
 
   private static String appConfigurationWith(String defaultAppMode) throws Exception {
@@ -623,7 +941,7 @@ public class SystemResourceIT {
                       new CreateClassification()
                           .withName(ns.shortPrefix("propagation"))
                           .withDescription("Propagation test")));
-      Tag propagated =
+      var propagated =
           client
               .tags()
               .create(
@@ -631,7 +949,7 @@ public class SystemResourceIT {
                       .withName("propagated")
                       .withClassification(classification.getFullyQualifiedName())
                       .withDescription("Derived tag"));
-      Tag direct =
+      var direct =
           client
               .tags()
               .create(
@@ -783,6 +1101,7 @@ public class SystemResourceIT {
   }
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final int REFUSED_DEPTH = 99;
   private static final String SECURITY_CONFIG_PATH = "/v1/system/security/config";
   private static final String ALLOWED_DOMAIN = "open-metadata.org";
   private static final String OUT_OF_DOMAIN = "not-allowed.example";
@@ -2149,6 +2468,78 @@ public class SystemResourceIT {
         deletedProfilerSettings.getMetricConfiguration());
   }
 
+  /**
+   * An unknown metric, or a setting type the reads cannot map, is refused with a 400; a row stored
+   * before that check no longer hides the other settings from the list, and a valid value still
+   * overwrites it.
+   */
+  @Test
+  void test_profilerConfiguration_refusesUnknownMetricAndRecoversFromAStoredOne() throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    SystemDAO dao = Entity.getCollectionDAO().systemDAO();
+    String key = SettingsType.PROFILER_CONFIGURATION.value();
+    String original = dao.getConfigJsonWithKey(key);
+    String invalid =
+        "{\"metricConfiguration\":[{\"dataType\":\"INT\",\"metrics\":[\"MEAN\"],\"disabled\":false}]}";
+
+    try {
+      assertEquals(400, statusOf(() -> putProfilerConfiguration(client, invalid)));
+      assertEquals(
+          400,
+          statusOf(
+              () ->
+                  client
+                      .getHttpClient()
+                      .executeForString(
+                          HttpMethod.PUT,
+                          "/v1/system/settings",
+                          "{\"config_type\":\"sandboxModeEnabled\",\"config_value\":true}",
+                          RequestOptions.builder().build())),
+          "A setting type the reads cannot map is refused, not stored");
+
+      dao.insertSettings(key, invalid);
+      JsonNode all =
+          MAPPER.readTree(
+              client
+                  .getHttpClient()
+                  .executeForString(
+                      HttpMethod.GET,
+                      "/v1/system/settings",
+                      null,
+                      RequestOptions.builder().build()));
+      assertTrue(
+          all.path("paging").path("total").asInt() > 0,
+          "One unreadable row must not hide every other setting");
+
+      Settings repaired =
+          MAPPER.readValue(
+              putProfilerConfiguration(client, invalid.replace("MEAN", "mean")), Settings.class);
+      assertEquals(
+          List.of(MetricType.MEAN),
+          MAPPER
+              .convertValue(repaired.getConfigValue(), ProfilerConfiguration.class)
+              .getMetricConfiguration()
+              .getFirst()
+              .getMetrics());
+    } finally {
+      if (original == null) {
+        dao.delete(key);
+      } else {
+        putProfilerConfiguration(client, original);
+      }
+    }
+  }
+
+  private static String putProfilerConfiguration(OpenMetadataClient client, String valueJson) {
+    return client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/system/settings",
+            "{\"config_type\":\"profilerConfiguration\",\"config_value\":" + valueJson + "}",
+            RequestOptions.builder().build());
+  }
+
   @Test
   void test_searchSettingsValidation() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -2690,7 +3081,7 @@ public class SystemResourceIT {
 
   /**
    * Applies {@code configure} to the security configuration for the duration of {@code body}, then
-   * restores the original. Safe for the rest of the suite: this class is @Isolated, and every
+   * restores the original. Safe for the rest of the suite: this class runs in the serial lane, and every
    * SdkClients token is OpenMetadata-issued, which validates under any provider and which login
    * exempts from domain restrictions, so authentication keeps working throughout.
    */

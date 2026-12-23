@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Utils as QbUtils } from '@react-awesome-query-builder/ui';
+import { EntityReferenceFields } from '../../../../enums/AdvancedSearch.enum';
 import {
   QUERY_BUILDER_SURFACE,
   type QueryBuilderSurface,
@@ -25,7 +26,10 @@ import type {
 export const QUERY_BUILDER_GROUP_TYPE = 'group';
 
 // RAQB's own node types; a group holds children, a rule is a leaf.
-const QUERY_BUILDER_GROUP_TYPES = [QUERY_BUILDER_GROUP_TYPE, 'rule_group'];
+const QUERY_BUILDER_GROUP_TYPES = new Set([
+  QUERY_BUILDER_GROUP_TYPE,
+  'rule_group',
+]);
 
 // The shape RAQB hands its own `renderField`, and so what OMFieldSelect reads.
 interface QueryBuilderFieldNode {
@@ -77,6 +81,32 @@ export const toFieldNodes = (
       return [{ key, label, path }];
     }
   );
+
+/**
+ * The i18n key naming a row's field control: Criteria › Asset Type › Custom Property. Custom properties are
+ * the only fields that drill past the first level (Custom Properties › asset type › property).
+ */
+export const getFieldCellLabelKey = (
+  prefix: string,
+  fields?: Record<string, unknown>
+): string => {
+  const isUnderExtension =
+    prefix.split('.')[0] === EntityReferenceFields.EXTENSION;
+  const options = Object.values(fields ?? {}) as
+    | Array<{ subfields?: unknown; mode?: string }>
+    | undefined;
+  // Asset-type groups wrap a type's properties; a `mode` group is a single multi-row property such as a table.
+  const isAssetTypeLevel =
+    prefix === EntityReferenceFields.EXTENSION &&
+    Boolean(options?.length) &&
+    options?.every((option) => option?.subfields && !option.mode);
+
+  if (!isUnderExtension) {
+    return 'label.criteria';
+  }
+
+  return isAssetTypeLevel ? 'label.asset-type' : 'label.custom-property';
+};
 
 // The `!struct` a dotted field sits under, with the subfields below it.
 export const getStructLevel = (
@@ -144,7 +174,7 @@ const fieldOf = (node: QueryBuilderNode): string | undefined =>
 
 // Whether a node is a level rather than a leaf rule.
 const isGroupNode = (node: QueryBuilderNode): boolean =>
-  QUERY_BUILDER_GROUP_TYPES.includes(node.type ?? '');
+  QUERY_BUILDER_GROUP_TYPES.has(node.type ?? '');
 
 // A level RAQB wrapped around one rule while the user drills into a field.
 const isDrillWrapper = (node: QueryBuilderNode): boolean =>

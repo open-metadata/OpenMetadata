@@ -66,6 +66,16 @@ describe('getTaskTypeBadge', () => {
     });
   });
 
+  it('gives a Context Health fix its own chip', () => {
+    expect(
+      getTaskTypeBadge(buildTask({ type: TaskType.ContextHealthFix }), t)
+    ).toEqual({
+      label: 'label.context-health-fix',
+      color: 'success',
+      icon: 'description',
+    });
+  });
+
   it('falls back to a neutral chip for an unmapped type', () => {
     expect(
       getTaskTypeBadge(buildTask({ type: 'SomethingNew' as TaskType }), t)
@@ -214,6 +224,22 @@ describe('getTaskDetailDescriptor', () => {
         },
       })
     );
+  });
+
+  it('marks a test failure comment as an error callout', () => {
+    const descriptor = getTaskDetailDescriptor(
+      buildTask({
+        type: TaskType.TestCaseResolution,
+        payload: { failureReason: 'Nulls in order_id.' },
+      } as unknown as Partial<Task>),
+      t
+    );
+
+    expect(descriptor.callout).toEqual({
+      label: 'label.failure-comment',
+      text: 'Nulls in order_id.',
+      tone: 'error',
+    });
   });
 
   it('says "No owner" when nobody holds the asset', () => {

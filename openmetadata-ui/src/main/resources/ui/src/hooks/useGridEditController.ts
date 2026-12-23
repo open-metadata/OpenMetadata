@@ -243,8 +243,8 @@ function useClipboardHandlers(
 }
 
 // --- Keyboard Handler Helpers ---
-const ARROW_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
-const DELETE_KEYS = ['Delete', 'Backspace'];
+const ARROW_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+const DELETE_KEYS = new Set(['Delete', 'Backspace']);
 
 function isEventTargetGridCell(
   target: EventTarget | null
@@ -271,7 +271,7 @@ function getGridKeyTarget(e: KeyboardEvent): HTMLElement | null {
   if (!isEventTargetGridCell(e.target)) {
     return null;
   }
-  if (isEventInsideCellEditor(e.target) && !DELETE_KEYS.includes(e.key)) {
+  if (isEventInsideCellEditor(e.target) && !DELETE_KEYS.has(e.key)) {
     return null;
   }
 
@@ -360,7 +360,7 @@ function deleteColumn(
   if (!colAttr) {
     return;
   }
-  const colIndex = parseInt(colAttr, 10) - 1;
+  const colIndex = Number.parseInt(colAttr, 10) - 1;
   const column = columns[colIndex];
   if (!column || !column.editable) {
     return;
@@ -385,7 +385,7 @@ function deleteRow(
   if (!rowAttr) {
     return;
   }
-  const rowIndex = parseInt(rowAttr, 10) - 2; // -2 for header row offset
+  const rowIndex = Number.parseInt(rowAttr, 10) - 2; // -2 for header row offset
   if (rowIndex < 0 || rowIndex >= dataSource.length) {
     return;
   }
@@ -629,7 +629,7 @@ function handleArrowKeyNavigation(
     target: EventTarget | null
   ) => { row: number; col: number } | null
 ): void {
-  if (!ARROW_KEYS.includes(e.key)) {
+  if (!ARROW_KEYS.has(e.key)) {
     return;
   }
 
@@ -805,8 +805,8 @@ export function useGridEditController({
       if (rowAttr !== null && colAttr !== null) {
         // Convert ARIA indices to zero-based: row = aria-rowindex - 2, col = aria-colindex - 1
         return {
-          row: parseInt(rowAttr ?? '0', 10) - 2,
-          col: parseInt(colAttr ?? '0', 10) - 1,
+          row: Number.parseInt(rowAttr ?? '0', 10) - 2,
+          col: Number.parseInt(colAttr ?? '0', 10) - 1,
         };
       }
       const closestCell = target.closest('.rdg-cell');
@@ -953,7 +953,7 @@ export function useGridEditController({
       }
 
       // Handle Delete and Backspace keys to clear cell content
-      if (DELETE_KEYS.includes(e.key)) {
+      if (DELETE_KEYS.has(e.key)) {
         const shouldReturn = handleDeleteOrBackspace(
           e,
           target,
@@ -1041,8 +1041,8 @@ export function useGridEditController({
         const rowAttr = target.parentElement?.getAttribute(ARIA_ROWINDEX_ATTR);
         const colAttr = target.getAttribute(ARIA_COLINDEX_ATTR);
         if (rowAttr && colAttr) {
-          const row = parseInt(rowAttr, 10) - 2;
-          const col = parseInt(colAttr, 10) - 1;
+          const row = Number.parseInt(rowAttr, 10) - 2;
+          const col = Number.parseInt(colAttr, 10) - 1;
           setSelectedRange({
             startRow: row,
             endRow: row,

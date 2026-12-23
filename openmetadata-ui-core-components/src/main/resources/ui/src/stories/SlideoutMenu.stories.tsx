@@ -468,24 +468,17 @@ const CreationDrawerDemo = ({
     <>
       <Button onPress={() => setIsOpen(true)}>{triggerLabel}</Button>
       <SlideoutMenu
-        aria-labelledby="creation-drawer-title"
         isOpen={isOpen}
         variant={variant}
         width={aside ? 980 : undefined}
         onOpenChange={setIsOpen}>
-        <SlideoutMenu.Header onClose={close}>
-          <FeaturedIcon color="gray" icon={icon} size="sm" theme="modern" />
-          <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
-            <Typography
-              id="creation-drawer-title"
-              size="text-md"
-              weight="medium">
-              {title}
-            </Typography>
-            <Typography ellipsis as="p" color="secondary" size="text-sm">
-              {subtitle}
-            </Typography>
-          </div>
+        <SlideoutMenu.Header
+          icon={
+            <FeaturedIcon color="gray" icon={icon} size="sm" theme="modern" />
+          }
+          subtitle={subtitle}
+          title={title}
+          onClose={close}>
           {headerActions}
         </SlideoutMenu.Header>
         <SlideoutMenu.Content>
@@ -591,7 +584,6 @@ export const FloatingWithDockedHint: Story = {
         <>
           <Button onPress={() => setIsOpen(true)}>Open with docked hint</Button>
           <SlideoutMenu
-            aria-labelledby="docked-hint-title"
             className={({ isEntering, isExiting }) =>
               !isEntering && !isExiting
                 ? 'tw:transition-[max-width] tw:duration-240'
@@ -601,24 +593,18 @@ export const FloatingWithDockedHint: Story = {
             variant="floating"
             width={hints ? 980 : 560}
             onOpenChange={setIsOpen}>
-            <SlideoutMenu.Header onClose={close}>
-              <FeaturedIcon
-                color="gray"
-                icon={Table}
-                size="sm"
-                theme="modern"
-              />
-              <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
-                <Typography
-                  id="docked-hint-title"
-                  size="text-md"
-                  weight="medium">
-                  Add test case
-                </Typography>
-                <Typography ellipsis as="p" color="secondary" size="text-sm">
-                  Check data quality on a table or column
-                </Typography>
-              </div>
+            <SlideoutMenu.Header
+              icon={
+                <FeaturedIcon
+                  color="gray"
+                  icon={Table}
+                  size="sm"
+                  theme="modern"
+                />
+              }
+              subtitle="Check data quality on a table or column"
+              title="Add test case"
+              onClose={close}>
               <ButtonUtility
                 color="tertiary"
                 icon={Lightbulb01}

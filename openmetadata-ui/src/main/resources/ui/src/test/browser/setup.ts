@@ -13,21 +13,75 @@
 import { initCoreI18n, toastQueue } from '@openmetadata/ui-core-components';
 import { afterAll, afterEach, beforeAll, expect } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
+import { useGlobalSearchStore } from '../../components/platform/ai-shell/GlobalSearch/useGlobalSearchStore';
+import { useActiveModuleStore } from '../../components/platform/ai-shell/state/useActiveModule';
 import { usePersistentStorage } from '../../hooks/currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useAppModeStore } from '../../hooks/useAppMode';
 import { useDomainStore } from '../../hooks/useDomainStore';
 import { useExploreCache } from '../../hooks/useExploreCache';
+import { useLineageStore } from '../../hooks/useLineageStore';
+import { usePersonalSpaceStore } from '../../hooks/usePersonalSpaceStore';
 import { useSearchStore } from '../../hooks/useSearchStore';
 import { resetSettingsHashForTests } from '../../hooks/useSettingsHash';
 import { queryClient } from '../../queryClient';
 import '../../styles/globalStyles';
+import { invalidateBootstrapRequest } from '../../utils/BootstrapRequestCache';
 import i18next from '../../utils/i18next/LocalUtil';
+import { swTokenStorage } from '../../utils/SwTokenStorage';
 import { recordImpact } from './impact';
 import { worker } from './msw';
 import { networkIdle } from './network';
 
 initCoreI18n(i18next);
+
+// MSW's service worker takes /app-worker.js's place, so token storage messages
+// are never answered: each page waited out the message timeout and logged
+// "Token storage service worker is unreachable". Patched on the instance (not
+// vi.spyOn) so a test's vi.restoreAllMocks() cannot undo it.
+const tokenStore = new Map<string, string>();
+Object.assign(swTokenStorage, {
+  getItem: async (key: string) => tokenStore.get(key) ?? null,
+  setItem: async (key: string, value: string) => {
+    tokenStore.set(key, value);
+  },
+  removeItem: async (key: string) => {
+    const value = tokenStore.get(key) ?? null;
+    tokenStore.delete(key);
+
+    return value;
+  },
+  getAllKeys: async () => [...tokenStore.keys()],
+});
+
+// Chromium raises "ResizeObserver loop completed with undelivered
+// notifications" when an observer callback changes layout within the same
+// frame; it is harmless (the rest are delivered next frame) and only adds
+// noise to the run. The event carries no `error`, so Vitest's window listener
+// does not fail the test but console.errors it; drop that one message here.
+// setup.ts is re-imported per test file, so the flag wraps console.error once.
+const resizeObserverFilter = '__omResizeObserverFilter';
+if (!(resizeObserverFilter in globalThis)) {
+  Object.assign(globalThis, { [resizeObserverFilter]: true });
+  // eslint-disable-next-line no-console
+  const consoleError = console.error;
+
+  // Not String(value): it throws on objects without a usable toString, which
+  // would turn every such console.error in the run into an exception.
+  const messageOf = (value: unknown) => {
+    if (typeof value === 'string') {
+      return value;
+    }
+
+    return value instanceof Error ? value.message : '';
+  };
+  // eslint-disable-next-line no-console
+  console.error = (...args: unknown[]) => {
+    if (!messageOf(args[0]).startsWith('ResizeObserver loop')) {
+      consoleError(...args);
+    }
+  };
+}
 
 declare const __BROWSER_IMPACT__: boolean;
 if (__BROWSER_IMPACT__) {
@@ -36,7 +90,9 @@ if (__BROWSER_IMPACT__) {
 
 const runnerUrl = globalThis.location.href;
 const unhandledApiCalls: string[] = [];
-// App-wide stores pages write (signed-in user, domain, search, app mode).
+// App-wide stores pages write (signed-in user, domain, search, app mode,
+// lineage config, AI-mode search modal open state, AI sidebar's active module,
+// open personal-space panel).
 // Files run in one page (`isolate: false`), so reset them between tests;
 // otherwise a test inherits e.g. the previous test's currentUser.
 const resetStores = () => {
@@ -45,6 +101,14 @@ const resetStores = () => {
   useDomainStore.setState(useDomainStore.getInitialState(), true);
   useSearchStore.setState(useSearchStore.getInitialState(), true);
   useAppModeStore.setState(useAppModeStore.getInitialState(), true);
+  useLineageStore.setState(useLineageStore.getInitialState(), true);
+  useGlobalSearchStore.setState(useGlobalSearchStore.getInitialState(), true);
+  useActiveModuleStore.setState(useActiveModuleStore.getInitialState(), true);
+  usePersonalSpaceStore.setState({
+    activePanel: null,
+    exitGuard: null,
+    suppressHashClear: false,
+  });
 };
 
 // msw 2 reads onUnhandledRequest and msw 3 onUnhandledFrame; Collate compiles
@@ -102,9 +166,13 @@ afterEach(async () => {
     // The app's singleton query client caches permissions under
     // permissionQueryKeys; a test signed in as another persona would read them.
     queryClient.clear();
+    // Settings are cached for the page load, and every test runs in the same
+    // page: the next test would read this test's settings instead of its own.
+    invalidateBootstrapRequest();
     // Toasts queue as module state whether or not a ToastProvider is mounted;
     // left over, they show in the next test that mounts one, over its rows.
     toastQueue.clear();
+    tokenStore.clear();
 
     expect(unhandled, 'API calls without an MSW handler').toEqual([]);
   }

@@ -1,0 +1,57 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/glossaryTermMoveCheck.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GlossaryTermMoveCheck",
+  "description": "What stops a glossary term from moving to a new parent or glossary, checked without moving it. An empty list of problems means the move is allowed.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.GlossaryTermMoveCheck",
+  "definitions": {
+    "moveProblemKind": {
+      "description": "Why a term in the moved subtree blocks the move. `valueNotCovered`: the term holds a value that no property at the new place accepts, because none declares it or the one that does rejects the value. `nameClash`: a property in the subtree has the same name as one declared at the new place. `requiredValueMissing`: a property declared at the new place is required and the term holds no value for it.",
+      "type": "string",
+      "enum": ["valueNotCovered", "nameClash", "requiredValueMissing"],
+      "javaEnums": [
+        { "name": "ValueNotCovered" },
+        { "name": "NameClash" },
+        { "name": "RequiredValueMissing" }
+      ]
+    },
+    "moveProblem": {
+      "description": "One property of one term that blocks the move.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.data.GlossaryTermMoveProblem",
+      "properties": {
+        "term": {
+          "description": "Fully qualified name of the term, as it is before the move.",
+          "type": "string"
+        },
+        "property": {
+          "description": "Name of the property.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/moveProblemKind"
+        }
+      },
+      "required": ["term", "property", "kind"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "problems": {
+      "description": "The problems found, at most 50.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/moveProblem"
+      },
+      "default": []
+    },
+    "total": {
+      "description": "How many problems there are in all, which can be more than the list holds.",
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": ["problems", "total"],
+  "additionalProperties": false
+}

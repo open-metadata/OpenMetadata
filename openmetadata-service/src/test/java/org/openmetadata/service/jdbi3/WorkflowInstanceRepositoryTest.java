@@ -277,10 +277,9 @@ class WorkflowInstanceRepositoryTest {
     assertEquals(WorkflowStatus.EXCEPTION, storedInstance().getStatus());
     assertEquals("sink exploded", storedInstance().getException());
 
-    repository.markInstanceAsSuperseded(workflowInstanceId, "newer run");
     repository.updateWorkflowInstance(workflowInstanceId, 43L, Map.of());
 
-    assertEquals(WorkflowStatus.SUPERSEDED, storedInstance().getStatus());
+    assertEquals(WorkflowStatus.FINISHED, storedInstance().getStatus());
     assertEquals("sink exploded", storedInstance().getException());
     assertEquals(43L, storedInstance().getEndedAt());
   }
@@ -345,7 +344,8 @@ class WorkflowInstanceRepositoryTest {
             .withDecidedBy(List.of("ana"))
             .withDecidedAt(7L));
 
-    repository.markInstanceAsSuperseded(workflowInstanceId, "newer run");
+    assertTrue(
+        repository.endRunningInstance(workflowInstanceId, WorkflowStatus.SUPERSEDED, "newer run"));
 
     Map<String, Object> variables = storedInstance().getVariables();
     assertEquals(WorkflowStatus.SUPERSEDED, storedInstance().getStatus());
@@ -361,7 +361,8 @@ class WorkflowInstanceRepositoryTest {
   void aSupersededInstanceStaysSupersededEvenWhenAStopWasRequested() {
     storeRunningInstance();
     repository.requestStop(workflowInstanceId, new StopRequest(true, STOP_REASON, "admin", 1L));
-    repository.markInstanceAsSuperseded(workflowInstanceId, "newer run");
+    assertTrue(
+        repository.endRunningInstance(workflowInstanceId, WorkflowStatus.SUPERSEDED, "newer run"));
 
     repository.recordProcessEnd(workflowInstanceId, 42L, Map.of());
 

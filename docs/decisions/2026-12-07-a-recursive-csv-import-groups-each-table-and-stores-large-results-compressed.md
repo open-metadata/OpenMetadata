@@ -1,13 +1,14 @@
 # A recursive CSV import groups each table's rows and stores large results compressed
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-07 (initial)
+- **Revisions:** v1 2026-12-07 (initial) · v2 2026-12-10 (test case import visibility) ·
+  v3 2026-12-16 (what counts as an unchanged row)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `CsvRecordOrdererTest`, `CsvBatchBoundaryTest`, `CsvImportPerformanceTest` (one patch per
   edited table, original row order in the results), `EntityCsvImportLoopTest` (cancel after the
   batch is indexed, one count per record), `CsvEntityDiffTest`, `CsvImportExportJobHandlerTest`
   (`completeImportJobCompressesLargeResultsAndRoundTripsCleanly`,
-  `importThrottlesProgressDatabaseWritesAcrossSmallBatches`)
+  `importThrottlesProgressDatabaseWritesAcrossSmallBatches`), `TestCaseImportExportE2eFlow.spec.ts`
 - **Related:** #39721, PR #40033, ADR:2026-11-02-a-csv-import-authorizes-each-row-as-its-own-write
 
 ## Context
@@ -42,8 +43,9 @@ the async job table.
   result equal: the whole entity compared as JSON, without audit fields, with references compared
   by type and id, tags by source and FQN, and `DERIVED` tags ignored. A stored inherited reference
   that the row names again in the same field is not an edit, because an export writes inherited
-  values as plain cells; the same reference named in another field is. Every importer uses this
-  one check.
+  values as plain cells; the same reference named in another field is. Custom property values are
+  compared as stored, because their keys can be any name; only a value that is itself a reference,
+  or a list of them, is compared by type and id. Every importer uses this one check.
 - **Search writes.** Table, column and entity index updates made during a batch are written in one
   bulk call with `refresh=false` when the batch ends.
 - **Lookup caches.** The per-import reference caches in `EntityCsv` (including ROLE, POLICY and
@@ -75,3 +77,24 @@ the async job table.
   usually from the server that ran it.
 - 1,000 cache entries covers the distinct roles, policies and test definitions of a typical import,
   with memory bounded per AGENTS.md. A larger catalog misses the cache and still reads correctly.
+
+## Amendment · 2026-12-10
+
+The Data Quality tab queries search once when a test case import completes. It can keep showing the
+old display names even after the next automatic refresh. Test case imports now refresh the test
+case index once after flushing all batched updates, including successful edits in a partially
+successful import. Individual batches still use `refresh=false`. If the final refresh fails, the
+server logs the failure and returns the row results for the edits already committed.
+
+### v3 2026-12-16 — what counts as an unchanged row
+
+- **Custom properties** are compared as stored, as "Unchanged rows" above now says. A blank table
+  cell equals a missing one, and whole numbers are compared by value.
+- **Inherited domains.** An export leaves inherited domains blank, so re-importing an export keeps
+  them inherited. A domain typed into a row is stored as the entity's own, as every import did
+  before rows were compared, also when it is the domain the entity inherits.
+- **Repeated rows.** When a file holds several rows for one entity, each is compared with what the
+  row before it stored, and the last one wins. The rows queued so far are written first, so a
+  repeated row ends that write batch early.
+- **Indexed fields.** The search write loads the fields a reindex reads and keeps the ones the
+  import already loaded, which that load would clear.

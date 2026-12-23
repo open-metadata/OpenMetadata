@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { APIRequestContext, expect, Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { Domain } from '../../support/domain/Domain';
 import { ClassificationClass } from '../../support/tag/ClassificationClass';
 import { TagClass } from '../../support/tag/TagClass';
@@ -201,132 +202,157 @@ test.describe(
       await afterAction();
     });
 
-    test('renders the filter + sort toolbar', async ({ page }) => {
-      await navigateToArticles(page);
+    test(
+      'renders the filter + sort toolbar',
+      migratedTo.browser(
+        'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.list.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await navigateToArticles(page);
 
-      await test.step('Toolbar and controls are visible', async () => {
-        await expect(page.getByTestId('articles-list-toolbar')).toBeVisible();
-        await expect(page.getByTestId(DOMAIN_FILTER_TESTID)).toBeVisible();
-        await expect(page.getByTestId(OWNER_FILTER_TESTID)).toBeVisible();
-        await expect(page.getByTestId(TAG_FILTER_TESTID)).toBeVisible();
-        await expect(page.getByTestId(TIER_FILTER_TESTID)).toBeVisible();
+        await test.step('Toolbar and controls are visible', async () => {
+          await expect(page.getByTestId('articles-list-toolbar')).toBeVisible();
+          await expect(page.getByTestId(DOMAIN_FILTER_TESTID)).toBeVisible();
+          await expect(page.getByTestId(OWNER_FILTER_TESTID)).toBeVisible();
+          await expect(page.getByTestId(TAG_FILTER_TESTID)).toBeVisible();
+          await expect(page.getByTestId(TIER_FILTER_TESTID)).toBeVisible();
 
-        const sortButton = page.getByTestId('articles-sort-button');
-        await expect(sortButton).toBeVisible();
-        await expect(sortButton).toContainText('Recently updated');
-      });
-    });
+          const sortButton = page.getByTestId('articles-sort-button');
+          await expect(sortButton).toBeVisible();
+          await expect(sortButton).toContainText('Recently updated');
+        });
+      }
+    );
 
-    test('domain filter narrows the list and Clear resets it', async ({
-      page,
-    }) => {
-      test.slow();
-      await navigateToArticles(page);
+    test(
+      'domain filter narrows the list and Clear resets it',
+      migratedTo.split(
+        'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.list.browser.test.tsx',
+        'KnowledgeCenterIT#testPageSearchFiltersByDomain'
+      ),
+      async ({ page }) => {
+        test.slow();
+        await navigateToArticles(page);
 
-      await test.step('Apply domain filter', async () => {
-        const searchResponse = await applyDomainFilter(
-          page,
-          domainA.responseData.displayName
-        );
-        const response = await searchResponse;
-        expect(response.status()).toBe(200);
-        const body = await response.json();
-
-        expect(body.hits.total.value).toBe(DOMAIN_A_ARTICLE_COUNT);
-        await waitForAllLoadersToDisappear(page);
-        await expect(page.getByTestId('clear-articles-filters')).toBeVisible();
-      });
-
-      await test.step('Clear resets to the unfiltered listing', async () => {
-        const listResponse = page.waitForResponse((response) =>
-          response.url().includes(REST_LIST)
-        );
-        await page.getByTestId('clear-articles-filters').click();
-        expect((await listResponse).status()).toBe(200);
-
-        await waitForAllLoadersToDisappear(page);
-        await expect(page.getByTestId('clear-articles-filters')).toHaveCount(0);
-      });
-    });
-
-    test('sort options route to the correct data path', async ({ page }) => {
-      test.slow();
-      await navigateToArticles(page);
-
-      await test.step('Alphabetical uses the REST list with displayName', async () => {
-        const listResponse = page.waitForResponse(
-          (response) =>
-            response.url().includes(REST_LIST) &&
-            response.url().includes('sortBy=displayName')
-        );
-        await selectSort(page, 'Alphabetical');
-        expect((await listResponse).status()).toBe(200);
-      });
-
-      await test.step('Publication date uses the ES search path', async () => {
-        const searchResponse = page.waitForResponse(
-          (response) =>
-            response.url().includes(PAGE_INDEX_SEARCH) &&
-            response.url().includes('index=page') &&
-            response.url().includes('sort_field=page.publicationDate')
-        );
-        await selectSort(page, 'Publication date');
-        expect((await searchResponse).status()).toBe(200);
-      });
-
-      await test.step('Popularity uses the ES search path', async () => {
-        const searchResponse = page.waitForResponse(
-          (response) =>
-            response.url().includes(PAGE_INDEX_SEARCH) &&
-            response.url().includes('index=page') &&
-            response.url().includes('sort_field=totalVotes')
-        );
-        await selectSort(page, 'Popularity');
-        expect((await searchResponse).status()).toBe(200);
-      });
-    });
-
-    test('filters stay applied and consistent across every sort', async ({
-      page,
-    }) => {
-      test.slow();
-      await navigateToArticles(page);
-
-      await test.step('Apply domain filter', async () => {
-        const searchResponse = await applyDomainFilter(
-          page,
-          domainA.responseData.displayName
-        );
-        const response = await searchResponse;
-        expect(response.status()).toBe(200);
-        const body = await response.json();
-
-        expect(body.hits.total.value).toBe(DOMAIN_A_ARTICLE_COUNT);
-      });
-
-      for (const sortLabel of [
-        'Alphabetical',
-        'Publication date',
-        'Popularity',
-        'Recently updated',
-      ]) {
-        await test.step(`Filter stays applied under "${sortLabel}"`, async () => {
-          const searchResponse = page.waitForResponse(
-            (response) =>
-              response.url().includes(PAGE_INDEX_SEARCH) &&
-              response.url().includes('index=page')
+        await test.step('Apply domain filter', async () => {
+          const searchResponse = await applyDomainFilter(
+            page,
+            domainA.responseData.displayName
           );
-          await selectSort(page, sortLabel);
           const response = await searchResponse;
           expect(response.status()).toBe(200);
           const body = await response.json();
 
           expect(body.hits.total.value).toBe(DOMAIN_A_ARTICLE_COUNT);
+          await waitForAllLoadersToDisappear(page);
           await expect(
             page.getByTestId('clear-articles-filters')
           ).toBeVisible();
         });
+
+        await test.step('Clear resets to the unfiltered listing', async () => {
+          const listResponse = page.waitForResponse((response) =>
+            response.url().includes(REST_LIST)
+          );
+          await page.getByTestId('clear-articles-filters').click();
+          expect((await listResponse).status()).toBe(200);
+
+          await waitForAllLoadersToDisappear(page);
+          await expect(page.getByTestId('clear-articles-filters')).toHaveCount(
+            0
+          );
+        });
       }
-    });
+    );
+
+    test(
+      'sort options route to the correct data path',
+      migratedTo.browser(
+        'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.list.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        test.slow();
+        await navigateToArticles(page);
+
+        await test.step('Alphabetical uses the REST list with displayName', async () => {
+          const listResponse = page.waitForResponse(
+            (response) =>
+              response.url().includes(REST_LIST) &&
+              response.url().includes('sortBy=displayName')
+          );
+          await selectSort(page, 'Alphabetical');
+          expect((await listResponse).status()).toBe(200);
+        });
+
+        await test.step('Publication date uses the ES search path', async () => {
+          const searchResponse = page.waitForResponse(
+            (response) =>
+              response.url().includes(PAGE_INDEX_SEARCH) &&
+              response.url().includes('index=page') &&
+              response.url().includes('sort_field=page.publicationDate')
+          );
+          await selectSort(page, 'Publication date');
+          expect((await searchResponse).status()).toBe(200);
+        });
+
+        await test.step('Popularity uses the ES search path', async () => {
+          const searchResponse = page.waitForResponse(
+            (response) =>
+              response.url().includes(PAGE_INDEX_SEARCH) &&
+              response.url().includes('index=page') &&
+              response.url().includes('sort_field=totalVotes')
+          );
+          await selectSort(page, 'Popularity');
+          expect((await searchResponse).status()).toBe(200);
+        });
+      }
+    );
+
+    test(
+      'filters stay applied and consistent across every sort',
+      migratedTo.browser(
+        'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.list.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        test.slow();
+        await navigateToArticles(page);
+
+        await test.step('Apply domain filter', async () => {
+          const searchResponse = await applyDomainFilter(
+            page,
+            domainA.responseData.displayName
+          );
+          const response = await searchResponse;
+          expect(response.status()).toBe(200);
+          const body = await response.json();
+
+          expect(body.hits.total.value).toBe(DOMAIN_A_ARTICLE_COUNT);
+        });
+
+        for (const sortLabel of [
+          'Alphabetical',
+          'Publication date',
+          'Popularity',
+          'Recently updated',
+        ]) {
+          await test.step(`Filter stays applied under "${sortLabel}"`, async () => {
+            const searchResponse = page.waitForResponse(
+              (response) =>
+                response.url().includes(PAGE_INDEX_SEARCH) &&
+                response.url().includes('index=page')
+            );
+            await selectSort(page, sortLabel);
+            const response = await searchResponse;
+            expect(response.status()).toBe(200);
+            const body = await response.json();
+
+            expect(body.hits.total.value).toBe(DOMAIN_A_ARTICLE_COUNT);
+            await expect(
+              page.getByTestId('clear-articles-filters')
+            ).toBeVisible();
+          });
+        }
+      }
+    );
   }
 );

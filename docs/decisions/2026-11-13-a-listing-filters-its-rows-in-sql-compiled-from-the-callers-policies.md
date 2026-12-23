@@ -1,11 +1,14 @@
 # A listing filters its rows in SQL compiled from the caller's policies, and checks rows one at a time only where SQL cannot decide them
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-13 (initial); v2 2026-12-02 (team subtree limit)
+- **Revisions:** v1 2026-11-13 (initial); v2 2026-12-02 (team subtree limit); v3 2026-12-10
+  (`get_test_definitions` reads through the caller's scope); v4 2026-12-18 (bounded incident listings);
+  v5 2026-12-21 (cursors of a listing checked row by row)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `RowFilterDifferentialIT`, `ListRowPolicyConditionsIT`, `ListRowAuthorizationIT`,
   `RowFilterCompilerTest`, `SqlRowFilterRendererTest`, `ListFilterAccessScopeTest`,
-  `ListingConditionGuardTest`, `ListCountCacheTest`
+  `ListingConditionGuardTest`, `ListCountCacheTest`, `McpOwnershipRuleToolsIT`,
+  `ListCursorReadableRowsIT`, `ListCursorsTest`, `FilteredListScanTest`
 - **Related:** `docs/plans/2026-11-09-list-access-scope-design.md`;
   supersedes ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read;
   ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads
@@ -77,3 +80,39 @@ conditional allow such as `ViewAll` with `isOwner()` answers 403 to the whole li
   them.
 - Revisit the 2,000-team limit, the 4 generations and the 256 subtrees if a tenant's team graph or
   policy churn outgrows them.
+
+## Amendment
+
+v3 2026-12-10: the MCP tool `get_test_definitions` authorizes ViewBasic at entry, then compiles
+and applies the caller's list scope. When the scope does
+not decide every row, each row is checked and the page, its `hasMore` and its cursor depend only on
+the rows the caller may read
+(ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item). The
+other MCP tools keep their current checks.
+
+v4 2026-12-18: When the flat incident listing must check individual rows, it reads at most
+1,000 candidates per request. Its continuation resumes where the scan stopped, including after
+a short or empty page. The total counts the readable rows seen so far and is a lower bound while
+more candidates remain. The Incident Manager uses the continuation for forward navigation through
+individual incidents. This keeps permission checks bounded and lets the caller reach readable
+incidents beyond the first batch.
+
+A numbered page that exceeds the scan window keeps its requested readable offset in the
+continuation. Permission decisions are cached for at most 1,000 test cases within a request.
+Permission-scoped test result searches apply the same check within the 10,000-hit search window.
+
+v5 2026-12-21: a listing checked row by row builds both cursors from the rows it returns: `after`
+from the last, `before` from the first. A page with no readable row keeps reading, 200 rows at a
+time, up to 10,000 rows (`FilteredListScan`); past that it returns empty with no onward cursor, and
+the rows beyond are not reachable by paging for that caller. A page that has rows keeps the budget of
+5 reads and 1,000 rows, counted from the read that finds the first readable row. While a Fernet key is set, such a listing takes back only cursors the server
+sealed and answers any other cursor with 400; exact and registry listings keep plain cursors and
+accept them. An empty page offers back the cursor it was given. A caller whose scope changes between
+two requests, through a policy change or a different `fields`, can get 400 on a cursor from before
+and starts again from the first page.
+
+The context-file listing, with and without `orderBy`, follows this rule: every caller but an admin
+has each file checked against its sharing as well as the caller's policies, a page is refilled past
+the files left out, and its cursors are built from the files returned and sealed. The sharing check
+belongs to these two listings; a file's version history is decided as before. The listing accepts a
+limit from 0 to 1,000,000 and answers any other with 400.

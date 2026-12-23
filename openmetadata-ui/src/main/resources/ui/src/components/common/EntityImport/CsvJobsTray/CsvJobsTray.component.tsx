@@ -24,7 +24,7 @@ import {
   XClose,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { isEmpty, kebabCase } from 'lodash';
+import { isEmpty, startCase } from 'lodash';
 import {
   FC,
   SVGProps,
@@ -52,20 +52,21 @@ import './csv-jobs-tray.less';
 import {
   CSV_JOBS_POST_ACTION_REFRESH_MS,
   CSV_JOBS_REFRESH_EVENT,
+  CSV_JOB_TYPE_LABEL_KEYS,
   isCsvJobOwned,
 } from './CsvJobsTray.constants';
 
-const ACTIVE_STATUSES: CsvAsyncJobStatus[] = [
+const ACTIVE_STATUSES: Set<CsvAsyncJobStatus> = new Set([
   'QUEUED',
   'RUNNING',
   'CANCELLING',
-];
+]);
 
-const TERMINAL_STATUSES: CsvAsyncJobStatus[] = [
+const TERMINAL_STATUSES: Set<CsvAsyncJobStatus> = new Set([
   'COMPLETED',
   'FAILED',
   'CANCELLED',
-];
+]);
 
 // Fetch well beyond the handful the tray renders so a just-finished job cannot
 // fall outside the fetched window (which would silently skip its auto-open).
@@ -74,7 +75,7 @@ const CSV_JOBS_FETCH_LIMIT = 50;
 type StatusVariant = 'running' | 'success' | 'error';
 
 const getStatusVariant = (status: CsvAsyncJobStatus): StatusVariant => {
-  if (ACTIVE_STATUSES.includes(status)) {
+  if (ACTIVE_STATUSES.has(status)) {
     return 'running';
   }
 
@@ -146,8 +147,7 @@ export const CsvJobsTray = () => {
         const staleTerminalJobIds = response
           .filter(
             (job) =>
-              TERMINAL_STATUSES.includes(job.status) &&
-              !isCsvJobOwned(job.jobId)
+              TERMINAL_STATUSES.has(job.status) && !isCsvJobOwned(job.jobId)
           )
           .map((job) => job.jobId);
 
@@ -177,12 +177,12 @@ export const CsvJobsTray = () => {
   );
 
   const activeJobs = useMemo(
-    () => visibleJobs.filter((job) => ACTIVE_STATUSES.includes(job.status)),
+    () => visibleJobs.filter((job) => ACTIVE_STATUSES.has(job.status)),
     [visibleJobs]
   );
 
   const completedJobs = useMemo(
-    () => visibleJobs.filter((job) => TERMINAL_STATUSES.includes(job.status)),
+    () => visibleJobs.filter((job) => TERMINAL_STATUSES.has(job.status)),
     [visibleJobs]
   );
 
@@ -203,7 +203,7 @@ export const CsvJobsTray = () => {
     // user can still close the tray and it stays closed.
     const newlyFinished = visibleJobs.filter(
       (job) =>
-        TERMINAL_STATUSES.includes(job.status) &&
+        TERMINAL_STATUSES.has(job.status) &&
         !autoOpenedJobIds.current.has(job.jobId)
     );
 
@@ -337,12 +337,8 @@ export const CsvJobsTray = () => {
   }
 
   const renderJobTitle = (job: CsvAsyncJob) => {
-    // Job entity types are camelCase (dataAsset, databaseSchema) while the label
-    // keys are kebab-case, so look up the kebab form or every multi-word entity
-    // falls through to the raw type — "Exported dataAsset".
-    const entityLabel = t(`label.${kebabCase(job.entityType)}-plural`, {
-      defaultValue: job.entityType,
-    });
+    const labelKey = CSV_JOB_TYPE_LABEL_KEYS[job.entityType];
+    const entityLabel = labelKey ? t(labelKey) : startCase(job.entityType);
 
     if (job.operation === 'IMPORT') {
       return job.status === 'COMPLETED'
@@ -366,7 +362,7 @@ export const CsvJobsTray = () => {
   };
 
   const renderJobSubLine = (job: CsvAsyncJob) => {
-    if (ACTIVE_STATUSES.includes(job.status)) {
+    if (ACTIVE_STATUSES.has(job.status)) {
       return renderActiveJobSubLine(job);
     }
 
@@ -400,7 +396,7 @@ export const CsvJobsTray = () => {
   };
 
   const renderJobRowActions = (job: CsvAsyncJob) => {
-    const isActive = ACTIVE_STATUSES.includes(job.status);
+    const isActive = ACTIVE_STATUSES.has(job.status);
 
     if (isActive) {
       return (

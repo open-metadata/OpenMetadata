@@ -16,7 +16,6 @@
  * password input, saving without touching it sends no op for the secret, and
  * clearing it never sends `replace ''` (which would store an empty secret).
  */
-import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { serveEntity } from '../fixtures/entityPage';
@@ -25,10 +24,8 @@ import {
   makeDatabaseService,
   makeMessagingService,
 } from '../fixtures/services';
-import { EMPTY_LIST, worker } from '../msw';
-import { currentUrl, renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
-import { field } from './serviceConnection';
+import { field, openEditConnection, save } from './serviceConnection';
 
 // What the server returns for a stored secret to every non-bot user.
 const MASKED = '*********';
@@ -101,57 +98,6 @@ const superset = () =>
       },
     },
   } as ReturnType<typeof makeDashboardService>);
-
-/**
- * What the service page loads once Save lands on it: no children, no
- * insight charts, no search hits.
- */
-const serveServicePage = (children: readonly string[]) =>
-  worker.use(
-    ...children.map((list) =>
-      http.get(`/api/v1/${list}`, () => HttpResponse.json(EMPTY_LIST))
-    ),
-    http.get('/api/v1/analytics/dataInsights/system/charts/listChartData', () =>
-      HttpResponse.json({})
-    ),
-    http.get('/api/v1/search/query', () =>
-      HttpResponse.json({
-        hits: { total: { value: 0 }, hits: [] },
-        aggregations: {},
-      })
-    )
-  );
-
-const openEditConnection = async (
-  category: string,
-  name: string,
-  children: readonly string[]
-) => {
-  serveServicePage(children);
-  await renderApp(`/service/${category}/${name}/connection/edit-connection`);
-
-  await expect
-    .element(page.getByTestId('next-button'), { timeout: scaled(60_000) })
-    .toBeVisible();
-};
-
-/** Next on the connection step, then Save on the filters step; lands on the service page. */
-const save = async (category: string, name: string) => {
-  await userEvent.click(page.getByTestId('next-button'));
-
-  // The filters step loads lazily; Save before it mounts submits nothing.
-  await expect
-    .element(page.getByTestId('filters-config-form'), {
-      timeout: scaled(30_000),
-    })
-    .toBeVisible();
-
-  await userEvent.click(page.getByRole('button', { name: 'Save' }));
-
-  await expect
-    .poll(currentUrl, { timeout: scaled(30_000) })
-    .toMatch(new RegExp(`^/service/${category}/${name}(/|$)`));
-};
 
 describe('Password field clear', suiteTimeout(120_000), () => {
   test.each([

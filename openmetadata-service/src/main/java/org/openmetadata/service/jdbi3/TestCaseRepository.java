@@ -135,6 +135,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
   private static final String ORIGIN_ENTITY_FQN_FIELD = "originEntityFQN";
   private static final String TEST_CASE_STATUS_SEARCH_FIELD = "testCaseResult.testCaseStatus";
   public static final String TEST_SUITE_FIELD = "testSuite";
+  public static final String FIELD_ENTITY_LINK = "entityLink";
   public static final String TEST_DEFINITION_FIELD = "testDefinition";
   public static final String INCIDENTS_FIELD = "incidentId";
   public static final String INCIDENT_STATUS_FIELD = "incidentStatus";
@@ -318,6 +319,14 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     return resultList;
   }
 
+  /** The result index authorizes against these tables, even for cases with explicit domains. */
+  public Map<String, Table> getLinkedTablesForResults(
+      List<TestCase> testCases, boolean includeCertification) {
+    return batchLoadLinkedTables(
+        testCases,
+        includeCertification ? Set.of(FIELD_DOMAINS, "certification") : Set.of(FIELD_DOMAINS));
+  }
+
   private Map<String, Table> batchLoadLinkedTables(
       List<TestCase> testCases, Set<String> tableFields) {
     if (tableFields == null || tableFields.isEmpty()) {
@@ -343,7 +352,14 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
         tableRepo.getDao().findEntityByNames(new ArrayList<>(fqnToEntityLink.keySet()), ALL);
     tableRepo.setFieldsInBulk(
         new Fields(
-            Set.of("tags", "columns", FIELD_OWNERS, "domains", "dataProducts", FIELD_FOLLOWERS),
+            Set.of(
+                "tags",
+                "columns",
+                FIELD_OWNERS,
+                "domains",
+                "dataProducts",
+                FIELD_FOLLOWERS,
+                "certification"),
             String.join(",", tableFields)),
         tables);
 
@@ -491,8 +507,11 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     cleanupOrphanTestSuiteRelationships(testSuiteRecords, liveSuiteIds);
 
     if (setAllSuites) {
+      // As getTestSuites reads them for one test case: the reviewers too, which its test cases
+      // inherit from the suites listed here.
       testSuiteRepo.setFieldsInBulk(
-          new Fields(Set.of(FIELD_OWNERS, "domains"), "owners,domains"), allSuites);
+          new Fields(Set.of(FIELD_OWNERS, "domains", FIELD_REVIEWERS), "owners,domains,reviewers"),
+          allSuites);
     }
 
     Map<UUID, TestSuite> suiteMap =
@@ -710,8 +729,12 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     }
 
     if (fields.contains(FIELD_REVIEWERS)) {
+      // The suites are read here unless they were requested too: an unrequested testSuites is an
+      // empty list, not null, and reading it would drop the reviewers the suites pass down.
       List<TestSuite> testSuites =
-          testCase.getTestSuites() != null ? testCase.getTestSuites() : getTestSuites(testCase);
+          fields.contains(Entity.FIELD_TEST_SUITES) && testCase.getTestSuites() != null
+              ? testCase.getTestSuites()
+              : getTestSuites(testCase);
       for (TestSuite testSuite : testSuites) {
         inheritReviewers(testCase, fields, testSuite);
       }
@@ -729,14 +752,17 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     Map<UUID, List<TestSuite>> testCaseToSuites = null;
     if (fields.contains(FIELD_REVIEWERS)) {
       testCaseToSuites = new HashMap<>();
+      // An unrequested testSuites is an empty list, not null: read the suites unless requested.
+      boolean suitesLoaded = fields.contains(Entity.FIELD_TEST_SUITES);
+      List<TestCase> missingTestSuites = new ArrayList<>();
       for (TestCase tc : testCases) {
-        if (tc.getTestSuites() != null) {
+        if (suitesLoaded && tc.getTestSuites() != null) {
           testCaseToSuites.put(tc.getId(), tc.getTestSuites());
+        } else {
+          missingTestSuites.add(tc);
         }
       }
 
-      List<TestCase> missingTestSuites =
-          testCases.stream().filter(tc -> tc.getTestSuites() == null).toList();
       if (!missingTestSuites.isEmpty()) {
         List<String> missingIds =
             missingTestSuites.stream().map(TestCase::getId).map(UUID::toString).distinct().toList();
@@ -918,6 +944,22 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
               .withTestDefinition(getTestDefinition(stored)),
           test);
     }
+  }
+
+  /**
+   * What a dry-run row leaves for the next row of the same test case: the parsed row plus what the
+   * real import keeps from the stored test case, namely its id and its generatedBy, so a later row
+   * still has the parameters a shape freezes checked.
+   */
+  static TestCase dryRunSnapshot(TestCase parsed, TestCase stored) {
+    TestCase snapshot = JsonUtils.deepCopy(parsed, TestCase.class);
+    if (stored != null && snapshot.getGeneratedBy() == null) {
+      snapshot.setGeneratedBy(stored.getGeneratedBy());
+    }
+    if (snapshot.getId() == null) {
+      snapshot.setId(stored != null ? stored.getId() : UUID.randomUUID());
+    }
+    return snapshot;
   }
 
   /**
@@ -2197,7 +2239,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     protected boolean shouldCompare(String fieldName) {
       return super.shouldCompare(fieldName)
           || (("entity".equals(fieldName) || TEST_SUITE_FIELD.equals(fieldName))
-              && super.shouldCompare("entityLink"));
+              && super.shouldCompare(FIELD_ENTITY_LINK));
     }
 
     @Transaction
@@ -2209,6 +2251,9 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       }
       GeneratedTestScope.requireUnchanged(original, updated);
       validateChangedConformance();
+      compareAndUpdate(
+          FIELD_ENTITY_LINK,
+          () -> recordChange(FIELD_ENTITY_LINK, original.getEntityLink(), updated.getEntityLink()));
       compareAndUpdate(
           "entity",
           () -> {
@@ -2429,10 +2474,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
   public String exportToCsv(
       String name, String user, boolean recursive, CsvExportProgressCallback callback)
       throws IOException {
-    List<TestCase> testCases = getTestCasesForExport(name, recursive);
-    List<TestCase> visibleTestCases =
-        DomainAccessFilter.retainAccessible(testCases, SubjectContext.getSubjectContext(user));
-    return new TestCaseCsv(user, null).exportCsv(visibleTestCases, callback);
+    return exportCsv(getTestCasesForExport(name, recursive), user, callback);
   }
 
   /**
@@ -2448,13 +2490,29 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       CsvAsyncJobArgs.TestCaseExportArgs exportArgs,
       CsvExportProgressCallback callback)
       throws IOException {
-    if (!hasExportCriteria(exportArgs)) {
-      return exportToCsv(name, user, false, callback);
-    }
-    List<TestCase> testCases = getFilteredTestCasesForExport(name, exportArgs);
+    return hasExportCriteria(exportArgs)
+        ? exportCsv(getFilteredTestCasesForExport(name, exportArgs), user, callback)
+        : exportToCsv(name, user, false, callback);
+  }
+
+  private String exportCsv(
+      List<TestCase> testCases, String user, CsvExportProgressCallback callback)
+      throws IOException {
     List<TestCase> visibleTestCases =
         DomainAccessFilter.retainAccessible(testCases, SubjectContext.getSubjectContext(user));
+    setOwnTagsForExport(visibleTestCases);
     return new TestCaseCsv(user, null).exportCsv(visibleTestCases, callback);
+  }
+
+  /**
+   * An import replaces a test case's tags with its row's, so the row must carry them. They are read
+   * without the {@code tags} field: that merges in the linked table's and column's tags under their
+   * own label type, which a re-import would then store as the test case's own.
+   */
+  private void setOwnTagsForExport(List<TestCase> testCases) {
+    Map<String, List<TagLabel>> ownTags =
+        batchFetchTags(testCases.stream().map(TestCase::getFullyQualifiedName).toList());
+    testCases.forEach(testCase -> testCase.setTags(ownTags.get(testCase.getFullyQualifiedName())));
   }
 
   private static boolean hasExportCriteria(CsvAsyncJobArgs.TestCaseExportArgs exportArgs) {
@@ -2585,7 +2643,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       CsvImportProgressCallback callback)
       throws IOException {
     // if we end up here it means we are importing test cases from the obs page
-    return new TestCaseCsv(user, null).importCsv(csv, dryRun);
+    return new TestCaseCsv(user, null).importTestCases(csv, dryRun);
   }
 
   @Override
@@ -2598,7 +2656,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       String targetEntityType)
       throws IOException {
     TestSuite targetBundleSuite = resolveTargetBundleSuite(name, targetEntityType, user);
-    return new TestCaseCsv(user, targetBundleSuite).importCsv(csv, dryRun);
+    return new TestCaseCsv(user, targetBundleSuite).importTestCases(csv, dryRun);
   }
 
   @Override
@@ -2612,7 +2670,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       CsvImportProgressCallback callback)
       throws IOException {
     TestSuite targetBundleSuite = resolveTargetBundleSuite(name, targetEntityType, user);
-    return new TestCaseCsv(user, targetBundleSuite).importCsv(csv, dryRun);
+    return new TestCaseCsv(user, targetBundleSuite).importTestCases(csv, dryRun);
   }
 
   /**
@@ -2680,8 +2738,10 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     public static final CsvDocumentation DOCUMENTATION = getCsvDocumentation(TEST_CASE, false);
     public static final List<CsvHeader> HEADERS = DOCUMENTATION.getHeaders();
     private final TestSuite targetBundleSuite;
+    private boolean hasBatchedIndexUpdates;
     private final List<UUID> importedTestCaseIds = new ArrayList<>();
     private final Map<String, UUID> importedTestSuiteIds = new HashMap<>();
+    private final Map<String, TestCase> dryRunTestCases = new HashMap<>();
     private final EntityRepository<EntityInterface<?>> versioningRepo =
         (EntityRepository<EntityInterface<?>>) Entity.getEntityRepository(TEST_SUITE);
     private final SubjectContext subjectContext;
@@ -2692,6 +2752,29 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       this.subjectContext = SubjectContext.getSubjectContext(user);
     }
 
+    private CsvImportResult importTestCases(final String csv, final boolean dryRun)
+        throws IOException {
+      final CsvImportResult result = importCsv(csv, dryRun);
+      if (hasBatchedIndexUpdates) {
+        // The Data Quality tab reads search once as soon as the import finishes.
+        final SearchRepository search = Entity.getSearchRepository();
+        try {
+          search.getSearchClient().refreshIndex(search.getIndexOrAliasName(TEST_CASE));
+        } catch (IOException | RuntimeException e) {
+          LOG.warn(
+              "Test case edits were written but may not be visible until the next search refresh",
+              e);
+        }
+      }
+      return result;
+    }
+
+    private void collectSearchUpdates(final CsvSearchBatch batch) {
+      if (pendingSearchIndexUpdates.addAll(batch.close())) {
+        hasBatchedIndexUpdates = true;
+      }
+    }
+
     @Override
     protected void createEntity(CSVPrinter printer, List<CSVRecord> csvRecords) throws IOException {
       // Process each test case record using getNextRecord to increment recordIndex
@@ -2700,6 +2783,9 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       int writesInBatch = 0;
       try {
         while (recordIndex < csvRecords.size()) {
+          // getTagLabels aborts a row by clearing this flag. Reset it per row so one bad row
+          // does not drop the tags of every row after it.
+          processRecord = true;
           CSVRecord csvRecord = getNextRecord(printer, csvRecords);
           if (csvRecord == null) {
             return; // Error has already been logged by getNextRecord
@@ -2765,6 +2851,9 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
                     List.of(
                         Pair.of(10, TagLabel.TagSource.CLASSIFICATION),
                         Pair.of(11, TagLabel.TagSource.GLOSSARY)));
+            if (!processRecord) {
+              continue;
+            }
             testCase.withTags(tagLabels);
 
             // Get repository instance first
@@ -2778,16 +2867,23 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
                     parsedLink.getFullyQualifiedFieldValue(), EntityInterfaceUtil.quoteName(name));
             testCase.setFullyQualifiedName(testCaseFqn);
             testCase.setEntityFQN(parsedLink.getFullyQualifiedFieldValue());
-            TestCase stored = repository.findByNameOrNull(testCaseFqn, Include.ALL);
+            TestCase stored =
+                importResult.getDryRun() && dryRunTestCases.containsKey(testCaseFqn)
+                    ? dryRunTestCases.get(testCaseFqn)
+                    : TestCaseWriteAuthRequests.loadStoredForUpdate(repository, testCaseFqn);
             boolean isUpdate = stored != null;
+            if (isUpdate) {
+              // The CSV format has no owner column, so keep the stored direct owners instead of
+              // letting updateOwnersForImport clear them.
+              testCase.setOwners(TestCaseWriteAuthRequests.directOwners(stored.getOwners()));
+            }
 
-            // A row can name any table, so it is checked as the matching REST write, before
-            // anything
-            // is created for it (e.g. the table's test suite)
+            // A row can name any table, so it is checked as the matching REST write,
+            // before anything is created for it (e.g. the table's test suite)
             authorizeRowForAny(
                 () ->
                     isUpdate
-                        ? TestCaseWriteAuthRequests.forUpdate(testCase)
+                        ? TestCaseWriteAuthRequests.forImportUpdate(stored, testCase)
                         : TestCaseWriteAuthRequests.forCreate(testCase));
 
             if (testSuiteFqn != null && !testSuiteFqn.trim().isEmpty()) {
@@ -2800,6 +2896,8 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
 
             if (importResult.getDryRun()) {
               repository.checkForImport(testCase, stored);
+              TestCase dryRunSnapshot = dryRunSnapshot(testCase, stored);
+              dryRunTestCases.put(testCaseFqn, dryRunSnapshot);
               importSuccess(printer, csvRecord, isUpdate ? ENTITY_UPDATED : ENTITY_CREATED);
             } else {
               repository.prepareInternal(testCase, stored);
@@ -2817,7 +2915,11 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
               RestUtil.PutResponse<TestCase> response =
                   searchBatch.execute(
                       testCase,
-                      () -> repository.createOrUpdateForImport(null, testCase, importedBy),
+                      () ->
+                          isUpdate
+                              ? repository.updateForImportIfCurrent(
+                                  null, stored, testCase, importedBy)
+                              : repository.createForImport(null, testCase, importedBy),
                       RestUtil.PutResponse::getEntity);
               if (targetBundleSuite != null) {
                 importedTestCaseIds.add(response.getEntity().getId());
@@ -2829,7 +2931,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
               }
               writesInBatch++;
               if (writesInBatch >= DEFAULT_BATCH_SIZE) {
-                pendingSearchIndexUpdates.addAll(searchBatch.close());
+                collectSearchUpdates(searchBatch);
                 flushPendingSearchIndexUpdates();
                 searchBatch = CsvSearchBatch.open(TEST_CASE);
                 writesInBatch = 0;
@@ -2843,7 +2945,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
         }
       } finally {
         if (searchBatch != null) {
-          pendingSearchIndexUpdates.addAll(searchBatch.close());
+          collectSearchUpdates(searchBatch);
         }
       }
 

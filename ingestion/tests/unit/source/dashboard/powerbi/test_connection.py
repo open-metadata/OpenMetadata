@@ -46,7 +46,7 @@ def _api_error(status_code: int, message: str = "boom") -> PowerBiApiError:
     Previously this built an ometa APIError from {"code": ..., "message": ...} - a
     TOP-LEVEL code, which is the OM server's own error contract, not Power BI's wire
     format. Power BI nests code under "error", so ometa never builds an APIError for
-    it; the shape was unreachable. PowerBiApiError is what _test_get raises, and it
+    it; the shape was unreachable. PowerBiApiError is what the API client raises, and it
     carries the status on .status_code where the http_status matcher reads it.
     """
     return PowerBiApiError(status_code, "/myorg/admin/dashboards", message)
@@ -508,7 +508,7 @@ def _non_admin_client() -> PowerBiApiClient:
 
 
 def _groups_then_dashboards(*group_pages: list[dict]):
-    """A ``_test_get`` stub: each /myorg/groups call returns the next page, dashboards one board."""
+    """A ``_bounded_get`` stub: each /myorg/groups call returns the next page, dashboards one board."""
     pages = iter(group_pages)
     calls = []
 
@@ -525,7 +525,7 @@ def test_the_non_admin_probe_reads_the_first_workspace_the_project_filter_keeps(
     client = _non_admin_client()
     get, calls = _groups_then_dashboards([{"id": "sales-ws", "name": "Sales"}])
 
-    with patch.object(client, "_test_get", side_effect=get):
+    with patch.object(client, "_bounded_get", side_effect=get):
         client.test_fetch_dashboards(FilterPattern(includes=["^Sales$"]))
 
     (_, group_params), (dashboards_path, _) = calls
@@ -538,7 +538,7 @@ def test_the_non_admin_probe_tries_each_project_filter_batch_until_one_has_a_wor
     client = _non_admin_client()
     get, calls = _groups_then_dashboards([], [{"id": "last", "name": "ws_10"}])
 
-    with patch.object(client, "_test_get", side_effect=get):
+    with patch.object(client, "_bounded_get", side_effect=get):
         client.test_fetch_dashboards(FilterPattern(includes=includes))
 
     assert [path for path, _ in calls] == ["/myorg/groups", "/myorg/groups", "/myorg/groups/last/dashboards"]
@@ -548,7 +548,7 @@ def test_the_non_admin_probe_without_a_project_filter_reads_the_first_workspace(
     client = _non_admin_client()
     get, calls = _groups_then_dashboards([{"id": "g1", "name": "Any"}])
 
-    with patch.object(client, "_test_get", side_effect=get):
+    with patch.object(client, "_bounded_get", side_effect=get):
         client.test_fetch_dashboards()
 
     assert "$filter" not in calls[0][1]
@@ -559,7 +559,7 @@ def test_the_non_admin_probe_finds_no_dashboards_when_the_filter_keeps_no_worksp
     client = _non_admin_client()
     get, calls = _groups_then_dashboards([])
 
-    with patch.object(client, "_test_get", side_effect=get):
+    with patch.object(client, "_bounded_get", side_effect=get):
         assert client.test_fetch_dashboards(FilterPattern(includes=["^Sales$"])) == []
 
     assert len(calls) == 1

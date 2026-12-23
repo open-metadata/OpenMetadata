@@ -366,6 +366,7 @@ plugins: dict[str, set[str]] = {
         VERSIONS["elasticsearch"],
     },  # also requires requests-aws4auth which is in base
     "opensearch": {VERSIONS["opensearch"]},
+    "solr": {},  # uses requests, which is in base
     "exasol": {
         "sqlalchemy_exasol>=7.1.1,<8",
     },
@@ -456,6 +457,7 @@ plugins: dict[str, set[str]] = {
     },
     "prefect": {},  # uses requests
     "qliksense": {"websocket-client~=1.6.1"},
+    "purview": {VERSIONS["msal"]},
     "presto": {*COMMONS["hive"], DATA_DIFF["presto"]},
     "pymssql": {"pymssql~=2.3.9"},
     "questdb": {"psycopg2-binary"},

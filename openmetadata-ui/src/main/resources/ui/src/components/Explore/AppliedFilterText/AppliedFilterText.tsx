@@ -27,12 +27,17 @@ import { useTranslation } from 'react-i18next';
 
 interface AppliedFilterTextProps {
   filterText: string;
+  /** Defaults to "Advanced Search". */
+  label?: string;
+  testIdPrefix?: string;
   onEdit: () => void;
   onClear: () => void;
 }
 
 const AppliedFilterText: FC<AppliedFilterTextProps> = ({
   filterText,
+  label,
+  testIdPrefix = 'advance-search',
   onEdit,
   onClear,
 }) => {
@@ -43,9 +48,9 @@ const AppliedFilterText: FC<AppliedFilterTextProps> = ({
       align="center"
       className="tw:ml-2"
       colGap={2}
-      data-testid="advance-search-filter-container">
+      data-testid={`${testIdPrefix}-filter-container`}>
       <Typography className="tw:text-tertiary">
-        {t('label.advanced-search')}
+        {label ?? t('label.advanced-search')}
       </Typography>
       <Card
         className="advanced-filter-text tw:flex-1"
@@ -67,21 +72,21 @@ const AppliedFilterText: FC<AppliedFilterTextProps> = ({
                 // Typography has no primary colour option, and the inherited body
                 // colour does not flip in dark mode.
                 className="tw:text-primary"
-                data-testid="advance-search-filter-text"
+                data-testid={`${testIdPrefix}-filter-text`}
                 size="text-sm">
                 {filterText}
               </Typography>
             </Box>
             <Box>
               <ButtonUtility
-                data-testid="advance-search-filter-btn"
+                data-testid={`${testIdPrefix}-filter-btn`}
                 icon={Edit01}
                 size="sm"
                 tooltip={t('label.edit')}
                 onClick={onEdit}
               />
               <ButtonUtility
-                data-testid="advance-search-clear-btn"
+                data-testid={`${testIdPrefix}-clear-btn`}
                 icon={XCircle}
                 size="sm"
                 tooltip={t('label.clear')}
