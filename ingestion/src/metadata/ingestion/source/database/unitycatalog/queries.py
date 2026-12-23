@@ -102,8 +102,8 @@ def unity_catalog_native_lineage_query(query_log_duration: int, target_filter: s
     Column mappings are aggregated into a JSON array per edge so the second result set
     they used to arrive in is no longer needed.
 
-    Ordered by target so the rows of one target arrive together and the reader can emit
-    them and move on, instead of holding every edge of the catalog to group them.
+    Ordered by target so the rows of one target arrive together and the reader can group
+    them in a single pass.
 
     `target_filter` narrows both system tables to the edges of one read, see
     `native_lineage_target_in_catalog`.

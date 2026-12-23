@@ -114,6 +114,7 @@ class MongoDB(NoSQLAdaptor):
                 database=table.databaseSchema.name,
                 collection=table.name.root,
                 filter=json_query,
+                limit=limit,
             )
         )
 

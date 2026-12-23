@@ -23,10 +23,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.tests.OntologyDraftScene;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
@@ -41,7 +42,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
  * entity or in the old and new value of a recorded field change, and a subscriber who may not read the draft
  * receives none of its binding. The draft itself still returns its operations to a reader.
  */
-@Isolated
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class OntologyChangeSetEventDeliveryIT {
   private static final int ONE_DAY_SECONDS = 86400;

@@ -109,6 +109,10 @@
     "assessmentCadence": {
       "$ref": "#/definitions/assessmentCadence"
     },
+    "complianceFramework": {
+      "description": "Links this framework entity to the closed ComplianceFramework enum stored on each aiCompliance.complianceRecords[] entry of an AI asset. The coverage / readiness joins match asset records back to this framework by this enum rather than by the free-form entity name, so frameworks whose name does not equal an enum value (e.g. seeded singapore_mgf, china_ai, us_bill_of_rights, soc2_ai, or any fork) still attribute their records correctly. When unset, built-in seed frameworks are resolved from their name via a known alias map, and any other name is matched case-insensitively against the enum values for backward compatibility.",
+      "$ref": "../../type/aiCompliance.json#/definitions/complianceFramework"
+    },
     "autoApply": {
       "$ref": "#/definitions/autoApplyRules"
     },

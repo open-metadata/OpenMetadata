@@ -11,15 +11,39 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
+import { Kpi } from '../../../src/generated/dataInsight/kpi/kpi';
+import { KPI_DATA } from '../../constant/dataInsight';
 import { MetricClass } from '../../support/entity/MetricClass';
 import { expect, test } from '../../support/fixtures/isolatedUser';
-import { createNewPage, redirectToHomePage } from '../../utils/common';
+import { okJson } from '../../utils/apiResponse';
+import { createNewPage, redirectToHomePage, uuid } from '../../utils/common';
+import {
+  addKpi,
+  deleteKpiRequest,
+  openDataInsightTab,
+} from '../../utils/dataInsight';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 
 // use the admin user to login
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
+test.describe.configure({ mode: 'serial' });
+
+const kpiData = KPI_DATA.map((data) => ({
+  ...data,
+  displayName: `${data.displayName} ${uuid()}`,
+}));
+const createdKpis: Awaited<ReturnType<typeof addKpi>>[] = [];
 const metrics: MetricClass[] = [];
+
+const getCreatedKpi = (displayName: string) => {
+  const kpi = createdKpis.find((item) => item.displayName === displayName);
+  if (!kpi) {
+    throw new Error(`KPI fixture was not created: ${displayName}`);
+  }
+
+  return kpi;
+};
 
 const navigateToDataInsightPage = async (page: Page) => {
   const descriptionChartPromise = page.waitForResponse(
@@ -32,6 +56,7 @@ const navigateToDataInsightPage = async (page: Page) => {
 
 test.describe('Data Insight Page', { tag: '@data-insight' }, () => {
   test.beforeAll(async ({ browser }) => {
+    createdKpis.length = 0;
     metrics.length = 0;
     const { apiContext, afterAction } = await createNewPage(browser);
 
@@ -54,6 +79,10 @@ test.describe('Data Insight Page', { tag: '@data-insight' }, () => {
   test.afterAll(async ({ browser }) => {
     const { apiContext, afterAction } = await createNewPage(browser);
     try {
+      await deleteKpiRequest(
+        apiContext,
+        createdKpis.map((kpi) => kpi.id)
+      );
       for (const metric of metrics) {
         await metric.delete(apiContext);
       }
@@ -64,6 +93,18 @@ test.describe('Data Insight Page', { tag: '@data-insight' }, () => {
 
   test.beforeEach('Visit Data Insight Page', async ({ page }) => {
     await redirectToHomePage(page);
+  });
+
+  test('Create description and owner KPI', async ({ page }) => {
+    await navigateToDataInsightPage(page);
+
+    await openDataInsightTab(page, 'kpi');
+
+    for (const data of kpiData) {
+      await page.getByTestId('add-kpi-btn').click();
+
+      createdKpis.push(await addKpi(page, data));
+    }
   });
 
   test('Verify metrics appear in description chart', async ({ page }) => {
@@ -111,5 +152,75 @@ test.describe('Data Insight Page', { tag: '@data-insight' }, () => {
         metricEntityContainer.getByTestId('entity-value')
       ).not.toHaveText('');
     });
+  });
+
+  test('Update KPI', async ({ page }) => {
+    const percentageOfDataAssetWithDescriptionResponse = page.waitForResponse(
+      '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_service_with_description/data?**'
+    );
+    const latestKPIResponse = page.waitForResponse(
+      `/api/v1/kpi/${
+        getCreatedKpi(kpiData[1].displayName).fullyQualifiedName
+      }/latestKpiResult`
+    );
+    await navigateToDataInsightPage(page);
+    await latestKPIResponse;
+    await percentageOfDataAssetWithDescriptionResponse;
+
+    await openDataInsightTab(page, 'kpi');
+
+    for (const data of kpiData) {
+      await page.getByTestId(`edit-action-${data.displayName}`).click();
+
+      await page.getByRole('spinbutton').fill('50');
+      const kpi = getCreatedKpi(data.displayName);
+      const updatedResponse = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'PATCH' &&
+          new URL(response.url()).pathname === `/api/v1/kpi/${kpi.id}`
+      );
+      await page.getByTestId('submit-btn').click();
+      const updated = await okJson<Kpi>(
+        await updatedResponse,
+        'Update KPI target'
+      );
+      expect(updated.targetValue).toBe(50);
+      await expect(
+        page.getByTestId(`edit-action-${data.displayName}`)
+      ).toBeVisible();
+    }
+  });
+
+  test('Delete Kpi', async ({ page }) => {
+    const percentageOfDataAssetWithDescriptionResponse = page.waitForResponse(
+      '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_service_with_description/data?**'
+    );
+    const latestKPIResponse = page.waitForResponse(
+      `/api/v1/kpi/${
+        getCreatedKpi(kpiData[1].displayName).fullyQualifiedName
+      }/latestKpiResult`
+    );
+    await navigateToDataInsightPage(page);
+    await latestKPIResponse;
+    await percentageOfDataAssetWithDescriptionResponse;
+
+    await openDataInsightTab(page, 'kpi');
+
+    for (const data of kpiData) {
+      const kpi = getCreatedKpi(data.displayName);
+      await page.getByTestId(`delete-action-${data.displayName}`).click();
+      const deleteResponse = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'DELETE' &&
+          new URL(response.url()).pathname === `/api/v1/kpi/${kpi.id}`
+      );
+      await page.getByTestId('confirm-button').click();
+
+      const deleted = await okJson<Kpi>(await deleteResponse, 'Delete KPI');
+      expect(deleted.id).toBe(kpi.id);
+      await expect(
+        page.getByTestId(`delete-action-${data.displayName}`)
+      ).toBeHidden();
+    }
   });
 });

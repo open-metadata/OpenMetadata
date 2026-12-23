@@ -22,7 +22,9 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Function;
 import lombok.Builder;
 import org.jdbi.v3.core.mapper.RowMapper;
 import org.jdbi.v3.core.statement.StatementContext;
@@ -35,6 +37,7 @@ import org.jdbi.v3.sqlobject.customizer.BindMethods;
 import org.jdbi.v3.sqlobject.statement.SqlBatch;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
+import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
 import org.openmetadata.service.util.jdbi.BindJson;
@@ -1111,6 +1114,9 @@ public interface SearchReindexDAOs {
   /** DAO for incremental search retry queue records. */
   interface SearchIndexRetryQueueDAO {
 
+    String STATUS_IN_PROGRESS_REQUEUED = "IN_PROGRESS_REQUEUED";
+    String ACTIVE_CLAIM_STATUSES = "('IN_PROGRESS', '" + STATUS_IN_PROGRESS_REQUEUED + "')";
+
     String PROPAGATION_CONTEXT_TOKEN = "__OPENMETADATA_SEARCH_PROPAGATION_V1__:";
 
     @lombok.Getter
@@ -1183,12 +1189,150 @@ public interface SearchReindexDAOs {
                 + "entityType = EXCLUDED.entityType, retryCount = 0, claimedAt = NULL, "
                 + "claimToken = NULL",
         connectionType = POSTGRES)
+    // Legacy upsert retained for retry-queue test setup.
     void upsert(
         @Bind("entityId") String entityId,
         @Bind("entityFqn") String entityFqn,
         @Bind("failureReason") String failureReason,
         @Bind("status") String status,
         @Bind("entityType") String entityType);
+
+    @SqlQuery(
+        "SELECT entityId, entityFqn, failureReason, status, entityType, retryCount, claimedAt, claimToken "
+            + "FROM search_index_retry_queue WHERE entityId = :entityId AND entityFqn = :entityFqn")
+    @RegisterRowMapper(SearchIndexRetryRecordMapper.class)
+    // Used by retry-queue tests to inspect the persisted row.
+    SearchIndexRetryRecord findByEntity(
+        @Bind("entityId") String entityId, @Bind("entityFqn") String entityFqn);
+
+    @SqlQuery(
+        "SELECT entityId, entityFqn, failureReason, status, entityType, retryCount, claimedAt, claimToken "
+            + "FROM search_index_retry_queue WHERE entityId = :entityId AND entityFqn = :entityFqn FOR UPDATE")
+    @RegisterRowMapper(SearchIndexRetryRecordMapper.class)
+    SearchIndexRetryRecord readLockedRecord(
+        @Bind("entityId") String entityId, @Bind("entityFqn") String entityFqn);
+
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT INTO search_index_retry_queue (entityId, entityFqn, status, entityType, retryCount, claimedAt) "
+                + "VALUES (:entityId, :entityFqn, :status, :entityType, :retryCount, CASE WHEN :status <> 'PENDING' THEN NOW() ELSE NULL END) "
+                + "ON DUPLICATE KEY UPDATE entityId = entityId",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT INTO search_index_retry_queue (entityId, entityFqn, status, entityType, retryCount, claimedAt) "
+                + "VALUES (:entityId, :entityFqn, :status, :entityType, :retryCount, CASE WHEN :status <> 'PENDING' THEN NOW() ELSE NULL END) "
+                + "ON CONFLICT (entityId, entityFqn) DO UPDATE SET entityId = EXCLUDED.entityId",
+        connectionType = POSTGRES)
+    void lockOrCreate(
+        @Bind("entityId") String entityId,
+        @Bind("entityFqn") String entityFqn,
+        @Bind("entityType") String entityType,
+        @Bind("status") String status,
+        @Bind("retryCount") int retryCount);
+
+    @SqlUpdate(
+        "UPDATE search_index_retry_queue SET failureReason = :failureReason, "
+            + "entityType = :entityType, retryCount = 0, "
+            + "claimedAt = CASE WHEN status IN "
+            + ACTIVE_CLAIM_STATUSES
+            + " THEN claimedAt ELSE NULL END, "
+            + "claimToken = CASE WHEN status IN "
+            + ACTIVE_CLAIM_STATUSES
+            + " THEN claimToken ELSE NULL END, "
+            + "status = CASE WHEN status IN "
+            + ACTIVE_CLAIM_STATUSES
+            + " THEN '"
+            + STATUS_IN_PROGRESS_REQUEUED
+            + "' ELSE 'PENDING' END "
+            + "WHERE entityId = :entityId AND entityFqn = :entityFqn")
+    void saveEnqueuedReason(
+        @Bind("entityId") String entityId,
+        @Bind("entityFqn") String entityFqn,
+        @Bind("entityType") String entityType,
+        @Bind("failureReason") String failureReason);
+
+    /** Enqueue in a standalone transaction so a transient database failure can be retried. */
+    @Transaction
+    default void enqueue(
+        String entityId,
+        String entityFqn,
+        String entityType,
+        Function<SearchIndexRetryRecord, String> reasonForRow) {
+      // The insert serializes enqueues even when they start before the row exists.
+      lockOrCreate(entityId, entityFqn, entityType, "PENDING", 0);
+      saveEnqueuedReason(
+          entityId,
+          entityFqn,
+          entityType,
+          reasonForRow.apply(readLockedRecord(entityId, entityFqn)));
+    }
+
+    @SqlUpdate(
+        "UPDATE search_index_retry_queue SET failureReason = :failureReason, "
+            + "claimedAt = CASE WHEN :retryCount > retryCount THEN NOW() ELSE claimedAt END, "
+            + "retryCount = :retryCount, status = :status "
+            + "WHERE entityId = :entityId AND entityFqn = :entityFqn")
+    void saveRetriedReason(
+        @Bind("entityId") String entityId,
+        @Bind("entityFqn") String entityFqn,
+        @Bind("failureReason") String failureReason,
+        @Bind("status") String status,
+        @Bind("retryCount") int retryCount);
+
+    /** A late retry starts with its counted attempt; a newer enqueue retains its own attempt budget. */
+    @Transaction
+    default String enqueueRetry(
+        SearchIndexRetryRecord failed,
+        String status,
+        Function<SearchIndexRetryRecord, String> reasonForRow) {
+      return saveLateRetry(failed, status, reasonForRow, failed.getRetryCount() + 1);
+    }
+
+    /** A refresh dropped after replay completion keeps the attempt budget of that replay. */
+    @Transaction
+    default void enqueueDeferred(
+        final SearchIndexRetryRecord record,
+        final String status,
+        final Function<SearchIndexRetryRecord, String> reasonForRow) {
+      saveLateRetry(record, status, reasonForRow, record.getRetryCount());
+    }
+
+    private String saveLateRetry(
+        final SearchIndexRetryRecord failed,
+        final String status,
+        final Function<SearchIndexRetryRecord, String> reasonForRow,
+        final int nextCount) {
+      final String entityId = failed.getEntityId();
+      final String entityFqn = failed.getEntityFqn();
+      lockOrCreate(entityId, entityFqn, failed.getEntityType(), status, nextCount);
+      SearchIndexRetryRecord current = readLockedRecord(entityId, entityFqn);
+      // A late failure may still find the old row deferred after shutdown. Advance its backoff
+      // without consuming another attempt when a newer retry has already advanced it.
+      boolean advance =
+          nextCount > failed.getRetryCount()
+              && current.getStatus().startsWith("PENDING_RETRY_")
+              && current.getRetryCount() == failed.getRetryCount()
+              && Objects.equals(current.getFailureReason(), failed.getFailureReason());
+      String savedStatus =
+          "IN_PROGRESS".equals(current.getStatus())
+              ? STATUS_IN_PROGRESS_REQUEUED
+              : advance ? status : current.getStatus();
+      int savedCount = advance ? nextCount : current.getRetryCount();
+      saveRetriedReason(entityId, entityFqn, reasonForRow.apply(current), savedStatus, savedCount);
+      return savedStatus;
+    }
+
+    @SqlUpdate(
+        "UPDATE search_index_retry_queue SET status = 'PENDING', claimedAt = NULL, claimToken = NULL "
+            + "WHERE entityId = :entityId AND entityFqn = :entityFqn "
+            + "AND status = '"
+            + STATUS_IN_PROGRESS_REQUEUED
+            + "' AND claimToken = :claimToken")
+    int releaseRequeuedClaim(
+        @Bind("entityId") String entityId,
+        @Bind("entityFqn") String entityFqn,
+        @Bind("claimToken") String claimToken);
 
     @SqlQuery(
         "SELECT entityId, entityFqn, failureReason, status, entityType, retryCount, claimedAt, claimToken "
@@ -1286,8 +1430,42 @@ public interface SearchReindexDAOs {
 
     @SqlUpdate(
         "UPDATE search_index_retry_queue SET status = 'PENDING', claimedAt = NULL, claimToken = NULL "
-            + "WHERE status = 'IN_PROGRESS' AND claimedAt < :cutoff")
+            + "WHERE status IN "
+            + ACTIVE_CLAIM_STATUSES
+            + " AND claimedAt < :cutoff")
     int recoverStaleInProgress(@Bind("cutoff") java.sql.Timestamp cutoff);
+
+    /**
+     * Keeps a claim from going stale while the work it waits for, such as a queued reconcile or
+     * chunk refresh of a replayed change, has not ended on this server. A claim whose row was
+     * queued again while it was held is still this server's.
+     */
+    @SqlUpdate(
+        "UPDATE search_index_retry_queue SET claimedAt = NOW() "
+            + "WHERE entityId = :entityId AND entityFqn = :entityFqn "
+            + "AND status IN "
+            + ACTIVE_CLAIM_STATUSES
+            + " AND claimToken = :claimToken")
+    int renewClaim(
+        @Bind("entityId") String entityId,
+        @Bind("entityFqn") String entityFqn,
+        @Bind("claimToken") String claimToken);
+
+    /**
+     * Gives a claimed row back without counting an attempt, for work that was not run; a row queued
+     * again while it was claimed keeps the change it joined.
+     */
+    @SqlUpdate(
+        "UPDATE search_index_retry_queue SET status = :status, claimedAt = NOW(), claimToken = NULL "
+            + "WHERE entityId = :entityId AND entityFqn = :entityFqn "
+            + "AND status IN "
+            + ACTIVE_CLAIM_STATUSES
+            + " AND claimToken = :claimToken")
+    int releaseClaim(
+        @Bind("entityId") String entityId,
+        @Bind("entityFqn") String entityFqn,
+        @Bind("status") String status,
+        @Bind("claimToken") String claimToken);
 
     @SqlUpdate(
         "UPDATE search_index_retry_queue SET status = :status, failureReason = :failureReason, "
@@ -1319,31 +1497,29 @@ public interface SearchReindexDAOs {
         if (claimed.size() >= batchSize) {
           break;
         }
-        String claimToken = UUID.randomUUID().toString();
-        int updated =
-            claimRecord(
-                candidate.getEntityId(),
-                candidate.getEntityFqn(),
-                candidate.getStatus(),
-                claimToken);
-        if (updated == 1) {
-          claimed.add(
-              new SearchIndexRetryRecord(
-                  candidate.getEntityId(),
-                  candidate.getEntityFqn(),
-                  candidate.getFailureReason(),
-                  "IN_PROGRESS",
-                  candidate.getEntityType(),
-                  candidate.getRetryCount(),
-                  new java.sql.Timestamp(System.currentTimeMillis()),
-                  claimToken));
+        SearchIndexRetryRecord record = claimCandidate(candidate);
+        if (record != null) {
+          claimed.add(record);
         }
       }
       return claimed;
     }
 
+    @Transaction
+    default SearchIndexRetryRecord claimCandidate(SearchIndexRetryRecord candidate) {
+      String entityId = candidate.getEntityId();
+      String entityFqn = candidate.getEntityFqn();
+      int updated =
+          claimRecord(entityId, entityFqn, candidate.getStatus(), UUID.randomUUID().toString());
+      // An enqueue can change the payload between candidate selection and the claim.
+      return updated == 1 ? readLockedRecord(entityId, entityFqn) : null;
+    }
+
     @SqlQuery(
-        "SELECT entityId, entityFqn, failureReason, status, entityType, retryCount, claimedAt, claimToken "
+        "SELECT entityId, entityFqn, failureReason, CASE WHEN status = '"
+            + STATUS_IN_PROGRESS_REQUEUED
+            + "' THEN 'IN_PROGRESS' ELSE status END AS status, "
+            + "entityType, retryCount, claimedAt, claimToken "
             + "FROM search_index_retry_queue ORDER BY retryCount DESC, claimedAt DESC "
             + "LIMIT :limit OFFSET :offset")
     @RegisterRowMapper(SearchIndexRetryRecordMapper.class)

@@ -3279,7 +3279,7 @@ om:certificationAppliedAt a rdf:Property ;
         om:Container, om:Dashboard, om:DashboardDataModel, om:DataProduct,
         om:Database, om:DatabaseSchema, om:Directory, om:Domain,
         om:File, om:LLMModel, om:MLModel, om:McpServer,
-        om:Metric, om:MetricGroup, om:Pipeline, om:SearchIndex,
+        om:Metric, om:MetricGroup, om:Pipeline, om:PromptTemplate, om:SearchIndex,
         om:Spreadsheet, om:StoredProcedure, om:Table, om:Topic,
         om:Worksheet .
 
@@ -3291,7 +3291,7 @@ om:certificationExpiresAt a rdf:Property ;
         om:Container, om:Dashboard, om:DashboardDataModel, om:DataProduct,
         om:Database, om:DatabaseSchema, om:Directory, om:Domain,
         om:File, om:LLMModel, om:MLModel, om:McpServer,
-        om:Metric, om:MetricGroup, om:Pipeline, om:SearchIndex,
+        om:Metric, om:MetricGroup, om:Pipeline, om:PromptTemplate, om:SearchIndex,
         om:Spreadsheet, om:StoredProcedure, om:Table, om:Topic,
         om:Worksheet .
 
@@ -3349,6 +3349,13 @@ om:completedAt a rdf:Property ;
     rdfs:label "completedAt" ;
     rdfs:comment "When job execution finished (success or failure). Set on om:AuditReport." ;
     rdfs:domain om:AuditReport .
+
+om:complianceFramework a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "complianceFramework" ;
+    rdfs:comment "Links this framework entity to the closed ComplianceFramework enum stored on each aiCompliance.complianceRecords[] entry of an AI asset. The coverage and readiness joins match asset records back to this framework by this enum rather than by the free-form entity name. Set on om:AiGovernanceFramework." ;
+    rdfs:domain om:AiGovernanceFramework ;
+    rdfs:range xsd:string .
 
 om:complianceRequirements a rdf:Property ;
     om:projectionStatus om:Stored ;
@@ -4094,7 +4101,7 @@ om:hasCertification a rdf:Property ;
         om:Container, om:Dashboard, om:DashboardDataModel, om:DataProduct,
         om:Database, om:DatabaseSchema, om:Directory, om:Domain,
         om:File, om:LLMModel, om:MLModel, om:McpServer,
-        om:Metric, om:MetricGroup, om:Pipeline, om:SearchIndex,
+        om:Metric, om:MetricGroup, om:Pipeline, om:PromptTemplate, om:SearchIndex,
         om:Spreadsheet, om:StoredProcedure, om:Table, om:Topic,
         om:Worksheet .
 
