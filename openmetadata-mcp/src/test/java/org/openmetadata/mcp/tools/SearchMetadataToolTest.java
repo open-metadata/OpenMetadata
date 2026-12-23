@@ -283,7 +283,7 @@ class SearchMetadataToolTest {
         .thenReturn(mock(IndexMapping.class));
     when(searchRepository.getIndexOrAliasName(Entity.RELATIONSHIP_TYPE))
         .thenReturn(RELATIONSHIP_INDEX);
-    when(searchRepository.search(any(), any(SubjectContext.class), any()))
+    when(searchRepository.search(any(), any(SubjectContext.class)))
         .thenAnswer(
             invocation -> {
               final SearchRequest request = invocation.getArgument(0);
@@ -523,7 +523,7 @@ class SearchMetadataToolTest {
               Map.of("query", "*", "entityType", Entity.RELATIONSHIP_TYPE));
 
       final ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
-      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class));
       assertNull(captor.getValue().getQueryFilter());
       assertFalse(result.containsKey("personaScopeApplied"));
     }
