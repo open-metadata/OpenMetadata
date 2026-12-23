@@ -23,8 +23,10 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -135,6 +137,42 @@ public class StaleIncidentStatusIT {
         data.size(),
         "every row for this stateId is orphaned, so all must be skipped rather than 500: "
             + response);
+  }
+
+  /**
+   * A listing reads the rows first and each row's test case after. A test case deleted in between
+   * leaves a row without its link, which must cost that row and not the listing.
+   */
+  @Test
+  void incidentListingSkipsOrphanedRowsAndKeepsTheOthers(TestNamespace ns) throws Exception {
+    Table table = createTable(ns, "listing");
+    TestCase kept = createTestCase(table, "keptCase_" + ns.uniqueShortId());
+    TestCase orphaned = createTestCase(table, "orphanedCase_" + ns.uniqueShortId());
+    TestCaseResolutionStatus keptIncident = createIncidentRecord(kept);
+    TestCaseResolutionStatus orphan = createIncidentRecord(orphaned);
+    orphanResolutionStatusRows(orphan.getStateId());
+
+    assertEquals(Set.of(keptIncident.getId().toString()), listedIncidentIds(kept, keptIncident));
+    assertEquals(Set.of(), listedIncidentIds(orphaned, orphan));
+  }
+
+  private Set<String> listedIncidentIds(TestCase testCase, TestCaseResolutionStatus incident)
+      throws Exception {
+    String response =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/dataQuality/testCases/testCaseIncidentStatus",
+                null,
+                RequestOptions.builder()
+                    .queryParam("testCaseFQN", testCase.getFullyQualifiedName())
+                    .queryParam("startTs", String.valueOf(incident.getTimestamp()))
+                    .queryParam("endTs", String.valueOf(incident.getTimestamp()))
+                    .build());
+    Set<String> ids = new HashSet<>();
+    readData(response).forEach(row -> ids.add(row.get("id").asText()));
+    return ids;
   }
 
   /**
