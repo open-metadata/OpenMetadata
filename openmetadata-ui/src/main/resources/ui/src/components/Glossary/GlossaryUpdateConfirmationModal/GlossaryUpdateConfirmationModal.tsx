@@ -208,9 +208,9 @@ export const GlossaryUpdateConfirmationModal = ({
                 size="xl"
                 theme="light"
               />
-              <Typography as="h5" size="text-md" weight="semibold">
+              <Dialog.Title>
                 {t('message.tag-update-confirmation')}
-              </Typography>
+              </Dialog.Title>
               <Typography className="tw:text-center">
                 {t('message.glossary-tag-update-description')}{' '}
                 <Typography as="span" weight="medium">
@@ -263,9 +263,6 @@ export const GlossaryUpdateConfirmationModal = ({
       onOpenChange={(open) => !open && onCancel()}>
       <Modal>
         <Dialog
-          // The heading appears only after the confirm step, too late for
-          // react-aria to link it, so the name is set directly.
-          aria-label={modalTitle || t('message.tag-update-confirmation')}
           dividers="scroll"
           title={modalTitle}
           width={updateState === UpdateState.FAILED ? 750 : 520}>

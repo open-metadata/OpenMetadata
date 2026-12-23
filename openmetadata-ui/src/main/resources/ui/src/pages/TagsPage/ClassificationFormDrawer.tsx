@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Button, SlideoutMenu } from '@openmetadata/ui-core-components';
+import { Button, Dialog, SlideoutMenu } from '@openmetadata/ui-core-components';
 import { isUndefined } from 'lodash';
 import { FC, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -56,12 +56,11 @@ const ClassificationFormDrawer: FC<ClassificationFormDrawerProps> = ({
       onOpenChange={handleOpenChange}>
       {({ close }) => (
         <>
-          <SlideoutMenu.Header
-            data-testid="drawer-header"
-            title={title}
-            titleTestId="drawer-heading"
-            onClose={close}
-          />
+          <SlideoutMenu.Header data-testid="drawer-header" onClose={close}>
+            <Dialog.Title data-testid="drawer-heading" size="text-lg">
+              {title}
+            </Dialog.Title>
+          </SlideoutMenu.Header>
 
           <SlideoutMenu.Content>
             <TagsForm

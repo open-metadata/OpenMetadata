@@ -41,7 +41,7 @@ import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { isEmpty, isString, isUndefined, lowerCase, noop, omit } from 'lodash';
 import Qs from 'qs';
-import { lazy, useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAdvanceSearch } from '../../components/Explore/AdvanceSearchProvider/AdvanceSearchProvider.component';
 import AppliedFilterText from '../../components/Explore/AppliedFilterText/AppliedFilterText';
@@ -207,8 +207,6 @@ const ExploreExportScopeModal = ({
   onOk,
   t,
 }: ExploreExportScopeModalProps) => {
-  const titleId = useId();
-
   return (
     <ModalOverlay
       isDismissable
@@ -218,7 +216,6 @@ const ExploreExportScopeModal = ({
         {/* Overrides reproduce the antd Modal (modal.less) this replaced. */}
         <Dialog
           showCloseButton
-          aria-labelledby={titleId}
           data-testid="export-scope-modal"
           panelClassName="search-export-modal tw:rounded-lg tw:shadow-[2px_4px_12px_var(--om-legacy-color-0-0-0-0-2)] tw:dark:shadow-overlay"
           width={680}
@@ -229,12 +226,11 @@ const ExploreExportScopeModal = ({
               'tw:sm:px-6 tw:sm:pt-4 tw:*:font-medium! tw:*:leading-[22px]!',
               'tw:*:text-black/85! tw:dark:border-subtle tw:dark:*:text-primary!'
             )}>
-            <div
-              className="tw:text-md"
+            <Dialog.Title
               data-testid="export-scope-modal-title"
-              id={titleId}>
+              weight="medium">
               {title}
-            </div>
+            </Dialog.Title>
           </Dialog.Header>
           <Dialog.Content className="tw:gap-0 tw:px-6 tw:py-6 tw:sm:px-6">
             {isAllAssetsLimitExceeded && (

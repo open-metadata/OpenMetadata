@@ -14,6 +14,7 @@
 import {
   Box,
   Button,
+  Dialog,
   Select,
   SlideoutMenu,
   Tooltip,
@@ -263,10 +264,11 @@ const ReindexFailures = ({
       onOpenChange={(isOpen) => !isOpen && onClose()}>
       {({ close }) => (
         <>
-          <SlideoutMenu.Header
-            title={t('label.reindex-failure-plural')}
-            onClose={close}
-          />
+          <SlideoutMenu.Header onClose={close}>
+            <Dialog.Title size="text-lg">
+              {t('label.reindex-failure-plural')}
+            </Dialog.Title>
+          </SlideoutMenu.Header>
           <SlideoutMenu.Content>
             <Box className="tw:mb-4" direction="col" gap={2}>
               <Box align="center" direction="row" gap={2}>
