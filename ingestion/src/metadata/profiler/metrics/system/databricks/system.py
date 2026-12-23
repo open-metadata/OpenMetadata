@@ -21,13 +21,24 @@ SYSTEM_QUERY = textwrap.dedent(
     SELECT
         timestamp AS starttime,
         COALESCE(CAST({column1} AS BIGINT), 0) + COALESCE(CAST({column2} AS BIGINT), 0) AS rows,
-        '{database}' AS database,
-        '{schema}' AS schema,
-        '{table}' AS table
-    FROM (DESCRIBE HISTORY `{database}`.`{schema}`.`{table}`)
+        {database_literal} AS database,
+        {schema_literal} AS schema,
+        {table_literal} AS table
+    FROM (DESCRIBE HISTORY {database}.{schema}.{table})
     WHERE operation IN ({operations}) AND {history_filter}
     """
 )
+
+
+def _databricks_identifier(name: str) -> str:
+    """Quote a Databricks identifier: an embedded backtick is doubled."""
+    return "`" + name.replace("`", "``") + "`"
+
+
+def _databricks_literal(value: str) -> str:
+    """Quote a Databricks string literal: a quote is escaped with a backslash,
+    so an embedded backslash is doubled first."""
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
 @register_system_metrics(PythonDialects.Databricks)
@@ -43,6 +54,20 @@ class DatabricksSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
             f"AND timestamp < timestamp_seconds({int(window.end.timestamp())})"
         )
         self.schema = runner.schema_name
+
+    def _history_query(self, column1: str, column2: str, operations: str) -> str:
+        return SYSTEM_QUERY.format(
+            column1=column1,
+            column2=column2,
+            database=_databricks_identifier(self.database),
+            schema=_databricks_identifier(self.schema),
+            table=_databricks_identifier(self.table),
+            database_literal=_databricks_literal(self.database),
+            schema_literal=_databricks_literal(self.schema),
+            table_literal=_databricks_literal(self.table),
+            operations=operations,
+            history_filter=self.history_filter,
+        )
 
     def _get_metrics_from_queries(self, ddls: list[QueryResult], operation: str) -> list[SystemProfile]:
         return TypeAdapter(list[SystemProfile]).validate_python(
@@ -67,15 +92,7 @@ class DatabricksSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
             f"{self.database}.{self.schema}.{self.table}.{DatabaseDMLOperations.INSERT.value}",
             self._get_query_results,
             self.session,
-            SYSTEM_QUERY.format(
-                column1="operationMetrics.numOutputRows",
-                column2="operationMetrics.numTargetRowsInserted",
-                database=self.database,
-                schema=self.schema,
-                table=self.table,
-                operations=operations,
-                history_filter=self.history_filter,
-            ),
+            self._history_query("operationMetrics.numOutputRows", "operationMetrics.numTargetRowsInserted", operations),
             DatabaseDMLOperations.INSERT.value,
         )
         return self._get_metrics_from_queries(queries, DatabaseDMLOperations.INSERT.value)
@@ -91,15 +108,7 @@ class DatabricksSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
             f"{self.database}.{self.schema}.{self.table}.{DatabaseDMLOperations.DELETE.value}",
             self._get_query_results,
             self.session,
-            SYSTEM_QUERY.format(
-                column1="operationMetrics.numDeletedRows",
-                column2="operationMetrics.numTargetRowsDeleted",
-                database=self.database,
-                schema=self.schema,
-                table=self.table,
-                operations=operations,
-                history_filter=self.history_filter,
-            ),
+            self._history_query("operationMetrics.numDeletedRows", "operationMetrics.numTargetRowsDeleted", operations),
             DatabaseDMLOperations.DELETE.value,
         )
         return self._get_metrics_from_queries(queries, DatabaseDMLOperations.DELETE.value)
@@ -115,15 +124,7 @@ class DatabricksSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
             f"{self.database}.{self.schema}.{self.table}.{DatabaseDMLOperations.UPDATE.value}",
             self._get_query_results,
             self.session,
-            SYSTEM_QUERY.format(
-                column1="operationMetrics.numUpdatedRows",
-                column2="operationMetrics.numTargetRowsUpdated",
-                database=self.database,
-                schema=self.schema,
-                table=self.table,
-                operations=operations,
-                history_filter=self.history_filter,
-            ),
+            self._history_query("operationMetrics.numUpdatedRows", "operationMetrics.numTargetRowsUpdated", operations),
             DatabaseDMLOperations.UPDATE.value,
         )
         return self._get_metrics_from_queries(queries, DatabaseDMLOperations.UPDATE.value)
