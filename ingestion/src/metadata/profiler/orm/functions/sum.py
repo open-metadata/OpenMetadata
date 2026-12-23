@@ -34,6 +34,10 @@ def _is_fractional(element) -> bool:
     The summed expression carries the column type; SumFn itself stays untyped
     (except LARGEINT) so result conversion is unchanged. Count expressions
     (CASE ... 1 ELSE 0) are Integer-typed and keep the casts.
+
+    Fractional values get a plain SUM rather than a per-dialect scale-preserving
+    decimal cast: the right precision and scale differ per dialect, and each
+    engine's own SUM already returns the column type's sum.
     """
     clauses = element.clauses.clauses
     type_ = clauses[0].type if clauses else None
@@ -62,7 +66,11 @@ def _(element, compiler, **kw):
 @compiles(SumFn, Dialects.Trino)
 @compiles(SumFn, Dialects.Presto)
 def _(element, compiler, **kw):
-    """Cast to DECIMAL to address cannot cast nan to bigint"""
+    """Cast to DECIMAL to address cannot cast nan to bigint.
+
+    Fractional values skip the cast, so a float column holding NaN sums to NaN;
+    the profiler's null filter reports that as no value instead of a total.
+    """
     proc = compiler.process(element.clauses, **kw)
     if _is_fractional(element):
         return f"COALESCE(SUM({proc}),0)"
