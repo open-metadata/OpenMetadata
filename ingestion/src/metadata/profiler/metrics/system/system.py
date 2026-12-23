@@ -30,7 +30,6 @@ from metadata.generated.schema.configuration.profilerConfiguration import Metric
 from metadata.generated.schema.entity.data.table import SystemProfile
 from metadata.profiler.metrics.core import SystemMetric
 from metadata.profiler.orm.registry import PythonDialects
-from metadata.utils.helpers import deep_size_of_dict
 from metadata.utils.importer import DynamicImportException, import_side_effects
 from metadata.utils.logger import profiler_logger
 from metadata.utils.lru_cache import LRU_CACHE_SIZE, LRUCache
@@ -38,7 +37,6 @@ from metadata.utils.profiler_utils import QueryResult
 
 logger = profiler_logger()
 
-MAX_SIZE_IN_BYTES = 2 * 1024**3  # 2GB
 DEFAULT_SYSTEM_METRICS_BATCH_SIZE = 50
 DEFAULT_SYSTEM_METRICS_LOOKBACK_DAYS = 2
 
@@ -47,8 +45,6 @@ def recursive_dic():
     """recursive default dict"""
     return defaultdict(recursive_dic)
 
-
-SYSTEM_QUERY_RESULT_CACHE = recursive_dic()
 
 T = TypeVar("T")
 
@@ -307,18 +303,6 @@ class System(SystemMetric):
     @classmethod
     def name(cls):
         return MetricType.system.value
-
-    def _manage_cache(self, max_size_in_bytes: int = MAX_SIZE_IN_BYTES) -> None:
-        """manage cache and clears it if it exceeds the max size
-
-        Args:
-            max_size_in_bytes (int, optional): max size of cache in bytes. Defaults to 2147483648.
-        Returns:
-            None
-        """
-        if deep_size_of_dict(SYSTEM_QUERY_RESULT_CACHE) > max_size_in_bytes:
-            logger.debug("Clearing system cache")
-            SYSTEM_QUERY_RESULT_CACHE.clear()
 
     def _validate_attrs(self, attr_list: list[str]) -> None:
         """Validate the necessary attributes given via add_props"""
