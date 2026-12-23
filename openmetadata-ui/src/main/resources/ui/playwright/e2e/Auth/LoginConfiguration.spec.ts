@@ -14,13 +14,19 @@ import { Page } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { expect, test } from '../../support/fixtures/base';
-import { redirectToHomePage, toastNotification } from '../../utils/common';
+import {
+  createNewPage,
+  redirectToHomePage,
+  toastNotification,
+} from '../../utils/common';
 import { settingClick } from '../../utils/sidebar';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 
 // use the admin user to login
 test.use({ storageState: 'playwright/.auth/admin.json' });
 test.describe.configure({ mode: 'serial' });
+
+const LOGIN_CONFIG_SETTING_API = '/api/v1/system/settings/loginConfiguration';
 
 const settingsSaveResponse = (page: Page) =>
   waitForResponseWithStatus(
@@ -61,6 +67,33 @@ test.describe(
   // it up via `--grep @basic`.
   { tag: [PLAYWRIGHT_BASIC_TEST_TAG_OBJ.tag, '@sso'] },
   () => {
+    // The login settings are server-wide. The reset test may never run if the
+    // update test fails, so put back whatever was there before.
+    let originalSetting: unknown;
+
+    test.beforeAll(async ({ browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      try {
+        const response = await apiContext.get(LOGIN_CONFIG_SETTING_API);
+        expect(response.ok()).toBe(true);
+        originalSetting = await response.json();
+      } finally {
+        await afterAction();
+      }
+    });
+
+    test.afterAll(async ({ browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      try {
+        const response = await apiContext.put('/api/v1/system/settings', {
+          data: originalSetting,
+        });
+        expect(response.ok()).toBe(true);
+      } finally {
+        await afterAction();
+      }
+    });
+
     test.beforeEach(async ({ page }) => {
       await redirectToHomePage(page);
       await settingClick(page, GlobalSettingOptions.LOGIN_CONFIGURATION);

@@ -320,7 +320,14 @@ test.describe(
           /^Page layout (created|updated) successfully\.$/
         );
 
-        // Select navigation persona
+        // Select navigation persona. It is already selected from step 1, so
+        // the reload may fetch the new layout before the click does; wait for
+        // whichever comes first, so the sidebar check sees the saved layout.
+        const personaDocsStore = userPage.waitForResponse(
+          `/api/v1/docStore/name/persona.${getEncodedFqn(
+            navigationPersona.responseData.fullyQualifiedName ?? ''
+          )}*`
+        );
         await redirectToHomePage(userPage);
         await userPage.getByTestId('dropdown-profile').click();
 
@@ -331,6 +338,7 @@ test.describe(
         await expect(personaMenuItem).toBeVisible();
 
         await personaMenuItem.click();
+        await personaDocsStore;
         await clickOutside(userPage);
         await waitForAllLoadersToDisappear(userPage);
 

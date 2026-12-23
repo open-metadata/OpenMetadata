@@ -157,10 +157,14 @@ test.describe('Custom Theme Config Page', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
         selectedColor: '#1d6713',
       });
 
-    const defaultConfigResponsePromise = page.waitForResponse(
-      '/api/v1/system/settings'
-    );
     await settingClick(page, GlobalSettingOptions.APPEARANCE);
+    // Registered after navigation and limited to the write, so the page's own
+    // settings GET cannot resolve it before the reset is saved.
+    const defaultConfigResponsePromise = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/api/v1/system/settings' &&
+        response.request().method() === 'PUT'
+    );
     // Click the reset button
     await page.locator('[data-testid="reset-button"]').click();
 

@@ -371,13 +371,10 @@ test.describe('User with Data Consumer Roles', () => {
         dataConsumerPage.locator('[data-testid="edit-review-button"]')
       ).not.toBeVisible();
 
-      const hasAddOwnerButton = dataConsumerPage.locator(
-        '[data-testid="add-owner"]'
-      );
-
-      if (!hasAddOwnerButton) {
-        await checkEditOwnerButtonPermission(dataConsumerPage);
-      }
+      // Data Consumer cannot edit owners: neither the add nor the edit
+      // control is offered.
+      await expect(dataConsumerPage.getByTestId('add-owner')).not.toBeVisible();
+      await checkEditOwnerButtonPermission(dataConsumerPage);
 
       // Check CRUD for Tags — navigate to Tags sidebar to verify create permission is absent
       await sidebarClick(dataConsumerPage, SidebarItem.TAGS);

@@ -36,6 +36,7 @@ import {
   toastNotification,
   uuid,
 } from '../../utils/common';
+import { safeDelete } from '../../utils/domainIsolationUtils';
 import { getElementWithPagination } from '../../utils/roles';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
@@ -462,38 +463,42 @@ test.describe(
         `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
       );
 
-      await openAccessControlSettings(page);
-      await navigateToRolesPanel(page);
+      try {
+        await openAccessControlSettings(page);
+        await navigateToRolesPanel(page);
 
-      const roleName = role.responseData.displayName;
-      const rolesContainer = page.getByTestId('roles-list-container');
+        const roleName = role.responseData.displayName;
+        const rolesContainer = page.getByTestId('roles-list-container');
 
-      await test.step('Find role row via pagination and click delete', async () => {
-        const roleRow = rolesContainer.getByTestId(`role-${roleName}`);
-        await getElementWithPagination(
-          page,
-          roleRow,
-          false,
-          50,
-          rolesContainer
-        );
-        await roleRow.getByTestId(`delete-action-${roleName}`).click();
-        await expect(page.getByTestId('delete-role-popover')).toBeVisible();
-      });
+        await test.step('Find role row via pagination and click delete', async () => {
+          const roleRow = rolesContainer.getByTestId(`role-${roleName}`);
+          await getElementWithPagination(
+            page,
+            roleRow,
+            false,
+            50,
+            rolesContainer
+          );
+          await roleRow.getByTestId(`delete-action-${roleName}`).click();
+          await expect(page.getByTestId('delete-role-popover')).toBeVisible();
+        });
 
-      await test.step('Confirm deletion and verify toast', async () => {
-        const deletePromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/roles') &&
-            r.request().method() === 'DELETE'
-        );
-        await page.getByTestId('delete-role-popover-confirm').click();
-        const deleteResponse = await deletePromise;
-        expect(deleteResponse.status()).toBe(200);
-        await toastNotification(page, /successfully/i);
-      });
-
-      await afterAction();
+        await test.step('Confirm deletion and verify toast', async () => {
+          const deletePromise = page.waitForResponse(
+            (r) =>
+              r.url().includes('/api/v1/roles') &&
+              r.request().method() === 'DELETE'
+          );
+          await page.getByTestId('delete-role-popover-confirm').click();
+          const deleteResponse = await deletePromise;
+          expect(deleteResponse.status()).toBe(200);
+          await toastNotification(page, /successfully/i);
+        });
+      } finally {
+        // The UI delete may not have run; this is a no-op if it did.
+        await safeDelete(() => role.delete(apiContext));
+        await afterAction();
+      }
     });
 
     test('should delete a role from the role detail header', async ({
@@ -514,30 +519,34 @@ test.describe(
         `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
       );
 
-      await openAccessControlSettings(page);
-      await navigateToRolesPanel(page);
-      await navigateToRoleDetail(page, role.responseData.displayName);
+      try {
+        await openAccessControlSettings(page);
+        await navigateToRolesPanel(page);
+        await navigateToRoleDetail(page, role.responseData.displayName);
 
-      await test.step('Click delete role button in header', async () => {
-        await page.getByTestId('delete-role-btn').click();
-        await expect(page.getByTestId('delete-role-popover')).toBeVisible();
-      });
+        await test.step('Click delete role button in header', async () => {
+          await page.getByTestId('delete-role-btn').click();
+          await expect(page.getByTestId('delete-role-popover')).toBeVisible();
+        });
 
-      await test.step('Confirm deletion and verify navigation back to list', async () => {
-        const deletePromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/roles') &&
-            r.request().method() === 'DELETE'
-        );
-        await page.getByTestId('delete-role-popover-confirm').click();
-        const deleteResponse = await deletePromise;
-        expect(deleteResponse.status()).toBe(200);
-        await page
-          .getByTestId('roles-list-container')
-          .waitFor({ state: 'visible' });
-      });
-
-      await afterAction();
+        await test.step('Confirm deletion and verify navigation back to list', async () => {
+          const deletePromise = page.waitForResponse(
+            (r) =>
+              r.url().includes('/api/v1/roles') &&
+              r.request().method() === 'DELETE'
+          );
+          await page.getByTestId('delete-role-popover-confirm').click();
+          const deleteResponse = await deletePromise;
+          expect(deleteResponse.status()).toBe(200);
+          await page
+            .getByTestId('roles-list-container')
+            .waitFor({ state: 'visible' });
+        });
+      } finally {
+        // The UI delete may not have run; this is a no-op if it did.
+        await safeDelete(() => role.delete(apiContext));
+        await afterAction();
+      }
     });
   }
 );
@@ -1214,38 +1223,44 @@ test.describe(
         `/api/v1/policies/name/${encodeURIComponent(policy.responseData.name)}`
       );
 
-      await openAccessControlSettings(page);
-      await navigateToPoliciesPanel(page);
+      try {
+        await openAccessControlSettings(page);
+        await navigateToPoliciesPanel(page);
 
-      const policyName = policy.responseData.displayName;
-      const policiesContainer = page.getByTestId('policies-list-container');
+        const policyName = policy.responseData.displayName;
+        const policiesContainer = page.getByTestId('policies-list-container');
 
-      await test.step('Find policy row via pagination and click delete', async () => {
-        const policyRow = policiesContainer.getByTestId(`policy-${policyName}`);
-        await getElementWithPagination(
-          page,
-          policyRow,
-          false,
-          50,
-          policiesContainer
-        );
-        await policyRow.getByTestId(`delete-action-${policyName}`).click();
-        await expect(page.getByTestId('delete-policy-popover')).toBeVisible();
-      });
+        await test.step('Find policy row via pagination and click delete', async () => {
+          const policyRow = policiesContainer.getByTestId(
+            `policy-${policyName}`
+          );
+          await getElementWithPagination(
+            page,
+            policyRow,
+            false,
+            50,
+            policiesContainer
+          );
+          await policyRow.getByTestId(`delete-action-${policyName}`).click();
+          await expect(page.getByTestId('delete-policy-popover')).toBeVisible();
+        });
 
-      await test.step('Confirm deletion and verify toast', async () => {
-        const deletePromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/policies') &&
-            r.request().method() === 'DELETE'
-        );
-        await page.getByTestId('delete-policy-popover-confirm').click();
-        const deleteResponse = await deletePromise;
-        expect(deleteResponse.status()).toBe(200);
-        await toastNotification(page, /successfully/i);
-      });
-
-      await afterAction();
+        await test.step('Confirm deletion and verify toast', async () => {
+          const deletePromise = page.waitForResponse(
+            (r) =>
+              r.url().includes('/api/v1/policies') &&
+              r.request().method() === 'DELETE'
+          );
+          await page.getByTestId('delete-policy-popover-confirm').click();
+          const deleteResponse = await deletePromise;
+          expect(deleteResponse.status()).toBe(200);
+          await toastNotification(page, /successfully/i);
+        });
+      } finally {
+        // The UI delete may not have run; this is a no-op if it did.
+        await safeDelete(() => policy.delete(apiContext));
+        await afterAction();
+      }
     });
 
     test('should delete a policy from the policy detail header', async ({
@@ -1266,30 +1281,34 @@ test.describe(
         `/api/v1/policies/name/${encodeURIComponent(policy.responseData.name)}`
       );
 
-      await openAccessControlSettings(page);
-      await navigateToPoliciesPanel(page);
-      await navigateToPolicyDetail(page, policy.responseData.displayName);
+      try {
+        await openAccessControlSettings(page);
+        await navigateToPoliciesPanel(page);
+        await navigateToPolicyDetail(page, policy.responseData.displayName);
 
-      await test.step('Click delete policy button in header', async () => {
-        await page.getByTestId('delete-policy-btn').click();
-        await expect(page.getByTestId('delete-policy-popover')).toBeVisible();
-      });
+        await test.step('Click delete policy button in header', async () => {
+          await page.getByTestId('delete-policy-btn').click();
+          await expect(page.getByTestId('delete-policy-popover')).toBeVisible();
+        });
 
-      await test.step('Confirm deletion and verify navigation back to list', async () => {
-        const deletePromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/policies') &&
-            r.request().method() === 'DELETE'
-        );
-        await page.getByTestId('delete-policy-popover-confirm').click();
-        const deleteResponse = await deletePromise;
-        expect(deleteResponse.status()).toBe(200);
-        await page
-          .getByTestId('policies-list-container')
-          .waitFor({ state: 'visible' });
-      });
-
-      await afterAction();
+        await test.step('Confirm deletion and verify navigation back to list', async () => {
+          const deletePromise = page.waitForResponse(
+            (r) =>
+              r.url().includes('/api/v1/policies') &&
+              r.request().method() === 'DELETE'
+          );
+          await page.getByTestId('delete-policy-popover-confirm').click();
+          const deleteResponse = await deletePromise;
+          expect(deleteResponse.status()).toBe(200);
+          await page
+            .getByTestId('policies-list-container')
+            .waitFor({ state: 'visible' });
+        });
+      } finally {
+        // The UI delete may not have run; this is a no-op if it did.
+        await safeDelete(() => policy.delete(apiContext));
+        await afterAction();
+      }
     });
   }
 );

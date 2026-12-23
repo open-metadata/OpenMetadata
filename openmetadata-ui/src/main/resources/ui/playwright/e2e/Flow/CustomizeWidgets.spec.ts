@@ -112,15 +112,18 @@ const test = base.extend<WidgetTestFixtures>({
       displayName: testPersona.responseData.displayName,
     };
 
-    await apiContext.patch(`/api/v1/users/${testUser.responseData.id}`, {
-      data: [
-        { op: 'add', path: '/personas/0', value: personaReference },
-        { op: 'add', path: '/defaultPersona', value: personaReference },
-      ],
-      headers: {
-        'Content-Type': 'application/json-patch+json',
-      },
-    });
+    await okJson(
+      await apiContext.patch(`/api/v1/users/${testUser.responseData.id}`, {
+        data: [
+          { op: 'add', path: '/personas/0', value: personaReference },
+          { op: 'add', path: '/defaultPersona', value: personaReference },
+        ],
+        headers: {
+          'Content-Type': 'application/json-patch+json',
+        },
+      }),
+      'Attach default persona'
+    );
     await afterAction();
 
     await use(testPersona);
@@ -210,16 +213,25 @@ test.beforeAll('Setup pre-requests', async ({ browser }) => {
   await afterAction();
 });
 
-test.afterAll('Cleanup: delete the seed tables', async ({ browser }) => {
+test.afterAll('Cleanup: delete the seeded fixtures', async ({ browser }) => {
   const { afterAction, apiContext } = await performAdminLogin(browser);
 
-  // A failed beforeAll can stop before the tables exist; deleting `undefined`
-  // would then replace its error with a TypeError.
+  // A failed beforeAll can stop before the fixtures exist; deleting `undefined`
+  // would then replace its error with a TypeError. Data products go before
+  // their domain, and the user last.
   try {
-    await settleAll(
-      [activitySeedTable, dataQualitySeedTable]
+    await settleAll([
+      ...[activitySeedTable, dataQualitySeedTable]
         .filter((table) => table !== undefined)
-        .map((table) => table.delete(apiContext))
+        .map((table) => table.delete(apiContext)),
+      ...testDataProducts
+        .filter((dataProduct) => dataProduct.responseData.id !== undefined)
+        .map((dataProduct) => dataProduct.delete(apiContext)),
+    ]);
+    await settleAll(
+      [testDomain, adminUser]
+        .filter((entity) => entity?.responseData.id !== undefined)
+        .map((entity) => entity.delete(apiContext))
     );
   } finally {
     await afterAction();

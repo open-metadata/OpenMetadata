@@ -28,6 +28,8 @@ test.use({ storageState: 'playwright/.auth/admin.json' });
 let BOT_NAME: string;
 let REVOKE_BOT_NAME: string;
 let RESTORE_BOT_NAME: string;
+// Bots the tests create through the form; afterAll deletes them too.
+const formBotNames: string[] = [];
 
 const createBotWithUser = async (
   apiContext: APIRequestContext,
@@ -120,7 +122,12 @@ test.describe('Bots Panel in AI Profile Modal', { tag: '@basic' }, () => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     try {
-      for (const name of [BOT_NAME, REVOKE_BOT_NAME, RESTORE_BOT_NAME]) {
+      for (const name of [
+        BOT_NAME,
+        REVOKE_BOT_NAME,
+        RESTORE_BOT_NAME,
+        ...formBotNames,
+      ]) {
         await apiContext.delete(`/api/v1/bots/name/${name}?hardDelete=true`);
       }
     } catch {
@@ -297,7 +304,8 @@ test.describe('Bots Panel in AI Profile Modal', { tag: '@basic' }, () => {
 
     await page.getByTestId('submit-btn').click();
     await userResponsePromise;
-    await botResponsePromise;
+    const botResponse = await botResponsePromise;
+    formBotNames.push((await botResponse.json()).name);
 
     await expect(page.getByTestId('bots-list-panel')).toBeVisible();
   });
