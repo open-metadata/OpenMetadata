@@ -139,3 +139,45 @@ def test_regex_validation_aborts_on_cumulative_timeout(regex_validator, monkeypa
     with pytest.raises(TimeoutError):
         validator.fetch_failed_rows_sample()
     assert timeouts == pytest.approx([0.075, 0.025])
+
+
+def test_regex_dimensional_validation_searches_once_per_chunk(regex_validator, monkeypatch):
+    validator_class, test_case, _ = regex_validator
+    test_case.parameterValues[0].value = "^a$"
+    test_case.dimensionColumns = ["city"]
+    test_case.topDimensions = 5
+    group_count = 50
+    df = DataFrame(
+        {
+            "name": ["a"] * group_count + ["b"] * group_count + ["a", "b"] * (group_count // 2),
+            "city": list(range(group_count)) * 3,
+        },
+        index=list(range(group_count)) * 3,
+    )
+    validator = validator_class(PandasRunner.from_dataframe(df), test_case, 1767225600000)
+    worker = pandas_regex.subprocess.run
+    launches = []
+
+    def counted_worker(*args, **kwargs):
+        launches.append(1)
+        return worker(*args, **kwargs)
+
+    monkeypatch.setattr(pandas_regex.subprocess, "run", counted_worker)
+
+    result = validator.run_validation()
+
+    assert result.testCaseStatus == TestCaseStatus.Failed
+    assert result.passedRows == result.failedRows == 75
+    assert len(result.dimensionResults) == 6
+    assert sum(dimension.failedRows for dimension in result.dimensionResults) == 75
+    assert sum(dimension.passedRows for dimension in result.dimensionResults) == 75
+    for dimension in result.dimensionResults:
+        value = dimension.dimensionValues[0].value
+        if value == "Others":
+            assert dimension.passedRows + dimension.failedRows == 135
+        else:
+            matches = 2 if int(value) % 2 == 0 else 1
+            expected_failures = 3 - matches if validator_class is ColumnValuesToMatchRegexValidator else matches
+            assert dimension.failedRows == expected_failures
+            assert dimension.passedRows == 3 - expected_failures
+    assert len(launches) == 2

@@ -36,10 +36,10 @@ from metadata.data_quality.validations.mixins.pandas_validator_mixin import (
     aggregate_others_pandas,
 )
 from metadata.generated.schema.tests.dimensionResult import DimensionResult
-from metadata.profiler.metrics.core import add_props
 from metadata.profiler.metrics.registry import Metrics
+from metadata.profiler.orm.registry import is_concatenable
 from metadata.utils.logger import test_suite_logger
-from metadata.utils.pandas_regex import regex_contains
+from metadata.utils.pandas_regex import get_regex_budget, regex_contains
 from metadata.utils.sqa_like_column import SQALikeColumn
 
 logger = test_suite_logger()
@@ -104,34 +104,37 @@ class ColumnValuesToMatchRegexValidator(
 
         regex = test_params[BaseColumnValuesToMatchRegexValidator.REGEX]
 
+        budget = get_regex_budget()
+        budget.check()
+        if not is_concatenable(column.type):
+            raise TypeError(f"Don't know how to process type {column.type} when computing RegExp Match Count")
+
         dfs = self.runner
-        regex_count_impl = add_props(expression=regex)(Metrics.regexCount.value)(column).get_pandas_computation()
         count_impl = Metrics.valuesCount(column).get_pandas_computation()
         row_count_impl = Metrics.rowCount().get_pandas_computation()
 
         dimension_aggregates = defaultdict(
             lambda: {
                 Metrics.valuesCount.name: count_impl.create_accumulator(),
-                Metrics.regexCount.name: regex_count_impl.create_accumulator(),
+                Metrics.regexCount.name: 0,
                 Metrics.rowCount.name: row_count_impl.create_accumulator(),
             }
         )
 
         for df in dfs:
             df_typed = cast(pd.DataFrame, df)  # noqa: TC006
+            matches = regex_contains(df_typed[column.name], regex, budget)
             grouped = df_typed.groupby(dimension_col.name, dropna=False)
 
-            for dimension_value, group_df in grouped:
+            for dimension_value, positions in grouped.indices.items():
+                group_df = df_typed.iloc[positions]
                 dimension_value = self.format_dimension_value(dimension_value)  # noqa: PLW2901
 
                 dimension_aggregates[dimension_value][Metrics.valuesCount.name] = count_impl.update_accumulator(
                     dimension_aggregates[dimension_value][Metrics.valuesCount.name],
                     group_df,
                 )
-                dimension_aggregates[dimension_value][Metrics.regexCount.name] = regex_count_impl.update_accumulator(
-                    dimension_aggregates[dimension_value][Metrics.regexCount.name],
-                    group_df,
-                )
+                dimension_aggregates[dimension_value][Metrics.regexCount.name] += matches.iloc[positions].sum()
                 dimension_aggregates[dimension_value][Metrics.rowCount.name] = row_count_impl.update_accumulator(
                     dimension_aggregates[dimension_value][Metrics.rowCount.name],
                     group_df,
@@ -139,7 +142,7 @@ class ColumnValuesToMatchRegexValidator(
 
         results_data = []
         for dimension_value, agg in dimension_aggregates.items():
-            regex_count = regex_count_impl.aggregate_accumulator(agg[Metrics.regexCount.name])
+            regex_count = agg[Metrics.regexCount.name]
             count_value = count_impl.aggregate_accumulator(agg[Metrics.valuesCount.name])
             row_count = row_count_impl.aggregate_accumulator(agg[Metrics.rowCount.name])
 
