@@ -14,6 +14,7 @@ import { expect, test } from '@playwright/test';
 import { createServer } from 'http';
 import { AddressInfo } from 'net';
 import { DataProduct } from '../support/domain/DataProduct';
+import { TopicClass } from '../support/entity/TopicClass';
 import {
   createOrFetch,
   deleteFixtureEntity,
@@ -84,6 +85,66 @@ test('adding data product assets preserves its entity response', async ({
       ])
     ).toEqual(bulkResult);
     expect(dataProduct.responseData).toEqual(entity);
+  } finally {
+    await apiContext.dispose();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve()))
+    );
+  }
+});
+
+test('patching a topic retries the 404 sent while it is still being created', async ({
+  playwright,
+}) => {
+  const fullyQualifiedName = 'sample_kafka.topic';
+  const patched = {
+    id: 'topic-id',
+    name: 'topic',
+    fullyQualifiedName,
+    description: 'patched',
+  };
+  let patchRequests = 0;
+  const server = createServer((request, response) => {
+    patchRequests += request.method === 'PATCH' ? 1 : 0;
+    const notFoundYet = patchRequests === 1;
+    response.writeHead(notFoundYet ? 404 : 200, {
+      'Content-Type': 'application/json',
+    });
+    response.end(
+      JSON.stringify(
+        notFoundYet
+          ? {
+              code: 404,
+              message: `topic instance for ${fullyQualifiedName} not found`,
+            }
+          : patched
+      )
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') {
+    throw new Error('Fixture server did not bind a TCP port');
+  }
+  const apiContext = await playwright.request.newContext({
+    baseURL: `http://127.0.0.1:${address.port}`,
+  });
+
+  try {
+    const topic = new TopicClass();
+    topic.entityResponseData = {
+      ...topic.entityResponseData,
+      id: 'topic-id',
+      fullyQualifiedName,
+    };
+
+    const { entity } = await topic.patch({
+      apiContext,
+      patchData: [{ op: 'add', path: '/description', value: 'patched' }],
+    });
+
+    expect(entity).toEqual(patched);
+    expect(patchRequests).toBe(2);
   } finally {
     await apiContext.dispose();
     await new Promise<void>((resolve, reject) =>
