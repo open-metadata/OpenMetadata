@@ -18,6 +18,8 @@ import org.flowable.engine.TaskService;
 import org.flowable.task.api.TaskQuery;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.service.jdbi3.TaskRepository;
@@ -50,6 +52,27 @@ class WorkflowTaskCloserTest {
     verify(taskQuery).processInstanceId(PROCESS_ID);
     verify(taskRepository, times(1)).closeTask(open, CLOSED_BY, COMMENT);
     verify(taskRepository, times(1)).closeTask(inProgress, CLOSED_BY, COMMENT);
+  }
+
+  @Test
+  void anUndecidedAccessTaskIsClosedWhenItsRunIsRemoved() {
+    Task open = storedTask(TaskEntityStatus.Open);
+
+    closer.closeUndecidedTasks(List.of(open.getId()), CLOSED_BY, COMMENT);
+
+    verify(taskRepository).closeTask(open, CLOSED_BY, COMMENT);
+  }
+
+  @ParameterizedTest(name = "an access task {0} keeps its status when its run is removed")
+  @EnumSource(
+      value = TaskEntityStatus.class,
+      names = {"Approved", "Granted", "ManualRevoke"})
+  void aDecidedAccessTaskKeepsItsStatusWhenItsRunIsRemoved(TaskEntityStatus decided) {
+    Task task = storedTask(decided);
+
+    closer.closeUndecidedTasks(List.of(task.getId()), CLOSED_BY, COMMENT);
+
+    verify(taskRepository, never()).closeTask(any(), anyString(), anyString());
   }
 
   @Test
