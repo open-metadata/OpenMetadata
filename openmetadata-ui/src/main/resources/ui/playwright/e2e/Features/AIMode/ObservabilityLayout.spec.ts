@@ -22,6 +22,7 @@
  */
 
 import { expect, test } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { BundleTestSuiteClass } from '../../../support/entity/BundleTestSuiteClass';
 import { performAdminLogin } from '../../../utils/admin';
 import {
@@ -45,29 +46,35 @@ test.describe('AI mode Observability — layout', () => {
    * — stood taller than its neighbours.
    */
   test.describe('Data Quality — Data Health', () => {
-    test('all three cards in the row share one height', async ({ page }) => {
-      await page.goto('/observability/data-quality', {
-        waitUntil: 'domcontentloaded',
-      });
-      await waitForAllLoadersToDisappear(page);
+    test(
+      'all three cards in the row share one height',
+      migratedTo.browser(
+        'src/test/browser/data-quality/dashboard/DataQualityDashboard.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await page.goto('/observability/data-quality', {
+          waitUntil: 'domcontentloaded',
+        });
+        await waitForAllLoadersToDisappear(page);
 
-      // Wait for the three-legend card specifically: it is the one whose extra
-      // row used to make it taller, and while the widgets are still skeletons
-      // every card is trivially the same height.
-      await expect(page.getByTestId('legend-count-aborted')).toBeVisible();
+        // Wait for the three-legend card specifically: it is the one whose extra
+        // row used to make it taller, and while the widgets are still skeletons
+        // every card is trivially the same height.
+        await expect(page.getByTestId('legend-count-aborted')).toBeVisible();
 
-      const cards = page.locator('.data-quality-dashboard-pie-chart');
+        const cards = page.locator('.data-quality-dashboard-pie-chart');
 
-      await expect(cards).toHaveCount(3);
+        await expect(cards).toHaveCount(3);
 
-      const heights = await cards.evaluateAll((elements) =>
-        elements.map((element) =>
-          Math.round(element.getBoundingClientRect().height)
-        )
-      );
+        const heights = await cards.evaluateAll((elements) =>
+          elements.map((element) =>
+            Math.round(element.getBoundingClientRect().height)
+          )
+        );
 
-      expect(new Set(heights).size).toBe(1);
-    });
+        expect(new Set(heights).size).toBe(1);
+      }
+    );
   });
 
   /**
@@ -92,53 +99,61 @@ test.describe('AI mode Observability — layout', () => {
       await afterAction();
     });
 
-    test('the modal overlay covers the page tabs', async ({ page }) => {
-      const suiteFqn = getEncodedFqn(
-        bundleSuite.bundleTestSuiteResponseData['fullyQualifiedName'] as string
-      );
+    test(
+      'the modal overlay covers the page tabs',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-suites/TestSuiteDetailsPage.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        const suiteFqn = getEncodedFqn(
+          bundleSuite.bundleTestSuiteResponseData[
+            'fullyQualifiedName'
+          ] as string
+        );
 
-      await page.goto(`/observability/test-suites/${suiteFqn}`, {
-        waitUntil: 'domcontentloaded',
-      });
-      await waitForAllLoadersToDisappear(page);
+        await page.goto(`/observability/test-suites/${suiteFqn}`, {
+          waitUntil: 'domcontentloaded',
+        });
+        await waitForAllLoadersToDisappear(page);
 
-      const tabList = page.getByTestId('tabs-root').getByRole('tablist');
+        const tabList = page.getByTestId('tabs-root').getByRole('tablist');
 
-      await expect(tabList).toBeVisible();
+        await expect(tabList).toBeVisible();
 
-      // Compare the tab strip's own pixels before and after the scrim goes up.
-      // A DOM assertion cannot see this defect: hit-testing already reported
-      // the overlay as the topmost element at the tabs' coordinates even while
-      // they painted through it, so only the rendered pixels tell the truth.
-      const beforeModal = await tabList.screenshot();
+        // Compare the tab strip's own pixels before and after the scrim goes up.
+        // A DOM assertion cannot see this defect: hit-testing already reported
+        // the overlay as the topmost element at the tabs' coordinates even while
+        // they painted through it, so only the rendered pixels tell the truth.
+        const beforeModal = await tabList.screenshot();
 
-      await page.getByTestId('manage-button').click();
-      await page.getByRole('menuitem', { name: /Rename/ }).click();
+        await page.getByTestId('manage-button').click();
+        await page.getByRole('menuitem', { name: /Rename/ }).click();
 
-      const dialog = page.getByTestId('entity-name-modal');
+        const dialog = page.getByTestId('entity-name-modal');
 
-      await expect(dialog).toBeVisible();
-      await expect(dialog.getByText('Edit Display Name')).toBeVisible();
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByText('Edit Display Name')).toBeVisible();
 
-      const afterModal = await tabList.screenshot();
+        const afterModal = await tabList.screenshot();
 
-      // Compared as base64 rather than through `Buffer.compare`/`.equals`,
-      // whose parameter type does not accept the Buffer flavour Playwright's
-      // `screenshot()` returns under this repo's @types/node.
-      expect(beforeModal.toString('base64')).not.toBe(
-        afterModal.toString('base64')
-      );
+        // Compared as base64 rather than through `Buffer.compare`/`.equals`,
+        // whose parameter type does not accept the Buffer flavour Playwright's
+        // `screenshot()` returns under this repo's @types/node.
+        expect(beforeModal.toString('base64')).not.toBe(
+          afterModal.toString('base64')
+        );
 
-      // The pixel check only proves a scrim rendered somewhere over the strip
-      // — measured against the defect it does not discriminate, because the
-      // tab strip's box includes background around the labels that dims either
-      // way. What actually stops the tabs painting through is the page shell
-      // owning a stacking context, so assert that too; it is the invariant the
-      // `z-10` on each tab is scoped by.
-      await expect(page.getByTestId('test-suite-detail-page')).toHaveCSS(
-        'isolation',
-        'isolate'
-      );
-    });
+        // The pixel check only proves a scrim rendered somewhere over the strip
+        // — measured against the defect it does not discriminate, because the
+        // tab strip's box includes background around the labels that dims either
+        // way. What actually stops the tabs painting through is the page shell
+        // owning a stacking context, so assert that too; it is the invariant the
+        // `z-10` on each tab is scoped by.
+        await expect(page.getByTestId('test-suite-detail-page')).toHaveCSS(
+          'isolation',
+          'isolate'
+        );
+      }
+    );
   });
 });

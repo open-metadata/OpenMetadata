@@ -37,7 +37,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -61,6 +63,7 @@ class McpReadOnlyModeTest {
 
   private static final Set<String> WITHHELD_TOOLS =
       Set.of(
+          DefaultToolContext.CREATE_TERM_RELATION,
           "create_entity",
           "patch_entity",
           "create_lineage",
@@ -84,6 +87,17 @@ class McpReadOnlyModeTest {
     WITHHELD_TOOLS.forEach(tool -> assertFalse(exposed.contains(tool), tool + " is a write tool"));
     assertEquals(tools.size() - WITHHELD_TOOLS.size(), exposed.size());
     assertTrue(exposed.contains("search_metadata"));
+  }
+
+  @Test
+  void relationSuggestionsRespectWriteControls() {
+    final String name = DefaultToolContext.CREATE_TERM_RELATION;
+    assertTrue(names(exposed(new McpServer().getTools(), new MCPConfiguration())).contains(name));
+    assertTrue(call(succeedingToolContext(), name, READ_ONLY).isError());
+    assertTrue(call(succeedingToolContext(), name, configOffering(SEARCH_METADATA)).isError());
+    assertTrue(
+        call(succeedingToolContext(), name, new MCPConfiguration().withDisabledTools(Set.of(name)))
+            .isError());
   }
 
   @Test
@@ -298,6 +312,22 @@ class McpReadOnlyModeTest {
     assertTrue(call(succeedingToolContext(), "patch_entity", config).isError());
   }
 
+  // Checked on any other thread, a visible tool can go missing from the list:
+  // ADR:2026-12-22-mcp-calls-run-on-the-request-thread
+  @Test
+  void toolsListChecksEveryToolOnTheRequestThread() {
+    final Set<Thread> checkedOn = ConcurrentHashMap.newKeySet();
+
+    listTools(
+        new McpServer(),
+        () -> {
+          checkedOn.add(Thread.currentThread());
+          return READ_ONLY;
+        });
+
+    assertEquals(Set.of(Thread.currentThread()), checkedOn);
+  }
+
   @Test
   void toolsListUsesTheDistributionAllowlist() {
     final var config = configOffering(ONTOLOGY_PRESET, SEMANTIC_SEARCH);
@@ -338,9 +368,13 @@ class McpReadOnlyModeTest {
   }
 
   private static List<String> listTools(McpServer mcpServer, MCPConfiguration config) {
+    return listTools(mcpServer, () -> config);
+  }
+
+  private static List<String> listTools(McpServer mcpServer, Supplier<MCPConfiguration> config) {
     McpStatelessServerTransport transport = mock(McpStatelessServerTransport.class);
     McpStatelessSyncServer server =
-        mcpServer.buildServer(transport, mcpServer.buildServerCapabilities(), () -> config);
+        mcpServer.buildServer(transport, mcpServer.buildServerCapabilities(), config);
     mcpServer.addToolsToServer(server, mcpServer.getTools());
     ArgumentCaptor<McpStatelessServerHandler> handler =
         ArgumentCaptor.forClass(McpStatelessServerHandler.class);
