@@ -863,11 +863,10 @@ class InformixTableMetricComputer(BaseTableMetricComputer):
         return None
 
     def _get_col_names_and_count(self):
-        """Route literals through ColumnCountFn/ColunNameFn to avoid ? bind params.
+        """Route literals through the Informix-specific metric compilers.
 
-        Informix JDBC 4.50 rejects ? in SELECT projections via prepareStatement().
-        These FunctionElement subclasses have @compiles(Dialects.Informix) overrides
-        that set literal_binds=True, inlining values directly into SQL.
+        Informix JDBC rejects untyped parameters in SELECT projections. Column
+        names use a typed bind parameter and the numeric count is rendered inline.
         """
         from metadata.profiler.metrics.static.column_count import ColumnCountFn
         from metadata.profiler.metrics.static.column_names import ColunNameFn
