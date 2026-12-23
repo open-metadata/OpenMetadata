@@ -42,8 +42,6 @@ from metadata.generated.schema.metadataIngestion.databaseServiceMetadataPipeline
 from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.connections.connection import BaseConnection
 from metadata.ingestion.source.database.mongodb.connection import (
-    MAX_DATABASES_TO_PROBE,
-    MAX_DATABASES_TO_SCAN,
     MONGODB_ERRORS,
     MongoDBChecks,
     MongoDBConnection,
@@ -147,23 +145,16 @@ def test_get_collections_probes_user_databases_before_mongodbs_own():
     assert _probed(client) == ["sales"]
 
 
-def test_get_collections_moves_past_a_database_the_user_may_not_read():
+def test_get_collections_fails_when_the_first_kept_database_refuses():
+    # The filters keep hr, so ingestion would read it: a refusal there is a real failure.
     client = _client({"hr": ["staff"], "sales": ["orders"]}, denied=frozenset({"hr"}))
-
-    evidence = _checks(client).get_collections()
-
-    assert evidence.command == "listCollections (sales)"
-    assert _probed(client) == ["hr", "sales"]
-
-
-def test_get_collections_fails_when_every_probed_database_refuses():
-    client = _client({"hr": ["staff"], "sales": ["orders"]}, denied=frozenset({"hr", "sales"}))
 
     with pytest.raises(CheckError) as failure:
         _checks(client).get_collections()
 
-    assert failure.value.evidence.command == "listCollections (sales)"
+    assert failure.value.evidence.command == "listCollections (hr)"
     assert MONGODB_ERRORS.classify(failure.value.cause).title == "Not authorized"
+    assert _probed(client) == ["hr"]
 
 
 def test_get_collections_fails_on_a_server_error_that_is_not_a_refusal():
@@ -211,33 +202,15 @@ def test_get_collections_warns_when_the_filter_keeps_nothing():
     assert evidence.caveat.title == "Filters keep no database"
 
 
-def test_get_collections_warns_when_kept_databases_are_empty():
-    client = _client({"sales": [], "hr": []})
+def test_get_collections_passes_on_an_empty_listing_of_the_first_kept_database():
+    # An empty listing still proves access, so the probe does not read another database.
+    client = _client({"sales": [], "hr": ["staff"]})
 
     evidence = _checks(client).get_collections()
 
+    assert evidence.summary == "0 collections in database 'sales'"
     assert evidence.caveat.title == "No collections visible"
-
-
-def test_get_collections_stops_after_the_probe_cap():
-    databases = {f"db_{i:02d}": [] for i in range(MAX_DATABASES_TO_PROBE + 5)}
-    client = _client(databases)
-
-    _checks(client).get_collections()
-
-    assert len(_probed(client)) == MAX_DATABASES_TO_PROBE
-
-
-def test_get_collections_says_the_probe_stopped_when_the_scan_limit_hides_a_kept_database():
-    databases = {f"db_{i:04d}": [] for i in range(MAX_DATABASES_TO_SCAN)} | {"sales": ["orders"]}
-    client = _client(databases)
-    scope = ProbeScope(schema=FilterPattern(includes=["^sales$"]))
-
-    evidence = _checks(client, scope).get_collections()
-
-    assert evidence.caveat.title == "Database probe stopped early"
-    assert "one the filters keep" in evidence.caveat.remediation
-    client.get_database.assert_not_called()
+    assert _probed(client) == ["sales"]
 
 
 def test_get_collections_matches_fully_qualified_names_with_use_fqn_for_filtering():
