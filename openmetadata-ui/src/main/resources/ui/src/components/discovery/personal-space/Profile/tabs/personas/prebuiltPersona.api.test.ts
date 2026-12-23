@@ -17,6 +17,7 @@ import {
   getDocumentByFQN,
   updateDocument,
 } from '../../../../../../rest/DocStoreAPI';
+import { deleteEntity } from '../../../../../../rest/miscAPI';
 import { createPersona } from '../../../../../../rest/PersonaAPI';
 import { patchTeamDetail } from '../../../../../../rest/teamsAPI';
 import {
@@ -29,6 +30,10 @@ jest.mock('../../../../../../rest/DocStoreAPI', () => ({
   createDocument: jest.fn(),
   getDocumentByFQN: jest.fn(),
   updateDocument: jest.fn(),
+}));
+
+jest.mock('../../../../../../rest/miscAPI', () => ({
+  deleteEntity: jest.fn(),
 }));
 
 jest.mock('../../../../../../rest/PersonaAPI', () => ({
@@ -108,6 +113,21 @@ describe('prebuiltPersona.api', () => {
     );
   });
 
+  it('removes the copy again when its layout cannot be saved', async () => {
+    const error = new Error('no layout');
+    (createPersona as jest.Mock).mockResolvedValue({
+      id: 'p2',
+      name: 'copy',
+      fullyQualifiedName: 'copy',
+    });
+    (createDocument as jest.Mock).mockRejectedValueOnce(error);
+    (deleteEntity as jest.Mock).mockResolvedValue({});
+
+    await expect(duplicatePersona(PERSONA, 'copy')).rejects.toBe(error);
+
+    expect(deleteEntity).toHaveBeenCalledWith('personas', 'p2', false, true);
+  });
+
   it('updates only the teams that were added or removed', async () => {
     await saveTeamAssignments(PERSONA, [
       { id: 't2', type: 'team' },
@@ -123,6 +143,7 @@ describe('prebuiltPersona.api', () => {
       },
     ]);
     expect(patchTeamDetail).toHaveBeenCalledWith('t1', [
+      { op: 'test', path: '/defaultPersona/id', value: 'p1' },
       { op: 'remove', path: '/defaultPersona' },
     ]);
   });

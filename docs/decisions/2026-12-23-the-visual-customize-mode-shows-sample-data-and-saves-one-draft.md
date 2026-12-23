@@ -25,9 +25,13 @@ permissions, and an empty install would show nothing to click.
   distribution adds its own there; a page without an entry says it is not part of the preview.
 - Details pages are the existing editors, with their own headers hidden.
 - Every edit goes to one draft (`usePersonaCustomizeStore`), and Save sends one document write. The
-  open page and mode live in the URL hash. The draft is kept in memory, so leaving the mode without
-  closing it resumes the edits, merged onto what is stored by then (`rebasePersonaDocument`), so
-  saving them does not undo someone else's save. A reload or opening another persona loses them; the browser warns about the reload only while the mode is open.
+  open page and mode live in the URL hash.
+- Saving first reads what is stored and merges the draft onto it (`rebasePersonaDocument`): the save
+  is a patch by position, so made from an older read it could change the wrong sidebar item. Each
+  page and the sidebar merge separately. If two admins change the sidebar, the last save wins.
+- The draft is kept in memory, so leaving the mode without closing it resumes the edits, merged the
+  same way. A reload or opening another persona loses them; the browser warns about the reload only
+  while the mode is open.
 
 ## Consequences
 Previews need no permissions or data and cannot leak or change any. The cost is that a listing shows

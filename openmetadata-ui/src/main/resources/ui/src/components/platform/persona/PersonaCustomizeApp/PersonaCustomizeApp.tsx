@@ -27,7 +27,10 @@ import {
 import { useEntityPermissions } from '../../../../hooks/useEntityPermissions/useEntityPermissions';
 import { usePersonalSpaceStore } from '../../../../hooks/usePersonalSpaceStore';
 import { docStoreQueryKey } from '../../../../rest/queries/docStoreQuery';
-import { hasSameLayoutData } from '../../../../utils/CustomizePage/PersonaPage.utils';
+import {
+  hasSameLayoutData,
+  rebasePersonaDocument,
+} from '../../../../utils/CustomizePage/PersonaPage.utils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 import NoDataPlaceholder from '../../../common/EmptyPlaceholder/NoDataPlaceholder';
@@ -36,7 +39,10 @@ import Loader from '../../../common/Loader/Loader';
 import UnsavedChangesPrompt from '../../../discovery/personal-space/Profile/components/UnsavedChangesPrompt';
 import { savePersonaDocument } from '../../../discovery/personal-space/Profile/tabs/personas/customize/customizeEditor.utils';
 import { APP_MODE_SIDEBAR_CUSTOMIZATION_CHANGED_EVENT } from '../../ai-shell/Sidebar/appModeSidebar.constants';
-import { personaCustomizeQuery } from './personaCustomizeApp.queries';
+import {
+  getDocumentIfStored,
+  personaCustomizeQuery,
+} from './personaCustomizeApp.queries';
 import { restoreDefaults } from './personaCustomizeApp.utils';
 import PersonaCustomizeBar from './PersonaCustomizeBar';
 import PersonaHomePage from './PersonaHomePage';
@@ -105,8 +111,17 @@ const PersonaCustomizeApp = () => {
     }
     setIsSaving(true);
     try {
-      const saved = await savePersonaDocument(savedDocument, (document) => {
-        document.data = draftDocument.data;
+      // The save is a patch by position, so it must start from what is stored now.
+      const latest =
+        (await getDocumentIfStored(savedDocument.fullyQualifiedName ?? '')) ??
+        savedDocument;
+      const { data: mergedData } = rebasePersonaDocument(
+        savedDocument,
+        draftDocument,
+        latest
+      );
+      const saved = await savePersonaDocument(latest, (document) => {
+        document.data = mergedData;
       });
       markSaved(saved, draftDocument);
       // Members' pages read this cache slot; the live sidebar listens instead.
@@ -162,7 +177,22 @@ const PersonaCustomizeApp = () => {
   if (isError) {
     return (
       <Box className="tw:relative tw:h-full">
-        <SomethingWentWrongPlaceholder onReload={() => void refetch()} />
+        <SomethingWentWrongPlaceholder
+          actions={[
+            {
+              key: 'close',
+              label: t('label.close'),
+              color: 'secondary',
+              onPress: handleClose,
+            },
+            {
+              key: 'reload',
+              label: t('label.reload'),
+              color: 'primary',
+              onPress: () => void refetch(),
+            },
+          ]}
+        />
       </Box>
     );
   }

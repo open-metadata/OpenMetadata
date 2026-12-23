@@ -12,6 +12,7 @@
  */
 
 import { act, fireEvent, screen, within } from '@testing-library/react';
+import { applyPatch, Operation } from 'fast-json-patch';
 import { cloneDeep } from 'lodash';
 import { BrowserRouter } from 'react-router-dom';
 import { Document } from '../../../../generated/entity/docStore/document';
@@ -299,6 +300,59 @@ describe('PersonaCustomizeApp', () => {
     expect(patch).not.toContain('"pageType"');
   });
 
+  it('saves on top of what someone else saved meanwhile', async () => {
+    const pageOf = (pageType: PageType) => ({ pageType, tabs: [] });
+    await renderApp('edit/marketplace.domains/Domain');
+
+    // Another admin moves the last items to the front and adds a page.
+    let stored = cloneDeep(layoutDocument);
+    stored.data.askCollateSidebar.reverse();
+    stored.data.pages = [pageOf(PageType.Metric)];
+    (getDocumentByFQN as jest.Mock).mockImplementation(async () =>
+      cloneDeep(stored)
+    );
+    (updateDocument as jest.Mock).mockImplementation(
+      async (_, patch: Operation[]) => {
+        stored = applyPatch(cloneDeep(stored), patch).newDocument;
+
+        return cloneDeep(stored);
+      }
+    );
+
+    fireEvent.click(screen.getByTestId('page-editor'));
+    fireEvent.click(screen.getByTestId('persona-customize-save'));
+    await flush();
+
+    expect(stored.data.pages).toEqual([
+      pageOf(PageType.Metric),
+      pageOf(PageType.Domain),
+    ]);
+    expect(stored.data.askCollateSidebar).toEqual(
+      cloneDeep(layoutDocument).data.askCollateSidebar.reverse()
+    );
+    expect(navKeys()).toEqual([
+      'marketplace.data-products',
+      'marketplace.domains',
+      'home',
+    ]);
+
+    // The first admin puts it back; removing an item must remove that same one.
+    stored.data.askCollateSidebar.reverse();
+    fireEvent.click(
+      screen.getByTestId('sidebar-remove-marketplace.data-products')
+    );
+    fireEvent.click(screen.getByTestId('persona-customize-save'));
+    await flush();
+
+    // Both changed the sidebar, so the last save wins, as that admin saw it.
+    expect(
+      stored.data.askCollateSidebar
+        .filter(({ isHidden }: { isHidden: boolean }) => !isHidden)
+        .map(({ id }: { id: string }) => id)
+    ).toEqual(['marketplace.domains', 'home', 'more']);
+    expect(screen.queryByTestId('unsaved-changes-badge')).toBeNull();
+  });
+
   it('keeps the changes when saving fails', async () => {
     (updateDocument as jest.Mock).mockRejectedValue(new Error('failed'));
     await renderApp('edit/marketplace.domains/Domain');
@@ -429,5 +483,10 @@ describe('PersonaCustomizeApp', () => {
     expect(screen.queryByTestId('persona-customize-app')).toBeNull();
     expect(createDocument).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: /reload/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    await flush();
+
+    expect(window.location.hash).toBe('#personas/steward');
   });
 });

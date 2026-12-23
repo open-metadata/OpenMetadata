@@ -30,4 +30,5 @@ Shipping another persona takes one persona file, two layout files and an icon en
 Seeding never overwrites, so changing a shipped layout reaches new installs only; existing installs
 need a migration. A module the shipped sidebar does not list is visible by default, so adding an AI
 module fails `prebuiltPersonaSeed.test.ts` until the layout lists it. If a customer already has a
-persona with a shipped name, theirs is kept and ours is not added.
+persona with a shipped name, theirs is kept as a custom one and ours is not added. Its layout is
+seeded apart from it, so if theirs has no saved layout it picks up the shipped one.

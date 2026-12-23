@@ -24,7 +24,9 @@ import { prebuiltLayoutFqn } from '../../../discovery/personal-space/Profile/tab
 import { getEmptyPersonaDocument } from './personaCustomizeApp.utils';
 
 /** The document, or null when none is stored; any other failure is thrown. */
-const getDocumentIfStored = async (fqn: string): Promise<Document | null> => {
+export const getDocumentIfStored = async (
+  fqn: string
+): Promise<Document | null> => {
   try {
     return await docStoreQueryFn(fqn)();
   } catch (error) {

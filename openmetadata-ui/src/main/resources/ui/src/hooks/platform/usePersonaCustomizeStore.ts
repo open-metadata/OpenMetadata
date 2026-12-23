@@ -41,7 +41,10 @@ interface PersonaCustomizeStore extends PersonaCustomizeState {
   /** Replaces the draft and reloads the open editors. */
   replaceDraft: (update: (draft: Document) => Document) => void;
   discard: () => void;
-  /** Edits made while `sentDraft` was being saved stay in the draft. */
+  /**
+   * `document` is what is stored after saving `sentDraft`, with what others saved
+   * merged in. Edits made during the save stay in the draft.
+   */
   markSaved: (document: Document, sentDraft: Document) => void;
   stop: () => void;
 }
@@ -102,9 +105,15 @@ export const usePersonaCustomizeStore = create<PersonaCustomizeStore>()(
         revision: revision + 1,
       })),
     markSaved: (document, sentDraft) =>
-      set(({ draftDocument }) => ({
+      set(({ draftDocument, revision }) => ({
         savedDocument: document,
-        draftDocument: draftDocument === sentDraft ? document : draftDocument,
+        draftDocument:
+          !draftDocument || draftDocument === sentDraft
+            ? document
+            : rebasePersonaDocument(sentDraft, draftDocument, document),
+        revision: hasSameLayoutData(document, sentDraft)
+          ? revision
+          : revision + 1,
       })),
     stop: () => set(INITIAL_STATE),
   })

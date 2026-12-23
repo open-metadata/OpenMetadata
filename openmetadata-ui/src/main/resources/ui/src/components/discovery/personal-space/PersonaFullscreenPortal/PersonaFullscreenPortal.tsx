@@ -73,8 +73,8 @@ const PersonaFullscreenPortal: React.FC = () => {
   const [baseCategory, entityKey] = category.split('/', 2);
 
   const goToModal = useCallback(
-    (subPath?: string) => {
-      setHash(HASH_TAB, subPath);
+    (subPath?: string, params?: Record<string, string>) => {
+      setHash(HASH_TAB, subPath, params);
       openModal('profile');
     },
     [setHash, openModal]
@@ -114,7 +114,8 @@ const PersonaFullscreenPortal: React.FC = () => {
       switch (id) {
         case 'settings':
         case 'personas':
-          goToModal();
+          // Only custom personas are edited here.
+          goToModal(undefined, { type: 'custom' });
 
           break;
         case 'persona':

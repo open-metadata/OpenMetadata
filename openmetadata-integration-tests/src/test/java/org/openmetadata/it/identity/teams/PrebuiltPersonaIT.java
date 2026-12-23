@@ -24,7 +24,9 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.ServerCaches;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.teams.CreatePersona;
@@ -39,6 +41,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.Entity;
 
 /**
  * Personas shipped with the product: they carry the {@code system} provider, which protects them
@@ -50,42 +53,47 @@ class PrebuiltPersonaIT {
   private static final int ALL_PERSONAS = 1_000_000;
 
   @Test
-  void prebuiltPersonaCannotBeDeleted() {
-    OpenMetadataClient admin = SdkClients.adminClient();
-    Persona prebuilt = admin.personas().getByName(PREBUILT_PERSONA);
-    String prebuiltId = prebuilt.getId().toString();
+  void shippedPersonaCarriesTheSystemProvider() {
+    Persona shipped = SdkClients.adminClient().personas().getByName(PREBUILT_PERSONA);
 
-    OpenMetadataException failure =
-        assertBadRequest(
-            () -> admin.personas().delete(prebuiltId), "a system persona is not deletable");
-
-    assertTrue(failure.getMessage().contains("can not be deleted"), failure.getMessage());
-    assertEquals(ProviderType.SYSTEM, admin.personas().get(prebuiltId).getProvider());
+    assertEquals(ProviderType.SYSTEM, shipped.getProvider());
   }
 
   @Test
-  void prebuiltPersonaKeepsItsProviderOnUpdate() {
+  void systemPersonaCannotBeDeleted(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
-    Persona prebuilt = admin.personas().getByName(PREBUILT_PERSONA);
-    String prebuiltId = prebuilt.getId().toString();
+    String systemId = createSystemPersona(ns).getId().toString();
+
+    OpenMetadataException failure =
+        assertBadRequest(
+            () -> admin.personas().delete(systemId), "a system persona is not deletable");
+
+    assertTrue(failure.getMessage().contains("can not be deleted"), failure.getMessage());
+    assertEquals(ProviderType.SYSTEM, admin.personas().get(systemId).getProvider());
+  }
+
+  @Test
+  void systemPersonaKeepsItsProviderOnUpdate(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Persona system = createSystemPersona(ns);
+    String systemId = system.getId().toString();
     JsonNode toUserProvider =
         JsonUtils.readTree("[{\"op\": \"replace\", \"path\": \"/provider\", \"value\": \"user\"}]");
 
     assertBadRequest(
-        () -> admin.personas().patch(prebuiltId, toUserProvider),
+        () -> admin.personas().patch(systemId, toUserProvider),
         "PATCH cannot turn a system persona into a user one");
     admin
         .getHttpClient()
         .execute(
             HttpMethod.PUT,
             "/v1/personas",
-            new CreatePersona()
-                .withName(prebuilt.getName())
-                .withDisplayName(prebuilt.getDisplayName())
-                .withDescription(prebuilt.getDescription()),
+            new CreatePersona().withName(system.getName()).withDescription("changed"),
             Persona.class);
 
-    assertEquals(ProviderType.SYSTEM, admin.personas().get(prebuiltId).getProvider());
+    Persona updated = admin.personas().get(systemId);
+    assertEquals("changed", updated.getDescription());
+    assertEquals(ProviderType.SYSTEM, updated.getProvider());
   }
 
   @Test
@@ -107,19 +115,19 @@ class PrebuiltPersonaIT {
   }
 
   @Test
-  void providerFiltersSeparatePrebuiltFromUserCreatedPersonas(TestNamespace ns) {
+  void providerFiltersSeparateSystemFromUserCreatedPersonas(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Persona custom = admin.personas().create(new CreatePersona().withName(ns.prefix("custom")));
-    Persona prebuilt = admin.personas().getByName(PREBUILT_PERSONA);
+    Persona system = createSystemPersona(ns);
 
-    List<UUID> prebuiltIds = listedIds(admin, "provider");
+    List<UUID> systemIds = listedIds(admin, "provider");
     List<UUID> customIds = listedIds(admin, "excludeProvider");
 
-    assertTrue(prebuiltIds.contains(prebuilt.getId()), "provider=system lists the prebuilt one");
-    assertFalse(prebuiltIds.contains(custom.getId()), "provider=system leaves out the custom one");
+    assertTrue(systemIds.contains(system.getId()), "provider=system lists the system one");
+    assertFalse(systemIds.contains(custom.getId()), "provider=system leaves out the custom one");
     assertTrue(customIds.contains(custom.getId()), "excludeProvider=system lists the custom one");
     assertFalse(
-        customIds.contains(prebuilt.getId()), "excludeProvider=system leaves out the prebuilt one");
+        customIds.contains(system.getId()), "excludeProvider=system leaves out the system one");
   }
 
   @Test
@@ -139,6 +147,30 @@ class PrebuiltPersonaIT {
 
     assertEquals(
         List.of(team.getId()), fetched.getTeams().stream().map(EntityReference::getId).toList());
+  }
+
+  /**
+   * Only seeding marks a persona as a system one and no API can, so the provider of this test's own
+   * persona is written with SQL. Interim (R2a) until {@code Seed} can create one.
+   */
+  private static Persona createSystemPersona(TestNamespace ns) {
+    Persona persona =
+        SdkClients.adminClient()
+            .personas()
+            .create(new CreatePersona().withName(ns.prefix("system")));
+    String update =
+        "mysql".equalsIgnoreCase(System.getProperty("databaseType", "postgres"))
+            ? "UPDATE persona_entity SET json = JSON_SET(json, '$.provider', 'system') WHERE id = :id"
+            : "UPDATE persona_entity SET json = jsonb_set(json, '{provider}', '\"system\"')"
+                + " WHERE id = :id";
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                assertEquals(
+                    1,
+                    handle.createUpdate(update).bind("id", persona.getId().toString()).execute()));
+    ServerCaches.evict(Entity.PERSONA, persona.getId(), persona.getFullyQualifiedName());
+    return persona;
   }
 
   private static List<UUID> listedIds(OpenMetadataClient admin, String providerFilter) {

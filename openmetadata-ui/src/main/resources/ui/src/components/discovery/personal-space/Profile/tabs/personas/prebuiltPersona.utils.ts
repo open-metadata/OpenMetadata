@@ -39,7 +39,7 @@ export const prebuiltLayoutFqn = (personaFqn: string) =>
 export const getShortDescription = (description = '') =>
   description.split(/(?<=\.)\s/, 1)[0];
 
-/** Name of a copy: letters and digits only, unique without asking the server. */
+/** Name of a copy, unique without asking the server. */
 export const getCopyName = (persona: Persona, now = Date.now()) =>
   `${persona.name}-copy-${now.toString(36)}`;
 

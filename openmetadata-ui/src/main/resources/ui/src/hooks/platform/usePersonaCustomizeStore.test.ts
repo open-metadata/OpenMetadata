@@ -117,7 +117,7 @@ describe('usePersonaCustomizeStore', () => {
     store().markSaved(edited, edited);
 
     expect(store().savedDocument).toBe(edited);
-    expect(store().draftDocument).toBe(later);
+    expect(store().draftDocument).toEqual(later);
     expect(selectIsDirty(store())).toBe(true);
   });
 

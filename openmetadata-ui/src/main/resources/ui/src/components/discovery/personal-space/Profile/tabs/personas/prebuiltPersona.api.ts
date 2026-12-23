@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { cloneDeep } from 'lodash';
+import { cloneDeep, noop } from 'lodash';
 import { EntityType } from '../../../../../../enums/entity.enum';
 import { Document } from '../../../../../../generated/entity/docStore/document';
 import { Persona } from '../../../../../../generated/entity/teams/persona';
@@ -20,6 +20,7 @@ import {
   createDocument,
   getDocumentByFQN,
 } from '../../../../../../rest/DocStoreAPI';
+import { deleteEntity } from '../../../../../../rest/miscAPI';
 import { createPersona } from '../../../../../../rest/PersonaAPI';
 import { personaDocFqn } from '../../../../../../rest/queries/docStoreQuery';
 import { patchTeamDetail } from '../../../../../../rest/teamsAPI';
@@ -56,12 +57,19 @@ export const duplicatePersona = async (
     displayName,
   });
   const fullyQualifiedName = personaDocFqn(copy) ?? '';
-  await createDocument({
-    name: `${copy.name}-${copy.fullyQualifiedName}`,
-    fullyQualifiedName,
-    entityType: EntityType.PAGE,
-    data: copyLayoutData(layout, source, copy),
-  });
+  try {
+    await createDocument({
+      name: `${copy.name}-${copy.fullyQualifiedName}`,
+      fullyQualifiedName,
+      entityType: EntityType.PAGE,
+      data: copyLayoutData(layout, source, copy),
+    });
+  } catch (error) {
+    // A copy without its layout is not a copy, and a retry would add another.
+    await deleteEntity('personas', copy.id, false, true).catch(noop);
+
+    throw error;
+  }
 
   return copy;
 };
@@ -90,7 +98,11 @@ export const saveTeamAssignments = async (
     ...currentTeams
       .filter(({ id }) => !nextIds.has(id))
       .map(({ id }) =>
-        patchTeamDetail(id, [{ op: 'remove', path: '/defaultPersona' }])
+        patchTeamDetail(id, [
+          // Fails instead of clearing a persona the team was given meanwhile.
+          { op: 'test', path: '/defaultPersona/id', value: persona.id },
+          { op: 'remove', path: '/defaultPersona' },
+        ])
       ),
   ]);
 
