@@ -37,9 +37,9 @@ import java.util.Set;
 import java.util.TreeSet;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
@@ -47,6 +47,7 @@ import org.openmetadata.it.tests.mcp.McpTestBase;
 import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.CreateGlossary;
@@ -81,7 +82,8 @@ import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
  * also holds the organization's unconditional ViewAll through their team, a bot only its own roles.
  * A user narrowed by a deny on what they do not own is the same caller written as a deny.
  */
-@Isolated("Temporarily wraps the shared search repository with a fixed vector index")
+// Serial: temporarily wraps the shared search repository with a fixed vector index.
+@Tag(TestLane.SERIAL)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AIContextFindOwnershipIT extends McpTestBase {
   private static final String FIND = "/api/v1/ai/context/find";

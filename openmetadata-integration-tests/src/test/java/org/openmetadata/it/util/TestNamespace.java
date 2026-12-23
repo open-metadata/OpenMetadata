@@ -43,6 +43,7 @@ public class TestNamespace {
    * wrap their create fluently: {@code return ns.trackRoot(Entity.DATABASE_SERVICE, svc);}.
    */
   public <T extends EntityInterface<?>> T trackRoot(String entityType, T entity) {
+    NamespaceCleanup.requireDeletable(entityType);
     if (entity != null && entity.getId() != null) {
       roots.add(new EntityRoot(entityType, entity.getId()));
     }
@@ -50,6 +51,7 @@ public class TestNamespace {
   }
 
   public void trackRoot(String entityType, UUID id) {
+    NamespaceCleanup.requireDeletable(entityType);
     if (id != null) {
       roots.add(new EntityRoot(entityType, id));
     }
@@ -87,14 +89,17 @@ public class TestNamespace {
       String shortRun = RUN_ID.substring(0, 8);
       String methodHash =
           methodId != null ? Integer.toHexString(Math.abs(methodId.hashCode()) % 0xFFFF) : "0";
-      long dispersedSequence =
-          (SHORT_ID_SEQUENCE_OFFSET
-                  + SHORT_PREFIX_SEQUENCE.getAndIncrement() * SHORT_ID_SEQUENCE_STEP)
-              & SHORT_PREFIX_SUFFIX_MASK;
       cachedShortPrefix =
-          shortRun + methodHash + SHORT_PREFIX_SUFFIX_FORMAT.formatted(dispersedSequence);
+          shortRun + methodHash + shortPrefixSuffix(SHORT_PREFIX_SEQUENCE.getAndIncrement());
     }
     return cachedShortPrefix;
+  }
+
+  /** The odd step permutes the 16-bit suffix space: any 65536 consecutive counters stay distinct. */
+  static String shortPrefixSuffix(long sequence) {
+    long dispersedSequence =
+        (SHORT_ID_SEQUENCE_OFFSET + sequence * SHORT_ID_SEQUENCE_STEP) & SHORT_PREFIX_SUFFIX_MASK;
+    return SHORT_PREFIX_SUFFIX_FORMAT.formatted(dispersedSequence);
   }
 
   public String shortPrefix(String base) {

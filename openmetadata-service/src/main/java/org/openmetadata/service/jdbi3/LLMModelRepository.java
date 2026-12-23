@@ -154,6 +154,9 @@ public class LLMModelRepository extends AIApplicationConsumerRepository<LLMModel
 
   @Override
   public void prepare(LLMModel llmModel, boolean update) {
+    if (!update) {
+      requireVisibleName(llmModel);
+    }
     if (llmModel.getService() != null) {
       populateService(llmModel);
     }
@@ -257,6 +260,10 @@ public class LLMModelRepository extends AIApplicationConsumerRepository<LLMModel
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
       super.entitySpecificUpdate(consolidatingChanges);
+      if (operation.isPut() && !consolidatingChanges) {
+        RegistryDefinition.keepOmitted(entityType, original, updated);
+      }
+      returnChangedDefinitionToDraft();
       compareAndUpdate(
           "baseModel",
           () -> recordChange("baseModel", original.getBaseModel(), updated.getBaseModel()));
@@ -317,6 +324,15 @@ public class LLMModelRepository extends AIApplicationConsumerRepository<LLMModel
                   updated.getGovernanceStatus()));
       updateGovernanceEvidence();
       updateCompliance();
+    }
+
+    private void returnChangedDefinitionToDraft() {
+      if (!isApprovedChange()
+          && RegistryDefinition.outdatesApproval(entityType, original, updated)) {
+        AIAssetStatusSync.returnToDraft(updated);
+        trackOwnStageMove("governanceStatus");
+        recordChange(Entity.FIELD_ENTITY_STATUS, EntityStatus.APPROVED, EntityStatus.DRAFT);
+      }
     }
 
     private void updateModelIdentity() {

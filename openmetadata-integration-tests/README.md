@@ -28,8 +28,8 @@ mvn test -pl :openmetadata-integration-tests -Dtest="TableResourceIT"
 
 Tests that need the RDF store skip unless RDF is enabled. The `rdf` lane enables it, starts the
 published `openmetadata/fuseki` image pinned in `bootstrap/FusekiTestImage.java` with the
-environment OpenMetadata deploys it with, and runs the classes listed in `integrationTests.rdfTests`
-in the pom. Pass `-DrdfContainerImage=<image>` to test another build of that image, such as
+environment OpenMetadata deploys it with, and runs the classes tagged `@Tag(TestLane.RDF)`; every
+other lane leaves them out. Pass `-DrdfContainerImage=<image>` to test another build of that image, such as
 `openmetadata-fuseki:local` built from the [open-metadata/jena](https://github.com/open-metadata/jena)
 fork. CI runs the lane on MySQL and on PostgreSQL:
 
@@ -157,11 +157,15 @@ public class MyEntityIT extends BaseEntityIT<MyEntity, CreateMyEntity> {
 
 ### 5. Best Practices
 
-1. **Use `TestNamespace.prefix()`** for all entity names to ensure uniqueness
+The rules every IT follows are in `.claude/rules/java-it.md` and `.claude/rules/java-tests.md`; the
+kit, the lanes and how to rebuild a legacy IT are in [IT_PLAYBOOK.md](IT_PLAYBOOK.md).
+In short:
+
+1. **Use `TestNamespace.prefix()`** for all entity names to ensure uniqueness (R3, I1)
 2. **Don't clean up entities** - TestNamespace isolation handles this
 3. **Use specific imports** - No wildcard imports (`import static ....*`)
-4. **Keep tests independent** - Don't rely on order of execution
-5. **Use Awaitility for async operations** - Not `Thread.sleep()`
+4. **Keep tests independent** - Don't rely on order of execution (R6, I3)
+5. **Use a named Awaitility wait for async operations** - Not `Thread.sleep()` (I7)
 
 ```java
 Awaitility.await()
@@ -199,12 +203,34 @@ Tests use `TestSuiteBootstrap` (a JUnit `LauncherSessionListener`) that:
 
 All containers are started **once** per test run and shared across all tests.
 
+### Server logs
+
+The console shows only the server's warnings and errors. Its full log is in
+`target/ci-diagnostics/server.log` and its request log in `target/ci-diagnostics/access.log`. In
+CI, each shard uploads that folder as its `java-it-<profile>-<lane>-...` artifact, kept 7 days. A
+server forked by a multi-node test logs everything to its own `target/forked-node-N.log`.
+
 ## Running in CI
 
-These tests run in the merge queue (`.github/workflows/ci-merge-queue.yml`) when
-Java paths change, and every night (`.github/workflows/ci-nightly.yml`), not on
-PRs. Each setup is a job that runs its lanes. In the merge queue the required
-`backend-checks-status` check fails when a selected setup does not succeed:
+These tests run in the merge queue when Java paths change, every night, and on a `java` dispatch of
+`.github/workflows/ci-nightly.yml`, not on PRs
+(ADR:2026-12-22-java-integration-lanes-gate-the-merge-queue-again). The required
+`backend-checks-status` check fails when a selected setup does not succeed. Each setup is a job that
+runs its lanes:
 
 - `it-mysql-elasticsearch` - MySQL + Elasticsearch
 - `it-postgres-opensearch-redis` - PostgreSQL + OpenSearch + Redis cache
+
+Every integration test runs in these setups. One temporary exception: the `search-it` suite
+(classes tagged `@Tag(TestLane.SEARCH_CLUSTER)`) runs in its nightly workflow until those tests can share a server. Benchmark,
+scale and load tests are measurements, not integration tests: they run on demand and never gate a
+merge. They move to their own module; until then they carry `TestLane.BENCHMARK`, `SCALE` or
+`LOAD`, and no CI lane runs them. Lanes select classes by the class-level tags in
+`org.openmetadata.it.util.TestLane`, never by a method tag. A class that needs the server to itself is tagged
+`@Tag(TestLane.SERIAL)` and runs one class at a time: in CI in the `serial-N` shards, locally in
+the `global-state` lane. Most tests need no tag. CI splits each lane into shards balanced by
+measured class times (`.github/scripts/select_java_it_shard.py`,
+ADR:2026-12-19-java-it-consolidates-to-two-profiles-with-measured-time-sharding), with as many
+shards as end the run earliest within its runner cap (26) and timings the nightly refreshes
+(ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings). To see the plan:
+`python3 .github/scripts/select_java_it_shard.py --verify-partition --profile mysql-elasticsearch`.

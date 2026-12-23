@@ -18,7 +18,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import GenericFunction
 
 from metadata.profiler.metrics.core import CACHE
-from metadata.profiler.orm.registry import CustomTypes, Dialects
+from metadata.profiler.orm.registry import Dialects
 
 
 class SumFn(GenericFunction):
@@ -87,13 +87,9 @@ def _(element, compiler, **kw):
 
 @compiles(SumFn, Dialects.MySQL)
 def _(element, compiler, **kw):
-    """MySQL uses (UN)SIGNED INTEGER to cast to BIGINT
-    https://dev.mysql.com/doc/refman/8.0/en/cast-functions.html
-    """
+    """MySQL widens integer sums to DECIMAL natively, preserving signed and unsigned values."""
     proc = compiler.process(element.clauses, **kw)
-    if isinstance(element.type, CustomTypes.LARGEINT.value) or _is_fractional(element):
-        return f"SUM({proc})"
-    return f"SUM(CAST({proc} AS UNSIGNED INTEGER))"
+    return f"SUM({proc})"
 
 
 @compiles(SumFn, Dialects.Snowflake)

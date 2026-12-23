@@ -29,6 +29,7 @@ from typing import Any
 from sqlalchemy import Column, inspect, text
 from sqlalchemy import column as sa_column
 from sqlalchemy.exc import DBAPIError, ProgrammingError, ResourceClosedError
+from sqlalchemy.orm import Session as SQLAlchemySession
 from sqlalchemy.orm import scoped_session
 from sqlalchemy.sql.elements import Label
 
@@ -105,7 +106,7 @@ class SQAProfilerInterface(ProfilerInterface, SQAInterfaceMixin):
     ):
         """Instantiate SQA Interface object"""
         self.session_factory = None
-        self.session = None
+        self.session: SQLAlchemySession
 
         super().__init__(
             service_connection_config=service_connection_config,

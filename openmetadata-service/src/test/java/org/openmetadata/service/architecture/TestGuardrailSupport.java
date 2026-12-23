@@ -29,6 +29,7 @@ import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -166,8 +167,24 @@ public final class TestGuardrailSupport {
       final JavaClasses classes,
       final Predicate<String> nameMatcher,
       final Set<String> excludedClasses) {
+    return classesWithConcurrencyLocks(classes, nameMatcher, excludedClasses, Set.of());
+  }
+
+  /**
+   * Classes holding {@code @Isolated}, {@code @Execution(SAME_THREAD)} or a {@code @ResourceLock}
+   * whose key is not one of {@code namedResources}. A lock on a named shared resource blocks only
+   * the classes that share it, so it is allowed; a class that must run alone moves to a lane.
+   */
+  public static SortedSet<String> classesWithConcurrencyLocks(
+      final JavaClasses classes,
+      final Predicate<String> nameMatcher,
+      final Set<String> excludedClasses,
+      final Set<String> namedResources) {
     return collectMatching(
-        classes, nameMatcher, excludedClasses, TestGuardrailSupport::hasConcurrencyLockAnnotation);
+        classes,
+        nameMatcher,
+        excludedClasses,
+        javaClass -> hasConcurrencyLockAnnotation(javaClass, namedResources));
   }
 
   public static SortedSet<String> classesWithTestOrdering(
@@ -250,10 +267,6 @@ public final class TestGuardrailSupport {
     return current;
   }
 
-  public static boolean isAnnotatedWithIsolated(final JavaClass javaClass) {
-    return hasAnnotationNamed(javaClass.getAnnotations(), ISOLATED_ANNOTATION);
-  }
-
   private static boolean matchesTargetTest(
       final JavaClass topLevel,
       final Predicate<String> nameMatcher,
@@ -289,19 +302,33 @@ public final class TestGuardrailSupport {
                     && MOCKITO_CLASS.equals(call.getTargetOwner().getName()));
   }
 
-  private static boolean hasConcurrencyLockAnnotation(final JavaClass javaClass) {
-    final boolean onClass = hasLockAnnotations(javaClass.getAnnotations());
+  private static boolean hasConcurrencyLockAnnotation(
+      final JavaClass javaClass, final Set<String> namedResources) {
+    final boolean onClass = hasLockAnnotations(javaClass.getAnnotations(), namedResources);
     final boolean onMembers =
         javaClass.getMethods().stream()
-            .anyMatch(method -> hasLockAnnotations(method.getAnnotations()));
+            .anyMatch(method -> hasLockAnnotations(method.getAnnotations(), namedResources));
     return onClass || onMembers;
   }
 
-  private static boolean hasLockAnnotations(final Set<? extends JavaAnnotation<?>> annotations) {
+  private static boolean hasLockAnnotations(
+      final Set<? extends JavaAnnotation<?>> annotations, final Set<String> namedResources) {
     return hasAnnotationNamed(annotations, ISOLATED_ANNOTATION)
-        || hasAnnotationNamed(annotations, RESOURCE_LOCK_ANNOTATION)
-        || hasAnnotationNamed(annotations, RESOURCE_LOCKS_ANNOTATION)
+        || annotations.stream().anyMatch(annotation -> locksUnnamed(annotation, namedResources))
         || hasSameThreadExecution(annotations);
+  }
+
+  // A @ResourceLocks container holds its @ResourceLock entries as its value.
+  private static boolean locksUnnamed(
+      final JavaAnnotation<?> annotation, final Set<String> namedResources) {
+    final String type = annotation.getRawType().getName();
+    final Object value = annotation.get(VALUE_ATTRIBUTE).orElse("");
+    return switch (type) {
+      case RESOURCE_LOCK_ANNOTATION -> !namedResources.contains(String.valueOf(value));
+      case RESOURCE_LOCKS_ANNOTATION -> Arrays.stream((Object[]) value)
+          .anyMatch(lock -> locksUnnamed((JavaAnnotation<?>) lock, namedResources));
+      default -> false;
+    };
   }
 
   private static boolean hasOrderingAnnotation(final JavaClass javaClass) {

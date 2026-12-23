@@ -19,7 +19,7 @@ from sqlalchemy import text
 from metadata.generated.schema.entity.data.table import Table
 from metadata.ingestion.ometa.utils import model_str
 
-from ..features.database.entities import entity_exists
+from ..features.database.entities import column, entity_exists
 from ..runtime.expect import Query
 from .baseline import NATIVE_COLUMN_NAMES, NATIVE_ROWS
 
@@ -33,6 +33,19 @@ def native_sample_rows(table) -> list[dict]:
     assert sorted(names) == sorted(NATIVE_COLUMN_NAMES), f"{fqn}: sample columns {names!r}"
     rows = [dict(zip(names, row, strict=True)) for row in table.sampleData.rows]
     return sorted(rows, key=lambda row: row["id"])
+
+
+def columns_have_no_description(*names: str):
+    """An uncommented column has no description at all; the catalog differ leaves unset descriptions unchecked."""
+    if not names:
+        raise ValueError("name at least one column")
+
+    def check(table):
+        for name in names:
+            description = column(table, name).description
+            assert description is None, f"column {name}: expected no description, got {model_str(description)!r}"
+
+    return check
 
 
 def _as_text(value) -> str:

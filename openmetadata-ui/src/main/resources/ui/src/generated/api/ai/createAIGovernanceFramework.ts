@@ -16,20 +16,25 @@
 export interface CreateAIGovernanceFramework {
     assessmentCadence?: AssessmentCadence;
     autoApply?:         AutoApplyRules;
-    description?:       string;
-    displayName?:       string;
-    domains?:           string[];
-    enabled?:           boolean;
-    extension?:         any;
-    forkedFrom?:        string;
-    name:               string;
-    nextDeadline?:      number;
-    owners?:            EntityReference[];
-    reference?:         string;
-    region?:            string;
-    source?:            FrameworkSource;
-    stewards?:          EntityReference[];
-    tags?:              TagLabel[];
+    /**
+     * Closed ComplianceFramework enum that links asset compliance records to this framework.
+     * Required for forks and custom frameworks whose name does not equal an enum value.
+     */
+    complianceFramework?: ComplianceFramework;
+    description?:         string;
+    displayName?:         string;
+    domains?:             string[];
+    enabled?:             boolean;
+    extension?:           any;
+    forkedFrom?:          string;
+    name:                 string;
+    nextDeadline?:        number;
+    owners?:              EntityReference[];
+    reference?:           string;
+    region?:              string;
+    source?:              FrameworkSource;
+    stewards?:            EntityReference[];
+    tags?:                TagLabel[];
 }
 
 /**
@@ -63,6 +68,25 @@ export interface AutoApplyRules {
      * Risk classifications this framework applies to (Unacceptable, High, Limited, Minimal)
      */
     riskClasses?: string[];
+}
+
+/**
+ * Closed ComplianceFramework enum that links asset compliance records to this framework.
+ * Required for forks and custom frameworks whose name does not equal an enum value.
+ *
+ * Type of AI compliance framework
+ */
+export enum ComplianceFramework {
+    CanadaAIDA = "Canada_AIDA",
+    ChinaAIRegulations = "China_AI_Regulations",
+    Custom = "Custom",
+    EUAIAct = "EU_AI_Act",
+    ISOIEC42001 = "ISO_IEC_42001",
+    NISTAIRmf = "NIST_AI_RMF",
+    SingaporeModelAIGovernance = "Singapore_Model_AI_Governance",
+    Soc2_AI = "SOC_2_AI",
+    UKAIRegulation = "UK_AI_Regulation",
+    USAIBillOfRights = "US_AI_Bill_of_Rights",
 }
 
 /**

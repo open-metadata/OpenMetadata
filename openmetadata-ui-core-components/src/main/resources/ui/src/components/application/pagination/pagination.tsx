@@ -513,11 +513,17 @@ export const PaginationCardWithControls = ({
       onPageChange={handlePageChange}>
       <div
         className={cx(
-          'tw:m-0 tw:flex tw:w-full tw:max-w-full tw:flex-wrap tw:items-center tw:gap-x-5 tw:gap-y-3',
-          minimal ? 'tw:justify-center' : 'tw:justify-between'
+          'tw:m-0 tw:w-full tw:max-w-full tw:items-center tw:gap-x-5 tw:gap-y-3',
+          minimal && 'tw:flex tw:flex-wrap tw:justify-center',
+          !minimal &&
+            onPageSizeChange &&
+            'tw:flex tw:flex-wrap tw:justify-between',
+          // Without the size picker justify-between would push the page
+          // buttons to the right edge; an empty third column keeps them centred.
+          !minimal && !onPageSizeChange && 'tw:grid tw:grid-cols-[1fr_auto_1fr]'
         )}>
         {!minimal && (
-          <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-[5px]">
+          <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-[5px] tw:justify-self-start">
             <span className={compactTextClassName}>
               {t('label.page', 'Page')}
             </span>
@@ -538,7 +544,7 @@ export const PaginationCardWithControls = ({
           </div>
         )}
 
-        <div className="tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-2 tw:px-1">
+        <div className="tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-2 tw:px-1 tw:justify-self-center">
           <Pagination.PrevTrigger asChild>
             <ButtonUtility
               data-testid="previous"
@@ -587,7 +593,7 @@ export const PaginationCardWithControls = ({
         {onPageSizeChange && (
           // A size picker with nothing wired to it is dead UI, so it
           // stays hidden unless the caller asks for it.
-          <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-[5px]">
+          <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-[5px] tw:justify-self-end">
             <span className={compactTextClassName}>
               {t('label.records', 'Records')}
             </span>

@@ -13,7 +13,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 - Source is the annotations, **not** `openapi.yml` (a config stub with no endpoints; the
   full spec is assembled at runtime by Dropwizard).
 
-**2067 endpoints** across 76 resource packages · 2057 carry a summary.
+**2064 endpoints** across 76 resource packages · 2054 carry a summary.
 
 ## (root)
 
@@ -69,6 +69,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `DELETE` | `/v1/aiApplications/{id}/followers/{userId}` | Remove a follower |
 | `GET` | `/v1/aiApplications/{id}/versions` | List AI application versions |
 | `GET` | `/v1/aiApplications/{id}/versions/{version}` | Get a version of the AI application |
+| `PUT` | `/v1/aiApplications/{id}/vote` | Update the caller's vote on this AI application |
 | `GET` | `/v1/aiFrameworkControls` | List controls |
 | `POST` | `/v1/aiFrameworkControls` | Create a control |
 | `PUT` | `/v1/aiFrameworkControls` | Create or update a control |
@@ -148,6 +149,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `DELETE` | `/v1/llmModels/{id}/followers/{userId}` | Remove a follower |
 | `GET` | `/v1/llmModels/{id}/versions` | List LLM model versions |
 | `GET` | `/v1/llmModels/{id}/versions/{version}` | Get a version of the LLM model |
+| `PUT` | `/v1/llmModels/{id}/vote` | Update the caller's vote on this LLM model |
 | `GET` | `/v1/mcpExecutions` | List MCP executions |
 | `POST` | `/v1/mcpExecutions` | Create an MCP execution |
 | `DELETE` | `/v1/mcpExecutions/{id}` | Delete an MCP execution by Id |
@@ -168,6 +170,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `DELETE` | `/v1/mcpServers/{id}/followers/{userId}` | Remove a follower |
 | `GET` | `/v1/mcpServers/{id}/versions` | List MCP server versions |
 | `GET` | `/v1/mcpServers/{id}/versions/{version}` | Get a version of the MCP server |
+| `PUT` | `/v1/mcpServers/{id}/vote` | Update the caller's vote on this MCP server |
 | `GET` | `/v1/promptTemplates` | List prompt templates |
 | `POST` | `/v1/promptTemplates` | Create a prompt template |
 | `PUT` | `/v1/promptTemplates` | Create or update a prompt template |
@@ -183,6 +186,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `DELETE` | `/v1/promptTemplates/{id}/followers/{userId}` | Remove a follower |
 | `GET` | `/v1/promptTemplates/{id}/versions` | List prompt template versions |
 | `GET` | `/v1/promptTemplates/{id}/versions/{version}` | Get a version of the prompt template |
+| `PUT` | `/v1/promptTemplates/{id}/vote` | Update the caller's vote on this prompt template |
 
 ## analytics
 
@@ -374,15 +378,8 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/v1/columns/bulk-update-async` | Bulk update columns asynchronously |
-| `POST` | `/v1/columns/bulk-update-preview` | Preview bulk column updates (dry-run) |
-| `GET` | `/v1/columns/export` | Export unique column names to CSV |
-| `GET` | `/v1/columns/grid` | Get column grid with metadata grouping |
-| `POST` | `/v1/columns/import` | Import column metadata from CSV (with dry-run) |
-| `POST` | `/v1/columns/import-async` | Import column metadata from CSV asynchronously |
 | `GET` | `/v1/columns/name/{fqn}` | Get a column by fully qualified name |
 | `PUT` | `/v1/columns/name/{fqn}` | Update a column by fully qualified name |
-| `GET` | `/v1/columns/search` | Search and group columns by name |
 
 ## context
 
