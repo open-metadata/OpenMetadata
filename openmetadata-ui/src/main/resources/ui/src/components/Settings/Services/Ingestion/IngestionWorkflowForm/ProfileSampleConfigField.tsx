@@ -74,6 +74,7 @@ const StaticSampleConfig = ({
         <div className="tw:flex tw:flex-col tw:gap-1">
           <Typography size="text-sm">{t('label.profile-sample')}</Typography>
           <Input
+            aria-label={t('label.profile-sample')}
             className="w-full"
             data-testid="profile-sample-input"
             type="number"
@@ -101,6 +102,7 @@ const StaticSampleConfig = ({
             {t('label.profile-sample-type')}
           </Typography>
           <Select
+            aria-label={t('label.profile-sample-type')}
             className="w-full"
             data-testid="profile-sample-type-select"
             fontSize="sm"
@@ -121,6 +123,7 @@ const StaticSampleConfig = ({
             {t('label.sampling-method-type')}
           </Typography>
           <Select
+            aria-label={t('label.sampling-method-type')}
             className="w-full"
             data-testid="sampling-method-type-select"
             fontSize="sm"
@@ -219,6 +222,7 @@ const DynamicSampleConfig = ({
                         {t('label.row-count-threshold')}
                       </Typography>
                       <Input
+                        aria-label={t('label.row-count-threshold')}
                         className="w-full"
                         data-testid={`row-count-threshold-${index}`}
                         type="number"
@@ -239,6 +243,7 @@ const DynamicSampleConfig = ({
                         {t('label.profile-sample')}
                       </Typography>
                       <Input
+                        aria-label={t('label.profile-sample')}
                         className="w-full"
                         data-testid={`profile-sample-${index}`}
                         type="number"
@@ -268,6 +273,7 @@ const DynamicSampleConfig = ({
                         {t('label.profile-sample-type')}
                       </Typography>
                       <Select
+                        aria-label={t('label.profile-sample-type')}
                         className="w-full"
                         data-testid={`profile-sample-type-${index}`}
                         fontSize="sm"
@@ -296,6 +302,7 @@ const DynamicSampleConfig = ({
                         {t('label.sampling-method-type')}
                       </Typography>
                       <Select
+                        aria-label={t('label.sampling-method-type')}
                         className="w-full"
                         data-testid={`sampling-method-type-${index}`}
                         fontSize="sm"
@@ -420,6 +427,7 @@ const ProfileSampleConfigField = (props: FieldProps<ProfileSampleConfig>) => {
       <div className="tw:flex tw:flex-col tw:gap-2">
         <Typography size="text-sm">{t('label.sample-config-type')}</Typography>
         <Select
+          aria-label={t('label.sample-config-type')}
           className="w-full"
           data-testid="sample-config-type-select"
           fontSize="sm"

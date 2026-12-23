@@ -256,6 +256,59 @@ class TestDecimalPrecisionContract:
         assert parsed["arrayDataType"] == "DECIMAL"
 
 
+@pytest.mark.parametrize(
+    "type_string,expected,expected_children",
+    [
+        ("double precision", "DOUBLE", None),
+        ("character varying(255)", "VARCHAR", None),
+        ("timestamp with time zone", "TIMESTAMP", None),
+        ("timestamp(6) with time zone", "TIMESTAMP", None),
+        ("interval day to second", "INTERVAL", None),
+        ("array<interval year to month>", "ARRAY", None),
+        ("struct<field1:interval day to second>", "STRUCT", [("field1", "INTERVAL")]),
+        (
+            "struct<a:double precision,b:character varying(10)>",
+            "STRUCT",
+            [("a", "DOUBLE"), ("b", "VARCHAR")],
+        ),
+        ("long vargraphic", "VARCHAR", None),
+        ("double\tprecision", "DOUBLE", None),
+    ],
+)
+def test_multiword_type_names_are_not_unknown(type_string, expected, expected_children):
+    parsed = ColumnTypeParser._parse_datatype_string(type_string)
+    assert parsed["dataType"] == expected
+    if type_string.startswith("array<"):
+        assert parsed["arrayDataType"] == "INTERVAL"
+    if expected_children is not None:
+        assert [(child["name"], child["dataType"]) for child in parsed["children"]] == expected_children
+
+
+def test_multiword_struct_children_exact_types_and_unchanged_child_names():
+    parsed = ColumnTypeParser._parse_datatype_string(
+        "struct<first name:double precision,code:character varying(10),at:timestamp with time zone>"
+    )
+    assert [(c["name"], c["dataType"]) for c in parsed["children"]] == [
+        ("firstname", "DOUBLE"),
+        ("code", "VARCHAR"),
+        ("at", "TIMESTAMP"),
+    ]
+    assert parsed["children"][1]["dataLength"] == 10
+
+
+@pytest.mark.parametrize(
+    "type_string,expected",
+    [
+        ("struct<a : int, b : string>", "STRUCT"),
+        ("map<string, double precision>", "MAP"),
+        ("decimal (10, 2)", "DECIMAL"),
+        ("array< int >", "ARRAY"),
+    ],
+)
+def test_spaced_type_strings_keep_old_results(type_string, expected):
+    assert ColumnTypeParser._parse_datatype_string(type_string)["dataType"] == expected
+
+
 def test_create_sqlalchemy_type_repr_ignores_reflection_arguments():
     """MetaData.reflect passes typmod args, e.g. GEOMETRY("Point", "4326") for
     geometry(Point,4326); the placeholder type must accept and ignore them (#40870).
@@ -310,3 +363,104 @@ def test_create_sqlalchemy_type_renders_in_ddl():
     )
 
     assert "g GEOMETRY" in str(CreateTable(table))
+
+
+def test_struct_child_names_keep_old_space_stripping():
+    # Split scope: only the type lookup keeps spaces. Child names (and so
+    # nested FQNs) stay exactly as before this fix, nested and in arrays.
+    parsed = ColumnTypeParser._parse_datatype_string(
+        "struct<zip code:varchar,outer field:struct<inner field:double precision>>"
+    )
+    assert [(c["name"], c["dataType"]) for c in parsed["children"]] == [
+        ("zipcode", "VARCHAR"),
+        ("outerfield", "STRUCT"),
+    ]
+    nested = parsed["children"][1]["children"]
+    assert [(c["name"], c["dataType"]) for c in nested] == [("innerfield", "DOUBLE")]
+
+    array_parsed = ColumnTypeParser._parse_datatype_string("array<struct<zip code:int>>")
+    assert [(c["name"], c["dataType"]) for c in array_parsed["children"]] == [("zipcode", "INT")]
+
+    quoted = ColumnTypeParser._parse_datatype_string("struct<`zip code`:int>")
+    assert quoted["children"][0]["name"] == "zipcode"
+
+    # Complex displays keep the historical formatting (spaces deleted), not a
+    # reconstruction from the parse.
+    assert parsed["dataTypeDisplay"] == ("struct<zipcode:varchar,outerfield:struct<innerfield:doubleprecision>>")
+
+    array_multiword = ColumnTypeParser._parse_datatype_string(
+        "array<struct<zip code:double precision,at:interval day to second>>"
+    )
+    assert [(c["name"], c["dataType"]) for c in array_multiword["children"]] == [
+        ("zipcode", "DOUBLE"),
+        ("at", "INTERVAL"),
+    ]
+
+    spaced = ColumnTypeParser._parse_datatype_string("struct<a : int, b : string>")
+    assert [c["name"] for c in spaced["children"]] == ["a", "b"]
+
+
+def test_tab_in_quoted_struct_field_name_stays_distinct_from_space():
+    # Whitespace is normalized only in the type part, after each field name is
+    # split from its type. The old parser deleted spaces from names but kept
+    # tabs, so these two quoted fields stayed distinct; collapsing every
+    # whitespace run on the whole expression first would emit zipcode twice.
+    parsed = ColumnTypeParser._parse_datatype_string("struct<`zip\tcode`:int,`zip code`:double\tprecision>")
+    assert [(c["name"], c["dataType"]) for c in parsed["children"]] == [
+        ("zip\tcode", "INT"),
+        ("zipcode", "DOUBLE"),
+    ]
+    assert parsed["dataTypeDisplay"] == "struct<`zip\tcode`:int,`zipcode`:double\tprecision>"
+
+    array_parsed = ColumnTypeParser._parse_datatype_string("array<struct<`zip\tcode`:int,`zip code`:int>>")
+    assert [c["name"] for c in array_parsed["children"]] == ["zip\tcode", "zipcode"]
+    assert array_parsed["dataTypeDisplay"] == "array<struct<`zip\tcode`:int,`zipcode`:int>>"
+
+    nested = ColumnTypeParser._parse_datatype_string("struct<outer:struct<`zip\tcode`:int,`zip code`:int>>")
+    assert [c["name"] for c in nested["children"][0]["children"]] == ["zip\tcode", "zipcode"]
+
+    assert ColumnTypeParser._parse_datatype_string("double\tprecision")["dataType"] == "DOUBLE"
+
+    # A trailing comma followed by whitespace was accepted when spaces were
+    # deleted up front, and stays accepted.
+    trailing = ColumnTypeParser._parse_datatype_string("struct<a:int, >")
+    assert [c["name"] for c in trailing["children"]] == ["a"]
+
+
+def test_array_of_record_and_row_keep_written_keyword():
+    # record<>/row<> elements map to STRUCT; the display is the raw type
+    # string, so it keeps the written keyword.
+    record = ColumnTypeParser._parse_datatype_string("array<record<a:int>>")
+    assert record["arrayDataType"] == "STRUCT"
+    assert record["dataTypeDisplay"] == "array<record<a:int>>"
+    assert [(c["name"], c["dataType"]) for c in record["children"]] == [("a", "INT")]
+
+    # Only the type and display are pinned for row<>: its children slicing
+    # predates this change and is unchanged here.
+    row = ColumnTypeParser._parse_datatype_string("array<row<abc:int,d:int>>")
+    assert row["arrayDataType"] == "STRUCT"
+    assert row["dataTypeDisplay"] == "array<row<abc:int,d:int>>"
+
+    assert ColumnTypeParser._parse_datatype_string("array<struct<>>")["dataTypeDisplay"] == "array<struct<>>"
+
+    nested = ColumnTypeParser._parse_datatype_string("struct<a:array<record<b:int>>>")
+    assert nested["dataTypeDisplay"] == "struct<a:array<record<b:int>>>"
+
+
+def test_space_before_angle_bracket_still_resolves_element_type():
+    # A space before < used to be deleted up front; the element type must
+    # still resolve instead of coming out UNKNOWN with no children.
+    record = ColumnTypeParser._parse_datatype_string("array<record <a:int>>")
+    assert record["arrayDataType"] == "STRUCT"
+    assert record["dataTypeDisplay"] == "array<record<a:int>>"
+    assert [(c["name"], c["dataType"]) for c in record["children"]] == [("a", "INT")]
+
+    row = ColumnTypeParser._parse_datatype_string("array<row <abc:int,d:int>>")
+    assert row["arrayDataType"] == "STRUCT"
+    assert row["dataTypeDisplay"] == "array<row<abc:int,d:int>>"
+
+    low_cardinality = ColumnTypeParser._parse_datatype_string("array<lowcardinality <string>>")
+    assert low_cardinality["arrayDataType"] == "LOWCARDINALITY"
+    assert low_cardinality["dataTypeDisplay"] == "array<lowcardinality<string>>"
+
+    assert ColumnTypeParser._parse_datatype_string("lowcardinality <string>")["dataType"] == "LOWCARDINALITY"

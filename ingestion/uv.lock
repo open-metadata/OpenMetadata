@@ -11388,8 +11388,8 @@ requires-dist = [
     { name = "teradatasqlalchemy", marker = "extra == 'teradata'", specifier = "==20.0.0.9" },
     { name = "teradatasqlalchemy", marker = "extra == 'test'", specifier = "==20.0.0.9" },
     { name = "teradatasqlalchemy", marker = "extra == 'test-unit'", specifier = "==20.0.0.9" },
-    { name = "testcontainers", marker = "extra == 'test'", specifier = "~=4.8.0" },
-    { name = "testcontainers", marker = "extra == 'test-unit'" },
+    { name = "testcontainers", marker = "extra == 'test'", specifier = "~=4.15.0" },
+    { name = "testcontainers", marker = "extra == 'test-unit'", specifier = "~=4.15.0" },
     { name = "thrift", marker = "extra == 'all'", specifier = ">=0.25.0,<1" },
     { name = "thrift", marker = "extra == 'all-dev-env'", specifier = ">=0.25.0,<1" },
     { name = "thrift", marker = "extra == 'databricks'", specifier = ">=0.25.0,<1" },
@@ -11531,7 +11531,7 @@ test = [
     { name = "skops" },
     { name = "socksio", specifier = "==1.*" },
     { name = "sqlalchemy-ibmi", specifier = "==0.9.3" },
-    { name = "testcontainers", specifier = "~=4.8.0" },
+    { name = "testcontainers", specifier = "~=4.15.0" },
     { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2" },
 ]
 test-build = [
@@ -16454,17 +16454,18 @@ wheels = [
 
 [[package]]
 name = "testcontainers"
-version = "4.8.2"
+version = "4.15.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "docker" },
+    { name = "python-dotenv" },
     { name = "typing-extensions" },
     { name = "urllib3" },
     { name = "wrapt" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1f/72/c58d84f5704c6caadd9f803a3adad5ab54ac65328c02d13295f40860cf33/testcontainers-4.8.2.tar.gz", hash = "sha256:dd4a6a2ea09e3c3ecd39e180b6548105929d0bb78d665ce9919cb3f8c98f9853", size = 63590, upload-time = "2024-10-14T03:50:19.058Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4b/13/2cc466bddf26d0085f30a2b2bd56b7f8708b54a54db833eec97c5c69129b/testcontainers-4.15.0.tar.gz", hash = "sha256:085cde086337632e19002719460b7b80bbab2bdd51bb3ea04f77d0de96504706", size = 95340, upload-time = "2026-07-24T23:08:01.731Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/80/77/5ac0dff2903a033d83d971fd85957356abdb66a327f3589df2b3d1a586b4/testcontainers-4.8.2-py3-none-any.whl", hash = "sha256:9e19af077cd96e1957c13ee466f1f32905bc6c5bc1bc98643eb18be1a989bfb0", size = 104326, upload-time = "2024-10-14T03:50:16.957Z" },
+    { url = "https://files.pythonhosted.org/packages/00/7e/424aac8b355597835deb333e757a0e94b5ccf38ad00f07fe6ed1f4e17c88/testcontainers-4.15.0-py3-none-any.whl", hash = "sha256:8796c14e76604031ad39cf0ed3b8e9806283a1fbf5270965c2b1c594caa31b74", size = 160771, upload-time = "2026-07-24T23:08:00.13Z" },
 ]
 
 [[package]]
