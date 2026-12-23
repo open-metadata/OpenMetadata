@@ -106,6 +106,24 @@ describe('RefreshScheduleEntry', () => {
     );
   });
 
+  it('labels the times with the zone as the source named it when it has no IANA id', () => {
+    render(
+      <RefreshScheduleEntry
+        schedule={{
+          kind: RefreshScheduleKind.DataRefresh,
+          enabled: true,
+          days: [Weekday.Monday],
+          times: ['06:00'],
+          sourceTimezone: 'Arabian Standard Time',
+        }}
+      />
+    );
+
+    expect(screen.getByTestId('refresh-schedule-entry')).toHaveTextContent(
+      /^Schedule · Arabian Standard TimeMon at 06:00/
+    );
+  });
+
   it('draws the days of a switched-off schedule without the running colour', () => {
     renderEntry(false);
 
