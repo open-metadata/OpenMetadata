@@ -85,7 +85,10 @@ NEIGHBOUR_REASON = "named like an edited IT"
 NEIGHBOUR_CAP_SECONDS = 5 * 60
 # One class runs on one worker, so a long class would use up the cap however many workers there are.
 NEIGHBOUR_MAX_CLASS_SECONDS = 3 * 60
-UNTIMED_IT_SECONDS = 20.0
+# The mean CI time, for an IT newer than the timings file.
+UNTIMED_IT_SECONDS = 40.0
+# The timings are CI's. An 18-class run on a busy laptop took 2.8 times as long (2026-12-23).
+LOCAL_SLOWDOWN = 3
 # `integrationTests.parallelism` in openmetadata-integration-tests/pom.xml.
 LOCAL_IT_WORKERS = 4
 NAME_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z][a-z0-9]*")
@@ -1016,7 +1019,7 @@ class Planner:
 
     @cached_property
     def it_seconds(self) -> dict[str, float]:
-        """Seconds each IT class takes in CI; empty when the checkout has no timings file."""
+        """Seconds each IT class takes in CI, by class name; empty when the checkout has no timings file."""
         path = self.repo.root / IT_TIMINGS
         return (
             json.loads(path.read_text(encoding="utf-8")).get("classes", {})
@@ -1025,8 +1028,9 @@ class Planner:
         )
 
     def _it_class_seconds(self, relative: str) -> float:
+        """Estimated seconds the class takes on a developer's machine."""
         fqn = relative.removesuffix(".java").replace("/", ".")
-        return self.it_seconds.get(fqn, UNTIMED_IT_SECONDS)
+        return self.it_seconds.get(fqn, UNTIMED_IT_SECONDS) * LOCAL_SLOWDOWN
 
     def _it_wall_seconds(self, relative: str) -> float:
         """What the class adds to a local run: only the default lane runs classes side by side."""

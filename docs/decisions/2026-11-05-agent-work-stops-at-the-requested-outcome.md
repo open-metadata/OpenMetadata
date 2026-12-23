@@ -47,8 +47,8 @@ similar one it does not, and that one failed only after the merge
 (https://github.com/open-metadata/OpenMetadata/pull/40780).
 
 - When a PR edits an IT, focused scope also selects the ITs whose names share the most telling words
-  with it, closest first, up to about 5 minutes of extra run time. The timings come from
-  `.github/java-tests/it-timings.json`.
+  with it, closest first, up to about 5 minutes of extra run time. The estimate is
+  CI's timing in `.github/java-tests/it-timings.json` times three, the slowdown measured locally.
 - They join a Maven step the edited ITs already need, so no extra server starts, and a PR that edits
   no IT gets none. The plan prints how many it added and how many it left to `--scope full`.
 - This stays a sample. It does not see effects between unrelated names, the merge queue remains the

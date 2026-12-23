@@ -1070,6 +1070,13 @@ def test_the_plan_says_what_the_neighbour_cap_left_out(
     assert f"{plan.neighbours_left_out} more" in capsys.readouterr().out
 
 
+def test_the_neighbour_cap_counts_local_time_not_ci_time() -> None:
+    planner = PLANNER.Planner(REPO, IMPACT_MAP)
+    planner.it_seconds = {"org.openmetadata.it.tests.TestCaseDeleteResilienceIT": 10.0}
+
+    assert planner._it_class_seconds(RESILIENCE_IT) == 10.0 * PLANNER.LOCAL_SLOWDOWN
+
+
 def test_an_it_without_a_recorded_time_still_counts_against_the_cap() -> None:
     planner = PLANNER.Planner(REPO, IMPACT_MAP)
     planner.it_seconds = {}
