@@ -42,6 +42,7 @@ from metadata.generated.schema.tests.dimensionResult import DimensionResult
 from metadata.profiler.metrics.core import add_props
 from metadata.profiler.metrics.registry import Metrics
 from metadata.utils.logger import test_suite_logger
+from metadata.utils.pandas_regex import regex_contains
 from metadata.utils.sqa_like_column import SQALikeColumn
 
 logger = test_suite_logger()
@@ -179,12 +180,9 @@ class ColumnValuesToNotMatchRegexValidator(
         return self._compute_row_count(self.runner, column)
 
     def filter(self):
-        expression = self.get_test_case_param_value(
-            self.test_case.parameterValues,
-            "forbiddenRegex",
-            str,
-        )
-        return f"{self.get_column().name}.astype('str').str.contains('{expression}')"
+        expression = self._get_test_parameters()[self.FORBIDDEN_REGEX]
+        column_name = self.get_column().name
+        return lambda df: regex_contains(df[column_name], expression)
 
     def fetch_failed_rows_sample(self):
         cols, rows = self._get_failed_rows_sample()

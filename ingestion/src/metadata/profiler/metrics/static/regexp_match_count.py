@@ -26,6 +26,7 @@ from metadata.profiler.orm.functions.regexp import RegexpMatchFn
 from metadata.profiler.orm.functions.sum import SumFn
 from metadata.profiler.orm.registry import is_concatenable
 from metadata.utils.logger import profiler_logger
+from metadata.utils.pandas_regex import regex_contains
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -84,6 +85,8 @@ class RegexCount(StaticMetric):
         for df in dfs:
             try:
                 accumulator = computation.update_accumulator(accumulator, df)
+            except TimeoutError:
+                raise
             except Exception as err:
                 logger.debug(traceback.format_exc())
                 logger.warning(f"Error trying to run RegExp Match Count for {self.col.name}: {err}")
@@ -112,5 +115,5 @@ class RegexCount(StaticMetric):
         """
         if not is_concatenable(column.type):
             raise TypeError(f"Don't know how to process type {column.type} when computing RegExp Match Count")
-        chunk_count = df[column.name].astype(str).str.contains(expression, na=False).sum()
+        chunk_count = regex_contains(df[column.name], expression).sum()
         return running_count + chunk_count
