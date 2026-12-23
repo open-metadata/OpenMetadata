@@ -42,7 +42,7 @@ from metadata.profiler.orm.converter.base import _safe_orm_attr, ometa_to_sqa_or
 from metadata.profiler.orm.converter.common import CommonMapTypes
 from metadata.profiler.orm.converter.converter_registry import converter_registry
 from metadata.profiler.orm.converter.mssql.converter import MssqlMapTypes
-from metadata.profiler.orm.registry import NOT_COMPUTE, CustomTypes, is_quantifiable
+from metadata.profiler.orm.registry import NOT_COMPUTE, CustomTypes, is_blob, is_quantifiable
 from metadata.profiler.orm.types import custom_xml
 
 
@@ -410,6 +410,29 @@ def test_redshift_mapper_does_not_leak_geometry_into_other_dialects():
 
     assert CommonMapTypes().return_custom_type(geometry_col, DatabaseServiceType.Postgres) is CustomTypes.GEOMETRY.value
     assert redshift_mapper.return_custom_type(geometry_col, DatabaseServiceType.Redshift) is GEOMETRY
+
+
+@mark.parametrize(
+    "data_type, expected",
+    [
+        (DataType.BYTES, True),
+        (DataType.BYTEA, True),
+        (DataType.BLOB, True),
+        (DataType.LONGBLOB, True),
+        (DataType.MEDIUMBLOB, True),
+        (DataType.BINARY, True),
+        (DataType.VARBINARY, True),
+        (DataType.TEXT, True),
+        (DataType.VARCHAR, False),
+        (DataType.INT, False),
+    ],
+)
+def test_blob_recognition_matches_mapped_type(data_type, expected):
+    column = Column(name="payload", dataType=data_type)
+    mapped_type = CommonMapTypes().map_types(column, DatabaseServiceType.Postgres)
+
+    assert is_blob(mapped_type()) is expected
+    assert is_blob(data_type) is expected
 
 
 @mark.parametrize("data_type", [DataType.VARBINARY, DataType.BINARY])

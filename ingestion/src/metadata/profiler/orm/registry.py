@@ -257,6 +257,10 @@ def is_blob(_type) -> bool:
             DataType.BYTEA.value,
             DataType.TEXT.value,
             DataType.BLOB.value,
+            DataType.LONGBLOB.value,
+            DataType.MEDIUMBLOB.value,
+            DataType.BINARY.value,
+            DataType.VARBINARY.value,
             DataType.CLOB.value,
         }
     return isinstance(_type, (HexByteString, LargeBinary, Text))
