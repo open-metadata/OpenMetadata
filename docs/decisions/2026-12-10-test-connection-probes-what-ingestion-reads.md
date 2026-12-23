@@ -1,50 +1,45 @@
-# Test connection probes what ingestion reads, through one shared scope
+# Test connection probes the first target the run's filters keep
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-10 (initial)
 - **Deciders:** Ingestion team
 - **Guard:** `ingestion/tests/unit/core/connections/test_connection/test_scope.py`
-  (`test_the_startup_test_connection_reads_only_what_the_pipeline_keeps`,
-  `test_probe_first_fails_on_a_kept_target_it_cannot_read_by_default`,
-  `test_probe_first_moves_past_a_refusal_the_connector_lists`),
+  (`test_the_startup_test_connection_reads_only_what_the_pipeline_keeps`),
+  `ingestion/tests/unit/core/connections/test_connection/test_database_checks.py`
+  (`test_auto_select_picks_the_first_schema_the_filters_keep`,
+  `test_a_filter_that_keeps_no_schema_is_a_caveat_and_reads_no_schema`,
+  `test_the_legacy_schema_helper_reads_the_first_schema_the_connection_keeps`),
   `ingestion/tests/unit/source/database/glue/test_connection.py`
 - **Related:** ADR:2026-10-27-glue-test-connection-probes-what-ingestion-reads,
   open-metadata/openmetadata-collate#8016, open-metadata/OpenMetadata#32453,
   open-metadata/OpenMetadata#28142
 
 ## Context
-Each connector chose its test-connection targets on its own: the first database listed, the first
-workspace, or the connection's patterns while the run used the pipeline's. A probe that reads a
-target the filters exclude can fail on something ingestion never touches, and the startup test then
-stops a run that would have succeeded (open-metadata/OpenMetadata#28142). Glue solved this for itself
-(ADR:2026-10-27-glue-test-connection-probes-what-ingestion-reads); the rule belongs to every
-connector.
+Test connection steps read whatever target the server lists first: the first non-system schema,
+the first database, the first workspace. A target the filters exclude can refuse access, and the
+startup test then stops a run that would never have read it (open-metadata/OpenMetadata#28142).
+Glue fixed this for itself (ADR:2026-10-27-glue-test-connection-probes-what-ingestion-reads). This is
+a bug fix in the existing steps, not a new probing framework; a shared filtering model is separate
+work.
 
 ## Decision
-- A probe picks its targets through `ProbeScope` and `probe_first`
-  (`core/connections/test_connection/scope.py`). `ProbeScope` matches with the same `filter_by_*`
-  helpers ingestion uses (case-insensitive `re.match`, exclude wins), against fully qualified names
-  when `useFqnForFiltering` is set, and never makes a search request to build one.
-- Which patterns: during an ingestion run, the pipeline's (`sourceConfig`). `DatabaseServiceSource`
-  and `DashboardServiceSource` hand them over through `BaseConnection.scope_to` before the startup
-  test. A standalone test, which has no pipeline, uses the connection's own patterns
-  (`BaseConnection.probe_scope`).
-  This replaces the Glue-only handover through `GlueConnection.scope_to` that
-  ADR:2026-10-27-glue-test-connection-probes-what-ingestion-reads described; that record carries
-  an amendment saying so.
-- `probe_first` probes kept candidates lazily in source order and stops at the first that answers,
-  within a scan limit and a probe limit the connector sets. A kept target that cannot be read fails
-  the step, unless the connector lists that refusal in `skip_on`, which moves on to the next
-  target; when every probed target is refused, the connector reports the failure.
-- When no target is pinned and the filters keep none of the visible candidates, the steps that need
-  a target pass with a "filters keep nothing" caveat and send no request for one: ingestion would
-  read nothing, which is a configuration finding, not a connection failure (Snowflake's
-  schema, table, view and stream steps; MongoDB's `GetCollections`).
-- Connector-specific mapping stays with the connector (Glue: the catalog ID is the database, table
-  names are cut to 128 characters, `databaseName` skips the database filter).
+- A step keeps its existing shape and changes only how it picks a target: a configured target
+  (`databaseSchema`, `database`, …) wins and bypasses the filter as it does in ingestion; otherwise
+  the first candidate, in the order the connector lists them, that the filters keep.
+- Which filters: during an ingestion run, the pipeline's (`sourceConfig`), handed to the connection
+  through `BaseConnection.scope_to` by `DatabaseServiceSource` and `DashboardServiceSource` before the
+  startup test. A standalone test, and the legacy `test_connection_db_schema_sources` path (which only
+  has the connection), use the connection's own patterns.
+- `ProbeScope` (`core/connections/test_connection/scope.py`) is the one shared matcher: the same
+  `filter_by_*` helpers ingestion uses, against the fully qualified name when `useFqnForFiltering`
+  is set, without a search request.
+- When the filters keep no candidate, the step reads nothing and passes with a "filters keep
+  nothing" caveat: ingestion would read nothing, which is a configuration finding, not a connection
+  failure.
+- The chosen target is read once. If it refuses access the step fails: the filters say ingestion
+  would read it. There is no retry over further candidates.
 
 ## Consequences
-A connector moving onto the scope changes only which targets it probes, never what ingestion reads.
-A pinned target (a configured database or schema) keeps each connector's existing behaviour. The
-check proves one kept target is readable, not all of them; ingestion still reports a later refused
-target per item. Glue's budgets and its "a kept but unreadable database fails" rule are unchanged.
+The check proves one kept target is readable, not all of them; ingestion still reports a later
+refused target per item. Connectors on the legacy path see the pipeline's filters only once they move
+onto `checks()`. Glue keeps its own paging and budgets.

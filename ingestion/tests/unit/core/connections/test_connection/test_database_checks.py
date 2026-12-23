@@ -27,6 +27,7 @@ from metadata.core.connections.test_connection.checks.database import (
     run_sql,
 )
 from metadata.core.connections.test_connection.network import NetworkUnreachableError
+from metadata.generated.schema.type.filterPattern import FilterPattern
 
 _MODULE = "metadata.core.connections.test_connection.checks.database"
 
@@ -147,3 +148,64 @@ def test_run_sql_failure_carries_the_attempted_command(engine):
         run_sql(engine, "SELECT * FROM does_not_exist", lambda rows: "n")
     assert exc.value.evidence.command == "SELECT * FROM does_not_exist"
     assert isinstance(exc.value.cause, Exception)
+
+
+@pytest.fixture()
+def two_schemas():
+    """``main`` (2 tables), listed first, plus an attached ``sales`` schema (1 table)."""
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    with eng.connect() as conn:
+        conn.exec_driver_sql("CREATE TABLE t1 (id INTEGER)")
+        conn.exec_driver_sql("CREATE TABLE t2 (id INTEGER)")
+        conn.exec_driver_sql("ATTACH DATABASE ':memory:' AS sales")
+        conn.exec_driver_sql("CREATE TABLE sales.orders (id INTEGER)")
+    return eng
+
+
+def test_auto_select_picks_the_first_schema_the_filters_keep(two_schemas):
+    evidence = list_tables(two_schemas, None, keep_schema=lambda name: name == "sales")
+
+    assert evidence.summary == "1 table in schema 'sales', auto-selected because no databaseSchema was configured"
+
+
+def test_view_auto_select_picks_the_first_schema_the_filters_keep(two_schemas):
+    evidence = list_views(two_schemas, None, keep_schema=lambda name: name == "sales")
+
+    assert "schema 'sales'" in evidence.summary
+
+
+@pytest.mark.parametrize("check", [list_tables, list_views])
+def test_a_filter_that_keeps_no_schema_is_a_caveat_and_reads_no_schema(two_schemas, check):
+    with (
+        patch.object(two_schemas.dialect, "get_table_names") as tables,
+        patch.object(two_schemas.dialect, "get_view_names") as views,
+    ):
+        evidence = check(two_schemas, None, keep_schema=lambda _: False)
+
+    assert evidence.caveat.title == "Filters keep no schema"
+    tables.assert_not_called()
+    views.assert_not_called()
+
+
+def test_a_configured_schema_bypasses_the_schema_filter(two_schemas):
+    evidence = list_tables(two_schemas, "main", keep_schema=lambda _: False)
+
+    assert evidence.summary == "2 tables in schema 'main'"
+
+
+def test_the_legacy_schema_helper_reads_the_first_schema_the_connection_keeps():
+    from metadata.ingestion.connections.test_connections import test_connection_db_schema_sources
+
+    service_connection = MagicMock(databaseSchema=None, databaseName=None, schemaFilterPattern=None)
+    service_connection.schemaFilterPattern = FilterPattern(includes=["^sales$"])
+    inspector = MagicMock()
+    inspector.get_schema_names.return_value = ["information_schema", "hr", "sales"]
+    with (
+        patch("metadata.ingestion.connections.test_connections.inspect", return_value=inspector),
+        patch("metadata.ingestion.connections.test_connections.test_connection_steps") as steps,
+        patch("metadata.ingestion.connections.test_connections.kill_active_connections", create=True),
+    ):
+        test_connection_db_schema_sources(MagicMock(), MagicMock(), service_connection)
+        steps.call_args.kwargs["test_fn"]["GetTables"]()
+
+    inspector.get_table_names.assert_called_once_with("sales")

@@ -152,20 +152,46 @@ def _reflect(client: Engine, operation: Callable[[], list[str]]) -> tuple[list[s
     return result, _resolved_command(captured)
 
 
+class _NoKeptSchemaError(Exception):
+    """Every non-system schema is one the filters exclude."""
+
+
+def _keep_all(_: str) -> bool:
+    return True
+
+
 def _resolve_schema(
-    inspector: Inspector, schema: str | None, system_schemas: frozenset[str]
+    inspector: Inspector,
+    schema: str | None,
+    system_schemas: frozenset[str],
+    keep_schema: Callable[[str], bool] = _keep_all,
 ) -> tuple[str | None, bool]:
     """The schema to probe, and whether it was auto-selected.
 
-    Falls back to the first non-system schema so the checks still probe real data.
+    A configured schema wins. Otherwise the first non-system schema the filters keep, so
+    the checks probe what ingestion reads rather than whatever is listed first.
+    ADR:2026-12-10-test-connection-probes-what-ingestion-reads
     """
     if schema:
         return schema, False
     avoid = {name.lower() for name in system_schemas}
-    for candidate in inspector.get_schema_names() or []:
-        if candidate.lower() not in avoid:
-            return candidate, True
-    return None, False
+    candidates = [name for name in inspector.get_schema_names() or [] if name.lower() not in avoid]
+    kept = next((name for name in candidates if keep_schema(name)), None)
+    if candidates and kept is None:
+        raise _NoKeptSchemaError
+    return kept, kept is not None
+
+
+def _no_kept_schema() -> Evidence:
+    """Ingestion would read nothing: a configuration finding, not a connection failure."""
+    return Evidence(
+        summary="no schema the filters keep",
+        caveat=Diagnosis(
+            title="Filters keep no schema",
+            remediation="schemaFilterPattern excludes every schema the login can see, so ingestion would collect "
+            "nothing as configured. Adjust the filter or set databaseSchema.",
+        ),
+    )
 
 
 def _in_schema(kind: str, number: int, schema: str | None, auto_selected: bool) -> str:
@@ -203,9 +229,17 @@ def list_schemas(client: Engine) -> Evidence:
     )
 
 
-def list_tables(client: Engine, schema: str | None, system_schemas: frozenset[str] = frozenset()) -> Evidence:
+def list_tables(
+    client: Engine,
+    schema: str | None,
+    system_schemas: frozenset[str] = frozenset(),
+    keep_schema: Callable[[str], bool] = _keep_all,
+) -> Evidence:
     inspector = inspect(client)
-    target, auto_selected = _resolve_schema(inspector, schema, system_schemas)
+    try:
+        target, auto_selected = _resolve_schema(inspector, schema, system_schemas, keep_schema)
+    except _NoKeptSchemaError:
+        return _no_kept_schema()
     names, command = _reflect(client, lambda: inspector.get_table_names(target))
     scope = f"schema '{target}'" if target else "the database"
     return Evidence(
@@ -215,9 +249,17 @@ def list_tables(client: Engine, schema: str | None, system_schemas: frozenset[st
     )
 
 
-def list_views(client: Engine, schema: str | None, system_schemas: frozenset[str] = frozenset()) -> Evidence:
+def list_views(
+    client: Engine,
+    schema: str | None,
+    system_schemas: frozenset[str] = frozenset(),
+    keep_schema: Callable[[str], bool] = _keep_all,
+) -> Evidence:
     inspector = inspect(client)
-    target, auto_selected = _resolve_schema(inspector, schema, system_schemas)
+    try:
+        target, auto_selected = _resolve_schema(inspector, schema, system_schemas, keep_schema)
+    except _NoKeptSchemaError:
+        return _no_kept_schema()
     names, command = _reflect(client, lambda: inspector.get_view_names(target))
     return Evidence(
         summary=_in_schema("view", len(names), target, auto_selected),

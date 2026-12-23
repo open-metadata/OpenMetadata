@@ -8,14 +8,14 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
-"""The shared probe scope and probe helper every connector's test connection builds on."""
+"""The shared scope a test connection picks its targets with: the run's filters, matched as ingestion matches them."""
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from metadata.core.connections.test_connection.scope import ProbeScope, probe_first
+from metadata.core.connections.test_connection.scope import ProbeScope
 from metadata.generated.schema.metadataIngestion.dashboardServiceMetadataPipeline import (
     DashboardServiceMetadataPipeline,
 )
@@ -29,15 +29,6 @@ from metadata.ingestion.source.database.database_service import DatabaseServiceS
 
 ONLY_SALES = FilterPattern(includes=["^sales$"])
 ONLY_HR = FilterPattern(includes=["^hr$"])
-
-
-class RefusedError(Exception):
-    pass
-
-
-def _probe_first(candidates, probe, **options):
-    defaults = {"keep": lambda _: True, "probe": probe, "scan_limit": 100, "probe_limit": 10}
-    return probe_first(iter(candidates), **{**defaults, **options})
 
 
 def test_scope_matches_plain_names_as_ingestion_does():
@@ -92,88 +83,6 @@ def test_connection_scope_takes_the_connection_patterns():
     assert ProbeScope.of_connection(connection) == ProbeScope(database=ONLY_SALES)
 
 
-def test_probe_first_returns_the_first_kept_candidate_that_answers():
-    probed = []
-
-    def probe(name):
-        probed.append(name)
-        return f"{name} ok" if name == "b" else None
-
-    run = _probe_first(["skip", "a", "b", "c"], probe, keep=lambda name: name != "skip")
-
-    assert run.found == ("b", "b ok")
-    assert probed == ["a", "b"]
-    assert (run.scanned, run.probed, run.cut_short) == (3, 2, False)
-
-
-def test_probe_first_stops_reading_once_a_candidate_answers():
-    read = []
-
-    def candidates():
-        for name in ["a", "b", "c"]:
-            read.append(name)
-            yield name
-
-    _probe_first(candidates(), lambda name: name)
-
-    assert read == ["a"]
-
-
-def test_probe_first_fails_on_a_kept_target_it_cannot_read_by_default():
-    def probe(name):
-        raise RefusedError(name)
-
-    with pytest.raises(RefusedError):
-        _probe_first(["denied", "ok"], probe)
-
-
-def test_probe_first_moves_past_a_refusal_the_connector_lists():
-    def probe(name):
-        if name == "denied":
-            raise RefusedError(name)
-        return name
-
-    run = _probe_first(["denied", "ok"], probe, skip_on=(RefusedError,))
-
-    assert run.found == ("ok", "ok")
-    assert [name for name, _ in run.skipped] == ["denied"]
-
-
-def test_probe_first_reports_every_target_refused():
-    def probe(name):
-        raise RefusedError(name)
-
-    run = _probe_first(["a", "b"], probe, skip_on=(RefusedError,))
-
-    assert run.found is None
-    assert [name for name, _ in run.skipped] == ["a", "b"]
-
-
-def test_probe_first_stops_after_the_probe_limit():
-    probed = []
-
-    def probe(name):
-        probed.append(name)
-
-    run = _probe_first(range(50), probe, probe_limit=3)
-
-    assert probed == [0, 1, 2]
-    assert run.found is None
-    assert not run.cut_short
-
-
-def test_probe_first_flags_a_scan_cut_short_by_the_scan_limit():
-    run = _probe_first(range(50), lambda _: None, keep=lambda _: False, scan_limit=5)
-
-    assert (run.scanned, run.probed, run.cut_short) == (5, 0, True)
-
-
-def test_probe_first_does_not_flag_candidates_of_exactly_the_scan_limit():
-    run = _probe_first(range(5), lambda _: None, keep=lambda _: False, scan_limit=5)
-
-    assert not run.cut_short
-
-
 class _ReadRecordingConnection(BaseConnection):
     """A real connection whose check lists ``hr`` then ``sales`` and records every one it reads."""
 
@@ -188,13 +97,9 @@ class _ReadRecordingConnection(BaseConnection):
 
     def run_check(self):
         scope = self.probe_scope()
-        probe_first(
-            iter(["hr", "sales"]),
-            keep=lambda name: self._keeps(scope, name),
-            probe=self.read.append,
-            scan_limit=10,
-            probe_limit=10,
-        )
+        target = next((name for name in ["hr", "sales"] if self._keeps(scope, name)), None)
+        if target is not None:
+            self.read.append(target)
 
 
 def _keeps_schema(scope, name):
