@@ -13,8 +13,6 @@
 Unique Count Metric functions
 """
 
-from collections import defaultdict
-
 from sqlalchemy import NVARCHAR, TEXT, Column, case, func, literal_column, select
 from sqlalchemy.sql import ColumnElement
 from sqlalchemy.sql.selectable import CTE
@@ -92,21 +90,6 @@ def _unique_count_query(col, session, sample):
     )
 
 
-def _unique_count_query_mssql(col, session, sample):
-    """MSSQL: Use common expression logic"""
-    return _unique_count_query(col, session, sample)
-
-
-def _unique_count_query_oracle(col, session, sample):
-    """Oracle: Use common expression logic"""
-    return _unique_count_query(col, session, sample)
-
-
-_unique_count_query_mapper = defaultdict(lambda: _unique_count_query)
-_unique_count_query_mapper[Dialects.MSSQL] = _unique_count_query_mssql
-_unique_count_query_mapper[Dialects.Oracle] = _unique_count_query_oracle
-
-
 # ============================================================================
 # Dimensional unique count (new functionality for validators)
 # ============================================================================
@@ -153,6 +136,3 @@ def _unique_count_dimensional_cte(col: Column, table, dimension_col: Column, dia
     unique_count_expr = func.sum(case((value_counts.c.occurrence_count == 1, 1), else_=0))
 
     return value_counts, unique_count_expr
-
-
-# No mapper needed - all dialects use the same function with internal branching

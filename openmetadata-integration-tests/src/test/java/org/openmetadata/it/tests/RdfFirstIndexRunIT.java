@@ -23,11 +23,12 @@ import java.util.Set;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.schema.api.rdf.RdfStatus;
 import org.openmetadata.schema.entity.app.App;
@@ -48,8 +49,9 @@ import org.openmetadata.service.rdf.rebuild.RdfLiveWritePause;
  * The suite server starts on an empty catalog with RDF on, so the startup hook has already queued
  * the first RdfIndexApp run by the time this class runs.
  */
-@Isolated
 // The first two cases count the start-up runs of a server that never ran with RDF off.
+@Tag(TestLane.RDF)
+@Tag(TestLane.SERIAL)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class RdfFirstIndexRunIT {
   private static final String APP_NAME = "RdfIndexApp";

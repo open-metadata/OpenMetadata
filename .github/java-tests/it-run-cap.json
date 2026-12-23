@@ -1,0 +1,4 @@
+{
+  "_comment": "The most CI runners one Java IT run may use, every profile together. select_java_it_shard.py spreads them by load and never plans more. CODEOWNERS protects this file: raising the cap takes an owner's approval (ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings).",
+  "max_run_shards": 26
+}

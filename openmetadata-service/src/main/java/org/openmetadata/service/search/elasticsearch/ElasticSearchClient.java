@@ -176,7 +176,7 @@ public class ElasticSearchClient implements SearchClient {
     entityRelationshipGraphBuilder = new ESEntityRelationshipGraphBuilder(newClient);
     this.nlqService = nlqService;
     indexManager = new ElasticSearchIndexManager(newClient, clusterAlias);
-    entityManager = new ElasticSearchEntityManager(newClient);
+    entityManager = new ElasticSearchEntityManager(newClient, rbacConditionEvaluator);
     genericManager = new ElasticSearchGenericManager(newClient);
     aggregationManager = new ElasticSearchAggregationManager(newClient, rbacConditionEvaluator);
     dataInsightAggregatorManager =
@@ -809,6 +809,29 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
+  public void writeRebuildBatch(String indexName, Map<String, Map<String, Object>> documents)
+      throws IOException {
+    final List<BulkOperation> operations =
+        documents.entrySet().stream()
+            .map(
+                doc ->
+                    BulkOperation.of(
+                        op ->
+                            op.index(
+                                i -> i.index(indexName).id(doc.getKey()).document(doc.getValue()))))
+            .toList();
+    final BulkResponse response = newClient.bulk(b -> b.operations(operations));
+    if (response.items().size() != operations.size()) {
+      throw new IOException("Incomplete bulk acknowledgement for " + indexName);
+    }
+    for (final var item : response.items()) {
+      if (item.error() != null) {
+        throw new IOException("Could not index " + item.id() + ": " + item.error().reason());
+      }
+    }
+  }
+
+  @Override
   public Response listDataInsightChartResult(
       Long startTs,
       Long endTs,
@@ -1187,10 +1210,11 @@ public class ElasticSearchClient implements SearchClient {
       int limit,
       int from,
       int size,
-      boolean deleted)
+      boolean deleted,
+      AccessScope scope)
       throws IOException {
     return entityManager.getSchemaEntityRelationship(
-        schemaFqn, queryFilter, includeSourceFields, offset, limit, from, size, deleted);
+        schemaFqn, queryFilter, includeSourceFields, offset, limit, from, size, deleted, scope);
   }
 
   @Override

@@ -24,6 +24,7 @@ import { PersonalAccessToken } from '../generated/auth/personalAccessToken';
 import { JWTTokenExpiry, User } from '../generated/entity/teams/user';
 import { Include } from '../generated/type/include';
 import { ListParams } from '../interface/API.interface';
+import { getCachedBootstrapRequest } from '../utils/BootstrapRequestCache';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
@@ -74,14 +75,34 @@ export const updateUserDetail = async (id: string, data: Operation[]) => {
   return response.data;
 };
 
-export const getUserByName = async (name: string, params?: ListParams) => {
+const fetchUserByName = async (
+  name: string,
+  params?: ListParams,
+  signal?: AbortSignal
+) => {
   const response = await APIClient.get<User>(
     `/users/name/${getEncodedFqn(name)}`,
-    { params }
+    { params, signal }
   );
 
   return response.data;
 };
+
+const isProfileOnlyRead = (params?: ListParams) =>
+  params !== undefined &&
+  Object.keys(params).length === 1 &&
+  params.fields === 'profile';
+
+/**
+ * Avatars ask for `fields=profile` once per rendered user, so those reads are cached; any
+ * other field set carries teams, roles or ownership that callers must see fresh.
+ */
+export const getUserByName = (name: string, params?: ListParams) =>
+  isProfileOnlyRead(params)
+    ? getCachedBootstrapRequest(`users:name:${name}:profile`, (signal) =>
+        fetchUserByName(name, params, signal)
+      )
+    : fetchUserByName(name, params);
 
 export const getUserById = async (id: string, params?: ListParams) => {
   const response = await APIClient.get<User>(`/users/${id}`, { params });

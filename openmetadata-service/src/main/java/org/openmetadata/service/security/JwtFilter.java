@@ -90,6 +90,7 @@ import org.openmetadata.service.security.credentials.CredentialVerifier;
 import org.openmetadata.service.security.credentials.Credentials;
 import org.openmetadata.service.security.credentials.OmCredential;
 import org.openmetadata.service.security.jwt.JWTTokenGenerator;
+import org.openmetadata.service.security.jwt.JwtSigningKey;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 import org.openmetadata.service.security.saml.JwtTokenCacheManager;
 import org.openmetadata.service.security.session.SessionProviders;
@@ -861,7 +862,7 @@ public class JwtFilter implements ContainerRequestFilter {
 
   private static PublicKey publicKeyOf(Jwk jwk) {
     try {
-      return jwk.getPublicKey();
+      return JwtSigningKey.publicKeyFromJwk(jwk);
     } catch (InvalidPublicKeyException e) {
       throw new IllegalStateException("Failed to read the public key of the signing key", e);
     }

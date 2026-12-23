@@ -16,6 +16,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.util.UriTestUtils.encodeURIComponent;
 
@@ -118,6 +119,7 @@ import org.openmetadata.schema.type.api.BulkOperationResult;
 import org.openmetadata.schema.type.api.BulkResponse;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
@@ -318,6 +320,19 @@ public class AssetsTabVersioningIT {
 
     assertTableStaysUnchanged(table, since, "a disabled tag must not be applied");
     assertFalse(hasLabel(fetchTable(table).getTags(), tag.getFullyQualifiedName()));
+  }
+
+  @Test
+  void unknownTag_isRefusedWithNotFound() {
+    assertTagAssetsNotFound(new Tag().withId(UUID.randomUUID()));
+  }
+
+  @Test
+  void softDeletedTag_isRefusedWithNotFound(TestNamespace ns) {
+    Tag tag = createTag(ns, "deleted");
+    SdkClients.adminClient().tags().delete(tag.getId().toString());
+
+    assertTagAssetsNotFound(tag);
   }
 
   @Test
@@ -1163,6 +1178,19 @@ public class AssetsTabVersioningIT {
         .getHttpClient()
         .execute(
             HttpMethod.PUT, "/v1/tags/" + tag.getId() + "/assets/" + action, request, Void.class);
+  }
+
+  // A tag that cannot be read is refused on the request, before a background job is queued.
+  private static void assertTagAssetsNotFound(Tag tag) {
+    List<EntityReference> assets =
+        List.of(new EntityReference().withId(UUID.randomUUID()).withType(Entity.TABLE));
+    for (String action : List.of("add", "remove")) {
+      OpenMetadataException error =
+          assertThrows(
+              OpenMetadataException.class,
+              () -> putTagAssets(SdkClients.adminClient(), tag, action, assets, false));
+      assertEquals(404, error.getStatusCode(), action + ": " + error.getMessage());
+    }
   }
 
   private static BulkOperationResult putGlossaryAssets(
