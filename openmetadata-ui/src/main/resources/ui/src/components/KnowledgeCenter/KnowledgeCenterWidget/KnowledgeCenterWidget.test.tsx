@@ -164,6 +164,7 @@ describe('Knowledge center widget', () => {
       const quickLink = screen.getAllByTestId('quick-link-link');
 
       expect(quickLink[0]).toHaveAttribute('target', '_blank');
+      expect(quickLink[0]).toHaveAttribute('rel', 'noopener noreferrer');
       expect(quickLink[0]).toHaveAttribute(
         'href',
         'https://docs.open-metadata.org/v1.1.x/how-to-guides/openmetadata'
@@ -172,6 +173,7 @@ describe('Knowledge center widget', () => {
       const knowledgePage = screen.getAllByTestId('knowledge-page-link');
 
       expect(knowledgePage[0]).toHaveAttribute('target', '_self');
+      expect(knowledgePage[0]).not.toHaveAttribute('rel');
       expect(knowledgePage[0]).toHaveAttribute(
         'href',
         '/context-center/articles/Article_oRKYYTCu'

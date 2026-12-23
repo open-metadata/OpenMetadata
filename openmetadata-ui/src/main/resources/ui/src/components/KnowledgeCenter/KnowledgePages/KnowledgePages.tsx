@@ -22,6 +22,10 @@ import Loader from '../../../components/common/Loader/Loader';
 import WidgetCard from '../../../components/common/WidgetCard/WidgetCard';
 import { useGenericContext } from '../../../components/Customization/GenericProvider/GenericContext';
 import { PAGE_SIZE, ROUTES } from '../../../constants/constants';
+import {
+  ARTICLE_ANCHOR_PROPS,
+  QUICK_LINK_ANCHOR_PROPS,
+} from '../../../constants/KnowledgeCenter.constant';
 import { useTourProvider } from '../../../context/TourProvider/TourProvider';
 import { DetailPageWidgetKeys } from '../../../enums/CustomizeDetailPage.enum';
 import { Paging } from '../../../generated/type/paging';
@@ -116,7 +120,9 @@ const KnowledgePages: FC = () => {
               <Link
                 className="no-underline w-max-95 truncate"
                 data-testid="page-link"
-                target={isQuickLink ? '_blank' : '_self'}
+                {...(isQuickLink
+                  ? QUICK_LINK_ANCHOR_PROPS
+                  : ARTICLE_ANCHOR_PROPS)}
                 to={
                   isQuickLink
                     ? quickLink.url

@@ -101,6 +101,7 @@ describe('KnowledgePages', () => {
       'https://blog.open-metadata.org/openmetadata-release-1-2-531f0e3c6d9a'
     );
     expect(pageLink).toHaveAttribute('target', '_blank');
+    expect(pageLink).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
   it('should not render when data is empty', async () => {

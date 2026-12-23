@@ -26,6 +26,10 @@ import WidgetFooter from '../../../components/MyData/Widgets/Common/WidgetFooter
 import WidgetHeader from '../../../components/MyData/Widgets/Common/WidgetHeader/WidgetHeader';
 import WidgetWrapper from '../../../components/MyData/Widgets/Common/WidgetWrapper/WidgetWrapper';
 import { PAGE_SIZE_MEDIUM, ROUTES } from '../../../constants/constants';
+import {
+  ARTICLE_ANCHOR_PROPS,
+  QUICK_LINK_ANCHOR_PROPS,
+} from '../../../constants/KnowledgeCenter.constant';
 import { SIZE } from '../../../enums/common.enum';
 import { EntityType } from '../../../enums/entity.enum';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
@@ -138,7 +142,9 @@ const KnowledgeCenterWidget = ({
                     data-testid={`${
                       isQuickLink ? 'quick-link' : 'knowledge-page'
                     }-link`}
-                    target={isQuickLink ? '_blank' : '_self'}
+                    {...(isQuickLink
+                      ? QUICK_LINK_ANCHOR_PROPS
+                      : ARTICLE_ANCHOR_PROPS)}
                     to={
                       isQuickLink
                         ? quickLink.url

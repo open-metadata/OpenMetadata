@@ -222,6 +222,7 @@ describe('KnowledgePageUtils', () => {
       expect(link).toBeInTheDocument();
       expect(link).toHaveAttribute('href', 'https://example.com');
       expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
       expect(link.textContent).toContain('Test Quick Link');
     });
 
@@ -253,6 +254,7 @@ describe('KnowledgePageUtils', () => {
         '/context-center/articles/knowledge.test'
       );
       expect(link).not.toHaveAttribute('target', '_blank');
+      expect(link).not.toHaveAttribute('rel');
       expect(link.textContent).toContain('Test Knowledge Page');
     });
 
