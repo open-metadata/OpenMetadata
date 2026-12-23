@@ -19,6 +19,8 @@ exists: under autocommit a write that reached the server would be committed
 rather than rolled back when the connection returns to the pool.
 """
 
+from threading import Timer
+
 import pytest
 from sqlalchemy import create_engine, text
 
@@ -69,3 +71,15 @@ def test_an_uncommitted_write_is_still_rolled_back(ansi_engine):
 
     with ansi_engine.connect() as conn:
         assert conn.execute(text("SELECT COUNT(*) FROM ledger WHERE id = 99")).scalar() == 0
+
+
+def test_a_read_waits_for_a_row_another_session_has_locked(ansi_engine):
+    with ansi_engine.connect() as writer, ansi_engine.connect() as reader:
+        writer.execute(text("INSERT INTO ledger VALUES (98)"))
+        release = Timer(2, writer.rollback)
+        release.start()
+        try:
+            rows = reader.execute(text("SELECT id FROM ledger")).fetchall()
+        finally:
+            release.join()
+        assert 98 not in [row[0] for row in rows]

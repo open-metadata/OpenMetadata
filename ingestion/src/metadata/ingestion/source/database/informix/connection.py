@@ -119,10 +119,15 @@ def get_connection_url(connection: InformixConnectionConfig) -> str:
     return url
 
 
+LOCK_WAIT_SECONDS = 30
+
+
 def _use_committed_read(engine: Engine) -> None:
     """Stop read-only connections holding locks for their whole lifetime.
 
-    We chose committed read instead of autocommit to prevent accidental writes
+    We chose committed read instead of autocommit to prevent accidental writes.
+    Committed read still needs each row to be unlocked, and by default Informix
+    fails the query at once when another session holds one, so wait for it.
     """
 
     @event.listens_for(engine, "connect")
@@ -130,6 +135,7 @@ def _use_committed_read(engine: Engine) -> None:
         try:
             cursor = dbapi_connection.cursor()
             cursor.execute("SET ISOLATION TO COMMITTED READ")
+            cursor.execute(f"SET LOCK MODE TO WAIT {LOCK_WAIT_SECONDS}")
             cursor.close()
         except Exception as exc:
             logger.warning("Could not set Committed Read; reads may hold locks until the connection closes: %s", exc)

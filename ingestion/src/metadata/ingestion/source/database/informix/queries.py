@@ -268,6 +268,7 @@ WHERE sql_statement IS NOT NULL
     AND sql_statement NOT LIKE '/* {{"app": "OpenMetadata", %}} */%'
     AND sql_statement NOT LIKE '/* {{"app": "dbt", %}} */%'
     AND LOWER(sql_statement) NOT LIKE 'set isolation%'
+    AND LOWER(sql_statement) NOT LIKE 'set lock mode%'
     AND LOWER(sql_statement) NOT LIKE '%sysmaster%'
     AND LOWER(sql_statement) NOT LIKE '%systables%'
     AND LOWER(sql_statement) NOT LIKE '%syscolumns%'
