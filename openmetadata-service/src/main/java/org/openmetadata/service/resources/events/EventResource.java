@@ -86,7 +86,9 @@ public class EventResource {
       summary = "Get change events",
       description =
           "Get change events within a time range, one page at a time. Use `limit` to set the page "
-              + "size and `after` to fetch the next page.",
+              + "size and `after` to fetch the next page. A caller whose view is restricted gets "
+              + "only the events it may view, so a page can be short or empty while "
+              + "`paging.after` is set: keep paging with `after` until it is empty.",
       responses = {
         @ApiResponse(
             responseCode = "200",
