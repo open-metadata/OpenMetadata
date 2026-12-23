@@ -172,7 +172,6 @@ export const SERVICE_TYPES_ENUM = {
 export const BETA_SERVICES = [
   SearchServiceType.Solr,
   DatabaseServiceType.Epic,
-  DashboardServiceType.Hex,
   DashboardServiceType.Omni,
   DatabaseServiceType.SapSuccessFactors,
   DatabaseServiceType.Dremio,
