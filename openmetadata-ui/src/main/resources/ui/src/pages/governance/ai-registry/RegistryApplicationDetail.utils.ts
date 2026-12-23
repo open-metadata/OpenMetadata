@@ -25,6 +25,22 @@ import {
   RegistryValue,
 } from './RegistryDetail.types';
 
+export function money(value?: number, currency = 'USD') {
+  if (value == null) {
+    return undefined;
+  }
+  try {
+    return value.toLocaleString(undefined, {
+      style: 'currency',
+      currency,
+      maximumFractionDigits: 4,
+    });
+  } catch {
+    // An unknown currency code throws a RangeError.
+    return `${value.toLocaleString()} ${currency}`;
+  }
+}
+
 export const percentage = (ratio?: number) =>
   ratio == null
     ? undefined
@@ -53,15 +69,7 @@ function performanceBlocks(asset: AIApplication): RegistryBlock[] {
         ['label.average-response-time', milliseconds(m.averageLatencyMs)],
         ['label.slowest-5-percent-p95', milliseconds(m.p95LatencyMs)],
         ['label.slowest-1-percent-p99', milliseconds(m.p99LatencyMs)],
-        [
-          'label.total-cost',
-          m.totalCost == null
-            ? undefined
-            : m.totalCost.toLocaleString(undefined, {
-                style: 'currency',
-                currency: m.currency ?? 'USD',
-              }),
-        ],
+        ['label.total-cost', money(m.totalCost, m.currency)],
       ],
     },
     {

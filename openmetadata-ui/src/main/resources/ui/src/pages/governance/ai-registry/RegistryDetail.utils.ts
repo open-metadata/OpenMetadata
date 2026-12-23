@@ -22,6 +22,7 @@ import { t } from '../../../utils/i18next/LocalUtil';
 import {
   applicationSections,
   milliseconds,
+  money,
   percentage,
 } from './RegistryApplicationDetail.utils';
 import {
@@ -31,22 +32,6 @@ import {
   usedBySection,
 } from './RegistryDetail.types';
 import { serverSections } from './RegistryServerDetail.utils';
-
-function money(value?: number, currency = 'USD') {
-  if (value == null) {
-    return undefined;
-  }
-  try {
-    return value.toLocaleString(undefined, {
-      style: 'currency',
-      currency,
-      maximumFractionDigits: 4,
-    });
-  } catch {
-    // An unknown currency code throws a RangeError.
-    return `${value.toLocaleString()} ${currency}`;
-  }
-}
 
 function modelSections(asset: LlmModel): RegistrySection[] {
   const {
