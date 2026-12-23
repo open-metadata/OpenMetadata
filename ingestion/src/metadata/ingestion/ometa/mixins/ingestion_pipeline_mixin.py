@@ -201,5 +201,7 @@ class OMetaIngestionPipelineMixin:
             retries=0,
             raw=True,
         )
+        if response is None:
+            raise HTTPError("Checkpoint write returned no HTTP response")
         if not 200 <= response.status_code < 300:
             raise HTTPError(f"Checkpoint write returned HTTP {response.status_code}", response=response)

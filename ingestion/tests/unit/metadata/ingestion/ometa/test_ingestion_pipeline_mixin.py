@@ -141,6 +141,14 @@ def test_checkpoint_write_raises_for_failed_http_status(status_code: int) -> Non
         client.put_checkpoint("svc.pipe", RUN_ID, PIPELINE_ID, snapshot)
 
 
+def test_checkpoint_write_raises_for_missing_http_response() -> None:
+    client = _make_client({})
+    snapshot = IngestionPipelineCheckpoint.model_validate({"runId": RUN_ID, "warnings": {}})
+    client.client._request.return_value = None
+    with pytest.raises(HTTPError, match="Checkpoint write returned no HTTP response"):
+        client.put_checkpoint("svc.pipe", RUN_ID, PIPELINE_ID, snapshot)
+
+
 def test_checkpoint_models_parse_server_scalar_counts():
     client = _make_client({PIPELINE_ID: {"runId": RUN_ID, "warnings": {"sampler": "2"}}})
     checkpoint = client.lookup_checkpoints("svc.pipe", RUN_ID, [PIPELINE_ID])
