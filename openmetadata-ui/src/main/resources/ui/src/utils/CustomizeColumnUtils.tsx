@@ -40,7 +40,7 @@ export const getCustomizeColumnDetails = <T extends ColumnType<T>>(
 };
 
 /**
- * Reorder columns based on the order in labels
+ * Reorder columns to match the dropdown list. Matched by key: a custom property can share a column's label
  * @param updatedColumnDropdownList - List of updated column dropdown list
  * @param oldColumns - List of old columns
  * @returns Reordered columns
@@ -49,21 +49,19 @@ export const getReorderedColumns = <T extends ColumnType<T>>(
   updatedColumnDropdownList: TableColumnDropdownList[],
   oldColumns: ColumnType<T>[]
 ) => {
-  // create a map of column positions based on labels
+  // create a map of column positions based on keys
   const orderedColumns: Record<string, number> =
     updatedColumnDropdownList.reduce((acc, curr, index) => {
-      acc[curr.label] = index;
+      acc[curr.value] = index;
 
       return acc;
     }, {} as Record<string, number>);
 
-  // sort columns based on the order in labels
+  // sort columns based on that order
   // creating a new reference for oldColumns, so that the useAntdColumnResize hook is triggered
   return [...oldColumns].sort((a, b) => {
-    const titleA = String(a.title);
-    const titleB = String(b.title);
-    const indexA = orderedColumns[titleA];
-    const indexB = orderedColumns[titleB];
+    const indexA = orderedColumns[String(a.key)];
+    const indexB = orderedColumns[String(b.key)];
 
     return indexA - indexB;
   });

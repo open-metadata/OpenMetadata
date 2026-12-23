@@ -53,7 +53,7 @@ import {
   Search,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
-import { isEmpty, isEqual, noop } from 'lodash';
+import { noop } from 'lodash';
 import type { ComponentProps, MouseEvent } from 'react';
 import React, {
   forwardRef,
@@ -71,11 +71,6 @@ import { ColumnResizer, ResizableTableContainer } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { twMerge } from 'tailwind-merge';
 import { PAGE_SIZE_BASE } from '../../../constants/constants';
-import { useCurrentUserPreferences } from '../../../hooks/currentUserStore/useCurrentUserStore';
-import {
-  getCustomizeColumnDetails,
-  getReorderedColumns,
-} from '../../../utils/CustomizeColumnUtils';
 import { computeTotalPages } from '../../../utils/PaginationUtils';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import NoDataPlaceholder from '../EmptyPlaceholder/NoDataPlaceholder';
@@ -94,10 +89,7 @@ import type {
   TableCurrentDataSource,
   TablePaginationConfig,
 } from './Table.interface';
-import {
-  TableColumnDropdownList,
-  TableComponentProps,
-} from './Table.interface';
+import { TableComponentProps } from './Table.interface';
 import './table.less';
 import type {
   AriaSelection,
@@ -121,6 +113,7 @@ import {
   resolveScrollWidth,
   resolveShowClientPagination,
 } from './TableV2Utils';
+import { useColumnCustomization } from './useColumnCustomization';
 
 /**
  * Props AntD's Table accepts that TableV2 cannot honour. Omitting them makes a
@@ -896,9 +889,6 @@ const TableV2 = <T extends object>(
   const { onChange: onTableChange } = rest;
   const { t } = useTranslation();
   const { type } = useGenericContext();
-  const [reorderedList, setReorderedList] = useState<
-    TableColumnDropdownList[] | null
-  >(null);
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>({});
   const [internalCurrentPage, setInternalCurrentPage] = useState(1);
   const [pageSizeOverride, setPageSizeOverride] = useState<number | null>(null);
@@ -906,12 +896,6 @@ const TableV2 = <T extends object>(
     columnKey: string | null;
     direction: 'ascending' | 'descending' | null;
   }>({ columnKey: null, direction: null });
-  const [dropdownColumnList, setDropdownColumnList] = useState<
-    TableColumnDropdownList[]
-  >([]);
-  const [columnDropdownSelections, setColumnDropdownSelections] = useState<
-    string[]
-  >([]);
   const [internalExpandedKeys, setInternalExpandedKeys] = useState<Set<string>>(
     new Set()
   );
@@ -1014,11 +998,6 @@ const TableV2 = <T extends object>(
     [syncPing]
   );
 
-  const {
-    preferences: { selectedEntityTableColumns },
-    setPreference,
-  } = useCurrentUserPreferences();
-
   const isLoading = useMemo(
     () =>
       (loading as { spinning?: boolean })?.spinning ??
@@ -1043,12 +1022,6 @@ const TableV2 = <T extends object>(
         (rest.dataSource ?? []).length
       ),
     [rest.pagination, pageSizeOverride, hasParentPagination, rest.dataSource]
-  );
-
-  const isCustomizeColumnEnable = useMemo(
-    () =>
-      !isEmpty(rest.staticVisibleColumns) && !isEmpty(defaultVisibleColumns),
-    [rest.staticVisibleColumns, defaultVisibleColumns]
   );
 
   /**
@@ -1078,32 +1051,16 @@ const TableV2 = <T extends object>(
     [scrollX]
   );
 
-  /**
-   * Derived, not state: seeding this from an effect left the first render with
-   * zero columns, and React Aria registers the column collection on that render
-   * — the body then renders cells against an empty header and throws "Cell
-   * count must match column count".
-   */
-  const propsColumns = useMemo((): ColumnsType<T> => {
-    const columns = rest.columns ?? [];
-    if (!isCustomizeColumnEnable) {
-      return columns;
-    }
-    const visible = columns.filter(
-      (item) =>
-        columnDropdownSelections.includes(item.key as string) ||
-        (rest.staticVisibleColumns ?? []).includes(item.key as string)
-    );
-
-    return getReorderedColumns(reorderedList ?? dropdownColumnList, visible);
-  }, [
-    rest.columns,
+  const {
     isCustomizeColumnEnable,
-    columnDropdownSelections,
-    rest.staticVisibleColumns,
-    reorderedList,
-    dropdownColumnList,
-  ]);
+    visibleColumns: propsColumns,
+    customizeDropdownProps,
+  } = useColumnCustomization<T>({
+    columns: rest.columns,
+    staticVisibleColumns: rest.staticVisibleColumns,
+    defaultVisibleColumns,
+    entityKey,
+  });
 
   const columnKeys = useMemo(() => getColumnKeys(propsColumns), [propsColumns]);
   const columnIds = useMemo(() => getColumnIds(columnKeys), [columnKeys]);
@@ -1358,64 +1315,6 @@ const TableV2 = <T extends object>(
 
   // ─── Column customization (identical to Table.tsx) ───────────────────────
 
-  const handleMoveItem = useCallback(
-    (updatedList: TableColumnDropdownList[]) => {
-      setDropdownColumnList(updatedList);
-      setReorderedList(updatedList);
-    },
-    []
-  );
-
-  const handleColumnItemSelect = useCallback(
-    (key: string, selected: boolean) => {
-      const updatedSelections = selected
-        ? [...columnDropdownSelections, key]
-        : columnDropdownSelections.filter((item) => item !== key);
-
-      setPreference({
-        selectedEntityTableColumns: {
-          ...selectedEntityTableColumns,
-          [entityKey]: updatedSelections,
-        },
-      });
-
-      setColumnDropdownSelections(updatedSelections);
-    },
-    [
-      columnDropdownSelections,
-      selectedEntityTableColumns,
-      entityKey,
-      setPreference,
-    ]
-  );
-
-  const handleBulkColumnAction = useCallback(() => {
-    if (dropdownColumnList.length === columnDropdownSelections.length) {
-      setColumnDropdownSelections([]);
-      setPreference({
-        selectedEntityTableColumns: {
-          ...selectedEntityTableColumns,
-          [entityKey]: [],
-        },
-      });
-    } else {
-      const columns = dropdownColumnList.map((option) => option.value);
-      setColumnDropdownSelections(columns);
-      setPreference({
-        selectedEntityTableColumns: {
-          ...selectedEntityTableColumns,
-          [entityKey]: columns,
-        },
-      });
-    }
-  }, [
-    dropdownColumnList,
-    columnDropdownSelections,
-    selectedEntityTableColumns,
-    entityKey,
-    setPreference,
-  ]);
-
   // ─── Row key ──────────────────────────────────────────────────────────────
 
   const getRowKey = useCallback(
@@ -1643,33 +1542,6 @@ const TableV2 = <T extends object>(
     searchProps?.onSearch?.(value);
   };
 
-  // ─── Column state effects (identical to Table.tsx) ────────────────────────
-
-  useEffect(() => {
-    if (isCustomizeColumnEnable) {
-      const newList = getCustomizeColumnDetails<T>(
-        rest.columns,
-        rest.staticVisibleColumns
-      );
-      setDropdownColumnList((prev) =>
-        isEqual(prev, newList) ? prev : newList
-      );
-    }
-  }, [isCustomizeColumnEnable, rest.columns, rest.staticVisibleColumns]);
-
-  useEffect(() => {
-    if (isCustomizeColumnEnable) {
-      setColumnDropdownSelections(
-        selectedEntityTableColumns?.[entityKey] ?? defaultVisibleColumns ?? []
-      );
-    }
-  }, [
-    isCustomizeColumnEnable,
-    selectedEntityTableColumns,
-    entityKey,
-    defaultVisibleColumns,
-  ]);
-
   const dataSourceLength = filteredDataSource.length;
   useEffect(() => {
     if (clientPagination?.serverTotal) {
@@ -1786,13 +1658,7 @@ const TableV2 = <T extends object>(
       <TableToolbarSection
         columnCustomize={
           isCustomizeColumnEnable ? (
-            <ColumnCustomizeDropdown
-              columnDropdownSelections={columnDropdownSelections}
-              dropdownColumnList={dropdownColumnList}
-              onBulkAction={handleBulkColumnAction}
-              onMoveItem={handleMoveItem}
-              onSelect={handleColumnItemSelect}
-            />
+            <ColumnCustomizeDropdown {...customizeDropdownProps} />
           ) : null
         }
         extraTableFilters={rest.extraTableFilters}

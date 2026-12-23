@@ -36,6 +36,58 @@ describe('useUrlState', () => {
     mockSearchParams.delete('size');
   });
 
+  describe('customPropertyFilter', () => {
+    const filter = '{"query":{"bool":{"must":[]}}}';
+    const render = (enableCustomPropertyFilter?: boolean) =>
+      renderHook(
+        () => useUrlState({ filterKeys: ['tier'], enableCustomPropertyFilter }),
+        { wrapper }
+      ).result.current;
+    const updated = (current: string) =>
+      mockSetSearchParams.mock.calls[0][0](new URLSearchParams(current));
+
+    afterEach(() => mockSearchParams.delete('customPropertyFilter'));
+
+    it('should read the filter whole, commas included', () => {
+      const withComma = '{"query":{"terms":{"a":["x","y"]}}}';
+      mockSearchParams.set('customPropertyFilter', withComma);
+
+      expect(render(true).urlState.customPropertyFilter).toBe(withComma);
+    });
+
+    it('should ignore the parameter on a listing that did not opt in', () => {
+      mockSearchParams.set('customPropertyFilter', filter);
+      const { urlState, resetAll } = render();
+
+      expect(urlState).not.toHaveProperty('customPropertyFilter');
+
+      act(() => resetAll());
+
+      expect(
+        updated('customPropertyFilter=kept').get('customPropertyFilter')
+      ).toBe('kept');
+    });
+
+    it('should set the filter and return to the first page', () => {
+      const { setCustomPropertyFilter } = render(true);
+      act(() => setCustomPropertyFilter(filter));
+      const params = updated('page=4&tier=gold');
+
+      expect(params.get('customPropertyFilter')).toBe(filter);
+      expect(params.get('page')).toBe('1');
+      expect(params.get('tier')).toBe('gold');
+    });
+
+    it('should clear it with the quick filters and keep the search', () => {
+      const { resetFilters } = render(true);
+      act(() => resetFilters());
+
+      expect(
+        updated('q=a&page=2&tier=gold&customPropertyFilter=x').toString()
+      ).toBe('q=a');
+    });
+  });
+
   describe('setPageSize', () => {
     it('should set pageSize in URL when size differs from default', () => {
       const { result } = renderHook(

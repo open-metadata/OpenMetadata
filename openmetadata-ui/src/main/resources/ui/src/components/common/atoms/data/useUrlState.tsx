@@ -17,6 +17,9 @@ import { PAGE_SIZE_BASE } from '../../../../constants/constants';
 import { ExploreQuickFilterField } from '../../../Explore/ExplorePage.interface';
 import { UrlState, UrlStateConfig, UrlStateHook } from '../shared/types';
 
+// The parameter Explore uses, so the value reads the same on every page.
+const CUSTOM_PROPERTY_FILTER_KEY = 'customPropertyFilter';
+
 export const useUrlState = (
   config: UrlStateConfig & { filterConfigs?: ExploreQuickFilterField[] }
 ): UrlStateHook => {
@@ -29,6 +32,7 @@ export const useUrlState = (
     pageSizeKey = 'size',
     defaultPageSize = PAGE_SIZE_BASE,
     filterConfigs,
+    enableCustomPropertyFilter = false,
   } = config;
 
   const urlState: UrlState = useMemo(() => {
@@ -48,6 +52,10 @@ export const useUrlState = (
     return {
       searchQuery,
       filters,
+      ...(enableCustomPropertyFilter && {
+        customPropertyFilter:
+          searchParams.get(CUSTOM_PROPERTY_FILTER_KEY) ?? '',
+      }),
       currentPage,
       pageSize,
     };
@@ -58,6 +66,7 @@ export const useUrlState = (
     pageSizeKey,
     defaultPageSize,
     filterKeys,
+    enableCustomPropertyFilter,
   ]);
 
   const parsedFilters: ExploreQuickFilterField[] = useMemo(() => {
@@ -130,6 +139,15 @@ export const useUrlState = (
     [pageKey, filterKeys, updateUrlParams]
   );
 
+  const setCustomPropertyFilter = useCallback(
+    (value: string) =>
+      updateUrlParams({
+        [CUSTOM_PROPERTY_FILTER_KEY]: value || null,
+        [pageKey]: '1',
+      }),
+    [pageKey, updateUrlParams]
+  );
+
   const setCurrentPage = useCallback(
     (page: number) => {
       const updates: Record<string, string | null> = {
@@ -157,8 +175,11 @@ export const useUrlState = (
       updates[key] = null;
     });
     updates[pageKey] = null;
+    if (enableCustomPropertyFilter) {
+      updates[CUSTOM_PROPERTY_FILTER_KEY] = null;
+    }
     updateUrlParams(updates);
-  }, [filterKeys, pageKey, updateUrlParams]);
+  }, [filterKeys, pageKey, enableCustomPropertyFilter, updateUrlParams]);
 
   const resetAll = useCallback(() => {
     const updates: Record<string, string | null> = {
@@ -168,8 +189,17 @@ export const useUrlState = (
     filterKeys.forEach((key: string) => {
       updates[key] = null;
     });
+    if (enableCustomPropertyFilter) {
+      updates[CUSTOM_PROPERTY_FILTER_KEY] = null;
+    }
     updateUrlParams(updates);
-  }, [searchKey, pageKey, filterKeys, updateUrlParams]);
+  }, [
+    searchKey,
+    pageKey,
+    filterKeys,
+    enableCustomPropertyFilter,
+    updateUrlParams,
+  ]);
 
   const resetPaging = useCallback(() => {
     updateUrlParams({ [pageKey]: null, [pageSizeKey]: null });
@@ -180,6 +210,7 @@ export const useUrlState = (
     parsedFilters,
     setSearchQuery,
     setFilters,
+    setCustomPropertyFilter,
     setCurrentPage,
     setPageSize,
     resetFilters,
