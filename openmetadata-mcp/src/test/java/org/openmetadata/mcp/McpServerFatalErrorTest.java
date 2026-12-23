@@ -31,8 +31,8 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 /**
- * The SDK runs each callback on a Reactor worker, and Reactor drops a JVM-fatal error there instead
- * of failing the call. A callback that hits one must still answer the caller.
+ * Reactor does not turn a JVM-fatal error into a failed call, and on one of its workers it drops
+ * the error. A callback that hits one must still answer the caller.
  */
 class McpServerFatalErrorTest {
   private static final String TOKEN = "token";
@@ -54,7 +54,7 @@ class McpServerFatalErrorTest {
         McpTransportContext.create(
             Map.of(AuthEnrichedMcpContextExtractor.AUTHORIZATION_HEADER, TOKEN));
 
-    // How the SDK runs a sync tool; without the fix the Mono never completes and block times out.
+    // The strictest case: on a worker an unhandled fatal error never completes the Mono.
     Mono<McpSchema.CallToolResult> call =
         Mono.fromCallable(() -> server.getTool(tool).callHandler().apply(context, request))
             .subscribeOn(Schedulers.boundedElastic());

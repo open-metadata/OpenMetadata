@@ -14,6 +14,7 @@
 import { Page } from '@playwright/test';
 import { randomUUID } from 'crypto';
 import { ACTION_TIMEOUT } from '../../constant/common';
+import { migratedTo } from '../../constant/migration';
 import { EntityDataClass } from '../../support/entity/EntityDataClass';
 import { expect, test } from '../../support/fixtures/base';
 import { createNewPage, uuid } from '../../utils/common';
@@ -330,103 +331,115 @@ test.describe('Agent log stream handover to the paginated endpoint', () => {
     return mocks;
   };
 
-  test('A run that keeps streaming is never polled, and reconnects from its cursor', async ({
-    page,
-  }) => {
-    const mocks = await openAgentLogs(page, { terminal: false });
+  test(
+    'A run that keeps streaming is never polled, and reconnects from its cursor',
+    migratedTo.browser(
+      'src/pages/ServiceDetailsPage/ServiceAgentLogStream.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const mocks = await openAgentLogs(page, { terminal: false });
 
-    await test.step('Streamed frames are rendered', async () => {
-      await assertLogViewerShowsLogs(page);
-    });
-
-    await test.step('The viewer never calls the paginated endpoint', async () => {
-      // No assertion on the live dot here: this mock closes every connection
-      // without a frame saying why, so the client spends most of its time in
-      // reconnect backoff, where the reconnecting dot legitimately replaces the
-      // live one. The resumable test below covers the steady live state.
-      await expect(page.getByTestId('log-viewer-stream-error')).toBeHidden();
-
-      expect(
-        mocks.paginatedLogCalls(),
-        'the paginated log endpoint must not be called while streaming'
-      ).toBe(0);
-    });
-
-    await test.step('A dropped stream resumes from the cursor', async () => {
-      await expect
-        .poll(() => mocks.streamRequests.length, {
-          message: 'the client should reconnect after the server closes',
-          timeout: 30_000,
-        })
-        .toBeGreaterThan(1);
-
-      expect(mocks.streamRequests[1]).toContain(`after=${STREAM_CURSOR}`);
-
-      expect(
-        mocks.paginatedLogCalls(),
-        'reconnecting is not a reason to fall back to polling'
-      ).toBe(0);
-    });
-  });
-
-  test('A live run stays live while its log grows over resumed connections', async ({
-    page,
-  }) => {
-    const mocks = await openAgentLogs(page, {
-      terminal: false,
-      resumable: true,
-      lineCount: 5,
-      followUpLineCount: 3,
-    });
-
-    await test.step('The viewer reports the stream as live', async () => {
-      await assertLogViewerShowsLogs(page);
-      await expect(page.getByTestId('log-viewer-live-indicator')).toBeVisible();
-      await expect(
-        page.getByTestId('log-viewer-reconnecting-indicator')
-      ).toBeHidden();
-      await expect(page.getByTestId('log-viewer-stream-error')).toBeHidden();
-    });
-
-    await test.step('Each connection appends to the log without a reload', async () => {
-      const initialLineCount = await getLogViewerLineCount(page);
-
-      await expect
-        .poll(() => mocks.streamRequests.length, {
-          message: 'the client should resume after every idle-timeout close',
-          timeout: 15_000,
-        })
-        .toBeGreaterThanOrEqual(3);
-      await expect
-        .poll(() => getLogViewerLineCount(page))
-        .toBeGreaterThan(initialLineCount);
-    });
-
-    await test.step('Every resumed connection carries the cursor the previous one ended on', async () => {
-      const requests = [...mocks.streamRequests];
-
-      expect(requests[0]).not.toContain('after=');
-      requests.slice(1).forEach((url, index) => {
-        expect(url).toContain(`after=${resumableCursor(index + 1)}`);
+      await test.step('Streamed frames are rendered', async () => {
+        await assertLogViewerShowsLogs(page);
       });
-    });
 
-    await test.step('The stream is still live and the paginated endpoint was never polled', async () => {
-      await expect(page.getByTestId('log-viewer-live-indicator')).toBeVisible();
-      await expect(
-        page.getByTestId('log-viewer-reconnecting-indicator')
-      ).toBeHidden();
+      await test.step('The viewer never calls the paginated endpoint', async () => {
+        // No assertion on the live dot here: this mock closes every connection
+        // without a frame saying why, so the client spends most of its time in
+        // reconnect backoff, where the reconnecting dot legitimately replaces the
+        // live one. The resumable test below covers the steady live state.
+        await expect(page.getByTestId('log-viewer-stream-error')).toBeHidden();
 
-      expect(
-        mocks.paginatedLogCalls(),
-        'the paginated log endpoint must not be called while streaming'
-      ).toBe(0);
-    });
+        expect(
+          mocks.paginatedLogCalls(),
+          'the paginated log endpoint must not be called while streaming'
+        ).toBe(0);
+      });
 
-    await page.getByTestId('log-viewer-close').click();
+      await test.step('A dropped stream resumes from the cursor', async () => {
+        await expect
+          .poll(() => mocks.streamRequests.length, {
+            message: 'the client should reconnect after the server closes',
+            timeout: 30_000,
+          })
+          .toBeGreaterThan(1);
 
-    await expect(page.getByTestId('log-viewer-title')).toBeHidden();
-  });
+        expect(mocks.streamRequests[1]).toContain(`after=${STREAM_CURSOR}`);
+
+        expect(
+          mocks.paginatedLogCalls(),
+          'reconnecting is not a reason to fall back to polling'
+        ).toBe(0);
+      });
+    }
+  );
+
+  test(
+    'A live run stays live while its log grows over resumed connections',
+    migratedTo.browser(
+      'src/pages/ServiceDetailsPage/ServiceAgentLogStream.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const mocks = await openAgentLogs(page, {
+        terminal: false,
+        resumable: true,
+        lineCount: 5,
+        followUpLineCount: 3,
+      });
+
+      await test.step('The viewer reports the stream as live', async () => {
+        await assertLogViewerShowsLogs(page);
+        await expect(
+          page.getByTestId('log-viewer-live-indicator')
+        ).toBeVisible();
+        await expect(
+          page.getByTestId('log-viewer-reconnecting-indicator')
+        ).toBeHidden();
+        await expect(page.getByTestId('log-viewer-stream-error')).toBeHidden();
+      });
+
+      await test.step('Each connection appends to the log without a reload', async () => {
+        const initialLineCount = await getLogViewerLineCount(page);
+
+        await expect
+          .poll(() => mocks.streamRequests.length, {
+            message: 'the client should resume after every idle-timeout close',
+            timeout: 15_000,
+          })
+          .toBeGreaterThanOrEqual(3);
+        await expect
+          .poll(() => getLogViewerLineCount(page))
+          .toBeGreaterThan(initialLineCount);
+      });
+
+      await test.step('Every resumed connection carries the cursor the previous one ended on', async () => {
+        const requests = [...mocks.streamRequests];
+
+        expect(requests[0]).not.toContain('after=');
+        requests.slice(1).forEach((url, index) => {
+          expect(url).toContain(`after=${resumableCursor(index + 1)}`);
+        });
+      });
+
+      await test.step('The stream is still live and the paginated endpoint was never polled', async () => {
+        await expect(
+          page.getByTestId('log-viewer-live-indicator')
+        ).toBeVisible();
+        await expect(
+          page.getByTestId('log-viewer-reconnecting-indicator')
+        ).toBeHidden();
+
+        expect(
+          mocks.paginatedLogCalls(),
+          'the paginated log endpoint must not be called while streaming'
+        ).toBe(0);
+      });
+
+      await page.getByTestId('log-viewer-close').click();
+
+      await expect(page.getByTestId('log-viewer-title')).toBeHidden();
+    }
+  );
 
   test('Scrolling a live log pauses auto-follow and the toolbar toggle resumes it', async ({
     page,
@@ -580,42 +593,48 @@ test.describe('Agent log stream handover to the paginated endpoint', () => {
     });
   });
 
-  test('A finished run clears the live state and refetches the log exactly once', async ({
-    page,
-  }) => {
-    // The runFinished frame rides in the same response as the log frames, so the
-    // handover happens on the first connection. Nothing here depends on when a
-    // reconnect lands.
-    const mocks = await openAgentLogs(page, { terminal: true });
+  test(
+    'A finished run clears the live state and refetches the log exactly once',
+    migratedTo.browser(
+      'src/pages/ServiceDetailsPage/ServiceAgentLogStream.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      // The runFinished frame rides in the same response as the log frames, so the
+      // handover happens on the first connection. Nothing here depends on when a
+      // reconnect lands.
+      const mocks = await openAgentLogs(page, { terminal: true });
 
-    await test.step('The run is no longer reported as live', async () => {
-      await expect(page.getByTestId('log-viewer-live-indicator')).toBeHidden();
-      await expect(
-        page.getByTestId('log-viewer-reconnecting-indicator')
-      ).toBeHidden();
+      await test.step('The run is no longer reported as live', async () => {
+        await expect(
+          page.getByTestId('log-viewer-live-indicator')
+        ).toBeHidden();
+        await expect(
+          page.getByTestId('log-viewer-reconnecting-indicator')
+        ).toBeHidden();
 
-      // A stream that gave up for any other reason would surface here instead,
-      // and would leave the run marked live — distinguishing the two is the
-      // whole point of this test.
-      await expect(page.getByTestId('log-viewer-stream-error')).toBeHidden();
-    });
+        // A stream that gave up for any other reason would surface here instead,
+        // and would leave the run marked live — distinguishing the two is the
+        // whole point of this test.
+        await expect(page.getByTestId('log-viewer-stream-error')).toBeHidden();
+      });
 
-    await test.step('The streamed content survives the handover', async () => {
-      await assertLogViewerShowsLogs(page);
-    });
+      await test.step('The streamed content survives the handover', async () => {
+        await assertLogViewerShowsLogs(page);
+      });
 
-    await test.step('The finished run is refetched once, not polled', async () => {
-      await expect
-        .poll(() => mocks.paginatedLogCalls(), {
-          message:
-            'the terminal handover should refetch the finished log exactly once',
-        })
-        .toBe(1);
+      await test.step('The finished run is refetched once, not polled', async () => {
+        await expect
+          .poll(() => mocks.paginatedLogCalls(), {
+            message:
+              'the terminal handover should refetch the finished log exactly once',
+          })
+          .toBe(1);
 
-      // The stream replaced polling; a terminal frame must not bring it back.
-      await expect
-        .poll(() => mocks.paginatedLogCalls(), { timeout: 12_000 })
-        .toBe(1);
-    });
-  });
+        // The stream replaced polling; a terminal frame must not bring it back.
+        await expect
+          .poll(() => mocks.paginatedLogCalls(), { timeout: 12_000 })
+          .toBe(1);
+      });
+    }
+  );
 });

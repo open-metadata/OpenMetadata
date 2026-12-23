@@ -12,9 +12,11 @@
  */
 
 import { Button, Divider } from '@openmetadata/ui-core-components';
-import React from 'react';
+import React, { useContext } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useWorkflowModeContext } from '../../../../contexts/WorkflowModeContext';
+import { FormFooterSlotContext } from './FormFooterSlot';
 
 interface FormActionButtonsProps {
   onCancel: () => void;
@@ -59,6 +61,21 @@ const SaveButton: React.FC<SaveButtonProps> = ({
   );
 };
 
+// Inside the node drawer the buttons go to its fixed footer; elsewhere they
+// sit below the form.
+const FormActionsPlacement = ({ children }: { children: React.ReactNode }) => {
+  const footerSlot = useContext(FormFooterSlotContext);
+
+  return footerSlot ? (
+    createPortal(children, footerSlot)
+  ) : (
+    <div>
+      <Divider orientation="horizontal" />
+      <div className="tw:mr-4 tw:my-4">{children}</div>
+    </div>
+  );
+};
+
 export const FormActionButtons: React.FC<FormActionButtonsProps> = ({
   onCancel,
   onSave,
@@ -81,9 +98,8 @@ export const FormActionButtons: React.FC<FormActionButtonsProps> = ({
   const effectiveDeleteLabel = deleteLabel ?? t('label.delete-node');
 
   return (
-    <div>
-      <Divider orientation="horizontal" />
-      <div className="tw:flex tw:justify-between tw:items-center tw:mr-4 tw:my-4">
+    <FormActionsPlacement>
+      <div className="tw:flex tw:w-full tw:justify-between tw:items-center">
         {shouldShowDelete ? (
           <Button
             color="tertiary-destructive"
@@ -114,6 +130,6 @@ export const FormActionButtons: React.FC<FormActionButtonsProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </FormActionsPlacement>
   );
 };

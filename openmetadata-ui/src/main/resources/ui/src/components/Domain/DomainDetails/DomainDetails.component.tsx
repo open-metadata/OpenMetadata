@@ -53,7 +53,7 @@ import { ResourceEntity } from '../../../enums/permissions.enum';
 import { SearchIndex } from '../../../enums/search.enum';
 import { CreateDataProduct } from '../../../generated/api/domains/createDataProduct';
 import { CreateDomain } from '../../../generated/api/domains/createDomain';
-import { Domain } from '../../../generated/entity/domains/domain';
+import { Domain, EntityStatus } from '../../../generated/entity/domains/domain';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { ChangeDescription } from '../../../generated/entity/type';
 import { PageType } from '../../../generated/system/ui/page';
@@ -990,23 +990,31 @@ const DomainDetails = ({
 
   // A domain's lifecycle stage reads next to its name, as a data product's does; a lifecycle
   // playbook that takes requests shows it even where the domain runs no approval workflow.
-  const statusBadge =
-    (entityUtilClassBase.shouldShowEntityStatus(EntityType.DOMAIN) ||
-      hasLifecycleRequests(lifecycleRequests)) &&
-    domain.entityStatus ? (
-      // ml-2 restores the 12px gap after the copy/learning group's 4px.
-      <Box className="tw:ml-2">
-        <EntityStatusBadge
-          entityId={domain.id}
-          entityType={EntityType.DOMAIN}
-          fqn={domain.fullyQualifiedName}
-          requestTaskId={lifecycleRequests.pending?.taskId}
-          requestedStage={lifecycleRequests.pending?.stage}
-          showDivider={false}
-          status={domain.entityStatus}
-        />
-      </Box>
-    ) : null;
+  // A domain stored before the lifecycle feature carries no `entityStatus` (the API omits
+  // null via @JsonInclude(NON_NULL), and there is no backfill migration), so fall back to
+  // `Unprocessed` — mirroring DataProductsDetailsPage — otherwise the `hasLifecycleRequests`
+  // branch is defeated and the pending-request pill never renders for a stageless domain.
+  // `EntityStatusBadge` renders the pending pill alone when the stage is `Unprocessed`, so
+  // the resolved value is always truthy and needs no extra `&&` guard.
+  const entityStatus = domain.entityStatus ?? EntityStatus.Unprocessed;
+  const shouldShowStatus =
+    entityUtilClassBase.shouldShowEntityStatus(EntityType.DOMAIN) ||
+    hasLifecycleRequests(lifecycleRequests);
+
+  const statusBadge = shouldShowStatus ? (
+    // ml-2 restores the 12px gap after the copy/learning group's 4px.
+    <Box className="tw:ml-2">
+      <EntityStatusBadge
+        entityId={domain.id}
+        entityType={EntityType.DOMAIN}
+        fqn={domain.fullyQualifiedName}
+        requestTaskId={lifecycleRequests.pending?.taskId}
+        requestedStage={lifecycleRequests.pending?.stage}
+        showDivider={false}
+        status={entityStatus}
+      />
+    </Box>
+  ) : null;
 
   if (isLoading) {
     return <Loader />;

@@ -86,6 +86,8 @@ class McpServerInfo:
     tools: list[dict[str, Any]] = field(default_factory=list)
     resources: list[dict[str, Any]] = field(default_factory=list)
     prompts: list[dict[str, Any]] = field(default_factory=list)
+    # What the server answered for. An empty list it returned differs from one it failed to return.
+    listed: set[str] = field(default_factory=set)
 
 
 class McpProtocolError(Exception):
@@ -189,18 +191,21 @@ class McpClient:
         """List all tools available on the MCP server"""
         tools = self._list("tools")
         self.server_config.tools = tools
+        self.server_config.listed.add("tools")
         return tools
 
     def list_resources(self) -> list[dict[str, Any]]:
         """List all resources available on the MCP server"""
         resources = self._list("resources")
         self.server_config.resources = resources
+        self.server_config.listed.add("resources")
         return resources
 
     def list_prompts(self) -> list[dict[str, Any]]:
         """List all prompts available on the MCP server"""
         prompts = self._list("prompts")
         self.server_config.prompts = prompts
+        self.server_config.listed.add("prompts")
         return prompts
 
     def _list(self, kind: str) -> list[dict[str, Any]]:

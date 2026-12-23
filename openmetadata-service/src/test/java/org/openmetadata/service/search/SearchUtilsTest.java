@@ -1047,7 +1047,7 @@ class SearchUtilsTest {
   // mis-matched (operators interpreted) or rejected the whole _search request
   // (unbalanced/dangling regexp). These tests pin the fix: every
   // metacharacter is escaped, the result compiles (JDK Pattern as a faithful
-  // proxy for Lucene's regexp engine — same as ColumnAggregatorTest), and the
+  // proxy for Lucene's regexp engine), and the
   // escaped regexp matches only the literal value.
   // ===========================================================================
 

@@ -84,7 +84,12 @@ import { Suggestion, SuggestionType } from '../../../types/taskSuggestion';
 import { getLayoutGutter } from '../../../utils/common/layout.utils';
 import { getBulkEditButton } from '../../../utils/EntityBulkEdit/EntityBulkEditUtils';
 import { getFrequentlyJoinedColumns } from '../../../utils/EntityColumnUtils';
-import { getEntityName } from '../../../utils/EntityNameUtils';
+import {
+  getColumnDisplayName,
+  getEntityName,
+  getReadableColumnName,
+  hasDistinctDisplayName,
+} from '../../../utils/EntityNameUtils';
 import { getEntityBulkEditPath } from '../../../utils/EntityPureUtils';
 import {
   highlightSearchArrayElement,
@@ -862,19 +867,22 @@ const SchemaTable = () => {
 
   const renderDisplayName = useCallback(
     (name: Column['name'], record: Column) => {
-      const hasDisplayName = !isEmpty(record.displayName);
+      const readableName = getReadableColumnName(name);
+      const showDisplayName = hasDistinctDisplayName({
+        displayName: record.displayName,
+        name: readableName,
+      });
       const primaryLabelClassName =
         'm-b-0 d-block break-word cursor-pointer text-link-color';
-      // The display name leads when set; the column name stays as a secondary line.
       const nameLabel = (
         <Typography
           className={
-            hasDisplayName ? 'm-b-0 d-block break-word' : primaryLabelClassName
+            showDisplayName ? 'm-b-0 d-block break-word' : primaryLabelClassName
           }
-          color={hasDisplayName ? 'secondary' : undefined}
+          color={showDisplayName ? 'secondary' : undefined}
           data-testid="column-name"
-          size={hasDisplayName ? 'text-xs' : undefined}>
-          {renderHighlightedText(highlightSearchText(name, searchText))}
+          size={showDisplayName ? 'text-xs' : undefined}>
+          {renderHighlightedText(highlightSearchText(readableName, searchText))}
         </Typography>
       );
 
@@ -887,7 +895,7 @@ const SchemaTable = () => {
                 columnConstraint: record.constraint,
                 tableConstraints,
               })}
-              {hasDisplayName ? (
+              {showDisplayName ? (
                 <Typography
                   className={primaryLabelClassName}
                   data-testid="column-display-name">
@@ -924,7 +932,7 @@ const SchemaTable = () => {
               )}
             </div>
           </div>
-          {hasDisplayName ? nameLabel : null}
+          {showDisplayName ? nameLabel : null}
         </div>
       );
     },
@@ -1267,7 +1275,7 @@ const SchemaTable = () => {
           <ModalWithMarkdownEditor
             header={`${t('label.edit-entity', {
               entity: t('label.column'),
-            })}: "${getEntityName(editColumn)}"`}
+            })}: "${getColumnDisplayName(editColumn)}"`}
             placeholder={t('message.enter-column-description')}
             value={editColumn.description as string}
             visible={Boolean(editColumn)}
@@ -1282,7 +1290,7 @@ const SchemaTable = () => {
           entity={editColumnDisplayName}
           title={`${t('label.edit-entity', {
             entity: t('label.column'),
-          })}: "${editColumnDisplayName?.name}"`}
+          })}: "${getReadableColumnName(editColumnDisplayName?.name)}"`}
           visible={Boolean(editColumnDisplayName)}
           onCancel={() => setEditColumnDisplayName(undefined)}
           onSave={handleEditColumnData}

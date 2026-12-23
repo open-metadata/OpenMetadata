@@ -168,82 +168,77 @@ test.describe('Container entity specific tests ', () => {
     }
   );
 
-  test(
-    'expand / collapse should not appear after updating nested fields for container',
-    migratedTo.browser(BROWSER_TEST),
-    async ({ page, browser }) => {
-      const { apiContext, afterAction: afterSetup } =
-        await getDefaultAdminAPIContext(browser);
-      const nestedContainer = new ContainerClass();
-      const structColName = `struct_col_${uuid()}`;
-      const nestedFieldName = `nested_field_${uuid()}`;
+  test('expand / collapse should not appear after updating nested fields for container', async ({
+    page,
+    browser,
+  }) => {
+    const { apiContext, afterAction: afterSetup } =
+      await getDefaultAdminAPIContext(browser);
+    const nestedContainer = new ContainerClass();
+    const structColName = `struct_col_${uuid()}`;
+    const nestedFieldName = `nested_field_${uuid()}`;
 
-      nestedContainer.entity.dataModel.columns = [
-        {
-          name: structColName,
-          dataType: DataType.Struct,
-          dataTypeDisplay: 'struct',
-          description: 'A struct column with nested fields.',
-          tags: [],
-          ordinalPosition: 1,
-          children: [
-            {
-              name: nestedFieldName,
-              dataType: DataType.Varchar,
-              dataLength: 100,
-              dataTypeDisplay: 'varchar',
-              description: 'A nested field inside the struct.',
-              tags: [],
-              ordinalPosition: 1,
-            },
-          ],
-        },
-      ];
+    nestedContainer.entity.dataModel.columns = [
+      {
+        name: structColName,
+        dataType: DataType.Struct,
+        dataTypeDisplay: 'struct',
+        description: 'A struct column with nested fields.',
+        tags: [],
+        ordinalPosition: 1,
+        children: [
+          {
+            name: nestedFieldName,
+            dataType: DataType.Varchar,
+            dataLength: 100,
+            dataTypeDisplay: 'varchar',
+            description: 'A nested field inside the struct.',
+            tags: [],
+            ordinalPosition: 1,
+          },
+        ],
+      },
+    ];
 
-      await nestedContainer.create(apiContext);
-      await afterSetup();
+    await nestedContainer.create(apiContext);
+    await afterSetup();
 
-      await redirectToHomePage(page);
-      await nestedContainer.visitEntityPage(page);
-      await waitForAllLoadersToDisappear(page);
+    await redirectToHomePage(page);
+    await nestedContainer.visitEntityPage(page);
+    await waitForAllLoadersToDisappear(page);
 
-      const structRowId =
-        nestedContainer.entityResponseData.dataModel?.columns?.[0]
-          .fullyQualifiedName ?? '';
-      const nestedRowId =
-        nestedContainer.entityResponseData.dataModel?.columns?.[0]
-          ?.children?.[0].fullyQualifiedName ?? '';
+    const structRowId =
+      nestedContainer.entityResponseData.dataModel?.columns?.[0]
+        .fullyQualifiedName ?? '';
+    const nestedRowId =
+      nestedContainer.entityResponseData.dataModel?.columns?.[0]?.children?.[0]
+        .fullyQualifiedName ?? '';
 
-      // Expand the struct column to reveal the child row
-      await page
-        .locator(`[data-row-key="${structRowId}"]`)
-        .getByTestId('expand-icon')
-        .click();
-      await expect(
-        page.locator(`[data-row-key="${nestedRowId}"]`)
-      ).toBeVisible();
+    // Expand the struct column to reveal the child row
+    await page
+      .locator(`[data-row-key="${structRowId}"]`)
+      .getByTestId('expand-icon')
+      .click();
+    await expect(page.locator(`[data-row-key="${nestedRowId}"]`)).toBeVisible();
 
-      await assignTagToChildren({
-        page,
-        tag: 'PersonalData.Personal',
-        rowId: nestedRowId,
-        entityEndpoint: 'containers',
-      });
+    await assignTagToChildren({
+      page,
+      tag: 'PersonalData.Personal',
+      rowId: nestedRowId,
+      entityEndpoint: 'containers',
+    });
 
-      await expect(
-        page
-          .locator(`[data-row-key="${nestedRowId}"]`)
-          .getByTestId('expand-icon')
-      ).not.toBeVisible();
+    await expect(
+      page.locator(`[data-row-key="${nestedRowId}"]`).getByTestId('expand-icon')
+    ).not.toBeVisible();
 
-      await removeTagsFromChildren({
-        page,
-        tags: ['PersonalData.Personal'],
-        rowId: nestedRowId,
-        entityEndpoint: 'containers',
-      });
-    }
-  );
+    await removeTagsFromChildren({
+      page,
+      tags: ['PersonalData.Personal'],
+      rowId: nestedRowId,
+      entityEndpoint: 'containers',
+    });
+  });
 
   test(
     'Copy column link button should copy the column URL to clipboard',

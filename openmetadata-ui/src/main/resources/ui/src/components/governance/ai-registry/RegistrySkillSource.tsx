@@ -233,6 +233,7 @@ export default function RegistrySkillSource({
               disabled={disabled}
               field={field}
               key={field.path}
+              type="aiSkill"
             />
           ))}
         </div>
