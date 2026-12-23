@@ -148,16 +148,22 @@ public class StaleIncidentStatusIT {
     Table table = createTable(ns, "listing");
     TestCase kept = createTestCase(table, "keptCase_" + ns.uniqueShortId());
     TestCase orphaned = createTestCase(table, "orphanedCase_" + ns.uniqueShortId());
-    TestCaseResolutionStatus keptIncident = createIncidentRecord(kept);
+    TestCaseResolutionStatus older = createIncidentRecord(kept);
     TestCaseResolutionStatus orphan = createIncidentRecord(orphaned);
+    TestCase keptToo = createTestCase(table, "keptTooCase_" + ns.uniqueShortId());
+    TestCaseResolutionStatus newer = createIncidentRecord(keptToo);
+    Set<String> healthy = Set.of(older.getId().toString(), newer.getId().toString());
+    Set<String> all = new HashSet<>(healthy);
+    all.add(orphan.getId().toString());
+    assertEquals(all, listedIncidentIds(table, older, newer));
+
     orphanResolutionStatusRows(orphan.getStateId());
 
-    assertEquals(Set.of(keptIncident.getId().toString()), listedIncidentIds(kept, keptIncident));
-    assertEquals(Set.of(), listedIncidentIds(orphaned, orphan));
+    assertEquals(healthy, listedIncidentIds(table, older, newer));
   }
 
-  private Set<String> listedIncidentIds(TestCase testCase, TestCaseResolutionStatus incident)
-      throws Exception {
+  private Set<String> listedIncidentIds(
+      Table table, TestCaseResolutionStatus first, TestCaseResolutionStatus last) throws Exception {
     String response =
         SdkClients.adminClient()
             .getHttpClient()
@@ -166,9 +172,9 @@ public class StaleIncidentStatusIT {
                 "/v1/dataQuality/testCases/testCaseIncidentStatus",
                 null,
                 RequestOptions.builder()
-                    .queryParam("testCaseFQN", testCase.getFullyQualifiedName())
-                    .queryParam("startTs", String.valueOf(incident.getTimestamp()))
-                    .queryParam("endTs", String.valueOf(incident.getTimestamp()))
+                    .queryParam("originEntityFQN", table.getFullyQualifiedName())
+                    .queryParam("startTs", String.valueOf(first.getTimestamp()))
+                    .queryParam("endTs", String.valueOf(last.getTimestamp()))
                     .build());
     Set<String> ids = new HashSet<>();
     readData(response).forEach(row -> ids.add(row.get("id").asText()));

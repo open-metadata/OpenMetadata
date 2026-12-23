@@ -1421,11 +1421,18 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
   }
 
   /**
-   * Incidents go in the transaction that deletes their test case, so none is left without it
-   * (ADR:2026-12-23-a-test-case-and-its-incidents-are-deleted-in-one-transaction).
+   * Deletes the incidents here because this hook runs in the transaction that deletes the test
+   * cases, single or cascade, while their links still exist, so no incident is left without its
+   * test case (ADR:2026-12-23-a-test-case-and-its-incidents-are-deleted-in-one-transaction). A
+   * retry runs it again, so the search cleanup waits for the commit.
    */
   @Override
-  protected void deleteOwnedRows(List<TestCase> testCases) {
+  protected void lockRowsForDelete(List<TestCase> testCases) {
+    super.lockRowsForDelete(testCases);
+    deleteIncidents(testCases);
+  }
+
+  private void deleteIncidents(List<TestCase> testCases) {
     final List<String> testCaseFQNs = fullyQualifiedNames(testCases);
     final var statusDAO = daoCollection.testCaseResolutionStatusTimeSeriesDao();
     // Parent links retain stable ownership after a test moves; the summary's latestRecordId
