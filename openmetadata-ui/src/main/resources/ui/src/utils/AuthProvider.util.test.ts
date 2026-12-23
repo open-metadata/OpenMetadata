@@ -20,8 +20,8 @@ import { AuthProvider } from '../generated/settings/settings';
 import {
   getAuthConfig,
   getUserManagerConfig,
-  isRefreshableAuthError,
   isPasswordProvider,
+  isRefreshableAuthError,
   isServerDrivenLogin,
   validateAuthFieldsDetailed,
 } from './AuthProvider.util';
