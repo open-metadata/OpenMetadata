@@ -121,6 +121,25 @@ describe('usePersonaCustomizeStore', () => {
     expect(selectIsDirty(store())).toBe(true);
   });
 
+  it('reloads the open editors only for what someone else saved', () => {
+    const { revision } = store();
+    store().updateDraft(() => edited);
+    store().markSaved(edited, edited);
+
+    expect(store().revision).toBe(revision);
+
+    store().markSaved(saved, edited, true);
+
+    expect(store().revision).toBe(revision + 1);
+  });
+
+  it('ignores a save that finishes after another persona was opened', () => {
+    const late = { ...edited, fullyQualifiedName: 'persona.other' };
+    store().markSaved(late, edited);
+
+    expect(store().savedDocument).toBe(saved);
+  });
+
   it('ignores edits while no persona is open', () => {
     store().stop();
     store().updateDraft(() => edited);

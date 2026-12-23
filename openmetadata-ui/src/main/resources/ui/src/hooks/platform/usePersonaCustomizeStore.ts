@@ -42,10 +42,15 @@ interface PersonaCustomizeStore extends PersonaCustomizeState {
   replaceDraft: (update: (draft: Document) => Document) => void;
   discard: () => void;
   /**
-   * `document` is what is stored after saving `sentDraft`, with what others saved
-   * merged in. Edits made during the save stay in the draft.
+   * `document` is what is stored after saving `sentDraft`. Edits made during the
+   * save stay in the draft. `hasOthersChanges` says that it also holds what
+   * someone else saved, which the open editors then have to load.
    */
-  markSaved: (document: Document, sentDraft: Document) => void;
+  markSaved: (
+    document: Document,
+    sentDraft: Document,
+    hasOthersChanges?: boolean
+  ) => void;
   stop: () => void;
 }
 
@@ -104,17 +109,26 @@ export const usePersonaCustomizeStore = create<PersonaCustomizeStore>()(
         draftDocument: savedDocument,
         revision: revision + 1,
       })),
-    markSaved: (document, sentDraft) =>
-      set(({ draftDocument, revision }) => ({
-        savedDocument: document,
-        draftDocument:
-          !draftDocument || draftDocument === sentDraft
-            ? document
-            : rebasePersonaDocument(sentDraft, draftDocument, document),
-        revision: hasSameLayoutData(document, sentDraft)
-          ? revision
-          : revision + 1,
-      })),
+    markSaved: (document, sentDraft, hasOthersChanges = false) =>
+      set(({ savedDocument, draftDocument, revision }) => {
+        // Another persona was opened, or the mode closed, during the save.
+        if (
+          !savedDocument ||
+          !draftDocument ||
+          savedDocument.fullyQualifiedName !== document.fullyQualifiedName
+        ) {
+          return {};
+        }
+
+        return {
+          savedDocument: document,
+          draftDocument:
+            draftDocument === sentDraft
+              ? document
+              : rebasePersonaDocument(sentDraft, draftDocument, document),
+          revision: hasOthersChanges ? revision + 1 : revision,
+        };
+      }),
     stop: () => set(INITIAL_STATE),
   })
 );

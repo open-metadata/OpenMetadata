@@ -123,7 +123,11 @@ const PersonaCustomizeApp = () => {
       const saved = await savePersonaDocument(latest, (document) => {
         document.data = mergedData;
       });
-      markSaved(saved, draftDocument);
+      markSaved(
+        saved,
+        draftDocument,
+        !hasSameLayoutData(savedDocument, latest)
+      );
       // Members' pages read this cache slot; the live sidebar listens instead.
       queryClient.setQueryData(
         docStoreQueryKey(saved.fullyQualifiedName ?? ''),
@@ -167,11 +171,15 @@ const PersonaCustomizeApp = () => {
     [data, draftDocument, detailsType]
   );
 
+  const returnToPersona = () => {
+    setHash('personas', encodeURIComponent(personaFqn));
+    openPersonalSpace('profile');
+  };
+
   const handleClose = () =>
     runGuarded(() => {
       stop();
-      setHash('personas', encodeURIComponent(personaFqn));
-      openPersonalSpace('profile');
+      returnToPersona();
     });
 
   if (isError) {
@@ -183,7 +191,8 @@ const PersonaCustomizeApp = () => {
               key: 'close',
               label: t('label.close'),
               color: 'secondary',
-              onPress: handleClose,
+              // Unsaved edits are kept, as with Back.
+              onPress: returnToPersona,
             },
             {
               key: 'reload',

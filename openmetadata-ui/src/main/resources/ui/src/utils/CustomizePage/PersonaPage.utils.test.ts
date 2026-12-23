@@ -137,6 +137,46 @@ describe('rebasePersonaDocument', () => {
     ],
   });
 
+  it.each([
+    ['both add a first view', undefined, { domains: PageViewMode.Tree }],
+    ['one clears a view', { domains: PageViewMode.Tree }, undefined],
+  ])('keeps a list view saved meanwhile when %s', (_, before, after) => {
+    const withViews = (defaultViewModes?: object) =>
+      withData({
+        pages: [],
+        personaPreferences: defaultViewModes
+          ? [{ personaId: 'p1', personaName: 'steward', defaultViewModes }]
+          : [],
+      });
+    const theirs = { dataProducts: PageViewMode.Card };
+
+    expect(
+      rebasePersonaDocument(
+        withViews(before),
+        withViews(after),
+        withViews({ ...before, ...theirs })
+      ).data.personaPreferences
+    ).toEqual([
+      expect.objectContaining({ defaultViewModes: { ...after, ...theirs } }),
+    ]);
+  });
+
+  it('does not take unset keys or invalid pages for edits', () => {
+    const draft = withData({
+      ...base.data,
+      pages: [{ ...tablePage, layout: undefined }, dashboardPage],
+    });
+    const theirs = { ...tablePage, tabs: [] };
+
+    expect(
+      rebasePersonaDocument(
+        base,
+        draft,
+        withData({ ...base.data, pages: [null, theirs, dashboardPage] })
+      ).data.pages
+    ).toEqual([theirs, dashboardPage]);
+  });
+
   it('keeps both the edits and what was saved meanwhile', () => {
     const landingPage = { pageType: PageType.LandingPage, layout: [] };
     const draft = withData({

@@ -474,7 +474,10 @@ describe('PersonaCustomizeApp', () => {
     expect(updateDocument).not.toHaveBeenCalled();
   });
 
-  it('offers a retry when the layout cannot be read', async () => {
+  it('offers a retry when the layout cannot be read, and keeps unsaved edits on close', async () => {
+    usePersonaCustomizeStore.getState().start(persona, layoutDocument, true);
+    mockEditPage(PageType.Domain);
+    const { draftDocument } = usePersonaCustomizeStore.getState();
     (getDocumentByFQN as jest.Mock).mockRejectedValue({
       response: { status: 500 },
     });
@@ -488,5 +491,8 @@ describe('PersonaCustomizeApp', () => {
     await flush();
 
     expect(window.location.hash).toBe('#personas/steward');
+    expect(usePersonaCustomizeStore.getState().draftDocument).toBe(
+      draftDocument
+    );
   });
 });

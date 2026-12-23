@@ -15,20 +15,19 @@ import { queryOptions } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { ClientErrors } from '../../../../enums/Axios.enum';
 import { Document } from '../../../../generated/entity/docStore/document';
+import { getDocumentByFQN } from '../../../../rest/DocStoreAPI';
 import { getPersonaByName } from '../../../../rest/PersonaAPI';
-import {
-  docStoreQueryFn,
-  personaDocFqn,
-} from '../../../../rest/queries/docStoreQuery';
+import { personaDocFqn } from '../../../../rest/queries/docStoreQuery';
+import { normalizePersonaDocument } from '../../../../utils/CustomizePage/PersonaPage.utils';
 import { prebuiltLayoutFqn } from '../../../discovery/personal-space/Profile/tabs/personas/prebuiltPersona.utils';
 import { getEmptyPersonaDocument } from './personaCustomizeApp.utils';
 
-/** The document, or null when none is stored; any other failure is thrown. */
+/** The document as stored, or null when there is none; other failures are thrown. */
 export const getDocumentIfStored = async (
   fqn: string
 ): Promise<Document | null> => {
   try {
-    return await docStoreQueryFn(fqn)();
+    return await getDocumentByFQN(fqn);
   } catch (error) {
     if ((error as AxiosError).response?.status === ClientErrors.NOT_FOUND) {
       return null;
@@ -56,7 +55,9 @@ export const personaCustomizeQuery = (personaFqn: string) =>
       return {
         persona,
         shippedDocument,
-        document: document ?? getEmptyPersonaDocument(persona),
+        document: document
+          ? normalizePersonaDocument(document)
+          : getEmptyPersonaDocument(persona),
       };
     },
     enabled: Boolean(personaFqn),

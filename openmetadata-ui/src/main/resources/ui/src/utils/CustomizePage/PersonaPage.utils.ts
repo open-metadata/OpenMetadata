@@ -127,35 +127,57 @@ export const hasSameLayoutData = (first?: Document, second?: Document) =>
 
 type LayoutPart = Record<string, unknown>;
 
+/**
+ * With `isSparse`, a missing part is the same as an empty one, so both sides can
+ * add to it. Without it, a missing part is one that was removed, such as a page.
+ */
 const mergePart = (
   base: unknown,
   changed: unknown,
-  latest: unknown
+  latest: unknown,
+  isSparse = false
 ): unknown => {
   if (isEqual(base, changed)) {
     return latest;
   }
-  if (![base, changed, latest].every(isPlainObject)) {
+  const parts = [base, changed, latest].map((part) =>
+    isSparse ? part ?? {} : part
+  );
+  if (!parts.every(isPlainObject)) {
     return changed;
   }
-  const [from, to, onto] = [base, changed, latest] as LayoutPart[];
-
-  return omitBy(
+  const [from, to, onto] = parts as LayoutPart[];
+  const merged = omitBy(
     mapValues({ ...onto, ...from, ...to }, (_, key) =>
-      mergePart(from[key], to[key], onto[key])
+      mergePart(
+        from[key],
+        to[key],
+        onto[key],
+        isSparse || key === 'personaPreferences'
+      )
     ),
     isUndefined
   );
+
+  return isSparse && isEmpty(merged) ? undefined : merged;
 };
 
-const toKeyedData = ({ data }: Document): LayoutPart => ({
-  ...data,
-  pages: keyBy(data?.pages as Page[] | undefined, 'pageType'),
-  personaPreferences: keyBy(
-    data?.personaPreferences as PersonaPreferences[] | undefined,
-    'personaId'
-  ),
-});
+const toKeyedData = (document: Document): LayoutPart => {
+  // The editors leave `undefined` keys that are gone once stored; without this
+  // they would count as edits.
+  const data: Document['data'] = JSON.parse(
+    JSON.stringify(normalizePersonaDocument(document).data ?? {})
+  );
+
+  return {
+    ...data,
+    pages: keyBy(data.pages as Page[] | undefined, 'pageType'),
+    personaPreferences: keyBy(
+      data.personaPreferences as PersonaPreferences[] | undefined,
+      'personaId'
+    ),
+  };
+};
 
 /**
  * Carries the edits made between `base` and `draft` over to `latest`, so saving
