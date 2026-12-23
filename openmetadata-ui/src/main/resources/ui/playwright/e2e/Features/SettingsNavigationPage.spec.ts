@@ -285,8 +285,11 @@ test.describe.serial('Settings Navigation Page Tests', () => {
       await expect.poll(isDataQualityBelowIncidentManager).toBe(true);
     } finally {
       const { apiContext, afterAction } = await getApiContext(page);
-      await deletePersonaDocument(apiContext, persona);
-      await afterAction();
+      try {
+        await deletePersonaDocument(apiContext, persona);
+      } finally {
+        await afterAction();
+      }
     }
   });
 

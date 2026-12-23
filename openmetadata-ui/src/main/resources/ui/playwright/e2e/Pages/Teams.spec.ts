@@ -618,8 +618,8 @@ test.describe('Teams Page', () => {
         page.locator(`[data-row-key="${userName.toLowerCase()}"]`)
       ).not.toBeVisible();
     } finally {
-      await table1.delete(apiContext);
-      await team1.delete(apiContext);
+      await table1.delete(apiContext).catch(() => undefined);
+      await team1.delete(apiContext).catch(() => undefined);
       await afterAction();
     }
   });

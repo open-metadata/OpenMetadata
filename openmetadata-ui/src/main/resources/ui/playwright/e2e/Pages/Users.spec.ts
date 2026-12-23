@@ -187,10 +187,13 @@ test.afterAll(
   async ({ browser }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
-    await persona1.delete(apiContext);
-    await persona2.delete(apiContext);
-    await user2.delete(apiContext);
-    await afterAction();
+    try {
+      await persona1.delete(apiContext).catch(() => undefined);
+      await persona2.delete(apiContext).catch(() => undefined);
+      await user2.delete(apiContext).catch(() => undefined);
+    } finally {
+      await afterAction();
+    }
   }
 );
 
