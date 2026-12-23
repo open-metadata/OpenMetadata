@@ -12,11 +12,7 @@
  */
 
 import { ActivityFeedTabs } from '../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.interface';
-import {
-  PLACEHOLDER_ROUTE_ENTITY_TYPE,
-  PLACEHOLDER_ROUTE_FQN,
-  ROUTES,
-} from '../constants/constants';
+import { ROUTES } from '../constants/constants';
 import { EntityTabs, EntityType } from '../enums/entity.enum';
 import { TestCasePageTabs } from '../enums/TestSuite.enum';
 import { TaskType } from '../generated/entity/tasks/task';
@@ -188,46 +184,6 @@ export const isAllowedDecider = (
 ) =>
   !isDecidedByAssignees(task) ||
   (task.assignees ?? []).some((assignee) => currentUserIds.has(assignee.id));
-
-export const getRequestTagsPath = (
-  entityType: string,
-  entityFqn: string,
-  field?: string,
-  value?: string
-) => {
-  let pathname = ROUTES.REQUEST_TAGS;
-  pathname = pathname
-    .replace(PLACEHOLDER_ROUTE_ENTITY_TYPE, entityType)
-    .replace(PLACEHOLDER_ROUTE_FQN, getEncodedFqn(entityFqn));
-  const searchParams = new URLSearchParams();
-
-  if (field !== undefined && value !== undefined) {
-    searchParams.append('field', field);
-    searchParams.append('value', value);
-  }
-
-  return { pathname, search: searchParams.toString() };
-};
-
-export const getUpdateTagsPath = (
-  entityType: string,
-  entityFqn: string,
-  field?: string,
-  value?: string
-) => {
-  let pathname = ROUTES.UPDATE_TAGS;
-  pathname = pathname
-    .replace(PLACEHOLDER_ROUTE_ENTITY_TYPE, entityType)
-    .replace(PLACEHOLDER_ROUTE_FQN, getEncodedFqn(entityFqn));
-  const searchParams = new URLSearchParams();
-
-  if (field !== undefined && value !== undefined) {
-    searchParams.append('field', field);
-    searchParams.append('value', value);
-  }
-
-  return { pathname, search: searchParams.toString() };
-};
 
 /**
  * A task path (`getEntityTasksPath`, `getTaskDetailPathFromTask`,

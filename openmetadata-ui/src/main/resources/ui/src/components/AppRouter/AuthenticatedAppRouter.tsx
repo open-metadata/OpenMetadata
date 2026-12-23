@@ -233,16 +233,6 @@ const TaskDetailsPage = withPageSuspenseFallback(
   )
 );
 
-const RequestTagsPage = withPageSuspenseFallback(
-  React.lazy(
-    () => import('../../pages/TasksPage/RequestTagPage/RequestTagPage')
-  )
-);
-
-const UpdateTagsPage = withPageSuspenseFallback(
-  React.lazy(() => import('../../pages/TasksPage/UpdateTagPage/UpdateTagPage'))
-);
-
 const DataInsightPage = withPageSuspenseFallback(
   React.lazy(
     () => import('../../pages/DataInsightPage/DataInsightPage.component')
@@ -532,20 +522,6 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
       />
       <Route element={<BotDetailsPage />} path={ROUTES.BOTS_PROFILE} />
       <Route element={<TaskDetailsPage />} path={ROUTES.TASK_DETAIL} />
-      <Route
-        element={<RequestTagsPage pageTitle={t('label.request-tag-plural')} />}
-        path={ROUTES.REQUEST_TAGS}
-      />
-      <Route
-        element={
-          <UpdateTagsPage
-            pageTitle={t('label.update-entity', {
-              entity: t('label.tag'),
-            })}
-          />
-        }
-        path={ROUTES.UPDATE_TAGS}
-      />
       <Route
         element={<TestSuiteDetailsPage />}
         path={ROUTES.TEST_SUITES_WITH_FQN}

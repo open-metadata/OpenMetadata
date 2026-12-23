@@ -21,7 +21,6 @@ import { TagClass } from '../../support/tag/TagClass';
 import { UserClass } from '../../support/user/UserClass';
 import {
   clickIgnoringToasts,
-  clickOutside,
   createNewPage,
   fillDescriptionBox,
   getDescriptionBox,
@@ -39,10 +38,12 @@ import {
 import { clickBreadcrumbAncestor } from '../../utils/headerBreadcrumbUtils';
 import { sidebarClick } from '../../utils/sidebar';
 import { addTagToTableColumn, submitForm, validateForm } from '../../utils/tag';
+import { waitForTaskResolveResponse } from '../../utils/task';
 import {
-  waitForTaskCreateResponse,
-  waitForTaskResolveResponse,
-} from '../../utils/task';
+  createTagTaskFromDrawer,
+  openEntityTagsTaskDrawer,
+  openEntityTasksTab,
+} from '../../utils/taskWorkflow';
 
 const NEW_CLASSIFICATION = {
   name: `PlaywrightClassification-${uuid()}`,
@@ -114,7 +115,7 @@ test.beforeEach(async ({ page }) => {
   await redirectToHomePage(page);
 });
 
-// Stays in Playwright: a cross-page journey that applies the new tag to a table and through a real request-tags task on a schema.
+// Stays in Playwright: a cross-page journey that applies the new tag to a table and through a real tag request task on a schema.
 test('Classification Page', async ({ page }) => {
   test.slow();
 
@@ -376,7 +377,6 @@ test('Classification Page', async ({ page }) => {
   await test.step('Assign tag using Task & Suggestion flow to DatabaseSchema', async () => {
     const entity = table.schema;
     const tag = 'Personal';
-    const assignee = 'admin';
 
     const databaseSchemaPage = page.waitForResponse(
       'api/v1/databaseSchemas/name/*'
@@ -391,29 +391,13 @@ test('Classification Page', async ({ page }) => {
     await databaseSchemaPage;
     await permissions;
 
-    await page.click('[data-testid="request-entity-tags"]');
-
-    await page.click('[data-testid="select-assignee"] input');
-    const assigneeResponse = page.waitForResponse(
-      '/api/v1/search/query?q=*&index=user*team*'
-    );
-    await page.keyboard.type(assignee);
-    await page.click(`[data-testid="${assignee}"]`);
-    await assigneeResponse;
-
-    await clickOutside(page);
-
-    const suggestTag = page.waitForResponse(
-      'api/v1/search/query?q=*&index=tag*'
-    );
-    await page.click('[data-testid="tag-selector"]');
-    await page.keyboard.type(tag);
-    await suggestTag;
-    await page.click('[data-testid="tag-PersonalData.Personal"]');
-    await clickOutside(page);
-    const taskCreated = waitForTaskCreateResponse(page);
-    await page.click('[data-testid="submit-tag-request"]');
-    await taskCreated;
+    await openEntityTagsTaskDrawer(page);
+    await createTagTaskFromDrawer({
+      page,
+      assigneeName: user1.responseData.name,
+      tagFqn: 'PersonalData.Personal',
+    });
+    await openEntityTasksTab(page);
 
     const acceptSuggestion = waitForTaskResolveResponse(page);
 

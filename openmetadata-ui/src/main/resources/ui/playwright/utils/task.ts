@@ -11,8 +11,6 @@
  *  limitations under the License.
  */
 import { expect, Page } from '@playwright/test';
-import { isUndefined } from 'lodash';
-import { clickOutside, toastNotification } from './common';
 
 export type TaskDetails = {
   term: string;
@@ -22,8 +20,6 @@ export type TaskDetails = {
   oldDescription?: string;
   columnName?: string;
 };
-
-const tag = 'PII.None';
 
 export const TASK_OPEN_FETCH_LINK = '/api/v1/tasks**';
 
@@ -85,63 +81,3 @@ export const waitForTaskCommentResponse = (page: Page) =>
         response.url()
       )
   );
-
-export const createTagTask = async (
-  page: Page,
-  value: TaskDetails,
-  addTag = true,
-  assigneeDisabled?: boolean
-) => {
-  await expect(page.getByTestId('title').locator('input')).toHaveValue(
-    `Request tags for table ${value.term}`
-  );
-
-  if (isUndefined(value.assignee) || assigneeDisabled) {
-    await expect(page.getByTestId('select-assignee')).toContainText(
-      value.assignee ?? ''
-    );
-
-    await expect(
-      page.getByTestId('select-assignee').getByRole('combobox')
-    ).toBeDisabled();
-  } else {
-    // select assignee
-    const assigneeField = page
-      .getByTestId('select-assignee')
-      .getByRole('combobox');
-    await assigneeField.click();
-    await assigneeField.fill(value.assignee);
-
-    // select value from dropdown
-    const dropdownValue = page.getByTestId(value.assignee);
-    await expect(dropdownValue).toBeVisible();
-    await dropdownValue.hover();
-    await dropdownValue.click();
-    await clickOutside(page);
-  }
-
-  if (addTag) {
-    // select tags
-    const suggestTags = page.locator('[data-testid="tag-selector"] input');
-    await suggestTags.click();
-
-    const querySearchResponse = page.waitForResponse(
-      `/api/v1/search/query?q=*${value.tag ?? tag}*&index=tag&*`
-    );
-    await suggestTags.fill(value.tag ?? tag);
-
-    await querySearchResponse;
-
-    // select value from dropdown
-    const dropdownValue = page.getByTestId(`tag-${value.tag ?? tag}`).first();
-    await dropdownValue.hover();
-    await dropdownValue.click();
-    await clickOutside(page);
-  }
-
-  const taskResponse = waitForTaskCreateResponse(page);
-  await page.click('button[type="submit"]');
-  await taskResponse;
-
-  await toastNotification(page, /Task created successfully./);
-};

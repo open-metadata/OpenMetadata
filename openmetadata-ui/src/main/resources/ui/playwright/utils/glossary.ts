@@ -28,7 +28,6 @@ import { GlossaryTerm } from '../support/glossary/GlossaryTerm';
 import { okJson } from './apiResponse';
 import {
   clickIgnoringToasts,
-  clickOutside,
   closeFirstPopupAlert,
   getApiContext,
   INVALID_NAMES,
@@ -63,7 +62,9 @@ import {
 } from './task';
 import {
   createDescriptionTaskFromDrawer,
+  createTagTaskFromDrawer,
   openEntityDescriptionTaskDrawer,
+  openEntityTagsTaskDrawer,
 } from './taskWorkflow';
 import { waitForResponseWithStatus } from './waitHelpers';
 
@@ -1044,19 +1045,6 @@ export const addRelatedTermsByRelationType = async (
   await saveRes;
 };
 
-// Compare decoded params: qs 6.17.2 stopped percent-encoding the comma it joins
-// arrays with, so a raw-URL glob on `index=user%2Cteam` never matches.
-const waitForAssigneeSearch = (page: Page, assignee: string) =>
-  page.waitForResponse((response) => {
-    const url = new URL(response.url());
-
-    return (
-      url.pathname.endsWith('/api/v1/search/query') &&
-      url.searchParams.get('index') === 'user,team' &&
-      (url.searchParams.get('q') ?? '').includes(assignee)
-    );
-  });
-
 export const createDescriptionTaskForGlossary = async (
   page: Page,
   value: TaskDetails,
@@ -1082,63 +1070,21 @@ export const createTagTaskForGlossary = async (
   page: Page,
   value: TaskDetails,
   entity: Glossary | GlossaryTerm,
-  isGlossary = true,
-  addTag = true
+  isGlossary = true
 ) => {
   const entityType = isGlossary ? 'glossary' : 'glossaryTerm';
   const entityName = get(entity, 'responseData.displayName');
 
-  await expect(page.getByTestId('title').locator('input')).toHaveValue(
+  await openEntityTagsTaskDrawer(page);
+  await expect(page.getByTestId('task-preview-name')).toHaveText(
     `Request tags for ${entityType} ${entityName}`
   );
 
-  if (isUndefined(value.assignee)) {
-    await expect(page.getByTestId('select-assignee')).toContainText(
-      value.assignee ?? ''
-    );
-
-    await expect(
-      page.getByTestId('select-assignee').getByRole('combobox')
-    ).toBeDisabled();
-  } else {
-    // select assignee
-    const assigneeField = page
-      .getByTestId('select-assignee')
-      .getByRole('combobox');
-    await assigneeField.click();
-    const userSearchResponse = waitForAssigneeSearch(page, value.assignee);
-    await assigneeField.fill(value.assignee);
-    await userSearchResponse;
-
-    // select value from dropdown
-    const dropdownValue = page.getByTestId(value.assignee);
-    await dropdownValue.hover();
-    await dropdownValue.click();
-    await clickOutside(page);
-  }
-
-  if (addTag) {
-    // select tags
-    const suggestTags = page.locator('[data-testid="tag-selector"] input');
-    await suggestTags.click();
-
-    const querySearchResponse = page.waitForResponse(
-      `/api/v1/search/query?q=*${value.tag}*&index=tag&*`
-    );
-    await suggestTags.fill(value.tag ?? '');
-
-    await querySearchResponse;
-
-    // select value from dropdown
-    const dropdownValue = page.getByTestId(`tag-${value.tag ?? ''}`);
-    await dropdownValue.hover();
-    await dropdownValue.click();
-    await clickOutside(page);
-  }
-
-  await page.click('button[type="submit"]');
-
-  await toastNotification(page, /Task created successfully./);
+  return createTagTaskFromDrawer({
+    page,
+    assigneeName: value.assignee ?? '',
+    tagFqn: value.tag,
+  });
 };
 
 export const approveTagsTask = async (

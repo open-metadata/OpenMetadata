@@ -807,7 +807,7 @@ test.describe('Glossary tests', () => {
     const glossary1 = new Glossary();
     try {
       await glossary1.create(apiContext);
-      // Open by FQN so the /glossary auto-select redirect cannot replace the request-tags navigation.
+      // Open by FQN so the /glossary auto-select redirect cannot swap the glossary under the drawer.
       await page.goto(
         `/glossary/${encodeURIComponent(
           glossary1.responseData.fullyQualifiedName
@@ -822,7 +822,6 @@ test.describe('Glossary tests', () => {
         tag: 'PersonalData.Personal',
       };
 
-      await page.getByTestId('request-entity-tags').click();
       await createTagTaskForGlossary(page, value, glossary1);
       await approveTagsTask(page1, value, glossary1);
     } finally {

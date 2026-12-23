@@ -21,25 +21,39 @@ import {
   useFieldDoc,
 } from '@openmetadata/ui-core-components';
 import { Change } from 'diff';
-import { useDeferredValue, useMemo, useState } from 'react';
+import { isEmpty } from 'lodash';
+import { FC, ReactNode, useDeferredValue, useMemo, useState } from 'react';
 import { Control, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
+import { TagLabel } from '../../generated/type/tagLabel';
 import Assignees from '../../pages/TasksPage/shared/Assignees';
 import { Option } from '../../pages/TasksPage/TasksPage.interface';
+import { getTagName } from '../../utils/TagsPureUtils';
 import { fetchOptions } from '../../utils/TaskAssigneeUtils';
+import ClassificationTagPicker from '../common/ClassificationTagPicker/ClassificationTagPicker';
 import RichTextEditor from '../common/RichTextEditor/RichTextEditor';
 import RichTextEditorPreviewerV1 from '../common/RichTextEditor/RichTextEditorPreviewerV1';
 import {
-  DescriptionView,
+  ChangeView,
+  TagChange,
   TaskAssigneeDefaultSource,
   TaskRequestFormValues,
+  TaskRequestKind,
   TaskRequestMode,
+  TaskTargetValues,
 } from './TaskRequestDrawer.interface';
 import {
   getDescriptionChange,
   getDescriptionDiffParts,
+  getTagChange,
+  isEditableTaskTag,
+  isTagChanged,
   TaskTargetSummary,
 } from './TaskRequestDrawer.utils';
+
+type BadgeColor = 'gray' | 'success' | 'error';
+
+const EMPTY_TAGS: TagLabel[] = [];
 
 const ASSIGNEE_DEFAULT_HINT_KEYS: Record<TaskAssigneeDefaultSource, string> = {
   [TaskAssigneeDefaultSource.Reviewers]:
@@ -143,11 +157,7 @@ export const AssigneesField = ({
   );
 };
 
-export const CurrentDescription = ({
-  description,
-}: {
-  description: string;
-}) => {
+const CurrentDescription = ({ description }: { description: string }) => {
   const { t } = useTranslation();
 
   return (
@@ -212,7 +222,133 @@ const DescriptionChanges = ({ parts }: { parts: Change[] }) => {
   );
 };
 
-const getUpdateHint = (isChanged: boolean, isFormatOnly: boolean) => {
+const COUNT_BADGES = [
+  { key: 'added', color: 'success', sign: '+' },
+  { key: 'removed', color: 'error', sign: '−' },
+] as const;
+
+type ChangeCountKey = (typeof COUNT_BADGES)[number]['key'];
+
+interface ChangeFieldProps {
+  label: string;
+  isUpdate: boolean;
+  isInvalid: boolean;
+  fieldDoc: ReturnType<typeof useFieldDoc>;
+  counts: Record<ChangeCountKey, number>;
+  countLabelKeys: Record<ChangeCountKey, string>;
+  testIds: Record<'field' | 'editTab' | 'changesTab' | ChangeCountKey, string>;
+  editor: ReactNode;
+  changes: ReactNode;
+  footer: ReactNode;
+}
+
+const ChangeField = ({
+  label,
+  isUpdate,
+  isInvalid,
+  fieldDoc,
+  counts,
+  countLabelKeys,
+  testIds,
+  editor,
+  changes,
+  footer,
+}: ChangeFieldProps) => {
+  const { t } = useTranslation();
+  const [view, setView] = useState(ChangeView.Edit);
+  const fieldProps = {
+    'aria-invalid': isInvalid || undefined,
+    'data-testid': testIds.field,
+    direction: 'col',
+    gap: 2,
+    ...fieldDoc,
+  } as const;
+
+  if (!isUpdate) {
+    return (
+      <Box {...fieldProps}>
+        <Box align="center" gap={1}>
+          <FormItemLabel label={label} />
+          <Typography color="secondary" size="text-sm">
+            {`(${t('label.optional')})`}
+          </Typography>
+        </Box>
+        {editor}
+        {footer}
+      </Box>
+    );
+  }
+
+  return (
+    <Tabs
+      selectedKey={view}
+      onSelectionChange={(key) => setView(key as ChangeView)}>
+      <Box {...fieldProps}>
+        <Box align="center" gap={2} justify="between">
+          <Box align="center" gap={2}>
+            <FormItemLabel required label={label} />
+            {COUNT_BADGES.map(
+              ({ key, color, sign }) =>
+                counts[key] > 0 && (
+                  <Badge
+                    aria-label={t(countLabelKeys[key], {
+                      number: counts[key],
+                    })}
+                    color={color}
+                    data-testid={testIds[key]}
+                    key={key}
+                    size="sm">
+                    {`${sign}${counts[key]}`}
+                  </Badge>
+                )
+            )}
+          </Box>
+          <Tabs.List aria-label={label} size="sm" type="button-border">
+            <Tabs.Item
+              data-testid={testIds.editTab}
+              id={ChangeView.Edit}
+              label={t('label.edit')}
+            />
+            <Tabs.Item
+              data-testid={testIds.changesTab}
+              id={ChangeView.Changes}
+              label={t('label.change-plural')}
+            />
+          </Tabs.List>
+        </Box>
+        <Tabs.Panel
+          shouldForceMount
+          className="tw:data-inert:hidden"
+          id={ChangeView.Edit}>
+          {editor}
+        </Tabs.Panel>
+        <Tabs.Panel id={ChangeView.Changes}>{changes}</Tabs.Panel>
+        {footer}
+      </Box>
+    </Tabs>
+  );
+};
+
+const FieldFooter = ({
+  error,
+  hintKey,
+}: {
+  error?: string;
+  hintKey?: string;
+}) => {
+  const { t } = useTranslation();
+
+  if (error) {
+    return <HintText isInvalid>{error}</HintText>;
+  }
+
+  return hintKey ? <HintText>{t(hintKey)}</HintText> : null;
+};
+
+const getDescriptionUpdateHint = (
+  isChanged: boolean,
+  isFormatOnly: boolean
+) => {
   if (isFormatOnly) {
     return 'message.task-description-format-only';
   }
@@ -220,7 +356,20 @@ const getUpdateHint = (isChanged: boolean, isFormatOnly: boolean) => {
   return isChanged ? undefined : 'message.task-update-description-hint';
 };
 
-export const DescriptionField = ({
+const DESCRIPTION_TEST_IDS = {
+  field: 'description-field',
+  editTab: 'description-edit-tab',
+  changesTab: 'description-changes-tab',
+  added: 'words-added',
+  removed: 'words-removed',
+};
+
+const DESCRIPTION_COUNT_LABEL_KEYS = {
+  added: 'message.task-description-words-added',
+  removed: 'message.task-description-words-removed',
+};
+
+const DescriptionField = ({
   control,
   mode,
   currentDescription,
@@ -230,7 +379,6 @@ export const DescriptionField = ({
   currentDescription: string;
 }) => {
   const { t } = useTranslation();
-  const [view, setView] = useState(DescriptionView.Edit);
   const isUpdate = mode === TaskRequestMode.Update;
   const label = isUpdate
     ? t('label.new-description')
@@ -255,7 +403,7 @@ export const DescriptionField = ({
     [currentDescription, newDescription, parts]
   );
   const hintKey = isUpdate
-    ? getUpdateHint(change.isChanged, change.isFormatOnly)
+    ? getDescriptionUpdateHint(change.isChanged, change.isFormatOnly)
     : 'message.task-request-description-hint';
 
   return (
@@ -272,107 +420,245 @@ export const DescriptionField = ({
           ).isChanged ||
           t('message.task-description-unchanged-error'),
       }}>
-      {({ field, fieldState }) => {
-        const editor = (
-          <RichTextEditor
-            aria-label={label}
-            className="new-form-style"
-            initialValue={field.value}
-            placeHolder={t('message.enter-a-description')}
-            onTextChange={field.onChange}
-          />
-        );
-        const footer = fieldState.error?.message ? (
-          <HintText isInvalid>{fieldState.error.message}</HintText>
-        ) : (
-          hintKey && <HintText>{t(hintKey)}</HintText>
-        );
-
-        if (!isUpdate) {
-          return (
-            <Box
-              aria-invalid={fieldState.invalid || undefined}
-              data-testid="description-field"
-              direction="col"
-              gap={2}
-              {...fieldDoc}>
-              <Box align="center" gap={1}>
-                <FormItemLabel label={label} />
-                <Typography color="secondary" size="text-sm">
-                  {`(${t('label.optional')})`}
-                </Typography>
-              </Box>
-              {editor}
-              {footer}
-            </Box>
-          );
-        }
-
-        return (
-          <Tabs
-            selectedKey={view}
-            onSelectionChange={(key) => setView(key as DescriptionView)}>
-            <Box
-              aria-invalid={fieldState.invalid || undefined}
-              data-testid="description-field"
-              direction="col"
-              gap={2}
-              {...fieldDoc}>
-              <Box align="center" gap={2} justify="between">
-                <Box align="center" gap={2}>
-                  <FormItemLabel required label={label} />
-                  {change.added > 0 && (
-                    <Badge
-                      aria-label={t('message.task-description-words-added', {
-                        number: change.added,
-                      })}
-                      color="success"
-                      data-testid="words-added"
-                      size="sm">
-                      {`+${change.added}`}
-                    </Badge>
-                  )}
-                  {change.removed > 0 && (
-                    <Badge
-                      aria-label={t('message.task-description-words-removed', {
-                        number: change.removed,
-                      })}
-                      color="error"
-                      data-testid="words-removed"
-                      size="sm">
-                      {`−${change.removed}`}
-                    </Badge>
-                  )}
-                </Box>
-                <Tabs.List aria-label={label} size="sm" type="button-border">
-                  <Tabs.Item
-                    data-testid="description-edit-tab"
-                    id={DescriptionView.Edit}
-                    label={t('label.edit')}
-                  />
-                  <Tabs.Item
-                    data-testid="description-changes-tab"
-                    id={DescriptionView.Changes}
-                    label={t('label.change-plural')}
-                  />
-                </Tabs.List>
-              </Box>
-              <Tabs.Panel
-                shouldForceMount
-                className="tw:data-inert:hidden"
-                id={DescriptionView.Edit}>
-                {editor}
-              </Tabs.Panel>
-              <Tabs.Panel id={DescriptionView.Changes}>
-                <DescriptionChanges parts={parts} />
-              </Tabs.Panel>
-              {footer}
-            </Box>
-          </Tabs>
-        );
-      }}
+      {({ field, fieldState }) => (
+        <ChangeField
+          changes={<DescriptionChanges parts={parts} />}
+          countLabelKeys={DESCRIPTION_COUNT_LABEL_KEYS}
+          counts={change}
+          editor={
+            <RichTextEditor
+              aria-label={label}
+              className="new-form-style"
+              initialValue={field.value}
+              placeHolder={t('message.enter-a-description')}
+              onTextChange={field.onChange}
+            />
+          }
+          fieldDoc={fieldDoc}
+          footer={
+            <FieldFooter error={fieldState.error?.message} hintKey={hintKey} />
+          }
+          isInvalid={fieldState.invalid}
+          isUpdate={isUpdate}
+          label={label}
+          testIds={DESCRIPTION_TEST_IDS}
+        />
+      )}
     </FormField>
   );
+};
+
+const TagBadge = ({
+  tag,
+  color,
+  isRemoved = false,
+}: {
+  tag: TagLabel;
+  color: BadgeColor;
+  isRemoved?: boolean;
+}) => (
+  <Badge
+    className={isRemoved ? 'tw:line-through' : undefined}
+    color={color}
+    data-testid={`tag-${tag.tagFQN}`}
+    size="sm"
+    tooltip={tag.tagFQN}>
+    {getTagName(tag)}
+  </Badge>
+);
+
+const TagList = ({
+  tags,
+  color,
+  isRemoved,
+  testId,
+}: {
+  tags: TagLabel[];
+  color: BadgeColor;
+  isRemoved?: boolean;
+  testId: string;
+}) => (
+  <Box data-testid={testId} gap={2} wrap="wrap">
+    {tags.map((tag) => (
+      <TagBadge
+        color={color}
+        isRemoved={isRemoved}
+        key={tag.tagFQN}
+        tag={tag}
+      />
+    ))}
+  </Box>
+);
+
+const CurrentTags = ({ tags }: { tags: TagLabel[] }) => {
+  const { t } = useTranslation();
+
+  return (
+    <Box data-testid="current-tags" direction="col" gap={2}>
+      <FormItemLabel label={t('label.current-tag-plural')} />
+      {isEmpty(tags) ? (
+        <Typography color="secondary" size="text-sm">
+          {t('label.no-tags-added')}
+        </Typography>
+      ) : (
+        <TagList color="gray" tags={tags} testId="current-tag-list" />
+      )}
+    </Box>
+  );
+};
+
+const TagChanges = ({ change }: { change: TagChange }) => {
+  const { t } = useTranslation();
+
+  return (
+    <Box
+      className="tw:rounded-lg tw:border tw:border-secondary tw:p-3"
+      data-testid="tags-changes"
+      direction="col"
+      gap={2}>
+      {!isEmpty(change.added) && (
+        <TagList color="success" tags={change.added} testId="tags-diff-added" />
+      )}
+      {!isEmpty(change.removed) && (
+        <TagList
+          isRemoved
+          color="error"
+          tags={change.removed}
+          testId="tags-diff-removed"
+        />
+      )}
+      {!isTagChanged(change) && (
+        <Typography color="secondary">
+          {t('label.no-diff-available')}
+        </Typography>
+      )}
+    </Box>
+  );
+};
+
+const TAGS_TEST_IDS = {
+  field: 'tags-field',
+  editTab: 'tags-edit-tab',
+  changesTab: 'tags-changes-tab',
+  added: 'tags-added',
+  removed: 'tags-removed',
+};
+
+const TAGS_COUNT_LABEL_KEYS = {
+  added: 'message.task-tags-added',
+  removed: 'message.task-tags-removed',
+};
+
+const getTagsHint = (isUpdate: boolean, isChanged: boolean) => {
+  if (!isUpdate) {
+    return 'message.task-request-tags-hint';
+  }
+
+  return isChanged ? undefined : 'message.task-update-tags-hint';
+};
+
+const TagsField = ({
+  control,
+  mode,
+  currentTags,
+}: {
+  control: Control<TaskRequestFormValues>;
+  mode: TaskRequestMode;
+  currentTags: TagLabel[];
+}) => {
+  const { t } = useTranslation();
+  const isUpdate = mode === TaskRequestMode.Update;
+  const label = isUpdate
+    ? t('label.new-tag-plural')
+    : t('label.suggested-tag-plural');
+  const fieldDoc = useFieldDoc({
+    name: 'tags',
+    label,
+    doc: t('message.task-tags-doc'),
+  });
+  const baseTags = isUpdate ? currentTags : EMPTY_TAGS;
+  const tags = useWatch({ control, name: 'tags' });
+  const change = useMemo(() => getTagChange(baseTags, tags), [baseTags, tags]);
+  const counts = { added: change.added.length, removed: change.removed.length };
+
+  return (
+    <FormField
+      control={control}
+      name="tags"
+      rules={{
+        validate: (value) =>
+          !isUpdate ||
+          isTagChanged(getTagChange(currentTags, value)) ||
+          t('message.task-tags-unchanged-error'),
+      }}>
+      {({ field, fieldState }) => (
+        <ChangeField
+          changes={<TagChanges change={change} />}
+          countLabelKeys={TAGS_COUNT_LABEL_KEYS}
+          counts={counts}
+          editor={
+            <ClassificationTagPicker
+              data-testid="task-tags-picker"
+              placeholder={label}
+              value={field.value.filter(isEditableTaskTag)}
+              onChange={(picked) =>
+                field.onChange([
+                  ...field.value.filter((tag) => !isEditableTaskTag(tag)),
+                  ...picked,
+                ])
+              }
+            />
+          }
+          fieldDoc={fieldDoc}
+          footer={
+            <FieldFooter
+              error={fieldState.error?.message}
+              hintKey={getTagsHint(isUpdate, isTagChanged(change))}
+            />
+          }
+          isInvalid={fieldState.invalid}
+          isUpdate={isUpdate}
+          label={label}
+          testIds={TAGS_TEST_IDS}
+        />
+      )}
+    </FormField>
+  );
+};
+
+interface TargetFieldsProps {
+  control: Control<TaskRequestFormValues>;
+  mode: TaskRequestMode;
+  current: TaskTargetValues;
+}
+
+const DescriptionTargetFields = ({
+  control,
+  mode,
+  current,
+}: TargetFieldsProps) => (
+  <>
+    {mode === TaskRequestMode.Update && (
+      <CurrentDescription description={current.description} />
+    )}
+    <DescriptionField
+      control={control}
+      currentDescription={current.description}
+      mode={mode}
+    />
+  </>
+);
+
+const TagsTargetFields = ({ control, mode, current }: TargetFieldsProps) => (
+  <>
+    {mode === TaskRequestMode.Update && <CurrentTags tags={current.tags} />}
+    <TagsField control={control} currentTags={current.tags} mode={mode} />
+  </>
+);
+
+export const TARGET_FIELDS: Record<TaskRequestKind, FC<TargetFieldsProps>> = {
+  [TaskRequestKind.Description]: DescriptionTargetFields,
+  [TaskRequestKind.Tags]: TagsTargetFields,
 };
 
 export const TaskPreview = ({ taskName }: { taskName: string }) => {

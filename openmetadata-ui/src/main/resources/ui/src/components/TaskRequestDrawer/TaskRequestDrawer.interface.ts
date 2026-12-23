@@ -11,10 +11,12 @@
  *  limitations under the License.
  */
 import { EntityType } from '../../enums/entity.enum';
+import { TagLabel } from '../../generated/type/tagLabel';
 import { Option } from '../../pages/TasksPage/TasksPage.interface';
 
 export enum TaskRequestKind {
   Description = 'description',
+  Tags = 'tags',
 }
 
 export enum TaskRequestMode {
@@ -28,7 +30,7 @@ export enum TaskAssigneeDefaultSource {
   None = 'none',
 }
 
-export enum DescriptionView {
+export enum ChangeView {
   Edit = 'edit',
   Changes = 'changes',
 }
@@ -51,6 +53,7 @@ export interface TaskRequestDrawerProps {
 export interface TaskRequestFormValues {
   assignees: Option[];
   newDescription: string;
+  tags: TagLabel[];
 }
 
 export interface DescriptionChange {
@@ -58,4 +61,14 @@ export interface DescriptionChange {
   removed: number;
   isChanged: boolean;
   isFormatOnly: boolean;
+}
+
+export interface TagChange {
+  added: TagLabel[];
+  removed: TagLabel[];
+}
+
+export interface TaskTargetValues {
+  description: string;
+  tags: TagLabel[];
 }

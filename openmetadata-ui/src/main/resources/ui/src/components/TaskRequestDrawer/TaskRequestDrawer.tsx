@@ -18,6 +18,7 @@ import { isEmpty, noop } from 'lodash';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
+import { Chart } from '../../generated/entity/data/chart';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import TaskPayloadSchemaFields from '../../pages/TasksPage/shared/TaskPayloadSchemaFields';
 import { EntityData } from '../../pages/TasksPage/TasksPage.interface';
@@ -29,13 +30,11 @@ import {
   TaskPayload,
   TaskPriority,
 } from '../../rest/tasksAPI';
-import { isDescriptionContentEmpty } from '../../utils/BlockEditorPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import { getEntityFeedLink } from '../../utils/EntityPureUtils';
 import { getEntityTaskCountsQueryKey } from '../../utils/FeedUtilsPure';
 import { submitAndClose } from '../../utils/FormDrawerUtils';
 import { fetchEntityDetail } from '../../utils/TaskEntityFetchUtils';
-import { buildTaskFieldPath } from '../../utils/TaskFieldPathUtils';
 import { getTaskEntityFQN, getTaskMessage } from '../../utils/TaskFieldUtils';
 import {
   applyTaskFormSchemaDefaults,
@@ -47,42 +46,73 @@ import Loader from '../common/Loader/Loader';
 import {
   TaskRequestDrawerProps,
   TaskRequestFormValues,
+  TaskRequestKind,
   TaskRequestMode,
+  TaskTargetValues,
 } from './TaskRequestDrawer.interface';
 import {
+  buildTaskRequestPayload,
   getDefaultTaskAssignees,
-  getDescriptionPayloadFields,
-  getTargetDescription,
+  getInitialFormValues,
+  getTargetValues,
   getTaskTargetSummary,
   hasVisiblePayloadFields,
-  hideDescriptionPayloadFields,
+  hideTaskPayloadFields,
+  needsChartData,
 } from './TaskRequestDrawer.utils';
 import {
   AssigneesField,
-  CurrentDescription,
-  DescriptionField,
+  TARGET_FIELDS,
   TaskPreview,
   TaskTargetCard,
 } from './TaskRequestDrawerFields';
 
-const TASK_NAME_PREFIX: Record<TaskRequestMode, string> = {
-  [TaskRequestMode.Request]: 'Request description',
-  [TaskRequestMode.Update]: 'Update description',
+interface TaskRequestModeCopy {
+  namePrefix: string;
+  title: string;
+  subtitle: string;
+}
+
+const TASK_REQUEST_CONFIG: Record<
+  TaskRequestKind,
+  {
+    taskType: TaskEntityType;
+    copy: Record<TaskRequestMode, TaskRequestModeCopy>;
+  }
+> = {
+  [TaskRequestKind.Description]: {
+    taskType: TaskEntityType.DescriptionUpdate,
+    copy: {
+      [TaskRequestMode.Request]: {
+        namePrefix: 'Request description',
+        title: 'message.request-description',
+        subtitle: 'message.task-request-description-subtitle',
+      },
+      [TaskRequestMode.Update]: {
+        namePrefix: 'Update description',
+        title: 'message.request-update-description',
+        subtitle: 'message.task-update-description-subtitle',
+      },
+    },
+  },
+  [TaskRequestKind.Tags]: {
+    taskType: TaskEntityType.TagUpdate,
+    copy: {
+      [TaskRequestMode.Request]: {
+        namePrefix: 'Request tags',
+        title: 'label.request-tag-plural',
+        subtitle: 'message.task-request-tags-subtitle',
+      },
+      [TaskRequestMode.Update]: {
+        namePrefix: 'Update tags',
+        title: 'label.update-request-tag-plural',
+        subtitle: 'message.task-update-tags-subtitle',
+      },
+    },
+  },
 };
 
-const DRAWER_COPY: Record<
-  TaskRequestMode,
-  { title: string; subtitle: string }
-> = {
-  [TaskRequestMode.Request]: {
-    title: 'message.request-description',
-    subtitle: 'message.task-request-description-subtitle',
-  },
-  [TaskRequestMode.Update]: {
-    title: 'message.request-update-description',
-    subtitle: 'message.task-update-description-subtitle',
-  },
-};
+const EMPTY_TARGET_VALUES: TaskTargetValues = { description: '', tags: [] };
 
 const TaskRequestDrawer = ({
   target,
@@ -93,25 +123,32 @@ const TaskRequestDrawer = ({
   const { currentUser } = useApplicationStore();
   const queryClient = useQueryClient();
   const [entityData, setEntityData] = useState<EntityData>({} as EntityData);
+  const [chartData, setChartData] = useState<Chart[]>();
   const [taskFormSchema, setTaskFormSchema] = useState<TaskFormSchema>();
   const [extraPayload, setExtraPayload] = useState<TaskPayload>({});
   const [isFormReady, setIsFormReady] = useState(false);
   const closeDrawerRef = useRef<() => void>(noop);
   const form = useForm<TaskRequestFormValues>({
-    defaultValues: { assignees: [], newDescription: '' },
+    defaultValues: { assignees: [], newDescription: '', tags: [] },
   });
 
-  const { entityType, field, value, mode } = target;
-  const isUpdate = mode === TaskRequestMode.Update;
+  const { kind, entityType, field, value, mode } = target;
+  const { taskType, copy } = TASK_REQUEST_CONFIG[kind];
+  const TargetFields = TARGET_FIELDS[kind];
   const entityFqn = useMemo(
     () => getTaskEntityFQN(entityType, target.entityFqn),
     [entityType, target.entityFqn]
   );
-  const isEntityLoaded = !isEmpty(entityData);
+  const isEntityLoaded =
+    !isEmpty(entityData) &&
+    (!needsChartData(target) || chartData !== undefined);
 
-  const currentDescription = useMemo(
-    () => (isEntityLoaded ? getTargetDescription(target, entityData) : ''),
-    [isEntityLoaded, target, entityData]
+  const current = useMemo(
+    () =>
+      isEntityLoaded
+        ? getTargetValues(target, entityData, chartData)
+        : EMPTY_TARGET_VALUES,
+    [isEntityLoaded, target, entityData, chartData]
   );
   const defaultAssignees = useMemo(
     () => getDefaultTaskAssignees(entityData, currentUser?.id),
@@ -129,13 +166,13 @@ const TaskRequestDrawer = ({
         entityType,
         entityData,
         field: field ?? null,
-        startMessage: TASK_NAME_PREFIX[mode],
+        startMessage: copy[mode].namePrefix,
       }).trimEnd(),
-    [value, entityType, entityData, field, mode]
+    [value, entityType, entityData, field, copy, mode]
   );
   const extraUiSchema = useMemo(
-    () => hideDescriptionPayloadFields(taskFormSchema?.uiSchema),
-    [taskFormSchema?.uiSchema]
+    () => hideTaskPayloadFields(kind, taskFormSchema?.uiSchema),
+    [kind, taskFormSchema?.uiSchema]
   );
   const showExtraFields = hasVisiblePayloadFields(
     taskFormSchema?.formSchema,
@@ -143,57 +180,45 @@ const TaskRequestDrawer = ({
   );
 
   useEffect(() => {
-    fetchEntityDetail(entityType, entityFqn, setEntityData);
+    fetchEntityDetail(entityType, entityFqn, setEntityData, setChartData);
   }, [entityType, entityFqn]);
 
   useEffect(() => {
-    getResolvedTaskFormSchema(
-      TaskEntityType.DescriptionUpdate,
-      TaskCategory.MetadataUpdate
-    ).then(setTaskFormSchema);
-  }, []);
+    getResolvedTaskFormSchema(taskType, TaskCategory.MetadataUpdate).then(
+      setTaskFormSchema
+    );
+  }, [taskType]);
 
   useEffect(() => {
     if (!isEntityLoaded || isFormReady) {
       return;
     }
-    form.reset({
-      assignees: defaultAssignees.assignees,
-      newDescription: isUpdate ? currentDescription : '',
-    });
+    form.reset(getInitialFormValues(mode, current, defaultAssignees.assignees));
     setIsFormReady(true);
-  }, [
-    isEntityLoaded,
-    isFormReady,
-    form,
-    defaultAssignees,
-    isUpdate,
-    currentDescription,
-  ]);
+  }, [isEntityLoaded, isFormReady, form, defaultAssignees, mode, current]);
 
-  const createDescriptionTask = async ({
+  const createRequestTask = async ({
     assignees,
     newDescription,
+    tags,
   }: TaskRequestFormValues) => {
-    const { fieldPathField, currentValueField, editedValueField } =
-      getDescriptionPayloadFields(taskFormSchema?.uiSchema);
-
     try {
       await createTask({
         name: taskName,
         category: TaskCategory.MetadataUpdate,
-        type: TaskEntityType.DescriptionUpdate,
+        type: taskType,
         priority: TaskPriority.Medium,
         about: getEntityFeedLink(entityType, entityFqn),
         assignees: assignees.map((assignee) => assignee.name ?? ''),
         payload: applyTaskFormSchemaDefaults(
           {
             ...extraPayload,
-            [fieldPathField]: buildTaskFieldPath(field, value, 'description'),
-            [currentValueField]: currentDescription,
-            [editedValueField]: isDescriptionContentEmpty(newDescription)
-              ? ''
-              : newDescription,
+            ...buildTaskRequestPayload({
+              target,
+              current,
+              proposed: { newDescription, tags },
+              uiSchema: taskFormSchema?.uiSchema,
+            }),
           },
           taskFormSchema?.formSchema
         ),
@@ -221,12 +246,7 @@ const TaskRequestDrawer = ({
         entityLabel={getEntityName(entityData)}
         initialOptions={defaultAssignees.assignees}
       />
-      {isUpdate && <CurrentDescription description={currentDescription} />}
-      <DescriptionField
-        control={form.control}
-        currentDescription={currentDescription}
-        mode={mode}
-      />
+      <TargetFields control={form.control} current={current} mode={mode} />
       {showExtraFields && (
         <TaskPayloadSchemaFields
           payload={extraPayload}
@@ -249,12 +269,12 @@ const TaskRequestDrawer = ({
 
   const { formDrawer, closeDrawer } =
     useFormDrawerWithHook<TaskRequestFormValues>({
-      ariaLabel: t(DRAWER_COPY[mode].title),
+      ariaLabel: t(copy[mode].title),
       testId: 'task-request-drawer',
-      title: t(DRAWER_COPY[mode].title),
+      title: t(copy[mode].title),
       header: {
         icon: MessagePlusSquare,
-        subtitle: t(DRAWER_COPY[mode].subtitle),
+        subtitle: t(copy[mode].subtitle),
       },
       hookForm: form,
       formHint: { display: 'popover' },
@@ -265,7 +285,7 @@ const TaskRequestDrawer = ({
       cancelTestId: 'cancel-task-request',
       onClose,
       onSubmit: (values) =>
-        submitAndClose(values, createDescriptionTask, () =>
+        submitAndClose(values, createRequestTask, () =>
           closeDrawerRef.current()
         ),
     });

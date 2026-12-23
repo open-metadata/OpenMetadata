@@ -22,7 +22,6 @@ import classNames from 'classnames';
 import { difference, isEmpty, isEqual } from 'lodash';
 import { ReactNode, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 import { LIST_SIZE } from '../../../constants/constants';
 import { EntityType } from '../../../enums/entity.enum';
 import { LabelType } from '../../../generated/entity/data/table';
@@ -32,16 +31,17 @@ import { getEntityFeedLink } from '../../../utils/EntityPureUtils';
 import { stopPropagationIfInteractive } from '../../../utils/InteractiveTargetUtils';
 import { getTierTags } from '../../../utils/TablePureUtils';
 import { getFilterTags } from '../../../utils/TableTags/TableTags.utils';
-import {
-  getRequestTagsPath,
-  getUpdateTagsPath,
-} from '../../../utils/TaskNavigationUtils';
 import ClassificationTagPicker from '../../common/ClassificationTagPicker/ClassificationTagPicker';
 import GlossaryTermPicker from '../../common/GlossaryTermPicker/GlossaryTermPicker';
 import WidgetCard from '../../common/WidgetCard/WidgetCard';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import SuggestionsAlert from '../../Suggestions/SuggestionsAlert/SuggestionsAlert';
 import { useSuggestionsContext } from '../../Suggestions/SuggestionsProvider/SuggestionsProvider';
+import {
+  TaskRequestKind,
+  TaskRequestMode,
+} from '../../TaskRequestDrawer/TaskRequestDrawer.interface';
+import { useTaskRequestDrawer } from '../../TaskRequestDrawer/useTaskRequestDrawer';
 import TagsViewer from '../TagsViewer/TagsViewer';
 import { LayoutType } from '../TagsViewer/TagsViewer.interface';
 import './tags-container.style.less';
@@ -77,7 +77,7 @@ const TagsContainerV2 = ({
   useGenericControls,
   multiSelect,
 }: TagsContainerV2Props) => {
-  const navigate = useNavigate();
+  const { openTaskRequest, taskRequestDrawer } = useTaskRequestDrawer();
   const { t } = useTranslation();
   const {
     onThreadLinkSelect,
@@ -311,14 +311,13 @@ const TagsContainerV2 = ({
     ]
   );
 
-  const handleTagsTask = (hasTags: boolean) => {
-    navigate(
-      (hasTags ? getUpdateTagsPath : getRequestTagsPath)(
-        entityType as string,
-        entityFqn as string
-      )
-    );
-  };
+  const handleTagsTask = (hasTags: boolean) =>
+    openTaskRequest({
+      kind: TaskRequestKind.Tags,
+      mode: hasTags ? TaskRequestMode.Update : TaskRequestMode.Request,
+      entityType: entityType as EntityType,
+      entityFqn: entityFqn ?? '',
+    });
 
   const requestTagElement = useMemo(() => {
     const hasTags = !isEmpty(tags?.[tagType]);
@@ -535,7 +534,12 @@ const TagsContainerV2 = ({
   );
 
   if (newLook) {
-    return renderNewLookCard();
+    return (
+      <>
+        {renderNewLookCard()}
+        {taskRequestDrawer}
+      </>
+    );
   }
 
   return (
@@ -566,6 +570,7 @@ const TagsContainerV2 = ({
           )}
         </>
       )}
+      {taskRequestDrawer}
     </div>
   );
 };

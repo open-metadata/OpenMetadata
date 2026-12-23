@@ -231,7 +231,7 @@ export const fetchEntityDetail = (
   entityType: EntityType,
   entityFQN: string,
   setEntityData: (value: React.SetStateAction<EntityData>) => void,
-  setChartData?: (value: React.SetStateAction<Chart[]>) => void
+  setChartData?: (charts: Chart[]) => void
 ) => {
   const handleError = (err: AxiosError) => showErrorToast(err);
   const applyEntityData = (res: EntityData) => setEntityData(res);
