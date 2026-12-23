@@ -14,6 +14,8 @@ import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.core.SecurityContext;
@@ -30,8 +32,6 @@ import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.exception.CatalogExceptionMessage;
-import org.openmetadata.service.exception.TaskStateConflictException;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.TaskRepository.TaskResolutionInput;
 import org.openmetadata.service.resources.tasks.TaskAboutVisibility.VisibilityAccess;
@@ -79,14 +79,6 @@ class TaskAboutVisibilityTest {
     doReturn(task)
         .when(repository)
         .get(eq(null), eq(taskId), any(), eq(Include.NON_DELETED), eq(false));
-    final TaskStateConflictException repeatVote =
-        TaskStateConflictException.of(CatalogExceptionMessage.alreadyVoted(VOTER, taskId));
-    doThrow(repeatVote)
-        .when(repository)
-        .checkPermissionsForResolveTask(any(), any(), anyBoolean(), any());
-    doThrow(repeatVote)
-        .when(repository)
-        .checkPermissionsForResolveTask(any(), any(), anyBoolean(), any(), any());
     doAnswer(
             invocation -> {
               final Authorizer auth = invocation.getArgument(0);
@@ -160,6 +152,11 @@ class TaskAboutVisibilityTest {
     final ResultList<Task> deniedInbox =
         visibility.retainViewable(context, new ResultList<>(List.of(task), null, null, 1));
     assertTrue(deniedInbox.getData().isEmpty());
+
+    // That check refuses a repeat vote, which would hide the task from a reviewer who voted.
+    verify(repository, never()).checkPermissionsForResolveTask(any(), any(), anyBoolean(), any());
+    verify(repository, never())
+        .checkPermissionsForResolveTask(any(), any(), anyBoolean(), any(), any());
   }
 
   private static boolean isOperation(final OperationContext operation, final String resource) {
