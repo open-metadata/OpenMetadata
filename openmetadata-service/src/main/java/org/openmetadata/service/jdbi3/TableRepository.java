@@ -40,7 +40,6 @@ import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTag
 import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTagsWithPreFetched;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.batchFetchDerivedTags;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.mergeTagsWithIncomingPrecedence;
-import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.util.EntityUtil.getLocalColumnName;
 import static org.openmetadata.service.util.FullyQualifiedName.getColumnName;
 import static org.openmetadata.service.util.LambdaExceptionUtil.ignoringComparator;
@@ -2805,38 +2804,15 @@ public class TableRepository extends EntityRepository<Table> {
       deleteConstraintRelationship(origTable, deleted, referredTables(updatedConstraints));
     }
 
-    /**
-     * Reconcile stored and indexed column lineage with a column rename/delete.
-     *
-     * <p>Both stores mirror the persisted table, so the only diff pass that yields a delta they can
-     * apply is the one baselined on it. Session consolidation replays the diff up to three more
-     * times against reverted baselines: those renames name FQNs neither store holds, and — the
-     * destructive case — the revert pass diffs the persisted table against the pre-session version,
-     * so a column added by an earlier request in the same session reads as deleted and its lineage
-     * is dropped even though the column still exists.
-     */
     @Override
     protected void handleColumnLineageUpdates(
         List<String> deletedColumns, HashMap<String, String> originalUpdatedColumnFqnMap) {
-      boolean hasRenames = !originalUpdatedColumnFqnMap.isEmpty();
-      boolean hasDeletes = !deletedColumns.isEmpty();
-
-      // Writes to other tables, so baseline pass only, like the lineage reconcile below. A PATCH
-      // of the columns alone never reaches updateTableConstraints on that pass.
-      if (isIndexBaselinePass() && hasDeletes) {
+      // Writes to other tables, so baseline pass only, like the lineage reconcile. A PATCH of the
+      // columns alone never reaches updateTableConstraints on that pass.
+      if (isIndexBaselinePass() && !deletedColumns.isEmpty()) {
         removeConstraintsReferringTo(updated, removedColumnNames(deletedColumns));
       }
-      if (isIndexBaselinePass() && (hasRenames || hasDeletes)) {
-        LineageRepository lineageRepository = Entity.getLineageRepository();
-        if (lineageRepository != null) {
-          lineageRepository.updateColumnLineage(
-              updated.getId(), originalUpdatedColumnFqnMap, deletedColumns, updated.getUpdatedBy());
-        }
-        List<String> deletedColumnFqns = List.copyOf(deletedColumns);
-        HashMap<String, String> renamedColumnFqns = new HashMap<>(originalUpdatedColumnFqnMap);
-        deferReactOperation(
-            () -> flushColumnLineageSearchUpdates(deletedColumnFqns, renamedColumnFqns));
-      }
+      super.handleColumnLineageUpdates(deletedColumns, originalUpdatedColumnFqnMap);
     }
 
     // A column whose data type changed is deleted and added back under the same name: it stays.
@@ -2852,14 +2828,6 @@ public class TableRepository extends EntityRepository<Table> {
           .map(FullyQualifiedName::getColumnName)
           .filter(name -> !remaining.contains(FullyQualifiedName.unquoteName(name).toLowerCase()))
           .collect(Collectors.toSet());
-    }
-
-    private void flushColumnLineageSearchUpdates(
-        List<String> deletedColumnFqns, HashMap<String, String> renamedColumnFqns) {
-      searchRepository
-          .getSearchClient()
-          .reconcileColumnsInUpstreamLineage(
-              GLOBAL_SEARCH_ALIAS, renamedColumnFqns, deletedColumnFqns);
     }
   }
 

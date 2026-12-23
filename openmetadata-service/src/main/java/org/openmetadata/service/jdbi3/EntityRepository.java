@@ -66,6 +66,7 @@ import static org.openmetadata.service.resources.tags.TagLabelUtil.checkDisabled
 import static org.openmetadata.service.resources.tags.TagLabelUtil.checkMutuallyExclusive;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.checkMutuallyExclusiveForUserAppliedTags;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.populateTagLabel;
+import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 import static org.openmetadata.service.util.EntityUtil.compareTagLabel;
@@ -14809,12 +14810,48 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
 
       majorVersionChange = majorVersionChange || !deletedColumns.isEmpty();
-      lineageChanges.include(deletedColumns, originalUpdatedColumnFqns);
+      // A column whose data type changed is deleted and added back under the same name: it stays,
+      // and so does its lineage.
+      final List<Column> removedColumns =
+          deletedColumns.stream()
+              .filter(deleted -> !addedColumnMap.containsKey(deleted.getName()))
+              .toList();
+      lineageChanges.include(removedColumns, originalUpdatedColumnFqns);
     }
 
+    /**
+     * Reconcile stored and indexed column lineage with a column rename/delete.
+     *
+     * <p>Both stores mirror the persisted asset, so the only diff pass that yields a delta they can
+     * apply is the one baselined on it. Session consolidation replays the diff up to three more
+     * times against reverted baselines: those renames name FQNs neither store holds, and — the
+     * destructive case — the revert pass diffs the persisted asset against the pre-session version,
+     * so a column added by an earlier request in the same session reads as deleted and its lineage
+     * is dropped even though the column still exists.
+     */
     protected void handleColumnLineageUpdates(
         List<String> deletedColumns, HashMap<String, String> originalUpdatedColumnFqnMap) {
-      // NO-OP – to be overridden by entity-specific updaters when needed.
+      final boolean hasChanges =
+          !originalUpdatedColumnFqnMap.isEmpty() || !deletedColumns.isEmpty();
+      if (isIndexBaselinePass() && hasChanges) {
+        reconcileColumnLineage(
+            List.copyOf(deletedColumns), new HashMap<>(originalUpdatedColumnFqnMap));
+      }
+    }
+
+    private void reconcileColumnLineage(
+        final List<String> deletedColumnFqns, final HashMap<String, String> renamedColumnFqns) {
+      final LineageRepository lineageRepository = Entity.getLineageRepository();
+      if (lineageRepository != null) {
+        lineageRepository.updateColumnLineage(
+            updated.getId(), renamedColumnFqns, deletedColumnFqns, updated.getUpdatedBy());
+      }
+      deferReactOperation(
+          () ->
+              searchRepository
+                  .getSearchClient()
+                  .reconcileColumnsInUpstreamLineage(
+                      GLOBAL_SEARCH_ALIAS, renamedColumnFqns, deletedColumnFqns));
     }
 
     /**
