@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -13,6 +14,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
 import static org.openmetadata.service.search.SearchUtils.DOWNSTREAM_ENTITY_RELATIONSHIP_KEY;
+import static org.openmetadata.service.search.SearchUtils.DOWNSTREAM_NODE_KEY;
 import static org.openmetadata.service.search.SearchUtils.getLineageDirectionAggregationField;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -24,6 +26,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -42,6 +46,7 @@ import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import os.org.opensearch.client.json.JsonData;
 import os.org.opensearch.client.opensearch.OpenSearchClient;
 import os.org.opensearch.client.opensearch._types.FieldValue;
+import os.org.opensearch.client.opensearch._types.aggregations.TermsAggregation;
 import os.org.opensearch.client.opensearch._types.query_dsl.Query;
 import os.org.opensearch.client.opensearch.core.SearchRequest;
 import os.org.opensearch.client.opensearch.core.SearchResponse;
@@ -367,6 +372,47 @@ class OsUtilsTest {
       assertEquals(List.of("columns"), request.source().filter().excludes());
       assertNotNull(request.query());
       assertNotNull(request.postFilter());
+    }
+  }
+
+  @Test
+  void lineageRequestCountsTheChildrenOfEveryParentItAsksAbout() {
+    final Set<String> parents =
+        IntStream.range(0, 25).mapToObj(i -> "parent" + i).collect(Collectors.toSet());
+
+    final TermsAggregation counts = lineageCounts(Map.of(DOWNSTREAM_NODE_KEY, parents));
+
+    assertEquals(25, counts.size());
+    assertEquals(parents, Set.copyOf(counts.include().terms()));
+  }
+
+  @Test
+  void lineageRequestFromARootKnownByIdKeepsEveryBucketOfOneHop() {
+    final TermsAggregation counts =
+        lineageCounts(Map.of("upstreamLineage.fromEntity.id.keyword", Set.of("root-id")));
+
+    assertEquals(10_000, counts.size());
+    assertNull(counts.include());
+  }
+
+  private TermsAggregation lineageCounts(final Map<String, Set<String>> keysAndValues) {
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      when(searchRepository.getIndexOrAliasName("lineage_search")).thenReturn("resolved.lineage");
+      return OsUtils.getSearchRequest(
+              LineageDirection.DOWNSTREAM,
+              "lineage_search",
+              null,
+              "lineageAgg",
+              keysAndValues,
+              0,
+              20,
+              false,
+              null,
+              null)
+          .aggregations()
+          .get("lineageAgg")
+          .terms();
     }
   }
 

@@ -6,6 +6,7 @@ import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KE
 import static org.openmetadata.service.search.SearchClient.FQN_FIELD;
 import static org.openmetadata.service.search.SearchUtils.DOWNSTREAM_ENTITY_RELATIONSHIP_KEY;
 import static org.openmetadata.service.search.SearchUtils.getLineageDirectionAggregationField;
+import static org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder.MAX_SEARCH_HITS;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -510,15 +511,31 @@ public class EsUtils {
 
     // Add aggregation if needed
     if (!nullOrEmpty(aggName)) {
-      String aggField = getLineageDirectionAggregationField(direction);
-      searchRequestBuilder.aggregations(
-          aggName, Aggregation.of(a -> a.terms(t -> t.field(aggField))));
+      searchRequestBuilder.aggregations(aggName, childCounts(direction, keysAndValues));
     }
 
     // Apply query filter
     buildSearchSourceFilter(queryFilter, searchRequestBuilder);
 
     return searchRequestBuilder.build();
+  }
+
+  /**
+   * One bucket for each parent the hop asks about: a terms aggregation keeps only its 10 largest by
+   * default, and the matched documents also name parents outside the hop. A root matched by its id
+   * has no hash here to ask for, so its hop keeps every bucket.
+   */
+  private static Aggregation childCounts(
+      final LineageDirection direction, final Map<String, Set<String>> keysAndValues) {
+    final String field = getLineageDirectionAggregationField(direction);
+    final List<String> parents = List.copyOf(keysAndValues.getOrDefault(field, Set.of()));
+    return Aggregation.of(
+        a ->
+            a.terms(
+                t ->
+                    parents.isEmpty()
+                        ? t.field(field).size(MAX_SEARCH_HITS)
+                        : t.field(field).size(parents.size()).include(i -> i.terms(parents))));
   }
 
   public static SearchResponse<JsonData> searchEntities(
