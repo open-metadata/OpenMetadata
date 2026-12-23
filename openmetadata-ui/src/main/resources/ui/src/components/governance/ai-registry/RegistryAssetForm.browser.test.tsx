@@ -239,6 +239,10 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
       entityType: 'dataProduct',
     };
     const productFilters: string[] = [];
+    let answerDomainSearch = () => {};
+    const domainSearchAnswered = new Promise<void>((resolve) => {
+      answerDomainSearch = resolve;
+    });
     const refusal = 'Rule [Data Product Domain Validation] validation failed';
     worker.use(
       http.get('/api/v1/system/settings/entityRulesSettings/*', () =>
@@ -253,11 +257,13 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
           },
         ])
       ),
-      http.get('/api/v1/search/query', ({ request }) => {
+      http.get('/api/v1/search/query', async ({ request }) => {
         const params = new URL(request.url).searchParams;
         const searchesProducts = params.get('index') === 'dataProduct';
         if (searchesProducts) {
           productFilters.push(params.get('query_filter') ?? '');
+        } else {
+          await domainSearchAnswered;
         }
 
         return HttpResponse.json({
@@ -298,6 +304,12 @@ describe('AI registry intake', suiteTimeout(120_000), () => {
     await products.click();
     await userEvent.keyboard('{Escape}');
     await page.getByRole('combobox', { name: 'Domains' }).click();
+
+    await expect
+      .element(page.getByRole('status').filter({ hasText: 'Loading' }))
+      .toBeVisible();
+
+    answerDomainSearch();
     await page.getByRole('option', { name: /Automotive Market/ }).click();
     await userEvent.keyboard('{Escape}');
     await products.click();

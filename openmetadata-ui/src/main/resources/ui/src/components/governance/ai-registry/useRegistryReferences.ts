@@ -42,6 +42,7 @@ export const useRegistryReferences = (
 ) => {
   const [query, setQuery] = useState<string>();
   const [options, setOptions] = useState<RegistryOption[]>([]);
+  const [loading, setLoading] = useState(false);
   const { indices } = field;
   const { entityRules } = useEntityRules(REGISTRY_ENTITY_TYPES[type]);
   const scopesToDomain =
@@ -53,9 +54,12 @@ export const useRegistryReferences = (
 
   useEffect(() => {
     if (!indices || query === undefined || skipsSearch) {
+      setLoading(false);
+
       return;
     }
     const controller = new AbortController();
+    setLoading(true);
     setOptions([]);
     const timer = window.setTimeout(async () => {
       try {
@@ -71,6 +75,10 @@ export const useRegistryReferences = (
       } catch (error) {
         if (!controller.signal.aborted) {
           showErrorToast(error as AxiosError);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
         }
       }
     }, 200);
@@ -89,6 +97,7 @@ export const useRegistryReferences = (
 
   return {
     brokenRule,
+    loading,
     needsDomain,
     options: needsDomain ? [] : options,
     setQuery,

@@ -41,12 +41,8 @@ export default function RegistryAssetField({
   onChoiceChange?: (key: string) => void;
 }) {
   const { t } = useTranslation();
-  const { brokenRule, needsDomain, options, setQuery } = useRegistryReferences(
-    field,
-    type,
-    domainFqns,
-    disabled
-  );
+  const { brokenRule, loading, needsDomain, options, setQuery } =
+    useRegistryReferences(field, type, domainFqns, disabled);
   const name = registryFieldName(field);
   const label = t(`label.${field.label}`);
   const requiredMessage = t('label.field-required', { field: label });
@@ -123,6 +119,7 @@ export default function RegistryAssetField({
           ...config.props,
           options,
           multiple: field.kind === 'references',
+          isLoading: loading,
           filterOption: () => true,
           onFocus: () => setQuery((current) => current ?? ''),
           onSearchChange: setQuery,
