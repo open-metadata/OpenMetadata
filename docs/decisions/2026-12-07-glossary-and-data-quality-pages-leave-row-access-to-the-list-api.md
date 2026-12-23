@@ -1,7 +1,8 @@
 # Glossary, Data Quality and Incident Manager leave row access to their list APIs and show the empty state on a 403
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-07 (initial)
+- **Revisions:** v1 2026-12-07 (initial); v2 2026-12-18 (per-row authorization on the
+  incident, result and history listings)
 - **Deciders:** Rohit0301
 - **Guard:** `AuthenticatedAppRouter.test.tsx` ("renders %s without a resource-level view grant"), `GlossaryRouter.test.tsx`, `GlossaryPage.test.tsx` ("GlossaryPage without a resource-level glossary view grant", "GlossaryPage refused entity"), `GlossaryHeaderActions.browser.test.tsx` ("a %s the reader may not see shows the empty state…"), `DataQualityPage.test.tsx` ("without a resource-level test suite view grant"), `TestSuites.test.tsx`, `TestCases.test.tsx`, `IncidentManager.test.tsx` (the "refuses the caller" cases)
 - **Related:** #33834; #31783; #39936; ADR:2026-12-04-services-settings-list-leaves-row-access-to-the-list-api
@@ -49,3 +50,14 @@ backend serves exactly that user's rows.
   incident, the exposure tracked in #39936.
 - A caller with no view grant costs one list request answered with 403.
 - A caller who may create but not view sees the first-run empty state with its create action.
+
+## Amendment (v2, 2026-12-18)
+
+The flat incident listing (`/testCaseIncidentStatus`), the result search listings
+(`/testCaseResults/search/list` and `/search/latest`) and the incident history endpoint
+(`/testCaseIncidentStatus/stateId/{stateId}`) now check each row the way its item
+endpoint does, so a caller who passes the type-level check no longer sees another
+domain's incidents or test case results — whether or not "Enable Roles & Policies in
+Search" is on. See
+ADR:2026-11-13-a-listing-filters-its-rows-in-sql-compiled-from-the-callers-policies (v4)
+and ADR:2026-10-28-incident-history-uses-bounded-keyset-pages (v2).
