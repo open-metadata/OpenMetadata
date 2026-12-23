@@ -41,6 +41,7 @@ export const TagChipTooltip = ({
       isOpen={isOpen}
       placement="top"
       title={title}
+      triggerClassName="tw:inline-flex"
       onOpenChange={setIsOpen}>
       <span className="tw:inline-flex" {...focusWithinProps}>
         {children}
