@@ -15,6 +15,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ScheduleType } from '../../../../../../generated/entity/applications/app';
 import { ScheduleTimeline } from '../../../../../../generated/entity/applications/createAppRequest';
 import { installApplication } from '../../../../../../rest/applicationAPI';
+import ScheduleInterval from '../../../../../Settings/Services/AddIngestion/Steps/ScheduleInterval';
 import { getMarketPlaceApplicationByFqn } from '../../../../../../rest/applicationMarketPlaceAPI';
 import { showErrorToast } from '../../../../../../utils/ToastUtils';
 import applicationsClassBase from '../../../../../Settings/Applications/AppDetails/ApplicationsClassBase';
@@ -164,6 +165,14 @@ describe('AppInstall', () => {
 
     fireEvent.click(screen.getByText('label.next'));
     fireEvent.click(screen.getByTestId('pick-schedule'));
+
+    // A new app runs in the server's zone, UTC: the step names it, and the
+    // request below carries no zone.
+    expect(ScheduleInterval).toHaveBeenLastCalledWith(
+      expect.objectContaining({ timezone: 'UTC' }),
+      expect.anything()
+    );
+
     await act(async () => {
       fireEvent.click(screen.getByTestId('next-button'));
     });

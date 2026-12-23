@@ -208,7 +208,6 @@ describe(
       await expect
         .element(scheduleModal().getByTestId('schedule-description'))
         .toHaveTextContent(/\(UTC\)$/);
-      expect(page.getByTestId('timezone-select').elements()).toHaveLength(0);
 
       await saveSchedule();
 

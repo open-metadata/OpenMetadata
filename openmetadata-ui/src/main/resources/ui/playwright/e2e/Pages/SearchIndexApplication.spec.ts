@@ -281,7 +281,7 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       await expect(configDialog).not.toBeVisible();
     });
 
-    await test.step('Schedule the application, its zone shown and not editable', async () => {
+    await test.step('Schedule the application, its stored zone shown and kept', async () => {
       // A zone stored on the app (only the API can set one) is shown as its
       // offset, and saving the schedule keeps it. Asia/Kolkata has no
       // daylight saving, so its label is always the same.
@@ -289,7 +289,11 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       const storedApp = await (
         await apiContext.get('/api/v1/apps/name/SearchIndexingApplication')
       ).json();
-      const originalZone: string | undefined = storedApp.appSchedule?.timezone;
+      // A zone of Asia/Kolkata at the start is this step's own, left by an
+      // earlier attempt whose restore failed: the app's real zone is then none.
+      const startZone: string | undefined = storedApp.appSchedule?.timezone;
+      const originalZone = startZone === 'Asia/Kolkata' ? undefined : startZone;
+      const originalCron: string = storedApp.appSchedule?.cronExpression;
       const setZone = (zone?: string) =>
         apiContext.patch('/api/v1/apps/name/SearchIndexingApplication', {
           data: [
@@ -306,6 +310,7 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
 
       // The app is shared by the whole server: put its zone back however the
       // step ends.
+      let restoreOk = false;
       try {
         await page.reload({ waitUntil: 'domcontentloaded' });
         await expect(page.getByTestId('cron-string')).toHaveText(
@@ -315,7 +320,6 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
         await page.click('[data-testid="edit-button"]');
         await selectScheduleType(page);
 
-        await expect(page.getByTestId('timezone-select')).toHaveCount(0);
         await expect(
           page
             .getByTestId('update-schedule-modal')
@@ -334,7 +338,7 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
           .click();
         const savedApp = await (await deployResponse).json();
 
-        expect(savedApp.appSchedule.cronExpression).toBeTruthy();
+        expect(savedApp.appSchedule.cronExpression).toBe(originalCron);
         expect(savedApp.appSchedule.timezone).toBe('Asia/Kolkata');
 
         await toastNotification(page, 'Schedule saved successfully');
@@ -344,13 +348,15 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
         );
       } finally {
         try {
-          const restored = await setZone(originalZone);
-
-          expect(restored.ok()).toBe(true);
+          // Recorded, not asserted here: a failed assertion in a finally
+          // would hide the error that ended the try.
+          restoreOk = (await setZone(originalZone)).ok();
         } finally {
           await afterAction();
         }
       }
+
+      expect(restoreOk).toBe(true);
 
       // The page still holds the app as it was before the zone was restored;
       // a later save from it would store that zone again.

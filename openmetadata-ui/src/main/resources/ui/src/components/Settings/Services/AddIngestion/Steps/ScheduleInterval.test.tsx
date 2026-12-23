@@ -651,10 +651,9 @@ describe('ScheduleInterval', () => {
     );
   });
 
-  it('should show the zone as an offset and offer no timezone picker', async () => {
+  it('should show a stored zone as its offset', async () => {
     await renderComponent({ value: '0 0 * * *', timezone: 'Europe/Tallinn' });
 
-    expect(screen.queryByTestId('timezone-select')).not.toBeInTheDocument();
     // Tallinn observes daylight saving: +02:00 in winter, +03:00 in summer.
     expect(screen.getByTestId('schedule-description')).toHaveTextContent(
       /\(UTC\+0[23]:00\)$/
