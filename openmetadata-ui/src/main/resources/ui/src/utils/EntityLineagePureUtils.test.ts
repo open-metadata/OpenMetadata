@@ -10,20 +10,30 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import type { EdgeData } from '../components/Entity/EntityLineage/EntityLineage.interface';
 import { EntityLineageNodeType, EntityType } from '../enums/entity.enum';
+import type { AddLineage } from '../generated/api/lineage/addLineage';
 import type {
   EdgeDetails,
   LineageData,
   NodeData,
 } from '../interface/lineage.interface';
+import { queryClient } from '../queryClient';
+import { addLineage, deleteLineageEdge } from '../rest/miscAPI';
 import {
+  addLineageHandler,
   parseLineageData,
+  removeLineageHandler,
   withoutLineageEdges,
 } from './EntityLineagePureUtils';
 
 jest.mock('../rest/miscAPI', () => ({
   addLineage: jest.fn(),
   deleteLineageEdge: jest.fn(),
+}));
+
+jest.mock('./ToastUtils', () => ({
+  showErrorToast: jest.fn(),
 }));
 
 jest.mock('./i18next/LocalUtil', () => ({
@@ -315,5 +325,53 @@ describe('withoutLineageEdges', () => {
     const edges = [edge('a', 'x')];
 
     expect(withoutLineageEdges(edges, [])).toEqual(edges);
+  });
+});
+
+describe('lineage writes and the lineage cache', () => {
+  const cachedGraphKey = ['lineage', 'graph', { fqn: ROOT }];
+  const isCachedGraphInvalidated = () =>
+    queryClient.getQueryState(cachedGraphKey)?.isInvalidated;
+  const edgeData: EdgeData = {
+    fromEntity: 'table',
+    fromId: 'id-a',
+    toEntity: 'table',
+    toId: 'id-b',
+  };
+  const newEdge = {
+    edge: {
+      fromEntity: { id: 'id-a', type: 'table' },
+      toEntity: { id: 'id-b', type: 'table' },
+    },
+  } as AddLineage;
+
+  beforeEach(() => {
+    queryClient.setQueryData(cachedGraphKey, { nodes: {} });
+  });
+
+  it('invalidates cached lineage after an edge is added', async () => {
+    (addLineage as jest.Mock).mockResolvedValueOnce({});
+
+    await addLineageHandler(newEdge);
+
+    expect(isCachedGraphInvalidated()).toBe(true);
+  });
+
+  it('invalidates cached lineage after an edge is removed', async () => {
+    (deleteLineageEdge as jest.Mock).mockResolvedValueOnce({});
+
+    await removeLineageHandler(edgeData);
+
+    expect(isCachedGraphInvalidated()).toBe(true);
+  });
+
+  it('keeps cached lineage when the write fails', async () => {
+    (addLineage as jest.Mock).mockRejectedValueOnce(new Error('denied'));
+    (deleteLineageEdge as jest.Mock).mockRejectedValueOnce(new Error('denied'));
+
+    await expect(addLineageHandler(newEdge)).rejects.toThrow('denied');
+    await expect(removeLineageHandler(edgeData)).rejects.toThrow('denied');
+
+    expect(isCachedGraphInvalidated()).toBe(false);
   });
 });
