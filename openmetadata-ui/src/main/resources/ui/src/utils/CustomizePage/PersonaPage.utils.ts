@@ -12,15 +12,18 @@
  */
 
 import {
+  get,
   isEmpty,
   isEqual,
   isNil,
   isPlainObject,
   isUndefined,
   keyBy,
+  map,
   mapValues,
   omit,
   omitBy,
+  pick,
   sortBy,
 } from 'lodash';
 import {
@@ -189,22 +192,30 @@ export const rebasePersonaDocument = (
   draft: Document,
   latest: Document
 ): Document => {
+  const draftData = toKeyedData(draft);
   const { pages, personaPreferences, ...rest } = mergePart(
     toKeyedData(base),
-    toKeyedData(draft),
+    draftData,
     toKeyedData(latest)
   ) as LayoutPart;
+  // Unchanged keys come from `latest`, so an entry reset there has lost its ids.
+  const preferences = map(
+    personaPreferences as Record<string, PersonaPreferences> | undefined,
+    (entry, personaId) => ({
+      ...pick(get(draftData.personaPreferences, personaId), [
+        'personaId',
+        'personaName',
+      ]),
+      ...entry,
+    })
+  );
 
   return {
     ...latest,
     data: {
       ...rest,
       pages: Object.values(pages as LayoutPart),
-      ...(isEmpty(personaPreferences)
-        ? {}
-        : {
-            personaPreferences: Object.values(personaPreferences as LayoutPart),
-          }),
+      ...(isEmpty(preferences) ? {} : { personaPreferences: preferences }),
     },
   };
 };

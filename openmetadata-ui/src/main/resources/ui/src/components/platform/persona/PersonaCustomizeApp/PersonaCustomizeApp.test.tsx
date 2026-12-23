@@ -307,7 +307,8 @@ describe('PersonaCustomizeApp', () => {
     // Another admin moves the last items to the front and adds a page.
     let stored = cloneDeep(layoutDocument);
     stored.data.askCollateSidebar.reverse();
-    stored.data.pages = [pageOf(PageType.Metric)];
+    // The null is what older versions could store; the patch counts it too.
+    stored.data.pages = [null, pageOf(PageType.Metric)];
     (getDocumentByFQN as jest.Mock).mockImplementation(async () =>
       cloneDeep(stored)
     );
@@ -319,10 +320,13 @@ describe('PersonaCustomizeApp', () => {
       }
     );
 
+    const { revision } = usePersonaCustomizeStore.getState();
     fireEvent.click(screen.getByTestId('page-editor'));
     fireEvent.click(screen.getByTestId('persona-customize-save'));
     await flush();
 
+    // The open editors reload what the other admin saved.
+    expect(usePersonaCustomizeStore.getState().revision).toBe(revision + 1);
     expect(stored.data.pages).toEqual([
       pageOf(PageType.Metric),
       pageOf(PageType.Domain),

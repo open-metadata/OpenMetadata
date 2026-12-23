@@ -161,6 +161,33 @@ describe('rebasePersonaDocument', () => {
     ]);
   });
 
+  it('keeps a complete entry when the layout was reset meanwhile', () => {
+    const withViews = (defaultViewModes: object) =>
+      withData({
+        pages: [],
+        personaPreferences: [
+          { personaId: 'p1', personaName: 'steward', defaultViewModes },
+        ],
+      });
+
+    expect(
+      rebasePersonaDocument(
+        withViews({ domains: PageViewMode.Tree }),
+        withViews({
+          domains: PageViewMode.Tree,
+          dataProducts: PageViewMode.Card,
+        }),
+        withData({ pages: [], personaPreferences: [] })
+      ).data.personaPreferences
+    ).toEqual([
+      {
+        personaId: 'p1',
+        personaName: 'steward',
+        defaultViewModes: { dataProducts: PageViewMode.Card },
+      },
+    ]);
+  });
+
   it('does not take unset keys or invalid pages for edits', () => {
     const draft = withData({
       ...base.data,
