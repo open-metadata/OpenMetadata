@@ -107,9 +107,9 @@ test.describe(
       } finally {
         // Cleanup via API (the role was just created)
         if (roleId) {
-          await apiContext.delete(
-            `/api/v1/roles/${roleId}?hardDelete=true&recursive=true`
-          );
+          await apiContext
+            .delete(`/api/v1/roles/${roleId}?hardDelete=true&recursive=true`)
+            .catch(() => undefined);
         }
         await afterAction();
       }
@@ -167,7 +167,7 @@ test.describe(
           await expect(page.getByText(updatedDescription)).toBeVisible();
         });
       } finally {
-        await role.delete(apiContext);
+        await role.delete(apiContext).catch(() => undefined);
         await afterAction();
       }
     });
@@ -222,7 +222,7 @@ test.describe(
           await expect(page.getByText(newDisplayName)).toHaveCount(2);
         });
       } finally {
-        await role.delete(apiContext);
+        await role.delete(apiContext).catch(() => undefined);
         await afterAction();
       }
     });
@@ -291,7 +291,7 @@ test.describe(
           ).toBeVisible();
         });
       } finally {
-        await role.delete(apiContext);
+        await role.delete(apiContext).catch(() => undefined);
         await afterAction();
       }
     });
@@ -358,8 +358,8 @@ test.describe(
           await expect(page.getByText(policyDisplayName)).not.toBeVisible();
         });
       } finally {
-        await role.delete(apiContext);
-        await policyToRemove.delete(apiContext);
+        await role.delete(apiContext).catch(() => undefined);
+        await policyToRemove.delete(apiContext).catch(() => undefined);
         await afterAction();
       }
     });
@@ -441,8 +441,8 @@ test.describe(
           ).not.toBeVisible();
         });
       } finally {
-        await testUser.delete(apiContext);
-        await role.delete(apiContext);
+        await testUser.delete(apiContext).catch(() => undefined);
+        await role.delete(apiContext).catch(() => undefined);
         await afterAction();
       }
     });
@@ -496,7 +496,7 @@ test.describe(
         });
       } finally {
         // Already gone when the UI delete worked; a 404 is tolerated.
-        await role.delete(apiContext);
+        await role.delete(apiContext).catch(() => undefined);
         await afterAction();
       }
     });
@@ -544,7 +544,7 @@ test.describe(
         });
       } finally {
         // Already gone when the UI delete worked; a 404 is tolerated.
-        await role.delete(apiContext);
+        await role.delete(apiContext).catch(() => undefined);
         await afterAction();
       }
     });
@@ -673,9 +673,11 @@ test.describe(
         });
       } finally {
         if (createdPolicyId) {
-          await apiContext.delete(
-            `/api/v1/policies/${createdPolicyId}?hardDelete=true&recursive=true`
-          );
+          await apiContext
+            .delete(
+              `/api/v1/policies/${createdPolicyId}?hardDelete=true&recursive=true`
+            )
+            .catch(() => undefined);
         }
         await afterAction();
       }
@@ -735,7 +737,7 @@ test.describe(
           await expect(page.getByText(updatedDescription)).toBeVisible();
         });
       } finally {
-        await policy.delete(apiContext);
+        await policy.delete(apiContext).catch(() => undefined);
         await afterAction();
       }
     });
@@ -792,7 +794,7 @@ test.describe(
           await expect(page.getByText(newDisplayName)).toHaveCount(2);
         });
       } finally {
-        await policy.delete(apiContext);
+        await policy.delete(apiContext).catch(() => undefined);
         await afterAction();
       }
     });
@@ -918,7 +920,7 @@ test.describe(
           ).toBeVisible();
         });
       } finally {
-        await policy.delete(apiContext);
+        await policy.delete(apiContext).catch(() => undefined);
         await afterAction();
       }
     });
@@ -989,7 +991,7 @@ test.describe(
           ).not.toBeVisible();
         });
       } finally {
-        await policy.delete(apiContext);
+        await policy.delete(apiContext).catch(() => undefined);
         await afterAction();
       }
     });
@@ -1054,7 +1056,7 @@ test.describe(
           ).not.toBeVisible();
         });
       } finally {
-        await policy.delete(apiContext);
+        await policy.delete(apiContext).catch(() => undefined);
         await afterAction();
       }
     });
@@ -1126,8 +1128,8 @@ test.describe(
           ).not.toBeVisible();
         });
       } finally {
-        await role.delete(apiContext);
-        await policy.delete(apiContext);
+        await role.delete(apiContext).catch(() => undefined);
+        await policy.delete(apiContext).catch(() => undefined);
         await afterAction();
       }
     });
@@ -1193,8 +1195,8 @@ test.describe(
           ).not.toBeVisible();
         });
       } finally {
-        await team.delete(apiContext);
-        await policy.delete(apiContext);
+        await team.delete(apiContext).catch(() => undefined);
+        await policy.delete(apiContext).catch(() => undefined);
         await afterAction();
       }
     });
@@ -1254,7 +1256,7 @@ test.describe(
         });
       } finally {
         // Already gone when the UI delete worked; a 404 is tolerated.
-        await policy.delete(apiContext);
+        await policy.delete(apiContext).catch(() => undefined);
         await afterAction();
       }
     });
@@ -1304,7 +1306,7 @@ test.describe(
         });
       } finally {
         // Already gone when the UI delete worked; a 404 is tolerated.
-        await policy.delete(apiContext);
+        await policy.delete(apiContext).catch(() => undefined);
         await afterAction();
       }
     });

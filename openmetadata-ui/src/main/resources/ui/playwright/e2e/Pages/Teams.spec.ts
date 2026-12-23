@@ -680,8 +680,9 @@ test.describe('Teams Page with EditUser Permission', () => {
       const userResponse = waitForResponseWithStatus(
         editOnlyUserPage,
         (response) =>
-          response.url().includes('/api/v1/users?fields=') &&
-          response.request().method() === 'GET',
+          /\/api\/v1\/teams\/[^/]+\/users\/[^/]+$/.test(
+            new URL(response.url()).pathname
+          ) && response.request().method() === 'DELETE',
         200
       );
       await editOnlyUserPage.getByRole('button', { name: 'Confirm' }).click();

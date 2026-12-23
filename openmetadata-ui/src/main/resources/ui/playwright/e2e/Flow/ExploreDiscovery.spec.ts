@@ -13,12 +13,12 @@
 import test, { expect } from '@playwright/test';
 import { EntityTypeEndpoint } from '../../support/entity/Entity.interface';
 import { TableClass } from '../../support/entity/TableClass';
+import { okJson } from '../../utils/apiResponse';
 import {
   createNewPage,
   getApiContext,
   redirectToHomePage,
 } from '../../utils/common';
-import { okJson } from '../../utils/apiResponse';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import { waitForSearchIndexed } from '../../utils/polling';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';

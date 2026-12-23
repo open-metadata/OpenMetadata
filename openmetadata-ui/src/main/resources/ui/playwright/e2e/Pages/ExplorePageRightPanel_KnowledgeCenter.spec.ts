@@ -228,6 +228,9 @@ test.describe('Knowledge Center Right Panel Test Suite', () => {
           adminPage,
           getEntityDisplayName(knowledgeCenter.responseData)
         );
+        // Wait for the reopened panel's tags section, or the absence check passes while it loads.
+        await rightPanel.waitForPanelVisible();
+        await overview.shouldShowTagsSection();
         const tagElement = adminPage.getByTestId(
           `tag-${testClassification.data.name}.${testTag.data.name}`
         );
@@ -256,6 +259,8 @@ test.describe('Knowledge Center Right Panel Test Suite', () => {
           adminPage,
           getEntityDisplayName(knowledgeCenter.responseData)
         );
+        await rightPanel.waitForPanelVisible();
+        await overview.shouldShowGlossaryTermsSection();
         const glossarySection = adminPage.locator('.glossary-terms-section');
         await expect(
           glossarySection.getByText(glossaryTermToUpdate)
