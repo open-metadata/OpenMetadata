@@ -22,6 +22,13 @@ export const KNOWLEDGE_CENTER_PAGINATION_LIMIT = 100;
 export const KNOWLEDGE_CENTER_PAGINATION_OFFSET_INCREMENT = 100;
 export const KNOWLEDGE_CENTER_INSTANCE_NAME_LENGTH = 8;
 
+export const QUICK_LINK_ANCHOR_PROPS = {
+  target: '_blank',
+  rel: 'noopener noreferrer',
+} as const;
+
+export const ARTICLE_ANCHOR_PROPS = { target: '_self' } as const;
+
 const KNOWLEDGE_PAGE_UN_SAVED_CHANGE_STATE = [
   ContentChangeState.UN_SAVED,
   ContentChangeState.SAVING,
