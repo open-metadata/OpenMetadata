@@ -32,7 +32,7 @@ __all__ = [
 
 @pytest.fixture(scope="package")
 def mysql_container():
-    with try_bind(MySqlContainer(mysql_source_image()), 3306, 3307) as container:
+    with try_bind(MySqlContainer(mysql_source_image(), dialect="pymysql"), 3306, 3307) as container:
         yield container
 
 

@@ -42,7 +42,9 @@ def source_engines(request):
     kind = request.param
     containers = {
         "postgres": lambda: PostgresContainer(postgres_source_image(), dbname="col7374_target"),
-        "mysql": lambda: MySqlContainer(mysql_source_image(), username="root", dbname="col7374_target"),
+        "mysql": lambda: MySqlContainer(
+            mysql_source_image(), dialect="pymysql", username="root", dbname="col7374_target"
+        ),
         "clickhouse": lambda: ClickHouseContainer("clickhouse/clickhouse-server:24.8", dbname="col7374_target"),
     }
     with containers[kind]() as container:
