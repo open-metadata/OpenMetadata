@@ -253,6 +253,7 @@ public class OMJobReconciler implements Reconciler<OMJobResource> {
    * A main pod that is gone can no longer report how its run ended, so the exit handler has to. The
    * lookup that got here also reads a failed request as "no pod", and the exit handler would mark a
    * healthy run as failed, so it only starts once Kubernetes confirms the pod is gone.
+   * ADR:2026-12-23-an-omjob-whose-main-pod-is-gone-runs-its-exit-handler
    */
   private UpdateControl<OMJobResource> handleMissingMainPod(OMJobResource omJob) {
     final UpdateControl<OMJobResource> result;
