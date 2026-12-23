@@ -57,7 +57,8 @@ const EmptyWidgetPlaceholder = withSuspenseFallback(
 interface GenericTabProps {
   layout: WidgetConfig[];
   type: PageType;
-  onUpdate: (layout: WidgetConfig[]) => void;
+  /** Without it the edit view is read-only: nothing moves, resizes or goes. */
+  onUpdate?: (layout: WidgetConfig[]) => void;
   isEditView: boolean;
   handleOpenAddWidgetModal?: () => void;
   handlePlaceholderWidgetKey?: (value: string) => void;
@@ -78,9 +79,11 @@ export const LeftPanelContainer = ({
   onDrag,
   onDragStop,
 }: GenericTabProps) => {
+  const isEditable = Boolean(onUpdate);
+
   const handleRemoveWidget = useCallback(
     (widgetKey: string) => {
-      onUpdate(layout.filter((widget) => widget.i !== widgetKey));
+      onUpdate?.(layout.filter((widget) => widget.i !== widgetKey));
     },
     [layout, onUpdate]
   );
@@ -96,7 +99,7 @@ export const LeftPanelContainer = ({
   );
 
   const handleLayoutChange = (gridLayout: Layout[]) => {
-    onUpdate(
+    onUpdate?.(
       getLeftPanelFlowLayout(
         gridLayout.map((widget) => fromLeftPanelEditGrid(widget, editColumns))
       )
@@ -105,7 +108,7 @@ export const LeftPanelContainer = ({
 
   const handleWidgetConfigChange = useCallback(
     (widgetKey: string, config: WidgetConfig['config']) => {
-      onUpdate(
+      onUpdate?.(
         layout.map((widget) =>
           widget.i === widgetKey ? { ...widget, config } : widget
         )
@@ -138,8 +141,10 @@ export const LeftPanelContainer = ({
           widgetComponent = (
             <GenericWidget
               isEditView
-              handleRemoveWidget={handleRemoveWidget}
-              handleWidgetConfigChange={handleWidgetConfigChange}
+              handleRemoveWidget={isEditable ? handleRemoveWidget : undefined}
+              handleWidgetConfigChange={
+                isEditable ? handleWidgetConfigChange : undefined
+              }
               selectedGridSize={widget.w}
               widgetConfig={widget}
               widgetKey={widget.i}
@@ -158,6 +163,7 @@ export const LeftPanelContainer = ({
       handlePlaceholderWidgetKey,
       handleRemoveWidget,
       handleWidgetConfigChange,
+      isEditable,
     ]
   );
 
@@ -195,8 +201,8 @@ export const LeftPanelContainer = ({
         className="grid-container"
         cols={editColumns}
         containerPadding={[0, 0]}
-        isDraggable={isEditView}
-        isResizable={isEditView}
+        isDraggable={isEditable}
+        isResizable={isEditable}
         layout={editLayout}
         margin={[type === PageType.GlossaryTerm ? 16 : 0, 16]}
         preventCollision={false}

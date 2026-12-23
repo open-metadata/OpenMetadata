@@ -35,19 +35,23 @@ jest.mock(
   () => {
     return jest
       .fn()
-      .mockImplementation(({ afterDeleteAction, onEditDisplayName }) => (
-        <div>
-          ManageButton.component
-          <button data-testid="delete-btn" onClick={afterDeleteAction}>
-            Delete
-          </button>
-          <button
-            data-testid="display-name-btn"
-            onClick={() => onEditDisplayName({ displayName: 'Updated Name' })}>
-            Update Display Name
-          </button>
-        </div>
-      ));
+      .mockImplementation(
+        ({ afterDeleteAction, canDelete, onEditDisplayName }) => (
+          <div data-can-delete={canDelete} data-testid="manage-button">
+            ManageButton.component
+            <button data-testid="delete-btn" onClick={afterDeleteAction}>
+              Delete
+            </button>
+            <button
+              data-testid="display-name-btn"
+              onClick={() =>
+                onEditDisplayName({ displayName: 'Updated Name' })
+              }>
+              Update Display Name
+            </button>
+          </div>
+        )
+      );
   }
 );
 jest.mock(
@@ -201,6 +205,22 @@ describe('PersonaDetailsPage', () => {
     expect(
       await screen.findByTestId('no-data-placeholder')
     ).toBeInTheDocument();
+  });
+
+  it.each([
+    [undefined, 'true'],
+    ['system', 'false'],
+  ])('with provider %s, canDelete is %s', async (provider, canDelete) => {
+    (getPersonaByName as jest.Mock).mockResolvedValueOnce({
+      ...mockPersona,
+      provider,
+    });
+    render(<PersonaDetailsPage />, { wrapper: MemoryRouter });
+
+    expect(await screen.findByTestId('manage-button')).toHaveAttribute(
+      'data-can-delete',
+      canDelete
+    );
   });
 
   it('handleAfterDeleteAction should call after delete', async () => {

@@ -1,0 +1,97 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+import { create } from 'zustand';
+import { Document } from '../../generated/entity/docStore/document';
+import { Persona } from '../../generated/entity/teams/persona';
+import { hasSameLayoutData } from '../../utils/CustomizePage/PersonaPage.utils';
+
+interface PersonaCustomizeState {
+  persona?: Persona;
+  savedDocument?: Document;
+  /** What the sidebar, Home and details editors all write to and render from. */
+  draftDocument?: Document;
+  /** Changes when the draft is replaced from outside, so open editors reload it. */
+  revision: number;
+  /** Without it the mode only previews, whatever the URL says. */
+  canEdit: boolean;
+}
+
+interface PersonaCustomizeStore extends PersonaCustomizeState {
+  /**
+   * Opens a persona. Unsaved edits to the same persona are resumed, so leaving
+   * through Back or a link does not lose them.
+   */
+  start: (persona: Persona, document: Document, canEdit: boolean) => void;
+  updateDraft: (update: (draft: Document) => Document) => void;
+  /** Replaces the draft and reloads the open editors. */
+  replaceDraft: (update: (draft: Document) => Document) => void;
+  discard: () => void;
+  markSaved: (document: Document) => void;
+  stop: () => void;
+}
+
+const INITIAL_STATE: PersonaCustomizeState = {
+  persona: undefined,
+  savedDocument: undefined,
+  draftDocument: undefined,
+  revision: 0,
+  canEdit: false,
+};
+
+export const selectIsDirty = ({
+  savedDocument,
+  draftDocument,
+}: PersonaCustomizeState) => !hasSameLayoutData(savedDocument, draftDocument);
+
+/** The store keeps the last persona until the next one loads. */
+export const selectIsReady =
+  (personaFqn?: string) =>
+  ({ persona, draftDocument }: PersonaCustomizeState) =>
+    Boolean(draftDocument) && persona?.fullyQualifiedName === personaFqn;
+
+export const usePersonaCustomizeStore = create<PersonaCustomizeStore>()(
+  (set) => ({
+    ...INITIAL_STATE,
+    start: (persona, document, canEdit) =>
+      set((state) =>
+        state.persona?.id === persona.id && selectIsDirty(state)
+          ? { persona, canEdit }
+          : {
+              persona,
+              canEdit,
+              savedDocument: document,
+              draftDocument: document,
+              revision: state.revision + 1,
+            }
+      ),
+    updateDraft: (update) =>
+      set(({ draftDocument }) =>
+        draftDocument ? { draftDocument: update(draftDocument) } : {}
+      ),
+    replaceDraft: (update) =>
+      set(({ draftDocument, revision }) =>
+        draftDocument
+          ? { draftDocument: update(draftDocument), revision: revision + 1 }
+          : {}
+      ),
+    discard: () =>
+      set(({ savedDocument, revision }) => ({
+        draftDocument: savedDocument,
+        revision: revision + 1,
+      })),
+    markSaved: (document) =>
+      set({ savedDocument: document, draftDocument: document }),
+    stop: () => set(INITIAL_STATE),
+  })
+);

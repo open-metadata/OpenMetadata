@@ -619,6 +619,7 @@
         "playwright/e2e/Features/AIMode/CustomPropertiesPanel.spec.ts",
         "playwright/e2e/Features/AIMode/ProfileNotificationTab.spec.ts",
         "playwright/e2e/Features/AIMode/PersonaSettings.spec.ts",
+        "playwright/e2e/Features/AIMode/PrebuiltPersona.spec.ts",
         "playwright/e2e/Features/AIMode/AppModeSidebarPersonaCustomization.spec.ts",
         "playwright/e2e/Features/AIMode/HomePageCustomizeExit.spec.ts",
         "playwright/e2e/Pages/CustomProperties*.spec.ts",
@@ -1887,7 +1888,10 @@
         "openmetadata-ui/src/main/resources/ui/src/components/discovery/personal-space/Profile/tabs/personas/**"
       ],
       "projects": ["chromium"],
-      "specs": ["playwright/e2e/Features/AIMode/PersonaSettings.spec.ts"]
+      "specs": [
+        "playwright/e2e/Features/AIMode/PersonaSettings.spec.ts",
+        "playwright/e2e/Features/AIMode/PrebuiltPersona.spec.ts"
+      ]
     },
     {
       "_comment": "Settings modal Custom Properties panel.",

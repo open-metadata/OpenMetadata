@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
@@ -151,5 +151,31 @@ describe('CustomizeTabWidget', () => {
     });
 
     expect(screen.getByTestId(KG_TAB_ID)).toBeInTheDocument();
+  });
+
+  it('shows the tabs as members get them when read-only', () => {
+    const { currentPage } = useCustomizeStore.getState();
+    renderWithDnd(<CustomizeTabWidget isReadOnly />);
+
+    const tabs = screen.getAllByRole('tab');
+
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('react-grid-layout')).toBeInTheDocument();
+    expect(screen.queryByTestId(SCHEMA_TAB_ID)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /label.add/ })).toBeNull();
+
+    fireEvent.click(tabs[1]);
+
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'true');
+    expect(useCustomizeStore.getState().currentPage).toBe(currentPage);
+  });
+
+  it('says that a read-only tab without a layout is fixed', () => {
+    renderWithDnd(<CustomizeTabWidget isReadOnly />);
+
+    fireEvent.click(screen.getByRole('tab', { name: /lineage/i }));
+
+    expect(screen.getByText('message.tab-has-fixed-layout')).toBeVisible();
+    expect(screen.queryByTestId('react-grid-layout')).toBeNull();
   });
 });

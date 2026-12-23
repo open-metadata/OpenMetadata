@@ -20,10 +20,12 @@ import {
   Stars01,
 } from '@openmetadata/ui-core-components/icons';
 import { map, startCase } from 'lodash';
+import type { PersonaPreviewPage } from '../components/platform/persona/PersonaCustomizeApp/PersonaCustomizeApp.types';
 import {
   ENTITY_ICON_MAPPER,
   getEntitySettingIcon,
 } from '../constants/Assets.constants';
+import { PERSONA_PREVIEW_PAGES } from '../constants/platform/personaPreviewPages.constants';
 import { EntityType } from '../enums/entity.enum';
 import { PageType } from '../generated/system/ui/uiCustomization';
 import { SettingMenuItem } from './GlobalSettingsUtils';
@@ -189,6 +191,11 @@ class PersonaClassBase {
       default:
         return [];
     }
+  }
+
+  /** Pages the visual customize mode shows in place of the real ones. */
+  public getPreviewPages(): PersonaPreviewPage[] {
+    return PERSONA_PREVIEW_PAGES;
   }
 
   protected generateSettingItems(pageType: PageType): SettingMenuItem {

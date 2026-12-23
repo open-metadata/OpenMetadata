@@ -713,6 +713,7 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/util/UserUtil.java",
         "openmetadata-service/src/main/resources/json/data/user/**",
         "openmetadata-service/src/main/resources/json/data/team/**",
+        "openmetadata-service/src/main/resources/json/data/persona/**",
         "openmetadata-spec/src/main/resources/json/schema/entity/teams/**",
         "openmetadata-spec/src/main/resources/json/schema/api/teams/**",
         "openmetadata-spec/src/main/resources/json/schema/api/setOwner.json"

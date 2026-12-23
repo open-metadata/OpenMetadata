@@ -61,6 +61,15 @@
       "minimum": 0,
       "readOnly": true
     },
+    "teams": {
+      "description": "Teams whose default persona is this persona, so their members inherit it. Derived when requested; set it through the team's `defaultPersona`.",
+      "$ref": "../../type/entityReferenceList.json",
+      "default": null
+    },
+    "provider": {
+      "description": "Who provides the persona: `system` for personas shipped with the product, which cannot be deleted, `user` for the rest.",
+      "$ref": "../../type/basic.json#/definitions/providerType"
+    },
     "version": {
       "description": "Metadata version of the entity.",
       "$ref": "../../type/entityHistory.json#/definitions/entityVersion"

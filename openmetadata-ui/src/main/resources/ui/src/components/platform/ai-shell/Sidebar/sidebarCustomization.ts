@@ -270,3 +270,140 @@ export const applySubNavVisibility = (
           },
         ]
   );
+
+/**
+ * Sub-nav items a persona can pin to the top level of the sidebar, as nav
+ * items keyed by their stored sub-nav id. Intent-only items have no page to
+ * open, and permission-gated ones would need a check the main nav does not
+ * run, so neither is offered.
+ * ADR:2026-12-23-personas-pin-sub-menu-items-to-the-top-level
+ */
+export const getPinnableSubNavItems = (
+  subNavs: Record<string, SubNavConfig>
+): MainNavItem[] =>
+  Object.values(subNavs).flatMap((config) =>
+    config.sections
+      .flatMap((section) => section.items)
+      .flatMap((subItem): MainNavItem[] =>
+        subItem.path && subItem.icon && !subItem.requiredPermission
+          ? [
+              {
+                key: getSubNavItemId(config.key, subItem.key),
+                icon: subItem.icon,
+                activeIcon: subItem.activeIcon,
+                labelKey: subItem.labelKey,
+                action: { kind: 'navigate', path: subItem.path },
+                activePaths: [subItem.path, ...(subItem.activePaths ?? [])],
+              },
+            ]
+          : []
+      )
+  );
+
+/**
+ * Ids a customization places in the nav itself: top-level entries and the
+ * "More" node's children. A module's own children are its sub-menu hides,
+ * not placements, so they are skipped.
+ */
+const collectPlacedIds = (
+  customization: NavigationItem[] | null | undefined
+): Set<string> =>
+  new Set(
+    (customization ?? []).flatMap((navItem) =>
+      navItem.id === MORE_NAV_KEY
+        ? (navItem.children ?? []).map((child) => child.id)
+        : [navItem.id]
+    )
+  );
+
+/**
+ * `items` plus the sub-nav items the persona pinned. Pinned items are only
+ * ever looked up from the stored list, never appended like a new module, so
+ * unpinning is removing the entry.
+ */
+export const withPinnedSubNavItems = (
+  items: MainNavItem[],
+  subNavs: Record<string, SubNavConfig>,
+  customization: NavigationItem[] | null | undefined
+): MainNavItem[] => {
+  const placedIds = collectPlacedIds(customization);
+  const pinned = getPinnableSubNavItems(subNavs).filter((item) =>
+    placedIds.has(item.key)
+  );
+
+  return pinned.length ? [...items, ...pinned] : items;
+};
+
+const matchesPath = (path: string, pathname: string) =>
+  pathname === path || pathname.startsWith(`${path}/`);
+
+const longestMatch = (paths: string[], pathname: string): number =>
+  Math.max(
+    -1,
+    ...paths
+      .filter((path) => matchesPath(path, pathname))
+      .map((path) => path.length)
+  );
+
+/**
+ * The visible nav item to mark active. A pinned sub-nav item matching the
+ * path wins (most specific path first); then the module that owns the route,
+ * when the persona shows it; otherwise a visible item whose own path matches,
+ * so Home stays active on a persona's landing page even when the module that
+ * owns that page is hidden.
+ */
+export const resolveActiveNavKey = (
+  nodes: MainNavNode[],
+  moduleKey: string | undefined,
+  pathname: string
+): string | undefined => {
+  const visible = nodes.flatMap((node) =>
+    node.type === 'item' ? [node.item] : node.children
+  );
+
+  const pinned = visible
+    .map((item) => ({
+      item,
+      length: longestMatch(item.activePaths ?? [], pathname),
+    }))
+    .filter(({ length }) => length > -1)
+    .sort((a, b) => b.length - a.length)[0];
+
+  if (pinned) {
+    return pinned.item.key;
+  }
+
+  if (visible.some((item) => item.key === moduleKey)) {
+    return moduleKey;
+  }
+
+  return (
+    visible.find((item) => matchesPath(item.action.path, pathname))?.key ??
+    moduleKey
+  );
+};
+
+/**
+ * True when the persona hid a module but pinned some of its sub-nav items: the
+ * pins are that persona's way into the section, so its sub-panel stays closed
+ * instead of reopening the menu the persona flattened away.
+ */
+export const isSubNavReplacedByPins = (
+  nodes: MainNavNode[],
+  moduleId: string,
+  subNav: SubNavConfig
+): boolean => {
+  const visibleKeys = new Set(
+    nodes.flatMap((node) =>
+      node.type === 'item'
+        ? [node.item.key]
+        : node.children.map((item) => item.key)
+    )
+  );
+  const pinPrefix = getSubNavItemId(subNav.key, '');
+
+  return (
+    !visibleKeys.has(moduleId) &&
+    [...visibleKeys].some((key) => key.startsWith(pinPrefix))
+  );
+};

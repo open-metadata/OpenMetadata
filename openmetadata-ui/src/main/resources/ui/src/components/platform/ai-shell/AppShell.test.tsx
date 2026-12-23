@@ -120,6 +120,68 @@ describe('AppShell', () => {
     window.history.replaceState(null, '', '/');
   });
 
+  it('gives the sidebar and content to the visual customize mode, keeping the page mounted', () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/#personas/data-steward/app/edit/home'
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/my-data']}>
+        <AppShell>
+          <main data-testid="route-content">Route content</main>
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    expect(screen.queryByTestId('sidebar')).not.toBeInTheDocument();
+    expect(screen.getByTestId('app-shell')).not.toHaveClass('tw:hidden!');
+    expect(screen.getByTestId('app-shell-content')).toHaveClass('tw:hidden!');
+    expect(screen.getByTestId('route-content')).toBeInTheDocument();
+
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('never opens the settings modal while moving around the visual customize mode', () => {
+    window.history.replaceState(null, '', '/');
+    let settings = {} as ReturnType<typeof useSettingsHash>;
+    const Probe = () => {
+      settings = useSettingsHash();
+
+      return null;
+    };
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <AppShell>
+          <Probe />
+        </AppShell>
+      </MemoryRouter>
+    );
+    act(() => settings.clearHash());
+    act(() => usePersonalSpaceStore.getState().close());
+    const opened = jest.fn();
+    const unsubscribe = usePersonalSpaceStore.subscribe(
+      ({ activePanel }) => activePanel && opened(activePanel)
+    );
+
+    [
+      'steward/app/edit/home',
+      'steward/app/edit/marketplace.domains',
+      'steward/app/preview/marketplace.domains',
+      'steward/customize/homepage',
+    ].forEach((subPath) => act(() => settings.setHash('personas', subPath)));
+
+    expect(opened).not.toHaveBeenCalled();
+
+    act(() => settings.setHash('personas', 'steward'));
+
+    expect(opened).toHaveBeenCalledWith('profile');
+
+    unsubscribe();
+    act(() => usePersonalSpaceStore.getState().close());
+  });
+
   // The personal-space modal is lazy (stubbed above, as before its chunk loads),
   // so the shell must count the settings pushes that closing pops.
   it('closes settings opened before the modal loads back to the page entry', () => {

@@ -25,11 +25,12 @@ import {
   APP_MODE_SIDEBAR_CUSTOMIZATION_KEY,
   APP_MODE_SIDEBAR_VISIBLE_ITEM_COUNT,
 } from './appModeSidebar.constants';
-import { MainNavItem } from './navConfig';
+import { MainNavItem, SubNavConfig } from './navConfig';
 import {
   applySidebarCustomization,
   getHiddenSubNavItemIds,
   MainNavNode,
+  withPinnedSubNavItems,
 } from './sidebarCustomization';
 
 export interface CustomizedMainNav {
@@ -51,7 +52,8 @@ export interface CustomizedMainNav {
  * the live sidebar reflects a save without a reload.
  */
 export const useCustomizedMainNav = (
-  items: MainNavItem[]
+  items: MainNavItem[],
+  subNavs: Record<string, SubNavConfig>
 ): CustomizedMainNav => {
   const { selectedPersona } = useApplicationStore();
   const [customization, setCustomization] = useState<NavigationItem[] | null>(
@@ -129,12 +131,12 @@ export const useCustomizedMainNav = (
   return useMemo(
     () => ({
       nodes: applySidebarCustomization(
-        items,
+        withPinnedSubNavItems(items, subNavs, customization),
         customization,
         APP_MODE_SIDEBAR_VISIBLE_ITEM_COUNT
       ),
       hiddenSubNavIds: getHiddenSubNavItemIds(customization),
     }),
-    [items, customization]
+    [items, subNavs, customization]
   );
 };

@@ -60,8 +60,15 @@ jest.mock(
 jest.mock(
   '../../../../../../../utils/DataMarketplace/DataMarketplaceUtils',
   () => ({
-    getDataMarketplaceWidgetsFromKey: (widget: WidgetConfig) => (
-      <div data-testid={`widget-${widget.i}`}>{`${widget.x},${widget.w}`}</div>
+    getDataMarketplaceWidgetsFromKey: (
+      widget: WidgetConfig,
+      _isEditView: boolean,
+      dragHandle?: ReactNode
+    ) => (
+      <div data-testid={`widget-${widget.i}`}>
+        {`${widget.x},${widget.w}`}
+        {dragHandle && <span data-testid="drag-handle" />}
+      </div>
     ),
   })
 );
@@ -75,9 +82,11 @@ jest.mock('react-grid-layout', () => {
     WidthProvider: () =>
       function MockGrid({
         children,
+        isDraggable,
         onLayoutChange,
       }: {
         children: ReactNode;
+        isDraggable: boolean;
         onLayoutChange: (layout: Layout[]) => void;
       }) {
         const layout: Layout[] = Children.toArray(children)
@@ -99,7 +108,7 @@ jest.mock('react-grid-layout', () => {
         }, []);
 
         return (
-          <div data-testid="react-grid-layout">
+          <div data-draggable={isDraggable} data-testid="react-grid-layout">
             {children}
             <button
               data-testid="emit-same-layout"
@@ -188,6 +197,27 @@ describe('MarketplaceEditor', () => {
     );
     expect(latestActions()).toEqual(
       expect.objectContaining({ canSave: false, isSaving: false })
+    );
+  });
+
+  it.each([
+    [false, 2],
+    [true, 0],
+  ])('with isReadOnly %s has %i drag handles', (isReadOnly, handles) => {
+    render(
+      <MarketplaceEditor
+        document={baseDocument}
+        isReadOnly={isReadOnly}
+        persona={mockPersona}
+        onActionsChange={jest.fn()}
+        onDocumentSaved={jest.fn()}
+      />
+    );
+
+    expect(screen.queryAllByTestId('drag-handle')).toHaveLength(handles);
+    expect(screen.getByTestId('react-grid-layout')).toHaveAttribute(
+      'data-draggable',
+      String(!isReadOnly)
     );
   });
 

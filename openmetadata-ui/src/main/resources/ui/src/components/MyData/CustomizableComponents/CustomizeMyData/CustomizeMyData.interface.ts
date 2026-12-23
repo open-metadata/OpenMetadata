@@ -13,6 +13,8 @@
 
 import { Persona } from '../../../../generated/entity/teams/persona';
 import { Page } from '../../../../generated/system/ui/page';
+import { WidgetConfig } from '../../../../interface/customization.interface';
+import type { PersonaAppMode } from '../../../discovery/personal-space/Profile/tabs/personas/Personas.types';
 
 export interface CustomizeMyDataProps {
   personaDetails?: Persona;
@@ -21,4 +23,11 @@ export interface CustomizeMyDataProps {
   backgroundColor?: string;
   onSaveLayout: (page?: Page) => Promise<void>;
   onBackgroundColorUpdate?: (color?: string) => Promise<void>;
+  /**
+   * Set when the visual customize mode hosts the editor: that mode has its own
+   * bar for save, reset and leaving, so the editor renders only the page.
+   */
+  embeddedMode?: PersonaAppMode;
+  /** Reports each layout of the embedded Home editor. */
+  onLayoutChange?: (layout: WidgetConfig[]) => void;
 }

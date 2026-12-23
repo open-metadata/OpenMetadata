@@ -1,0 +1,101 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.it.identity.teams;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.teams.CreatePersona;
+import org.openmetadata.schema.api.teams.CreateTeam;
+import org.openmetadata.schema.api.teams.CreateTeam.TeamType;
+import org.openmetadata.schema.entity.teams.Persona;
+import org.openmetadata.schema.entity.teams.Team;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.ProviderType;
+import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.models.ListParams;
+
+/**
+ * Personas shipped with the product: they carry the {@code system} provider, which protects them
+ * from deletion and separates them from the personas users create.
+ */
+@ExtendWith(TestNamespaceExtension.class)
+class PrebuiltPersonaIT {
+  private static final String PREBUILT_PERSONA = "MarketplaceConsumer";
+  private static final int ALL_PERSONAS = 1_000_000;
+
+  @Test
+  void prebuiltPersonaCannotBeDeleted() {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Persona prebuilt = admin.personas().getByName(PREBUILT_PERSONA);
+    String prebuiltId = prebuilt.getId().toString();
+
+    assertThrows(OpenMetadataException.class, () -> admin.personas().delete(prebuiltId));
+
+    assertEquals(ProviderType.SYSTEM, admin.personas().get(prebuiltId).getProvider());
+  }
+
+  @Test
+  void providerFiltersSeparatePrebuiltFromUserCreatedPersonas(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Persona custom = admin.personas().create(new CreatePersona().withName(ns.prefix("custom")));
+    Persona prebuilt = admin.personas().getByName(PREBUILT_PERSONA);
+
+    List<UUID> prebuiltIds = listedIds(admin, "provider");
+    List<UUID> customIds = listedIds(admin, "excludeProvider");
+
+    assertTrue(prebuiltIds.contains(prebuilt.getId()), "provider=system lists the prebuilt one");
+    assertFalse(prebuiltIds.contains(custom.getId()), "provider=system leaves out the custom one");
+    assertTrue(customIds.contains(custom.getId()), "excludeProvider=system lists the custom one");
+    assertFalse(
+        customIds.contains(prebuilt.getId()), "excludeProvider=system leaves out the prebuilt one");
+  }
+
+  @Test
+  void teamsFieldNamesTheTeamsWhoseDefaultPersonaItIs(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Persona persona = admin.personas().create(new CreatePersona().withName(ns.prefix("persona")));
+    Team team =
+        admin
+            .teams()
+            .create(
+                new CreateTeam()
+                    .withName(ns.prefix("group"))
+                    .withTeamType(TeamType.GROUP)
+                    .withDefaultPersona(persona.getId()));
+
+    Persona fetched = admin.personas().get(persona.getId().toString(), "teams");
+
+    assertEquals(
+        List.of(team.getId()), fetched.getTeams().stream().map(EntityReference::getId).toList());
+  }
+
+  private static List<UUID> listedIds(OpenMetadataClient admin, String providerFilter) {
+    ListParams params =
+        new ListParams()
+            .setLimit(ALL_PERSONAS)
+            .addQueryParam(providerFilter, ProviderType.SYSTEM.value());
+    return admin.personas().list(params).getData().stream().map(Persona::getId).toList();
+  }
+}

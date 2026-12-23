@@ -24,12 +24,13 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { handleNavItemClick, MainNavItem, resolveNavHref } from './navConfig';
 import NavItem from './NavItem';
-import { useActiveNavKey } from './useActiveNavKey';
 
 const POPOVER_CONTAINER_CLASS = 'tw:min-w-[240px] tw:max-w-[280px] tw:p-2';
 const MORE_POPOVER_ID = 'ask-more-nav-popover';
 
 export interface MoreNavPopoverProps {
+  /** Nav item the current route belongs to, resolved over the whole sidebar. */
+  activeKey?: string;
   items: MainNavItem[];
   /** 'panel' renders a full-width NavItem trigger; 'rail' an icon button. */
   variant: 'panel' | 'rail';
@@ -40,10 +41,13 @@ export interface MoreNavPopoverProps {
  * visible slice live behind this popover in both the expanded panel and the
  * collapsed rail.
  */
-const MoreNavPopover: React.FC<MoreNavPopoverProps> = ({ items, variant }) => {
+const MoreNavPopover: React.FC<MoreNavPopoverProps> = ({
+  activeKey,
+  items,
+  variant,
+}) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const activeKey = useActiveNavKey();
   const [open, setOpen] = useState(false);
   const panelTriggerRef = useRef<HTMLButtonElement>(null);
 

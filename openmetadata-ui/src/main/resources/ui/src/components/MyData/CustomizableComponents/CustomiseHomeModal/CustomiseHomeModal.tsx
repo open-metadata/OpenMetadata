@@ -156,16 +156,20 @@ const CustomiseHomeModal = ({
 
   const customiseOptions = useMemo(() => {
     return [
-      {
-        key: CustomiseHomeModalSelectedKey.HEADER_THEME,
-        label: t('label.header-theme'),
-        component: (
-          <HeaderTheme
-            selectedColor={selectedColor}
-            setSelectedColor={setSelectedColor}
-          />
-        ),
-      },
+      ...(onBackgroundColorUpdate
+        ? [
+            {
+              key: CustomiseHomeModalSelectedKey.HEADER_THEME,
+              label: t('label.header-theme'),
+              component: (
+                <HeaderTheme
+                  selectedColor={selectedColor}
+                  setSelectedColor={setSelectedColor}
+                />
+              ),
+            },
+          ]
+        : []),
       ...(!onHomePage
         ? [
             {
@@ -185,6 +189,7 @@ const CustomiseHomeModal = ({
         : []),
     ];
   }, [
+    onBackgroundColorUpdate,
     onHomePage,
     selectedColor,
     setSelectedColor,

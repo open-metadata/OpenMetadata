@@ -76,11 +76,17 @@ const normalizeWidget = (widget: WidgetConfig): WidgetConfig => ({
   x: 0,
 });
 
+interface MarketplaceEditorProps extends CustomizeEditorProps {
+  /** Shows the page as members get it, with nothing to drag. */
+  isReadOnly?: boolean;
+}
+
 const MarketplaceEditor = ({
   document,
   onDocumentSaved,
   onActionsChange,
-}: CustomizeEditorProps) => {
+  isReadOnly = false,
+}: MarketplaceEditorProps) => {
   const { t } = useTranslation();
   const {
     currentPage,
@@ -219,10 +225,14 @@ const MarketplaceEditor = ({
     () =>
       layout.map((widget) => (
         <div data-grid={widget} key={widget.i}>
-          {getDataMarketplaceWidgetsFromKey(widget, true, dragHandle)}
+          {getDataMarketplaceWidgetsFromKey(
+            widget,
+            true,
+            isReadOnly ? undefined : dragHandle
+          )}
         </div>
       )),
-    [layout]
+    [layout, isReadOnly]
   );
 
   return (
@@ -241,6 +251,7 @@ const MarketplaceEditor = ({
           cols={TAB_GRID_MAX_COLUMNS}
           compactType="vertical"
           draggableHandle=".marketplace-drag-handle"
+          isDraggable={!isReadOnly}
           isResizable={false}
           margin={WIDGET_MARGIN}
           rowHeight={ROW_HEIGHT}

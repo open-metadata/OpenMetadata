@@ -16,6 +16,7 @@ import { ItemCallback, Layout, utils } from 'react-grid-layout';
 import {
   GRID_ROW_HEIGHT,
   GRID_VERTICAL_MARGIN,
+  TAB_GRID_MAX_COLUMNS,
 } from '../../constants/CustomizeWidgets.constants';
 import { LandingPageWidgetKeys } from '../../enums/CustomizablePage.enum';
 import { DetailPageWidgetKeys } from '../../enums/CustomizeDetailPage.enum';
@@ -282,9 +283,12 @@ const toComparablePage = (page: Page): Page => ({
   ...page,
   tabs: page.tabs?.map((tab) => ({
     ...tab,
-    layout: ((tab.layout ?? []) as WidgetConfig[])
-      .filter(({ i }) => i !== LandingPageWidgetKeys.EMPTY_WIDGET_PLACEHOLDER)
-      .map(toComparableWidget),
+    layout: getDrawnLayout(
+      ((tab.layout ?? []) as WidgetConfig[]).filter(
+        ({ i }) => i !== LandingPageWidgetKeys.EMPTY_WIDGET_PLACEHOLDER
+      ),
+      TAB_GRID_MAX_COLUMNS
+    ).map(toComparableWidget),
   })),
 });
 
@@ -293,10 +297,10 @@ const toComparablePage = (page: Page): Page => ({
  *
  * Both grids report their layout on mount, and the two handlers write it into
  * the page from the same render, so which one lands last is down to timing:
- * the left panel's re-flowed children, react-grid-layout's own `moved` and
- * `static` flags, and the empty-widget placeholder may or may not be in the
- * edited page. None of that is something the user changed, so it is dropped
- * from both sides before comparing.
+ * the left panel's re-flowed children, the rows overlapping widgets are pushed
+ * down to, react-grid-layout's own `moved` and `static` flags, and the
+ * empty-widget placeholder may or may not be in the edited page. None of that
+ * is something the user changed, so both sides are compared as drawn.
  */
 export const isSameDetailsPageLayout = (original: Page, edited: Page) =>
   compare(toComparablePage(original), toComparablePage(edited)).length === 0;

@@ -164,13 +164,16 @@ export const GenericWidget = (props: WidgetCommonProps) => {
         align="center"
         className="tw:-mb-px tw:min-h-12 tw:rounded-xl tw:bg-quaternary tw:px-4 tw:py-2"
         gap={2}>
-        {/* Grid drag handle: react-grid-layout starts a drag on mousedown here. */}
-        <span
-          aria-hidden
-          className="drag-widget-icon tw:flex tw:shrink-0 tw:cursor-grab tw:rounded-md tw:border tw:border-secondary tw:bg-primary tw:p-1.5 tw:text-fg-quaternary tw:active:cursor-grabbing"
-          data-testid="drag-widget-button">
-          <DotsGrid className="tw:size-4" />
-        </span>
+        {/* Grid drag handle: react-grid-layout starts a drag on mousedown here.
+            A widget that cannot be removed is in a read-only grid. */}
+        {props.handleRemoveWidget && (
+          <span
+            aria-hidden
+            className="drag-widget-icon tw:flex tw:shrink-0 tw:cursor-grab tw:rounded-md tw:border tw:border-secondary tw:bg-primary tw:p-1.5 tw:text-fg-quaternary tw:active:cursor-grabbing"
+            data-testid="drag-widget-button">
+            <DotsGrid className="tw:size-4" />
+          </span>
+        )}
         <Typography
           className="tw:min-w-0 tw:text-primary"
           ellipsis={{ tooltip: true, excludeTriggerFromTabOrder: true }}

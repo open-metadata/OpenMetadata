@@ -11,9 +11,11 @@
  *  limitations under the License.
  */
 
+import { PageType } from '../../../../../../generated/system/ui/page';
 import type { PersonaView } from './Personas.types';
 import {
   hashSubPathToView,
+  hashToPersonaAppView,
   isFullscreenPersonaCategory,
   isFullscreenPersonaHash,
   viewToSubPath,
@@ -85,10 +87,42 @@ describe('Personas.utils', () => {
         name: 'data-steward',
         category: 'askCollateSidebar',
       },
+      {
+        type: 'app',
+        fqn: '"data.steward"/x',
+        name: '"data.steward"/x',
+        mode: 'preview',
+        page: 'marketplace.domains',
+        pageType: PageType.Domain,
+      },
     ];
 
     it.each(views)('survives view → subPath → view for %o', (view) => {
       expect(hashSubPathToView(viewToSubPath(view) ?? '')).toEqual(view);
+    });
+  });
+
+  describe('hashToPersonaAppView', () => {
+    it('opens Home in edit mode when the hash names neither', () => {
+      expect(hashToPersonaAppView('personas', 'data-steward/app')).toEqual({
+        type: 'app',
+        fqn: 'data-steward',
+        name: 'data-steward',
+        mode: 'edit',
+        page: 'home',
+      });
+    });
+
+    it('drops an unknown page type', () => {
+      expect(
+        hashToPersonaAppView('personas', 'p1/app/edit/explore/Nope')
+      ).not.toHaveProperty('pageType');
+    });
+
+    it('is undefined outside the visual customize mode', () => {
+      expect(hashToPersonaAppView('personas', 'p1')).toBeUndefined();
+      expect(hashToPersonaAppView('bots', 'p1/app/edit/home')).toBeUndefined();
+      expect(hashToPersonaAppView(null, '')).toBeUndefined();
     });
   });
 

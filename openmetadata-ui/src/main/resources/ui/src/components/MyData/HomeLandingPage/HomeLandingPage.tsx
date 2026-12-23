@@ -16,13 +16,10 @@ import { useQuery } from '@tanstack/react-query';
 import classNames from 'classnames';
 import type { ReactNode } from 'react';
 import { lazy, Suspense, useMemo } from 'react';
-import type { ReactGridLayoutProps } from 'react-grid-layout';
-import RGL, { WidthProvider } from 'react-grid-layout';
 import { useNavigate } from 'react-router-dom';
 import { PageType } from '../../../generated/system/ui/page';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useIsAiMode } from '../../../hooks/useAppMode';
-import { useGridLayoutDirection } from '../../../hooks/useGridLayoutDirection';
 import type { WidgetConfig } from '../../../interface/customization.interface';
 import {
   docStoreQueryFn,
@@ -31,23 +28,12 @@ import {
   PERSONA_DOC_STALE_TIME,
 } from '../../../rest/queries/docStoreQuery';
 import customizeMyDataPageClassBase from '../../../utils/CustomizeMyDataPageClassBase';
-import {
-  getMyDataWidgetBaseKey,
-  normalizeLandingPageLayout,
-} from '../../../utils/CustomizeMyDataPageWidgetUtils';
+import { resolveLandingPageLayout } from '../../../utils/CustomizeMyDataPageLayoutUtils';
 import { getPersonaPage } from '../../../utils/CustomizePage/PersonaPage.utils';
 import { getCustomizePagePath } from '../../../utils/RouterUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
-import DeferredWidget from '../../common/DeferredWidget/DeferredWidget.component';
-import { TopicCollapseContext } from '../Widgets/Common/TopicWidget/TopicCollapseContext';
 import HomeLandingPageHeader from './HomeLandingPageHeader';
-import HomeLandingPageSkeleton from './HomeLandingPageSkeleton';
-import TopicsSectionHeader from './TopicsSectionHeader';
-import { useTopicsView } from './useTopicsView';
-
-const LandingPageWidgetRenderer = withSuspenseFallback(
-  lazy(() => import('../LandingPageWidgetRenderer/LandingPageWidgetRenderer'))
-);
+import TopicsSection from './TopicsSection';
 
 // The rail's cards pull in entity icons, user popovers and rich-text helpers;
 // loading them in their own chunk keeps them off the route's first view.
@@ -58,10 +44,6 @@ const AnnouncementsRail = withSuspenseFallback(
 // Not wrapped in withSuspenseFallback: the greeting it replaces is its
 // Suspense fallback too, so the header shows before the chunk lands.
 const CriticalAnnouncements = lazy(() => import('./CriticalAnnouncements'));
-
-const ReactGridLayout = WidthProvider(RGL) as React.ComponentType<
-  ReactGridLayoutProps & { children?: ReactNode }
->;
 
 /**
  * The footer slot is positioned over the content, so the page has to reserve
@@ -108,15 +90,10 @@ const usePersonaLandingPage = () => {
 
   const layout = useMemo<WidgetConfig[]>(
     () =>
-      normalizeLandingPageLayout(
-        docData
-          ? ((getPersonaPage(docData, PageType.LandingPage)?.layout ??
-              []) as WidgetConfig[])
-          : [],
-        customizeMyDataPageClassBase.defaultLayout,
-        customizeMyDataPageClassBase.getExcludedWidgetFqns(),
-        customizeMyDataPageClassBase.landingPageMaxGridSize,
-        customizeMyDataPageClassBase.getKnownWidgetKeyPrefixes()
+      resolveLandingPageLayout(
+        getPersonaPage(docData, PageType.LandingPage)?.layout as
+          | WidgetConfig[]
+          | undefined
       ),
     [docData]
   );
@@ -139,52 +116,12 @@ const HomeLandingPage = ({ footerSlot }: HomeLandingPageProps) => {
   const { isLoading, layout, selectedPersona } = usePersonaLandingPage();
   const isAiMode = useIsAiMode();
 
-  const {
-    collapseValue,
-    columns,
-    displayLayout,
-    isEveryWidgetCollapsed,
-    rowHeight,
-    setViewMode,
-    toggleAll,
-    viewMode,
-    widgetHeight,
-  } = useTopicsView(layout);
-
-  const widgets = useMemo(
-    () =>
-      displayLayout.map((widget) => (
-        // The widget key is the handle every landing-page test reaches for.
-        // The widgets used to carry it individually; now that they share one
-        // shell it belongs on the cell that holds them. It is deliberately the
-        // *base* key, not `widget.i`: a widget added through the picker carries
-        // a `uniqueId` suffix that nothing outside the layout knows about.
-        <div
-          data-grid={widget}
-          data-testid={getMyDataWidgetBaseKey(widget.i)}
-          key={widget.i}>
-          <DeferredWidget
-            data-testid={`deferred-widget-${widget.i}`}
-            minHeight={widgetHeight(widget.h)}>
-            <LandingPageWidgetRenderer
-              currentLayout={displayLayout}
-              widgetConfig={widget}
-            />
-          </DeferredWidget>
-        </div>
-      )),
-    [displayLayout, widgetHeight]
-  );
-
   const personaFqn = selectedPersona?.fullyQualifiedName;
   // AI mode's "Needs you now" heading greets the user, so the page opens on
   // it rather than on a second greeting.
   const greeting = isAiMode ? null : <HomeLandingPageHeader />;
   const NeedsYouNowSection =
     customizeMyDataPageClassBase.getNeedsYouNowSection();
-
-  // react-grid-layout has known RTL issues; the grid wrapper is pinned to ltr.
-  useGridLayoutDirection(isLoading);
 
   return (
     <div className="tw:relative tw:h-full tw:overflow-hidden">
@@ -207,45 +144,18 @@ const HomeLandingPage = ({ footerSlot }: HomeLandingPageProps) => {
               </Suspense>
             )}
 
-            <section data-testid="topics-to-catch-up-on">
-              <TopicsSectionHeader
-                isEveryWidgetCollapsed={isEveryWidgetCollapsed}
-                isToggleAllDisabled={layout.length === 0}
-                viewMode={viewMode}
-                onCustomize={
-                  personaFqn
-                    ? () =>
-                        navigate(
-                          getCustomizePagePath(personaFqn, PageType.LandingPage)
-                        )
-                    : undefined
-                }
-                onToggleAll={toggleAll}
-                onViewModeChange={setViewMode}
-              />
-
-              {isLoading ? (
-                <HomeLandingPageSkeleton />
-              ) : (
-                <TopicCollapseContext.Provider value={collapseValue}>
-                  <div dir="ltr">
-                    <ReactGridLayout
-                      cols={columns}
-                      containerPadding={[0, 0]}
-                      isDraggable={false}
-                      isResizable={false}
-                      key={viewMode}
-                      margin={[
-                        customizeMyDataPageClassBase.landingPageWidgetMargin,
-                        customizeMyDataPageClassBase.landingPageWidgetMargin,
-                      ]}
-                      rowHeight={rowHeight}>
-                      {widgets}
-                    </ReactGridLayout>
-                  </div>
-                </TopicCollapseContext.Provider>
-              )}
-            </section>
+            <TopicsSection
+              isLoading={isLoading}
+              layout={layout}
+              onCustomize={
+                personaFqn
+                  ? () =>
+                      navigate(
+                        getCustomizePagePath(personaFqn, PageType.LandingPage)
+                      )
+                  : undefined
+              }
+            />
           </div>
         </PageLayout.Content>
       </PageLayout>

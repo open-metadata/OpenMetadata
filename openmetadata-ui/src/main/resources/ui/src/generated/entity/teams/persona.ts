@@ -63,6 +63,16 @@ export interface Persona {
      */
     name: string;
     /**
+     * Who provides the persona: `system` for personas shipped with the product, which cannot be
+     * deleted, `user` for the rest.
+     */
+    provider?: ProviderType;
+    /**
+     * Teams whose default persona is this persona, so their members inherit it. Derived when
+     * requested; set it through the team's `defaultPersona`.
+     */
+    teams?: EntityReference[];
+    /**
      * Reference to the UI customization configuration.
      */
     uiCustomization?: EntityReference;
@@ -363,4 +373,19 @@ export interface EntityReference {
      * `dashboardService`...
      */
     type: string;
+}
+
+/**
+ * Who provides the persona: `system` for personas shipped with the product, which cannot be
+ * deleted, `user` for the rest.
+ *
+ * Type of provider of an entity. Some entities are provided by the `system`. Some are
+ * entities created and provided by the `user`. Typically `system` provide entities can't be
+ * deleted and can only be disabled. Some apps such as AutoPilot create entities with
+ * `automation` provider type. These entities can be deleted by the user.
+ */
+export enum ProviderType {
+    Automation = "automation",
+    System = "system",
+    User = "user",
 }

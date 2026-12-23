@@ -30,6 +30,7 @@ import { getEntityName } from '../../../../../../../utils/EntityNameUtils';
 import { showErrorToast } from '../../../../../../../utils/ToastUtils';
 import NoDataPlaceholder from '../../../../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../../../../../common/Loader/Loader';
+import { getEmptyPersonaDocument } from '../../../../../../platform/persona/PersonaCustomizeApp/personaCustomizeApp.utils';
 import { isFullscreenPersonaCategory } from '../Personas.utils';
 import AiSidebarEditor from './AiSidebarEditor';
 import AppLayoutEditor from './AppLayoutEditor';
@@ -110,12 +111,10 @@ const PersonaCustomizeView = ({
           return;
         }
         if ((error as AxiosError).response?.status === ClientErrors.NOT_FOUND) {
-          const emptyDoc: Document = {
-            name: `${personaName}-${fqn}`,
-            fullyQualifiedName: pageLayoutFQN,
-            entityType: EntityType.PAGE,
-            data: { pages: [], navigation: null },
-          } as Document;
+          const emptyDoc = getEmptyPersonaDocument({
+            name: personaName,
+            fullyQualifiedName: fqn,
+          });
           setPersonaDocument(emptyDoc);
           setDocument(emptyDoc);
         } else {

@@ -36,8 +36,11 @@ import { showErrorToast } from '../../../../../../utils/ToastUtils';
 import { getUserEffectiveRoleRefs } from '../../../../../../utils/UserRoleUtils';
 import { getUserIdentifier } from '../../../../../../utils/UsersPureUtils';
 import NoDataPlaceholder from '../../../../../common/EmptyPlaceholder/NoDataPlaceholder';
-import UserPopOverCard from '../../../../../common/PopOverCard/UserPopOverCard';
 import { UserTeamSelectableList } from '../../../../../common/UserTeamSelectableList/UserTeamSelectableList.component';
+import {
+  PersonaUserNameCell,
+  PersonaUserRefListCell,
+} from './PersonaUserCells';
 
 type UserColumnId = 'name' | 'email' | 'teams' | 'roles' | 'actions';
 type UserColumn = { id: UserColumnId; label: string; className?: string };
@@ -49,18 +52,6 @@ interface PersonaUsersTabProps {
   /** Resolves `false` when the update failed, keeping the confirm popover open. */
   onUsersChange: (users: EntityReference[]) => Promise<boolean>;
 }
-
-const renderRefList = (refs: EntityReference[] | undefined) => {
-  if (!refs?.length) {
-    return <span className="tw:text-sm tw:text-secondary">--</span>;
-  }
-
-  return (
-    <Typography className="tw:truncate tw:block" size="text-sm">
-      {refs.map((ref) => getEntityName(ref)).join(', ')}
-    </Typography>
-  );
-};
 
 const PersonaUsersTab = ({
   personaName,
@@ -143,17 +134,7 @@ const PersonaUsersTab = ({
   const renderCell = (user: User, colId: UserColumnId) => {
     switch (colId) {
       case 'name':
-        return (
-          <span className="tw:block tw:min-w-0" data-testid="persona-user-name">
-            <UserPopOverCard
-              showUserName
-              className="tw:min-w-0 tw:overflow-hidden tw:text-sm tw:font-medium"
-              displayName={getEntityName(user)}
-              profileWidth={16}
-              userName={user.name}
-            />
-          </span>
-        );
+        return <PersonaUserNameCell user={user} />;
       case 'email':
         return (
           <Typography className="tw:truncate tw:block" size="text-sm">
@@ -161,10 +142,12 @@ const PersonaUsersTab = ({
           </Typography>
         );
       case 'teams':
-        return renderRefList(user.teams);
+        return <PersonaUserRefListCell refs={user.teams} />;
       case 'roles':
-        return renderRefList(
-          getUserEffectiveRoleRefs(user, t('label.admin-superuser'))
+        return (
+          <PersonaUserRefListCell
+            refs={getUserEffectiveRoleRefs(user, t('label.admin-superuser'))}
+          />
         );
       case 'actions':
         return canEdit ? (

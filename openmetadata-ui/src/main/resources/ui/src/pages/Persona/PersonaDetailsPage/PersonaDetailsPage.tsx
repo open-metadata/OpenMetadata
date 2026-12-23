@@ -37,6 +37,7 @@ import Loader from '../../../components/common/Loader/Loader';
 import { ManageButtonItemLabel } from '../../../components/common/ManageButtonContentItem/ManageButtonContentItem.component';
 import TitleBreadcrumb from '../../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { UserSelectableList } from '../../../components/common/UserSelectableList/UserSelectableList.component';
+import { isPrebuiltPersona } from '../../../components/discovery/personal-space/Profile/tabs/personas/prebuiltPersona.utils';
 import EntityHeaderTitle from '../../../components/Entity/EntityHeaderTitle/EntityHeaderTitle.component';
 import PageLayoutV1 from '../../../components/PageLayoutV1/PageLayoutV1';
 import { CustomizeUI } from '../../../components/Settings/Persona/CustomizeUI/CustomizeUI';
@@ -369,7 +370,10 @@ export const PersonaDetailsPage = () => {
             <ManageButton
               afterDeleteAction={handleAfterDeleteAction}
               allowSoftDelete={false}
-              canDelete={canEditAll || hasDeletePermission}
+              canDelete={
+                !isPrebuiltPersona(personaDetails) &&
+                (canEditAll || hasDeletePermission)
+              }
               deleted={false}
               displayName={getEntityName(personaDetails)}
               editDisplayNamePermission={canEditDescription}

@@ -18,6 +18,7 @@ import {
 } from '../../components/platform/ai-shell/Sidebar/navConfig';
 import { NavigationItem } from '../../generated/system/ui/uiCustomization';
 import {
+  appendSidebarNode,
   getModulesWithHiddenSubItems,
   getSidebarHiddenKeys,
   getSidebarNavigationItems,
@@ -26,6 +27,7 @@ import {
   isValidSidebarTree,
   moveSidebarNode,
   moveSidebarNodeToRoot,
+  removeSidebarNode,
   SidebarTreeNode,
 } from './CustomizeAppModeSidebarPage.utils';
 
@@ -338,5 +340,54 @@ describe('moveSidebarNodeToRoot', () => {
     const tree = [leaf('a'), more([])];
 
     expect(moveSidebarNodeToRoot(tree, 'missing')).toBe(tree);
+  });
+});
+
+describe('removeSidebarNode / appendSidebarNode', () => {
+  const keysOf = (tree: SidebarTreeNode[]) => tree.map((node) => node.key);
+
+  it('removes a top-level node and a node nested under More', () => {
+    const tree = getSidebarTreeData(items, null, VISIBLE);
+
+    expect(keysOf(removeSidebarNode(tree, 'a'))).toEqual(['b', MORE_NAV_KEY]);
+
+    const more = removeSidebarNode(tree, 'c').find(
+      (node) => node.key === MORE_NAV_KEY
+    );
+
+    expect(more?.children ?? []).toHaveLength(0);
+  });
+
+  it('appends a pinned item just ahead of More, or at the end without one', () => {
+    const [pin] = makeItems(['b-nav.x']);
+    const tree = getSidebarTreeData(items, null, VISIBLE);
+
+    expect(keysOf(appendSidebarNode(tree, pin))).toEqual([
+      'a',
+      'b',
+      'b-nav.x',
+      MORE_NAV_KEY,
+    ]);
+
+    const withoutMore = tree.filter((node) => node.key !== MORE_NAV_KEY);
+
+    expect(keysOf(appendSidebarNode(withoutMore, pin))).toEqual([
+      'a',
+      'b',
+      'b-nav.x',
+    ]);
+  });
+});
+
+describe('getSidebarHiddenKeys unlisted items', () => {
+  const customization: NavigationItem[] = [
+    { id: 'a', pageId: 'a', title: 'label.a', isHidden: true },
+  ];
+
+  it('treats unlisted items as hidden by default and visible when asked', () => {
+    expect(getSidebarHiddenKeys(items, customization)).toEqual(['a', 'b', 'c']);
+    expect(
+      getSidebarHiddenKeys(items, customization, { unlistedHidden: false })
+    ).toEqual(['a']);
   });
 });

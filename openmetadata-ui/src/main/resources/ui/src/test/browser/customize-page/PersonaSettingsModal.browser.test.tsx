@@ -181,6 +181,8 @@ describe(
       await userEvent.click(byTestId('ask-user-menu-settings'));
       await userEvent.click(byTestId('profile-nav-personas'));
 
+      await userEvent.click(byTestId('persona-tab-custom'));
+
       await expect.element(byTestId('personas-landing')).toBeVisible();
 
       await userEvent.click(byTestId('add-persona-button'));

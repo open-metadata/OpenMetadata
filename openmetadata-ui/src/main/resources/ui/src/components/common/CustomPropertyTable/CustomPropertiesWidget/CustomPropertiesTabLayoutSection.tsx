@@ -13,6 +13,7 @@
 import { Box, Typography } from '@openmetadata/ui-core-components';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { INERT_PROPS } from '../../../../constants/Inert.constants';
 import { useEntityTypeCustomProperties } from '../../../../hooks/useEntityTypeCustomProperties';
 import Loader from '../../Loader/Loader';
 import { CustomPropertiesTabLayoutSectionProps } from './CustomPropertiesTabLayoutSection.interface';
@@ -42,6 +43,8 @@ export const CustomPropertiesTabLayoutSection = ({
     return <Loader />;
   }
 
+  const editorProps = onChange ? {} : INERT_PROPS;
+
   return (
     <Box
       className="tw:p-4"
@@ -54,13 +57,17 @@ export const CustomPropertiesTabLayoutSection = ({
         </Typography>
       ) : (
         <>
-          <Typography className="tw:text-tertiary" size="text-sm">
-            {t('message.custom-property-layout-hint')}
-          </Typography>
-          <CustomPropertyLayoutEditor
-            items={items}
-            onChange={(next) => onChange(toPropertyLayout(next))}
-          />
+          {onChange && (
+            <Typography className="tw:text-tertiary" size="text-sm">
+              {t('message.custom-property-layout-hint')}
+            </Typography>
+          )}
+          <div {...editorProps}>
+            <CustomPropertyLayoutEditor
+              items={items}
+              onChange={(next) => onChange?.(toPropertyLayout(next))}
+            />
+          </div>
         </>
       )}
     </Box>

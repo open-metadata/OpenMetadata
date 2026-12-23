@@ -44,10 +44,11 @@ export const getGlossaryChildTermsForCustomization = () => [
   },
   {
     id: 'a8409ff4-b540-4ab0-9332-73f34125651c',
-    name: 'FOO',
-    displayName: '',
-    description: 'VCASCAS',
-    fullyQualifiedName: 'Business Department.FOO',
+    name: 'Operations',
+    displayName: 'Operations',
+    description:
+      'An operations department runs the day-to-day activities that deliver products and services.',
+    fullyQualifiedName: 'Business Department.Operations',
     synonyms: [],
     glossary: {
       id: BUSINESS_DEPARTMENT_GLOSSARY_ID,
@@ -123,10 +124,11 @@ export const getGlossaryChildTermsForCustomization = () => [
   },
   {
     id: '288cfb46-a4c2-45a4-9dc0-321eac165812',
-    name: 'test_business_term',
-    displayName: 'Test Business Term',
-    description: 'this is test_business_term',
-    fullyQualifiedName: 'Business Department.test_business_term',
+    name: 'Sales',
+    displayName: 'Sales',
+    description:
+      'A sales department is responsible for selling products and services to customers.',
+    fullyQualifiedName: 'Business Department.Sales',
     version: 0.2,
     updatedAt: 1728547870161,
     owners: [],

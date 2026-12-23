@@ -50,6 +50,7 @@ import {
   buildSubNavs,
   MORE_NAV_KEY,
 } from '../../../../../../platform/ai-shell/Sidebar/navConfig';
+import { withPinnedSubNavItems } from '../../../../../../platform/ai-shell/Sidebar/sidebarCustomization';
 import { CustomizeEditorProps } from './customizeEditor.types';
 import { savePersonaDocument } from './customizeEditor.utils';
 
@@ -60,7 +61,7 @@ const AiSidebarEditor = ({
 }: CustomizeEditorProps) => {
   const { t } = useTranslation();
   const modules = useAllAppModules();
-  const items = useMemo(() => buildMainNavItems(modules), [modules]);
+  const moduleItems = useMemo(() => buildMainNavItems(modules), [modules]);
   const subNavs = useMemo(() => buildSubNavs(modules), [modules]);
 
   const storedNavigation = useMemo(
@@ -69,6 +70,11 @@ const AiSidebarEditor = ({
         | NavigationItem[]
         | null,
     [document]
+  );
+  // Pinned sub-nav items are part of the editable list, so saving here keeps them.
+  const items = useMemo(
+    () => withPinnedSubNavItems(moduleItems, subNavs, storedNavigation),
+    [moduleItems, subNavs, storedNavigation]
   );
 
   const [treeData, setTreeData] = useState<SidebarTreeNode[]>(() =>
@@ -127,11 +133,12 @@ const AiSidebarEditor = ({
   }, []);
 
   const handleReset = useCallback(() => {
+    // Reset drops pins too: the default sidebar is the modules alone.
     setTreeData(
-      getSidebarTreeData(items, null, APP_MODE_SIDEBAR_VISIBLE_ITEM_COUNT)
+      getSidebarTreeData(moduleItems, null, APP_MODE_SIDEBAR_VISIBLE_ITEM_COUNT)
     );
-    setHiddenKeys(getSidebarHiddenKeys(items, null));
-  }, [items]);
+    setHiddenKeys(getSidebarHiddenKeys(moduleItems, null));
+  }, [moduleItems]);
 
   const handleSave = useCallback(async () => {
     setIsSaving(true);

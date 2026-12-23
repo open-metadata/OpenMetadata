@@ -11,7 +11,15 @@
  *  limitations under the License.
  */
 
-import { isUndefined, omit, omitBy } from 'lodash';
+import {
+  isEmpty,
+  isEqual,
+  isNil,
+  isUndefined,
+  omit,
+  omitBy,
+  sortBy,
+} from 'lodash';
 import {
   DEFAULT_LANDING_PAGE,
   DEFAULT_PAGE_VIEW_MODE,
@@ -83,6 +91,36 @@ export const normalizePersonaDocument = (document: Document): Document => {
     },
   };
 };
+
+// An entry that sets nothing, or a page's view to the default one, is the same
+// as no entry.
+const toComparablePreferences = (preferences: PersonaPreferences[] = []) =>
+  preferences
+    .map(({ personaName: _name, defaultViewModes, ...rest }) => {
+      const viewModes = omitBy(
+        defaultViewModes,
+        (view) => isNil(view) || view === DEFAULT_PAGE_VIEW_MODE
+      );
+
+      return {
+        ...omitBy(rest, isNil),
+        ...(isEmpty(viewModes) ? {} : { defaultViewModes: viewModes }),
+      };
+    })
+    .filter((entry) => !isEmpty(omit(entry, 'personaId')));
+
+// Page order and unset keys do not change what a member sees.
+const toComparableData = (document?: Document) => ({
+  ...omitBy(document?.data, isNil),
+  personaPreferences: toComparablePreferences(
+    document?.data?.personaPreferences
+  ),
+  pages: sortBy((document?.data?.pages ?? []) as Page[], 'pageType'),
+});
+
+/** Whether two layout documents show a member the same app. */
+export const hasSameLayoutData = (first?: Document, second?: Document) =>
+  isEqual(toComparableData(first), toComparableData(second));
 
 export const updatePersonaDocumentPage = (
   document: Document,

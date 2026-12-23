@@ -15,5 +15,6 @@ import { CustomPropertyLayoutItem } from './CustomPropertiesWidget.interface';
 export interface CustomPropertiesTabLayoutSectionProps {
   entityType?: string;
   propertyLayout: CustomPropertyLayoutItem[];
-  onChange: (propertyLayout: CustomPropertyLayoutItem[]) => void;
+  /** Without it the cards are shown as arranged and cannot be moved. */
+  onChange?: (propertyLayout: CustomPropertyLayoutItem[]) => void;
 }

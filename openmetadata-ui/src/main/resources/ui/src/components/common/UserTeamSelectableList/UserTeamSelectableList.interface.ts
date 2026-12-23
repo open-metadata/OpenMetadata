@@ -47,4 +47,6 @@ export interface UserSelectDropdownProps {
    * work on this list instead of the user and team search indexes.
    */
   options?: EntityReference[];
+  /** What picking a team does, shown above the Teams list. */
+  teamsHint?: ReactNode;
 }

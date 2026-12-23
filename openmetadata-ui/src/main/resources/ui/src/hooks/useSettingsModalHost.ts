@@ -18,8 +18,9 @@ import { useSettingsLinkInterceptor } from './useSettingsLinkInterceptor';
 /**
  * What the shell hosting the settings modal wires up: settings links open the
  * modal, the URL hash opens it on Profile, and closing it clears the hash.
+ * `isHashShownOutside` says the shell itself shows the current hash's view.
  */
-export const useSettingsModalHost = () => {
+export const useSettingsModalHost = (isHashShownOutside = false) => {
   useSettingsLinkInterceptor();
   const isPersonalSpaceOpen = usePersonalSpaceStore(
     (state) => state.activePanel !== null
@@ -44,6 +45,7 @@ export const useSettingsModalHost = () => {
     isPersonalSpaceOpen,
     suppressHashClear,
     clearSuppressHashClear,
-    closePersonalSpace
+    closePersonalSpace,
+    isHashShownOutside
   );
 };

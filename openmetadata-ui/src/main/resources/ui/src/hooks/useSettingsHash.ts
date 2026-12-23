@@ -467,7 +467,8 @@ export const useSettingsHashSync = (
   isOpen: boolean,
   suppressHashClear?: boolean,
   clearSuppressHashClear?: () => void,
-  closeModal?: () => void
+  closeModal?: () => void,
+  isHashShownOutside = false
 ) => {
   const { state, clearHash } = useSettingsHash();
   const wasOpenRef = useRef(isOpen);
@@ -479,14 +480,17 @@ export const useSettingsHashSync = (
   // when isOpen flips (which would fight the close path).
   // Back past the entry that opened the modal lands on the page without a
   // settings hash: close the modal over it.
+  // A view shown outside the modal must not open it, even for a moment.
   useEffect(() => {
     if (view && view !== prevViewRef.current && !isOpen) {
-      openModal('profile');
+      if (!isHashShownOutside) {
+        openModal('profile');
+      }
     } else if (!view && prevViewRef.current && isOpen) {
       closeModal?.();
     }
     prevViewRef.current = view;
-  }, [view, isOpen, openModal, closeModal]);
+  }, [view, isOpen, openModal, closeModal, isHashShownOutside]);
 
   // Clear hash only when modal transitions from open → closed (not on mount).
   // Skip when suppressHashClear is set (fullscreen customize overlay took over).

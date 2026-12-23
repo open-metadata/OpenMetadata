@@ -164,16 +164,19 @@ const collectHiddenIds = (items: NavigationItem[]): string[] =>
  */
 export const getSidebarHiddenKeys = (
   items: MainNavItem[],
-  customization: NavigationItem[] | null | undefined
+  customization: NavigationItem[] | null | undefined,
+  { unlistedHidden = true }: { unlistedHidden?: boolean } = {}
 ): string[] => {
   if (!customization?.length) {
     return [];
   }
 
   const storedKeys = collectStoredKeys(customization);
-  const missing = items
-    .filter((item) => !storedKeys.has(item.key))
-    .map((item) => item.key);
+  // The live sidebar shows unlisted items, so an editor that must match it
+  // (the visual customize mode) passes `unlistedHidden: false`.
+  const missing = unlistedHidden
+    ? items.filter((item) => !storedKeys.has(item.key)).map((item) => item.key)
+    : [];
 
   return [...collectHiddenIds(customization), ...missing];
 };
@@ -427,4 +430,23 @@ export const moveSidebarNodeToRoot = (
   const next = [...rest, node];
 
   return isValidSidebarTree(next) ? next : nodes;
+};
+
+/** Removes `key` from the tree, at the top level or under the "More" node. */
+export const removeSidebarNode = (
+  nodes: SidebarTreeNode[],
+  key: string
+): SidebarTreeNode[] => detachNode(nodes, key).rest;
+
+/** Adds `item` at the end of the top level, just ahead of the "More" node. */
+export const appendSidebarNode = (
+  nodes: SidebarTreeNode[],
+  item: MainNavItem
+): SidebarTreeNode[] => {
+  const node = toItemNode(itemsByKey([item]), item.key);
+  const moreIndex = nodes.findIndex((current) => current.key === MORE_NAV_KEY);
+
+  return moreIndex === -1
+    ? [...nodes, node]
+    : [...nodes.slice(0, moreIndex), node, ...nodes.slice(moreIndex)];
 };

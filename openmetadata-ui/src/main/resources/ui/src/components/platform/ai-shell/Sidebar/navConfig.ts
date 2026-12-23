@@ -67,6 +67,11 @@ export interface MainNavItem {
   subNav?: string;
   /** Disables this item's visibility toggle in the customize editor. */
   disablePersonaHide?: boolean;
+  /**
+   * Route prefixes that mark this item active. Set on sub-nav items a persona
+   * pinned to the top level; modules resolve their active state by prefix.
+   */
+  activePaths?: string[];
 }
 
 const moduleToNavItem = (m: AppModule): MainNavItem => {

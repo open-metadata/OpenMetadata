@@ -11,9 +11,16 @@
  *  limitations under the License.
  */
 
+import {
+  Box,
+  Button,
+  FeaturedIcon,
+  Typography,
+} from '@openmetadata/ui-core-components';
+import { LayoutGrid01, Plus } from '@openmetadata/ui-core-components/icons';
 import { compare } from 'fast-json-patch';
 import { isEmpty } from 'lodash';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import RGL, {
   Layout,
   ReactGridLayoutProps,
@@ -39,10 +46,8 @@ import {
 } from '../../../../utils/CustomizableLandingPagePureUtils';
 import { getWidgetFromKey } from '../../../../utils/CustomizableLandingPageUtils';
 import customizeMyDataPageClassBase from '../../../../utils/CustomizeMyDataPageClassBase';
-import {
-  getMyDataWidgetBaseKey,
-  normalizeLandingPageLayout,
-} from '../../../../utils/CustomizeMyDataPageWidgetUtils';
+import { resolveLandingPageLayout } from '../../../../utils/CustomizeMyDataPageLayoutUtils';
+import { getMyDataWidgetBaseKey } from '../../../../utils/CustomizeMyDataPageWidgetUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { NavigationBlocker } from '../../../common/NavigationBlocker/NavigationBlocker';
 import { AdvanceSearchProvider } from '../../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.component';
@@ -61,11 +66,11 @@ function CustomizeMyData({
   backgroundColor,
   onSaveLayout,
   onBackgroundColorUpdate,
+  embeddedMode,
+  onLayoutChange,
 }: Readonly<CustomizeMyDataProps>) {
   const { t } = useTranslation();
   const { currentPageType } = useCustomizeStore();
-
-  const defaultLayout = customizeMyDataPageClassBase.defaultLayout;
 
   // The editor has to read the persona's layout exactly as HomeLandingPage
   // does, or it offers an arrangement the home page will not render: retired
@@ -73,14 +78,10 @@ function CustomizeMyData({
   // and an `x` saved against a wider grid strands the column it vacated.
   const normalizedLayout = useMemo(
     () =>
-      normalizeLandingPageLayout(
-        initialPageData?.layout as WidgetConfig[] | undefined,
-        defaultLayout,
-        customizeMyDataPageClassBase.getExcludedWidgetFqns(),
-        customizeMyDataPageClassBase.landingPageMaxGridSize,
-        customizeMyDataPageClassBase.getKnownWidgetKeyPrefixes()
+      resolveLandingPageLayout(
+        initialPageData?.layout as WidgetConfig[] | undefined
       ),
-    [initialPageData?.layout, defaultLayout]
+    [initialPageData?.layout]
   );
 
   const [layout, setLayout] = useState<Array<WidgetConfig>>(() =>
@@ -248,21 +249,102 @@ function CustomizeMyData({
 
   const handleReset = useCallback(async () => {
     const newMainPanelLayout = getLandingPageLayoutWithEmptyWidgetPlaceholder(
-      normalizeLandingPageLayout(
-        undefined,
-        defaultLayout,
-        customizeMyDataPageClassBase.getExcludedWidgetFqns(),
-        customizeMyDataPageClassBase.landingPageMaxGridSize,
-        customizeMyDataPageClassBase.getKnownWidgetKeyPrefixes()
-      )
+      resolveLandingPageLayout()
     );
     setLayout(newMainPanelLayout);
     await handleBackgroundColorUpdate();
     await onSaveLayout();
-  }, [defaultLayout, handleBackgroundColorUpdate, onSaveLayout]);
+  }, [handleBackgroundColorUpdate, onSaveLayout]);
 
   // call the hook to set the direction of the grid layout
   useGridLayoutDirection();
+
+  useEffect(() => {
+    onLayoutChange?.(getUniqueFilteredLayout(layout));
+  }, [layout, onLayoutChange]);
+
+  // react-grid-layout has known RTL issues, so its wrapper is pinned to ltr.
+  // - verticalCompact: Packs widgets tightly without gaps
+  // - preventCollision={false}: Enables automatic widget repositioning on collision
+  // - useCSSTransforms: Uses CSS transforms for better performance during drag
+  const grid = (
+    <div className="grid-wrapper" dir="ltr">
+      <ReactGridLayout
+        useCSSTransforms
+        verticalCompact
+        className="grid-container layout"
+        cols={customizeMyDataPageClassBase.landingPageMaxGridSize}
+        compactType="horizontal"
+        draggableHandle=".drag-widget-icon"
+        isResizable={false}
+        margin={[
+          customizeMyDataPageClassBase.landingPageWidgetMargin,
+          customizeMyDataPageClassBase.landingPageWidgetMargin,
+        ]}
+        maxRows={maxRows}
+        preventCollision={false}
+        rowHeight={customizeMyDataPageClassBase.landingPageRowHeight}
+        onLayoutChange={handleLayoutUpdate}>
+        {widgets}
+      </ReactGridLayout>
+    </div>
+  );
+
+  const widgetModal = isWidgetModalOpen && (
+    <CustomiseHomeModal
+      addedWidgetsList={addedWidgetsList}
+      currentBackgroundColor={backgroundColor}
+      defaultSelectedKey={CustomiseHomeModalSelectedKey.ALL_WIDGETS}
+      handleAddWidget={handleMainPanelAddWidget}
+      open={isWidgetModalOpen}
+      placeholderWidgetKey={placeholderWidgetKey}
+      onBackgroundColorUpdate={onBackgroundColorUpdate}
+      onClose={handleCloseCustomiseHomeModal}
+      onHomePage={false}
+    />
+  );
+
+  if (embeddedMode) {
+    return (
+      <AdvanceSearchProvider isExplorePage={false} updateURL={false}>
+        <Box direction="col" gap={5}>
+          <Box align="center" gap={3} wrap="wrap">
+            <FeaturedIcon
+              color="brand"
+              icon={LayoutGrid01}
+              shape="square"
+              size="sm"
+              theme="light"
+            />
+            <Box className="tw:min-w-0 tw:flex-1" direction="col">
+              <Typography
+                as="h2"
+                className="not-prose tw:m-0"
+                size="text-md"
+                weight="semibold">
+                {t('label.home-widget-count', {
+                  count: addedWidgetsList.length,
+                })}
+              </Typography>
+              <Typography color="secondary" size="text-sm">
+                {t('message.home-widgets-hint')}
+              </Typography>
+            </Box>
+            <Button
+              color="primary"
+              data-testid="add-widget-button"
+              iconLeading={Plus}
+              size="sm"
+              onPress={handleOpenCustomiseHomeModal}>
+              {t('label.add-entity', { entity: t('label.widget') })}
+            </Button>
+          </Box>
+          {grid}
+        </Box>
+        {widgetModal}
+      </AdvanceSearchProvider>
+    );
+  }
 
   return (
     <NavigationBlocker enabled={!disableSave} onConfirm={handleSave}>
@@ -279,53 +361,10 @@ function CustomizeMyData({
             onReset={handleReset}
             onSave={handleSave}
           />
-          {/* Explicitly set the direction to ltr to avoid issues with react-grid-layout in rtl mode */}
-          {/*
-            ReactGridLayout has known issues with RTL layouts, 
-            setting dir="ltr" on the container ensures correct behavior
-            without affecting the overall RTL layout of the page
-          */}
-          <div className="grid-wrapper" dir="ltr">
-            {/* 
-            ReactGridLayout with optimized drag and drop behavior
-            - verticalCompact: Packs widgets tightly without gaps
-            - preventCollision={false}: Enables automatic widget repositioning on collision
-            - useCSSTransforms: Uses CSS transforms for better performance during drag
-          */}
-            <ReactGridLayout
-              useCSSTransforms
-              verticalCompact
-              className="grid-container layout"
-              cols={customizeMyDataPageClassBase.landingPageMaxGridSize}
-              compactType="horizontal"
-              draggableHandle=".drag-widget-icon"
-              isResizable={false}
-              margin={[
-                customizeMyDataPageClassBase.landingPageWidgetMargin,
-                customizeMyDataPageClassBase.landingPageWidgetMargin,
-              ]}
-              maxRows={maxRows}
-              preventCollision={false}
-              rowHeight={customizeMyDataPageClassBase.landingPageRowHeight}
-              onLayoutChange={handleLayoutUpdate}>
-              {widgets}
-            </ReactGridLayout>
-          </div>
+          {grid}
         </PageLayoutV1>
 
-        {isWidgetModalOpen && (
-          <CustomiseHomeModal
-            addedWidgetsList={addedWidgetsList}
-            currentBackgroundColor={backgroundColor}
-            defaultSelectedKey={CustomiseHomeModalSelectedKey.ALL_WIDGETS}
-            handleAddWidget={handleMainPanelAddWidget}
-            open={isWidgetModalOpen}
-            placeholderWidgetKey={placeholderWidgetKey}
-            onBackgroundColorUpdate={onBackgroundColorUpdate}
-            onClose={handleCloseCustomiseHomeModal}
-            onHomePage={false}
-          />
-        )}
+        {widgetModal}
       </AdvanceSearchProvider>
     </NavigationBlocker>
   );

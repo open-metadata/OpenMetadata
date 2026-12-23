@@ -19,6 +19,7 @@ import {
   Grid,
   Input,
   SimpleModal,
+  Tabs,
 } from '@openmetadata/ui-core-components';
 import {
   DotsVertical,
@@ -26,7 +27,7 @@ import {
   Plus,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
-import { cloneDeep, isEmpty, isNil, isUndefined, uniqueId } from 'lodash';
+import { cloneDeep, isEmpty, isNil, uniqueId } from 'lodash';
 import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import RGL, { Layout, WidthProvider } from 'react-grid-layout';
 import { useTranslation } from 'react-i18next';
@@ -58,6 +59,7 @@ import {
   getDefaultWidgetForTab,
 } from '../../../utils/CustomizePage/CustomizePageDispatchUtils';
 import { getTabDisplayName } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
+import { getInitialTabKey } from '../../../utils/CustomizePage/CustomizePagePureUtils';
 import {
   getAddWidgetHandler,
   mergeGridLayout,
@@ -74,6 +76,7 @@ import { CustomPropertiesTabLayoutSection } from '../../common/CustomPropertyTab
 import { CustomPropertyLayoutItem } from '../../common/CustomPropertyTable/CustomPropertiesWidget/CustomPropertiesWidget.interface';
 import { parsePropertyLayout } from '../../common/CustomPropertyTable/CustomPropertiesWidget/CustomPropertiesWidget.utils';
 import { TabItem } from '../../common/DraggableTabs/DraggableTabs';
+import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import { resolveWidgetKey } from '../../DataAssets/CommonWidgets/CommonWidgets.utils';
 
 const EmptyWidgetPlaceholder = withSuspenseFallback(
@@ -117,9 +120,16 @@ const ReactGridLayout = WidthProvider(RGL) as React.ComponentType<
 
 export type CustomizeTabWidgetProps = WidgetCommonProps;
 
+interface CustomizeTabWidgetEditorProps {
+  /** Shows the tabs and widgets as members get them, with no way to edit. */
+  isReadOnly?: boolean;
+}
+
 type TargetKey = React.MouseEvent | React.KeyboardEvent | string;
 
-export const CustomizeTabWidget = () => {
+export const CustomizeTabWidget = ({
+  isReadOnly = false,
+}: CustomizeTabWidgetEditorProps) => {
   const { currentPage, currentPageType, updateCurrentPage } =
     useCustomizeStore();
   const rdfEnabled = useApplicationStore((state) => state.rdfEnabled);
@@ -135,7 +145,7 @@ export const CustomizeTabWidget = () => {
   const { t } = useTranslation();
   const [newTabName, setNewTabName] = useState<string>(t('label.new-tab'));
   const [activeKey, setActiveKey] = useState<string | null>(
-    items.find((i) => i.editable)?.id ?? null
+    getInitialTabKey(items, isReadOnly) ?? null
   );
   const [editableItem, setEditableItem] = useState<Tab | null>(null);
 
@@ -152,12 +162,12 @@ export const CustomizeTabWidget = () => {
       return;
     }
 
-    const nextKey = items.find((item) => item.editable)?.id ?? items[0]?.id;
+    const nextKey = getInitialTabKey(items, isReadOnly) ?? items[0]?.id;
 
     if (nextKey) {
       setActiveKey(nextKey);
     }
-  }, [items, activeKey]);
+  }, [items, activeKey, isReadOnly]);
 
   const tabLayouts = useMemo(() => {
     const layout =
@@ -431,12 +441,7 @@ export const CustomizeTabWidget = () => {
       layout.map((widget) => {
         let widgetComponent = null;
 
-        if (
-          widget.i.endsWith('.EmptyWidgetPlaceholder') &&
-          !isUndefined(handleOpenAddWidgetModal) &&
-          !isUndefined(handlePlaceholderWidgetKey) &&
-          !isUndefined(handleRemoveWidget)
-        ) {
+        if (widget.i.endsWith('.EmptyWidgetPlaceholder')) {
           widgetComponent = (
             <EmptyWidgetPlaceholder
               handleOpenAddWidgetModal={handleOpenAddWidgetModal}
@@ -468,7 +473,7 @@ export const CustomizeTabWidget = () => {
                 type={currentPageType as PageType}
                 onDrag={handlePanelDrag}
                 onDragStop={handlePanelDragStop}
-                onUpdate={handleSideLayoutUpdate}
+                onUpdate={isReadOnly ? undefined : handleSideLayoutUpdate}
               />
             </div>
           );
@@ -476,8 +481,10 @@ export const CustomizeTabWidget = () => {
           widgetComponent = (
             <GenericWidget
               isEditView
-              handleRemoveWidget={handleRemoveWidget}
-              handleWidgetConfigChange={handleWidgetConfigChange}
+              handleRemoveWidget={isReadOnly ? undefined : handleRemoveWidget}
+              handleWidgetConfigChange={
+                isReadOnly ? undefined : handleWidgetConfigChange
+              }
               selectedGridSize={widget.w}
               widgetConfig={widget}
               widgetKey={widget.i}
@@ -507,6 +514,7 @@ export const CustomizeTabWidget = () => {
       handleRemoveWidget,
       handleSideLayoutUpdate,
       handleWidgetConfigChange,
+      isReadOnly,
       panelRef,
     ]
   );
@@ -517,8 +525,8 @@ export const CustomizeTabWidget = () => {
    * during drag operations
    */
   const widgets = useMemo(
-    () => getWidgetFromLayout(tabLayouts),
-    [tabLayouts, getWidgetFromLayout]
+    () => getWidgetFromLayout(isReadOnly ? persistedTabLayouts : tabLayouts),
+    [isReadOnly, persistedTabLayouts, tabLayouts, getWidgetFromLayout]
   );
 
   /**
@@ -625,6 +633,81 @@ export const CustomizeTabWidget = () => {
     };
   }, [items, systemTabs]);
 
+  // ReactGridLayout with optimized drag and drop behavior for tab customization
+  // - verticalCompact: Packs widgets tightly without gaps
+  // - preventCollision={false}: Enables automatic widget repositioning on collision
+  // - useCSSTransforms: Uses CSS transforms for better performance during drag
+  const tabBody =
+    activeKey === EntityTabs.CUSTOM_PROPERTIES ? (
+      <CustomPropertiesTabLayoutSection
+        entityType={getEntityTypeFromPageType(currentPageType)}
+        propertyLayout={customPropertiesTabLayout}
+        onChange={
+          isReadOnly ? undefined : handleCustomPropertiesTabLayoutChange
+        }
+      />
+    ) : (
+      <ReactGridLayout
+        useCSSTransforms
+        verticalCompact
+        className="grid-container"
+        cols={TAB_GRID_MAX_COLUMNS}
+        draggableHandle=".drag-widget-icon"
+        isDraggable={!isReadOnly}
+        isResizable={!isReadOnly}
+        margin={[16, 16]}
+        preventCollision={false}
+        rowHeight={100}
+        onDrag={handleTabDrag}
+        onDragStop={handleTabDragStop}
+        onLayoutChange={isReadOnly ? undefined : handleLayoutUpdate}>
+        {widgets}
+      </ReactGridLayout>
+    );
+
+  const renderReadOnlyTabs = () => {
+    const activeTab = items.find((item) => item.id === activeKey);
+    const hasLayout =
+      activeTab?.editable || activeKey === EntityTabs.CUSTOM_PROPERTIES;
+
+    return (
+      <Grid.Item span={24}>
+        <Tabs
+          data-testid="readonly-page-tabs"
+          selectedKey={activeKey ?? items[0]?.id}
+          onSelectionChange={(key) => onChange(String(key))}>
+          <Tabs.List size="sm" type="underline">
+            {items.map((item) => (
+              <Tabs.Item
+                id={item.id}
+                key={item.id}
+                label={getTabDisplayName(item)}
+              />
+            ))}
+          </Tabs.List>
+          {activeKey && (
+            <Tabs.Panel id={activeKey}>
+              {hasLayout ? (
+                tabBody
+              ) : (
+                <Box className="tw:relative tw:min-h-80">
+                  <NoDataPlaceholder
+                    description={t('message.tab-has-fixed-layout')}
+                    title={getTabDisplayName(activeTab as Tab)}
+                  />
+                </Box>
+              )}
+            </Tabs.Panel>
+          )}
+        </Tabs>
+      </Grid.Item>
+    );
+  };
+
+  if (isReadOnly) {
+    return renderReadOnlyTabs();
+  }
+
   return (
     <>
       <Grid.Item className="layout-column" span={24}>
@@ -713,36 +796,7 @@ export const CustomizeTabWidget = () => {
               ),
             })}
           />
-          <div className="tw:pb-5">
-            {/* 
-            ReactGridLayout with optimized drag and drop behavior for tab customization
-            - verticalCompact: Packs widgets tightly without gaps
-            - preventCollision={false}: Enables automatic widget repositioning on collision
-            - useCSSTransforms: Uses CSS transforms for better performance during drag
-          */}
-            {activeKey === EntityTabs.CUSTOM_PROPERTIES ? (
-              <CustomPropertiesTabLayoutSection
-                entityType={getEntityTypeFromPageType(currentPageType)}
-                propertyLayout={customPropertiesTabLayout}
-                onChange={handleCustomPropertiesTabLayoutChange}
-              />
-            ) : (
-              <ReactGridLayout
-                useCSSTransforms
-                verticalCompact
-                className="grid-container"
-                cols={TAB_GRID_MAX_COLUMNS}
-                draggableHandle=".drag-widget-icon"
-                margin={[16, 16]}
-                preventCollision={false}
-                rowHeight={100}
-                onDrag={handleTabDrag}
-                onDragStop={handleTabDragStop}
-                onLayoutChange={handleLayoutUpdate}>
-                {widgets}
-              </ReactGridLayout>
-            )}
-          </div>
+          <div className="tw:pb-5">{tabBody}</div>
         </Card>
       </Grid.Item>
 

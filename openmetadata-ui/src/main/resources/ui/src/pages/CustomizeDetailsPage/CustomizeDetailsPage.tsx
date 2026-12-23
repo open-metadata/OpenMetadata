@@ -38,6 +38,7 @@ import { PageTypeToEntityTypeMap } from './CustomizeDetailPage.interface';
 export const CustomizeDetailsPage = ({
   personaDetails,
   onSaveLayout,
+  embeddedMode,
 }: CustomizeMyDataProps) => {
   const { t } = useTranslation();
   const { currentPage, currentPageType, getPage, updateCurrentPage } =
@@ -88,6 +89,38 @@ export const CustomizeDetailsPage = ({
     return null;
   }
 
+  const isReadOnly = embeddedMode === 'preview';
+  const pageBody = (
+    <>
+      <Grid.Item className="layout-column" span={24}>
+        <DataAssetsHeader
+          isCustomizedView
+          dataAsset={entityDummyData as Table}
+          entityHeader={currentPage?.entityHeader}
+          entityType={
+            PageTypeToEntityTypeMap[currentPageType] as EntityType.TABLE
+          }
+          permissions={{} as OperationPermission}
+          personaName={getEntityName(personaDetails)}
+          onDisplayNameUpdate={asyncNoop}
+          onEntityHeaderChange={
+            isReadOnly ? undefined : handleEntityHeaderChange
+          }
+          onOwnerUpdate={asyncNoop}
+          onRestoreDataAsset={async () => true}
+          onTierUpdate={asyncNoop}
+          onUpdateRetentionPeriod={asyncNoop}
+        />
+      </Grid.Item>
+      {/* It will render cols inside the row */}
+      <CustomizeTabWidget isReadOnly={isReadOnly} />
+    </>
+  );
+
+  if (embeddedMode) {
+    return <Grid rowGap="5">{pageBody}</Grid>;
+  }
+
   return (
     <NavigationBlocker enabled={!disableSave} onConfirm={handleSave}>
       <PageLayoutV1
@@ -106,26 +139,7 @@ export const CustomizeDetailsPage = ({
               onSave={handleSave}
             />
           </Grid.Item>
-          <Grid.Item className="layout-column" span={24}>
-            <DataAssetsHeader
-              isCustomizedView
-              dataAsset={entityDummyData as Table}
-              entityHeader={currentPage?.entityHeader}
-              entityType={
-                PageTypeToEntityTypeMap[currentPageType] as EntityType.TABLE
-              }
-              permissions={{} as OperationPermission}
-              personaName={getEntityName(personaDetails)}
-              onDisplayNameUpdate={asyncNoop}
-              onEntityHeaderChange={handleEntityHeaderChange}
-              onOwnerUpdate={asyncNoop}
-              onRestoreDataAsset={async () => true}
-              onTierUpdate={asyncNoop}
-              onUpdateRetentionPeriod={asyncNoop}
-            />
-          </Grid.Item>
-          {/* It will render cols inside the row */}
-          <CustomizeTabWidget />
+          {pageBody}
         </Grid>
       </PageLayoutV1>
     </NavigationBlocker>

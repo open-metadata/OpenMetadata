@@ -1,0 +1,6 @@
+{
+  "name": "MarketplaceConsumer",
+  "displayName": "Marketplace consumer",
+  "description": "For people who browse and request data products. Opens with domains and data products up front.",
+  "provider": "system"
+}

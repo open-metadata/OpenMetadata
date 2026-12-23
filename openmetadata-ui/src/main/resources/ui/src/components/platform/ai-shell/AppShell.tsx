@@ -24,7 +24,10 @@ import { useAppConfigurations } from '../../../hooks/useAppConfigurations';
 import { useSettingsHash } from '../../../hooks/useSettingsHash';
 import { useSettingsModalHost } from '../../../hooks/useSettingsModalHost';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
-import { isFullscreenPersonaHash } from '../../discovery/personal-space/Profile/tabs/personas/Personas.utils';
+import {
+  hashToPersonaAppView,
+  isFullscreenPersonaHash,
+} from '../../discovery/personal-space/Profile/tabs/personas/Personas.utils';
 import { useAppModeBanners, useAppModeOverlays } from './appModeExtensions';
 import './AssistantLayout/assistant-layout.less';
 import GlobalSearchModal from './GlobalSearch/GlobalSearchModal';
@@ -50,9 +53,22 @@ const PersonaFullscreenPortal = withSuspenseFallback(
   )
 );
 
+const PersonaCustomizeApp = withSuspenseFallback(
+  React.lazy(() => import('../persona/PersonaCustomizeApp/PersonaCustomizeApp'))
+);
+
+const PersonaCustomizeSidebar = withSuspenseFallback(
+  React.lazy(
+    () => import('../persona/PersonaCustomizeApp/PersonaCustomizeSidebar')
+  )
+);
+
 const AiModeIntroVideo = withSuspenseFallback(
   React.lazy(() => import('./AiModeIntroVideo/AiModeIntroVideo'))
 );
+
+const CONTENT_CLASS_NAME =
+  'assistant-content tw:m-1.5 tw:rounded-2xl tw:md:ml-0';
 
 /**
  * Outer chrome for app mode — sidebar, banners, routed content, and overlays.
@@ -66,13 +82,19 @@ export const AppShell = ({ children }: PropsWithChildren) => {
   const hasDesktopSidebar = useBreakpoint('md');
   const analytics = useAnalytics();
   const { state: settingsHash } = useSettingsHash();
-  useSettingsModalHost();
   // Hidden, not unmounted: the routed page keeps its state for when the
   // persona fullscreen view closes and the personal-space modal reopens on it.
   const isPersonaFullscreen = isFullscreenPersonaHash(
     settingsHash.tab,
     settingsHash.subPath
   );
+
+  // The visual customize mode takes over the sidebar and the content panel.
+  const isPersonaApp = Boolean(
+    hashToPersonaAppView(settingsHash.tab, settingsHash.subPath)
+  );
+  useSettingsModalHost(isPersonaFullscreen || isPersonaApp);
+  const sidebar = isPersonaApp ? <PersonaCustomizeSidebar /> : <Sidebar />;
 
   // App-mode routes render outside `AppContainer`, so the shell also loads the
   // app configuration (lineage settings, limits) that `AppContainer` loads.
@@ -99,26 +121,31 @@ export const AppShell = ({ children }: PropsWithChildren) => {
             className="tw:p-0!"
             data-testid="app-shell-sidebar"
             width="auto">
-            <Sidebar />
+            {sidebar}
           </PageLayout.LeftPanel>
         ) : (
           <div className="tw:[grid-area:header]">
-            <MobileNavigationHeader key={key}>
-              <Sidebar />
-            </MobileNavigationHeader>
+            <MobileNavigationHeader key={key}>{sidebar}</MobileNavigationHeader>
           </div>
         )}
 
         {/* Routed pages own the main landmark. A neutral grid cell here avoids
             nesting a second main around every PageLayout.Content. */}
         <div
-          className="assistant-content tw:m-1.5 tw:rounded-2xl tw:md:ml-0"
+          className={classNames(CONTENT_CLASS_NAME, {
+            'tw:hidden!': isPersonaApp,
+          })}
           data-testid="app-shell-content">
           {banners.map(({ key, component: Banner }) => (
             <Banner key={key} />
           ))}
           {children}
         </div>
+        {isPersonaApp && (
+          <div className={CONTENT_CLASS_NAME}>
+            <PersonaCustomizeApp />
+          </div>
+        )}
       </PageLayout>
       {overlays.map(({ key, component: Overlay }) => (
         <Overlay key={key} />

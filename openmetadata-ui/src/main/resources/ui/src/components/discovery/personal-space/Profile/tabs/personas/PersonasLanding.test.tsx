@@ -123,6 +123,7 @@ describe('PersonasLanding', () => {
     expect(getAllPersonas).toHaveBeenCalledWith({
       limit: 12,
       fields: 'users',
+      excludeProvider: 'system',
       after: undefined,
       before: undefined,
     });
@@ -290,6 +291,7 @@ describe('PersonasLanding', () => {
     expect(getAllPersonas).toHaveBeenCalledWith({
       limit: 24,
       fields: 'users',
+      excludeProvider: 'system',
       after: undefined,
       before: 'cursor-x',
     });

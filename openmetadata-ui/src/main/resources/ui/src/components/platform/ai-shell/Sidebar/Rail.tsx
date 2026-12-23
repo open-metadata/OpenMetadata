@@ -141,7 +141,7 @@ const RailNavButton: React.FC<{ item: RailItem }> = ({ item }) => {
 const Rail: React.FC<RailProps> = ({ nodes, onToggle }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const activeNavKey = useActiveNavKey();
+  const activeNavKey = useActiveNavKey(nodes);
   const headerSlots = useAppModeSidebarHeader();
   const footerSlots = useAppModeSidebarRailFooter();
   const recentSlots = useAppModeSidebarRecentRail();
@@ -195,7 +195,12 @@ const Rail: React.FC<RailProps> = ({ nodes, onToggle }) => {
         />
         {nodes.map((node) =>
           node.type === 'more' ? (
-            <MoreNavPopover items={node.children} key="more" variant="rail" />
+            <MoreNavPopover
+              activeKey={activeNavKey}
+              items={node.children}
+              key="more"
+              variant="rail"
+            />
           ) : (
             <RailNavButton item={toRailItem(node.item)} key={node.item.key} />
           )

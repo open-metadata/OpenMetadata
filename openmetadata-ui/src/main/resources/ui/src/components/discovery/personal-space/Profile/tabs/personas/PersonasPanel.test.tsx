@@ -11,18 +11,17 @@
  *  limitations under the License.
  */
 
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { BrowserRouter } from 'react-router-dom';
+import {
+  Persona,
+  ProviderType,
+} from '../../../../../../generated/entity/teams/persona';
 import { guardBreadcrumbAction } from '../../../../../../hooks/discovery/personal-space/useUnsavedExitGuard';
 import { usePersonalSpaceStore } from '../../../../../../hooks/usePersonalSpaceStore';
 import { useSettingsHash } from '../../../../../../hooks/useSettingsHash';
+import { renderWithQueryClient } from '../../../../../../test/unit/test-utils';
 import type { ProfileHeaderOverride } from '../../profileNavConfig';
 import type { PersonaDetailTab, PersonaView } from './Personas.types';
 import PersonasPanel from './PersonasPanel';
@@ -36,6 +35,12 @@ jest.mock('./PersonasLanding', () => ({
       landing
     </button>
   ),
+}));
+
+const mockGetAllPersonas = jest.fn();
+
+jest.mock('../../../../../../rest/PersonaAPI', () => ({
+  getAllPersonas: (params: unknown) => mockGetAllPersonas(params),
 }));
 
 jest.mock('./PersonaAddForm', () => ({
@@ -62,6 +67,7 @@ jest.mock('./PersonaDetail', () => {
     fqn: string;
     subCategory?: string;
     onDeleted: () => void;
+    onLoaded: (persona: Partial<Persona>) => void;
     onRename: (name: string) => void;
     onSelectCategory: (category: string) => void;
     onTabChange: (tab: PersonaDetailTab) => void;
@@ -90,6 +96,17 @@ jest.mock('./PersonaDetail', () => {
           data-testid="detail-select-users-tab"
           onClick={() => props.onTabChange('users')}>
           detail-select-users-tab
+        </button>
+        <button
+          data-testid="detail-load-prebuilt"
+          onClick={() =>
+            props.onLoaded({
+              name: 'MarketplaceConsumer',
+              description: 'Finds data products. Asks for access.',
+              provider: ProviderType.System,
+            })
+          }>
+          detail-load-prebuilt
         </button>
         <button data-testid="detail-delete" onClick={props.onDeleted}>
           detail-delete
@@ -166,6 +183,8 @@ const Host = () => {
         </button>
       ))}
       {header?.actions}
+      {header?.tabs}
+      <p data-testid="header-description">{header?.description}</p>
       <PersonasPanel onHeaderChange={setHeader} />
       <HashProbe />
     </>
@@ -175,7 +194,7 @@ const Host = () => {
 const renderAt = (hash: string) => {
   window.history.replaceState(null, '', `/${hash}`);
 
-  return render(
+  return renderWithQueryClient(
     <BrowserRouter>
       <Host />
     </BrowserRouter>
@@ -191,6 +210,18 @@ describe('PersonasPanel', () => {
       activePanel: 'profile',
       suppressHashClear: false,
     });
+    mockGetAllPersonas.mockImplementation(({ provider }) =>
+      Promise.resolve(
+        provider
+          ? {
+              data: [
+                { id: 'm1', name: 'MarketplaceConsumer', provider: 'system' },
+              ],
+              paging: { total: 1 },
+            }
+          : { data: [], paging: { total: 7 } }
+      )
+    );
   });
 
   afterEach(() => {
@@ -201,7 +232,7 @@ describe('PersonasPanel', () => {
   });
 
   it('renders the landing view with the personas header', () => {
-    renderAt('#personas');
+    renderAt('#personas?type=custom');
 
     expect(screen.getByTestId('personas-landing')).toBeInTheDocument();
     expect(screen.getByTestId('header-title')).toHaveTextContent(
@@ -210,8 +241,47 @@ describe('PersonasPanel', () => {
     expect(crumbIds()).toEqual(['crumb-settings', 'crumb-current']);
   });
 
-  it('opens the add form from the header action and returns on cancel', () => {
+  it('opens on the prebuilt personas, which cannot be added to', async () => {
     renderAt('#personas');
+
+    expect(
+      await screen.findByTestId('prebuilt-persona-card-MarketplaceConsumer')
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('personas-landing')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('add-persona-button')).not.toBeInTheDocument();
+    expect(screen.getByTestId('persona-tab-prebuilt')).toHaveTextContent('1');
+    expect(screen.getByTestId('persona-tab-custom')).toHaveTextContent('7');
+
+    fireEvent.click(screen.getByTestId('persona-tab-custom'));
+
+    expect(await screen.findByTestId('personas-landing')).toBeInTheDocument();
+    expect(screen.getByTestId('add-persona-button')).toBeInTheDocument();
+  });
+
+  it('shows where a prebuilt persona sits and returns to the prebuilt list', async () => {
+    renderAt('#personas/MarketplaceConsumer');
+
+    fireEvent.click(screen.getByTestId('detail-load-prebuilt'));
+
+    expect(crumbIds()).toEqual([
+      'crumb-settings',
+      'crumb-personas',
+      'crumb-prebuilt',
+      'crumb-current',
+    ]);
+    expect(screen.getByTestId('header-description')).toHaveTextContent(
+      /^Finds data products\.$/
+    );
+
+    fireEvent.click(screen.getByTestId('crumb-prebuilt'));
+
+    expect(
+      await screen.findByTestId('prebuilt-persona-card-MarketplaceConsumer')
+    ).toBeInTheDocument();
+  });
+
+  it('opens the add form from the header action and returns on cancel', () => {
+    renderAt('#personas?type=custom');
 
     fireEvent.click(screen.getByTestId('add-persona-button'));
 
@@ -228,7 +298,7 @@ describe('PersonasPanel', () => {
   });
 
   it('navigates from the landing to the persona detail', () => {
-    renderAt('#personas');
+    renderAt('#personas?type=custom');
 
     fireEvent.click(screen.getByTestId('personas-landing'));
 
@@ -240,7 +310,7 @@ describe('PersonasPanel', () => {
   });
 
   it('returns to the landing on browser Back from a persona detail', async () => {
-    renderAt('#personas');
+    renderAt('#personas?type=custom');
 
     fireEvent.click(screen.getByTestId('personas-landing'));
 
@@ -424,6 +494,16 @@ describe('PersonasPanel', () => {
       );
     }
   );
+
+  it('leaves the visual customize mode to the app shell and closes silently', () => {
+    renderAt('#personas/p1/app/edit/home');
+
+    expect(screen.queryByTestId('persona-detail')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('personas-landing')).not.toBeInTheDocument();
+    expect(usePersonalSpaceStore.getState()).toEqual(
+      expect.objectContaining({ activePanel: null, suppressHashClear: true })
+    );
+  });
 
   describe('unsaved in-modal customize changes', () => {
     const openDirtyEditor = async () => {
