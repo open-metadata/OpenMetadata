@@ -131,6 +131,48 @@ def test_databricks_history_bounds(runner: QueryRunner, window: SystemMetricsWin
         assert f"timestamp < timestamp_seconds({int(window.end.timestamp())})" in sql
 
 
+@pytest.mark.parametrize(
+    ("catalog", "schema", "table", "expected_identifier", "expected_literals"),
+    [
+        (
+            "warehouse",
+            "sales",
+            "orders",
+            "`warehouse`.`sales`.`orders`",
+            ("'warehouse'", "'sales'", "'orders'"),
+        ),
+        (
+            "warehouse`':catalog--",
+            "sales`'--",
+            "orders\\'`--",
+            "`warehouse``':catalog--`.`sales``'--`.`orders\\'``--`",
+            (r"'warehouse`\':catalog--'", r"'sales`\'--'", r"'orders\\\'`--'"),
+        ),
+    ],
+    ids=["ordinary-names", "special-characters"],
+)
+def test_databricks_history_quotes_names(
+    runner: QueryRunner,
+    catalog: str,
+    schema: str,
+    table: str,
+    expected_identifier: str,
+    expected_literals: tuple[str, str, str],
+):
+    named_runner = create_autospec(
+        QueryRunner, instance=True, session=runner.session, schema_name=schema, table_name=table
+    )
+    DatabricksSystemMetricsComputer(runner.session, named_runner, catalog, WINDOWS[0]).get_system_metrics()
+    statements = [call.args[0].compile() for call in executed_commands(runner)]
+    assert len(statements) == 3
+    for statement in statements:
+        assert not statement.params
+        sql = str(statement)
+        assert f"FROM (DESCRIBE HISTORY {expected_identifier})" in sql
+        for literal, alias in zip(expected_literals, ("database", "schema", "table"), strict=True):
+            assert f"{literal} AS {alias}" in sql
+
+
 @pytest.mark.parametrize("window", WINDOWS)
 def test_exasol_audit_bounds(runner: QueryRunner, window: SystemMetricsWindow):
     ExasolSystemMetricsComputer(runner.session, runner, window).get_system_metrics()
