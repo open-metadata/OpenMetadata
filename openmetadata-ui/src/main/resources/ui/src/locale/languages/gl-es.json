@@ -5936,7 +5936,7 @@
     "kpi-subtitle": "Identifica os Indicadores Clave de Rendemento (KPI) que mellor reflicten a saúde dos teus activos de datos.",
     "kpi-target-achieved": "Parabéns por acadar os teus obxectivos!",
     "kpi-target-achieved-before-time": "Parabéns! Os teus equipos superaron o obxectivo KPI establecido. Agora tes a opción de arquivar este KPI ou establecer un novo obxectivo para mellorar a cultura de datos e continuar no camiño da mellora.",
-    "kpi-target-overdue": "Aviso: O obxectivo KPI de Descrición aínda non se alcanzou, pero aínda hai tempo: á túa organización quédanlle {{count}} días. Para manter o rumbo, habilita o Informe de Insights de Datos. Isto permitirá enviar actualizacións semanais a todos os equipos, fomentando a colaboración e o enfoque cara a alcanzar os KPI da nosa organización.",
+    "kpi-target-overdue": "{{kpi}} rematou o {{date}} sen acadar o seu obxectivo.",
     "kpi-widget-description": "Obxectivos de cobertura e o teu ritmo cara a cada data límite.",
     "language-preference-description": "O idioma no que queres usar {{brandName}}.",
     "last-check-time": "Última comprobación {{time}}",

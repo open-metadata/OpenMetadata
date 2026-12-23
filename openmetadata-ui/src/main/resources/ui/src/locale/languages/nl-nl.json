@@ -5936,7 +5936,7 @@
     "kpi-subtitle": "Bekijk de Kritieke Prestatie-indicatoren (KPI's) die de status van je data-assets weergeven.",
     "kpi-target-achieved": "Gefeliciteerd met het behalen van je doelen!",
     "kpi-target-achieved-before-time": "Geweldig! Je hebt je doel ruim voor tijd bereikt.",
-    "kpi-target-overdue": "Maakt niet uit. Het is tijd om je doelen te herstructureren en sneller vooruitgang te boeken.",
+    "kpi-target-overdue": "De {{kpi}} is op {{date}} geëindigd zonder het doel te halen.",
     "kpi-widget-description": "Dekkingsdoelen en je tempo richting elke deadline.",
     "language-preference-description": "De taal waarin je {{brandName}} wilt gebruiken.",
     "last-check-time": "Laatste controle {{time}}",

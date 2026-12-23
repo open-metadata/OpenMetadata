@@ -5936,7 +5936,7 @@
     "kpi-subtitle": "Individua i Key Performance Indicator (KPI) che riflettono meglio la salute dei tuoi asset di dati.",
     "kpi-target-achieved": "Complimenti per aver raggiunto i tuoi obiettivi!",
     "kpi-target-achieved-before-time": "Complimenti! I tuoi team sono riusciti a raggiungere l'obiettivo KPI impostato. Ora puoi archiviare questo KPI o impostare un nuovo obiettivo per rafforzare ulteriormente la tua cultura dei dati e continuare a migliorare.",
-    "kpi-target-overdue": "Attenzione: l'obiettivo del KPI Descrizione non è ancora stato raggiunto, ma c'è ancora tempo: alla tua organizzazione restano {{count}} giorni. Per restare in linea, abilita il Data Insights Report. Così potremo inviare aggiornamenti settimanali a tutti i team, favorendo la collaborazione e la concentrazione sul raggiungimento dei KPI della tua organizzazione.",
+    "kpi-target-overdue": "Il {{kpi}} è terminato il {{date}} senza raggiungere l'obiettivo.",
     "kpi-widget-description": "Obiettivi di copertura e il tuo ritmo verso ciascuna scadenza.",
     "language-preference-description": "La lingua in cui vuoi usare {{brandName}}.",
     "last-check-time": "Ultimo controllo {{time}}",

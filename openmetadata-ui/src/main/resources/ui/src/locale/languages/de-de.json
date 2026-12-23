@@ -5936,7 +5936,7 @@
     "kpi-subtitle": "Identifizieren Sie die wichtigsten Leistungskennzahlen (KPIs), die den Zustand Ihrer Daten-Assets am besten widerspiegeln.",
     "kpi-target-achieved": "Herzlichen Glückwunsch zur Erreichung Ihrer Ziele!",
     "kpi-target-achieved-before-time": "Herzlichen Glückwunsch! Ihre Teams haben das KPI-Ziel erreicht. Sie können diesen KPI jetzt archivieren oder ein neues Ziel setzen, um Ihre Datenkultur weiter zu verbessern.",
-    "kpi-target-overdue": "Macht nichts. Es ist Zeit, Ihre Ziele neu zu strukturieren und schneller voranzukommen.",
+    "kpi-target-overdue": "{{kpi}} endete am {{date}}, ohne das Ziel zu erreichen.",
     "kpi-widget-description": "Abdeckungsziele und Ihr Tempo bis zu jeder Frist.",
     "language-preference-description": "Die Sprache, in der Sie {{brandName}} verwenden möchten.",
     "last-check-time": "Letzte Prüfung {{time}}",

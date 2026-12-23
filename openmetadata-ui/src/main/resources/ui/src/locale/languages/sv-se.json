@@ -5936,7 +5936,7 @@
     "kpi-subtitle": "Identifiera de nyckeltal (KPI) som bäst återspeglar hälsan hos dina datatillgångar.",
     "kpi-target-achieved": "Grattis till att du uppnått dina mål!",
     "kpi-target-achieved-before-time": "Grattis! Dina team har utmärkt sig genom att uppnå det uppsatta KPI-målet. Nu har du möjlighet att arkivera denna KPI eller sätta ett nytt mål för att ytterligare förbättra din datakultur och fortsätta på förbättringens väg.",
-    "kpi-target-overdue": "Observera: KPI-målet för beskrivning har ännu inte uppnåtts, men det finns fortfarande tid – din organisation har {{count}} dagar kvar. För att hålla dig på rätt spår, aktivera Data Insights-rapporten. Detta gör att vi kan skicka veckovisa uppdateringar till alla team, vilket främjar samarbete och fokus mot att uppnå din organisations KPI:er.",
+    "kpi-target-overdue": "{{kpi}} avslutades {{date}} utan att målet nåddes.",
     "kpi-widget-description": "Täckningsmål och din takt mot varje deadline.",
     "language-preference-description": "Språket du vill använda {{brandName}} på.",
     "last-check-time": "Senaste kontroll {{time}}",

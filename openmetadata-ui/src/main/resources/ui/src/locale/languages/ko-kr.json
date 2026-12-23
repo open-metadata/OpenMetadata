@@ -5936,7 +5936,7 @@
     "kpi-subtitle": "데이터 자산의 건강 상태를 가장 잘 반영하는 핵심 성과 지표(KPI)를 식별합니다.",
     "kpi-target-achieved": "목표 달성을 축하드립니다!",
     "kpi-target-achieved-before-time": "축하합니다! 귀하의 팀이 설정된 KPI 목표를 달성하는 데 탁월한 성과를 보였습니다. 이제 이 KPI를 보관하거나 데이터 문화를 더욱 향상시키고 개선의 길을 계속 나아가기 위해 새로운 목표를 설정할 수 있습니다.",
-    "kpi-target-overdue": "알림: 설명 KPI 목표가 아직 달성되지 않았지만 시간이 남아 있습니다 - 조직에 {{count}}일이 남았습니다. 진행 상황을 유지하려면 데이터 인사이트 보고서를 활성화하세요. 이를 통해 모든 팀에 주간 업데이트를 보내 조직의 KPI 달성을 위한 협업과 집중을 촉진할 수 있습니다.",
+    "kpi-target-overdue": "{{kpi}}가 목표를 달성하지 못한 채 {{date}}에 종료되었습니다.",
     "kpi-widget-description": "커버리지 목표와 각 기한을 향한 진행 속도입니다.",
     "language-preference-description": "{{brandName}}을(를) 사용할 언어입니다.",
     "last-check-time": "마지막 확인 {{time}}",
