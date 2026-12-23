@@ -28,6 +28,8 @@ import TopicsSection from '../../../MyData/HomeLandingPage/TopicsSection';
 import SampleDataProvider from './SampleDataProvider';
 
 // What an admin can change: which widgets, where, and a widget's own settings.
+// Not `h`: widgets cannot be resized, and the grid reports `h: 3` for all of them,
+// so a layout saved with another height would look edited as soon as it opens.
 const toComparable = (layout: WidgetConfig[]) =>
   layout.map(({ i, x, y, w, config }) => ({ i, x, y, w, config }));
 

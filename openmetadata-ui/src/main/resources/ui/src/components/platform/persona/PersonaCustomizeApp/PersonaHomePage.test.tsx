@@ -84,6 +84,14 @@ describe('PersonaHomePage', () => {
     expect(selectIsDirty(store())).toBe(false);
   });
 
+  it('does not take the height the grid reports for an edit', () => {
+    render(<PersonaHomePage mode="edit" />);
+
+    act(() => mockReportLayout([{ ...domains, h: 4 }, products]));
+
+    expect(selectIsDirty(store())).toBe(false);
+  });
+
   it("writes a changed widget's settings to the draft", () => {
     render(<PersonaHomePage mode="edit" />);
     const configured = { ...domains, config: { title: 'Tier 1 tables' } };

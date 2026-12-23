@@ -21,8 +21,10 @@ customizing one. Roles and policies already solve the first two with `provider`.
 - Its layout is the same document every persona has, `persona.<fqn>`. A second seeded document,
   `personaDefault.<fqn>`, holds the layout as shipped. Reset copies the second over the first through
   the normal document API; nothing else writes to it.
-- Assigning a team sets that team's existing `defaultPersona`, replacing the current one. `teams` on
-  the persona is a read-only view of that relation.
+- Assigning a team sets that team's existing `defaultPersona`, replacing the current one.
+- `teams` on a persona is read-only: the teams whose default persona it is, derived from that relation
+  when requested. It is never stored with the persona, `createPersona` does not accept it, and a value
+  sent in an update is ignored.
 - The list API filters with `provider` and `excludeProvider`, so each tab has correct pages and counts.
 
 ## Consequences

@@ -192,20 +192,23 @@ export const rebasePersonaDocument = (
   draft: Document,
   latest: Document
 ): Document => {
+  const baseData = toKeyedData(base);
   const draftData = toKeyedData(draft);
   const { pages, personaPreferences, ...rest } = mergePart(
-    toKeyedData(base),
+    baseData,
     draftData,
     toKeyedData(latest)
   ) as LayoutPart;
-  // Unchanged keys come from `latest`, so an entry reset there has lost its ids.
+  // The ids of an entry removed in the draft or in `latest` did not survive the
+  // merge, though settings changed on the other side did.
   const preferences = map(
     personaPreferences as Record<string, PersonaPreferences> | undefined,
     (entry, personaId) => ({
-      ...pick(get(draftData.personaPreferences, personaId), [
-        'personaId',
-        'personaName',
-      ]),
+      ...pick(
+        get(draftData.personaPreferences, personaId) ??
+          get(baseData.personaPreferences, personaId),
+        ['personaId', 'personaName']
+      ),
       ...entry,
     })
   );

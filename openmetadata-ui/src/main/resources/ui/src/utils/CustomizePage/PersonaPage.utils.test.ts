@@ -188,6 +188,26 @@ describe('rebasePersonaDocument', () => {
     ]);
   });
 
+  it('keeps a complete entry when the draft removed one that was changed meanwhile', () => {
+    const entry = {
+      personaId: 'p1',
+      personaName: 'steward',
+      defaultLandingPage: '/explore',
+    };
+    const defaultViewModes = { domains: PageViewMode.Tree };
+
+    expect(
+      rebasePersonaDocument(
+        withData({ pages: [], personaPreferences: [entry] }),
+        withData({ pages: [], personaPreferences: [] }),
+        withData({
+          pages: [],
+          personaPreferences: [{ ...entry, defaultViewModes }],
+        })
+      ).data.personaPreferences
+    ).toEqual([{ personaId: 'p1', personaName: 'steward', defaultViewModes }]);
+  });
+
   it('does not take unset keys or invalid pages for edits', () => {
     const draft = withData({
       ...base.data,
