@@ -119,6 +119,7 @@ function resolveTab(type: AIRegistryEntityType, tab?: string) {
     metrics: 'performance',
     related: 'configuration',
     'system-prompt': 'template',
+    [EntityTabs.CUSTOM_PROPERTIES]: 'custom',
   };
 
   return tab && (aliases[tab] ?? tab);

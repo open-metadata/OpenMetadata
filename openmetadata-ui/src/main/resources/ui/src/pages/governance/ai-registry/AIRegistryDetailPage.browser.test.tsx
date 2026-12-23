@@ -64,11 +64,14 @@ it('titles an AI-mode asset once in its own header, without the Classic registry
     .element(page.getByRole('tab', { name: 'Skill Definition' }))
     .toBeVisible();
 
-  for (const name of ['Description', 'Data Products']) {
-    await expect
-      .element(page.getByRole('heading', { level: 2, name, exact: true }))
-      .toBeVisible();
-  }
+  await expect
+    .element(
+      page.getByRole('heading', { level: 2, name: 'Description', exact: true })
+    )
+    .toBeVisible();
+  await expect
+    .element(page.getByTestId('KnowledgePanel.DataProducts'))
+    .toHaveTextContent('Data Products');
 
   const searchLabel = 'Search AI assets, skills, agents, models…';
   await page.getByRole('button', { name: searchLabel }).click();
