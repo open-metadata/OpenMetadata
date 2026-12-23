@@ -1,9 +1,9 @@
 # Use native TypeScript for UI validation and retain the JavaScript API for tooling
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-25 (initial) · v2 2026-10-25 (optional tsrs checks) · v3 2026-10-26 (type compatibility cleanup) · v4 2026-11-04 (i18next 26 peer range)
+- **Revisions:** v1 2026-10-25 (initial) · v2 2026-10-25 (optional tsrs checks) · v3 2026-10-26 (type compatibility cleanup) · v4 2026-11-04 (i18next 26 peer range) · v5 2026-12-23 (CI type-check gate)
 - **Deciders:** UI maintainers
-- **Guard:** UI compiler scripts and core yarn test:native-build
+- **Guard:** UI compiler scripts, core yarn test:native-build and the UI CI lint job's Type check step
 - **Related:** [Microsoft TypeScript](https://github.com/microsoft/typescript-go)
 
 ## Context
@@ -90,3 +90,17 @@ apps until they upgrade. The application depends on the same range and pins 26.7
 in resolutions, so the transitive copy from the query builder dedupes onto it.
 Core builds use i18next 26 declarations; react-i18next stays on 15.x, whose peer
 range accepts i18next 26.
+
+## Amendment: CI type-check gate
+
+The v3 cleanup left both compiler commands at zero diagnostics, but no CI job ran them.
+By 2026-12-18 `yarn tsc:check` reported 53 errors again, all in tests. After those were
+cleared, one more landed within five days. The UI CI lint job therefore runs
+`yarn tsc:check` and `yarn tsc:playwright` after checkstyle, even when checkstyle fails,
+and a diagnostic fails the job. The step runs whenever the planner selects the ui
+workload: UI source, core components, the JSON schemas that generate its types, or the
+ANTLR grammars that generate its FQN parser. A cold run takes about 15 seconds. The
+Consequences sentence about existing application and Playwright errors no longer applies.
+
+The gate covers TypeScript 7 only. TypeScript 5.9 compatibility for Collate, described
+above, stays a reviewer concern, and bundling still does not require a type check.
