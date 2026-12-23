@@ -57,7 +57,7 @@ import org.openmetadata.service.security.policyevaluator.RowDecisionGate;
  * Keeps the change events a non-admin caller may read. Events of a type no rule of the caller can
  * refuse are kept unchecked (e.g. a bot granted ViewAll on All); the rest are checked as a read of
  * their entity, and an entity no longer stored is judged on the snapshot its delete event carries
- * (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read).
+ * (ADR:2026-12-23-the-change-event-feed-returns-only-events-of-entities-the-caller-may-view).
  */
 @Slf4j
 public class ChangeEventVisibility {

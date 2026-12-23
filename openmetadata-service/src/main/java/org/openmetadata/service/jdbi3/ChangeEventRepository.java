@@ -36,7 +36,7 @@ import org.openmetadata.service.jdbi3.AccessControlDAOs.ChangeEventDAO.ChangeEve
 public class ChangeEventRepository {
   // A filtered page refills from the following events as a listing does, up to 5 reads or 1000
   // scanned events, then returns short
-  // (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read).
+  // (ADR:2026-12-23-the-change-event-feed-returns-only-events-of-entities-the-caller-may-view).
   static final int MAX_FILTER_BATCHES = 5;
   static final int MAX_FILTER_SCANNED_EVENTS = 1000;
   private static final int MIN_FILTER_BATCH_SIZE = 100;
