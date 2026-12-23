@@ -221,7 +221,10 @@ describe('FormBuilderV1 templates', () => {
       <CoreArrayFieldTemplate
         {...({
           canAdd: true,
-          fieldPathId: { $id: 'root/tagsByEntity/table', path: ['tagsByEntity', 'table'] },
+          fieldPathId: {
+            $id: 'root/tagsByEntity/table',
+            path: ['tagsByEntity', 'table'],
+          },
           registry: {} as ArrayFieldTemplateProps['registry'],
           schema: { type: 'array', [ADDITIONAL_PROPERTY_FLAG]: true },
           title: 'table',
@@ -237,7 +240,10 @@ describe('FormBuilderV1 templates', () => {
     rerender(
       <CoreObjectFieldTemplate
         {...({
-          fieldPathId: { $id: 'root/liveIndexSettingsByEntity/table', path: ['liveIndexSettingsByEntity', 'table'] },
+          fieldPathId: {
+            $id: 'root/liveIndexSettingsByEntity/table',
+            path: ['liveIndexSettingsByEntity', 'table'],
+          },
           registry: {} as ObjectFieldTemplateProps['registry'],
           schema: { type: 'object', [ADDITIONAL_PROPERTY_FLAG]: true },
           title: 'table',
@@ -273,7 +279,10 @@ describe('FormBuilderV1 templates', () => {
           schema: {},
           title: 'Tags',
           onAddClick,
-          items: [<div key="first">first child</div>, <div key="second">second child</div>],
+          items: [
+            <div key="first">first child</div>,
+            <div key="second">second child</div>,
+          ],
         } as unknown as ArrayFieldTemplateProps)}
       />
     );
@@ -355,6 +364,39 @@ describe('FormBuilderV1 templates', () => {
     expect(screen.getByText('plain item')).toBeInTheDocument();
     expect(screen.queryByTestId('array-item-0')).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it("follows a field's own array template over the form's", () => {
+    const itemProps = (parentUiSchema: Record<string, unknown>) =>
+      ({
+        buttonsProps: { hasRemove: true, onRemoveItem: jest.fn() },
+        children: <div>rule fields</div>,
+        index: 0,
+        itemKey: 'first',
+        parentUiSchema,
+        registry: coreArrayRegistry,
+        schema: { type: 'object', title: 'Rule', properties: {} },
+      } as unknown as ArrayFieldItemTemplateProps);
+
+    const { rerender } = render(
+      <CoreArrayFieldItemTemplate
+        {...itemProps({ 'ui:ArrayFieldTemplate': () => null })}
+      />
+    );
+
+    expect(screen.getByText('rule fields')).toBeInTheDocument();
+    expect(screen.queryByTestId('array-item-0')).not.toBeInTheDocument();
+
+    rerender(
+      <CoreArrayFieldItemTemplate
+        {...({
+          ...itemProps({ 'ui:ArrayFieldTemplate': CoreArrayFieldTemplate }),
+          registry: { templates: { ArrayFieldTemplate: () => null } },
+        } as unknown as ArrayFieldItemTemplateProps)}
+      />
+    );
+
+    expect(screen.getByTestId('array-item-0')).toBeInTheDocument();
   });
 
   it('renders hidden and visible field templates correctly', () => {
@@ -571,7 +613,10 @@ describe('FormBuilderV1 templates', () => {
     const { container } = render(
       <CoreObjectFieldTemplate
         {...({
-          fieldPathId: { $id: 'root/authType/cloudConfig/cloudConfig', path: ['authType', 'cloudConfig', 'cloudConfig'] },
+          fieldPathId: {
+            $id: 'root/authType/cloudConfig/cloudConfig',
+            path: ['authType', 'cloudConfig', 'cloudConfig'],
+          },
           registry: {} as ObjectFieldTemplateProps['registry'],
           schema: {
             type: 'object',

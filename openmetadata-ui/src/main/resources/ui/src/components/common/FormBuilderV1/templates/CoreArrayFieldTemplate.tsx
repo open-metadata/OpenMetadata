@@ -17,6 +17,8 @@ import {
   ADDITIONAL_PROPERTY_FLAG,
   ArrayFieldItemTemplateProps,
   ArrayFieldTemplateProps,
+  getTemplate,
+  getUiOptions,
 } from '@rjsf/utils';
 import { isObject } from 'lodash';
 import { Fragment, FunctionComponent, MouseEvent } from 'react';
@@ -126,15 +128,24 @@ export const CoreArrayFieldTemplate: FunctionComponent<
 // RJSF 6 renders each array item through this template and hands the array
 // template the results. Under CoreArrayFieldTemplate, `schema` (the item's own
 // schema) picks the numbered card for an object item and the plain row for any
-// other; a form that brings its own array template gets the bare item, as it
-// drew its items itself before RJSF 6.
+// other; a form or field that brings its own array template gets the bare item,
+// as it drew its items itself before RJSF 6. The active array template is
+// resolved like RJSF does, so a field's `ui:ArrayFieldTemplate` counts.
 export const CoreArrayFieldItemTemplate: FunctionComponent<
   ArrayFieldItemTemplateProps
-> = ({ children, buttonsProps, index, schema, registry }) => {
+> = ({ children, buttonsProps, index, schema, registry, parentUiSchema }) => {
   const { t } = useTranslation();
   const { hasRemove, onRemoveItem } = buttonsProps;
 
-  if (registry?.templates.ArrayFieldTemplate !== CoreArrayFieldTemplate) {
+  const arrayTemplate =
+    registry &&
+    getTemplate(
+      'ArrayFieldTemplate',
+      registry,
+      getUiOptions(parentUiSchema, registry.globalUiOptions)
+    );
+
+  if (arrayTemplate !== CoreArrayFieldTemplate) {
     return <>{children}</>;
   }
 
