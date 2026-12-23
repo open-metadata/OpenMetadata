@@ -174,7 +174,6 @@ export const BETA_SERVICES = [
   DatabaseServiceType.Epic,
   DashboardServiceType.Omni,
   DatabaseServiceType.SapSuccessFactors,
-  DatabaseServiceType.Dremio,
   MetadataServiceType.Purview,
   DatabaseServiceType.BurstIQ,
   DatabaseServiceType.StarRocks,
