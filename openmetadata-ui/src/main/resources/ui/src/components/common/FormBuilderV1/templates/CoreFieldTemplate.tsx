@@ -35,7 +35,8 @@ export const CoreFieldTemplate = ({
   ...props
 }: FieldTemplateProps) => {
   const { t } = useTranslation();
-  const { id, label, schema, formContext } = props;
+  const { id, label, schema } = props;
+  const { formContext } = registry;
   const fieldDocs = useContext(FieldDocsContext);
   const uiOptions = getUiOptions(uiSchema);
   const WrapIfAdditionalTemplate = getTemplate(

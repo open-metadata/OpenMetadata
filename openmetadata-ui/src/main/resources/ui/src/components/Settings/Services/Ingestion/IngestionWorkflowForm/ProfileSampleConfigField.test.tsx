@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { FieldProps, IdSchema, Registry } from '@rjsf/utils';
+import { FieldProps, Registry } from '@rjsf/utils';
 import { fireEvent, render, screen } from '@testing-library/react';
 import {
   ProfileSampleConfig,
@@ -150,13 +150,11 @@ const mockOnChange = jest.fn();
 const baseFieldProps: FieldProps<ProfileSampleConfig> = {
   autofocus: false,
   disabled: false,
-  formContext: {},
   formData: undefined,
   hideError: undefined,
   id: 'root/profileSampleConfig',
   name: 'profileSampleConfig',
-  idSchema: { $id: 'root/profileSampleConfig' } as IdSchema,
-  idSeparator: '/',
+  fieldPathId: { $id: 'root/profileSampleConfig', path: ['profileSampleConfig'] },
   schema: { type: 'object', title: 'Profile Sample Config' },
   uiSchema: {},
   readonly: false,
@@ -378,7 +376,7 @@ describe('ProfileSampleConfigField', () => {
           smartSampling: false,
           thresholds: [{ rowCountThreshold: 1, profileSample: 100 }],
         },
-      });
+      }, ['profileSampleConfig']);
     });
 
     it('appends a new threshold to existing thresholds when add is clicked', () => {
@@ -405,7 +403,7 @@ describe('ProfileSampleConfigField', () => {
             { rowCountThreshold: 1, profileSample: 100 },
           ],
         },
-      });
+      }, ['profileSampleConfig']);
     });
   });
 
@@ -423,7 +421,7 @@ describe('ProfileSampleConfigField', () => {
       expect(mockOnChange).toHaveBeenCalledWith({
         sampleConfigType: SampleConfigType.Dynamic,
         config: { smartSampling: false, thresholds: [] },
-      });
+      }, ['profileSampleConfig']);
     });
 
     it('removes the correct threshold when one of many is deleted', () => {
@@ -453,7 +451,7 @@ describe('ProfileSampleConfigField', () => {
           smartSampling: false,
           thresholds: [{ rowCountThreshold: 500000, profileSample: 20 }],
         },
-      });
+      }, ['profileSampleConfig']);
     });
   });
 
@@ -507,7 +505,7 @@ describe('ProfileSampleConfigField', () => {
       expect(mockOnChange).toHaveBeenCalledWith({
         sampleConfigType: SampleConfigType.Static,
         config: { profileSample: 25 },
-      });
+      }, ['profileSampleConfig']);
     });
 
     it('drops Static-only keys when sampleConfigType is DYNAMIC', () => {
@@ -533,7 +531,7 @@ describe('ProfileSampleConfigField', () => {
           smartSampling: false,
           thresholds: [{ rowCountThreshold: 1, profileSample: 100 }],
         },
-      });
+      }, ['profileSampleConfig']);
     });
   });
 
@@ -555,7 +553,7 @@ describe('ProfileSampleConfigField', () => {
       expect(mockOnChange).toHaveBeenCalledWith({
         sampleConfigType: SampleConfigType.Static,
         config: { ...staticFormData.config, profileSample: 1 },
-      });
+      }, ['profileSampleConfig']);
     });
 
     it('raises a threshold profile sample below 1 to 1 on blur', () => {
@@ -584,7 +582,7 @@ describe('ProfileSampleConfigField', () => {
           smartSampling: false,
           thresholds: [{ ...threshold, profileSample: 1 }],
         },
-      });
+      }, ['profileSampleConfig']);
     });
 
     it('does not clamp while typing so a cleared threshold can be retyped', () => {
@@ -607,7 +605,7 @@ describe('ProfileSampleConfigField', () => {
             { ...dynamicFormData.config?.thresholds?.[0], profileSample: 0 },
           ],
         },
-      });
+      }, ['profileSampleConfig']);
     });
 
     it('does not rewrite a valid sample on blur', () => {

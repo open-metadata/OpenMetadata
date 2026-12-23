@@ -319,13 +319,14 @@ export const SSOGroupedFieldTemplate: FunctionComponent<
   const { t } = useTranslation();
   const {
     disabled,
-    formContext,
-    idSchema,
+    registry,
+    fieldPathId,
     title,
-    onAddClick,
+    onAddProperty,
     schema,
     properties,
   } = props;
+  const { formContext } = registry;
 
   const { advancedProperties, normalProperties } = properties.reduce(
     (propertyMap, currentProperty) => {
@@ -357,14 +358,14 @@ export const SSOGroupedFieldTemplate: FunctionComponent<
   } = serviceUtilClassBase.getProperties(normalProperties);
 
   // Apply grouping only to the main SSO configuration objects
-  const isAuthConfigRoot = idSchema.$id === 'root/authenticationConfiguration';
-  const isAuthorizerConfig = idSchema.$id === 'root/authorizerConfiguration';
+  const isAuthConfigRoot = fieldPathId.$id === 'root/authenticationConfiguration';
+  const isAuthorizerConfig = fieldPathId.$id === 'root/authorizerConfiguration';
   const isOIDCConfig =
-    idSchema.$id === 'root/authenticationConfiguration/oidcConfiguration';
+    fieldPathId.$id === 'root/authenticationConfiguration/oidcConfiguration';
   const isLDAPConfig =
-    idSchema.$id === 'root/authenticationConfiguration/ldapConfiguration';
+    fieldPathId.$id === 'root/authenticationConfiguration/ldapConfiguration';
   const isSAMLConfig =
-    idSchema.$id === 'root/authenticationConfiguration/samlConfiguration';
+    fieldPathId.$id === 'root/authenticationConfiguration/samlConfiguration';
 
   // Only apply special grouping to these specific main configuration objects
   const isAuthProviderConfig = isOIDCConfig || isLDAPConfig || isSAMLConfig;
@@ -395,7 +396,7 @@ export const SSOGroupedFieldTemplate: FunctionComponent<
               'font-medium text-base-color text-md':
                 !schema.additionalProperties,
             })}
-            id={`${idSchema.$id}__title`}>
+            id={`${fieldPathId.$id}__title`}>
             {title}
           </label>
 
@@ -404,15 +405,15 @@ export const SSOGroupedFieldTemplate: FunctionComponent<
               color="primary"
               data-testid={`add-item-${title}`}
               icon={Plus}
-              id={`${idSchema.$id}`}
+              id={`${fieldPathId.$id}`}
               isDisabled={disabled}
               tooltip={t('label.add')}
               onClick={() => {
-                onAddClick(schema)();
+                onAddProperty();
               }}
               onFocus={() => {
-                if (!isUndefined(formContext.handleFocus)) {
-                  formContext.handleFocus(idSchema.$id);
+                if (!isUndefined(formContext?.handleFocus)) {
+                  formContext?.handleFocus(fieldPathId.$id);
                 }
               }}
             />

@@ -371,15 +371,15 @@ export const IngestionObjectFieldTemplate: FunctionComponent<
   ObjectFieldTemplateProps
 > = ({
   errorSchema,
-  idSchema,
-  onAddClick,
+  fieldPathId,
+  onAddProperty,
   properties,
   registry,
   schema,
   uiSchema,
 }: ObjectFieldTemplateProps) => {
   const { t } = useTranslation();
-  const isRootLevel = idSchema.$id === 'root';
+  const isRootLevel = fieldPathId.$id === 'root';
   const compactAdvancedSection = getCompactAdvancedSection(
     isRootLevel,
     uiSchema
@@ -417,7 +417,7 @@ export const IngestionObjectFieldTemplate: FunctionComponent<
             icon={Plus}
             size="lg"
             tooltip={t('label.add-entity', { entity: t('label.property') })}
-            onClick={() => onAddClick(schema)()}
+            onClick={() => onAddProperty()}
           />
         </div>
         {visibleProperties.length === 0 ? (

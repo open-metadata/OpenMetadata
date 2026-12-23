@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { FieldProps, IdSchema, Registry } from '@rjsf/utils';
+import { FieldPathId, FieldProps, Registry } from '@rjsf/utils';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MOCK_WORKFLOW_ARRAY_FIELD_TEMPLATE } from '../../../../../mocks/Templates.mock';
 import WorkflowArrayFieldTemplate from './WorkflowArrayFieldTemplate';
@@ -31,6 +31,7 @@ const mockWorkflowArrayFieldTemplateProps: FieldProps = {
   ...mockBaseProps,
   ...MOCK_WORKFLOW_ARRAY_FIELD_TEMPLATE,
 };
+const FIELD_PATH = MOCK_WORKFLOW_ARRAY_FIELD_TEMPLATE.fieldPathId.path;
 
 describe('Test WorkflowArrayFieldTemplate Component', () => {
   it.each([
@@ -101,7 +102,7 @@ describe('Test WorkflowArrayFieldTemplate Component', () => {
     render(
       <WorkflowArrayFieldTemplate
         {...mockWorkflowArrayFieldTemplateProps}
-        formContext={{ handleFocus: mockOnFocus }}
+        registry={{ formContext: { handleFocus: mockOnFocus } } as Registry}
       />
     );
 
@@ -116,7 +117,7 @@ describe('Test WorkflowArrayFieldTemplate Component', () => {
     render(
       <WorkflowArrayFieldTemplate
         {...mockWorkflowArrayFieldTemplateProps}
-        formContext={{ handleBlur: mockOnBlur }}
+        registry={{ formContext: { handleBlur: mockOnBlur } } as Registry}
       />
     );
 
@@ -144,8 +145,8 @@ describe('Test WorkflowArrayFieldTemplate Component', () => {
     render(
       <WorkflowArrayFieldTemplate
         {...mockWorkflowArrayFieldTemplateProps}
+        fieldPathId={{ $id: 'root/schemaFilterPattern/includes', path: ['schemaFilterPattern', 'includes'] } as FieldPathId}
         formData={[]}
-        idSchema={{ $id: 'root/schemaFilterPattern/includes' } as IdSchema}
       />
     );
 
@@ -159,8 +160,8 @@ describe('Test WorkflowArrayFieldTemplate Component', () => {
     render(
       <WorkflowArrayFieldTemplate
         {...mockWorkflowArrayFieldTemplateProps}
+        fieldPathId={{ $id: 'root/spaceTypes', path: ['spaceTypes'] } as FieldPathId}
         formData={[]}
-        idSchema={{ $id: 'root/spaceTypes' } as IdSchema}
       />
     );
 
@@ -184,11 +185,14 @@ describe('Test WorkflowArrayFieldTemplate Component', () => {
     fireEvent.change(input, { target: { value: 'value1,value2,value3' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    expect(mockWorkflowArrayFieldTemplateProps.onChange).toHaveBeenCalledWith([
+    expect(mockWorkflowArrayFieldTemplateProps.onChange).toHaveBeenCalledWith(
+      [
       'value1',
       'value2',
       'value3',
-    ]);
+    ],
+      FIELD_PATH
+    );
 
     // Test values with spaces
     fireEvent.change(input, {
@@ -196,38 +200,50 @@ describe('Test WorkflowArrayFieldTemplate Component', () => {
     });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    expect(mockWorkflowArrayFieldTemplateProps.onChange).toHaveBeenCalledWith([
+    expect(mockWorkflowArrayFieldTemplateProps.onChange).toHaveBeenCalledWith(
+      [
       'value 1',
       'value 2',
       'value 3',
-    ]);
+    ],
+      FIELD_PATH
+    );
 
     // Test empty values
     fireEvent.change(input, { target: { value: 'value1,,value3' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    expect(mockWorkflowArrayFieldTemplateProps.onChange).toHaveBeenCalledWith([
+    expect(mockWorkflowArrayFieldTemplateProps.onChange).toHaveBeenCalledWith(
+      [
       'value1',
       '',
       'value3',
-    ]);
+    ],
+      FIELD_PATH
+    );
 
     // Test value with comma
     fireEvent.change(input, { target: { value: 'value1,"value,e3"' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    expect(mockWorkflowArrayFieldTemplateProps.onChange).toHaveBeenCalledWith([
+    expect(mockWorkflowArrayFieldTemplateProps.onChange).toHaveBeenCalledWith(
+      [
       'value1',
       'value,e3',
-    ]);
+    ],
+      FIELD_PATH
+    );
 
     // Test value which has double quotes in the middle
     fireEvent.change(input, { target: { value: `Test1,"random,\\"abc\\""` } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    expect(mockWorkflowArrayFieldTemplateProps.onChange).toHaveBeenCalledWith([
+    expect(mockWorkflowArrayFieldTemplateProps.onChange).toHaveBeenCalledWith(
+      [
       'Test1',
       'random,"abc"',
-    ]);
+    ],
+      FIELD_PATH
+    );
   });
 });

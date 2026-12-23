@@ -20,7 +20,7 @@ const CoreBooleanField = (props: FieldProps) => {
   return (
     <Toggle
       {...getWidgetAriaProps({ label: props.name, schema: props.schema })}
-      id={props.idSchema.$id}
+      id={props.fieldPathId.$id}
       isDisabled={props.disabled || props.readonly}
       isSelected={props.formData ?? false}
       label={
@@ -29,8 +29,8 @@ const CoreBooleanField = (props: FieldProps) => {
           : props.schema.title ?? getFormDisplayLabel(props.name)
       }
       onChange={(value) => {
-        props.formContext?.handleFocus?.(props.idSchema.$id);
-        props.onChange(value);
+        props.registry.formContext?.handleFocus?.(props.fieldPathId.$id);
+        props.onChange(value, props.fieldPathId.path);
       }}
     />
   );

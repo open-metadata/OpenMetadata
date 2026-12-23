@@ -26,7 +26,10 @@ import CoreEnumMultiSelectField from './fields/CoreEnumMultiSelectField';
 import CoreOneOfField from './fields/CoreOneOfField';
 import LayoutGridField from './fields/LayoutGridField';
 import { FormBuilderV1Props } from './FormBuilderV1.interface';
-import { CoreArrayFieldTemplate } from './templates/CoreArrayFieldTemplate';
+import {
+  CoreArrayFieldItemTemplate,
+  CoreArrayFieldTemplate,
+} from './templates/CoreArrayFieldTemplate';
 import { hasObjectItems } from './templates/CoreArrayFieldTemplate.utils';
 import { CoreFieldErrorTemplate } from './templates/CoreFieldErrorTemplate';
 import {
@@ -164,6 +167,7 @@ const FormBuilderV1 = forwardRef<Form, FormBuilderV1Props>(
     const mergedTemplates = useMemo(
       () => ({
         ArrayFieldTemplate: CoreArrayFieldTemplate,
+        ArrayFieldItemTemplate: CoreArrayFieldItemTemplate,
         FieldTemplate: CoreFieldTemplate,
         ObjectFieldTemplate: CoreObjectFieldTemplate,
         FieldErrorTemplate: CoreFieldErrorTemplate,

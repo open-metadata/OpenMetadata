@@ -257,6 +257,7 @@ const SsoConfigureForm = ({
     testLoginError,
     submitTestLoginCredentials,
     fieldErrorsRef,
+    formRef,
     schema,
     uiSchema,
     customValidate,
@@ -430,6 +431,7 @@ const SsoConfigureForm = ({
                 Object.keys(fieldErrorsRef.current).length > 0 ||
                 errorClearTrigger > 0
               }
+              ref={formRef}
               schema={schema}
               uiSchema={formUiSchema}
               widgets={SSO_WIDGETS}

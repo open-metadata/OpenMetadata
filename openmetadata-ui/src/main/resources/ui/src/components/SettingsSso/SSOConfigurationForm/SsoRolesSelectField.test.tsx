@@ -50,9 +50,7 @@ const mockOnBlur = jest.fn();
 const mockOnFocus = jest.fn();
 
 const rolesSelectProps: FieldProps = {
-  idSchema: {
-    $id: 'root/authenticationConfiguration/ldapConfiguration/authReassignRoles',
-  },
+  fieldPathId: { $id: 'root/authenticationConfiguration/ldapConfiguration/authReassignRoles', path: ['authenticationConfiguration', 'ldapConfiguration', 'authReassignRoles'] },
   name: 'authReassignRoles',
   formData: [],
   schema: { type: 'array', items: { type: 'string' } },
@@ -63,7 +61,6 @@ const rolesSelectProps: FieldProps = {
   onBlur: mockOnBlur,
   onFocus: mockOnFocus,
   rawErrors: [],
-  formContext: {},
   uiSchema: { 'ui:placeholder': 'label.select-field' },
   registry: {} as FieldProps['registry'],
 } as unknown as FieldProps;
@@ -256,7 +253,7 @@ describe('SsoRolesSelectField', () => {
       await screen.findByRole('option', { name: 'Administrator' })
     );
 
-    expect(mockOnChange).toHaveBeenCalledWith(['Admin']);
+    expect(mockOnChange).toHaveBeenCalledWith(['Admin'], rolesSelectProps.fieldPathId.path);
   });
 
   it('removes a role from the selection', async () => {
@@ -268,6 +265,6 @@ describe('SsoRolesSelectField', () => {
       )
     );
 
-    expect(mockOnChange).toHaveBeenCalledWith([]);
+    expect(mockOnChange).toHaveBeenCalledWith([], rolesSelectProps.fieldPathId.path);
   });
 });

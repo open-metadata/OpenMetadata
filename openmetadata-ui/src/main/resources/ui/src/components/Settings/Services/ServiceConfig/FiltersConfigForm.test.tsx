@@ -845,15 +845,15 @@ describe('FiltersConfigForm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
-      expect(onSave).toHaveBeenCalledWith({
-        formData: expect.objectContaining({
-          tableFilterPattern: {
-            excludes: [],
-            includes: [],
-          },
-        }),
-      });
+      expect(onSave).toHaveBeenCalled();
     });
+
+    // An untouched optional pattern is left out of the payload (RJSF 6 no
+    // longer fills optional arrays with []), so only check no rule was added.
+    const { tableFilterPattern } = onSave.mock.calls[0][0].formData;
+
+    expect(tableFilterPattern?.includes ?? []).toEqual([]);
+    expect(tableFilterPattern?.excludes ?? []).toEqual([]);
   });
 
   it('turns the system excludes toggle on when the schema defaults are applied', async () => {

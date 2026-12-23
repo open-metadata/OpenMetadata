@@ -12,7 +12,8 @@
  */
 
 import {
-  ArrayFieldTemplateItemType,
+  ADDITIONAL_PROPERTY_FLAG,
+  ArrayFieldItemTemplateProps,
   ArrayFieldTemplateProps,
   FieldErrorProps,
   FieldTemplateProps,
@@ -21,11 +22,18 @@ import {
   WrapIfAdditionalTemplateProps,
 } from '@rjsf/utils';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { CoreArrayFieldTemplate } from './CoreArrayFieldTemplate';
+import {
+  CoreArrayFieldItemTemplate,
+  CoreArrayFieldTemplate,
+} from './CoreArrayFieldTemplate';
 import { CoreFieldErrorTemplate } from './CoreFieldErrorTemplate';
 import { CoreFieldTemplate } from './CoreFieldTemplate';
 import { CoreObjectFieldTemplate } from './CoreObjectFieldTemplate';
 import { CoreWrapIfAdditionalTemplate } from './CoreWrapIfAdditionalTemplate';
+
+const coreArrayRegistry = {
+  templates: { ArrayFieldTemplate: CoreArrayFieldTemplate },
+} as unknown as ArrayFieldItemTemplateProps['registry'];
 
 const wrapIfAdditionalRegistry = {
   templates: {
@@ -187,11 +195,6 @@ jest.mock('@openmetadata/ui-core-components/icons', () => ({
   Trash01: () => <span>trash-icon</span>,
 }));
 
-jest.mock('@rjsf/utils', () => ({
-  ...jest.requireActual('@rjsf/utils'),
-  ADDITIONAL_PROPERTY_FLAG: '__additional_property',
-}));
-
 jest.mock('react-i18next', () => ({
   ...jest.requireActual('react-i18next'),
   useTranslation: jest.fn().mockReturnValue({
@@ -218,9 +221,9 @@ describe('FormBuilderV1 templates', () => {
       <CoreArrayFieldTemplate
         {...({
           canAdd: true,
-          idSchema: { $id: 'root/tagsByEntity/table' },
+          fieldPathId: { $id: 'root/tagsByEntity/table', path: ['tagsByEntity', 'table'] },
           registry: {} as ArrayFieldTemplateProps['registry'],
-          schema: { type: 'array', __additional_property: true },
+          schema: { type: 'array', [ADDITIONAL_PROPERTY_FLAG]: true },
           title: 'table',
           onAddClick: jest.fn(),
           items: [],
@@ -234,12 +237,12 @@ describe('FormBuilderV1 templates', () => {
     rerender(
       <CoreObjectFieldTemplate
         {...({
-          idSchema: { $id: 'root/liveIndexSettingsByEntity/table' },
+          fieldPathId: { $id: 'root/liveIndexSettingsByEntity/table', path: ['liveIndexSettingsByEntity', 'table'] },
           registry: {} as ObjectFieldTemplateProps['registry'],
-          schema: { type: 'object', __additional_property: true },
+          schema: { type: 'object', [ADDITIONAL_PROPERTY_FLAG]: true },
           title: 'table',
           description: 'Applies to live indexing only.',
-          onAddClick: jest.fn(() => jest.fn()),
+          onAddProperty: jest.fn(),
           properties: [
             {
               content: <div>batch size</div>,
@@ -258,56 +261,20 @@ describe('FormBuilderV1 templates', () => {
     expect(screen.queryByText('table')).not.toBeInTheDocument();
   });
 
-  it('renders array items and add/remove controls', () => {
+  it('renders array items and the add control', () => {
     const onAddClick = jest.fn();
-    const onDropIndexClick = jest.fn(() => jest.fn());
 
     render(
       <CoreArrayFieldTemplate
-        {...{
+        {...({
           canAdd: true,
-          idSchema: { $id: 'array-field' },
+          fieldPathId: { $id: 'array-field', path: [] },
           registry: {} as ArrayFieldTemplateProps['registry'],
           schema: {},
           title: 'Tags',
           onAddClick,
-          items: [
-            {
-              children: <div>first child</div>,
-              className: '',
-              canAdd: false,
-              disabled: false,
-              hasCopy: false,
-              hasMoveDown: false,
-              hasMoveUp: false,
-              hasRemove: true,
-              index: 0,
-              key: 'first',
-              onCopyIndexClick: jest.fn(() => jest.fn()),
-              onDropIndexClick,
-              onReorderClick: jest.fn(() => jest.fn()),
-              readonly: false,
-              registry: {} as ArrayFieldTemplateItemType['registry'],
-            },
-            {
-              children: <div>second child</div>,
-              className: '',
-              canAdd: false,
-              disabled: false,
-              hasCopy: false,
-              hasMoveDown: false,
-              hasMoveUp: false,
-              hasRemove: false,
-              index: 1,
-              key: 'second',
-              onCopyIndexClick: jest.fn(() => jest.fn()),
-              onDropIndexClick,
-              onReorderClick: jest.fn(() => jest.fn()),
-              readonly: false,
-              registry: {} as ArrayFieldTemplateItemType['registry'],
-            },
-          ] as unknown as ArrayFieldTemplateItemType[],
-        }}
+          items: [<div key="first">first child</div>, <div key="second">second child</div>],
+        } as unknown as ArrayFieldTemplateProps)}
       />
     );
 
@@ -316,10 +283,78 @@ describe('FormBuilderV1 templates', () => {
     expect(onAddClick).toHaveBeenCalled();
     expect(screen.getByText('first child')).toBeInTheDocument();
     expect(screen.getByText('second child')).toBeInTheDocument();
+  });
+
+  it('renders an array item with a remove control only when it can be removed', () => {
+    const onRemoveItem = jest.fn();
+    const itemProps = (hasRemove: boolean) =>
+      ({
+        buttonsProps: { hasRemove, onRemoveItem },
+        children: <div>item child</div>,
+        index: 0,
+        itemKey: 'first',
+        registry: coreArrayRegistry,
+        schema: { type: 'string' },
+      } as unknown as ArrayFieldItemTemplateProps);
+
+    const { rerender } = render(
+      <CoreArrayFieldItemTemplate {...itemProps(true)} />
+    );
+
+    expect(screen.getByText('item child')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'label.remove' }));
 
-    expect(onDropIndexClick).toHaveBeenCalledWith(0);
+    expect(onRemoveItem).toHaveBeenCalled();
+
+    rerender(<CoreArrayFieldItemTemplate {...itemProps(false)} />);
+
+    expect(
+      screen.queryByRole('button', { name: 'label.remove' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('renders an object array item as a numbered card', () => {
+    const onRemoveItem = jest.fn();
+
+    render(
+      <CoreArrayFieldItemTemplate
+        {...({
+          buttonsProps: { hasRemove: true, onRemoveItem },
+          children: <div>rule fields</div>,
+          index: 1,
+          itemKey: 'second',
+          registry: coreArrayRegistry,
+          schema: { type: 'object', title: 'Rule', properties: {} },
+        } as unknown as ArrayFieldItemTemplateProps)}
+      />
+    );
+
+    expect(screen.getByTestId('array-item-1')).toBeInTheDocument();
+    expect(screen.getByText('label.entity-number:Rule')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('remove-item-1'));
+
+    expect(onRemoveItem).toHaveBeenCalled();
+  });
+
+  it('leaves an array item bare when another array template draws the list', () => {
+    render(
+      <CoreArrayFieldItemTemplate
+        {...({
+          buttonsProps: { hasRemove: true, onRemoveItem: jest.fn() },
+          children: <div>plain item</div>,
+          index: 0,
+          itemKey: 'first',
+          registry: { templates: { ArrayFieldTemplate: () => null } },
+          schema: { type: 'object', title: 'Rule', properties: {} },
+        } as unknown as ArrayFieldItemTemplateProps)}
+      />
+    );
+
+    expect(screen.getByText('plain item')).toBeInTheDocument();
+    expect(screen.queryByTestId('array-item-0')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('renders hidden and visible field templates correctly', () => {
@@ -336,8 +371,9 @@ describe('FormBuilderV1 templates', () => {
       registry: wrapIfAdditionalRegistry,
       required: false,
       schema: { type: 'string' as const },
-      onDropPropertyClick: jest.fn(),
-      onKeyChange: jest.fn(),
+      onRemoveProperty: jest.fn(),
+      onKeyRename: jest.fn(),
+      onKeyRenameBlur: jest.fn(),
     } as unknown as FieldTemplateProps;
 
     const { rerender, container } = render(
@@ -363,16 +399,16 @@ describe('FormBuilderV1 templates', () => {
   });
 
   it('renders object template content and toggles advanced properties', () => {
-    const onAddClick = jest.fn(() => jest.fn());
+    const onAddProperty = jest.fn();
 
     render(
       <CoreObjectFieldTemplate
         {...{
-          idSchema: { $id: 'object-field' },
+          fieldPathId: { $id: 'object-field', path: [] },
           registry: {} as ObjectFieldTemplateProps['registry'],
           schema: { additionalProperties: true },
           title: 'Connection',
-          onAddClick,
+          onAddProperty,
           properties: [
             {
               content: <div>basic property</div>,
@@ -394,7 +430,7 @@ describe('FormBuilderV1 templates', () => {
 
     fireEvent.click(screen.getByTestId('add-item-Connection'));
 
-    expect(onAddClick).toHaveBeenCalledWith({ additionalProperties: true });
+    expect(onAddProperty).toHaveBeenCalled();
 
     const advancedConfigToggle = screen.getByRole('button', {
       name: 'Connection label.advanced-config',
@@ -417,12 +453,12 @@ describe('FormBuilderV1 templates', () => {
     const { container } = render(
       <CoreObjectFieldTemplate
         {...{
-          idSchema: { $id: 'root/securityConfig' },
+          fieldPathId: { $id: 'root/securityConfig', path: ['securityConfig'] },
           formData: { enabled: true },
           registry: {} as ObjectFieldTemplateProps['registry'],
           schema: {},
           title: 'Security Config',
-          onAddClick: jest.fn(),
+          onAddProperty: jest.fn(),
           properties: [
             {
               content: <div>assume role field</div>,
@@ -535,7 +571,7 @@ describe('FormBuilderV1 templates', () => {
     const { container } = render(
       <CoreObjectFieldTemplate
         {...({
-          idSchema: { $id: 'root/authType/cloudConfig/cloudConfig' },
+          fieldPathId: { $id: 'root/authType/cloudConfig/cloudConfig', path: ['authType', 'cloudConfig', 'cloudConfig'] },
           registry: {} as ObjectFieldTemplateProps['registry'],
           schema: {
             type: 'object',
@@ -561,7 +597,7 @@ describe('FormBuilderV1 templates', () => {
             },
           },
           title: 'DataStax Astra DB Configuration',
-          onAddClick: jest.fn(),
+          onAddProperty: jest.fn(),
           properties: [
             {
               content: <div>connect timeout field</div>,
@@ -618,12 +654,12 @@ describe('FormBuilderV1 templates', () => {
     render(
       <CoreObjectFieldTemplate
         {...{
-          idSchema: { $id: 'root/securityConfig' },
+          fieldPathId: { $id: 'root/securityConfig', path: ['securityConfig'] },
           formData: { enabled: true },
           registry: {} as ObjectFieldTemplateProps['registry'],
           schema: {},
           title: 'AWS S3 Storage Config',
-          onAddClick: jest.fn(),
+          onAddProperty: jest.fn(),
           properties: [
             {
               content: <div>enabled field</div>,
@@ -673,8 +709,8 @@ describe('FormBuilderV1 templates', () => {
           schema: {},
           disabled: false,
           readonly: false,
-          onKeyChange: jest.fn(),
-          onDropPropertyClick: jest.fn(() => jest.fn()),
+          onKeyRename: jest.fn(),
+          onRemoveProperty: jest.fn(),
           registry: {} as WrapIfAdditionalTemplateProps['registry'],
         } as unknown as WrapIfAdditionalTemplateProps)}>
         <div>plain child</div>
@@ -686,20 +722,19 @@ describe('FormBuilderV1 templates', () => {
   });
 
   it('renders wrap-if-additional key input and calls handlers for additional properties', () => {
-    const onKeyChange = jest.fn();
-    const onDropIndexFn = jest.fn();
-    const onDropPropertyClick = jest.fn(() => onDropIndexFn);
+    const onKeyRename = jest.fn();
+    const onRemoveProperty = jest.fn();
 
     render(
       <CoreWrapIfAdditionalTemplate
         {...({
           id: 'field-id',
           label: 'myKey',
-          schema: { __additional_property: true },
+          schema: { [ADDITIONAL_PROPERTY_FLAG]: true },
           disabled: false,
           readonly: false,
-          onKeyChange,
-          onDropPropertyClick,
+          onKeyRename,
+          onRemoveProperty,
           registry: {} as WrapIfAdditionalTemplateProps['registry'],
         } as unknown as WrapIfAdditionalTemplateProps)}>
         <div>value child</div>
@@ -715,17 +750,16 @@ describe('FormBuilderV1 templates', () => {
     fireEvent.change(keyInput, { target: { value: 'newKey' } });
     fireEvent.blur(keyInput);
 
-    expect(onKeyChange).toHaveBeenCalledWith('newKey');
+    expect(onKeyRename).toHaveBeenCalledWith('newKey');
 
     fireEvent.click(screen.getByRole('button', { name: 'label.remove' }));
 
-    expect(onDropPropertyClick).toHaveBeenCalledWith('myKey');
-    expect(onDropIndexFn).toHaveBeenCalled();
+    expect(onRemoveProperty).toHaveBeenCalled();
   });
 
   it('renders de-duplicated field errors only when errors exist', () => {
     const fieldErrorBase: Omit<FieldErrorProps, 'errors'> = {
-      idSchema: { $id: 'field-id' },
+      fieldPathId: { $id: 'field-id', path: [] },
       registry: {} as FieldErrorProps['registry'],
       schema: { $id: 'schema-id' },
     };

@@ -46,7 +46,7 @@ export interface AdvancedPropertiesSectionProps {
   isImpersonationOnlyDisclosure: boolean;
   isGenericNestedConfig: boolean;
   title: string | undefined;
-  idSchema: ObjectFieldTemplateProps['idSchema'];
+  fieldPathId: ObjectFieldTemplateProps['fieldPathId'];
   isIamAuthEnabled: boolean;
   schema: ObjectFieldTemplateProps['schema'];
   uiSchema: ObjectFieldTemplateProps['uiSchema'];
@@ -76,9 +76,9 @@ export interface NonRootTitledViewProps {
   isGatedCredentialConfig: boolean;
   isGenericNestedConfig: boolean;
   schema: ObjectFieldTemplateProps['schema'];
-  idSchema: ObjectFieldTemplateProps['idSchema'];
+  fieldPathId: ObjectFieldTemplateProps['fieldPathId'];
   title: string | undefined;
   shouldShowDescription: boolean;
-  description: string | undefined;
+  description: ObjectFieldTemplateProps['description'];
   propertiesContent: ReactNode;
 }

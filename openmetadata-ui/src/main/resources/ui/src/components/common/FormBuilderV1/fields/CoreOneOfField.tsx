@@ -131,13 +131,11 @@ const CoreOneOfField = (props: FieldProps) => {
     onChange,
     registry,
     uiSchema,
-    idSchema,
+    fieldPathId,
     errorSchema,
     disabled,
     readonly,
     required,
-    idPrefix,
-    idSeparator,
     onBlur,
     onFocus,
     name,
@@ -146,7 +144,6 @@ const CoreOneOfField = (props: FieldProps) => {
     hideError,
     autofocus,
     rawErrors,
-    formContext,
   } = props;
 
   const { schemaUtils, fields } = registry;
@@ -206,7 +203,7 @@ const CoreOneOfField = (props: FieldProps) => {
   const hasMultipleOptions = resolvedOptions.length > 1;
   const selectedSchema = getSelectedSchema(resolvedOptions, safeSelectedOption);
   const shouldRenderAsTabs = shouldRenderSegmentedOptions(
-    idSchema.$id,
+    fieldPathId.$id,
     resolvedOptions
   );
   const selectedBranchIsObjectLike = isObjectLikeSchema(selectedSchema);
@@ -233,18 +230,6 @@ const CoreOneOfField = (props: FieldProps) => {
         };
       }),
     [recommendedTitle, resolvedOptions]
-  );
-
-  const selectedIdSchema = useMemo(
-    () =>
-      schemaUtils.toIdSchema(
-        selectedSchema,
-        idSchema.$id,
-        formData,
-        idPrefix ?? '',
-        idSeparator ?? '/'
-      ),
-    [selectedSchema, idSchema.$id, formData, idPrefix, idSeparator, schemaUtils]
   );
 
   const selectedFieldUiSchema = useMemo(() => {
@@ -282,8 +267,9 @@ const CoreOneOfField = (props: FieldProps) => {
     setSelectedOption(getSafeOptionIndex(newIndex, resolvedOptions.length));
     onChange(
       newFormData ?? undefined,
+      fieldPathId.path,
       undefined,
-      `${idSchema.$id}${schema.oneOf ? '__oneof_select' : '__anyof_select'}`
+      `${fieldPathId.$id}${schema.oneOf ? '__oneof_select' : '__anyof_select'}`
     );
   };
 
@@ -306,7 +292,7 @@ const CoreOneOfField = (props: FieldProps) => {
         {!hideLabel && fieldLabel && (
           <span
             className="core-one-of-field-tabs-label tw:text-sm tw:font-medium tw:text-secondary"
-            id={`${idSchema.$id}__title`}>
+            id={`${fieldPathId.$id}__title`}>
             {fieldLabel}
           </span>
         )}
@@ -337,7 +323,7 @@ const CoreOneOfField = (props: FieldProps) => {
                 onClick={() => handleOptionChange(Number(item.id))}
                 onFocus={() =>
                   onFocus(
-                    `${idSchema.$id}${
+                    `${fieldPathId.$id}${
                       schema.oneOf ? '__oneof_select' : '__anyof_select'
                     }`,
                     formData
@@ -367,7 +353,7 @@ const CoreOneOfField = (props: FieldProps) => {
             shouldRenderInlineSelectedBranch &&
               'tw:col-start-1 tw:self-stretch tw:w-full'
           )}
-          data-testid={`select-widget-${idSchema.$id}${
+          data-testid={`select-widget-${fieldPathId.$id}${
             schema.oneOf ? '__oneof_select' : '__anyof_select'
           }`}
           fontSize="sm"
@@ -380,7 +366,7 @@ const CoreOneOfField = (props: FieldProps) => {
           size="sm"
           onFocus={() =>
             onFocus(
-              `${idSchema.$id}${
+              `${fieldPathId.$id}${
                 schema.oneOf ? '__oneof_select' : '__anyof_select'
               }`,
               formData
@@ -419,7 +405,7 @@ const CoreOneOfField = (props: FieldProps) => {
           ? 'core-one-of-field-inline-selected tw:grid tw:[grid-template-columns:repeat(2,minmax(0,1fr))] tw:[gap:16px] tw:items-start tw:w-full tw:min-w-0'
           : 'tw:flex tw:flex-col tw:gap-4'
       )}
-      data-field-id={idSchema.$id}>
+      data-field-id={fieldPathId.$id}>
       {renderTabsSelector()}
 
       {renderSelectedBranchSelector()}
@@ -429,13 +415,10 @@ const CoreOneOfField = (props: FieldProps) => {
           autofocus={autofocus}
           disabled={disabled}
           errorSchema={errorSchema}
-          formContext={formContext}
+          fieldPathId={fieldPathId}
           formData={formData}
           hideError={hideError}
           hideLabel={hideLabel}
-          idPrefix={idPrefix}
-          idSchema={selectedIdSchema}
-          idSeparator={idSeparator}
           name={name}
           rawErrors={rawErrors}
           readonly={readonly}

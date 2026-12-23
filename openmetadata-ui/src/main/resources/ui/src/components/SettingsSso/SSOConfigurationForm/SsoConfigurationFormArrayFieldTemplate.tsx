@@ -58,24 +58,24 @@ const SsoConfigurationFormArrayFieldTemplate = (props: FieldProps) => {
 
   // Check if this is a URL field that needs validation
   const isUrlField =
-    props.idSchema.$id.includes('publicKeyUrls') ||
-    props.idSchema.$id.includes('Url') ||
+    props.fieldPathId.$id.includes('publicKeyUrls') ||
+    props.fieldPathId.$id.includes('Url') ||
     props.uiSchema?.['ui:validateUrl'] === true;
 
   // Check if this is the OIDC scope field that needs array UI with string backend
-  const isScopeField = props.idSchema.$id.includes('scope');
+  const isScopeField = props.fieldPathId.$id.includes('scope');
 
   const isFilterPatternField = (id: string) => {
     return /FilterPattern/.test(id);
   };
 
   const handleFocus = () => {
-    let id = props.idSchema.$id;
+    let id = props.fieldPathId.$id;
 
     if (isFilterPatternField(id)) {
       id = id.split('/').slice(0, 2).join('/');
     }
-    props.formContext?.handleFocus?.(id);
+    props.registry.formContext?.handleFocus?.(id);
   };
 
   const generateOptions = () => {
@@ -103,7 +103,7 @@ const SsoConfigurationFormArrayFieldTemplate = (props: FieldProps) => {
     return t('label.enter-each-value-and-press-enter');
   };
 
-  const id = props.idSchema.$id;
+  const id = props.fieldPathId.$id;
 
   // Handle scope field conversion between string (backend) and array (UI)
   const value = getArrayFieldValue(props.formData, isScopeField);
@@ -143,9 +143,16 @@ const SsoConfigurationFormArrayFieldTemplate = (props: FieldProps) => {
       const convertedValue = isScopeField
         ? uniqueValues.join(' ')
         : uniqueValues;
-      props.onChange(convertedValue);
+      props.onChange(convertedValue, props.fieldPathId.path);
     }
-  }, [onPasteFromClipBoard, props.onChange, value, isUrlField, isScopeField]);
+  }, [
+    onPasteFromClipBoard,
+    props.onChange,
+    props.fieldPathId.path,
+    value,
+    isUrlField,
+    isScopeField,
+  ]);
 
   const handleInputSplit = useCallback(
     (inputValue: string) => {
@@ -159,7 +166,7 @@ const SsoConfigurationFormArrayFieldTemplate = (props: FieldProps) => {
         const convertedValue = isScopeField
           ? uniqueValues.join(' ')
           : uniqueValues;
-        props.onChange(convertedValue);
+        props.onChange(convertedValue, props.fieldPathId.path);
 
         // No temporary error handling needed - persistent validation handles it
       } else {
@@ -172,10 +179,10 @@ const SsoConfigurationFormArrayFieldTemplate = (props: FieldProps) => {
         const convertedValue = isScopeField
           ? uniqueValues.join(' ')
           : uniqueValues;
-        props.onChange(convertedValue);
+        props.onChange(convertedValue, props.fieldPathId.path);
       }
     },
-    [value, props.onChange, isUrlField, isScopeField]
+    [value, props.onChange, props.fieldPathId.path, isUrlField, isScopeField]
   );
 
   const handleChange = useCallback(
@@ -188,13 +195,13 @@ const SsoConfigurationFormArrayFieldTemplate = (props: FieldProps) => {
           : newValue;
       }
 
-      props.onChange(convertedValue);
+      props.onChange(convertedValue, props.fieldPathId.path);
       // Clear field-specific error when value changes
-      if (props.formContext?.clearFieldError) {
-        props.formContext.clearFieldError(props.idSchema.$id);
+      if (props.registry.formContext?.clearFieldError) {
+        props.registry.formContext.clearFieldError(props.fieldPathId.$id);
       }
     },
-    [isScopeField, props.onChange, props.formContext, props.idSchema.$id]
+    [isScopeField, props.onChange, props.registry.formContext, props.fieldPathId]
   );
 
   const handleBlur = useCallback(() => {

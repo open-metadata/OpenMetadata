@@ -197,15 +197,15 @@ const resolveIsIamAuthEnabled = (
 
 export const getFormSeperationConfig = ({
   formContext,
-  idSchema,
+  fieldPathId,
   properties,
   title,
   schema,
   description,
   formData,
 }: {
-  formContext: ObjectFieldTemplateProps['formContext'];
-  idSchema: ObjectFieldTemplateProps['idSchema'];
+  formContext: ObjectFieldTemplateProps['registry']['formContext'];
+  fieldPathId: ObjectFieldTemplateProps['fieldPathId'];
   properties: ObjectFieldTemplateProps['properties'];
   title: ObjectFieldTemplateProps['title'];
   schema: ObjectFieldTemplateProps['schema'];
@@ -216,7 +216,7 @@ export const getFormSeperationConfig = ({
     (formContext as { flatPropertyLayout?: boolean } | undefined)
       ?.flatPropertyLayout ?? false;
 
-  const isRoot = idSchema.$id === 'root';
+  const isRoot = fieldPathId.$id === 'root';
   const hasIamAuthToggle = resolveHasIamAuthToggle(properties);
   const {
     isGatedCredentialConfig,

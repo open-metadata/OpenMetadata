@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { ADDITIONAL_PROPERTY_FLAG } from '@rjsf/utils';
 import {
   getWidgetAriaProps,
   getWidgetHint,
@@ -75,7 +76,7 @@ describe('coreWidgetUtils', () => {
       getWidgetLabel({
         hideLabel: false,
         label: 'bq_catalog',
-        schema: { type: 'string', __additional_property: true },
+        schema: { type: 'string', [ADDITIONAL_PROPERTY_FLAG]: true },
       } as never)
     ).toBeUndefined();
   });
@@ -84,7 +85,7 @@ describe('coreWidgetUtils', () => {
     expect(
       getWidgetAriaProps({
         label: 'bq_catalog',
-        schema: { type: 'string', __additional_property: true },
+        schema: { type: 'string', [ADDITIONAL_PROPERTY_FLAG]: true },
       } as never)
     ).toEqual({ 'aria-label': 'bq_catalog' });
 

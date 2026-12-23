@@ -571,7 +571,7 @@ const SectionCard = ({ section }: { section: SectionConfig }) => {
 };
 
 const isRootConnectionObject = (props: ObjectFieldTemplateProps): boolean =>
-  props.idSchema.$id === 'root';
+  props.fieldPathId.$id === 'root';
 
 interface ConnectionFormContext {
   handleFocus?: (fieldName: string) => void;
@@ -856,8 +856,8 @@ const ConnectionObjectFieldTemplate: FunctionComponent<
   ObjectFieldTemplateProps
 > = (props) => {
   const { t } = useTranslation();
-  const { formContext, formData, properties, schema } = props;
-  const connectionFormContext = formContext as
+  const { formData, properties, registry, schema } = props;
+  const connectionFormContext = registry.formContext as
     | ConnectionFormContext
     | undefined;
 
@@ -866,7 +866,7 @@ const ConnectionObjectFieldTemplate: FunctionComponent<
     rendered = (
       <div
         className={classNames(
-          `tw:flex tw:flex-col tw:gap-4 connection-root-object-${props.idSchema.$id}`,
+          `tw:flex tw:flex-col tw:gap-4 connection-root-object-${props.fieldPathId.$id}`,
           {
             'connection-additional-object tw:pt-0.5':
               schema.additionalProperties,
@@ -874,9 +874,12 @@ const ConnectionObjectFieldTemplate: FunctionComponent<
         )}>
         <CoreObjectFieldTemplate
           {...props}
-          formContext={{
-            ...(props.formContext as object),
-            flatPropertyLayout: true,
+          registry={{
+            ...registry,
+            formContext: {
+              ...(registry.formContext as object),
+              flatPropertyLayout: true,
+            },
           }}
         />
       </div>

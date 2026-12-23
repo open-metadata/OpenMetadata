@@ -41,8 +41,8 @@ export const getNextEnumSelection = (
 const CoreEnumMultiSelectField = ({
   schema,
   formData,
-  formContext,
-  idSchema,
+  registry,
+  fieldPathId,
   name,
   disabled,
   readonly,
@@ -111,7 +111,10 @@ const CoreEnumMultiSelectField = ({
   }, [formData, selected, toDisplayIds, toItem]);
 
   const emit = (next: string[]) =>
-    onChange(expandAll && next.includes(ALL_VALUE) ? enumValues : next);
+    onChange(
+      expandAll && next.includes(ALL_VALUE) ? enumValues : next,
+      fieldPathId.path
+    );
 
   const currentIds = () => selected.items.map((item) => item.id);
 
@@ -130,7 +133,7 @@ const CoreEnumMultiSelectField = ({
 
   return (
     <MultiSelect
-      data-testid={`enum-multi-select-${idSchema.$id}`}
+      data-testid={`enum-multi-select-${fieldPathId.$id}`}
       hint={rawErrors?.[0]}
       isDisabled={disabled || readonly}
       isInvalid={Boolean(rawErrors?.length)}
@@ -140,7 +143,7 @@ const CoreEnumMultiSelectField = ({
       placeholder={t('label.select-field', { field: schema.title ?? name })}
       selectedItems={selected}
       // Lets a form's doc panel follow this field, as CoreArrayField does.
-      onFocus={() => formContext?.handleFocus?.(idSchema.$id)}
+      onFocus={() => registry.formContext?.handleFocus?.(fieldPathId.$id)}
       onItemCleared={handleCleared}
       onItemInserted={handleInserted}>
       {(item) => (

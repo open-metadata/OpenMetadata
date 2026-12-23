@@ -219,11 +219,7 @@ describe('FormBuilderV1 array fields', () => {
 
   it('keeps item titles when a form brings its own array template', () => {
     const PlainArrayTemplate = ({ items }: ArrayFieldTemplateProps) => (
-      <div>
-        {items.map((element) => (
-          <div key={element.key}>{element.children}</div>
-        ))}
-      </div>
+      <div>{items}</div>
     );
 
     render(

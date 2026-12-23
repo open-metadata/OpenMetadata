@@ -57,7 +57,7 @@ import {
   getOrderedFilterEntries,
 } from './FiltersConfigForm.utils';
 
-const validator = customizeValidator();
+const validator = customizeValidator<FilterPatternConfig>();
 
 const FiltersFormObjectTemplate = ({
   properties,
@@ -147,8 +147,8 @@ const FiltersConfigForm = forwardRef<
     return formData;
   }, [filterEntries, validConfig]);
 
-  const filterUiSchema = useMemo<UiSchema>(() => {
-    const uiSchema: UiSchema = {};
+  const filterUiSchema = useMemo<UiSchema<FilterPatternConfig>>(() => {
+    const uiSchema: UiSchema<FilterPatternConfig> = {};
     filterEntries.forEach(([fieldName, property], index) => {
       const schemaProperty = property as FilterSchemaProperty;
       const systemExcludes = addSnowflakeSystemExcludes(

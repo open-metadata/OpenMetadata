@@ -18,12 +18,12 @@ describe('FieldErrorTemplate', () => {
   it('renders error list correctly', () => {
     const errors = ['Error 1', 'Error 2'];
     const schema = { $id: 'schema-id' };
-    const idSchema = { $id: 'id-schema-id' };
+    const fieldPathId = { $id: 'id-schema-id', path: [] };
 
     const { container } = render(
       <FieldErrorTemplate
         errors={errors}
-        idSchema={idSchema as FieldErrorProps['idSchema']}
+        fieldPathId={fieldPathId}
         registry={{} as FieldErrorProps['registry']}
         schema={schema}
       />
@@ -41,12 +41,12 @@ describe('FieldErrorTemplate', () => {
   it('renders null when errors are empty', () => {
     const errors: string[] = [];
     const schema = { $id: 'schema-id' };
-    const idSchema = { $id: 'id-schema-id' };
+    const fieldPathId = { $id: 'id-schema-id', path: [] };
 
     const { container } = render(
       <FieldErrorTemplate
         errors={errors}
-        idSchema={idSchema as FieldErrorProps['idSchema']}
+        fieldPathId={fieldPathId}
         registry={{} as FieldErrorProps['registry']}
         schema={schema}
       />

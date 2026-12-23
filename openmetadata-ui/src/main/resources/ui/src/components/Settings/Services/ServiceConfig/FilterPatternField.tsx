@@ -85,8 +85,10 @@ export function FilterPatternField({
   schema,
   uiSchema,
   onChange,
-  formContext,
+  fieldPathId,
+  registry,
 }: FieldProps<FilterPatternConfig>) {
+  const { formContext } = registry;
   const { t } = useTranslation();
 
   const uiOptions = (uiSchema?.['ui:options'] ??
@@ -131,7 +133,7 @@ export function FilterPatternField({
 
   const handleFilterChange = (newFilter: FilterSectionState) => {
     setFilter(newFilter);
-    onChange(buildPatternFromState(newFilter));
+    onChange(buildPatternFromState(newFilter), fieldPathId.path);
   };
 
   return (

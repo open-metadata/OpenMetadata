@@ -19,8 +19,8 @@ import {
 } from '@openmetadata/ui-core-components';
 import { Check, XClose } from '@openmetadata/ui-core-components/icons';
 import Form from '@rjsf/core';
-import { RegistryFieldsType, WidgetProps } from '@rjsf/utils';
-import validator from '@rjsf/validator-ajv8';
+import { RegistryFieldsType, UiSchema, WidgetProps } from '@rjsf/utils';
+import { customizeValidator } from '@rjsf/validator-ajv8';
 import classNames from 'classnames';
 import { upperFirst } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -52,7 +52,10 @@ import { labelConfigurationPaths } from '../SsoTestLogin/SsoTestLogin.utils';
 import SsoTestLoginModal from '../SsoTestLogin/SsoTestLoginModal';
 import { useSsoConfiguration } from '../useSsoConfiguration';
 import './sso-configuration-form.less';
-import { SSOConfigurationFormProps } from './SSOConfigurationForm.interface';
+import {
+  FormData,
+  SSOConfigurationFormProps,
+} from './SSOConfigurationForm.interface';
 import SsoConfigurationFormArrayFieldTemplate from './SsoConfigurationFormArrayFieldTemplate';
 import SsoRolesSelectField from './SsoRolesSelectField';
 
@@ -61,6 +64,9 @@ interface MetadataUploadStatusCardProps {
   fileName: string;
   onChangeFile: () => void;
 }
+
+// RJSF 6 types the validator by the form's data, so build one for FormData.
+const validator = customizeValidator<FormData>();
 
 const MetadataUploadStatusCard = ({
   status,
@@ -159,6 +165,7 @@ const SSOConfigurationFormRJSF = ({
     testLoginError,
     submitTestLoginCredentials,
     fieldErrorsRef,
+    formRef,
     schema,
     uiSchema,
     canChangeProvider,
@@ -386,6 +393,7 @@ const SSOConfigurationFormRJSF = ({
           Object.keys(fieldErrorsRef.current).length > 0 ||
           errorClearTrigger > 0
         }
+        ref={formRef}
         schema={schema}
         showErrorList={false}
         templates={{
@@ -395,13 +403,15 @@ const SSOConfigurationFormRJSF = ({
           ObjectFieldTemplate: SSOGroupedFieldTemplate,
         }}
         transformErrors={transformErrors}
-        uiSchema={{
-          ...uiSchema,
-          'ui:submitButtonOptions': {
-            submitText: '',
-            norender: true,
-          },
-        }}
+        uiSchema={
+          {
+            ...uiSchema,
+            'ui:submitButtonOptions': {
+              submitText: '',
+              norender: true,
+            },
+          } as UiSchema<FormData>
+        }
         validator={validator}
         widgets={widgets}
         onChange={handleOnChange}

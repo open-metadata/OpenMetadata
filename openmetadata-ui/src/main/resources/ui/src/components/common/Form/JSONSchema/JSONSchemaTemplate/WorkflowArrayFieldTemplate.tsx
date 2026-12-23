@@ -30,12 +30,12 @@ const WorkflowArrayFieldTemplate = (props: FieldProps) => {
   };
 
   const handleFocus = () => {
-    let id = props.idSchema.$id;
+    let id = props.fieldPathId.$id;
 
     if (isFilterPatternField(id)) {
       id = id.split('/').slice(0, 2).join('/');
     }
-    props.formContext?.handleFocus?.(id);
+    props.registry.formContext?.handleFocus?.(id);
   };
 
   const generateOptions = () => {
@@ -54,7 +54,7 @@ const WorkflowArrayFieldTemplate = (props: FieldProps) => {
     return undefined;
   };
 
-  const id = props.idSchema.$id;
+  const id = props.fieldPathId.$id;
   const value: string[] = props.formData ?? [];
   const placeholder = isFilterPatternField(id)
     ? t('message.filter-pattern-placeholder')
@@ -84,9 +84,9 @@ const WorkflowArrayFieldTemplate = (props: FieldProps) => {
     if (!isEmpty(processedValues)) {
       // Use Set to ensure unique values
       const uniqueValues = Array.from(new Set([...value, ...processedValues]));
-      props.onChange(uniqueValues);
+      props.onChange(uniqueValues, props.fieldPathId.path);
     }
-  }, [onPasteFromClipBoard, props.onChange, value]);
+  }, [onPasteFromClipBoard, props.onChange, props.fieldPathId.path, value]);
 
   const handleInputSplit = useCallback(
     (inputValue: string) => {
@@ -97,9 +97,9 @@ const WorkflowArrayFieldTemplate = (props: FieldProps) => {
 
       // Use Set to ensure unique values
       const uniqueValues = Array.from(new Set([...value, ...processedValues]));
-      props.onChange(uniqueValues);
+      props.onChange(uniqueValues, props.fieldPathId.path);
     },
-    [value, props.onChange]
+    [value, props.onChange, props.fieldPathId.path]
   );
 
   return (
@@ -130,11 +130,14 @@ const WorkflowArrayFieldTemplate = (props: FieldProps) => {
             onBlur={() => props.onBlur(id, value)}
             onFocus={handleFocus}
             onItemCleared={(key: Key) =>
-              props.onChange(value.filter((item) => item !== key))
+              props.onChange(
+                value.filter((item) => item !== key),
+                props.fieldPathId.path
+              )
             }
             onItemInserted={(key: Key) =>
               options
-                ? props.onChange([...value, String(key)])
+                ? props.onChange([...value, String(key)], props.fieldPathId.path)
                 : handleInputSplit(String(key))
             }
             onKeyDown={(e: React.KeyboardEvent) => {

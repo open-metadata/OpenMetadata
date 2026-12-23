@@ -102,7 +102,7 @@ const AdvancedPropertiesSection: FunctionComponent<
   isImpersonationOnlyDisclosure,
   isGenericNestedConfig,
   title,
-  idSchema,
+  fieldPathId,
   isIamAuthEnabled,
   schema,
   uiSchema,
@@ -180,7 +180,7 @@ const AdvancedPropertiesSection: FunctionComponent<
       ) : (
         <div className="tw:my-3">
           <Accordion className="tw:outline-0 tw:divide-y-0 tw:rounded-lg">
-            <AccordionItem id={`${idSchema.$id}-advanced`}>
+            <AccordionItem id={`${fieldPathId.$id}-advanced`}>
               <AccordionHeader className="tw:py-3 tw:px-3 tw:text-md tw:font-medium tw:text-secondary tw:bg-utility-gray-blue-50">
                 {closedLabel}
               </AccordionHeader>
@@ -209,8 +209,8 @@ const AdvancedPropertiesSection: FunctionComponent<
 const getAddButton = (
   schema: ObjectFieldTemplateProps['schema'],
   addEntityLabel: string,
-  idSchema: ObjectFieldTemplateProps['idSchema'],
-  onAddClick: ObjectFieldTemplateProps['onAddClick'],
+  fieldPathId: ObjectFieldTemplateProps['fieldPathId'],
+  onAddProperty: ObjectFieldTemplateProps['onAddProperty'],
   t: TFunctionType
 ): ReactNode => {
   if (!schema.additionalProperties) {
@@ -222,10 +222,10 @@ const getAddButton = (
       color="primary"
       data-testid={`add-item-${addEntityLabel}`}
       icon={Plus}
-      id={`${idSchema.$id}`}
+      id={`${fieldPathId.$id}`}
       size="lg"
       tooltip={t('label.add-entity', { entity: addEntityLabel })}
-      onClick={() => onAddClick(schema)()}
+      onClick={() => onAddProperty()}
     />
   );
 };
@@ -331,7 +331,7 @@ const NonRootTitledView: FunctionComponent<NonRootTitledViewProps> = ({
   isGatedCredentialConfig,
   isGenericNestedConfig,
   schema,
-  idSchema,
+  fieldPathId,
   title,
   shouldShowDescription,
   description,
@@ -346,7 +346,7 @@ const NonRootTitledView: FunctionComponent<NonRootTitledViewProps> = ({
     data-additional-properties={
       schema.additionalProperties ? 'true' : undefined
     }
-    data-field-id={idSchema.$id}>
+    data-field-id={fieldPathId.$id}>
     <div className="core-object-field-template-header tw:flex tw:items-start tw:justify-between tw:gap-4">
       <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5">
         {/* A map entry's key is already shown beside its value. */}
@@ -354,7 +354,7 @@ const NonRootTitledView: FunctionComponent<NonRootTitledViewProps> = ({
           <Typography
             as="label"
             className="core-object-field-template-title tw:text-primary"
-            id={`${idSchema.$id}__title`}
+            id={`${fieldPathId.$id}__title`}
             size="text-sm"
             weight="semibold">
             {title}
@@ -380,11 +380,11 @@ export const CoreObjectFieldTemplate: FunctionComponent<
   title,
   description,
   formData,
-  formContext,
-  onAddClick,
+  onAddProperty,
+  registry,
   schema,
   properties,
-  idSchema,
+  fieldPathId,
   uiSchema,
 }) => {
   const { t } = useTranslation();
@@ -406,8 +406,8 @@ export const CoreObjectFieldTemplate: FunctionComponent<
     addEntityLabel,
     shouldShowDescription,
   } = getFormSeperationConfig({
-    formContext,
-    idSchema,
+    formContext: registry.formContext,
+    fieldPathId,
     properties,
     title,
     schema,
@@ -418,8 +418,8 @@ export const CoreObjectFieldTemplate: FunctionComponent<
   const addButton = getAddButton(
     schema,
     addEntityLabel,
-    idSchema,
-    onAddClick,
+    fieldPathId,
+    onAddProperty,
     t
   );
 
@@ -462,8 +462,8 @@ export const CoreObjectFieldTemplate: FunctionComponent<
 
   const advancedPropertiesContent = (
     <AdvancedPropertiesSection
+      fieldPathId={fieldPathId}
       flatPropertyLayout={flatPropertyLayout}
-      idSchema={idSchema}
       isCredentialAdvancedDisclosure={isCredentialAdvancedDisclosure}
       isGatedCredentialConfig={isGatedCredentialConfig}
       isGenericNestedConfig={isGenericNestedConfig}
@@ -511,8 +511,8 @@ export const CoreObjectFieldTemplate: FunctionComponent<
     return (
       <NonRootTitledView
         description={description}
+        fieldPathId={fieldPathId}
         flatPropertyLayout={flatPropertyLayout}
-        idSchema={idSchema}
         isGatedCredentialConfig={isGatedCredentialConfig}
         isGenericNestedConfig={isGenericNestedConfig}
         propertiesContent={propertiesContent}
@@ -530,7 +530,7 @@ export const CoreObjectFieldTemplate: FunctionComponent<
           <Typography
             as="label"
             className="core-object-field-template-title tw:text-primary"
-            id={`${idSchema.$id}__title`}
+            id={`${fieldPathId.$id}__title`}
             size="text-sm"
             weight="semibold">
             {title}

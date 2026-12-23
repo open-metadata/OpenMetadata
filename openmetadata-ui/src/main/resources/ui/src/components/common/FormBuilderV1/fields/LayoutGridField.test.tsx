@@ -60,12 +60,7 @@ describe('LayoutGridField', () => {
     errorSchema: {
       firstName: { __errors: ['Required'] },
     },
-    idSchema: {
-      $id: 'root',
-      firstName: { $id: 'root_firstName' },
-      lastName: { $id: 'root_lastName' },
-      age: { $id: 'root_age' },
-    },
+    fieldPathId: { $id: 'root', path: [] },
     registry: {
       fields: {
         SchemaField: (props: Record<string, unknown>) => {
@@ -81,10 +76,16 @@ describe('LayoutGridField', () => {
                   (
                     props.onChange as (
                       value: unknown,
+                      path: unknown,
                       errorSchemaValue?: unknown,
                       fieldId?: string
                     ) => void
-                  )('updated', { __errors: [] }, `${props.name}-id`)
+                  )(
+                    'updated',
+                    (props.fieldPathId as { path: unknown }).path,
+                    { __errors: [] },
+                    `${props.name}-id`
+                  )
                 }>
                 update-{props.name as string}
               </button>
@@ -93,6 +94,7 @@ describe('LayoutGridField', () => {
         },
       },
       formContext: {},
+      globalFormOptions: { idPrefix: 'root', idSeparator: '/' },
       globalUiOptions: {},
       schemaUtils: {
         retrieveSchema: jest.fn((schema) => schema),
@@ -101,8 +103,6 @@ describe('LayoutGridField', () => {
     disabled: false,
     readonly: false,
     hideError: false,
-    idPrefix: 'root',
-    idSeparator: '/',
     onBlur: jest.fn(),
     onFocus: jest.fn(),
     onChange: jest.fn(),
@@ -133,17 +133,19 @@ describe('LayoutGridField', () => {
     });
   });
 
-  it('merges field changes back into the parent form data', () => {
+  it('gives each field its own path and passes its changes on to the form', () => {
     render(<LayoutGridField {...(baseProps as unknown as FieldProps)} />);
+
+    expect(mockSchemaField.mock.calls[0][0].fieldPathId).toEqual({
+      $id: 'root/firstName',
+      path: ['firstName'],
+    });
 
     fireEvent.click(screen.getByRole('button', { name: 'update-firstName' }));
 
     expect(baseProps.onChange).toHaveBeenCalledWith(
-      {
-        firstName: 'updated',
-        lastName: 'Lovelace',
-        age: 36,
-      },
+      'updated',
+      ['firstName'],
       { __errors: [] },
       'firstName-id'
     );
@@ -179,14 +181,10 @@ describe('LayoutGridField', () => {
     );
   });
 
-  it('skips fields without a schema or id entry', () => {
+  it('skips fields without a schema', () => {
     render(
       <LayoutGridField
         {...(baseProps as unknown as FieldProps)}
-        idSchema={{
-          $id: 'root',
-          firstName: { $id: 'root_firstName' },
-        }}
         schema={{
           type: 'object' as const,
           properties: {

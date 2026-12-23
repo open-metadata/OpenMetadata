@@ -126,13 +126,13 @@ const ArrayValueChip = ({
 
 const CoreArrayField = (props: FieldProps) => {
   const {
-    idSchema,
+    fieldPathId,
     formData,
     onChange,
     disabled,
     readonly,
     schema,
-    formContext,
+    registry,
     onBlur,
     rawErrors,
     label,
@@ -141,7 +141,8 @@ const CoreArrayField = (props: FieldProps) => {
   } = props;
 
   const { t } = useTranslation();
-  const id = idSchema.$id;
+  const { formContext } = registry;
+  const id = fieldPathId.$id;
   const isFilterPattern = /FilterPattern/.test(id);
   const isSpaceSeparated = schema.type === 'string';
   const { fieldName, value, isDisabled } = getCoreArrayFieldState(
@@ -153,8 +154,11 @@ const CoreArrayField = (props: FieldProps) => {
   );
   const emitValues = useCallback(
     (values: string[]) =>
-      onChange(isSpaceSeparated ? values.join(' ') : values),
-    [isSpaceSeparated, onChange]
+      onChange(
+        isSpaceSeparated ? values.join(' ') : values,
+        fieldPathId.path
+      ),
+    [isSpaceSeparated, onChange, fieldPathId.path]
   );
   const [inputValue, setInputValue] = useState('');
 
