@@ -2834,6 +2834,52 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
         "Filtered tasks should include the task about the table");
   }
 
+  /** A column's task is about its table, so the table's list, count and search all include it. */
+  @Test
+  void testColumnTaskIsListedUnderItsTablesAboutEntity(TestNamespace ns) throws Exception {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    Table table =
+        TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "column_task_table");
+    Table otherTable =
+        TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "other_column_table");
+    Task columnTask = createColumnDescriptionTask(ns, "column-task", table);
+    Task otherColumnTask = createColumnDescriptionTask(ns, "other-column-task", otherTable);
+
+    assertEquals(table.getFullyQualifiedName(), columnTask.getAbout().getFullyQualifiedName());
+
+    ListParams params = new ListParams();
+    params.addFilter("aboutEntity", table.getFullyQualifiedName());
+    List<UUID> listed =
+        SdkClients.adminClient().tasks().list(params).getData().stream().map(Task::getId).toList();
+    assertTrue(listed.contains(columnTask.getId()), "The table lists its column's task");
+    assertFalse(
+        listed.contains(otherColumnTask.getId()), "Another table's column task is not listed");
+    assertEquals(
+        1,
+        SdkClients.adminClient()
+            .tasks()
+            .getCountByAboutEntity(table.getFullyQualifiedName())
+            .getTotal(),
+        "The table's count includes its column's task and not another table's");
+
+    List<UUID> searched = searchTaskIdsAbout(table.getFullyQualifiedName(), columnTask.getName());
+    assertTrue(searched.contains(columnTask.getId()), "Search about the table finds it");
+    assertFalse(searched.contains(otherColumnTask.getId()));
+  }
+
+  private Task createColumnDescriptionTask(TestNamespace ns, String name, Table table) {
+    String columnName = table.getColumns().getFirst().getName();
+    return createEntity(
+        new CreateTask()
+            .withName(ns.prefix(name))
+            .withCategory(TaskCategory.MetadataUpdate)
+            .withType(TaskEntityType.DescriptionUpdate)
+            .withAbout(
+                "<#E::table::%s::columns::%s>"
+                    .formatted(table.getFullyQualifiedName(), columnName)));
+  }
+
   @Test
   void testTaskUpdatePreservesAboutReference(TestNamespace ns) {
     SharedEntities shared = SharedEntities.get();

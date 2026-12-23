@@ -2,12 +2,16 @@
 Test Exasol profiler interface overrides.
 """
 
-from unittest.mock import Mock, call
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from metadata.generated.schema.entity.data.table import Table, TableType
 from metadata.profiler.interface.sqlalchemy.exasol.profiler_interface import ExasolProfilerInterface
+from metadata.profiler.metrics.system.exasol.system import ExasolSystemMetricsComputer
+from metadata.profiler.metrics.system.system import SystemMetricsWindow
 
 
 class TestExasolProfilerInterface:
@@ -16,6 +20,7 @@ class TestExasolProfilerInterface:
     @pytest.fixture
     def profiler_interface(self):
         interface = ExasolProfilerInterface.__new__(ExasolProfilerInterface)
+        interface.system_metrics_window = SystemMetricsWindow.for_run(datetime(2026, 1, 1, tzinfo=timezone.utc), 2)
         interface.session = Mock(name="session")
         interface.system_metrics_class = Mock(name="system_metrics_class")
         interface.table_entity = Table.model_construct(tableType=TableType.Regular)
@@ -40,17 +45,14 @@ class TestExasolProfilerInterface:
         assert result == []
         profiler_interface.system_metrics_class.assert_not_called()
 
-    def test_compute_system_metrics_delegates_for_regular_tables(self, profiler_interface, runner, metrics):
-        system_metrics_instance = Mock()
-        system_metrics_instance.get_system_metrics.return_value = ["profile"]
-        profiler_interface.system_metrics_class = Mock(return_value=system_metrics_instance)
+    def test_compute_system_metrics_for_regular_tables(self, profiler_interface, runner, metrics):
+        runner.schema_name = "sales"
+        profiler_interface.system_metrics_class = ExasolSystemMetricsComputer
+        row = SimpleNamespace(database="DEFAULT", schema="SALES", table="USERS", starttime=datetime(2026, 1, 1), rows=3)
+        profiler_interface.session.execute.side_effect = lambda _, params: (
+            [row] if params["operation"] == "INSERT" else []
+        )
 
         result = profiler_interface._compute_system_metrics(metrics, runner)
 
-        assert result == ["profile"]
-        profiler_interface.system_metrics_class.assert_called_once()
-        assert profiler_interface.system_metrics_class.call_args == call(
-            profiler_interface.session,
-            runner,
-        )
-        system_metrics_instance.get_system_metrics.assert_called_once_with()
+        assert [(event.operation.value, event.rowsAffected) for event in result] == [("INSERT", 3)]

@@ -54,7 +54,7 @@ const typeItem = (type: EntityType, labelKey: string, icon: IconComponent) =>
  */
 export const aiRegistryModule: AppModule = {
   id: 'ai-registry',
-  navOrder: 64,
+  navOrder: 82,
   labelKey: 'label.ai-registry',
   icon: CpuChip01,
   prefix: ROUTES.AI_REGISTRY,

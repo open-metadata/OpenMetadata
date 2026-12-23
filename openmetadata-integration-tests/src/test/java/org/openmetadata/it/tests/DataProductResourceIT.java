@@ -875,7 +875,19 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     bulkAddAssets(
         stayingProduct.getFullyQualifiedName(), new BulkAssets().withAssets(List.of(schemaRef)));
 
+    var products = SdkClients.adminClient().dataProducts();
+    var port = new BulkAssets().withAssets(List.of(schemaRef));
+    products.outputPorts(movingProduct.getFullyQualifiedName()).add(port);
+    products.outputPorts(stayingProduct.getFullyQualifiedName()).add(port);
+    assertEquals(1, getOutputPorts(movingProduct.getId(), 10, 0).getPaging().getTotal());
+    assertEquals(1, getOutputPorts(stayingProduct.getId(), 10, 0).getPaging().getTotal());
+
     moveDataProductDomain(movingProduct, hr);
+
+    assertEquals(0, getOutputPorts(stayingProduct.getId(), 10, 0).getPaging().getTotal());
+    assertEquals(
+        schema.getId(),
+        getEntityId(getOutputPorts(movingProduct.getId(), 10, 0).getData().getFirst()));
 
     List<EntityReference> schemaDataProducts =
         SdkClients.adminClient()
@@ -1137,8 +1149,19 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
                 List.of(emeaTable.getEntityReference(), inheritingTable.getEntityReference())));
 
     SdkClients.adminClient()
+        .dataProducts()
+        .outputPorts(product.getFullyQualifiedName())
+        .add(
+            new BulkAssets()
+                .withAssets(
+                    List.of(emeaTable.getEntityReference(), inheritingTable.getEntityReference())));
+    assertEquals(2, getOutputPorts(product.getId(), 10, 0).getPaging().getTotal());
+
+    SdkClients.adminClient()
         .domains()
         .delete(emea.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    assertEquals(0, getOutputPorts(product.getId(), 10, 0).getPaging().getTotal());
 
     Table orphan =
         SdkClients.adminClient().tables().get(emeaTable.getId().toString(), "domains,dataProducts");
@@ -2798,6 +2821,15 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
         createSchemaUnderDatabase(ns, "dp_ml_schema", database);
     Table inheritedTable = createChildTable(ns, "dp_ml_t1", schema, null);
     Table explicitTable = createChildTable(ns, "dp_ml_t2", schema, marketing);
+    final DatabaseSchema nearerSchema =
+        SdkClients.adminClient()
+            .databaseSchemas()
+            .create(
+                new CreateDatabaseSchema()
+                    .withName(ns.shortPrefix("dp_ml_nearer_schema"))
+                    .withDatabase(database.getFullyQualifiedName())
+                    .withDomains(List.of(marketing.getFullyQualifiedName())));
+    final Table throughNearerSchema = createChildTable(ns, "dp_ml_t3", nearerSchema, null);
 
     CreateDataProduct create =
         new CreateDataProduct()
@@ -2819,6 +2851,14 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     dataProduct.setDomains(List.of(hr.getEntityReference()));
     patchEntity(dataProduct.getId().toString(), dataProduct);
 
+    assertEquals(
+        marketing.getId(),
+        SdkClients.adminClient()
+            .tables()
+            .get(throughNearerSchema.getId().toString(), "domains")
+            .getDomains()
+            .getFirst()
+            .getId());
     Awaitility.await("Wait for multi-level inherited-domain search propagation")
         .atMost(Duration.ofSeconds(30))
         .pollDelay(Duration.ZERO)
@@ -2839,6 +2879,10 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
                   explicitTable.getId(),
                   marketing,
                   "Grandchild table with an explicit domain should keep it in search");
+              assertSingleSearchDomain(
+                  throughNearerSchema.getId(),
+                  marketing,
+                  "Grandchild table should keep the domain inherited from its schema");
             });
   }
 

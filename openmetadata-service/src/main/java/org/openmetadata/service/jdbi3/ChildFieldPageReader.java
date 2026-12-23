@@ -24,6 +24,15 @@ import org.openmetadata.service.util.ChildFieldResolver;
  */
 public final class ChildFieldPageReader {
 
+  public static final String SORT_BY_NAME = "name";
+  public static final String SORT_BY_DISPLAY_NAME = "displayName";
+  public static final String SORT_BY_ORDINAL_POSITION = "ordinalPosition";
+
+  /** How a caller wants children ordered; {@link #STORED_ORDER} keeps the order they are stored in. */
+  public record ChildSort(String sortBy, String sortOrder) {
+    public static final ChildSort STORED_ORDER = new ChildSort(null, null);
+  }
+
   /** Per-type enrichment of one page: custom metrics, extensions, profiles, PII masking. */
   public interface ChildPageEnricher {
     List<FieldInterface> enrich(
@@ -50,9 +59,9 @@ public final class ChildFieldPageReader {
    * entity JSON, so a plain find or findByName with no fields is enough, and everything an enricher
    * adds comes from the enricher's own queries rather than from the parent's loaded fields.
    *
-   * <p>A null sortBy preserves stored order. Any other value sorts, with "ordinalPosition" reading
-   * that field and everything else falling back to name, which is what the table endpoint has
-   * always done with an unrecognised value.
+   * <p>A null sortBy preserves stored order. Any other value sorts: "ordinalPosition" reads that
+   * field, "displayName" reads the display name falling back to name, and everything else falls
+   * back to name, which is what the table endpoint has always done with an unrecognised value.
    */
   public ResultList<FieldInterface> read(
       EntityInterface<?> parent,
@@ -136,12 +145,27 @@ public final class ChildFieldPageReader {
   }
 
   static Comparator<FieldInterface> childComparator(String sortBy) {
-    return "ordinalPosition".equals(sortBy)
-        ? Comparator.comparing(
-            ChildFieldPageReader::ordinalPositionOrNull,
-            Comparator.nullsLast(Comparator.naturalOrder()))
-        : Comparator.comparing(
-            FieldInterface::getName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
+    return switch (sortBy == null ? SORT_BY_NAME : sortBy) {
+      case SORT_BY_ORDINAL_POSITION -> Comparator.comparing(
+          ChildFieldPageReader::ordinalPositionOrNull,
+          Comparator.nullsLast(Comparator.naturalOrder()));
+      case SORT_BY_DISPLAY_NAME -> Comparator.comparing(
+              ChildFieldPageReader::shownName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER))
+          .thenComparing(
+              FieldInterface::getName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
+      default -> Comparator.comparing(
+          FieldInterface::getName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
+    };
+  }
+
+  /**
+   * The label the UI shows for a child: its display name, or its name when the display name is
+   * blank. Sorting on this keeps rows in the order a user reads them, and matches the fallback the
+   * search index applies to entity display names.
+   */
+  private static String shownName(FieldInterface field) {
+    String displayName = field.getDisplayName();
+    return displayName == null || displayName.isBlank() ? field.getName() : displayName;
   }
 
   /** Only Column carries an ordinal position; every other child type sorts as null. */

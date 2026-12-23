@@ -150,7 +150,7 @@ const KPIChart: FC<Props> = ({
                 metricType: kpi?.metricType as KpiTargetType,
                 startDate: kpi?.startDate,
                 endDate: kpi?.endDate,
-                displayName: kpi.displayName ?? kpiName,
+                displayName: kpi.displayName?.trim() || kpi.name,
                 chartType: getKPIChartType(
                   kpi.dataInsightChart?.fullyQualifiedName
                 ),
@@ -186,28 +186,44 @@ const KPIChart: FC<Props> = ({
 
   const rows = useMemo(() => buildKpiChartRows(kpiResults), [kpiResults]);
 
-  const series = useMemo<ChartSeries[]>(
-    () =>
-      kpiNames.map((key, index) => ({
-        key,
-        name: key,
-        color: chartColor(palette, index),
-        seriesOption: { connectNulls: true, emphasis: { focus: 'series' } },
-      })),
-    [kpiNames, palette]
-  );
+  const series = useMemo<ChartSeries[]>(() => {
+    const labels = kpiNames.map(
+      (key) =>
+        kpiList.find((kpi) => kpi.name === key)?.displayName?.trim() || key
+    );
+    // The legend toggles lines by label and the tooltip formats by it, so
+    // labels must be unique. A shared display name gets the KPI's name added;
+    // if that still matches another label, every line uses its KPI name.
+    const suffixed = labels.map((label, index) =>
+      labels.indexOf(label) === labels.lastIndexOf(label)
+        ? label
+        : `${label} (${kpiNames[index]})`
+    );
+    const names =
+      new Set(suffixed).size === suffixed.length ? suffixed : kpiNames;
 
-  const tooltip = useMemo(
-    () =>
-      getDataInsightTooltip<KpiChartRow>({
-        timeKey: 'day',
-        valueFormatter: (value, key) =>
-          key && mapKPIMetricType[key] === KpiTargetType.Percentage
-            ? round(Number(value), 2) + '%'
-            : value + '',
-      }),
-    [mapKPIMetricType]
-  );
+    return kpiNames.map((key, index) => ({
+      key,
+      name: names[index],
+      color: chartColor(palette, index),
+      seriesOption: { connectNulls: true, emphasis: { focus: 'series' } },
+    }));
+  }, [kpiNames, kpiList, palette]);
+
+  const tooltip = useMemo(() => {
+    // The tooltip hands the formatter each line's label, not its key.
+    const metricTypeByLabel = Object.fromEntries(
+      series.map(({ key, name }) => [name, mapKPIMetricType[key]])
+    );
+
+    return getDataInsightTooltip<KpiChartRow>({
+      timeKey: 'day',
+      valueFormatter: (value, label) =>
+        label && metricTypeByLabel[label] === KpiTargetType.Percentage
+          ? round(Number(value), 2) + '%'
+          : value + '',
+    });
+  }, [series, mapKPIMetricType]);
 
   const xAxis = useMemo(
     () => ({
