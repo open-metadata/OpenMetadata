@@ -753,7 +753,7 @@ it('shows referenced assets in the skill definition and consuming applications i
   expect(lineageRequests).toBe(0);
 });
 
-it('keeps board columns in status order, collapses empty ones and flags risky assets on cards', async () => {
+it('keeps board columns in status order, keeps empty ones in place and flags risky assets on cards', async () => {
   useAppModeStore.getState().setMode(AI_APP_MODE);
   const risky = {
     ...named('claims', 1),
@@ -796,6 +796,12 @@ it('keeps board columns in status order, collapses empty ones and flags risky as
     'Rejected, 0',
     'Shadow AI, 0',
   ]);
+
+  await expect
+    .element(
+      page.getByRole('region', { name: 'Draft, 0' }).getByText('No assets')
+    )
+    .toBeVisible();
 
   const card = page.getByRole('region', { name: 'In Review, 1' });
 

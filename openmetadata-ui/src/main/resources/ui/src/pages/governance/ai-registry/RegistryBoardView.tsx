@@ -173,7 +173,7 @@ export default function RegistryBoardView({
       {columns.map(({ status, header, dot, rows: bucket }) => {
         const label = statusLabel(status);
 
-        return bucket.length ? (
+        return (
           <section
             aria-label={`${label}, ${bucket.length}`}
             className={classNames(
@@ -202,40 +202,20 @@ export default function RegistryBoardView({
                 {bucket.length}
               </Badge>
             </Box>
-            <Box
-              className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:px-1.5 tw:pb-1.5"
-              direction="col"
-              gap={2}>
-              {bucket.map(renderCard)}
-            </Box>
-          </section>
-        ) : (
-          <section
-            aria-label={`${label}, 0`}
-            className={classNames(
-              'tw:flex tw:w-11 tw:shrink-0 tw:flex-col tw:p-1.5',
-              COLUMN_SURFACE
+            {bucket.length ? (
+              <Box
+                className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:px-1.5 tw:pb-1.5"
+                direction="col"
+                gap={2}>
+                {bucket.map(renderCard)}
+              </Box>
+            ) : (
+              <p className="tw:m-0 tw:px-3.5 tw:py-2 tw:text-center tw:text-sm tw:text-quaternary">
+                {t('label.no-entity', {
+                  entity: t('label.asset-plural-lowercase'),
+                })}
+              </p>
             )}
-            key={status || 'none'}>
-            <Box
-              align="center"
-              className={classNames('tw:rounded-lg tw:py-2.5', header)}
-              direction="col"
-              gap={2}>
-              <Badge color="gray" size="sm" type="modern">
-                0
-              </Badge>
-              <span
-                aria-hidden
-                className={classNames(
-                  'tw:size-2 tw:rounded-full tw:bg-current',
-                  dot
-                )}
-              />
-              <h2 className="tw:m-0 tw:text-sm tw:font-semibold tw:text-primary tw:[writing-mode:vertical-rl]">
-                {label}
-              </h2>
-            </Box>
           </section>
         );
       })}
