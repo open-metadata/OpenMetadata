@@ -15,19 +15,12 @@ Map Types to convert/cast azuresql related data types to relevant data types
 
 from typing import Any, ClassVar
 
-from sqlalchemy import NVARCHAR, TEXT
 from sqlalchemy.sql.sqltypes import TypeEngine
 
 from metadata.generated.schema.entity.data.table import DataType
 from metadata.profiler.orm.converter.common import CommonMapTypes
 from metadata.profiler.orm.converter.mssql.converter import MssqlBit, MssqlMoney
-from metadata.profiler.orm.registry import CustomImage, CustomTypes
-
-cast_dict = {
-    CustomImage: "VARBINARY(max)",
-    TEXT: "VARCHAR(max)",
-    NVARCHAR: "NVARCHAR(max)",
-}
+from metadata.profiler.orm.registry import CustomTypes
 
 
 class AzureSqlMapTypes(CommonMapTypes):

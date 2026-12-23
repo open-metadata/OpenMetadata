@@ -26,6 +26,7 @@ import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.cache.EntityCacheBypass;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipObject;
 import org.openmetadata.service.util.LikeEscape;
 
@@ -133,12 +134,15 @@ record RdfProjectionLoaders(
   }
 
   private static EntityInterface<?> loadEntity(final String entityType, final UUID entityId) {
-    return Entity.getEntity(
-        entityType,
-        entityId,
-        String.join(",", RdfIndexingFields.forEntityType(entityType)),
-        Include.NON_DELETED,
-        false);
+    // A replay can run before the write that queued it has evicted the shared cache.
+    try (EntityCacheBypass.Handle ignored = EntityCacheBypass.skip()) {
+      return Entity.getEntity(
+          entityType,
+          entityId,
+          String.join(",", RdfIndexingFields.forEntityType(entityType)),
+          Include.NON_DELETED,
+          false);
+    }
   }
 
   private static Optional<StoredLineageEdge> loadLineageDetails(

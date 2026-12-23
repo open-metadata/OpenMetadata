@@ -20,6 +20,7 @@ from uuid import UUID
 import sqlalchemy
 from pytest import mark
 from snowflake.sqlalchemy import dialect as snowflake_dialect
+from sqlalchemy.dialects import mysql
 from sqlalchemy.dialects.mysql.pymysql import MySQLDialect_pymysql
 
 from metadata.generated.schema.configuration.profilerConfiguration import ProfilerConfiguration
@@ -907,7 +908,7 @@ def test_doris_largeint_numeric_metrics_and_sum_sql(mock_schema, mock_database):
         assert expr is not None, f"{metric_cls.__name__} returned None for Doris LARGEINT column"
 
     doris_dialect = DorisPyMySQLDialect()
-    # StarRocksConnection uses mysql+pymysql (MySQLDialect_pymysql), so LARGEINT SUM must also skip UNSIGNED cast there.
+    # StarRocks uses the MySQL dialect and must also preserve the LARGEINT range.
     mysql_pymysql_dialect = MySQLDialect_pymysql()
 
     for dialect in (doris_dialect, mysql_pymysql_dialect):
@@ -916,7 +917,7 @@ def test_doris_largeint_numeric_metrics_and_sum_sql(mock_schema, mock_database):
         assert "CAST(" not in sum_sql
 
     mysql_int_sum_sql = str(sqlalchemy.select(Sum(int_col).fn()).compile(dialect=mysql_pymysql_dialect))
-    assert "CAST(regular_int AS UNSIGNED INTEGER)" in mysql_int_sum_sql
+    assert "SUM(regular_int)" in mysql_int_sum_sql
 
     # Doris/StarRocks send 128-bit LARGEINT as MYSQL_TYPE_STRING while supports_native_decimal is True.
     max_int128 = "170141183460469231731687303715884105727"
@@ -939,11 +940,28 @@ def test_doris_largeint_numeric_metrics_and_sum_sql(mock_schema, mock_database):
             assert processor(None) is None
 
 
+@mark.parametrize(
+    "column_type",
+    [
+        mysql.TINYINT(),
+        mysql.SMALLINT(),
+        mysql.INTEGER(),
+        mysql.BIGINT(),
+        mysql.BIGINT(unsigned=True),
+        mysql.DECIMAL(10, 2),
+    ],
+    ids=["tinyint", "smallint", "int", "bigint", "unsigned-bigint", "decimal"],
+)
+def test_mysql_sum_preserves_numeric_values(column_type):
+    col = sqlalchemy.Column("amount", column_type)
+    sum_sql = str(sqlalchemy.select(Sum(col).fn()).compile(dialect=mysql.dialect()))
+
+    assert "SUM(amount)" in sum_sql
+
+
 def test_mysql_mapper_reads_year_and_bit_instead_of_undetermined():
     """MySQL YEAR and BIT had no entry in the common map, so their samples were stored
     as OPENMETADATA_UNDETERMIND[...]. The MySQL mapper uses the dialect's own types."""
-    from sqlalchemy.dialects import mysql
-
     from metadata.profiler.orm.converter.mysql.converter import MySQLMapTypes, MySQLTime
 
     mapper = converter_registry[DatabaseServiceType.Mysql]()
