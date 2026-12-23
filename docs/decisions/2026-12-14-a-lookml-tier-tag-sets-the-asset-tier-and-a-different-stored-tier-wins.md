@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-14 (initial)
 - **Deciders:** ulixius9
-- **Guard:** the tests selected by `pytest -k tier` in `ingestion/tests/unit/topology/dashboard/test_looker.py` and `test_looker_metric_stage.py`
+- **Guard:** the tests selected by `pytest -k tier` in `ingestion/tests/unit/ingestion/source/dashboard/looker/test_looker.py` and `test_looker_metric_stage.py`
 - **Related:** [Issue #40127](https://github.com/open-metadata/OpenMetadata/issues/40127)
 
 ## Context

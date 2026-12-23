@@ -53,7 +53,7 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
-          fetch-depth: 1
+          fetch-depth: 2
           sparse-checkout: ${{ needs.plan.outputs.static != 'true' && '.github/actions/ci-status-gate' || '' }}
       - name: Run Python static checks
         id: static
@@ -69,6 +69,7 @@ jobs:
         with:
           python-version: ${{ needs.plan.outputs.python-highest }}
           prepare-models: 'true'
+          select-tests: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
       - name: Run Airflow API tests
         id: airflow
         if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.airflow-apis == 'true' }}

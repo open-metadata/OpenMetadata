@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-13 (initial)
 - **Deciders:** Sigma connector maintainers
-- **Guard:** `ingestion/tests/unit/topology/dashboard/test_sigma.py` (`test_a_workbook_element_column_shows_its_sigma_formula`,
+- **Guard:** `ingestion/tests/unit/ingestion/source/dashboard/sigma/test_sigma.py` (`test_a_workbook_element_column_shows_its_sigma_formula`,
   `test_a_sigma_data_model_column_shows_its_sigma_formula`,
   `test_a_computed_column_without_sql_gets_the_sources_of_the_columns_it_reads`,
   `test_a_calculated_column_never_takes_a_same_named_warehouse_column`,

@@ -50,3 +50,6 @@ def test_init_app() -> None:
 
     workflow = ApplicationWorkflow.create(yaml.safe_load(config))
     assert isinstance(workflow, ApplicationWorkflow)
+    assert type(workflow.runner).__name__ == "TestApp"
+    assert workflow.workflow_steps() == [workflow.runner]
+    assert workflow.runner.app_config["actions"][0]["type"] == "LineagePropagationAction"

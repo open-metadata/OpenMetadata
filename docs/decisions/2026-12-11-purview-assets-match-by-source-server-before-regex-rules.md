@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-11 (initial); v2 2026-12-11 (a list of target services replaces the server-to-service map)
 - **Deciders:** Ingestion maintainers
-- **Guard:** the Purview connector's matcher tests (`ingestion/tests/unit/topology/metadata/purview/test_asset_mapper.py`); `ConnectionObjectFieldTemplate.test.tsx` for the Advanced Config divider
+- **Guard:** the Purview connector's matcher tests (`ingestion/tests/unit/ingestion/source/metadata/purview/test_asset_mapper.py`); `ConnectionObjectFieldTemplate.test.tsx` for the Advanced Config divider
 - **Related:** #40361, ADR:2026-12-10-purview-migration-content-is-gated-per-type-defaulting-on
 
 ## Context

@@ -37,6 +37,7 @@ class TestSampleConfigGetConfig:
         )
         result = sample_config.get_config(StaticSamplingConfig)
         assert isinstance(result, StaticSamplingConfig)
+        assert result.profileSample == 50.0
 
     def test_returns_dynamic_config(self):
         dynamic = DynamicSamplingConfig(
@@ -53,6 +54,7 @@ class TestSampleConfigGetConfig:
         )
         result = sample_config.get_config(DynamicSamplingConfig)
         assert isinstance(result, DynamicSamplingConfig)
+        assert result.thresholds == [Threshold(rowCountThreshold=1000, profileSample=10.0)]
 
     def test_returns_none_when_no_profile_sample_config(self):
         sample_config = SampleConfig()

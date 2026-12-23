@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-27 (initial)
 - **Deciders:** Looker connector maintainers (PR #38659)
-- **Guard:** `ingestion/tests/unit/topology/dashboard/test_looker_issue_regressions.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/dashboard/looker/test_looker_issue_regressions.py`
   (`test_derived_view_column_lineage_lands_on_the_fields_reading_each_column`,
   `test_derived_view_keeps_the_table_edge_when_no_field_column_resolves`,
   `test_view_reading_a_derived_views_table_maps_columns_to_its_own_fields`,

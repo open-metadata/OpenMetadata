@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-26 (initial)
 - **Deciders:** ingestion maintainers
-- **Guard:** `TestTagScorer::test_sample_values_are_parsed_once_across_tags`, `TestTagScorer::test_values_beyond_the_memo_cap_are_parsed_per_tag` in `ingestion/tests/unit/metadata/pii/test_tag_scoring.py`
+- **Guard:** `TestTagScorer::test_sample_values_are_parsed_once_across_tags`, `TestTagScorer::test_values_beyond_the_memo_cap_are_parsed_per_tag` in `ingestion/tests/unit/pii/test_tag_scoring.py`
 - **Related:** #38791, #38795
 
 ## Context

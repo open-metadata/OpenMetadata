@@ -13,10 +13,12 @@
 Tests for ParquetDataFrameReader _read_parquet_in_batches method
 """
 
+import io
 import unittest
 from unittest.mock import Mock, patch
 
 import pandas as pd
+import pyarrow.parquet as pq
 
 from metadata.generated.schema.entity.services.connections.database.datalakeConnection import (
     LocalConfig,
@@ -124,22 +126,15 @@ class TestParquetBatchReading(unittest.TestCase):
 
     def test_custom_batch_size(self):
         """Test that custom batch size is properly passed to iter_batches"""
-        mock_parquet_file = Mock()
-        mock_parquet_file.iter_batches = Mock()
+        buffer = io.BytesIO()
+        pd.DataFrame({"id": [1, 2, 3, 4, 5]}).to_parquet(buffer, index=False)
+        mock_parquet_file = Mock(wraps=pq.ParquetFile(buffer))
 
-        batch_data = pd.DataFrame({"id": [1], "name": ["Alice"]})
-        mock_batch = Mock()
-        mock_batch.to_pandas.return_value = batch_data
+        custom_batch_size = 2
+        result = list(self.reader._read_parquet_in_batches(mock_parquet_file, batch_size=custom_batch_size))
 
-        mock_parquet_file.iter_batches.return_value = iter([mock_batch])
-
-        with patch("metadata.readers.dataframe.parquet.dataframe_to_chunks") as mock_chunks:
-            mock_chunks.return_value = [batch_data]
-
-            custom_batch_size = 5000
-            list(self.reader._read_parquet_in_batches(mock_parquet_file, batch_size=custom_batch_size))
-
-            mock_parquet_file.iter_batches.assert_called_once_with(batch_size=custom_batch_size)
+        mock_parquet_file.iter_batches.assert_called_once_with(batch_size=custom_batch_size)
+        self.assertEqual([chunk["id"].tolist() for chunk in result], [[1, 2], [3, 4], [5]])
 
     def test_batch_counting_and_logging(self):
         """Test that batch counting and logging work correctly"""

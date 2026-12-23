@@ -55,9 +55,11 @@ def test_thread_safety():
     assert final_value in {f"service_{i}" for i in range(10)}
 
 
-def test_app_metadata_context_registered():
+def test_app_metadata_context_registered(reset_app_metadata):
     ctx = ContextManager.get_context(ContextsEnum.APP_METADATA)
     assert isinstance(ctx, AppMetadataContext)
+    ContextManager.set_context_attr(ContextsEnum.APP_METADATA, AppMetadataContextFieldsEnum.DATA, {"runs": 1})
+    assert ctx.data == {"runs": 1}
 
 
 @pytest.fixture

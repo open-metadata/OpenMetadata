@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-12 (initial)
 - **Deciders:** Sigma connector maintainers
-- **Guard:** `ingestion/tests/unit/topology/dashboard/test_sigma.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/dashboard/sigma/test_sigma.py`
   (`test_without_db_service_prefixes_a_table_found_in_one_service_is_linked`,
   `test_without_db_service_prefixes_a_table_found_in_two_services_is_not_linked`,
   `test_a_table_found_in_two_configured_services_is_not_linked`)

@@ -109,15 +109,15 @@ mvn spotless:apply                           # Format Java code
 Write tests following the patterns in existing connectors:
 
 ### Unit tests
-- **Reference directory**: `ingestion/tests/unit/topology/database/`
-- **Create**: `ingestion/tests/unit/topology/database/test_my_db.py`
+- **Reference directory**: `ingestion/tests/unit/ingestion/source/database/`
+- **Create**: `ingestion/tests/unit/ingestion/source/database/my_db/test_my_db.py`
 - Pattern: mock config dict, patch `test_connection`/`get_connection`, create source, test methods
 
 ### Validate
 
 ```bash
 source env/bin/activate
-python -m pytest ingestion/tests/unit/topology/database/test_my_db.py -v
+python -m pytest ingestion/tests/unit/ingestion/source/database/my_db/test_my_db.py -v
 ```
 
 ## Checklist

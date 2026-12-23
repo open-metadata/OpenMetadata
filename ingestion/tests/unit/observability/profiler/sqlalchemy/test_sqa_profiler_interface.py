@@ -127,6 +127,7 @@ def sqa_profiler_interface(table_entity, sqlite_conn):
 def test_init_interface(sqa_profiler_interface):
     """Test we can instantiate our interface object correctly"""
     assert isinstance(sqa_profiler_interface.session, Session)
+    assert sqa_profiler_interface.session.get_bind().url.drivername == "sqlite+pysqlite"
 
 
 @pytest.fixture(scope="class")
@@ -219,9 +220,10 @@ def metrics(class_sqa_profiler_interface):
     }
 
 
-def test_init_interface_multi_thread(class_sqa_profiler_interface):
+def test_init_interface_multi_thread(class_sqa_profiler_interface, db_path):
     """Test we can instantiate our interface object correctly"""
     assert isinstance(class_sqa_profiler_interface.session, Session)
+    assert class_sqa_profiler_interface.session.get_bind().url.database == db_path
 
 
 def test_get_all_metrics(class_sqa_profiler_interface, metrics):

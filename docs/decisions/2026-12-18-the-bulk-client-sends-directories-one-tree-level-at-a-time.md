@@ -3,8 +3,8 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-18 (initial)
 - **Deciders:** Akash Verma
-- **Guard:** `ingestion/tests/unit/test_sink_directory_parents.py`,
-  `ingestion/tests/unit/topology/drive/test_googledrive.py`
+- **Guard:** `ingestion/tests/unit/ingestion/sink/test_sink_directory_parents.py`,
+  `ingestion/tests/unit/ingestion/source/drive/googledrive/test_googledrive.py`
   (`test_nested_folder_goes_out_while_its_parent_waits_in_the_bulk_buffer`)
 - **Related:** #40101, open-metadata/openmetadata-collate#9438
 

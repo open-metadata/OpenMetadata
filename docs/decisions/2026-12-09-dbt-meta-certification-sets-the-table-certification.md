@@ -3,8 +3,8 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-09 (initial); v2 2026-12-11 (filter by declared classification)
 - **Deciders:** Ingestion maintainers
-- **Guard:** `ingestion/tests/unit/test_dbt_certification.py`;
-  `ingestion/tests/integration/ometa/test_ometa_dbt_certification.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/database/dbt/test_dbt_certification.py`;
+  `ingestion/tests/integration/ingestion/ometa/test_ometa_dbt_certification.py`
 - **Related:** [#35322](https://github.com/open-metadata/OpenMetadata/issues/35322),
   ADR:2026-11-20-certification-reads-derive-a-missing-expiry-from-the-validity-period
 

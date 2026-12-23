@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-18 (initial) · v2 2026-12-22 (scope is every create request ingestion encodes)
 - **Deciders:** ingestion maintainers
-- **Guard:** `ingestion/tests/unit/models/test_custom_basemodel_validation.py` (`test_an_encoded_column_name_keeps_its_source_name_as_display_name` and its neighbours)
+- **Guard:** `ingestion/tests/unit/profiler/test_custom_basemodel_validation.py` (`test_an_encoded_column_name_keeps_its_source_name_as_display_name` and its neighbours)
 - **Related:** ADR:2026-11-01-openlineage-fields-resolve-against-stored-columns
 
 ## Context

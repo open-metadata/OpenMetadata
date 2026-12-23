@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-15 (initial)
 - **Deciders:** akashverma0786
-- **Guard:** `ingestion/tests/unit/topology/database/test_unitycatalog_delta_lake.py`; `test_yield_table_records_partition_columns_in_partition_order` in `ingestion/tests/unit/topology/database/test_unity_catalog.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/database/unitycatalog/test_unitycatalog_delta_lake.py`; `test_yield_table_records_partition_columns_in_partition_order` in `ingestion/tests/unit/ingestion/source/database/unitycatalog/test_unity_catalog.py`
 - **Related:** ADR:2026-11-11-athena-partitioned-iceberg-and-delta-keep-table-type
 
 ## Context

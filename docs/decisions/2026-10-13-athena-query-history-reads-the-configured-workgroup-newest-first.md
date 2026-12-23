@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-13 (initial) · v2 2026-11-03 (`workgroup` is optional)
 - **Deciders:** harshsoni2024
-- **Guard:** `ingestion/tests/unit/source/database/athena/test_query_history.py`, `ingestion/tests/unit/source/database/athena/test_connection.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/database/athena/test_query_history.py`, `ingestion/tests/unit/ingestion/source/database/athena/test_connection.py`
 - **Related:** open-metadata/openmetadata-collate#5934
 
 ## Context

@@ -5,7 +5,7 @@
 - **Deciders:** ulixius9
 - **Guard:** `test_temp_lineage_skips_rows_whose_table_lookup_failed` and
   `test_temp_lineage_skips_rows_whose_table_name_does_not_parse` in
-  `ingestion/tests/unit/topology/database/test_snowflake_access_history_lineage.py`
+  `ingestion/tests/unit/ingestion/source/database/snowflake/test_snowflake_access_history_lineage.py`
 - **Related:** open-metadata/OpenMetadata#41183, ADR:2026-12-21-snowflake-temp-views-are-not-stitched-from-base-objects-accessed
 
 ## Context

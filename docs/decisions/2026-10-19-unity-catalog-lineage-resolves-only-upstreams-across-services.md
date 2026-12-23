@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-19 (initial)
 - **Deciders:** Ingestion maintainers (#35756)
-- **Guard:** `TestCrossServiceLineage` in `ingestion/tests/unit/topology/database/test_unity_catalog_lineage.py`
+- **Guard:** `TestCrossServiceLineage` in `ingestion/tests/unit/ingestion/source/database/unitycatalog/test_unity_catalog_lineage.py`
 - **Related:** #35755, #35756
 
 ## Context

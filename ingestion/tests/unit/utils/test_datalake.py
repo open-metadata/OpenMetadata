@@ -295,6 +295,9 @@ class TestParquetDataFrameColumnParser(TestCase):
             SupportedTypes.PARQUET_PARQ,
             SupportedTypes.PARQUET_SNAPPY,
         ]
+        for parquet_type in parquet_types:
+            with self.subTest(parquet_type=parquet_type.value):
+                assert type(DataFrameColumnParser.create(self.df, parquet_type).parser) is ParquetDataFrameColumnParser
         other_types = [typ for typ in SupportedTypes if typ not in parquet_types]
         for other_type in other_types:
             with self.subTest(other_type=other_type.value):
@@ -840,6 +843,11 @@ class TestIcebergDeltaLakeMetadataParsing(TestCase):
         # The standard parser behavior would be different
         # This test ensures we don't break existing JSON Schema parsing
         self.assertIsNotNone(columns)
+        assert [(col.name.root, col.dataType) for col in columns] == [("default", DataType.RECORD)]
+        assert [(child.name.root, child.dataType) for child in columns[0].children] == [
+            ("name", DataType.STRING),
+            ("age", DataType.INT),
+        ]
 
     def test_read_json_object_propagates_raw_data_for_iceberg(self):
         from metadata.readers.dataframe.json import JSONDataFrameReader
@@ -1376,6 +1384,7 @@ class TestSingleObjectJsonFileIngestion:
         for name in ("metrics", "groups", "disabled", "group_map", "saved_queries", "semantic_models", "unit_tests"):
             children = cols[name].children
             assert not children, f"column '{name}' should have no children"
+            assert children == [], f"column '{name}' should have no children"
 
 
 class TestDbtSingleObjectJsonIngestion:

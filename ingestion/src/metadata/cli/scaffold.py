@@ -1547,10 +1547,10 @@ def generate_connector_context(p: ConnectorProfile, root: Path) -> str:  # noqa:
     s.append("Write tests following the patterns in existing connectors:")
     s.append("")
 
-    unit_ref = f"ingestion/tests/unit/topology/{p.service_type}/"
+    unit_ref = f"ingestion/tests/unit/ingestion/source/{p.service_type}/"
     s.append(f"### Unit tests")  # noqa: F541
     s.append(f"- **Reference directory**: `{unit_ref}`")
-    s.append(f"- **Create**: `ingestion/tests/unit/topology/{p.service_type}/test_{p.name}.py`")
+    s.append(f"- **Create**: `ingestion/tests/unit/ingestion/source/{p.service_type}/{p.name}/test_{p.name}.py`")
     s.append("- Pattern: mock config dict, patch `test_connection`/`get_connection`, create source, test methods")
     s.append("")
 
@@ -1560,7 +1560,7 @@ def generate_connector_context(p: ConnectorProfile, root: Path) -> str:  # noqa:
         if p.docker_port:
             s.append(f"- **Container port**: {p.docker_port}")
         s.append(
-            "- **Reference**: `ingestion/tests/integration/mysql/conftest.py` (database) or "
+            "- **Reference**: `ingestion/tests/integration/ingestion/source/database/mysql/conftest.py` (database) or "
             "`ingestion/tests/integration/metabase/conftest.py` (non-database)"
         )
         s.append(f"- Use `testcontainers` to spin up `{p.docker_image}`, create sample data, run ingestion")
@@ -1570,7 +1570,7 @@ def generate_connector_context(p: ConnectorProfile, root: Path) -> str:  # noqa:
     s.append("")
     s.append("```bash")
     s.append("source env/bin/activate")
-    s.append(f"python -m pytest ingestion/tests/unit/topology/{p.service_type}/test_{p.name}.py -v")
+    s.append(f"python -m pytest ingestion/tests/unit/ingestion/source/{p.service_type}/{p.name}/test_{p.name}.py -v")
     s.append("```")
     s.append("")
 

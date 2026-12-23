@@ -44,8 +44,8 @@ def analyze_connector(service_type: str, name: str) -> dict:
         / "openmetadata-service/src/main/resources/json/data/testConnections"
         / service_type
     )
-    unit_test_dir = root / "ingestion/tests/unit/topology" / service_type
-    int_test_dir = root / "ingestion/tests/integration" / name
+    unit_test_dir = root / "ingestion/tests/unit/ingestion/source" / service_type / name
+    int_test_dir = root / "ingestion/tests/integration/ingestion/source" / service_type / name
 
     report = {
         "connector": name,
@@ -111,7 +111,7 @@ def analyze_connector(service_type: str, name: str) -> dict:
     if unit_test_dir.is_dir():
         report["unit_tests"] = sorted(
             str(f.relative_to(root))
-            for f in unit_test_dir.glob(f"test_{name}*")
+            for f in unit_test_dir.rglob("test_*.py")
         )
 
     # Integration tests

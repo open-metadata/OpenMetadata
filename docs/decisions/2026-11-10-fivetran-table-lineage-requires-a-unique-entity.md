@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-10 (initial)
 - **Deciders:** Vamsi-klu
-- **Guard:** `TestFivetranUniqueTableLineage` in `ingestion/tests/unit/topology/pipeline/test_fivetran.py`
+- **Guard:** `TestFivetranUniqueTableLineage` in `ingestion/tests/unit/ingestion/source/pipeline/fivetran/test_fivetran.py`
 - **Related:** https://github.com/open-metadata/OpenMetadata/issues/36948; https://github.com/open-metadata/OpenMetadata/pull/31266
 
 ## Context

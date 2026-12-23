@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-16 (initial)
 - **Deciders:** Vishnu Jain
-- **Guard:** `ingestion/tests/unit/connections/test_test_connections.py` (`test_failed_mandatory_step_raises_with_its_error`, `test_failed_mandatory_step_error_is_capped`)
+- **Guard:** `ingestion/tests/unit/ingestion/connections/test_test_connections.py` (`test_failed_mandatory_step_raises_with_its_error`, `test_failed_mandatory_step_error_is_capped`)
 - **Related:** #40800, #40801, open-metadata/openmetadata-collate#9756
 
 ## Context

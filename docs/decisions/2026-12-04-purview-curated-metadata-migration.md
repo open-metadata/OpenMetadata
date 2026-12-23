@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-04 (initial); v2 2026-12-05 (all writes through the SDK; OpenMetadata keeps only the contract); v3 2026-12-05 (native targets for fields that were flattened); v4 2026-12-05 (critical data elements, Purview-only lineage, data quality rules, data contracts, steward roles, typed attributes); v5 2026-12-10 (term status reported for review, after a real-tenant run); v6 2026-12-11 (per-type include switches, all on by default); v7 2026-12-11 (experts land in an Experts custom property, not in owners); v8 2026-12-11 (known source types match without mapping rules); v9 2026-12-11 (assets match the target services their source belongs to; Purview's own name patterns for SQL Server, Synapse, Snowflake, Databricks, PostgreSQL, MySQL, Oracle, SAP HANA, BigQuery, Power BI, Data Factory and Data Lake Storage); v10 2026-12-11 (the connector moves from Collate into OpenMetadata, so both can run it); v11 2026-12-14 (existing lineage edges keep their details; a Databricks metastore matches only a service pinned to it; dry run checks references against what the run plans; an existing status is kept unless overwriting; what the run holds in memory)
 - **Deciders:** OpenMetadata ingestion maintainers
-- **Guard:** `ingestion/tests/unit/topology/metadata/purview/`
+- **Guard:** `ingestion/tests/unit/ingestion/source/metadata/purview/`
 - **Related:** Microsoft Purview Data Map and Unified Catalog APIs, #40361, ADR:2026-12-10-purview-migration-content-is-gated-per-type-defaulting-on, ADR:2026-12-11-purview-assets-match-by-source-server-before-regex-rules
 
 ## Context

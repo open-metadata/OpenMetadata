@@ -42,6 +42,7 @@ class TableConstraintsHandlerTest(TestCase):
 
         # Should not raise any exceptions
         _table_constraints_handler(source, destination)
+        self.assertEqual(destination.model_dump(), {})
 
     def test_null_table_constraints(self):
         """Test handling when tableConstraints are None"""
@@ -50,6 +51,7 @@ class TableConstraintsHandlerTest(TestCase):
 
         # Should not raise any exceptions
         _table_constraints_handler(source, destination)
+        self.assertIsNone(destination.tableConstraints)
 
     def test_empty_table_constraints(self):
         """Test handling when tableConstraints are empty lists"""

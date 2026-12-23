@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-29 (initial)
 - **Deciders:** Akash Verma
-- **Guard:** `ingestion/tests/unit/connections/test_query_headers.py`
+- **Guard:** `ingestion/tests/unit/ingestion/connections/test_query_headers.py`
   (`test_sql_server_family_connections_dispatch_to_the_inline_header[microsoftfabric]`,
   `test_a_fabric_engine_attaches_the_header`); Collate
   `ingestion-extension/tests/unit/topology/database/test_microsoft_fabric_usage.py::test_statements_the_connector_runs_are_left_out_of_query_history`

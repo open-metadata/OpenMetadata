@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-24 (initial)
 - **Deciders:** ulixius9
-- **Guard:** `ingestion/tests/unit/topology/database/test_bigquery.py` (`test_life_cycle_comes_from_table_object_without_billed_query`, `test_life_cycle_query_stays_dataset_scoped_when_region_resolves`)
+- **Guard:** `ingestion/tests/unit/ingestion/source/database/bigquery/test_bigquery.py` (`test_life_cycle_comes_from_table_object_without_billed_query`, `test_life_cycle_query_stays_dataset_scoped_when_region_resolves`)
 - **Related:** #38207, #38244, #30316, #23337
 
 ## Context

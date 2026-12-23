@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-07 (initial) · v2 2026-11-25 (standalone data models)
 - **Deciders:** Sigma connector maintainers (PR #37297)
-- **Guard:** `ingestion/tests/unit/topology/dashboard/test_sigma.py` (`test_dashboard_project_is_the_workbook_workspace`,
+- **Guard:** `ingestion/tests/unit/ingestion/source/dashboard/sigma/test_sigma.py` (`test_dashboard_project_is_the_workbook_workspace`,
   `test_project_filter_pattern_keeps_or_drops_by_workspace`, `test_workspace_filter_on_standalone_data_models`)
 - **Related:** PR #37297, issue #38477, PR #38616
 

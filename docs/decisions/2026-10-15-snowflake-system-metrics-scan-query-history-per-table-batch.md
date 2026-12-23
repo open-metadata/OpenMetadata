@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-15 (initial) · v2 2026-10-15 (release completed batches) · v3 2026-10-15 (byte budget and per-table fallback) · v4 2026-10-15 (protect active batch history)
 - **Deciders:** TeddyCr
-- **Guard:** `ingestion/tests/unit/metadata/ingestion/source/database/snowflake/profiler/test_batched_system_metrics.py`, `TestFetchTableBatches` in `ingestion/tests/unit/observability/profiler/test_entity_fetcher.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/database/snowflake/profiler/test_batched_system_metrics.py`, `TestFetchTableBatches` in `ingestion/tests/unit/observability/profiler/test_entity_fetcher.py`
 - **Related:** open-metadata/openmetadata-collate#3029
 
 ## Context

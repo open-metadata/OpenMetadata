@@ -25,7 +25,7 @@
 # ingestion/src/metadata/ingestion/source/database/informix/dialect.py: the jar
 # *filename* is the whole of sqlalchemy-jdbcapi's cache-hit test, so a version
 # bump on one side alone silently reinstates the runtime download rather than
-# failing. tests/unit/topology/database/test_informix_dialect.py asserts the two
+# failing. tests/unit/ingestion/source/database/informix/test_informix_dialect.py asserts the two
 # stay in step.
 
 set -euo pipefail

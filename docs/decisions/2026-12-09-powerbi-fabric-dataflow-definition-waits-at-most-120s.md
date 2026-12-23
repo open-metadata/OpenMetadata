@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-09 (initial)
 - **Deciders:** ulixius9
-- **Guard:** `test_fetch_dataflow_definition_gives_up_after_timeout` in `ingestion/tests/unit/topology/dashboard/test_powerbi_client.py`
+- **Guard:** `test_fetch_dataflow_definition_gives_up_after_timeout` in `ingestion/tests/unit/ingestion/source/dashboard/powerbi/test_powerbi_client.py`
 - **Related:** open-metadata/OpenMetadata#40056, `FABRIC_OPERATION_TIMEOUT_SECONDS` in `ingestion/src/metadata/ingestion/source/dashboard/powerbi/client.py`
 
 ## Context

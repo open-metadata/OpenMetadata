@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-07 (initial)
 - **Deciders:** Sigma connector maintainers (PR #37299)
-- **Guard:** `ingestion/tests/unit/topology/dashboard/test_sigma.py` (`test_workbook_badge_becomes_a_sigma_badge_tag`,
+- **Guard:** `ingestion/tests/unit/ingestion/source/dashboard/sigma/test_sigma.py` (`test_workbook_badge_becomes_a_sigma_badge_tag`,
   `test_workbook_without_a_readable_badge_is_ingested_without_tags`, `test_badge_is_not_read_when_tags_are_off`)
 - **Related:** PR #37299
 

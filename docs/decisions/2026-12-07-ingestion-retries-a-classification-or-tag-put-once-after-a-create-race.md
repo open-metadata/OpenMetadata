@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-07 (initial)
 - **Deciders:** Ingestion maintainers
-- **Guard:** `ingestion/tests/unit/ometa/test_create_or_update_conflict.py`
+- **Guard:** `ingestion/tests/unit/ingestion/ometa/test_create_or_update_conflict.py`
 - **Related:** [PR #39949](https://github.com/open-metadata/OpenMetadata/pull/39949); [PR #39770](https://github.com/open-metadata/OpenMetadata/pull/39770) (closed)
 
 ## Context

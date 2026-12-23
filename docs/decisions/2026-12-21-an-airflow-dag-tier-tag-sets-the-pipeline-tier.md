@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-21 (initial)
 - **Deciders:** Airflow connector maintainers
-- **Guard:** `ingestion/tests/unit/topology/pipeline/test_airflow.py` (the `*tier*` tests) and
+- **Guard:** `ingestion/tests/unit/ingestion/source/pipeline/airflow/test_airflow.py` (the `*tier*` tests) and
   `test_airflowapi.py` (`TestDagTierFromApi`)
 - **Related:** ADR:2026-11-02-run-changing-dashboard-custom-properties-are-patched-after-the-dashboard
 

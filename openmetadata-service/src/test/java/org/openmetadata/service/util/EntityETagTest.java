@@ -167,7 +167,7 @@ class EntityETagTest {
     // this string locally, so its exact rendering is a cross-language contract, not an internal
     // detail. Reformatting it breaks conditional writes from every such client — and breaks them
     // silently, into a last-write-wins fallback. The literals below are asserted verbatim in
-    // ingestion/tests/unit/ometa/test_patch_mixin_etag.py; keep the two lists in step.
+    // ingestion/tests/unit/ingestion/ometa/test_patch_mixin_etag.py; keep the two lists in step.
     assertEquals("W/\"0.1\"", EntityETag.generateWeakETag(entity(0.1, 1L)));
     assertEquals("W/\"1.0\"", EntityETag.generateWeakETag(entity(1.0, 1L)));
     assertEquals("W/\"2.3\"", EntityETag.generateWeakETag(entity(2.3, 1L)));

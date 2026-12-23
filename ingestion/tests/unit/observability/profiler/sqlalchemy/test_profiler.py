@@ -50,6 +50,7 @@ from metadata.profiler.interface.sqlalchemy.profiler_interface import (
 )
 from metadata.profiler.metrics.core import MetricTypes, add_props
 from metadata.profiler.metrics.registry import Metrics
+from metadata.profiler.orm.registry import NOT_COMPUTE
 from metadata.profiler.processor.core import MissingMetricException, Profiler
 from metadata.profiler.processor.default import DefaultProfiler
 from metadata.sampler.sqlalchemy.sampler import SQASampler
@@ -254,6 +255,9 @@ class ProfilerTest(TestCase):
         )
 
         assert not profiler.column_results
+        skipped_types = {col.type.__class__.__name__ for col in NotCompute.__table__.columns if col.name != "id"}
+        assert skipped_types == {"NullType", "ARRAY", "JSON", "SQAMap", "SQAStruct"}
+        assert skipped_types <= NOT_COMPUTE
 
     def test__check_profile_and_handle(self):
         """test _check_profile_and_handle returns as expected"""

@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-21 (initial)
 - **Deciders:** Ingestion (OpenMetadata)
-- **Guard:** `ingestion/tests/unit/source/database/test_ddl_reflection_signatures.py`
+- **Guard:** `ingestion/tests/unit/utils/test_ddl_reflection_signatures.py`
 - **Related:** #40893, #41131
 
 ## Context

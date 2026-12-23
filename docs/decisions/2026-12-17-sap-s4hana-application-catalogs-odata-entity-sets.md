@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-17 (initial); v2 2026-12-19 (discovered paths, collisions, V4 relationships)
 - **Deciders:** OpenMetadata ingestion contributors
-- **Guard:** `ingestion/tests/unit/source/database/test_saps4hanaapplication.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/database/saps4hanaapplication/test_saps4hanaapplication.py`
 - **Related:** ADR:2026-11-15-unity-catalog-foreign-keys-to-later-tables-are-patched-after-the-run
 
 ## Context

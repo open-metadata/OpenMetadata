@@ -275,6 +275,7 @@ class TestGetTieredSample:
     def test_returns_static_sampling_config_type(self):
         result = get_tiered_sample(1)
         assert isinstance(result, StaticSamplingConfig)
+        assert result == StaticSamplingConfig(profileSample=100, profileSampleType=ProfileSampleType.PERCENTAGE)
 
 
 class TestBaseGetAssetRowCount:

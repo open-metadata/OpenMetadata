@@ -269,7 +269,7 @@ gh pr create --title "feat(ingestion): Add {Name} {service_type} connector" --bo
 - Capabilities: {list capabilities}
 
 ## Test plan
-- [ ] Unit tests pass (`pytest ingestion/tests/unit/topology/{service_type}/test_{name}.py`)
+- [ ] Unit tests pass (`pytest ingestion/tests/unit/ingestion/source/{service_type}/{name}/test_{name}.py`)
 - [ ] Integration tests pass
 - [ ] Local Docker test: connector appears in UI, test connection passes
 

@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-07 (initial) · v2 2026-12-09 (listing follows the mode Solr reports; no fallback to cores on SolrCloud)
 - **Deciders:** @myacoub91
-- **Guard:** `ingestion/tests/unit/topology/search/test_solr.py` and `ingestion/tests/unit/source/search/solr/test_client.py` (mapping and HTTP-only discovery); the `searchServiceType` enum in `openmetadata-spec/.../searchService.json` (the contract)
+- **Guard:** `ingestion/tests/unit/ingestion/source/search/solr/test_solr.py` and `ingestion/tests/unit/ingestion/source/search/solr/test_client.py` (mapping and HTTP-only discovery); the `searchServiceType` enum in `openmetadata-spec/.../searchService.json` (the contract)
 - **Related:** #35625, PR #38949
 
 ## Context

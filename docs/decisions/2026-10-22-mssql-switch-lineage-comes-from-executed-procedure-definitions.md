@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-22 (initial)
 - **Deciders:** ingestion maintainers
-- **Guard:** `ingestion/tests/unit/topology/database/test_mssql_switch_lineage.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/database/mssql/test_mssql_switch_lineage.py`
 - **Related:** #32616
 
 ## Context

@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-10 (initial) · v2 2026-12-11 (where experts land)
 - **Deciders:** Ingestion maintainers
-- **Guard:** the Purview connector's unit tests for the switches (`ingestion/tests/unit/topology/metadata/purview/test_source.py`, the `switched_off` cases)
+- **Guard:** the Purview connector's unit tests for the switches (`ingestion/tests/unit/ingestion/source/metadata/purview/test_source.py`, the `switched_off` cases)
 - **Related:** #40361
 
 ## Context

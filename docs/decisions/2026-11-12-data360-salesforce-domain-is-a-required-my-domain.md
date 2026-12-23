@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-16 (the pipeline connection refuses `login` and `test` before logging in)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** ingestion/tests/unit/source/database/data360/test_connection.py::test_a_config_without_a_salesforce_domain_is_rejected; ingestion/tests/unit/topology/pipeline/test_data360pipeline_connection.py::test_a_generic_login_domain_is_refused_before_any_call
+- **Guard:** ingestion/tests/unit/source/database/data360/test_connection.py::test_a_config_without_a_salesforce_domain_is_rejected; ingestion/tests/unit/ingestion/source/pipeline/data360pipeline/test_data360pipeline_connection.py::test_a_generic_login_domain_is_refused_before_any_call
 - **Related:** [#37626](https://github.com/open-metadata/OpenMetadata/issues/37626); [#37627](https://github.com/open-metadata/OpenMetadata/pull/37627)
 
 ## Context

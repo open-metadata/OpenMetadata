@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-20 (initial)
 - **Deciders:** Omni connector maintainers
-- **Guard:** `ingestion/tests/unit/topology/dashboard/test_omni.py` (`test_parse_model_yaml_semantic_view_topic`,
+- **Guard:** `ingestion/tests/unit/ingestion/source/dashboard/omni/test_omni.py` (`test_parse_model_yaml_semantic_view_topic`,
   `test_parse_model_yaml_standalone_view_wins_over_inline_view`,
   `test_parse_model_yaml_inline_override_without_table_is_not_a_data_model`,
   `test_parse_model_yaml_inline_view_shared_by_two_topics_is_one_data_model`,

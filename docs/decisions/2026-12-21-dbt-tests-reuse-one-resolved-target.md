@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-21 (initial)
 - **Deciders:** Ingestion maintainers
-- **Guard:** `TestDbtTestOnMissingColumn` in `ingestion/tests/unit/test_dbt.py`
+- **Guard:** `TestDbtTestOnMissingColumn` in `ingestion/tests/unit/ingestion/source/database/dbt/test_dbt.py`
 - **Related:** #39871, #40796, #41254; ADR:2026-10-27-nested-column-dq-tests-address-nested-paths; ADR:2026-11-29-a-test-case-entity-link-carries-its-column-path-verbatim
 
 ## Context

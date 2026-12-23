@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-12 (initial)
 - **Deciders:** harshsoni2024
-- **Guard:** `TestAthenaHiveViewDefinitionWarning` in `ingestion/tests/unit/topology/database/test_athena.py`
+- **Guard:** `TestAthenaHiveViewDefinitionWarning` in `ingestion/tests/unit/ingestion/source/database/athena/test_athena.py`
 - **Related:** [collate#5938](https://github.com/open-metadata/openmetadata-collate/issues/5938)
 
 ## Context

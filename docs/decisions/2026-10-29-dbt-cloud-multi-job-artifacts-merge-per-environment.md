@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-29 (initial)
 - **Deciders:** ulixius9
-- **Guard:** `ingestion/tests/unit/test_dbt_config_errors.py::TestDbtCloudMultipleJobs`
+- **Guard:** `ingestion/tests/unit/ingestion/source/database/dbt/test_dbt_config_errors.py::TestDbtCloudMultipleJobs`
 - **Related:** #22769
 
 ## Context

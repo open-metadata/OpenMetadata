@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-22 (initial)
 - **Deciders:** ulixius9
-- **Guard:** `test_doris_engine_does_not_need_mysqlclient` (`ingestion/tests/unit/source/database/doris/test_connection.py`); the `mariadb_left` purge check in `ingestion/operators/docker/Dockerfile{,.ci}`
+- **Guard:** `test_doris_engine_does_not_need_mysqlclient` (`ingestion/tests/unit/ingestion/source/database/doris/test_connection.py`); the `mariadb_left` purge check in `ingestion/operators/docker/Dockerfile{,.ci}`
 - **Related:** (this PR)
 
 ## Context

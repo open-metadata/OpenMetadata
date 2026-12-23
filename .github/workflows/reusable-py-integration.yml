@@ -51,12 +51,12 @@ jobs:
         # Keep shard-3 ignores paired with the explicit paths in shards 1 and 2.
         shard:
           - name: shard-1
-            nox-args: tests/integration/automations tests/integration/data_quality tests/integration/mysql tests/integration/postgres tests/integration/powerbi tests/integration/sas tests/integration/superset
+            nox-args: tests/integration/automations tests/integration/data_quality tests/integration/ingestion/source/database/mysql tests/integration/ingestion/source/database/postgres tests/integration/ingestion/source/dashboard/powerbi tests/integration/ingestion/source/database/sas tests/integration/ingestion/source/dashboard/superset
           - name: shard-2
             needs-disk: true
-            nox-args: tests/integration/alationsink tests/integration/auto_classification tests/integration/datalake tests/integration/profiler tests/integration/sources tests/integration/sql_server tests/integration/ssrs
+            nox-args: tests/integration/ingestion/source/metadata/alationsink tests/integration/auto_classification tests/integration/ingestion/source/database/datalake tests/integration/profiler tests/integration/ingestion/source/database/exasol tests/integration/ingestion/source/mlmodel/mlflow tests/integration/ingestion/source/database/mssql tests/integration/ingestion/source/dashboard/ssrs
           - name: shard-3
-            nox-args: --ignore=tests/integration/automations --ignore=tests/integration/data_quality --ignore=tests/integration/mysql --ignore=tests/integration/postgres --ignore=tests/integration/powerbi --ignore=tests/integration/sas --ignore=tests/integration/superset --ignore=tests/integration/alationsink --ignore=tests/integration/auto_classification --ignore=tests/integration/datalake --ignore=tests/integration/profiler --ignore=tests/integration/sources --ignore=tests/integration/sql_server --ignore=tests/integration/ssrs
+            nox-args: --ignore=tests/integration/automations --ignore=tests/integration/data_quality --ignore=tests/integration/ingestion/source/database/mysql --ignore=tests/integration/ingestion/source/database/postgres --ignore=tests/integration/ingestion/source/dashboard/powerbi --ignore=tests/integration/ingestion/source/database/sas --ignore=tests/integration/ingestion/source/dashboard/superset --ignore=tests/integration/ingestion/source/metadata/alationsink --ignore=tests/integration/auto_classification --ignore=tests/integration/ingestion/source/database/datalake --ignore=tests/integration/profiler --ignore=tests/integration/ingestion/source/database/exasol --ignore=tests/integration/ingestion/source/mlmodel/mlflow --ignore=tests/integration/ingestion/source/database/mssql --ignore=tests/integration/ingestion/source/dashboard/ssrs
     steps:
       # TODO: Measure shard 1/3 disk usage before limiting this cleanup to shard 2.
       - name: Free Disk Space (Ubuntu)

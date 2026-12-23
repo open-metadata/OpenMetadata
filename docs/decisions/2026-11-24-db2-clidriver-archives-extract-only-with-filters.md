@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-24 (initial)
 - **Deciders:** harshsoni2024
-- **Guard:** `ingestion/tests/unit/source/database/db2/test_clidriver.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/database/db2/test_clidriver.py`
   (`test_zip_archive_with_escaping_entry_keeps_bundled_driver`,
   `test_tar_archive_with_escaping_member_keeps_bundled_driver`,
   `test_tar_archive_is_refused_without_extraction_filters`)

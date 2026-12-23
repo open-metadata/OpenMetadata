@@ -7,7 +7,7 @@
   `test_report_url_is_built_from_the_one_pages_call`, `test_failed_pages_read_keeps_the_report_stored_charts`,
   `test_report_whose_charts_cannot_be_read_is_left_as_stored` and
   `test_report_without_pages_lets_its_stored_charts_go` in
-  `ingestion/tests/unit/topology/dashboard/test_powerbi_report_pages.py`
+  `ingestion/tests/unit/ingestion/source/dashboard/powerbi/test_powerbi_report_pages.py`
 - **Related:** issue #35965
 
 ## Context
