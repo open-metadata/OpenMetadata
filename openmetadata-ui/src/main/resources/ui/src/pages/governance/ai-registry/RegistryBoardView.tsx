@@ -177,7 +177,7 @@ export default function RegistryBoardView({
           <section
             aria-label={`${label}, ${bucket.length}`}
             className={classNames(
-              'tw:flex tw:max-h-[calc(100vh-18rem)] tw:w-90 tw:shrink-0 tw:flex-col tw:overflow-hidden',
+              'tw:flex tw:min-h-0 tw:w-90 tw:shrink-0 tw:flex-col tw:overflow-hidden',
               COLUMN_SURFACE
             )}
             key={status || 'none'}>
