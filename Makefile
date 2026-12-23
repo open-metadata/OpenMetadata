@@ -306,6 +306,16 @@ build-ingestion-slim-local:  ## Builds the SLIM ingestion DEV docker operator wi
 	$(MAKE) install_dev generate
 	docker build -f ingestion/operators/docker/Dockerfile.ci . -t openmetadata/ingestion-base-slim:local --build-arg INGESTION_DEPENDENCY=slim
 
+.PHONY: release_python_packages
+release_python_packages:  ## Build and check both Python release distributions
+	UV_NO_BUILD=1 $(MAKE) generate ARGS=--python-only
+	$(PYTHON) scripts/python_release.py build ingestion --out-dir ingestion/dist
+	$(PYTHON) scripts/python_release.py build openmetadata-airflow-apis --out-dir openmetadata-airflow-apis/dist
+	versions=$$("$(NOX_BOOTSTRAP)/bin/python" scripts/python_ci.py versions --csv) && \
+		$(PYTHON) scripts/python_release.py check --sdk-versions "$$versions"
+	$(PYTHON) scripts/python_release.py check --sdist
+	$(PYTHON) scripts/python_release.py check-metadata
+
 #Upgrade release automation scripts below
 .PHONY: update_all
 update_all:  ## To update all the release related files run make update_all RELEASE_VERSION=2.2.2

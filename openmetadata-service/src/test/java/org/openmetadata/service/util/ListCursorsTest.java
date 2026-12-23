@@ -45,6 +45,23 @@ class ListCursorsTest {
   }
 
   @Test
+  void aListingThatSealsRefusesACursorItDidNotSeal() {
+    final String sealed = ListCursors.seal(CURSOR);
+
+    assertEquals(CURSOR, ListCursors.unsealIssued(sealed));
+    assertNull(ListCursors.unsealIssued(null));
+    assertEquals("", ListCursors.unsealIssued(""));
+    assertThrows(IllegalArgumentException.class, () -> ListCursors.unsealIssued(CURSOR));
+  }
+
+  @Test
+  void withNoKeyAPlainCursorIsTakenAsItIs() {
+    Fernet.getInstance().setFernetKey((String) null);
+
+    assertEquals(CURSOR, ListCursors.unsealIssued(CURSOR));
+  }
+
+  @Test
   void aTamperedCursorIsRefused() {
     String sealed = ListCursors.seal(CURSOR);
     assertThrows(

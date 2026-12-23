@@ -2,8 +2,10 @@ package org.openmetadata.service.jdbi3;
 
 import static java.util.stream.Collectors.joining;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -11,7 +13,9 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.openmetadata.service.Entity.TEST_CASE;
@@ -39,6 +43,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventHandler;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.util.EntityUtil;
 
 class TestSuiteRepositoryTest {
 
@@ -252,6 +257,55 @@ class TestSuiteRepositoryTest {
       Entity.setCollectionDAO(null);
       Entity.cleanup();
     }
+  }
+
+  /**
+   * A reconcile page reads suites for their owners and domains. The test cases of a suite, which
+   * can number thousands, are loaded only for a caller that asks for them.
+   */
+  @Test
+  void aBulkReadOfOwnersAndDomainsDoesNotLoadTheTestCases() {
+    final CollectionDAO.EntityRelationshipDAO relationships =
+        mock(CollectionDAO.EntityRelationshipDAO.class);
+
+    final List<TestSuite> read = bulkRead(relationships, Set.of("owners", "domains"));
+
+    verify(relationships, never()).findToBatch(anyList(), anyInt(), anyString(), anyString());
+    assertNull(read.getFirst().getTests());
+  }
+
+  @Test
+  void aBulkReadThatAsksForTestsLoadsThemAndNeverLeavesThemNull() {
+    final CollectionDAO.EntityRelationshipDAO relationships =
+        mock(CollectionDAO.EntityRelationshipDAO.class);
+
+    final List<TestSuite> read = bulkRead(relationships, Set.of("tests"));
+
+    verify(relationships).findToBatch(anyList(), anyInt(), eq(Entity.TEST_SUITE), eq(TEST_CASE));
+    assertEquals(List.of(), read.getFirst().getTests());
+  }
+
+  private static List<TestSuite> bulkRead(
+      final CollectionDAO.EntityRelationshipDAO relationships, final Set<String> fieldNames) {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    when(collectionDAO.relationshipDAO()).thenReturn(relationships);
+    Entity.setCollectionDAO(collectionDAO);
+    final List<TestSuite> suites =
+        List.of(
+            new TestSuite()
+                .withId(UUID.randomUUID())
+                .withName("suite")
+                .withFullyQualifiedName("suite")
+                .withBasic(false));
+    try {
+      final TestSuiteRepository repository = spy(new TestSuiteRepository());
+      doNothing().when(repository).fetchAndSetFields(anyList(), any());
+      repository.setFieldsInBulk(new EntityUtil.Fields(fieldNames), suites);
+    } finally {
+      Entity.setCollectionDAO(null);
+      Entity.cleanup();
+    }
+    return suites;
   }
 
   private static final class RecordingHandler implements EntityLifecycleEventHandler {
