@@ -27,7 +27,7 @@ import {
   editDescriptionAndAccept,
   openEntityDescriptionTaskDrawer,
   openEntityTasksTab,
-  openFieldDescriptionTaskDrawer,
+  openFieldTaskDrawer,
   openTaskDetails,
 } from '../../utils/taskWorkflow';
 
@@ -203,7 +203,7 @@ test.describe.serial(
 
       await requesterUser.signIn(page);
       await table.visitEntityPage(page);
-      await openFieldDescriptionTaskDrawer(page, {
+      await openFieldTaskDrawer(page, {
         parentFqn: table.entityResponseData.fullyQualifiedName,
         fieldPath: columnPath,
       });
@@ -262,7 +262,7 @@ test.describe.serial(
 
       await requesterUser.signIn(page);
       await topic.visitEntityPage(page);
-      await openFieldDescriptionTaskDrawer(page, {
+      await openFieldTaskDrawer(page, {
         parentFqn: topic.entityResponseData.fullyQualifiedName,
         fieldPath: topicFieldPath,
       });
@@ -316,7 +316,7 @@ test.describe.serial(
 
       await requesterUser.signIn(page);
       await apiEndpoint.visitEntityPage(page);
-      await openFieldDescriptionTaskDrawer(page, {
+      await openFieldTaskDrawer(page, {
         parentFqn: `${apiEndpoint.entityResponseData.fullyQualifiedName}.requestSchema`,
         fieldPath: requestFieldPath,
       });
@@ -371,7 +371,7 @@ test.describe.serial(
 
       await requesterUser.signIn(page);
       await apiEndpoint.visitEntityPage(page);
-      await openFieldDescriptionTaskDrawer(page, {
+      await openFieldTaskDrawer(page, {
         parentFqn: `${apiEndpoint.entityResponseData.fullyQualifiedName}.responseSchema`,
         fieldPath: responseFieldPath,
         schemaView: 'Response',
@@ -426,7 +426,7 @@ test.describe.serial(
 
       await requesterUser.signIn(page);
       await apiEndpoint.visitEntityPage(page);
-      await openFieldDescriptionTaskDrawer(page, {
+      await openFieldTaskDrawer(page, {
         parentFqn: `${apiEndpoint.entityResponseData.fullyQualifiedName}.requestSchema`,
         fieldPath: requestFieldPath,
       });
@@ -497,7 +497,7 @@ test.describe.serial(
 
       await requesterUser.signIn(page);
       await container.visitEntityPage(page);
-      await openFieldDescriptionTaskDrawer(page, {
+      await openFieldTaskDrawer(page, {
         parentFqn: container.entityResponseData.fullyQualifiedName,
         fieldPath: containerColumnName,
       });

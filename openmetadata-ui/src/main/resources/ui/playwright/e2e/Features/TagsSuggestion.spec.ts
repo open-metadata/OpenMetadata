@@ -35,13 +35,13 @@ import { performAdminLogin } from '../../utils/admin';
 import { getApiContext } from '../../utils/common';
 import {
   addCommentToTask,
-  buildTaskRoute,
   closeTaskFromDetails,
-  createTagTaskFromForm,
+  createTagTaskFromDrawer,
   editTagsAndAccept,
+  openEntityTagsTaskDrawer,
   openEntityTasksTab,
+  openFieldTaskDrawer,
   openTaskDetails,
-  openTaskForm,
 } from '../../utils/taskWorkflow';
 
 let requesterUser: UserClass;
@@ -161,16 +161,10 @@ describeTagTaskWorkflowsInParallel(
       browser,
     }) => {
       await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'request-tags',
-          entityType: 'table',
-          fqn: table.entityResponseData.fullyQualifiedName,
-        })
-      );
+      await table.visitEntityPage(page);
+      await openEntityTagsTaskDrawer(page);
 
-      const task = await createTagTaskFromForm({
+      const task = await createTagTaskFromDrawer({
         page,
         assigneeName: reviewerUser.responseData.name,
       });
@@ -216,22 +210,17 @@ describeTagTaskWorkflowsInParallel(
       const columnPath = table.entityLinkColumnsName[0];
 
       await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'update-tags',
-          entityType: 'table',
-          fqn: table.entityResponseData.fullyQualifiedName,
-          field: 'columns',
-          value: columnPath,
-        })
-      );
+      await table.visitEntityPage(page);
+      await openFieldTaskDrawer(page, {
+        parentFqn: table.entityResponseData.fullyQualifiedName,
+        fieldPath: columnPath,
+        field: 'tags',
+      });
 
-      const task = await createTagTaskFromForm({
+      const task = await createTagTaskFromDrawer({
         page,
         assigneeName: reviewerUser.responseData.name,
-        searchText: 'PII.Sensitive',
-        tagTestId: 'tag-PII.Sensitive',
+        tagFqn: 'PII.Sensitive',
       });
       createdTaskIds.push(task.id);
 
@@ -283,18 +272,14 @@ describeTagTaskWorkflowsInParallel(
       ].join('.');
 
       await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'request-tags',
-          entityType: 'topic',
-          fqn: topic.entityResponseData.fullyQualifiedName,
-          field: 'messageSchema.schemaFields',
-          value: topicFieldPath,
-        })
-      );
+      await topic.visitEntityPage(page);
+      await openFieldTaskDrawer(page, {
+        parentFqn: topic.entityResponseData.fullyQualifiedName,
+        fieldPath: topicFieldPath,
+        field: 'tags',
+      });
 
-      const task = await createTagTaskFromForm({
+      const task = await createTagTaskFromDrawer({
         page,
         assigneeName: reviewerUser.responseData.name,
       });
@@ -344,18 +329,14 @@ describeTagTaskWorkflowsInParallel(
       const requestFieldPath = 'default.name.last_name';
 
       await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'request-tags',
-          entityType: 'apiEndpoint',
-          fqn: apiEndpoint.entityResponseData.fullyQualifiedName,
-          field: 'requestSchema.schemaFields',
-          value: requestFieldPath,
-        })
-      );
+      await apiEndpoint.visitEntityPage(page);
+      await openFieldTaskDrawer(page, {
+        parentFqn: `${apiEndpoint.entityResponseData.fullyQualifiedName}.requestSchema`,
+        fieldPath: requestFieldPath,
+        field: 'tags',
+      });
 
-      const task = await createTagTaskFromForm({
+      const task = await createTagTaskFromDrawer({
         page,
         assigneeName: reviewerUser.responseData.name,
       });
@@ -405,22 +386,18 @@ describeTagTaskWorkflowsInParallel(
       const responseFieldPath = 'default.name.first_name';
 
       await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'update-tags',
-          entityType: 'apiEndpoint',
-          fqn: apiEndpoint.entityResponseData.fullyQualifiedName,
-          field: 'responseSchema.schemaFields',
-          value: responseFieldPath,
-        })
-      );
+      await apiEndpoint.visitEntityPage(page);
+      await openFieldTaskDrawer(page, {
+        parentFqn: `${apiEndpoint.entityResponseData.fullyQualifiedName}.responseSchema`,
+        fieldPath: responseFieldPath,
+        schemaView: 'Response',
+        field: 'tags',
+      });
 
-      const task = await createTagTaskFromForm({
+      const task = await createTagTaskFromDrawer({
         page,
         assigneeName: reviewerUser.responseData.name,
-        searchText: 'PII.Sensitive',
-        tagTestId: 'tag-PII.Sensitive',
+        tagFqn: 'PII.Sensitive',
       });
       createdTaskIds.push(task.id);
 
@@ -468,18 +445,14 @@ describeTagTaskWorkflowsInParallel(
       const requestFieldPath = 'default.club_name';
 
       await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'request-tags',
-          entityType: 'apiEndpoint',
-          fqn: apiEndpoint.entityResponseData.fullyQualifiedName,
-          field: 'requestSchema.schemaFields',
-          value: requestFieldPath,
-        })
-      );
+      await apiEndpoint.visitEntityPage(page);
+      await openFieldTaskDrawer(page, {
+        parentFqn: `${apiEndpoint.entityResponseData.fullyQualifiedName}.requestSchema`,
+        fieldPath: requestFieldPath,
+        field: 'tags',
+      });
 
-      const task = await createTagTaskFromForm({
+      const task = await createTagTaskFromDrawer({
         page,
         assigneeName: reviewerUser.responseData.name,
       });
@@ -541,22 +514,17 @@ describeTagTaskWorkflowsInParallel(
         container.entityResponseData.dataModel?.columns?.[0].name ?? '';
 
       await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'update-tags',
-          entityType: 'container',
-          fqn: container.entityResponseData.fullyQualifiedName,
-          field: 'dataModel.columns',
-          value: containerColumnName,
-        })
-      );
+      await container.visitEntityPage(page);
+      await openFieldTaskDrawer(page, {
+        parentFqn: container.entityResponseData.fullyQualifiedName,
+        fieldPath: containerColumnName,
+        field: 'tags',
+      });
 
-      const task = await createTagTaskFromForm({
+      const task = await createTagTaskFromDrawer({
         page,
         assigneeName: reviewerUser.responseData.name,
-        searchText: 'PII.Sensitive',
-        tagTestId: 'tag-PII.Sensitive',
+        tagFqn: 'PII.Sensitive',
       });
       createdTaskIds.push(task.id);
 

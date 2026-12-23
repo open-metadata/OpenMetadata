@@ -130,7 +130,7 @@ describe('getTaskStatTiles', () => {
       ]);
     });
 
-    // RequestTagPage always sends currentTags: [], so an empty payload is no
+    // A tag request always sends currentTags: [], so an empty payload is no
     // proof the asset is untagged; its own tags are, tier aside.
     it('counts an asset-level request from the asset, tier excluded', () => {
       const entity = {

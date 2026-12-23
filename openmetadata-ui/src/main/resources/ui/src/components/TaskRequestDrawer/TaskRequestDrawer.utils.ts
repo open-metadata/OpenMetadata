@@ -16,16 +16,26 @@ import { ReactNode } from 'react';
 import { FQN_SEPARATOR_CHAR } from '../../constants/char.constants';
 import { EntityField } from '../../constants/Feeds.constants';
 import { EntityType } from '../../enums/entity.enum';
+import { Chart } from '../../generated/entity/data/chart';
 import { Glossary } from '../../generated/entity/data/glossary';
+import { TagLabel, TagSource } from '../../generated/type/tagLabel';
 import { EntityData, Option } from '../../pages/TasksPage/TasksPage.interface';
 import { JsonSchemaObject } from '../../rest/taskFormSchemasAPI';
-import { getReadableText } from '../../utils/BlockEditorPureUtils';
+import { TaskPayload } from '../../rest/tasksAPI';
+import {
+  getReadableText,
+  isDescriptionContentEmpty,
+} from '../../utils/BlockEditorPureUtils';
 import { getEntityIcon } from '../../utils/EntityIconUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
 import { t } from '../../utils/i18next/LocalUtil';
+import { isCertificationTag, isTierTag } from '../../utils/TablePureUtils';
 import { getBreadCrumbList } from '../../utils/TaskEntityFetchUtils';
-import { getTaskFieldNames } from '../../utils/TaskFieldPathUtils';
+import {
+  buildTaskFieldPath,
+  getTaskFieldNames,
+} from '../../utils/TaskFieldPathUtils';
 import {
   getColumnObjectByPath,
   getTaskAssignee,
@@ -37,22 +47,54 @@ import {
 } from '../../utils/TaskFormSchemaUtils';
 import {
   DescriptionChange,
+  TagChange,
   TaskAssigneeDefaultSource,
+  TaskRequestFormValues,
+  TaskRequestKind,
+  TaskRequestMode,
   TaskRequestTarget,
+  TaskTargetValues,
 } from './TaskRequestDrawer.interface';
 
 const TARGET_PATH_SEPARATOR = ' · ';
 const HIDDEN_WIDGET = 'hidden';
 
-const DEFAULT_DESCRIPTION_PAYLOAD_FIELDS: Required<
-  Pick<
-    EditablePayloadConfig,
-    'fieldPathField' | 'currentValueField' | 'editedValueField'
-  >
-> = {
+type PayloadFieldNames<K extends keyof EditablePayloadConfig> = Required<
+  Pick<EditablePayloadConfig, K>
+>;
+
+type DescriptionPayloadFields = PayloadFieldNames<
+  'fieldPathField' | 'currentValueField' | 'editedValueField'
+>;
+
+type TagPayloadFields = PayloadFieldNames<
+  'fieldPathField' | 'currentTagsField' | 'addTagsField' | 'removeTagsField'
+>;
+
+const DEFAULT_DESCRIPTION_PAYLOAD_FIELDS: DescriptionPayloadFields = {
   fieldPathField: 'fieldPath',
   currentValueField: 'currentDescription',
   editedValueField: 'newDescription',
+};
+
+const DEFAULT_TAG_PAYLOAD_FIELDS: TagPayloadFields = {
+  fieldPathField: 'fieldPath',
+  currentTagsField: 'currentTags',
+  addTagsField: 'tagsToAdd',
+  removeTagsField: 'tagsToRemove',
+};
+
+const DEFAULT_PAYLOAD_FIELDS: Record<
+  TaskRequestKind,
+  DescriptionPayloadFields | TagPayloadFields
+> = {
+  [TaskRequestKind.Description]: DEFAULT_DESCRIPTION_PAYLOAD_FIELDS,
+  [TaskRequestKind.Tags]: DEFAULT_TAG_PAYLOAD_FIELDS,
+};
+
+const TAG_OPERATION: Record<TaskRequestMode, string> = {
+  [TaskRequestMode.Request]: 'Add',
+  [TaskRequestMode.Update]: 'Replace',
 };
 
 export interface TaskTargetSummary {
@@ -90,24 +132,45 @@ export const getTaskTargetSummary = (
   };
 };
 
-export const getTargetDescription = (
+export const getTargetValues = (
   target: TaskRequestTarget,
-  entityData: EntityData
-): string => {
+  entityData: EntityData,
+  chartData?: Chart[]
+): TaskTargetValues => {
   const fieldNames = getTargetFieldNames(target);
+  const values = isEmpty(fieldNames)
+    ? entityData
+    : getColumnObjectByPath(
+        fieldNames,
+        getTaskFieldColumns(target.entityType, entityData, target.field),
+        target.entityType,
+        chartData
+      );
 
-  if (isEmpty(fieldNames)) {
-    return entityData.description ?? '';
-  }
-
-  return (
-    getColumnObjectByPath(
-      fieldNames,
-      getTaskFieldColumns(target.entityType, entityData, target.field),
-      target.entityType
-    ).description ?? ''
-  );
+  return {
+    description: values.description ?? '',
+    tags: values.tags ?? [],
+  };
 };
+
+/** A dashboard chart's tags come from the chart, fetched after the dashboard. */
+export const needsChartData = ({
+  kind,
+  entityType,
+  field,
+}: TaskRequestTarget) =>
+  kind === TaskRequestKind.Tags &&
+  Boolean(field) &&
+  entityType === EntityType.DASHBOARD;
+
+export const getInitialFormValues = (
+  mode: TaskRequestMode,
+  current: TaskTargetValues,
+  assignees: Option[]
+): TaskRequestFormValues =>
+  mode === TaskRequestMode.Update
+    ? { assignees, newDescription: current.description, tags: current.tags }
+    : { assignees, newDescription: '', tags: [] };
 
 export const getDefaultTaskAssignees = (
   entityData: EntityData,
@@ -130,18 +193,34 @@ export const getDefaultTaskAssignees = (
   };
 };
 
-export const getDescriptionPayloadFields = (uiSchema?: JsonSchemaObject) => ({
+const getDescriptionPayloadFields = (
+  uiSchema?: JsonSchemaObject
+): DescriptionPayloadFields => ({
   ...DEFAULT_DESCRIPTION_PAYLOAD_FIELDS,
   ...getEditablePayloadConfig(uiSchema),
 });
 
-export const hideDescriptionPayloadFields = (
+const getTagPayloadFields = (
+  uiSchema?: JsonSchemaObject
+): TagPayloadFields => ({
+  ...DEFAULT_TAG_PAYLOAD_FIELDS,
+  ...getEditablePayloadConfig(uiSchema),
+});
+
+export const hideTaskPayloadFields = (
+  kind: TaskRequestKind,
   uiSchema?: JsonSchemaObject
 ): JsonSchemaObject => {
-  const { fieldPathField, currentValueField, editedValueField } =
-    getDescriptionPayloadFields(uiSchema);
+  const editableFields = Object.keys(DEFAULT_PAYLOAD_FIELDS[kind]) as Array<
+    keyof EditablePayloadConfig
+  >;
+  const fieldNames = {
+    ...DEFAULT_PAYLOAD_FIELDS[kind],
+    ...getEditablePayloadConfig(uiSchema),
+  };
 
-  return [fieldPathField, currentValueField, editedValueField]
+  return editableFields
+    .map((key) => fieldNames[key])
     .filter(isString)
     .reduce<JsonSchemaObject>(
       (acc, fieldName) => ({
@@ -198,3 +277,94 @@ export const hasVisiblePayloadFields = (
       (uiSchema?.[fieldName] as JsonSchemaObject | undefined)?.['ui:widget'] !==
       HIDDEN_WIDGET
   );
+
+/** Tier and certification have their own controls, and glossary terms their own picker. */
+export const isEditableTaskTag = (tag: TagLabel) =>
+  tag.source === TagSource.Classification &&
+  !isTierTag(tag.tagFQN) &&
+  !isCertificationTag(tag.tagFQN);
+
+export const getTagChange = (
+  current: TagLabel[],
+  proposed: TagLabel[]
+): TagChange => {
+  const currentFqns = new Set(current.map((tag) => tag.tagFQN));
+  const proposedFqns = new Set(proposed.map((tag) => tag.tagFQN));
+
+  return {
+    added: proposed.filter((tag) => !currentFqns.has(tag.tagFQN)),
+    removed: current.filter((tag) => !proposedFqns.has(tag.tagFQN)),
+  };
+};
+
+export const isTagChanged = ({ added, removed }: TagChange) =>
+  !isEmpty(added) || !isEmpty(removed);
+
+interface TaskPayloadInput {
+  target: TaskRequestTarget;
+  current: TaskTargetValues;
+  proposed: Pick<TaskTargetValues, 'tags'> & { newDescription: string };
+  uiSchema?: JsonSchemaObject;
+}
+
+const buildDescriptionPayload = ({
+  target,
+  current,
+  proposed,
+  uiSchema,
+}: TaskPayloadInput): TaskPayload => {
+  const fields = getDescriptionPayloadFields(uiSchema);
+
+  return {
+    [fields.fieldPathField]: buildTaskFieldPath(
+      target.field,
+      target.value,
+      'description'
+    ),
+    [fields.currentValueField]: current.description,
+    [fields.editedValueField]: isDescriptionContentEmpty(
+      proposed.newDescription
+    )
+      ? ''
+      : proposed.newDescription,
+  };
+};
+
+/**
+ * A request starts from no tags and adds the suggestions. An update proposes
+ * the field's whole tag set, so it carries every current tag and what changed.
+ */
+const buildTagPayload = ({
+  target,
+  current,
+  proposed,
+  uiSchema,
+}: TaskPayloadInput): TaskPayload => {
+  const fields = getTagPayloadFields(uiSchema);
+  const currentTags =
+    target.mode === TaskRequestMode.Update ? current.tags : [];
+  const { added, removed } = getTagChange(currentTags, proposed.tags);
+
+  return {
+    [fields.fieldPathField]: buildTaskFieldPath(
+      target.field,
+      target.value,
+      'tags'
+    ),
+    [fields.currentTagsField]: currentTags,
+    [fields.addTagsField]: added,
+    [fields.removeTagsField]: removed,
+    operation: TAG_OPERATION[target.mode],
+  };
+};
+
+const TASK_PAYLOAD_BUILDERS: Record<
+  TaskRequestKind,
+  (input: TaskPayloadInput) => TaskPayload
+> = {
+  [TaskRequestKind.Description]: buildDescriptionPayload,
+  [TaskRequestKind.Tags]: buildTagPayload,
+};
+
+export const buildTaskRequestPayload = (input: TaskPayloadInput) =>
+  TASK_PAYLOAD_BUILDERS[input.target.kind](input);

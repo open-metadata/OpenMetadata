@@ -14,6 +14,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen } from '@testing-library/react';
 import { EntityField } from '../../constants/Feeds.constants';
 import { EntityType } from '../../enums/entity.enum';
+import { TagLabel, TagSource } from '../../generated/type/tagLabel';
 import { Option } from '../../pages/TasksPage/TasksPage.interface';
 import {
   createTask,
@@ -23,6 +24,7 @@ import {
 } from '../../rest/tasksAPI';
 import { renderWithQueryClient } from '../../test/unit/test-utils';
 import { getEntityTaskCountsQueryKey } from '../../utils/FeedUtilsPure';
+import { getResolvedTaskFormSchema } from '../../utils/TaskFormSchemaUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import TaskRequestDrawer from './TaskRequestDrawer';
 import {
@@ -30,6 +32,13 @@ import {
   TaskRequestMode,
   TaskRequestTarget,
 } from './TaskRequestDrawer.interface';
+
+const PII = { tagFQN: 'PII.Sensitive', source: TagSource.Classification };
+const TIER = { tagFQN: 'Tier.Tier1', source: TagSource.Classification };
+const PERSONAL = {
+  tagFQN: 'PersonalData.Personal',
+  source: TagSource.Classification,
+};
 
 const mockTable = {
   id: 'table-id',
@@ -40,7 +49,9 @@ const mockTable = {
     { id: 'owner-id', type: 'user', name: 'aaron', displayName: 'Aaron' },
     { id: 'me', type: 'user', name: 'admin', displayName: 'Admin' },
   ],
-  columns: [{ name: 'customer_id', description: 'Customer key' }],
+  columns: [
+    { name: 'customer_id', description: 'Customer key', tags: [PII, TIER] },
+  ],
 };
 
 jest.mock('../../utils/TaskEntityFetchUtils', () => ({
@@ -53,19 +64,19 @@ jest.mock('../../utils/TaskEntityFetchUtils', () => ({
 
 jest.mock('../../utils/TaskFormSchemaUtils', () => ({
   ...jest.requireActual('../../utils/TaskFormSchemaUtils'),
-  getResolvedTaskFormSchema: jest.fn().mockResolvedValue({
-    name: 'DescriptionUpdate',
-    taskType: 'DescriptionUpdate',
-    formSchema: {
-      properties: {
-        fieldPath: { type: 'string' },
-        currentDescription: { type: 'string' },
-        newDescription: { type: 'string' },
-        source: { type: 'string', default: 'User' },
+  getResolvedTaskFormSchema: jest.fn((taskType: string) =>
+    Promise.resolve({
+      name: taskType,
+      taskType,
+      formSchema: {
+        properties: {
+          fieldPath: { type: 'string' },
+          source: { type: 'string', default: 'User' },
+        },
       },
-    },
-    uiSchema: { source: { 'ui:widget': 'hidden' } },
-  }),
+      uiSchema: { source: { 'ui:widget': 'hidden' } },
+    })
+  ),
 }));
 
 jest.mock('../../rest/tasksAPI', () => ({
@@ -129,7 +140,43 @@ jest.mock('../../pages/TasksPage/shared/Assignees', () =>
             {option.name}
           </span>
         ))}
-        <button data-testid="clear-assignees" onClick={() => onChange([])} />
+        <button
+          data-testid="clear-assignees"
+          type="button"
+          onClick={() => onChange([])}
+        />
+      </div>
+    )
+  )
+);
+
+jest.mock('../common/ClassificationTagPicker/ClassificationTagPicker', () =>
+  jest.fn(
+    ({
+      value,
+      onChange,
+    }: {
+      value: TagLabel[];
+      onChange: (tags: TagLabel[]) => void;
+    }) => (
+      <div>
+        {value.map((tag) => (
+          <span data-testid="picked-tag" key={tag.tagFQN}>
+            {tag.tagFQN}
+          </span>
+        ))}
+        <button
+          data-testid="swap-tags"
+          type="button"
+          onClick={() =>
+            onChange([
+              {
+                tagFQN: 'PersonalData.Personal',
+                source: TagSource.Classification,
+              } as TagLabel,
+            ])
+          }
+        />
       </div>
     )
   )
@@ -146,6 +193,16 @@ const columnTarget: TaskRequestTarget = {
   entityFqn: 'sample_data.ecommerce_db.shopify.dim_customer',
   field: EntityField.COLUMNS,
   value: 'customer_id',
+};
+
+const tagsTarget: TaskRequestTarget = {
+  ...columnTarget,
+  kind: TaskRequestKind.Tags,
+};
+
+const READY_TEST_ID: Record<TaskRequestKind, string> = {
+  [TaskRequestKind.Description]: 'description-editor',
+  [TaskRequestKind.Tags]: 'tags-field',
 };
 
 const taskCountsKey = getEntityTaskCountsQueryKey(
@@ -165,7 +222,7 @@ const renderDrawer = async (
     closedTaskCount: 0,
     totalTasksCount: 0,
   });
-  await screen.findByTestId('description-editor');
+  await screen.findByTestId(READY_TEST_ID[target.kind]);
 
   return { onClose, queryClient };
 };
@@ -325,5 +382,119 @@ describe('TaskRequestDrawer', () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByTestId('task-request-drawer')).toBeInTheDocument();
     expect(areTaskCountsInvalidated(queryClient)).toBe(false);
+  });
+
+  describe('tags', () => {
+    it('prefills an update with the current tags and offers only the editable ones', async () => {
+      await renderDrawer(tagsTarget);
+
+      expect(getResolvedTaskFormSchema).toHaveBeenCalledWith(
+        TaskEntityType.TagUpdate,
+        TaskCategory.MetadataUpdate
+      );
+      expect(screen.getByTestId('current-tags')).toHaveTextContent(
+        'PII.Sensitive'
+      );
+      expect(screen.getByTestId('current-tags')).toHaveTextContent(
+        'Tier.Tier1'
+      );
+      expect(
+        screen.getAllByTestId('picked-tag').map((el) => el.textContent)
+      ).toEqual(['PII.Sensitive']);
+      expect(
+        screen.getByText('message.task-update-tags-hint')
+      ).toBeInTheDocument();
+      expect(screen.getByTestId('task-preview-name')).toHaveTextContent(
+        'Update tags for table dim_customer columns/customer_id'
+      );
+    });
+
+    it('blocks an update that does not change the tags', async () => {
+      const { onClose } = await renderDrawer(tagsTarget);
+
+      await submit();
+
+      expect(
+        await screen.findByText('message.task-tags-unchanged-error')
+      ).toBeInTheDocument();
+      expect(createTask).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('proposes the changed tag set, keeps the tier, and shows the changes', async () => {
+      const { onClose, queryClient } = await renderDrawer(tagsTarget);
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('swap-tags'));
+      });
+
+      expect(screen.getByTestId('tags-added')).toHaveTextContent('+1');
+      expect(screen.getByTestId('tags-removed')).toHaveTextContent('−1');
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('tags-changes-tab'));
+      });
+
+      expect(screen.getByTestId('tags-diff-added')).toHaveTextContent(
+        'PersonalData.Personal'
+      );
+      expect(screen.getByTestId('tags-diff-removed')).toHaveTextContent(
+        'PII.Sensitive'
+      );
+
+      await submit();
+
+      expect(createTask).toHaveBeenCalledWith({
+        name: 'Update tags for table dim_customer columns/customer_id',
+        category: TaskCategory.MetadataUpdate,
+        type: TaskEntityType.TagUpdate,
+        priority: TaskPriority.Medium,
+        about: '<#E::table::sample_data.ecommerce_db.shopify.dim_customer>',
+        assignees: ['aaron'],
+        payload: {
+          source: 'User',
+          fieldPath: 'columns.customer_id.tags',
+          currentTags: [PII, TIER],
+          tagsToAdd: [PERSONAL],
+          tagsToRemove: [PII],
+          operation: 'Replace',
+        },
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(areTaskCountsInvalidated(queryClient)).toBe(true);
+    });
+
+    it('sends a tag request for the asset from no current tags', async () => {
+      await renderDrawer({
+        ...tagsTarget,
+        mode: TaskRequestMode.Request,
+        field: undefined,
+        value: undefined,
+      });
+
+      expect(screen.queryByTestId('current-tags')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('tags-changes-tab')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('picked-tag')).not.toBeInTheDocument();
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('swap-tags'));
+      });
+      await submit();
+
+      expect(createTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Request tags for table dim_customer',
+          type: TaskEntityType.TagUpdate,
+          payload: {
+            source: 'User',
+            fieldPath: 'tags',
+            currentTags: [],
+            tagsToAdd: [PERSONAL],
+            tagsToRemove: [],
+            operation: 'Add',
+          },
+        })
+      );
+    });
   });
 });

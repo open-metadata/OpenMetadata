@@ -16,7 +16,6 @@ import { MessagePlusSquare } from '@openmetadata/ui-core-components/icons';
 import { isEmpty } from 'lodash';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 import {
   TaskRequestKind,
   TaskRequestMode,
@@ -32,10 +31,6 @@ import {
   getEntityTaskTarget,
   quoteTaskFieldName,
 } from '../../../utils/TaskFieldUtils';
-import {
-  getRequestTagsPath,
-  getUpdateTagsPath,
-} from '../../../utils/TaskNavigationUtils';
 import { EntityTasksProps } from './EntityTasks.interface';
 
 const EntityTasks = ({
@@ -47,7 +42,6 @@ const EntityTasks = ({
   onThreadLinkSelect,
 }: EntityTasksProps) => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { openTaskRequest, taskRequestDrawer } = useTaskRequestDrawer();
 
   const { fqnPart, entityField } = useMemo(
@@ -65,27 +59,18 @@ const EntityTasks = ({
     [entityType, fieldName]
   );
 
-  const handleTask = (hasData: boolean) => {
-    if (entityTaskType === EntityField.DESCRIPTION) {
-      openTaskRequest({
-        kind: TaskRequestKind.Description,
-        mode: hasData ? TaskRequestMode.Update : TaskRequestMode.Request,
-        entityType,
-        entityFqn,
-        field: taskTarget.field,
-        value: taskTarget.value,
-      });
-    } else {
-      navigate(
-        (hasData ? getUpdateTagsPath : getRequestTagsPath)(
-          entityType,
-          entityFqn,
-          taskTarget.field,
-          taskTarget.value
-        )
-      );
-    }
-  };
+  const handleTask = (hasData: boolean) =>
+    openTaskRequest({
+      kind:
+        entityTaskType === EntityField.DESCRIPTION
+          ? TaskRequestKind.Description
+          : TaskRequestKind.Tags,
+      mode: hasData ? TaskRequestMode.Update : TaskRequestMode.Request,
+      entityType,
+      entityFqn,
+      field: taskTarget.field,
+      value: taskTarget.value,
+    });
 
   const taskElement = useMemo(() => {
     const hasData = !isEmpty(data.field);

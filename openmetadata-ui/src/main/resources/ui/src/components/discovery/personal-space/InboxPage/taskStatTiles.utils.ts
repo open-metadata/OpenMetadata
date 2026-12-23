@@ -169,7 +169,7 @@ const getIncidentTiles = (
 };
 
 // How many tags the request's target carries now, or undefined when nobody can
-// vouch for a count. RequestTagPage always sends `currentTags: []`, so an empty
+// vouch for a count. A tag request always sends `currentTags: []`, so an empty
 // payload is not proof of "none": an asset-level request (no fieldPath) counts
 // the fetched asset's own tags instead, tier excluded since the card badges it.
 // A column-level request has no such fallback and leaves the tile out.

@@ -22,19 +22,16 @@ import { createAdminApiContext } from '../../utils/admin';
 import { redirectToHomePage } from '../../utils/common';
 import { pickEntityMatrix } from '../../utils/entityMatrix';
 import { waitForPageLoaded } from '../../utils/polling';
+import { waitForTaskListResponse } from '../../utils/task';
 import {
-  waitForTaskCreateResponse,
-  waitForTaskListResponse,
-} from '../../utils/task';
-import {
-  addTagSuggestion,
   approveTaskFromDetails,
   closeTaskFromDetails,
   createDescriptionTaskFromDrawer,
+  createTagTaskFromDrawer,
   openEntityDescriptionTaskDrawer,
+  openEntityTagsTaskDrawer,
   openEntityTasksTab,
-  openFieldDescriptionTaskDrawer,
-  selectAssignee,
+  openFieldTaskDrawer,
 } from '../../utils/taskWorkflow';
 
 const adminFile = 'playwright/.auth/admin.json';
@@ -69,27 +66,13 @@ const createTagTaskViaUI = async (
   assigneeName: string,
   tagFQN: string
 ) => {
-  await page.getByTestId('request-entity-tags').click();
+  await openEntityTagsTaskDrawer(page);
 
-  await expect(page.getByTestId('title').locator('input')).toBeVisible();
+  await expect(page.getByTestId('task-preview-name')).toContainText(
+    `tags for ${entityType}`
+  );
 
-  expect(
-    await page.getByTestId('title').locator('input').inputValue()
-  ).toContain(`tags for ${entityType}`);
-
-  await selectAssignee(page, assigneeName);
-  await addTagSuggestion({
-    page,
-    searchText: tagFQN,
-    tagTestId: `tag-${tagFQN}`,
-  });
-
-  const taskResponse = waitForTaskCreateResponse(page);
-  await page.click('button[type="submit"]');
-  await taskResponse;
-
-  // Wait for navigation after task creation (page navigates to entity page with tasks tab)
-  await waitForPageLoaded(page);
+  await createTagTaskFromDrawer({ page, assigneeName, tagFqn: tagFQN });
 };
 
 // isVisible() resolves immediately instead of retrying, so called right after
@@ -182,7 +165,7 @@ test.describe('Tasks UI Flow - Multi Entity Tests', () => {
   entityClasses.forEach((EntityClass) => {
     const entityName = new EntityClass().getType();
 
-    // Stays in Playwright: needs the real task workflow engine end to end: files the task on the request page, then approves or rejects it on the asset page and the engine applies it
+    // Stays in Playwright: needs the real task workflow engine end to end: files the task from the drawer, then approves or rejects it on the asset page and the engine applies it
 
     test(`Create and resolve description task for ${entityName} via UI`, async ({
       page,
@@ -222,7 +205,7 @@ test.describe('Tasks UI Flow - Multi Entity Tests', () => {
       });
     });
 
-    // Stays in Playwright: needs the real task workflow engine end to end: files the task on the request page, then approves or rejects it on the asset page and the engine applies it
+    // Stays in Playwright: needs the real task workflow engine end to end: files the task from the drawer, then approves or rejects it on the asset page and the engine applies it
 
     test(`Create and reject tag task for ${entityName} via UI`, async ({
       page,
@@ -295,7 +278,7 @@ test.describe('Task Workflow - Table Column Tasks', () => {
     await redirectToHomePage(page);
   });
 
-  // Stays in Playwright: needs the real task workflow engine end to end: files the task on the request page, then approves or rejects it on the asset page and the engine applies it
+  // Stays in Playwright: needs the real task workflow engine end to end: files the task from the drawer, then approves or rejects it on the asset page and the engine applies it
 
   test('Create description task for table column via UI', async ({ page }) => {
     const userName = user.responseData?.name ?? '';
@@ -308,7 +291,7 @@ test.describe('Task Workflow - Table Column Tasks', () => {
       const schemaTab = page.getByTestId('schema');
       await schemaTab.click();
 
-      await openFieldDescriptionTaskDrawer(page, {
+      await openFieldTaskDrawer(page, {
         parentFqn: table.entityResponseData.fullyQualifiedName ?? '',
         fieldPath: columnName,
       });
@@ -335,51 +318,33 @@ test.describe('Task Workflow - Table Column Tasks', () => {
     });
   });
 
-  // Stays in Playwright: needs the real task workflow engine end to end: files the task on the request page, then approves or rejects it on the asset page and the engine applies it
+  // Stays in Playwright: needs the real task workflow engine end to end: files the task from the drawer, then approves or rejects it on the asset page and the engine applies it
 
   test('Create tag task for table column via UI', async ({ page }) => {
     const userName = user.responseData?.name ?? '';
     const columnName = table.columnsName[0];
     const tagFQN = 'PersonalData.Personal';
 
-    await test.step('Navigate to table and open column task menu', async () => {
+    await test.step('Navigate to table and open the column tags drawer', async () => {
       await table.visitEntityPage(page);
       await waitForPageLoaded(page);
-
-      const schemaTab = page.getByTestId('schema');
-      await schemaTab.click();
-
-      const columnRow = page.locator(`[data-row-key*="${columnName}"]`);
-      await columnRow.hover();
-
-      // Click on the task-element icon button in the tags cell
-      // The tags cell has data-testid="classification-tags-{index}"
-      const tagsCell = columnRow.locator(
-        '[data-testid^="classification-tags-"]'
-      );
-      const taskBtn = tagsCell.getByTestId('task-element');
-      await taskBtn.click();
+      await openFieldTaskDrawer(page, {
+        parentFqn: table.entityResponseData.fullyQualifiedName ?? '',
+        fieldPath: columnName,
+        field: 'tags',
+      });
     });
 
-    await test.step('Fill tag task form and submit', async () => {
-      await expect(page.getByTestId('title').locator('input')).toBeVisible();
+    await test.step('Fill the tag task drawer and submit', async () => {
+      await expect(page.getByTestId('task-preview-name')).toContainText(
+        'columns'
+      );
 
-      expect(
-        await page.getByTestId('title').locator('input').inputValue()
-      ).toContain('columns');
-
-      await selectAssignee(page, userName);
-
-      await addTagSuggestion({
+      await createTagTaskFromDrawer({
         page,
-        searchText: tagFQN,
-        tagTestId: `tag-${tagFQN}`,
+        assigneeName: userName,
+        tagFqn: tagFQN,
       });
-
-      const taskResponse = page.waitForResponse('/api/v1/tasks');
-      await page.click('button[type="submit"]');
-      await taskResponse;
-      await waitForPageLoaded(page);
     });
 
     await test.step('Resolve the column tag task', async () => {
@@ -423,7 +388,7 @@ test.describe('Task Activity Feed Integration', () => {
     await redirectToHomePage(page);
   });
 
-  // Stays in Playwright: needs the real task workflow engine end to end: files the task on the request page, then approves or rejects it on the asset page and the engine applies it
+  // Stays in Playwright: needs the real task workflow engine end to end: files the task from the drawer, then approves or rejects it on the asset page and the engine applies it
 
   test('Verify task lifecycle in activity feed', async ({ page }) => {
     const userName = user.responseData?.name ?? '';
@@ -467,7 +432,7 @@ test.describe('Task Activity Feed Integration', () => {
     });
   });
 
-  // Stays in Playwright: needs the real task workflow engine end to end: files the task on the request page, then approves or rejects it on the asset page and the engine applies it
+  // Stays in Playwright: needs the real task workflow engine end to end: files the task from the drawer, then approves or rejects it on the asset page and the engine applies it
 
   test('Verify task shows correct metadata', async ({ page }) => {
     const userName = user.responseData?.name ?? '';

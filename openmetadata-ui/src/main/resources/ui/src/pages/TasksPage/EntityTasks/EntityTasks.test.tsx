@@ -21,19 +21,8 @@ import { EntityType, FqnPart } from '../../../enums/entity.enum';
 import { TagSource } from '../../../generated/type/tagLabel';
 import { getFieldThreadElement } from '../../../utils/FeedElementUtils';
 import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
-import { getRequestTagsPath } from '../../../utils/TaskNavigationUtils';
 import EntityTasks from './EntityTasks.component';
 import { EntityTasksProps } from './EntityTasks.interface';
-
-const mockRequestTags = {
-  pathname: '/request-tags/table/sample_data.ecommerce_db.shopify.fact_sale',
-  search: 'field=columns&value=sale_id',
-};
-
-const mockUpdateTags = {
-  pathname: '/update-tags/table/sample_data.ecommerce_db.shopify.fact_sale',
-  search: 'field=columns&value=sale_id',
-};
 
 const mockProps: EntityTasksProps = {
   data: {
@@ -64,11 +53,6 @@ jest.mock('../../../components/TaskRequestDrawer/useTaskRequestDrawer', () => ({
   }),
 }));
 
-jest.mock('../../../utils/TaskNavigationUtils', () => ({
-  getRequestTagsPath: jest.fn().mockImplementation(() => mockRequestTags),
-  getUpdateTagsPath: jest.fn().mockImplementation(() => mockUpdateTags),
-}));
-
 jest.mock('../../../utils/FeedElementUtils', () => ({
   getFieldThreadElement: jest
     .fn()
@@ -82,19 +66,19 @@ jest.mock('../../../utils/FqnUtils', () => ({
   getPartialNameFromTableFQN: jest.fn().mockReturnValue('test'),
 }));
 
-const mockNavigate = jest.fn();
-
-jest.mock('react-router-dom', () => ({
-  useNavigate: jest.fn().mockImplementation(() => mockNavigate),
-}));
-
-const descriptionTarget = {
-  kind: TaskRequestKind.Description,
+const columnTarget = {
   entityType: EntityType.TABLE,
   entityFqn: 'sample_data.ecommerce_db.shopify.fact_session',
   field: EntityField.COLUMNS,
   value: 'test',
 };
+
+const descriptionTarget = {
+  ...columnTarget,
+  kind: TaskRequestKind.Description,
+};
+
+const tagsTarget = { ...columnTarget, kind: TaskRequestKind.Tags };
 
 describe('Entity Task component', () => {
   beforeEach(() => {
@@ -160,8 +144,10 @@ describe('Entity Task component', () => {
       fireEvent.click(taskElement);
     });
 
-    expect(mockNavigate).toHaveBeenCalledWith(mockUpdateTags);
-    expect(mockOpenTaskRequest).not.toHaveBeenCalled();
+    expect(mockOpenTaskRequest).toHaveBeenCalledWith({
+      ...tagsTarget,
+      mode: TaskRequestMode.Update,
+    });
   });
 
   it('Handle request tags click', async () => {
@@ -186,7 +172,10 @@ describe('Entity Task component', () => {
       fireEvent.click(taskElement);
     });
 
-    expect(mockNavigate).toHaveBeenCalledWith(mockRequestTags);
+    expect(mockOpenTaskRequest).toHaveBeenCalledWith({
+      ...tagsTarget,
+      mode: TaskRequestMode.Request,
+    });
   });
 
   it('Handle update description click', async () => {
@@ -210,7 +199,6 @@ describe('Entity Task component', () => {
       ...descriptionTarget,
       mode: TaskRequestMode.Update,
     });
-    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it('Handle request description click', async () => {
@@ -240,7 +228,6 @@ describe('Entity Task component', () => {
       ...descriptionTarget,
       mode: TaskRequestMode.Request,
     });
-    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   describe('API endpoint schema field', () => {
@@ -296,12 +283,14 @@ describe('Entity Task component', () => {
         fireEvent.click(await screen.findByTestId('task-element'));
       });
 
-      expect(getRequestTagsPath).toHaveBeenCalledWith(
-        EntityType.API_ENDPOINT,
-        apiEndpointFqn,
-        'responseSchema.schemaFields',
-        '"default.name"'
-      );
+      expect(mockOpenTaskRequest).toHaveBeenCalledWith({
+        kind: TaskRequestKind.Tags,
+        mode: TaskRequestMode.Request,
+        entityType: EntityType.API_ENDPOINT,
+        entityFqn: apiEndpointFqn,
+        field: 'responseSchema.schemaFields',
+        value: '"default.name"',
+      });
     });
   });
 });

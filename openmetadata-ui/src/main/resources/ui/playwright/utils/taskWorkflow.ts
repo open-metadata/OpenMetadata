@@ -18,7 +18,10 @@ import {
   fillDescriptionBox,
   getDescriptionBox,
 } from './common';
-import { waitForAllLoadersToDisappear } from './entity';
+import {
+  escapeESReservedCharacters,
+  waitForAllLoadersToDisappear,
+} from './entity';
 import { waitForPageLoaded } from './polling';
 import {
   waitForTaskActionResponse,
@@ -28,8 +31,6 @@ import {
   waitForTaskResolveResponse,
 } from './task';
 import { clickUntilVisible } from './waitHelpers';
-
-type TaskRouteAction = 'request-tags' | 'update-tags';
 
 export interface CreatedTask {
   id: string;
@@ -53,6 +54,30 @@ const logTaskDebug = (...messages: Array<string | number | boolean>) => {
 
 const escapeRegExp = (value: string) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Closes the popup of the combobox `input` inside the field `fieldTestId`. A
+ * multi-select re-opens while its input keeps focus, and inside a dialog a
+ * click on the body (or a bare blur()) makes the dialog's focus containment
+ * hand focus back to the input, which re-opens it. Focusing the dialog itself
+ * (React Aria gives it tabIndex=-1) moves focus away for good, and avoids a
+ * click on a header that a menu flipped open upwards would intercept.
+ */
+const closeComboboxPopup = async (
+  page: Page,
+  input: Locator,
+  fieldTestId: string
+) => {
+  const containingDialog = page.locator(VISIBLE_TASK_MODAL_SELECTOR).filter({
+    has: page.getByTestId(fieldTestId),
+  });
+  if (await containingDialog.count()) {
+    await containingDialog.focus();
+  } else {
+    await clickOutside(page);
+  }
+  await expect(input).toHaveAttribute('aria-expanded', 'false');
+};
 
 const selectTagSuggestion = async ({
   page,
@@ -95,23 +120,7 @@ const selectTagSuggestion = async ({
   await expect(tagOption).toBeVisible({ timeout: 5000 });
   logTaskDebug('selectTagSuggestion:optionVisible', tagTestId);
   await tagOption.click();
-  // The multi-select schedules a re-open (~150ms) while its input still has
-  // focus, which would undo an Escape sent right after the pick. Moving focus
-  // away is what closes it for good, but it has to land inside the modal: a
-  // click on the body (or a bare blur()) makes the dialog's focus containment
-  // hand focus back to the input, and focus re-opens the menu.
-  const containingDialog = page.locator(VISIBLE_TASK_MODAL_SELECTOR).filter({
-    has: page.getByTestId('tag-selector'),
-  });
-  if (await containingDialog.count()) {
-    // Focus the dialog itself (React Aria gives it tabIndex=-1) rather than
-    // clicking inside it: with no room below the input the menu flips open
-    // upwards and covers the header, so a click on the title is intercepted.
-    await containingDialog.focus();
-  } else {
-    await clickOutside(page);
-  }
-  await expect(tagsInput).toHaveAttribute('aria-expanded', 'false');
+  await closeComboboxPopup(page, tagsInput, 'tag-selector');
   logTaskDebug('selectTagSuggestion:done', tagTestId);
 };
 
@@ -198,10 +207,6 @@ const clickDropdownMenuItem = async ({
   await menuItem.click();
 };
 
-export const formatTaskFieldValue = (value: string) => {
-  return value;
-};
-
 export const getTaskDisplayId = (taskId?: string) => {
   if (!taskId) {
     return '';
@@ -210,40 +215,6 @@ export const getTaskDisplayId = (taskId?: string) => {
   const matchedTaskId = /^TASK-0*([0-9]+)$/.exec(taskId);
 
   return matchedTaskId?.[1] ?? taskId;
-};
-
-export const buildTaskRoute = ({
-  action,
-  entityType,
-  fqn,
-  field,
-  value,
-}: {
-  action: TaskRouteAction;
-  entityType: string;
-  fqn: string;
-  field?: string;
-  value?: string;
-}) => {
-  const params = new URLSearchParams();
-
-  if (field && value) {
-    params.set('field', field);
-    params.set('value', formatTaskFieldValue(value));
-  }
-
-  const queryString = params.toString();
-
-  return `/${action}/${entityType}/${encodeURIComponent(fqn)}${
-    queryString ? `?${queryString}` : ''
-  }`;
-};
-
-export const openTaskForm = async (page: Page, route: string) => {
-  await page.goto(route);
-  await page.waitForSelector('[data-testid="form-container"]', {
-    state: 'visible',
-  });
 };
 
 export const selectAssignee = async (page: Page, assigneeName: string) => {
@@ -269,17 +240,21 @@ export const selectAssignee = async (page: Page, assigneeName: string) => {
   ]).catch(() => undefined);
   await expect(assigneeOption).toBeVisible();
   await assigneeOption.click();
-  await clickOutside(page);
+  await closeComboboxPopup(page, assigneeInput, 'select-assignee');
 };
 
 export const getTaskRequestDrawer = (page: Page) =>
   page.getByTestId('task-request-drawer');
 
-/** Opens the description task drawer from `trigger` and waits for its form. */
-export const openDescriptionTaskDrawer = async (
-  page: Page,
-  trigger: Locator
-) => {
+export type TaskRequestField = 'description' | 'tags';
+
+const FIELD_TASK_CELLS: Record<TaskRequestField, (row: Locator) => Locator> = {
+  description: (row) => row.getByTestId('description'),
+  tags: (row) => row.locator('[data-testid^="classification-tags-"]'),
+};
+
+/** Opens the task request drawer from `trigger` and waits for its form. */
+export const openTaskRequestDrawer = async (page: Page, trigger: Locator) => {
   const drawer = getTaskRequestDrawer(page);
 
   await clickUntilVisible(trigger, drawer);
@@ -288,28 +263,33 @@ export const openDescriptionTaskDrawer = async (
 };
 
 export const openEntityDescriptionTaskDrawer = (page: Page) =>
-  openDescriptionTaskDrawer(
+  openTaskRequestDrawer(
     page,
     page
       .getByTestId('asset-description-container')
       .getByTestId('request-description')
   );
 
+export const openEntityTagsTaskDrawer = (page: Page) =>
+  openTaskRequestDrawer(page, page.getByTestId('request-entity-tags'));
+
 /**
- * Opens the description task drawer from a schema row. `fieldPath` is the
- * field's dotted path under `parentFqn`, the entity or, for an API endpoint,
- * its `requestSchema` or `responseSchema`; the rows above it are expanded first.
+ * Opens the `field` task drawer from a schema row. `fieldPath` is the field's
+ * dotted path under `parentFqn`, the entity or, for an API endpoint, its
+ * `requestSchema` or `responseSchema`; the rows above it are expanded first.
  */
-export const openFieldDescriptionTaskDrawer = async (
+export const openFieldTaskDrawer = async (
   page: Page,
   {
     parentFqn,
     fieldPath,
     schemaView,
+    field = 'description',
   }: {
     parentFqn: string;
     fieldPath: string;
     schemaView?: string;
+    field?: TaskRequestField;
   }
 ) => {
   if (schemaView) {
@@ -334,10 +314,21 @@ export const openFieldDescriptionTaskDrawer = async (
 
   const row = getRow(rowKeys[rowKeys.length - 1]);
   await row.hover();
-  await openDescriptionTaskDrawer(
+  await openTaskRequestDrawer(
     page,
-    row.getByTestId('description').getByTestId('task-element')
+    FIELD_TASK_CELLS[field](row).getByTestId('task-element')
   );
+};
+
+const submitTaskRequest = async (page: Page): Promise<CreatedTask> => {
+  const taskCreateResponse = waitForTaskCreateResponse(page);
+  await clickIgnoringToasts(page.getByTestId('submit-task-request'));
+  const response = await taskCreateResponse;
+
+  expect(response.ok()).toBe(true);
+  await expect(getTaskRequestDrawer(page)).toBeHidden();
+
+  return (await response.json()) as CreatedTask;
 };
 
 export const createDescriptionTaskFromDrawer = async ({
@@ -357,60 +348,45 @@ export const createDescriptionTaskFromDrawer = async ({
     await fillDescriptionBox(drawer, description);
   }
 
-  const taskCreateResponse = waitForTaskCreateResponse(page);
-  await clickIgnoringToasts(page.getByTestId('submit-task-request'));
-  const response = await taskCreateResponse;
-
-  expect(response.ok()).toBe(true);
-  await expect(drawer).toBeHidden();
-
-  return (await response.json()) as CreatedTask;
+  return submitTaskRequest(page);
 };
 
-export const addTagSuggestion = async ({
-  page,
-  searchText,
-  tagTestId,
-}: {
-  page: Page;
-  searchText: string;
-  tagTestId: string;
-}) => {
-  await selectTagSuggestion({
-    page,
-    root: page,
-    searchText,
-    tagTestId,
-  });
+/** Picks `tagFqn` in the drawer's tag picker and closes the picker. */
+export const pickTaskRequestTag = async (page: Page, tagFqn: string) => {
+  const input = getTaskRequestDrawer(page)
+    .getByTestId('task-tags-picker')
+    .getByRole('combobox');
+  const tagSearch = page.waitForResponse(
+    `/api/v1/search/query?q=*${encodeURIComponent(
+      escapeESReservedCharacters(tagFqn)
+    )}*`
+  );
+
+  await input.click();
+  await input.fill(tagFqn);
+  await tagSearch;
+  await page.getByTestId(`tree-node-${tagFqn}`).click();
+  await input.press('Escape');
+
+  await expect(input).toHaveAttribute('aria-expanded', 'false');
 };
 
-export const createTagTaskFromForm = async ({
+export const createTagTaskFromDrawer = async ({
   page,
   assigneeName,
-  searchText,
-  tagTestId,
+  tagFqn,
 }: {
   page: Page;
   assigneeName: string;
-  searchText?: string;
-  tagTestId?: string;
+  tagFqn?: string;
 }): Promise<CreatedTask> => {
-  logTaskDebug('createTagTaskFromForm:start');
   await selectAssignee(page, assigneeName);
-  logTaskDebug('createTagTaskFromForm:assigneeSelected', assigneeName);
 
-  if (searchText && tagTestId) {
-    await addTagSuggestion({ page, searchText, tagTestId });
+  if (tagFqn) {
+    await pickTaskRequestTag(page, tagFqn);
   }
 
-  const taskCreateResponse = waitForTaskCreateResponse(page);
-  await page.getByTestId('submit-tag-request').click();
-  const response = await taskCreateResponse;
-
-  await waitForPageLoaded(page);
-  logTaskDebug('createTagTaskFromForm:done');
-
-  return (await response.json()) as CreatedTask;
+  return submitTaskRequest(page);
 };
 
 export const openEntityTasksTab = async (page: Page) => {

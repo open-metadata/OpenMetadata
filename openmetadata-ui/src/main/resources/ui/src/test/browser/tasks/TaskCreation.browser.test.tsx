@@ -15,9 +15,8 @@
  * playwright/e2e/Features/Tasks/TaskCreation.spec.ts: from a table's page, a
  * user requests or suggests a description or tags. The form names the task,
  * assigns the table's owners (or whoever the user picks), refuses to file
- * without an assignee and files the task. A description task is filed from a
- * drawer that closes on the table's page; a tag task lands on the table's Tasks
- * tab showing it. What the server stores is TaskResourceIT's job.
+ * without an assignee and files the task from a drawer that closes on the
+ * table's page. What the server stores is TaskResourceIT's job.
  */
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
@@ -28,6 +27,9 @@ import {
   entityConfig,
   EntityLike,
   mountEntityPage,
+  searchLanded,
+  sentSearches,
+  setSelected,
   USERS,
 } from '../entity-matrix/entityMatrix';
 import { ADMIN } from '../fixtures/personas';
@@ -49,18 +51,6 @@ const openTable = async (owners: EntityReference[]): Promise<TaskServer> => {
 
   return server;
 };
-
-const openForm = async (trigger: string) => {
-  await userEvent.click(page.getByTestId(trigger).first());
-
-  await expect
-    .element(page.getByTestId('form-container'), { timeout: scaled(30_000) })
-    .toBeVisible();
-
-  await networkIdle();
-};
-
-const titleInput = () => page.getByTestId('title').getByRole('textbox');
 
 const drawer = () => page.getByTestId('task-request-drawer');
 
@@ -99,16 +89,8 @@ const filedFromDrawer = async (server: TaskServer): Promise<CreateTask> => {
   return server.created[0];
 };
 
-/** The one task filed, once the page has landed on the table's Tasks tab. */
-const filed = async (server: TaskServer): Promise<CreateTask> => {
-  await expect.poll(() => server.created).toHaveLength(1);
-
-  await expect
-    .element(page.getByTestId('task-feed-card'), { timeout: scaled(30_000) })
-    .toBeVisible();
-
-  return server.created[0];
-};
+const tagsPicker = () =>
+  drawer().getByTestId('task-tags-picker').getByRole('combobox');
 
 describe('Task creation from a table', suiteTimeout(150_000), () => {
   test('requesting a description assigns the owner and counts the new task', async () => {
@@ -224,46 +206,52 @@ describe('Task creation from a table', suiteTimeout(150_000), () => {
     );
   });
 
-  test('requesting tags assigns the owner and lands on the new task', async () => {
+  test('requesting tags assigns the owner and counts the new task', async () => {
     const server = await openTable([userRef(OWNER)]);
-    await openForm('request-entity-tags');
+    await openDrawer('request-entity-tags');
 
     await expect
-      .element(titleInput())
-      .toHaveValue(`Request tags for table ${base.name}`);
+      .element(page.getByTestId('task-preview-name'))
+      .toHaveTextContent(`Request tags for table ${base.name}`);
+    await expect
+      .element(page.getByTestId('select-assignee'))
+      .toHaveTextContent(new RegExp(OWNER.displayName ?? OWNER.name));
 
-    await userEvent.click(page.getByTestId('submit-tag-request'));
-    const task = await filed(server);
+    const task = await filedFromDrawer(server);
 
     expect(task).toEqual(
       expect.objectContaining({
         type: TaskType.TagUpdate,
         about: ABOUT,
         assignees: [OWNER.name],
+        payload: expect.objectContaining({
+          fieldPath: 'tags',
+          currentTags: [],
+          tagsToAdd: [],
+          operation: 'Add',
+        }),
       })
     );
+    await expect.element(feedTabCount()).toHaveTextContent('1');
   });
 
   test('suggesting tags sends the picked tag', async () => {
     const server = await openTable([userRef(OWNER)]);
-    await openForm('request-entity-tags');
-    const tags = page.getByTestId('tag-selector').getByRole('combobox');
+    await openDrawer('request-entity-tags');
+    const from = sentSearches().length;
 
-    await userEvent.click(tags);
-    await userEvent.type(tags, 'PII');
-    await userEvent.click(page.getByTestId('tag-PII.None'));
+    await userEvent.click(tagsPicker());
+    await userEvent.fill(tagsPicker(), 'PII.None');
+    await searchLanded(from, 'tag', 'None');
+    await setSelected(page.getByTestId('tree-node-PII.None'), true);
+    await userEvent.keyboard('{Escape}');
 
-    // The list stays open on the remaining options and covers the submit
-    // button; Escape doesn't always close it, a click outside does.
-    await userEvent.click(page.getByText('Task Details', { exact: true }));
+    const task = await filedFromDrawer(server);
 
-    await expect
-      .element(page.getByTestId('tag-PersonalData.Personal'))
-      .not.toBeInTheDocument();
-
-    await userEvent.click(page.getByTestId('submit-tag-request'));
-    const task = await filed(server);
-
-    expect(JSON.stringify(task.payload)).toContain('PII.None');
+    expect(task.payload).toEqual(
+      expect.objectContaining({
+        tagsToAdd: [expect.objectContaining({ tagFQN: 'PII.None' })],
+      })
+    );
   });
 });

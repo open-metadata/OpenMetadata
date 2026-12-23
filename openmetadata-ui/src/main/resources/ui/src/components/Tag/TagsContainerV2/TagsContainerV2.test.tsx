@@ -23,6 +23,10 @@ import {
 } from '../../../generated/type/tagLabel';
 import { ClassificationTagPickerProps } from '../../common/ClassificationTagPicker/ClassificationTagPicker';
 import { GlossaryTermPickerProps } from '../../common/GlossaryTermPicker/GlossaryTermPicker';
+import {
+  TaskRequestKind,
+  TaskRequestMode,
+} from '../../TaskRequestDrawer/TaskRequestDrawer.interface';
 import { LayoutType } from '../TagsViewer/TagsViewer.interface';
 import TagsContainerV2 from './TagsContainerV2';
 
@@ -111,6 +115,15 @@ jest.mock('../../common/ExpandableCard/ExpandableCard', () =>
 jest.mock('../../Suggestions/SuggestionsAlert/SuggestionsAlert', () =>
   jest.fn().mockImplementation(() => <div data-testid="suggestions-alert" />)
 );
+
+const mockOpenTaskRequest = jest.fn();
+
+jest.mock('../../TaskRequestDrawer/useTaskRequestDrawer', () => ({
+  useTaskRequestDrawer: () => ({
+    openTaskRequest: mockOpenTaskRequest,
+    taskRequestDrawer: <div data-testid="task-request-drawer" />,
+  }),
+}));
 
 jest.mock('../../common/WidgetCard/WidgetCard', () =>
   jest.fn().mockImplementation(({ children, dataTestId, headerExtra }) => (
@@ -900,6 +913,7 @@ describe('TagsContainerV2 task buttons for users who cannot edit tags', () => {
   const renderHeader = (props: {
     permission: boolean;
     showTaskHandler?: boolean;
+    selectedTags?: EntityTags[];
   }) =>
     render(
       <MemoryRouter>
@@ -908,12 +922,30 @@ describe('TagsContainerV2 task buttons for users who cannot edit tags', () => {
           entityFqn="sample.db.schema.table"
           entityType="table"
           permission={props.permission}
-          selectedTags={[personalDataTag]}
+          selectedTags={props.selectedTags ?? [personalDataTag]}
           showTaskHandler={props.showTaskHandler}
           tagType={TagSource.Classification}
         />
       </MemoryRouter>
     );
+
+  it.each([
+    ['an update', [personalDataTag], TaskRequestMode.Update],
+    ['a request', [], TaskRequestMode.Request],
+  ])('opens %s for the asset tags in the drawer', (_, selectedTags, mode) => {
+    mockOpenTaskRequest.mockClear();
+    renderHeader({ permission: false, showTaskHandler: true, selectedTags });
+
+    fireEvent.click(screen.getByTestId('request-entity-tags'));
+
+    expect(mockOpenTaskRequest).toHaveBeenCalledWith({
+      kind: TaskRequestKind.Tags,
+      mode,
+      entityType: 'table',
+      entityFqn: 'sample.db.schema.table',
+    });
+    expect(screen.getByTestId('task-request-drawer')).toBeInTheDocument();
+  });
 
   it('shows request and conversation buttons, but no edit button, when the caller enables tasks', () => {
     renderHeader({ permission: false, showTaskHandler: true });
