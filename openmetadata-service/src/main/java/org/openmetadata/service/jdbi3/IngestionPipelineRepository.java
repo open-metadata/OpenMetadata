@@ -89,6 +89,8 @@ import org.openmetadata.sdk.exception.PipelineServiceClientException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.cache.ListCountCache;
+import org.openmetadata.service.clients.pipeline.MeteredPipelineServiceClient;
+import org.openmetadata.service.clients.pipeline.noop.NoopClient;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -143,6 +145,13 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   private static final String PIPELINE_STATUS_JSON_SCHEMA = "ingestionPipelineStatus";
   public static final String PIPELINE_STATUS_EXTENSION = "ingestionPipeline.pipelineStatus";
   private static final String RUN_ID_EXTENSION_KEY = "runId";
+  // Each extra pass needs another delete or restore to commit while the last call was at the
+  // runner; the cap keeps a pipeline flipped over and over from looping.
+  static final int MAX_SCHEDULE_PASSES = 3;
+  // What a delete's first pause found the schedule doing, so a restore resumes only one it paused.
+  // A hard delete removes the rows; a pause still in flight when it lands can leave one.
+  static final String SCHEDULE_BEFORE_DELETE_EXTENSION = "ingestionPipeline.scheduleBeforeDelete";
+  private static final String SCHEDULE_BEFORE_DELETE_SCHEMA = "scheduleBeforeDelete";
   public static final Set<PipelineStatusType> FINISHED_RUN_STATES =
       Set.of(
           PipelineStatusType.SUCCESS,
@@ -1100,10 +1109,8 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
    * itself is going away for good. A soft delete is reversible and {@code restoreEntity} has no way
    * to redeploy, so tearing the runner down there left a restored pipeline with no backing DAG —
    * and, with {@code allowUnavailableRunner=false}, failed the whole soft delete outright whenever
-   * the runner happened to be down. The accepted trade-off is that nothing pauses the DAG either,
-   * so a soft-deleted pipeline keeps running on schedule and recording statuses until it is
-   * restored or hard-deleted; pausing it would need a restore-time redeploy hook that does not
-   * exist yet.
+   * the runner happened to be down. A soft delete pauses the schedule instead and a restore resumes
+   * it (see {@link #softDeleteAdditionalChildren}).
    *
    * <p>A direct hard delete already removed the runner schedule in {@link #preDelete}, before its
    * rows went. Only a cascade's descendants are torn down here, after the commit. It is not in
@@ -1169,6 +1176,291 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
         "Ingestion runner unreachable during cascade delete; DAG left behind [pipelineFqn={}, pipelineId={}]",
         entity.getFullyQualifiedName(),
         entity.getId());
+  }
+
+  /**
+   * A soft-deleted pipeline keeps its DAG so a restore can bring it back, but its schedule is
+   * paused: its service is often deleted with it, so every run would fail. Both the direct soft
+   * delete and a service's cascade reach this hook, after the pipeline's delete is written; the
+   * call to the runner waits for the commit when the delete runs in a transaction.
+   * ADR:2026-12-18-a-soft-deleted-pipeline-pauses-its-schedule
+   */
+  @Override
+  protected void softDeleteAdditionalChildren(UUID id, String updatedBy) {
+    super.softDeleteAdditionalChildren(id, updatedBy);
+    PostCommitActionQueue.runOrDefer(() -> syncSchedule(id, false));
+  }
+
+  @Override
+  protected void postRestore(IngestionPipeline entity) {
+    super.postRestore(entity);
+    final UUID id = entity.getId();
+    PostCommitActionQueue.runOrDefer(() -> syncSchedule(id, true));
+  }
+
+  /**
+   * Loads the pipeline as written, so a restore that also disables it sees the new flag, and with
+   * its service, which runners like Argo name the schedule after. A pause that starts after a later
+   * restore, or a resume after a later delete, finds the other state and does nothing. A call sent
+   * to the runner, even one reported as failed, is followed by another load: a delete or restore
+   * that committed while it was at the runner may have had its own call land first, so the other
+   * state is set again, up to {@link #MAX_SCHEDULE_PASSES} runner calls in all. A restore resumes
+   * the schedule unless the delete's pause found it already paused. A load that fails is logged and
+   * never fails the delete or the restore.
+   * ADR:2026-12-18-a-soft-deleted-pipeline-pauses-its-schedule
+   */
+  void syncSchedule(UUID id, boolean running) {
+    syncSchedule(id, running, MAX_SCHEDULE_PASSES);
+  }
+
+  private void syncSchedule(final UUID id, final boolean running, final int passesLeft) {
+    if (hasRunner()) {
+      try {
+        final IngestionPipeline pipeline =
+            get(null, id, new Fields(Set.of(Entity.FIELD_SERVICE)), Include.ALL, false);
+        if (applySchedule(pipeline, running) && passesLeft > 1) {
+          syncSchedule(id, !running, passesLeft - 1);
+        }
+      } catch (RuntimeException e) {
+        // Broad on purpose: any failure here, even a bug in a runner client, must not fail the
+        // delete or the restore.
+        LOG.warn(
+            "Could not {} the schedule of ingestion pipeline {}: {}",
+            verb(running),
+            id,
+            e.toString());
+      }
+    }
+  }
+
+  /** Applies the requested state if the pipeline is still in it; returns whether it called. */
+  private boolean applySchedule(final IngestionPipeline pipeline, final boolean running) {
+    return running != Boolean.TRUE.equals(pipeline.getDeleted())
+        && (running ? resumeUnlessPausedBefore(pipeline) : pauseAndRemember(pipeline));
+  }
+
+  /**
+   * Pauses the schedule and records what the runner found, once per delete. RUNNING always wins,
+   * since a schedule found running was not paused before this delete. Only the caller that
+   * reserved the row records PAUSED, and only while the row is still unknown, in one statement, so
+   * it never replaces a RUNNING that a concurrent pause recorded.
+   * ADR:2026-12-18-a-soft-deleted-pipeline-pauses-its-schedule
+   */
+  private boolean pauseAndRemember(final IngestionPipeline pipeline) {
+    final UUID id = pipeline.getId();
+    final Double version = pipeline.getVersion();
+    final boolean first = version != null && reserveScheduleBeforeDelete(id, version);
+    final ScheduleCall call = callRunner(pipeline, false);
+    final ScheduleState found =
+        call.accepted() == null ? null : ScheduleState.of(call.accepted().getWasRunning());
+    if (version != null && found == ScheduleState.RUNNING) {
+      recordScheduleBeforeDelete(id, version, found);
+    }
+    if (first && found == ScheduleState.PAUSED) {
+      recordPausedIfUnknown(id, version);
+    }
+    return call.called();
+  }
+
+  /** Resumes the schedule unless the latest delete's pause found it already paused. */
+  private boolean resumeUnlessPausedBefore(final IngestionPipeline pipeline) {
+    final boolean pausedBefore =
+        latestScheduleBeforeDelete(pipeline.getId()) == ScheduleState.PAUSED;
+    return !pausedBefore && setScheduleRunning(pipeline, true);
+  }
+
+  /**
+   * Pauses or resumes the schedule of a deployed pipeline the user has enabled. The stored {@code
+   * enabled} flag is left as it is, so a restore knows to resume; a runner that is down or does not
+   * know the pipeline leaves the schedule as it was. A cascade calls this again for pipelines
+   * already paused or restored; every runner sets the schedule from the flag it is given, so a
+   * repeat changes nothing. Returns whether the runner was called: a call reported as failed, such
+   * as a timeout, may still have been applied.
+   */
+  boolean setScheduleRunning(IngestionPipeline pipeline, boolean running) {
+    return callRunner(pipeline, running).called();
+  }
+
+  private record ScheduleCall(boolean called, PipelineServiceClientResponse accepted) {}
+
+  private ScheduleCall callRunner(final IngestionPipeline pipeline, final boolean running) {
+    final boolean pausable = isPausable(pipeline);
+    return new ScheduleCall(pausable, pausable ? toggleSchedule(pipeline, running) : null);
+  }
+
+  enum ScheduleState {
+    RUNNING,
+    PAUSED,
+    UNKNOWN;
+
+    static ScheduleState of(final Boolean wasRunning) {
+      return wasRunning == null ? UNKNOWN : Boolean.TRUE.equals(wasRunning) ? RUNNING : PAUSED;
+    }
+  }
+
+  /**
+   * Reserves this delete's row as unknown and drops the rows of earlier deletes; true only for the
+   * caller whose insert added it. Keyed by the entity version, which only goes up, so a late pause
+   * from an earlier delete that finds a newer row reserves nothing.
+   */
+  @VisibleForTesting
+  boolean reserveScheduleBeforeDelete(final UUID id, final double version) {
+    boolean reserved = false;
+    try {
+      final List<CoreRelationshipDAOs.ExtensionRecord> rows =
+          daoCollection.entityExtensionDAO().getExtensions(id, SCHEDULE_BEFORE_DELETE_EXTENSION);
+      final boolean newerExists =
+          rows.stream().anyMatch(row -> versionOf(row.extensionName()) > version);
+      reserved = !newerExists && insertUnknown(id, version);
+      if (reserved) {
+        dropEarlierRows(id, rows, version);
+      }
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not reserve the schedule state of ingestion pipeline {}: {}", id, e.toString());
+    }
+    return reserved;
+  }
+
+  private void dropEarlierRows(
+      final UUID id, final List<CoreRelationshipDAOs.ExtensionRecord> rows, final double version) {
+    rows.stream()
+        .filter(row -> versionOf(row.extensionName()) < version)
+        .forEach(row -> daoCollection.entityExtensionDAO().delete(id, row.extensionName()));
+  }
+
+  @VisibleForTesting
+  void recordPausedIfUnknown(final UUID id, final double version) {
+    try {
+      daoCollection
+          .entityExtensionDAO()
+          .replaceIfEquals(
+              id,
+              scheduleBeforeDeleteKey(version),
+              JsonUtils.pojoToJson(ScheduleState.UNKNOWN),
+              JsonUtils.pojoToJson(ScheduleState.PAUSED));
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not record the schedule state of ingestion pipeline {}: {}", id, e.toString());
+    }
+  }
+
+  private boolean insertUnknown(final UUID id, final double version) {
+    return daoCollection
+            .entityExtensionDAO()
+            .insertIfAbsent(
+                id,
+                scheduleBeforeDeleteKey(version),
+                SCHEDULE_BEFORE_DELETE_SCHEMA,
+                JsonUtils.pojoToJson(ScheduleState.UNKNOWN))
+        == 1;
+  }
+
+  @VisibleForTesting
+  void recordScheduleBeforeDelete(final UUID id, final double version, final ScheduleState found) {
+    try {
+      daoCollection
+          .entityExtensionDAO()
+          .insert(
+              id,
+              scheduleBeforeDeleteKey(version),
+              SCHEDULE_BEFORE_DELETE_SCHEMA,
+              JsonUtils.pojoToJson(found));
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not record the schedule state of ingestion pipeline {}: {}", id, e.toString());
+    }
+  }
+
+  /** What the latest delete's first pause found, or null when nothing can be read. */
+  @VisibleForTesting
+  ScheduleState latestScheduleBeforeDelete(final UUID id) {
+    ScheduleState latest = null;
+    try {
+      latest =
+          daoCollection
+              .entityExtensionDAO()
+              .getExtensions(id, SCHEDULE_BEFORE_DELETE_EXTENSION)
+              .stream()
+              .max(Comparator.comparingDouble(row -> versionOf(row.extensionName())))
+              .map(row -> JsonUtils.readValue(row.extensionJson(), ScheduleState.class))
+              .orElse(null);
+    } catch (RuntimeException e) {
+      LOG.warn("Could not read the schedule state of ingestion pipeline {}: {}", id, e.toString());
+    }
+    return latest;
+  }
+
+  private static String scheduleBeforeDeleteKey(final double version) {
+    return SCHEDULE_BEFORE_DELETE_EXTENSION + "." + version;
+  }
+
+  /** The version a row's key names; a key without one sorts before every real version. */
+  private static double versionOf(final String key) {
+    double version;
+    try {
+      version = Double.parseDouble(key.substring(SCHEDULE_BEFORE_DELETE_EXTENSION.length() + 1));
+    } catch (NumberFormatException e) {
+      version = Double.NEGATIVE_INFINITY;
+    }
+    return version;
+  }
+
+  private boolean hasRunner() {
+    // The factory wraps every client, the no-op one included, in a metered client.
+    final PipelineServiceClientInterface client =
+        pipelineServiceClient instanceof MeteredPipelineServiceClient metered
+            ? metered.getDecoratedClient()
+            : pipelineServiceClient;
+    return client != null && !(client instanceof NoopClient);
+  }
+
+  private boolean isPausable(IngestionPipeline pipeline) {
+    return hasRunner()
+        && Boolean.TRUE.equals(pipeline.getEnabled())
+        && Boolean.TRUE.equals(pipeline.getDeployed())
+        && findDeployedNamesake(pipeline).isEmpty();
+  }
+
+  /** Returns the runner's reply when it took the change, else null after logging why not. */
+  private PipelineServiceClientResponse toggleSchedule(
+      final IngestionPipeline pipeline, final boolean running) {
+    PipelineServiceClientResponse response = null;
+    String failure;
+    try {
+      // toggleIngestion sets the schedule from the enabled flag it is given, so give it a copy.
+      response =
+          pipelineServiceClient.toggleIngestion(
+              JsonUtils.deepCopy(pipeline, IngestionPipeline.class).withEnabled(!running));
+      failure = isAccepted(response) ? null : "runner replied " + reasonOf(response);
+    } catch (RuntimeException e) {
+      failure = e.toString();
+    }
+    logScheduleFailure(pipeline, running, failure);
+    return failure == null ? response : null;
+  }
+
+  private static boolean isAccepted(final PipelineServiceClientResponse response) {
+    return response != null && Integer.valueOf(200).equals(response.getCode());
+  }
+
+  private static String reasonOf(final PipelineServiceClientResponse response) {
+    return response == null ? null : response.getReason();
+  }
+
+  private static void logScheduleFailure(
+      final IngestionPipeline pipeline, final boolean running, final String failure) {
+    if (failure != null) {
+      LOG.warn(
+          "Could not {} the schedule of ingestion pipeline [{}]: {}",
+          verb(running),
+          pipeline.getFullyQualifiedName(),
+          failure);
+    }
+  }
+
+  private static String verb(boolean running) {
+    return running ? "resume" : "pause";
   }
 
   /**
