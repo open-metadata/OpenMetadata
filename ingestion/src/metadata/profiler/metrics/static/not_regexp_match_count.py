@@ -15,7 +15,7 @@ Regex Count Metric definition
 # pylint: disable=duplicate-code
 
 import traceback
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Optional, cast
 
 from sqlalchemy import case, column, not_
 
@@ -26,6 +26,7 @@ from metadata.profiler.orm.functions.regexp import RegexpMatchFn
 from metadata.profiler.orm.functions.sum import SumFn
 from metadata.profiler.orm.registry import is_concatenable
 from metadata.utils.logger import profiler_logger
+from metadata.utils.regex_utils import RegexPatternError, regex_match_mask
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -89,6 +90,8 @@ class NotRegexCount(StaticMetric):
         for df in dfs:
             try:
                 accumulator = computation.update_accumulator(accumulator, df)
+            except RegexPatternError:
+                raise
             except Exception as err:
                 logger.debug(traceback.format_exc())
                 logger.warning(f"Error trying to run Not RegExp Match Count for {self.col.name}: {err}")
@@ -117,5 +120,5 @@ class NotRegexCount(StaticMetric):
         """
         if not is_concatenable(column.type):
             raise TypeError(f"Don't know how to process type {column.type} when computing Not RegExp Match Count")
-        chunk_count = df[column.name].astype(str).str.contains(expression, na=False).sum()
+        chunk_count = regex_match_mask(cast("pd.Series", df[column.name]), expression).sum()
         return running_count + chunk_count
