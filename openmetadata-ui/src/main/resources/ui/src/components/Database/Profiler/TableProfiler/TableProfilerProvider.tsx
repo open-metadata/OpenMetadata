@@ -201,7 +201,7 @@ export const TableProfilerProvider = ({
               .toLocaleString(DateTime.DATE_MED)
           : NO_DATA_PLACEHOLDER,
         extra: profile?.timestamp
-          ? `${t('label.last-updated')}: ${DateTime.fromJSDate(
+          ? `${t('label.last-profiled')}: ${DateTime.fromJSDate(
               new Date(profile?.timestamp)
             ).toLocaleString(DateTime.DATETIME_MED)}`
           : undefined,
