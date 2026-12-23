@@ -377,6 +377,7 @@ describe('RunHistoryDrawer', () => {
 
       expect(link).toHaveAttribute('href', agentLinkProps.href);
       expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
       expect(link).toHaveTextContent(agentLinkProps.label);
     });
   });
