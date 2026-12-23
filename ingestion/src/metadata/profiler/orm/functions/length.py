@@ -15,6 +15,7 @@ Define Length function
 
 # Keep SQA docs style defining custom constructs
 # pylint: disable=consider-using-f-string,duplicate-code
+from sqlalchemy.dialects.mssql import NTEXT
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql import sqltypes
 from sqlalchemy.sql.functions import FunctionElement
@@ -75,6 +76,6 @@ def _(element, compiler, **kw):
 
 @compiles(LenFn, Dialects.MSSQL)
 def _(element, compiler, **kw):
-    if isinstance(element.clauses.clauses[0].type, (sqltypes.TEXT, sqltypes.NVARCHAR)):
+    if isinstance(element.clauses.clauses[0].type, (sqltypes.TEXT, sqltypes.NVARCHAR, NTEXT)):
         return "LEN(CAST(%s as [nvarchar]))" % compiler.process(element.clauses, **kw)  # noqa: UP031
     return "LEN(%s)" % compiler.process(element.clauses, **kw)  # noqa: UP031
