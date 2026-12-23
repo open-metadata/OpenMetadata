@@ -47,7 +47,8 @@ import org.openmetadata.sdk.network.HttpMethod;
  * ADR:2026-11-16-entity-type-reads-skip-conditional-deny-rules
  *
  * <p>Adding or changing a custom property (PUT /metadata/types/{id}) needs Create on {@code type},
- * which is enough on its own; ViewAll alone is refused.
+ * which is enough on its own; ViewAll alone is refused. Removing one is a JSON Patch on the type,
+ * which needs EditAll on {@code type}; Create alone is refused.
  */
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
@@ -185,6 +186,41 @@ class TypeCustomPropertiesPermissionIT {
                 SdkClients.adminClient(), DATA_PRODUCT, property.getName()));
 
     assertThrows(ForbiddenException.class, () -> putProperty(client, property));
+  }
+
+  @Test
+  void customPropertyIsRemovedWithEditAllOnType(TestNamespace ns) throws Exception {
+    OpenMetadataClient client =
+        clientForPrincipalWithRules(
+            ns, "cpdel", List.of(typeRule(ns.shortPrefix() + "cpDel", MetadataOperation.EDIT_ALL)));
+    String property = registerCleanedUpProperty(ns.shortPrefix() + "cpRemovable");
+
+    CustomPropertyTestSupport.deleteProperty(client, DATA_PRODUCT, property);
+
+    assertTrue(
+        getTypeWithCustomProperties(SdkClients.adminClient()).getCustomProperties().stream()
+            .noneMatch(saved -> saved.getName().equals(property)),
+        "the property is removed");
+  }
+
+  @Test
+  void customPropertyCannotBeRemovedWithCreateOnTypeOnly(TestNamespace ns) throws Exception {
+    OpenMetadataClient client =
+        clientForPrincipalWithRules(
+            ns, "cpkeep", List.of(typeRule(ns.shortPrefix() + "cpKeep", MetadataOperation.CREATE)));
+    String property = registerCleanedUpProperty(ns.shortPrefix() + "cpKept");
+
+    assertThrows(
+        ForbiddenException.class,
+        () -> CustomPropertyTestSupport.deleteProperty(client, DATA_PRODUCT, property));
+  }
+
+  private String registerCleanedUpProperty(String name) throws Exception {
+    CustomPropertyTestSupport.registerStringProperty(SdkClients.adminClient(), DATA_PRODUCT, name);
+    fixtureCleanups.push(
+        () ->
+            CustomPropertyTestSupport.removeProperty(SdkClients.adminClient(), DATA_PRODUCT, name));
+    return name;
   }
 
   private static Rule typeRule(String name, MetadataOperation... operations) {

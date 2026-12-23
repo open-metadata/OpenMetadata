@@ -38,18 +38,24 @@ test.describe('AI mode Observability', () => {
     await enableAiAppMode(page);
   });
 
-  test('index route should redirect to data-quality', async ({ page }) => {
-    await page.goto('/observability', {
-      waitUntil: 'domcontentloaded',
-    });
-    // Wait for React to mount and process the <Navigate> redirect
-    await page.waitForURL('**/observability/data-quality**', {
-      timeout: 15000,
-      waitUntil: 'domcontentloaded',
-    });
+  test(
+    'index route should redirect to data-quality',
+    migratedTo.browser(
+      'src/test/browser/app-mode/AiObservabilityNav.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await page.goto('/observability', {
+        waitUntil: 'domcontentloaded',
+      });
+      // Wait for React to mount and process the <Navigate> redirect
+      await page.waitForURL('**/observability/data-quality**', {
+        timeout: 15000,
+        waitUntil: 'domcontentloaded',
+      });
 
-    await expect(page).toHaveURL(/\/observability\/data-quality/);
-  });
+      await expect(page).toHaveURL(/\/observability\/data-quality/);
+    }
+  );
 
   test(
     'should open a test definition from its name and list its test cases',
@@ -86,18 +92,22 @@ test.describe('AI mode Observability', () => {
     ];
 
     for (const { name, path, expectedText } of pages) {
-      test(`${name} page should render inside the AI shell`, async ({
-        page,
-      }) => {
-        await page.goto(path, { waitUntil: 'domcontentloaded' });
-        await waitForAllLoadersToDisappear(page);
+      test(
+        `${name} page should render inside the AI shell`,
+        migratedTo.browser(
+          'src/test/browser/app-mode/AppModeShell.browser.test.tsx'
+        ),
+        async ({ page }) => {
+          await page.goto(path, { waitUntil: 'domcontentloaded' });
+          await waitForAllLoadersToDisappear(page);
 
-        await expect(page.getByTestId('ask-sidebar')).toBeVisible();
+          await expect(page.getByTestId('ask-sidebar')).toBeVisible();
 
-        await expect(
-          page.getByText(expectedText).filter({ visible: true })
-        ).not.toHaveCount(0);
-      });
+          await expect(
+            page.getByText(expectedText).filter({ visible: true })
+          ).not.toHaveCount(0);
+        }
+      );
     }
   });
 
@@ -308,216 +318,242 @@ test.describe('AI mode Observability', () => {
     // took the open form — and whatever had been typed into it — with it.
     // The Test Library renders test DEFINITIONS and nothing derived from
     // testCase/testSuite, so it must not react to them at all.
-    test('drawer survives a testCase/testSuite invalidation', async ({
-      page,
-    }) => {
-      await page.goto('/observability/test-library', {
-        waitUntil: 'domcontentloaded',
-      });
-      await waitForAllLoadersToDisappear(page);
+    // The invalidation listener is mounted only by Collate, so the replacement
+    // browser test lives in open-metadata/openmetadata-collate (path from its
+    // collate-ui UI root).
+    test(
+      'drawer survives a testCase/testSuite invalidation',
+      migratedTo.browser(
+        'open-metadata/openmetadata-collate:src/plugins/ai-chat/hooks/useAIDataInvalidation.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await page.goto('/observability/test-library', {
+          waitUntil: 'domcontentloaded',
+        });
+        await waitForAllLoadersToDisappear(page);
 
-      const { apiContext } = await getApiContext(page);
+        const { apiContext } = await getApiContext(page);
 
-      await page.getByTestId('add-test-definition-button').click();
-      await page
-        .getByTestId('test-definition-form-body')
-        .waitFor({ state: 'visible' });
+        await page.getByTestId('add-test-definition-button').click();
+        await page
+          .getByTestId('test-definition-form-body')
+          .waitFor({ state: 'visible' });
 
-      const typedName = `SurvivesInvalidation${uuid()}`;
-      await page
-        .getByTestId('test-definition-name')
-        .locator('input')
-        .fill(typedName);
+        const typedName = `SurvivesInvalidation${uuid()}`;
+        await page
+          .getByTestId('test-definition-name')
+          .locator('input')
+          .fill(typedName);
 
-      // Emit a real invalidation: create + delete a logical test suite. The
-      // server broadcasts testSuite create AND delete to every client, so this
-      // is the same signal a colleague's action produces.
-      const suiteName = `InvalidationProbe${uuid()}`;
-      const created = await apiContext.post('/api/v1/dataQuality/testSuites', {
-        data: { name: suiteName },
-      });
+        // Emit a real invalidation: create + delete a logical test suite. The
+        // server broadcasts testSuite create AND delete to every client, so this
+        // is the same signal a colleague's action produces.
+        const suiteName = `InvalidationProbe${uuid()}`;
+        const created = await apiContext.post(
+          '/api/v1/dataQuality/testSuites',
+          {
+            data: { name: suiteName },
+          }
+        );
 
-      expect(created.status()).toBe(201);
+        expect(created.status()).toBe(201);
 
-      const { id: suiteId } = await created.json();
-      await apiContext.delete(
-        `/api/v1/dataQuality/testSuites/${suiteId}?hardDelete=true&recursive=true`
-      );
+        const { id: suiteId } = await created.json();
+        await apiContext.delete(
+          `/api/v1/dataQuality/testSuites/${suiteId}?hardDelete=true&recursive=true`
+        );
 
-      // Server coalesces bursts over 500ms and the client over 300ms; give the
-      // signal room to land so a pass can't just be the test outrunning it.
-      // eslint-disable-next-line playwright/no-wait-for-timeout -- the debounce being verified has no observable signal: the point is that nothing arrives during the window, so there is no response or DOM change to await
-      await page.waitForTimeout(3000);
+        // Server coalesces bursts over 500ms and the client over 300ms; give the
+        // signal room to land so a pass can't just be the test outrunning it.
+        // eslint-disable-next-line playwright/no-wait-for-timeout -- the debounce being verified has no observable signal: the point is that nothing arrives during the window, so there is no response or DOM change to await
+        await page.waitForTimeout(3000);
 
-      await expect(page.getByTestId('test-definition-form-body')).toBeVisible();
-      await expect(
-        page.getByTestId('test-definition-name').locator('input')
-      ).toHaveValue(typedName);
+        await expect(
+          page.getByTestId('test-definition-form-body')
+        ).toBeVisible();
+        await expect(
+          page.getByTestId('test-definition-name').locator('input')
+        ).toHaveValue(typedName);
 
-      await page.getByTestId('cancel-btn').click();
-    });
+        await page.getByTestId('cancel-btn').click();
+      }
+    );
   });
 
   test.describe('Data Quality Tab Navigation', () => {
-    test('tabs should navigate within AI mode', async ({ browser }) => {
-      // Use a fresh session: the saved setup session can expire before this case runs.
-      const { page, afterAction } = await loginAsIsolatedAdmin(browser);
+    test(
+      'tabs should navigate within AI mode',
+      migratedTo.browser(
+        'src/test/browser/app-mode/AiObservabilityNav.browser.test.tsx'
+      ),
+      async ({ browser }) => {
+        // Use a fresh session: the saved setup session can expire before this case runs.
+        const { page, afterAction } = await loginAsIsolatedAdmin(browser);
 
-      try {
-        await enableAiAppMode(page);
-        await page.goto('/observability/data-quality', {
-          waitUntil: 'domcontentloaded',
-        });
-        await waitForAllLoadersToDisappear(page);
+        try {
+          await enableAiAppMode(page);
+          await page.goto('/observability/data-quality', {
+            waitUntil: 'domcontentloaded',
+          });
+          await waitForAllLoadersToDisappear(page);
 
-        // Verify all tabs are present
-        await expect(page.getByRole('tab', { name: 'Summary' })).toBeVisible();
-        await expect(
-          page.getByRole('tab', { name: 'Test Cases' })
-        ).toBeVisible();
-        await expect(
-          page.getByRole('tab', { name: 'Test Suites' })
-        ).toBeVisible();
+          // Verify all tabs are present
+          await expect(
+            page.getByRole('tab', { name: 'Summary' })
+          ).toBeVisible();
+          await expect(
+            page.getByRole('tab', { name: 'Test Cases' })
+          ).toBeVisible();
+          await expect(
+            page.getByRole('tab', { name: 'Test Suites' })
+          ).toBeVisible();
 
-        // Navigate to Test Cases — should stay in AI mode
-        await page.getByRole('tab', { name: 'Test Cases' }).click();
-        await waitForAllLoadersToDisappear(page);
+          // Navigate to Test Cases — should stay in AI mode
+          await page.getByRole('tab', { name: 'Test Cases' }).click();
+          await waitForAllLoadersToDisappear(page);
 
-        await expect(page).toHaveURL(
-          /\/observability\/data-quality\/test-cases/
-        );
-        await expect(page.getByTestId('ask-sidebar')).toBeVisible();
+          await expect(page).toHaveURL(
+            /\/observability\/data-quality\/test-cases/
+          );
+          await expect(page.getByTestId('ask-sidebar')).toBeVisible();
 
-        // Navigate to Test Suites — should stay in AI mode
-        await page.getByRole('tab', { name: 'Test Suites' }).click();
-        await waitForAllLoadersToDisappear(page);
+          // Navigate to Test Suites — should stay in AI mode
+          await page.getByRole('tab', { name: 'Test Suites' }).click();
+          await waitForAllLoadersToDisappear(page);
 
-        await expect(page).toHaveURL(
-          /\/observability\/data-quality\/test-suites/
-        );
+          await expect(page).toHaveURL(
+            /\/observability\/data-quality\/test-suites/
+          );
 
-        // Navigate back to Summary — should stay in AI mode
-        await page.getByRole('tab', { name: 'Summary' }).click();
-        await waitForAllLoadersToDisappear(page);
+          // Navigate back to Summary — should stay in AI mode
+          await page.getByRole('tab', { name: 'Summary' }).click();
+          await waitForAllLoadersToDisappear(page);
 
-        await expect(page).toHaveURL(
-          /\/observability\/data-quality\/dashboard/
-        );
-      } finally {
-        await afterAction();
+          await expect(page).toHaveURL(
+            /\/observability\/data-quality\/dashboard/
+          );
+        } finally {
+          await afterAction();
+        }
       }
-    });
+    );
 
-    test('Test Suites sub-tabs should navigate within AI mode', async ({
-      page,
-    }) => {
-      test.slow();
+    test(
+      'Test Suites sub-tabs should navigate within AI mode',
+      migratedTo.browser(
+        'src/test/browser/app-mode/AiObservabilityNav.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        test.slow();
 
-      await redirectToAiModeHomePage(page);
+        await redirectToAiModeHomePage(page);
 
-      const { apiContext, afterAction } = await getApiContext(page);
-      const table = new TableClass();
+        const { apiContext, afterAction } = await getApiContext(page);
+        const table = new TableClass();
 
-      try {
-        // Create table with test suite so sub-tabs have data
-        await table.create(apiContext);
-        await table.createTestSuiteAndPipelines(apiContext);
+        try {
+          // Create table with test suite so sub-tabs have data
+          await table.create(apiContext);
+          await table.createTestSuiteAndPipelines(apiContext);
 
-        await page.goto('/observability/data-quality/test-suites', {
-          waitUntil: 'domcontentloaded',
-        });
-        await waitForAllLoadersToDisappear(page);
+          await page.goto('/observability/data-quality/test-suites', {
+            waitUntil: 'domcontentloaded',
+          });
+          await waitForAllLoadersToDisappear(page);
 
-        // Click Bundle Suites sub-tab
-        const bundleSuitesTab = page.getByTestId('bundle-suite-radio-btn');
+          // Click Bundle Suites sub-tab
+          const bundleSuitesTab = page.getByTestId('bundle-suite-radio-btn');
 
-        await expect(bundleSuitesTab).toBeVisible();
-        await bundleSuitesTab.click();
-        await waitForAllLoadersToDisappear(page);
+          await expect(bundleSuitesTab).toBeVisible();
+          await bundleSuitesTab.click();
+          await waitForAllLoadersToDisappear(page);
 
-        await expect(page).toHaveURL(
-          /\/observability\/data-quality\/test-suites\/bundle-suites/
-        );
-        await expect(page.getByTestId('ask-sidebar')).toBeVisible();
+          await expect(page).toHaveURL(
+            /\/observability\/data-quality\/test-suites\/bundle-suites/
+          );
+          await expect(page.getByTestId('ask-sidebar')).toBeVisible();
 
-        // Click Table Suites sub-tab
-        const tableSuitesTab = page.getByTestId('table-suite-radio-btn');
+          // Click Table Suites sub-tab
+          const tableSuitesTab = page.getByTestId('table-suite-radio-btn');
 
-        await expect(tableSuitesTab).toBeVisible();
-        await tableSuitesTab.click();
-        await waitForAllLoadersToDisappear(page);
+          await expect(tableSuitesTab).toBeVisible();
+          await tableSuitesTab.click();
+          await waitForAllLoadersToDisappear(page);
 
-        await expect(page).toHaveURL(
-          /\/observability\/data-quality\/test-suites\/table-suites/
-        );
-      } finally {
-        await table.delete(apiContext);
-        await afterAction();
+          await expect(page).toHaveURL(
+            /\/observability\/data-quality\/test-suites\/table-suites/
+          );
+        } finally {
+          await table.delete(apiContext);
+          await afterAction();
+        }
       }
-    });
+    );
   });
 
   test.describe('Alerts Navigation', () => {
-    test('Add Alert button should open drawer within AI mode', async ({
-      page,
-    }) => {
+    test(
+      'Add Alert button should open drawer within AI mode',
+      migratedTo.browser(
+        'src/test/browser/app-mode/AiObservabilityNav.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await page.goto('/observability/alerts', {
+          waitUntil: 'domcontentloaded',
+        });
+        await waitForAllLoadersToDisappear(page);
+
+        const addButton = page.getByTestId('add-alert-button');
+
+        await expect(addButton).toBeVisible();
+        await addButton.click();
+        await waitForAllLoadersToDisappear(page);
+
+        // Assert the dialog itself, not the 'Add Alert' text: that label is on
+        // the trigger too, so it is already on screen before the click and a
+        // broken open handler would leave this test green.
+        const dialog = page.getByRole('dialog');
+
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByTestId('alert-name-input')).toBeVisible();
+        await expect(dialog.getByTestId('source-select')).toBeVisible();
+
+        // The drawer opens in place — the alerts route stays mounted under the
+        // AI shell rather than navigating to the classic add-alert page.
+        await expect(page).toHaveURL(/\/observability\/alerts$/);
+        await expect(page.getByTestId('ask-sidebar')).toBeVisible();
+      }
+    );
+  });
+
+  test(
+    'Alerts page should not show home breadcrumb in AI mode',
+    migratedTo.browser(
+      'src/test/browser/app-mode/AiObservabilityNav.browser.test.tsx'
+    ),
+    async ({ page }) => {
       await page.goto('/observability/alerts', {
         waitUntil: 'domcontentloaded',
       });
       await waitForAllLoadersToDisappear(page);
 
-      const addButton = page.getByTestId('add-alert-button');
-
-      await expect(addButton).toBeVisible();
-      await addButton.click();
-      await waitForAllLoadersToDisappear(page);
-
-      // Assert the dialog itself, not the 'Add Alert' text: that label is on
-      // the trigger too, so it is already on screen before the click and a
-      // broken open handler would leave this test green.
-      const dialog = page.getByRole('dialog');
-
-      await expect(dialog).toBeVisible();
-      await expect(dialog.getByTestId('alert-name-input')).toBeVisible();
-      await expect(dialog.getByTestId('source-select')).toBeVisible();
-
-      // The drawer opens in place — the alerts route stays mounted under the
-      // AI shell rather than navigating to the classic add-alert page.
-      await expect(page).toHaveURL(/\/observability\/alerts$/);
-      await expect(page.getByTestId('ask-sidebar')).toBeVisible();
-    });
-  });
-
-  test('Alerts page should not show home breadcrumb in AI mode', async ({
-    page,
-  }) => {
-    await page.goto('/observability/alerts', {
-      waitUntil: 'domcontentloaded',
-    });
-    await waitForAllLoadersToDisappear(page);
-
-    await expect(
-      page.getByText('Observability Alert').filter({ visible: true })
-    ).not.toHaveCount(0);
-    await expect(page.getByTestId('breadcrumb')).toBeVisible();
-    await expect(page.getByTestId('breadcrumb').getByLabel('Home')).toHaveCount(
-      0
-    );
-  });
+      await expect(
+        page.getByText('Observability Alert').filter({ visible: true })
+      ).not.toHaveCount(0);
+      await expect(page.getByTestId('breadcrumb')).toBeVisible();
+      await expect(
+        page.getByTestId('breadcrumb').getByLabel('Home')
+      ).toHaveCount(0);
+    }
+  );
 
   test.describe('Internal routing — destination routes mount inside the AI shell', () => {
-    let table: TableClass;
     let alert: AlertClass;
 
     test.beforeAll(async ({ browser }) => {
       const setupPage = await browser.newPage();
       await redirectToAiModeHomePage(setupPage);
       const { apiContext, afterAction } = await getApiContext(setupPage);
-
-      table = new TableClass();
-      await table.create(apiContext);
-      await table.createTestSuiteAndPipelines(apiContext);
-      await table.createTestCase(apiContext);
 
       alert = new AlertClass({ alertType: 'Observability' });
       await alert.create(apiContext);
@@ -531,53 +567,29 @@ test.describe('AI mode Observability', () => {
       const { apiContext, afterAction } = await getApiContext(teardownPage);
 
       await alert?.delete(apiContext);
-      await table?.delete(apiContext);
 
       await afterAction();
       await teardownPage.close();
     });
 
-    test('test-suite detail URL renders inside the AI shell', async ({
-      page,
-    }) => {
-      const fqn = table.testSuiteResponseData.fullyQualifiedName;
-      await page.goto(`/observability/test-suites/${encodeURIComponent(fqn)}`, {
-        waitUntil: 'domcontentloaded',
-      });
-      await waitForAllLoadersToDisappear(page);
+    test(
+      'alert detail URL renders inside the AI shell',
+      migratedTo.browser(
+        'src/test/browser/app-mode/AiObservabilityNav.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        const fqn = alert.responseData.fullyQualifiedName;
+        await page.goto(
+          `/observability/alert/${encodeURIComponent(fqn)}/configuration`,
+          { waitUntil: 'domcontentloaded' }
+        );
+        await waitForAllLoadersToDisappear(page);
 
-      await expect(page).toHaveURL(/\/observability\/test-suites\/[^/?]+/);
-      await expect(page.getByTestId('ask-sidebar')).toBeVisible();
-    });
-
-    test('test-case detail URL renders inside the AI shell', async ({
-      page,
-    }) => {
-      const fqn = table.testCasesResponseData[0]?.fullyQualifiedName;
-      await page.goto(
-        `/observability/test-case/${encodeURIComponent(fqn)}/test-case-results`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(page).toHaveURL(
-        /\/observability\/test-case\/[^/?]+\/test-case-results/
-      );
-      await expect(page.getByTestId('ask-sidebar')).toBeVisible();
-    });
-
-    test('alert detail URL renders inside the AI shell', async ({ page }) => {
-      const fqn = alert.responseData.fullyQualifiedName;
-      await page.goto(
-        `/observability/alert/${encodeURIComponent(fqn)}/configuration`,
-        { waitUntil: 'domcontentloaded' }
-      );
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(page).toHaveURL(
-        /\/observability\/alert\/[^/?]+\/configuration/
-      );
-      await expect(page.getByTestId('ask-sidebar')).toBeVisible();
-    });
+        await expect(page).toHaveURL(
+          /\/observability\/alert\/[^/?]+\/configuration/
+        );
+        await expect(page.getByTestId('ask-sidebar')).toBeVisible();
+      }
+    );
   });
 });

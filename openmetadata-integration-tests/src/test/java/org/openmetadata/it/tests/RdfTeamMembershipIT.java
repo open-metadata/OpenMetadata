@@ -39,6 +39,7 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
@@ -46,6 +47,7 @@ import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.EntityInterface;
@@ -76,6 +78,7 @@ import org.openmetadata.service.security.listaccess.ListAccess;
  * {@link #awaitMembers}, the graph's members, the team's live users and the two digests must all
  * agree.
  */
+@Tag(TestLane.RDF)
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfTeamMembershipIT {
   private static final Duration CONVERGENCE_WAIT = Duration.ofSeconds(90);

@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { APIRequestContext } from '@playwright/test';
+import { APIRequestContext, Page } from '@playwright/test';
 import { setClassificationDisabled } from './tag';
 
 export { setTagDisabled, setTagDisabledByFqn } from './tag';
@@ -20,4 +20,9 @@ export const setTierClassificationDisabled = async (
   disabled: boolean
 ) => {
   await setClassificationDisabled(apiContext, 'Tier', disabled);
+};
+
+export const closeTierDropdown = async (page: Page) => {
+  await page.keyboard.press('Escape');
+  await page.getByTestId('drop-down-menu').waitFor({ state: 'hidden' });
 };

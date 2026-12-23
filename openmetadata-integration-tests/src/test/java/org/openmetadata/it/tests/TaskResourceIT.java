@@ -138,6 +138,12 @@ import org.openmetadata.service.jdbi3.TaskRepository;
  */
 @Execution(ExecutionMode.CONCURRENT)
 public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
+
+  // A form binds to every task of its type and category on the server. These tests bind theirs to
+  // custom tasks of the MetadataUpdate category, which no other test files and no workflow creates;
+  // the lock keeps them from installing two forms on that pair at once.
+  private static final TaskCategory OWN_FORM_CATEGORY = TaskCategory.MetadataUpdate;
+  private static final String OWN_FORM_LOCK = "task-form-schema-custom-task-metadata-update";
   private static final String SORT_ORDER_ASC = "asc";
 
   private static final String REQUESTED_DESCRIPTION = "Description requested by the creator";
@@ -355,18 +361,13 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   @Test
-  @ResourceLock("task-form-schema-custom-task-custom")
+  @ResourceLock(OWN_FORM_LOCK)
   void testCreateTaskValidatesPayloadAgainstTaskFormSchema(TestNamespace ns) {
     TaskFormSchema schemaOverride =
         new TaskFormSchema()
             .withTaskType(TaskEntityType.CustomTask.value())
-            .withTaskCategory(TaskCategory.Custom.value())
-            .withFormSchema(
-                new FormSchema()
-                    .withAdditionalProperty("type", "object")
-                    .withAdditionalProperty("required", List.of("reviewNotes"))
-                    .withAdditionalProperty(
-                        "properties", Map.of("reviewNotes", Map.of("type", "string"))));
+            .withTaskCategory(OWN_FORM_CATEGORY.value())
+            .withFormSchema(requiringReviewNotes());
     TaskFormSchemaOverrideContext schemaOverrideContext =
         overrideTaskFormSchema(schemaOverride, ns);
 
@@ -374,7 +375,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
       CreateTask invalidRequest =
           new CreateTask()
               .withName(ns.prefix("invalid-custom-task"))
-              .withCategory(TaskCategory.Custom)
+              .withCategory(OWN_FORM_CATEGORY)
               .withType(TaskEntityType.CustomTask)
               .withPayload(Map.of("approved", true));
 
@@ -385,7 +386,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
       CreateTask validRequest =
           new CreateTask()
               .withName(ns.prefix("valid-custom-task"))
-              .withCategory(TaskCategory.Custom)
+              .withCategory(OWN_FORM_CATEGORY)
               .withType(TaskEntityType.CustomTask)
               .withPayload(Map.of("reviewNotes", "ready for approval"));
 
@@ -399,12 +400,12 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   @Test
-  @ResourceLock("task-form-schema-custom-task-custom")
+  @ResourceLock(OWN_FORM_LOCK)
   void testResolveTaskUsesSchemaDrivenPayloadAndExecution(TestNamespace ns) {
     TaskFormSchema schemaOverride =
         new TaskFormSchema()
             .withTaskType(TaskEntityType.CustomTask.value())
-            .withTaskCategory(TaskCategory.Custom.value())
+            .withTaskCategory(OWN_FORM_CATEGORY.value())
             .withFormSchema(
                 new FormSchema()
                     .withAdditionalProperty("type", "object")
@@ -459,7 +460,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
               .create(
                   new CreateTask()
                       .withName(ns.prefix("custom-resolution-task"))
-                      .withCategory(TaskCategory.Custom)
+                      .withCategory(OWN_FORM_CATEGORY)
                       .withType(TaskEntityType.CustomTask)
                       .withAbout(entityLink("table", table.getFullyQualifiedName()))
                       .withPayload(
@@ -491,12 +492,12 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   }
 
   @Test
-  @ResourceLock("task-form-schema-custom-task-custom")
+  @ResourceLock(OWN_FORM_LOCK)
   void testResolveTaskValidatesResolutionPayloadAgainstTaskFormSchema(TestNamespace ns) {
     TaskFormSchema schemaOverride =
         new TaskFormSchema()
             .withTaskType(TaskEntityType.CustomTask.value())
-            .withTaskCategory(TaskCategory.Custom.value())
+            .withTaskCategory(OWN_FORM_CATEGORY.value())
             .withFormSchema(
                 new FormSchema()
                     .withAdditionalProperty("type", "object")
@@ -547,7 +548,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
               .create(
                   new CreateTask()
                       .withName(ns.prefix("custom-resolution-invalid"))
-                      .withCategory(TaskCategory.Custom)
+                      .withCategory(OWN_FORM_CATEGORY)
                       .withType(TaskEntityType.CustomTask)
                       .withAbout(entityLink("table", table.getFullyQualifiedName()))
                       .withPayload(
@@ -571,6 +572,51 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
     } finally {
       restoreTaskFormSchema(schemaOverrideContext);
     }
+  }
+
+  @Test
+  @ResourceLock(OWN_FORM_LOCK)
+  void aDeletedTaskFormNoLongerValidatesNewTasks(TestNamespace ns) {
+    TaskFormSchema form =
+        SdkClients.adminClient()
+            .taskFormSchemas()
+            .create(
+                new TaskFormSchema()
+                    .withId(UUID.randomUUID())
+                    .withName(ns.prefix("deleted-form"))
+                    .withTaskType(TaskEntityType.CustomTask.value())
+                    .withTaskCategory(OWN_FORM_CATEGORY.value())
+                    .withFormSchema(requiringReviewNotes()));
+    try {
+      assertThrows(
+          InvalidRequestException.class,
+          () -> createOwnFormTask(ns.prefix("before-delete")),
+          "the form requires reviewNotes");
+    } finally {
+      SdkClients.adminClient()
+          .taskFormSchemas()
+          .delete(form.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+    }
+
+    assertNotNull(createOwnFormTask(ns.prefix("after-delete")).getId());
+  }
+
+  private static Task createOwnFormTask(String name) {
+    return SdkClients.adminClient()
+        .tasks()
+        .create(
+            new CreateTask()
+                .withName(name)
+                .withCategory(OWN_FORM_CATEGORY)
+                .withType(TaskEntityType.CustomTask)
+                .withPayload(Map.of("approved", true)));
+  }
+
+  private static FormSchema requiringReviewNotes() {
+    return new FormSchema()
+        .withAdditionalProperty("type", "object")
+        .withAdditionalProperty("required", List.of("reviewNotes"))
+        .withAdditionalProperty("properties", Map.of("reviewNotes", Map.of("type", "string")));
   }
 
   @Test
@@ -2834,7 +2880,7 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
         "Filtered tasks should include the task about the table");
   }
 
-  /** A column's task is about its table, so the table's list and search both include it. */
+  /** A column's task is about its table, so the table's list, count and search all include it. */
   @Test
   void testColumnTaskIsListedUnderItsTablesAboutEntity(TestNamespace ns) throws Exception {
     DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
@@ -2855,6 +2901,13 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
     assertTrue(listed.contains(columnTask.getId()), "The table lists its column's task");
     assertFalse(
         listed.contains(otherColumnTask.getId()), "Another table's column task is not listed");
+    assertEquals(
+        1,
+        SdkClients.adminClient()
+            .tasks()
+            .getCountByAboutEntity(table.getFullyQualifiedName())
+            .getTotal(),
+        "The table's count includes its column's task and not another table's");
 
     List<UUID> searched = searchTaskIdsAbout(table.getFullyQualifiedName(), columnTask.getName());
     assertTrue(searched.contains(columnTask.getId()), "Search about the table finds it");

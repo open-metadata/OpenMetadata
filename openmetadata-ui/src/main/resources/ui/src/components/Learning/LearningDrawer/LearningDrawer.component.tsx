@@ -14,8 +14,8 @@
 import {
   Box,
   CloseButton,
+  Dialog,
   SlideoutMenu,
-  Typography,
 } from '@openmetadata/ui-core-components';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -158,13 +158,9 @@ export const LearningDrawer: React.FC<LearningDrawerProps> = ({
         onOpenChange={(isOpen) => !isOpen && onClose()}>
         <header className="tw:w-full tw:border-b tw:border-secondary tw:px-6 tw:py-4">
           <Box align="center" justify="between">
-            <Typography
-              as="h5"
-              className="tw:m-0 tw:text-primary"
-              size="text-md"
-              weight="semibold">
+            <Dialog.Title>
               {t('label.entity-resource', { entity: getPageTitle() })}
-            </Typography>
+            </Dialog.Title>
             <CloseButton
               data-testid="close-drawer"
               size="sm"

@@ -309,32 +309,7 @@ public class PeriodicBatchEntityTrigger implements TriggerInterface {
   }
 
   private String extractEntitySpecificFilter(Object filtersObj, String entityType) {
-    if (filtersObj == null) {
-      return null;
-    }
-
-    // Handle map format with entity-specific filters (values are JSON strings)
-    if (filtersObj instanceof Map) {
-      @SuppressWarnings("unchecked")
-      Map<String, String> filterMap = (Map<String, String>) filtersObj;
-
-      // First check for entity-specific filter
-      String specificFilter = filterMap.get(entityType);
-      if (specificFilter != null && !specificFilter.isEmpty()) {
-        return specificFilter;
-      }
-
-      // Fall back to default filter if no specific filter found
-      String defaultFilter = filterMap.get("default");
-      if (defaultFilter != null && !defaultFilter.isEmpty()) {
-        return defaultFilter;
-      }
-
-      return null;
-    }
-
-    // If it's not a map, try to convert to string
-    return JsonUtils.pojoToJson(filtersObj);
+    return PeriodicBatchFilters.filterFor(filtersObj, entityType);
   }
 
   private List<String> getEntityTypesFromConfig(Object configObj) {
