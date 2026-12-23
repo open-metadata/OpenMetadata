@@ -1,7 +1,7 @@
 # Java integration lanes gate the merge queue again
 
-- **Status:** Accepted
-- **Revisions:** v1 2026-12-22 (initial)
+- **Status:** Superseded by ADR:2026-12-23-java-integration-lanes-are-paused-in-the-merge-queue
+- **Revisions:** v1 2026-12-22 (initial) · v2 2026-12-23 (superseded while the lanes are paused)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `test_workloads_selected_for_event` and `test_changed_paths_select_expected_workloads`
   in `.github/scripts/tests/test_ci_speed_workload_plan.py` (a merge group that touches the

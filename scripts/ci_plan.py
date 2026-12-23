@@ -45,7 +45,10 @@ def select(
         and event in {"pull_request", "merge_group"}
         and "airflow-apis" in matched
     )
-    java_it = queue and (manual_java or "java-integration" in matched)
+    # Merge groups skip the integration lanes for now; a manual dispatch and ci-nightly.yml run them
+    # (ADR:2026-12-23-java-integration-lanes-are-paused-in-the-merge-queue).
+    # To turn them back on: java_it = queue and (manual_java or "java-integration" in matched)
+    java_it = queue and manual_java
     checkstyle = java_unit or (not draft and "java-checkstyle" in matched)
     java_operator = not draft and (manual_java or "java-operator" in matched)
     docker_smoke = not draft and (manual_java or "docker-smoke" in matched)
