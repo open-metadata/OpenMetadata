@@ -2585,7 +2585,7 @@ class PowerbiSource(DashboardServiceSource):
                 default_schema=call["default_schema"] if call else None,
             )
         except Exception as exc:
-            logger.debug(f"Error parsing SQL source: {exc}")
+            logger.debug("Error parsing SQL source: %s", exc)
             logger.debug(traceback.format_exc())
         return None
 
