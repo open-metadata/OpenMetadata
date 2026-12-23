@@ -176,7 +176,6 @@ export const BETA_SERVICES = [
   DatabaseServiceType.SapSuccessFactors,
   DatabaseServiceType.Dremio,
   MetadataServiceType.Purview,
-  PipelineServiceType.Mulesoft,
   DatabaseServiceType.BurstIQ,
   DatabaseServiceType.StarRocks,
   DriveServiceType.SFTP,
