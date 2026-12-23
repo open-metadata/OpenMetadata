@@ -79,6 +79,7 @@ public final class LineageFactRepository {
 
   public void delete(final Set<Long> edgeKeys) {
     for (final List<Long> chunk : chunks(edgeKeys)) {
+      edges().lockAll(chunk);
       edges().deleteMappings(chunk);
       edges().deleteDetails(chunk);
       edges().delete(chunk);

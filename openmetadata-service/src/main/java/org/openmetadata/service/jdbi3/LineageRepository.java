@@ -57,6 +57,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.ImmutablePair;
@@ -1542,30 +1543,44 @@ public class LineageRepository {
         });
   }
 
+  /**
+   * Deletes exactly the edges it says it deleted. They are read again once their locks are held,
+   * because another source can take an edge over in between; an edge first reported in between was
+   * reported after this delete, and stays.
+   */
   private void deleteLineageBySourceLocked(
       UUID toId, String toEntity, String source, String deletedBy) {
-    LineageDomainCoordinator.lockLineageWrites();
-    List<CollectionDAO.EntityRelationshipObject> relations;
-    if (source.equals(LineageDetails.Source.PIPELINE_LINEAGE.value())
-        || source.equals(LineageDetails.Source.OPEN_LINEAGE.value())) {
-      relations =
-          dao.relationshipDAO()
-              .findLineageBySourcePipeline(toId, toEntity, source, Relationship.UPSTREAM.ordinal());
-      dao.relationshipDAO()
-          .deleteLineageBySourcePipeline(toId, source, Relationship.UPSTREAM.ordinal());
-    } else {
-      relations =
-          dao.relationshipDAO()
-              .findLineageBySource(toId, toEntity, source, Relationship.UPSTREAM.ordinal());
-      dao.relationshipDAO()
-          .deleteLineageBySource(toId, toEntity, source, Relationship.UPSTREAM.ordinal());
+    final Set<DomainPair> locked =
+        edgesReportedBy(toId, toEntity, source).stream()
+            .map(LineageRepository::pairOf)
+            .collect(Collectors.toSet());
+    LineageDomainCoordinator.lockEdgeWrites(locked);
+    final List<CollectionDAO.EntityRelationshipObject> relations =
+        edgesReportedBy(toId, toEntity, source).stream()
+            .filter(edge -> locked.contains(pairOf(edge)))
+            .toList();
+    for (final CollectionDAO.EntityRelationshipObject edge : relations) {
+      final DomainPair pair = pairOf(edge);
+      deleteLineageRelationship(
+          pair.fromId(), edge.getFromEntity(), pair.toId(), edge.getToEntity());
     }
-    LineageStores.writeTables(
-        tables -> {
-          tables.removeRows(relations);
-          tables.removeReported(toId, source);
-        });
+    LineageStores.writeTables(tables -> tables.removeReported(toId, source));
     processDeletedRelations(relations, deletedBy);
+  }
+
+  private List<CollectionDAO.EntityRelationshipObject> edgesReportedBy(
+      final UUID toId, final String toEntity, final String source) {
+    final boolean runByPipeline =
+        source.equals(LineageDetails.Source.PIPELINE_LINEAGE.value())
+            || source.equals(LineageDetails.Source.OPEN_LINEAGE.value());
+    final int upstream = Relationship.UPSTREAM.ordinal();
+    return runByPipeline
+        ? dao.relationshipDAO().findLineageBySourcePipeline(toId, toEntity, source, upstream)
+        : dao.relationshipDAO().findLineageBySource(toId, toEntity, source, upstream);
+  }
+
+  private static DomainPair pairOf(final CollectionDAO.EntityRelationshipObject edge) {
+    return new DomainPair(UUID.fromString(edge.getFromId()), UUID.fromString(edge.getToId()));
   }
 
   @Transaction

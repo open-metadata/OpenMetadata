@@ -244,7 +244,8 @@ class LineageTablesCopyIT {
       insertEntity(
           "bot_entity",
           FullyQualifiedName.buildHash(user),
-          Map.of("id", UUID.randomUUID().toString(), "name", user, "botUser", Map.of("name", user)));
+          Map.of(
+              "id", UUID.randomUUID().toString(), "name", user, "botUser", Map.of("name", user)));
     }
 
     private void insertEntity(String table, String hash, Map<String, Object> fields) {

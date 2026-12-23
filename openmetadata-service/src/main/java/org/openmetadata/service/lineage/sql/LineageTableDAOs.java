@@ -65,6 +65,8 @@ public interface LineageTableDAOs {
 
   record EdgeKeys(long edgeKey, int fromKey, int toKey, int viaKey, int source) {}
 
+  record ReportedEdge(long edgeKey, int fromKey, int toKey, String fromId, String toId) {}
+
   record NewEdge(int fromKey, int toKey, int viaKey, int source, long createdAt, long lastSeenAt) {}
 
   record DetailRow(
@@ -257,14 +259,22 @@ public interface LineageTableDAOs {
     @RegisterConstructorMapper(EdgeKeys.class)
     List<EdgeKeys> runByAndWithout(@Bind("viaKey") int viaKey);
 
-    // lineage_edge_upstream, lineage_edge_via
+    // lineage_edge_upstream and lineage_edge_via, then the primary key of lineage_node
     @SqlQuery(
-        "SELECT edge_key, from_key, to_key, via_key, source FROM lineage_edge"
-            + " WHERE to_key = :node AND source = :source"
-            + " UNION SELECT edge_key, from_key, to_key, via_key, source FROM lineage_edge"
-            + " WHERE via_key = :node AND source = :source")
-    @RegisterConstructorMapper(EdgeKeys.class)
-    List<EdgeKeys> reported(@Bind("node") int node, @Bind("source") int source);
+        "SELECT e.edge_key, e.from_key, e.to_key, f.entity_id AS from_id, t.entity_id AS to_id"
+            + " FROM lineage_edge e JOIN lineage_node f ON f.node_key = e.from_key"
+            + " JOIN lineage_node t ON t.node_key = e.to_key"
+            + " WHERE e.source = :source AND (e.to_key = :node OR e.via_key = :node)"
+            + " ORDER BY e.edge_key FOR UPDATE OF e")
+    @RegisterConstructorMapper(ReportedEdge.class)
+    List<ReportedEdge> lockReported(@Bind("node") int node, @Bind("source") int source);
+
+    /** Held before any part of an edge is removed, so nobody adds to a part already gone. */
+    // The primary key
+    @SqlQuery(
+        "SELECT edge_key FROM lineage_edge WHERE edge_key IN (<edges>)"
+            + " ORDER BY edge_key FOR UPDATE")
+    List<Long> lockAll(@BindList("edges") List<Long> edges);
 
     // lineage_column_edge_up and lineage_column_edge_down
     @SqlQuery(

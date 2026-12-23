@@ -10,8 +10,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Stream;
+import org.openmetadata.schema.type.LineageDetails;
+import org.openmetadata.schema.type.Relationship;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipObject;
 import org.openmetadata.service.lineage.model.ColumnName;
 import org.openmetadata.service.lineage.model.LineageSource;
 import org.openmetadata.service.lineage.sql.LineageTableDAOs.ColumnDAO;
@@ -19,6 +24,7 @@ import org.openmetadata.service.lineage.sql.LineageTableDAOs.ColumnRow;
 import org.openmetadata.service.lineage.sql.LineageTableDAOs.EdgeDAO;
 import org.openmetadata.service.lineage.sql.LineageTableDAOs.EdgeKeys;
 import org.openmetadata.service.lineage.sql.LineageTableDAOs.NewColumn;
+import org.openmetadata.service.lineage.sql.LineageTableDAOs.ReportedEdge;
 
 /**
  * Follows an asset or a column that is deleted or renamed, across every edge that names it. Each
@@ -57,9 +63,35 @@ public final class LineageRemovals {
     return endsOf(run);
   }
 
-  /** Removes what {@code source} reported about edges into this asset, or run by it. */
+  /**
+   * Removes what {@code source} reported about edges into this asset, or run by it. An edge whose
+   * row names the source was reported again while this waited for its lock, and stays.
+   */
   public Set<Integer> removeReported(final int node, final LineageSource source) {
-    return remove(edges().reported(node, source.code()));
+    final List<ReportedEdge> withdrawn =
+        edges().lockReported(node, source.code()).stream()
+            .filter(edge -> !isStatedBy(edge, source))
+            .toList();
+    facts.delete(withdrawn.stream().map(ReportedEdge::edgeKey).collect(toSet()));
+    return withdrawn.stream()
+        .flatMap(edge -> Stream.of(edge.fromKey(), edge.toKey()))
+        .collect(toSet());
+  }
+
+  private static boolean isStatedBy(final ReportedEdge edge, final LineageSource source) {
+    final EntityRelationshipObject row =
+        Entity.getCollectionDAO()
+            .relationshipDAO()
+            .getRecord(
+                UUID.fromString(edge.fromId()),
+                UUID.fromString(edge.toId()),
+                Relationship.UPSTREAM.ordinal());
+    final LineageDetails details =
+        row == null ? null : JsonUtils.readValue(row.getJson(), LineageDetails.class);
+    final LineageDetails.Source stated = details == null ? null : details.getSource();
+    return row != null
+        && stated != LineageDetails.Source.CHILD_ASSETS
+        && source.isShownLike(LineageSource.of(stated, true));
   }
 
   /** Removes the columns with every mapping from or to them, then gives the others their new name. */

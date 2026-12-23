@@ -85,11 +85,21 @@ public final class LineageDomainCoordinator {
     }
   }
 
+  /** Locks for a write to each of these edges: every stripe once, in sorted order. */
+  public static void lockEdgeWrites(final Collection<DomainPair> edges) {
+    lockLineageWrites();
+    lockStripes(EDGE_PREFIX, edges);
+  }
+
   /** Locks the stripes of these domain pairs, each once, in sorted order. */
   public static void lockDomainPairs(final Collection<DomainPair> pairs) {
+    lockStripes(PAIR_PREFIX, pairs);
+  }
+
+  private static void lockStripes(final String prefix, final Collection<DomainPair> pairs) {
     if (hasDatabase()) {
       pairs.stream()
-          .map(pair -> stripe(PAIR_PREFIX, pair.fromId(), pair.toId()))
+          .map(pair -> stripe(prefix, pair.fromId(), pair.toId()))
           .distinct()
           .sorted()
           .forEach(stripe -> require(stripe, guard().lockExclusive(stripe)));

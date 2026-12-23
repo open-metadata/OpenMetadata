@@ -1248,34 +1248,32 @@ class LineageRepositoryTest {
   }
 
   @Test
-  void testDeleteLineageBySource_OpenLineage_UsesPipelinePath() {
-    CollectionDAO dao = mock(CollectionDAO.class);
-    CollectionDAO.EntityRelationshipDAO relationshipDAO =
+  void deleteBySource_openLineage_deletesTheEdgesThePipelineRuns() {
+    final CollectionDAO dao = mock(CollectionDAO.class);
+    final CollectionDAO.EntityRelationshipDAO relationshipDAO =
         mock(CollectionDAO.EntityRelationshipDAO.class);
     when(dao.relationshipDAO()).thenReturn(relationshipDAO);
-    when(relationshipDAO.findLineageBySourcePipeline(
-            org.mockito.ArgumentMatchers.any(),
-            org.mockito.ArgumentMatchers.anyString(),
-            org.mockito.ArgumentMatchers.anyString(),
-            org.mockito.ArgumentMatchers.anyInt()))
-        .thenReturn(Collections.emptyList());
-
+    when(dao.changeEventDAO()).thenReturn(mock(CollectionDAO.ChangeEventDAO.class));
     mockedEntity.when(Entity::getCollectionDAO).thenReturn(dao);
+    final UUID pipelineId = UUID.randomUUID();
+    final String source = LineageDetails.Source.OPEN_LINEAGE.value();
+    final int upstream = Relationship.UPSTREAM.ordinal();
+    when(relationshipDAO.findLineageBySourcePipeline(pipelineId, "pipeline", source, upstream))
+        .thenReturn(
+            List.of(
+                CollectionDAO.EntityRelationshipObject.builder()
+                    .fromId(fromEntityId.toString())
+                    .toId(toEntityId.toString())
+                    .fromEntity("table")
+                    .toEntity("table")
+                    .relation(upstream)
+                    .json("{\"source\":\"OpenLineage\"}")
+                    .build()));
 
-    LineageRepository lineageRepository = new LineageRepository();
-    UUID entityId = UUID.randomUUID();
-    lineageRepository.deleteLineageBySource(
-        entityId, "table", LineageDetails.Source.OPEN_LINEAGE.value(), "test-user");
+    new LineageRepository().deleteLineageBySource(pipelineId, "pipeline", source, "test-user");
 
     org.mockito.Mockito.verify(relationshipDAO)
-        .findLineageBySourcePipeline(
-            entityId,
-            "table",
-            LineageDetails.Source.OPEN_LINEAGE.value(),
-            Relationship.UPSTREAM.ordinal());
-    org.mockito.Mockito.verify(relationshipDAO)
-        .deleteLineageBySourcePipeline(
-            entityId, LineageDetails.Source.OPEN_LINEAGE.value(), Relationship.UPSTREAM.ordinal());
+        .delete(fromEntityId, "table", toEntityId, "table", upstream);
   }
 
   @Test
