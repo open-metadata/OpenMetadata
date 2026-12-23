@@ -25,7 +25,7 @@ describe('hasActiveSearchOrFilter', () => {
     [{ searchQuery: '  ' }, false],
     [{ searchQuery: 'sales' }, true],
     [{ filters: { tier: ['gold'] } }, true],
-    [{ customPropertyFilter: '{"query":{}}' }, true],
+    [{ customPropertyFilter: '{"query":{"term":{"a":"b"}}}' }, true],
   ])('is right for %j', (state, expected) => {
     expect(hasActiveSearchOrFilter({ ...URL_STATE, ...state })).toBe(expected);
   });

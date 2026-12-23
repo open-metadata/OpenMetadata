@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-23 (initial)
 - **Deciders:** @Vansh0310
-- **Guard:** `useUrlState.test.tsx`, `DomainFilterUtils.test.ts`, `ListingCustomPropertyFilter.test.tsx`, `DomainTreeView.test.tsx`, `ListingCustomProperties.browser.test.tsx`; the preference keys have `reviewer`
+- **Guard:** `useUrlState.test.tsx`, `DomainFilterUtils.test.ts`, `ListingCustomPropertyFilter.test.tsx`, `DomainTreeView.test.tsx`, `ListingCustomProperties.browser.test.tsx` (also pins the `domainList` and `dataProductList` preference keys)
 - **Related:** open-metadata/openmetadata-collate#10036, #41554, ADR:2026-12-09-explore-custom-property-filter-is-its-own-url-param, ADR:2026-10-09-metric-list-column-prefs-live-in-user-preferences
 
 ## Context
@@ -28,6 +28,9 @@ the page on screen.
 - Column choices are stored in `preferences.selectedEntityTableColumns` under `domainList` and
   `dataProductList`. Only which columns show is stored; an order set by dragging lasts until the
   user leaves the page, as on every other table with the Customize menu.
+- The Customize menu lists **Status** even when no entity on the page has one, and the column then
+  stays hidden. The menu and the saved choice would otherwise change from one page of results to
+  the next.
 
 ## Consequences
 

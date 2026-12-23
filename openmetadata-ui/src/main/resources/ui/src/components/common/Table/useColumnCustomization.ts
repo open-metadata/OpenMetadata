@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { isEmpty, sortBy } from 'lodash';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useCurrentUserPreferences } from '../../../hooks/currentUserStore/useCurrentUserStore';
 import {
   getCustomizeColumnDetails,
@@ -49,9 +49,11 @@ export const useColumnCustomization = <T extends object>({
     setPreference,
   } = useCurrentUserPreferences();
   const [reorderedKeys, setReorderedKeys] = useState<string[]>([]);
-  const [columnDropdownSelections, setColumnDropdownSelections] = useState<
-    string[]
-  >([]);
+  const columnDropdownSelections = useMemo(
+    () =>
+      selectedEntityTableColumns?.[entityKey] ?? defaultVisibleColumns ?? [],
+    [selectedEntityTableColumns, entityKey, defaultVisibleColumns]
+  );
 
   const isCustomizeColumnEnable = useMemo(
     () => !isEmpty(staticVisibleColumns) && !isEmpty(defaultVisibleColumns),
@@ -116,15 +118,13 @@ export const useColumnCustomization = <T extends object>({
   );
 
   const updateSelections = useCallback(
-    (selections: string[]) => {
+    (selections: string[]) =>
       setPreference({
         selectedEntityTableColumns: {
           ...selectedEntityTableColumns,
           [entityKey]: selections,
         },
-      });
-      setColumnDropdownSelections(selections);
-    },
+      }),
     [selectedEntityTableColumns, entityKey, setPreference]
   );
 
@@ -158,19 +158,6 @@ export const useColumnCustomization = <T extends object>({
       updateSelections,
     ]
   );
-
-  useEffect(() => {
-    if (isCustomizeColumnEnable) {
-      setColumnDropdownSelections(
-        selectedEntityTableColumns?.[entityKey] ?? defaultVisibleColumns ?? []
-      );
-    }
-  }, [
-    isCustomizeColumnEnable,
-    selectedEntityTableColumns,
-    entityKey,
-    defaultVisibleColumns,
-  ]);
 
   return {
     isCustomizeColumnEnable,

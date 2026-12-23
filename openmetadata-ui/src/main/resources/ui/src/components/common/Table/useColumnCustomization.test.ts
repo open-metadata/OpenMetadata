@@ -123,3 +123,26 @@ describe('useColumnCustomization with a column that arrives after a reorder', ()
     ]);
   });
 });
+
+describe('useColumnCustomization on the first render', () => {
+  it('already shows the saved columns, not only the static one', () => {
+    useApplicationStore.setState({ currentUser: { name: 'alice' } as User });
+    usePersistentStorage.setState({ preferences: {} });
+    usePersistentStorage.getState().setUserPreference('alice', {
+      selectedEntityTableColumns: { list: ['tags'] },
+    });
+    const renders: unknown[] = [];
+
+    renderHook(() => {
+      const { visibleColumns } = useColumnCustomization({
+        columns: COLUMNS,
+        staticVisibleColumns: STATIC,
+        defaultVisibleColumns: DEFAULT,
+        entityKey: 'list',
+      });
+      renders.push(visibleColumns.map(({ key }) => key));
+    });
+
+    expect(renders[0]).toEqual(['name', 'tags']);
+  });
+});
