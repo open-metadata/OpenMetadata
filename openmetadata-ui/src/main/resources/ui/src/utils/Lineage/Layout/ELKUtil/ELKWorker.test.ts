@@ -53,6 +53,24 @@ class WorkerThatFailsToLoad {
   }
 }
 
+/** Loads and answers `register`, then throws in the worker on a layout. */
+class WorkerThatThrowsOnLayout {
+  onerror: ((event: { message: string }) => void) | null = null;
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+
+  postMessage({ id, cmd }: { id: number; cmd?: string }) {
+    setTimeout(() =>
+      cmd === 'layout'
+        ? this.onerror?.({ message: 'layout blew up' })
+        : this.onmessage?.({ data: { id } })
+    );
+  }
+
+  terminate() {
+    // Nothing to stop.
+  }
+}
+
 // The first layout loads and transforms elkjs's 1.6 MB in-thread worker;
 // shared CI runners exceed the 5 s default on a cold cache.
 jest.setTimeout(30000);
@@ -109,5 +127,24 @@ describe('createElkWorker', () => {
         'elkjs in-thread worker is unavailable'
       );
     });
+  });
+
+  it('answers a layout that throws in a loaded worker with the error instead of laying it out on the main thread', async () => {
+    Object.assign(globalThis, { Worker: WorkerThatThrowsOnLayout });
+
+    await expect(layoutX()).rejects.toThrow('layout blew up');
+  });
+
+  it('answers a request sent after terminate with an error', () => {
+    const elkWorker = createElkWorker();
+    const answers: unknown[] = [];
+    elkWorker.onmessage = (event) => answers.push(event.data);
+    elkWorker.terminate();
+
+    elkWorker.postMessage({ id: 7, cmd: 'layout' });
+
+    expect(answers).toEqual([
+      { id: 7, error: new Error('ELK worker terminated') },
+    ]);
   });
 });

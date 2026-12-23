@@ -98,20 +98,22 @@ const recordWorkerLayouts = () => {
       message !== null &&
       'cmd' in message &&
       message.cmd === 'layout';
+    // elkjs registers its algorithms before any layout, so watching from the
+    // first message of any kind also sees a worker that fails to load.
+    if (!watched.has(this)) {
+      watched.add(this);
+      this.addEventListener('message', (event: MessageEvent) => {
+        if (layoutIds.has(event.data?.id)) {
+          record.answers += 1;
+        }
+      });
+      this.addEventListener('error', () => {
+        record.failed = true;
+      });
+    }
     if (isLayout) {
       record.sent += 1;
       layoutIds.add('id' in message ? message.id : undefined);
-      if (!watched.has(this)) {
-        watched.add(this);
-        this.addEventListener('message', (event: MessageEvent) => {
-          if (layoutIds.has(event.data?.id)) {
-            record.answers += 1;
-          }
-        });
-        this.addEventListener('error', () => {
-          record.failed = true;
-        });
-      }
     }
     postMessage.call(this, message, ...rest);
   });

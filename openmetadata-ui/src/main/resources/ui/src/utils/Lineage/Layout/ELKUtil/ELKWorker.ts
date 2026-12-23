@@ -56,6 +56,8 @@ const loadInThreadWorker = async () => {
  * pending forever; this replays the unanswered requests on an in-thread ELK,
  * the way layouts ran before. If that cannot load either, every request,
  * pending or later, is answered with the error instead of waiting forever.
+ * Once the worker has answered, it loaded: a later error is a failed layout,
+ * answered with the error, not replayed where it would freeze the tab.
  */
 class ElkWorkerWithFallback implements ElkWorkerTarget {
   onmessage: MessageHandler = null;
@@ -64,11 +66,20 @@ class ElkWorkerWithFallback implements ElkWorkerTarget {
   private fallingBack = false;
   private failure: Error | null = null;
   private terminated = false;
+  private hasAnswered = false;
 
   constructor() {
     try {
       const worker = new ElkLayoutWorker();
-      worker.onerror = () => this.fallBackToMainThread();
+      worker.onerror = (event: ErrorEvent) => {
+        if (this.hasAnswered) {
+          this.answerUnansweredWithError(
+            new Error(event.message || 'ELK layout failed in the worker')
+          );
+        } else {
+          this.fallBackToMainThread();
+        }
+      };
       this.attach(worker);
     } catch {
       this.fallBackToMainThread();
@@ -76,7 +87,9 @@ class ElkWorkerWithFallback implements ElkWorkerTarget {
   }
 
   postMessage(message: ElkRequest) {
-    if (this.failure) {
+    if (this.terminated) {
+      this.answerWithError(message, new Error('ELK worker terminated'));
+    } else if (this.failure) {
       this.answerWithError(message, this.failure);
     } else {
       this.unanswered.set(message.id, message);
@@ -93,6 +106,7 @@ class ElkWorkerWithFallback implements ElkWorkerTarget {
 
   private attach(target: ElkWorkerTarget) {
     target.onmessage = (event: MessageEvent<ElkRequest>) => {
+      this.hasAnswered = true;
       this.unanswered.delete(event.data.id);
       this.onmessage?.(event);
     };
@@ -110,8 +124,13 @@ class ElkWorkerWithFallback implements ElkWorkerTarget {
     );
   }
 
+  private answerUnansweredWithError(error: Error) {
+    this.unanswered.forEach((message) => this.answerWithError(message, error));
+    this.unanswered.clear();
+  }
+
   private fallBackToMainThread() {
-    if (!this.fallingBack) {
+    if (!this.fallingBack && !this.terminated) {
       this.fallingBack = true;
       this.target?.terminate?.();
       this.target = null;
@@ -126,10 +145,7 @@ class ElkWorkerWithFallback implements ElkWorkerTarget {
         })
         .catch((error: Error) => {
           this.failure = error;
-          this.unanswered.forEach((message) =>
-            this.answerWithError(message, error)
-          );
-          this.unanswered.clear();
+          this.answerUnansweredWithError(error);
         });
     }
   }
