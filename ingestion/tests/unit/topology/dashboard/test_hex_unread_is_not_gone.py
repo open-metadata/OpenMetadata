@@ -129,7 +129,6 @@ def model_fqn(name: str) -> str:
 
 class TestFailedListing:
     def test_a_failed_page_ingests_nothing_and_deletes_nothing(self, make_source):
-        """Page 1's projects alone used to be ingested and every project behind page 2 soft-deleted"""
         source = make_source(page(PROJECT, after="page_2"), ConnectionError("Hex is unreachable"))
 
         assert list(source.get_dashboard()) == []
@@ -144,7 +143,6 @@ class TestFailedListing:
         assert sent == []
 
     def test_a_failed_first_page_fails_the_run(self, make_source):
-        """It used to log an error and report a successful run that ingested nothing"""
         source = make_source(HTTPError(response=SimpleNamespace(status_code=401)))
 
         assert list(source.get_dashboard()) == []
@@ -205,7 +203,6 @@ class TestARequestThatFailsToBuildIsNotDeleted:
 
 class TestFailedLookups:
     def test_charts_neither_side_can_tell_leave_the_dashboard_as_stored(self, make_source):
-        """The dashboard used to be sent without its charts, and those charts soft-deleted"""
         source = make_source()
         source.client.client.export = ConnectionError("export timed out")
         source.metadata.failing.add(Dashboard)
@@ -219,6 +216,19 @@ class TestFailedLookups:
         assert f"{SERVICE}.proj_1" in source.dashboard_source_state
         _, sent = stale_deletions(source)
         assert [entity for entity, _ in sent] == ["Dashboard", "DashboardDataModel"]
+
+    def test_an_unlisted_component_with_an_unreadable_dashboard_leaves_it_as_stored(self, make_source):
+        source = make_source(page(PROJECT, OTHER_PROJECT))
+        source.metadata.failing.add(Dashboard)
+        project = next(iter(source.get_dashboard()))
+
+        (chart_error,) = source.yield_dashboard_chart(project)
+        dashboards = list(source.yield_dashboard(project))
+
+        assert chart_error.left.name == "proj_1"
+        assert dashboards == []
+        _, sent = stale_deletions(source)
+        assert "Chart" not in [entity for entity, _ in sent]
 
     def test_charts_read_from_the_dashboard_are_kept_when_the_export_fails(self, make_source):
         source = make_source()

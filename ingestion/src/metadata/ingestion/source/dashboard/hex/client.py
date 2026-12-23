@@ -244,7 +244,10 @@ class HexApiClient:
                 self._workspace_id = response["org"]["id"]
             except Exception as exc:
                 logger.debug(traceback.format_exc())
-                self._workspace_id_denied = _status_code(exc) in UNAVAILABLE_STATUSES
+                # A reply in a shape we can't read won't change on the next call; only HTTP errors may
+                self._workspace_id_denied = isinstance(exc, (TypeError, KeyError)) or (
+                    _status_code(exc) in UNAVAILABLE_STATUSES
+                )
                 logger.warning("Could not fetch the Hex workspace id, URLs are skipped until it is: %s", exc)
         return self._workspace_id
 

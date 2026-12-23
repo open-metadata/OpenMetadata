@@ -480,7 +480,6 @@ def test_a_listing_follows_distinct_cursors_to_the_end():
 
 
 def test_a_transient_workspace_failure_is_asked_again():
-    """One failed /users/me used to drop the URL of every dashboard, chart and data model of the run"""
     answers = iter([APIError({"message": "Internal Server Error"}), {"org": {"id": "ws-uuid"}}])
 
     def get(path, data=None):
@@ -501,6 +500,21 @@ def test_a_denied_workspace_is_not_asked_again():
     def get(path, data=None):
         calls.append(path)
         raise HTTPError(response=SimpleNamespace(status_code=403))
+
+    client = _client(get=get)
+
+    assert client.get_project_url(Project(id="a", title="A")) is None
+    assert client.get_project_url(Project(id="b", title="B")) is None
+    assert calls == ["/users/me"]
+
+
+@pytest.mark.parametrize("reply", [["not", "a", "dict"], {"user": {"id": "u-1"}}])
+def test_an_unreadable_workspace_reply_is_not_asked_again(reply):
+    calls = []
+
+    def get(path, data=None):
+        calls.append(path)
+        return reply
 
     client = _client(get=get)
 
