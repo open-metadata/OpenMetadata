@@ -39,11 +39,14 @@ class DynamoDB(NoSQLAdaptor):
             return []
 
         column_names = dict.fromkeys(model_str(column.name) for column in columns)
-        attribute_names = {f"#col{index}": name for index, name in enumerate(column_names)}
+        attribute_names = {f"#{index}": name for index, name in enumerate(column_names)}
+        projection = ",".join(attribute_names)
+        if len(projection.encode("utf-8")) > 4096:
+            raise ValueError("DynamoDB projection exceeds the 4096-byte expression limit; select fewer columns")
         table = self.client.Table(table.name.root)
         response = table.scan(
             Limit=limit,
-            ProjectionExpression=", ".join(attribute_names),
+            ProjectionExpression=projection,
             ExpressionAttributeNames=attribute_names,
         )
         return response["Items"]

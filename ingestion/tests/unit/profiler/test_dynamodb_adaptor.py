@@ -52,8 +52,8 @@ def test_scan_projects_requested_attributes(dynamodb_resource, table):
             {
                 "TableName": "events",
                 "Limit": 2,
-                "ProjectionExpression": "#col0, #col1, #col2",
-                "ExpressionAttributeNames": {"#col0": "id", "#col1": "order", "#col2": "profile.name"},
+                "ProjectionExpression": "#0,#1,#2",
+                "ExpressionAttributeNames": {"#0": "id", "#1": "order", "#2": "profile.name"},
             },
         )
 
@@ -61,6 +61,36 @@ def test_scan_projects_requested_attributes(dynamodb_resource, table):
             {"id": "1", "order": "first", "profile.name": "Alice"}
         ]
         aws.assert_no_pending_responses()
+
+
+@pytest.mark.parametrize("column_count", [468, 841])
+def test_scan_wide_projection(dynamodb_resource, table, column_count):
+    columns = [Column(name=f"attribute_{index}", dataType=DataType.STRING) for index in range(column_count)]
+    attribute_names = {f"#{index}": column.name.root for index, column in enumerate(columns)}
+    projection = ",".join(attribute_names)
+    assert len(projection.encode("utf-8")) <= 4096
+    item = {column.name.root: "value" for column in columns}
+
+    with Stubber(dynamodb_resource.meta.client) as aws:
+        aws.add_response(
+            "scan",
+            {"Items": [{name: {"S": value} for name, value in item.items()}]},
+            {
+                "TableName": "events",
+                "Limit": 2,
+                "ProjectionExpression": projection,
+                "ExpressionAttributeNames": attribute_names,
+            },
+        )
+        assert DynamoDB(dynamodb_resource).scan(table, columns, 2) == [item]
+        aws.assert_no_pending_responses()
+
+
+def test_scan_rejects_oversized_projection_before_request(dynamodb_resource, table):
+    columns = [Column(name=f"attribute_{index}", dataType=DataType.STRING) for index in range(842)]
+    with Stubber(dynamodb_resource.meta.client):
+        with pytest.raises(ValueError, match="DynamoDB projection exceeds the 4096-byte expression limit"):
+            DynamoDB(dynamodb_resource).scan(table, columns, 2)
 
 
 def test_scan_without_columns_does_not_fetch_items(dynamodb_resource, table):
@@ -85,8 +115,8 @@ def test_sampler_projects_only_selected_columns(dynamodb_resource, table):
             {
                 "TableName": "events",
                 "Limit": 2,
-                "ProjectionExpression": "#col0",
-                "ExpressionAttributeNames": {"#col0": "order"},
+                "ProjectionExpression": "#0",
+                "ExpressionAttributeNames": {"#0": "order"},
             },
         )
 
