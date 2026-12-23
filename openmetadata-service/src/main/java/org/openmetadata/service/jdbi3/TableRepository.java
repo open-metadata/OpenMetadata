@@ -2508,7 +2508,7 @@ public class TableRepository extends EntityRepository<Table> {
       throw new EntitySpecViolationException("Table not found: " + toParent);
     }
     try {
-      validateColumn(toTable, getColumnName(column));
+      validateColumn(toTable, FullyQualifiedName.unquoteName(getColumnName(column)));
     } catch (IllegalArgumentException e) {
       throw new IllegalArgumentException(e.getMessage() + " in table " + toParent, e);
     }

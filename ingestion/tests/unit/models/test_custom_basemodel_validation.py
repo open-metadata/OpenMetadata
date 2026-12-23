@@ -23,6 +23,7 @@ import pytest
 from metadata.generated.schema.api.data.createDashboardDataModel import (
     CreateDashboardDataModelRequest,
 )
+from metadata.generated.schema.api.data.createDatabaseSchema import CreateDatabaseSchemaRequest
 from metadata.generated.schema.api.data.createTable import CreateTableRequest
 from metadata.generated.schema.api.services.createDatabaseService import (
     CreateDatabaseServiceRequest,
@@ -89,6 +90,106 @@ def test_table_with_a_vertical_tab_in_a_column_name_is_sent_with_its_keyword():
     )
 
     assert request.columns[0].name.root == "order__reserved__x0b__total"
+
+
+def _create_table(*columns, name="orders", display_name=None):
+    return CreateTableRequest(
+        name=EntityName(name),
+        displayName=display_name,
+        columns=list(columns),
+        databaseSchema=FullyQualifiedEntityName("database.schema"),
+    )
+
+
+@pytest.mark.parametrize(
+    "source_name, display_name",
+    [
+        ("Order Total\x0bUSD", "Order Total USD"),
+        ("Ship Date\r(Local)", "Ship Date (Local)"),
+        ("Notes\nInternal", "Notes Internal"),
+        ("Region::Code", "Region::Code"),
+        ("Discount > 10%", "Discount > 10%"),
+        ('say "hi"', 'say "hi"'),
+    ],
+)
+def test_an_encoded_column_name_keeps_its_source_name_as_display_name(source_name, display_name):
+    request = _create_table(Column(name=ColumnName(source_name), dataType=DataType.STRING))
+
+    assert request.columns[0].name.root == replace_separators(source_name)
+    assert request.columns[0].displayName == display_name
+
+
+def test_a_column_name_that_needs_no_encoding_gets_no_display_name():
+    request = _create_table(Column(name=ColumnName("order_total"), dataType=DataType.STRING))
+
+    assert request.columns[0].displayName is None
+
+
+def test_a_display_name_from_the_source_is_kept():
+    request = _create_table(
+        Column(name=ColumnName("Order Total\x0bUSD"), displayName="Total", dataType=DataType.STRING)
+    )
+
+    assert request.columns[0].displayName == "Total"
+
+
+def test_a_nested_encoded_column_keeps_its_source_name_as_display_name():
+    request = _create_table(
+        Column(
+            name=ColumnName("address"),
+            dataType=DataType.STRUCT,
+            children=[Column(name=ColumnName("street\tline"), dataType=DataType.STRING)],
+        )
+    )
+
+    assert request.columns[0].displayName is None
+    assert request.columns[0].children[0].displayName == "street line"
+
+
+def test_an_encoded_table_name_keeps_its_source_name_as_display_name():
+    request = _create_table(Column(name=ColumnName("id"), dataType=DataType.INT), name="orders::daily")
+
+    assert request.name.root == "orders__reserved__colon__daily"
+    assert request.displayName == "orders::daily"
+
+
+def test_a_name_already_stored_with_keywords_gets_the_same_display_name():
+    # A Column decodes its name when built, so a stored name is re-encoded like a source name
+    request = _create_table(Column(name=ColumnName("Order Total__reserved__x0b__USD"), dataType=DataType.STRING))
+
+    assert request.columns[0].name.root == "Order Total__reserved__x0b__USD"
+    assert request.columns[0].displayName == "Order Total USD"
+
+
+def test_an_encoded_data_model_column_keeps_its_source_name_as_display_name():
+    request = CreateDashboardDataModelRequest(
+        name=EntityName("model"),
+        service=FullyQualifiedEntityName("service"),
+        dataModelType=DataModelType.TableauDataModel,
+        columns=[Column(name=ColumnName("Order Total\x0bUSD"), dataType=DataType.STRING)],
+    )
+
+    assert request.columns[0].displayName == "Order Total USD"
+
+
+def test_an_encoded_schema_name_keeps_its_source_name_as_display_name():
+    request = CreateDatabaseSchemaRequest(name=EntityName("sales::eu"), database=FullyQualifiedEntityName("database"))
+
+    assert request.name.root == "sales__reserved__colon__eu"
+    assert request.displayName == "sales::eu"
+
+
+def test_a_fetched_table_gets_no_display_name_from_decoding():
+    table = Table(
+        id=uuid.uuid4(),
+        name=EntityName("orders"),
+        columns=[Column(name=ColumnName("Order Total__reserved__x0b__USD"), dataType=DataType.STRING)],
+    )
+
+    result = transform_entity_names(table, Table)
+
+    assert result.columns[0].name.root == "Order Total\x0bUSD"
+    assert result.columns[0].displayName is None
 
 
 class TestCustomBasemodelValidation(TestCase):

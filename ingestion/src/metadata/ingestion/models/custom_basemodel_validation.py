@@ -162,6 +162,19 @@ def get_transformer(model: Optional[Any]) -> Optional[Callable]:  # noqa: UP045
     return None
 
 
+def readable_name(value: str) -> str:
+    """The source name as a person reads it: a control character has no visible form, so it shows as a space"""
+    return CONTROL_CHARACTER.sub(" ", value)
+
+
+def keep_source_name_as_display_name(obj, source_name: str, stored_name: str, transformer) -> None:
+    """When encoding changed a name, keep the source name as the display name, unless one is already set:
+    ADR:2026-12-18-an-encoded-name-keeps-its-source-name-as-display-name"""
+    encoded = transformer == replace_separators and source_name != stored_name
+    if encoded and hasattr(obj, "displayName") and not obj.displayName:
+        obj.displayName = readable_name(source_name)
+
+
 def transform_all_names(obj, transformer):
     """Transform all name fields recursively"""
     if not obj:
@@ -170,7 +183,9 @@ def transform_all_names(obj, transformer):
     # Transform name field if it exists (supports both obj.name.root and obj.root)
     name = getattr(obj, "name", None)
     if name and hasattr(name, "root") and name.root is not None:
-        name.root = transformer(name.root)
+        source_name = name.root
+        name.root = transformer(source_name)
+        keep_source_name_as_display_name(obj, source_name, name.root, transformer)
     elif hasattr(obj, "root") and obj.root is not None:
         obj.root = transformer(obj.root)
 
@@ -192,6 +207,7 @@ def transform_all_names(obj, transformer):
 
     if transformer == replace_separators and type(name) == str:  # noqa: E721
         obj.name = transformer(name)
+        keep_source_name_as_display_name(obj, name, obj.name, transformer)
 
 
 def transform_entity_names(entity: Any, model: Optional[Any]) -> Any:  # noqa: UP045

@@ -44,6 +44,7 @@ import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.SearchConstants;
 import org.openmetadata.service.search.lineage.LineageFilterClassifier.FilterClassification;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.LineageUtil;
@@ -57,9 +58,13 @@ import org.openmetadata.service.util.LineageUtil;
 @Slf4j
 public abstract class AbstractLineageGraphBuilder implements LineageGraphExecutor {
 
+  /** The search document's id, which is the id of the entity it holds. */
+  protected static final String DOCUMENT_ID = "_id";
+
   /**
-   * Nodes held across every cached walk. A walk of a ~7,000-node impact analysis is ~2 MB, so this
-   * holds the recently read lineages of a busy server in ~100 MB.
+   * Nodes held across every cached walk. A walk of a ~7,000-node impact analysis is ~3 MB (each
+   * node's FQN, depth and entity id), so this holds the recently read lineages of a busy server in
+   * ~130 MB.
    */
   private static final long WALK_CACHE_MAX_NODES = 300_000;
 
@@ -418,6 +423,39 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
           "upstreamLineage.createdAt",
           "upstreamLineage.updatedAt");
 
+  /**
+   * The page's whole documents, with the fields the caller asked for. Each node is the entity the
+   * walk reached under its FQN, read by its id, since another entity may share the FQN.
+   */
+  private Map<String, Map<String, Object>> pageDocuments(
+      List<String> pageFqns, EntityCountLineageRequest request, LineageDepths depths)
+      throws IOException {
+    Map<String, Map<String, Object>> documents = new HashMap<>();
+    Map<String, String> fqnById = new HashMap<>();
+    Set<String> hashes = new HashSet<>();
+    for (String fqn : pageFqns) {
+      String id = depths.idOf(fqn);
+      if (id == null) {
+        hashes.add(FullyQualifiedName.buildHash(fqn));
+      } else {
+        fqnById.put(id, fqn);
+      }
+    }
+    List<String> fields = request.getIncludeSourceFields().stream().toList();
+    if (!fqnById.isEmpty()) {
+      documentsById(fqnById.keySet(), fields, request.getIncludeDeleted())
+          .forEach((id, document) -> documents.put(fqnById.get(id), document));
+    }
+    if (!hashes.isEmpty()) {
+      documents.putAll(documentsByHash(hashes, fields, request.getIncludeDeleted()));
+    }
+    return documents;
+  }
+
+  /** Whole documents for these entity ids, with the given fields, keyed by id. */
+  protected abstract Map<String, Map<String, Object>> documentsById(
+      Set<String> ids, List<String> includeFields, Boolean includeDeleted) throws IOException;
+
   /** Whole documents for these FQN hashes, with the given fields, keyed by FQN. */
   protected abstract Map<String, Map<String, Object>> documentsByHash(
       Set<String> hashes, List<String> includeFields, Boolean includeDeleted) throws IOException;
@@ -493,7 +531,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   }
 
   private LineageDepths walk(LineageWalkKey key) throws IOException {
-    Map<String, Integer> depthByFqn = new LinkedHashMap<>();
+    Map<String, LineageDepths.Reached> reachedByFqn = new LinkedHashMap<>();
     Set<String> reached = new HashSet<>(Set.of(key.fqn()));
     Map<String, String> frontier = Map.of(FullyQualifiedName.buildHash(key.fqn()), key.fqn());
     Set<String> directionKeys = getLineageDirection(key.direction(), key.connectedVia());
@@ -512,17 +550,20 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
               hopFilter,
               key.includeDeleted(),
               fields)) {
-        for (String fqn : reachedFrom(document, key, frontier.keySet())) {
-          if (reached.add(fqn)) {
-            depthByFqn.put(fqn, depth);
-            next.put(FullyQualifiedName.buildHash(fqn), fqn);
+        for (Hop hop : reachedFrom(document, key, frontier.keySet())) {
+          if (reached.add(hop.fqn())) {
+            reachedByFqn.put(hop.fqn(), new LineageDepths.Reached(depth, hop.id()));
+            next.put(FullyQualifiedName.buildHash(hop.fqn()), hop.fqn());
           }
         }
       }
       frontier = next;
     }
-    return new LineageDepths(depthByFqn);
+    return new LineageDepths(reachedByFqn);
   }
+
+  /** A node one hop reached: its FQN and the id of the entity reached under it. */
+  private record Hop(String fqn, String id) {}
 
   /**
    * A downstream hop's search already matched an edge from the frontier, so its documents are
@@ -535,9 +576,15 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   private static List<String> hopFields(LineageWalkKey key) {
     List<String> fields;
     if (key.direction() == LineageDirection.DOWNSTREAM) {
-      fields = checksEdges(key) ? LINEAGE_WALK_FIELDS : List.of(FQN_FIELD);
+      fields = new ArrayList<>(checksEdges(key) ? LINEAGE_WALK_FIELDS : List.of(FQN_FIELD));
+      fields.add(SearchConstants.ID);
     } else {
-      fields = new ArrayList<>(List.of(FQN_FIELD, "upstreamLineage.fromEntity.fullyQualifiedName"));
+      fields =
+          new ArrayList<>(
+              List.of(
+                  FQN_FIELD,
+                  "upstreamLineage.fromEntity.fullyQualifiedName",
+                  "upstreamLineage.fromEntity.id"));
       if (checksEdges(key)) {
         fields.addAll(List.of("upstreamLineage.createdAt", "upstreamLineage.updatedAt"));
       }
@@ -546,10 +593,14 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   }
 
   /** The nodes one hop's document leads to: itself downstream, its parents upstream. */
-  private static List<String> reachedFrom(
+  private static List<Hop> reachedFrom(
       Map<String, Object> document, LineageWalkKey key, Set<String> frontierHashes) {
+    Hop itself =
+        new Hop(
+            document.get(FQN_FIELD).toString(),
+            Objects.toString(document.get(SearchConstants.ID), null));
     if (key.direction() == LineageDirection.DOWNSTREAM && !checksEdges(key)) {
-      return List.of(document.get(FQN_FIELD).toString());
+      return List.of(itself);
     }
     List<EsLineageData> upstream =
         getUpstreamLineageListIfExist(document, key.startTime(), key.endTime());
@@ -560,12 +611,14 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
                   data ->
                       data.getFromEntity() != null
                           && frontierHashes.contains(data.getFromEntity().getFqnHash()));
-      return fromFrontier ? List.of(document.get(FQN_FIELD).toString()) : List.of();
+      return fromFrontier ? List.of(itself) : List.of();
     }
     return upstream.stream()
         .map(EsLineageData::getFromEntity)
         .filter(Objects::nonNull)
-        .map(RelationshipRef::getFullyQualifiedName)
+        .map(
+            parent ->
+                new Hop(parent.getFullyQualifiedName(), Objects.toString(parent.getId(), null)))
         .toList();
   }
 
@@ -605,13 +658,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     // node a filter shows keeps them even when its neighbour on that side is filtered out.
     Set<String> walked = new HashSet<>(depths.within(depth));
     walked.add(request.getFqn());
-    Map<String, Map<String, Object>> documents =
-        page.isEmpty()
-            ? Map.of()
-            : documentsByHash(
-                page.stream().map(FullyQualifiedName::buildHash).collect(Collectors.toSet()),
-                request.getIncludeSourceFields().stream().toList(),
-                request.getIncludeDeleted());
+    Map<String, Map<String, Object>> documents = pageDocuments(page, request, depths);
     for (String fqn : page) {
       Map<String, Object> document = documents.get(fqn);
       if (document != null) {
@@ -724,8 +771,36 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
       throws IOException {
     List<String> reached = depths.within(depth);
     return hasNodeLevelFilters(queryFilter) && !reached.isEmpty()
-        ? searchMatchingFqns(new HashSet<>(reached), queryFilter)
+        ? matchingReached(depths, reached, queryFilter)
         : reached;
+  }
+
+  /**
+   * The walked nodes whose reached entity matches {@code queryFilter}'s node-level filter, judged
+   * by id: another entity sharing a node's FQN neither adds it nor leaves it out.
+   */
+  private Set<String> matchingReached(LineageDepths depths, List<String> fqns, String queryFilter)
+      throws IOException {
+    Map<String, String> fqnById = new HashMap<>();
+    Set<String> withoutId = new HashSet<>();
+    for (String fqn : fqns) {
+      String id = depths.idOf(fqn);
+      if (id == null) {
+        withoutId.add(fqn);
+      } else {
+        fqnById.put(id, fqn);
+      }
+    }
+    Set<String> matches = new HashSet<>();
+    for (Set<String> batch : batches(new ArrayList<>(fqnById.keySet()))) {
+      for (String id : searchMatchingIds(batch, queryFilter)) {
+        Optional.ofNullable(fqnById.get(id)).ifPresent(matches::add);
+      }
+    }
+    if (!withoutId.isEmpty()) {
+      matches.addAll(searchMatchingFqns(withoutId, queryFilter));
+    }
+    return matches;
   }
 
   @SuppressWarnings("unchecked")
@@ -762,6 +837,10 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
       }
     }
   }
+
+  /** The ids, among these entity ids, of the documents that match the query filter. */
+  protected abstract Set<String> searchMatchingIds(Set<String> ids, String queryFilter)
+      throws IOException;
 
   /** Walks a lineage graph for a request; the ES and OS builders pass their own walk. */
   @FunctionalInterface
@@ -879,7 +958,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     return matches;
   }
 
-  /** FQN hashes in batches no larger than one search returns. */
+  /** Search terms (FQN hashes or ids) in batches no larger than one search returns. */
   protected static List<Set<String>> batches(List<String> hashes) {
     List<Set<String>> batches = new ArrayList<>();
     for (int start = 0; start < hashes.size(); start += MAX_SEARCH_HITS) {
