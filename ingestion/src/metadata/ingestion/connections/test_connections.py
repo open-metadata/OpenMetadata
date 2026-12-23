@@ -23,6 +23,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.inspection import inspect
 
+from metadata.core.connections.test_connection.scope import ProbeScope
 from metadata.generated.schema.api.automations.createWorkflow import (
     CreateWorkflowRequest,
 )
@@ -42,7 +43,7 @@ from metadata.generated.schema.type.basic import Timestamp
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.connections_utils import kill_active_connections
 from metadata.profiler.orm.functions.conn_test import ConnTestFn
-from metadata.utils.constants import THREE_MIN
+from metadata.utils.constants import DEFAULT_DATABASE, THREE_MIN
 from metadata.utils.logger import cli_logger
 from metadata.utils.timeout import timeout
 
@@ -385,10 +386,15 @@ def test_connection_db_schema_sources(
     """
     queries = queries or {}
 
+    # This path only has the connection, so its own filters choose the schema.
+    scope = ProbeScope.of_connection(service_connection)
+    database = service_connection.__dict__.get("databaseName") or DEFAULT_DATABASE
+
     def custom_executor(engine_: Engine, inspector_fn_str: str):
         """
-        Check if we can list tables or views from a given schema
-        or a random one
+        List tables or views from the configured schema, else from the first
+        non-system schema the filters keep; nothing is read when they keep none.
+        ADR:2026-12-10-test-connection-probes-what-ingestion-reads
         """
 
         inspector = inspect(engine_)
@@ -399,7 +405,9 @@ def test_connection_db_schema_sources(
         else:
             schema_name = inspector.get_schema_names() or []
             for schema in schema_name:
-                if schema.lower() not in ("information_schema", "performance_schema"):
+                if schema.lower() not in ("information_schema", "performance_schema") and scope.keeps_schema(
+                    schema, database
+                ):
                     inspector_fn(schema)
                     break
 

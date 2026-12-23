@@ -45,8 +45,11 @@ from metadata.ingestion.connections.builders import (
 )
 from metadata.ingestion.connections.connection import BaseConnection
 from metadata.ingestion.source.database.teradata.queries import TERADATA_GET_DATABASE
+from metadata.utils.constants import DEFAULT_DATABASE
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from metadata.core.connections.lifetime import Borrowed
     from metadata.core.connections.test_connection import ChecksProvider
     from metadata.core.connections.test_connection.records import Evidence
@@ -123,8 +126,9 @@ class TeradataChecks:
     # database to probe, so the table/view checks land on real user data.
     SYSTEM_SCHEMAS = frozenset({"dbc", "sysadmin", "sys_calendar", "syslib", "sysudtlib", "td_sysfnlib"})
 
-    def __init__(self, db: Borrowed[Engine]) -> None:
+    def __init__(self, db: Borrowed[Engine], keep_schema: Callable[[str], bool] = lambda _: True) -> None:
         self._db = db
+        self._keep_schema = keep_schema
 
     @check(DatabaseStep.CheckAccess)
     def check_access(self) -> Evidence:
@@ -156,11 +160,11 @@ class TeradataChecks:
     def get_tables(self) -> Evidence:
         # Teradata has no databaseSchema setting, so the probe schema is always
         # auto-selected from the first non-system database.
-        return list_tables(self._db.client, None, self.SYSTEM_SCHEMAS)
+        return list_tables(self._db.client, None, self.SYSTEM_SCHEMAS, self._keep_schema)
 
     @check(DatabaseStep.GetViews)
     def get_views(self) -> Evidence:
-        return list_views(self._db.client, None, self.SYSTEM_SCHEMAS)
+        return list_views(self._db.client, None, self.SYSTEM_SCHEMAS, self._keep_schema)
 
 
 class TeradataConnection(BaseConnection[TeradataConnectionConfig, Engine]):
@@ -208,4 +212,6 @@ class TeradataConnection(BaseConnection[TeradataConnectionConfig, Engine]):
         return url
 
     def checks(self) -> ChecksProvider:
-        return TeradataChecks(db=self.borrow())
+        scope = self.probe_scope()
+        database = self.service_connection.__dict__.get("databaseName") or DEFAULT_DATABASE
+        return TeradataChecks(db=self.borrow(), keep_schema=lambda schema: scope.keeps_schema(schema, database))

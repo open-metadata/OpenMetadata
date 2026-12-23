@@ -61,9 +61,12 @@ from metadata.ingestion.source.database.mysql.queries import (
     MYSQL_TEST_GET_QUERIES,
     MYSQL_TEST_GET_QUERIES_SLOW_LOGS,
 )
+from metadata.utils.constants import DEFAULT_DATABASE
 from metadata.utils.credentials import get_azure_access_token, set_google_credentials
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from metadata.core.connections.lifetime import Borrowed
     from metadata.core.connections.test_connection import ChecksProvider
     from metadata.core.connections.test_connection.records import Evidence
@@ -130,10 +133,17 @@ class MySQLChecks:
     # MySQL 8 system databases - skipped when auto-selecting a schema to probe.
     SYSTEM_SCHEMAS = frozenset({"information_schema", "performance_schema", "mysql", "sys"})
 
-    def __init__(self, db: Borrowed[Engine], schema: str | None, queries_statement: str) -> None:
+    def __init__(
+        self,
+        db: Borrowed[Engine],
+        schema: str | None,
+        queries_statement: str,
+        keep_schema: Callable[[str], bool] = lambda _: True,
+    ) -> None:
         self._db = db
         self.schema = schema
         self.queries_statement = queries_statement
+        self._keep_schema = keep_schema
 
     @check(DatabaseStep.CheckAccess)
     def check_access(self) -> Evidence:
@@ -145,11 +155,11 @@ class MySQLChecks:
 
     @check(DatabaseStep.GetTables)
     def get_tables(self) -> Evidence:
-        return list_tables(self._db.client, self.schema, self.SYSTEM_SCHEMAS)
+        return list_tables(self._db.client, self.schema, self.SYSTEM_SCHEMAS, self._keep_schema)
 
     @check(DatabaseStep.GetViews)
     def get_views(self) -> Evidence:
-        return list_views(self._db.client, self.schema, self.SYSTEM_SCHEMAS)
+        return list_views(self._db.client, self.schema, self.SYSTEM_SCHEMAS, self._keep_schema)
 
     @check(DatabaseStep.GetQueries)
     def get_queries(self) -> Evidence:
@@ -330,8 +340,11 @@ class MySQLConnection(BaseConnection[MySQLConnectionConfig, Engine]):
         return template.format(query_history_table=table)
 
     def checks(self) -> ChecksProvider:
+        scope = self.probe_scope()
+        database = self.service_connection.databaseName or DEFAULT_DATABASE
         return MySQLChecks(
             db=self.borrow(),
             schema=self.service_connection.databaseSchema,
             queries_statement=self._test_queries_statement(),
+            keep_schema=lambda schema: scope.keeps_schema(schema, database),
         )
