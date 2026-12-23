@@ -2069,6 +2069,7 @@
     "last-name-lowercase": "姓",
     "last-no-of-day-plural": "過去{{day}}日間",
     "last-number-of-days": "過去{{numberOfDays}}日間",
+    "last-profiled": "最終プロファイル",
     "last-run": "前回実行",
     "last-run-result": "前回の実行結果",
     "last-run-sentence": "前回実行",

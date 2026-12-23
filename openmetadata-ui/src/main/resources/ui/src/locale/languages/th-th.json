@@ -2069,6 +2069,7 @@
     "last-name-lowercase": "นามสกุล",
     "last-no-of-day-plural": "ล่าสุด {{day}} วัน",
     "last-number-of-days": "ล่าสุด {{numberOfDays}} วัน",
+    "last-profiled": "โปรไฟล์ล่าสุด",
     "last-run": "รันล่าสุด",
     "last-run-result": "ผลลัพธ์การรันล่าสุด",
     "last-run-sentence": "รันล่าสุด",
