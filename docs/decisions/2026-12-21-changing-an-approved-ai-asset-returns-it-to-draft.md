@@ -1,7 +1,7 @@
 # Changing an approved AI asset's definition returns it to Draft
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-21 (initial)
+- **Revisions:** v1 2026-12-21 (initial), v2 2026-12-22 (an approval applies only to the reviewed definition)
 - **Deciders:** AI registry maintainers
 - **Guard:** `AIRegistryApprovalIT` and `RegistryDefinitionTest`
 - **Related:** OpenMetadata PR #40365
@@ -20,4 +20,10 @@ The move also withdraws the registration status and the approver, so the next ap
 
 ## Consequences
 
-An MCP server whose ingested tools change needs another review. A PUT that omits a definition field keeps the stored value, so a connector that could not reach the server withdraws nothing; an empty list is a change. An asset under review keeps its stage: the edit opens a new review task, which replaces the current one a moment later. A decision on the current task before then still applies to the edited asset; skills refuse it, because they check the submitted version. A new field that alters behavior or data access must be added to `RegistryDefinition`.
+An MCP server whose ingested tools change needs another review. A PUT that omits a definition field keeps the stored value, so a connector that could not reach the server withdraws nothing; an empty list is a change. An asset under review keeps its stage: the edit opens a new review task, which replaces the current one a moment later. See the amendment for a decision made before then. A new field that alters behavior or data access must be added to `RegistryDefinition`.
+
+## Amendment 2026-12-22: an approval applies only to the reviewed definition
+
+Opening a review task records a fingerprint of the definition. Approving the task is refused with 409 when the definition has changed since, for applications, models, MCP servers and prompt templates. Skills already check the submitted version. A change of metadata outside the definition does not matter, and neither does a change that was undone.
+
+Rejecting is always possible. A bot's edit opens no new task, so rejecting and submitting again is the way out. A task opened before this change has no fingerprint and keeps its earlier behavior.

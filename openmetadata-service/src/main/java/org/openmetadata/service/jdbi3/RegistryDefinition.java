@@ -16,9 +16,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.StreamSupport;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -31,7 +34,7 @@ import org.openmetadata.service.Entity;
  *
  * <p>ADR:2026-12-21-changing-an-approved-ai-asset-returns-it-to-draft
  */
-final class RegistryDefinition {
+public final class RegistryDefinition {
   static final Map<String, List<String>> POINTERS =
       Map.of(
           Entity.AI_APPLICATION,
@@ -123,6 +126,11 @@ final class RegistryDefinition {
 
   private RegistryDefinition() {}
 
+  /** Identifies the definition a reviewer was asked to decide on, without copying its content. */
+  public static String fingerprint(String entityType, EntityInterface<?> asset) {
+    return DigestUtils.sha256Hex(of(entityType, asset).toString());
+  }
+
   /** Whether an edit replaces an approved definition without itself moving the asset's stage. */
   static boolean outdatesApproval(
       String entityType, EntityInterface<?> original, EntityInterface<?> updated) {
@@ -191,7 +199,13 @@ final class RegistryDefinition {
       result = fields;
     } else if (value.isArray()) {
       final ArrayNode items = JsonNodeFactory.instance.arrayNode();
-      value.forEach(item -> items.add(comparable(path, item)));
+      final var compared =
+          StreamSupport.stream(value.spliterator(), false).map(item -> comparable(path, item));
+      // Links are stored as relationships, which are read back in no fixed order.
+      (REFERENCES.contains(path)
+              ? compared.sorted(Comparator.comparing(JsonNode::toString))
+              : compared)
+          .forEach(items::add);
       result = items;
     } else {
       result = value;

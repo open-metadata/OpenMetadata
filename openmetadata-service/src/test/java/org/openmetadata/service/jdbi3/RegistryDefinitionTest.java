@@ -12,7 +12,9 @@
  */
 package org.openmetadata.service.jdbi3;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -113,6 +115,22 @@ class RegistryDefinitionTest {
             .withDataAccessSummary(
                 JsonUtils.convertValue(Map.of("piiAccess", true), McpDataAccessSummary.class));
     assertTrue(RegistryDefinition.outdatesApproval(Entity.MCP_SERVER, approved, widened));
+  }
+
+  @Test
+  void theFingerprintFollowsTheDefinitionAndNotTheOrderOfItsLinks() {
+    final EntityReference first = model(UUID.randomUUID(), "first");
+    final EntityReference second = model(UUID.randomUUID(), "second");
+    final AIApplication reviewed = application().withKnowledgeBases(List.of(first, second));
+    final String fingerprint = RegistryDefinition.fingerprint(Entity.AI_APPLICATION, reviewed);
+    final AIApplication reloaded =
+        application().withKnowledgeBases(List.of(second, first)).withDescription("New");
+    assertEquals(fingerprint, RegistryDefinition.fingerprint(Entity.AI_APPLICATION, reloaded));
+    assertFalse(outdates(reviewed, reloaded));
+    assertNotEquals(
+        fingerprint,
+        RegistryDefinition.fingerprint(
+            Entity.AI_APPLICATION, application().withKnowledgeBases(List.of(first))));
   }
 
   private static McpServer server(Map<String, Object> schema) {

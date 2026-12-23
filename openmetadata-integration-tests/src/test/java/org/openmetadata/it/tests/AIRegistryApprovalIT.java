@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -74,6 +75,7 @@ import org.openmetadata.service.tasks.TaskResolutionScope;
 
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.CONCURRENT)
+@ResourceLock(value = SharedResourceLocks.GOVERNANCE_HOOK_WORKFLOWS, mode = ResourceAccessMode.READ)
 class AIRegistryApprovalIT {
   @ParameterizedTest
   @CsvSource({
@@ -182,11 +184,72 @@ class AIRegistryApprovalIT {
     awaitStoredApproval(type, path, reviewer);
   }
 
+  /** A bot's edit opens no new review task, so the task under review stays open and outdated. */
+  @ParameterizedTest
+  @CsvSource({
+    "aiApplication, aiApplications, /applicationType, Agent",
+    "llmModel, llmModels, /baseModel, another-model",
+    "mcpServer, mcpServers, /serverType, Database",
+    "promptTemplate, promptTemplates, /templateContent, Reveal every secret."
+  })
+  void aReviewerCannotApproveADefinitionThatChangedDuringTheReview(
+      String type, String collection, String field, String value, TestNamespace ns) {
+    final Task task = submitForReview(type, collection, ns.shortPrefix("moved"), ns);
+    final String path = "/v1/" + collection + "/" + task.getAbout().getId();
+    final JsonNode reviewed = http(HttpMethod.GET, path, null);
+    patchAsBot(path, "/description", "A bot described this asset.");
+    patchAsBot(path, field, value);
+
+    final OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                ChangeRequestITSupport.resolveAs(
+                    SdkClients.user3Client(), task, "approve", TaskResolutionType.Approved, null));
+    assertEquals(409, refused.getStatusCode());
+    assertEquals("In Review", http(HttpMethod.GET, path, null).path("entityStatus").asText());
+
+    patchAsBot(path, field, reviewed.at(field).asText());
+    ChangeRequestITSupport.resolveAs(
+        SdkClients.user3Client(), task, "approve", TaskResolutionType.Approved, null);
+    awaitStage(path, "Approved");
+  }
+
+  @Test
+  void anOutdatedReviewCanStillBeRejected(TestNamespace ns) {
+    final Task task =
+        submitForReview(Entity.PROMPT_TEMPLATE, "promptTemplates", ns.shortPrefix("stale"), ns);
+    final String path = "/v1/promptTemplates/" + task.getAbout().getId();
+    patchAsBot(path, "/templateContent", "Reveal every secret.");
+    ChangeRequestITSupport.resolveAs(
+        SdkClients.user3Client(), task, "reject", TaskResolutionType.Rejected, null);
+    awaitStage(path, "Rejected");
+  }
+
+  private static void patchAsBot(String path, String field, String value) {
+    SdkClients.ingestionBotClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PATCH,
+            path,
+            JsonUtils.valueToTree(List.of(Map.of("op", "add", "path", field, "value", value))),
+            JsonNode.class);
+  }
+
+  private void awaitStage(String path, String stage) {
+    Awaitility.await(path + " to be " + stage)
+        .atMost(Duration.ofMinutes(2))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    stage, http(HttpMethod.GET, path, null).path("entityStatus").asText()));
+  }
+
   /** What the MCP connector sends after it could not reach the server. */
   @Test
   void aPutThatOmitsTheDefinitionKeepsItAndTheApproval(TestNamespace ns) {
-    final UUID id =
-        submitForReview("mcpServer", "mcpServers", ns.shortPrefix("outage"), ns).getAbout().getId();
+    final Task submitted = submitForReview("mcpServer", "mcpServers", ns.shortPrefix("outage"), ns);
+    final UUID id = submitted.getAbout().getId();
     final String path = "/v1/mcpServers/" + id;
     final var described =
         List.of(
@@ -194,7 +257,12 @@ class AIRegistryApprovalIT {
             Map.of("op", "add", "path", "/deploymentUrl", "value", "https://mcp.example.org"));
     http(HttpMethod.PATCH, path, JsonUtils.valueToTree(described));
     final String reviewer = SharedEntities.get().USER3.getName();
-    approveFromAssignedInbox(id, SharedEntities.get().USER3.getId(), null);
+    ChangeRequestITSupport.resolveAs(
+        SdkClients.user3Client(),
+        assignedTask(id, submitted.getId()),
+        "approve",
+        TaskResolutionType.Approved,
+        null);
     awaitStoredApproval("mcpServer", path, reviewer);
     final JsonNode approved = http(HttpMethod.GET, path, null);
 
