@@ -135,3 +135,82 @@ COMMENT ON TABLE ai_registry_skill_entity IS 'AI Registry Skill entities';
 -- expression index on PostgreSQL) is added by the v220 Java data migration
 -- (migration/utils/v220/DisplayNameSortKeys), per
 -- ADR:2026-10-22-guarded-index-ddl-runs-from-a-java-data-migration.
+
+-- Lineage as a graph: one row for each reason an edge exists, and one for each column mapping.
+-- entity_relationship stays the copy that is read; both are written together
+-- (ADR:2026-12-24-lineage-is-stored-as-edge-facts-beside-the-relationship-row). The v220 Java data
+-- migration (migration/utils/v220/LineageRowCopier) fills them.
+CREATE TABLE IF NOT EXISTS lineage_node (
+    node_key INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    entity_id VARCHAR(36) NOT NULL,
+    entity_type VARCHAR(64) NOT NULL,
+    CONSTRAINT lineage_node_entity UNIQUE (entity_id)
+);
+
+-- via_key is the pipeline the edge runs through. It is 0 rather than null when there is none: a
+-- unique key treats two nulls as different and would store the same edge twice.
+CREATE TABLE IF NOT EXISTS lineage_edge (
+    edge_key BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    from_key INT NOT NULL,
+    to_key INT NOT NULL,
+    via_key INT NOT NULL DEFAULT 0,
+    source SMALLINT NOT NULL,
+    created_at BIGINT NOT NULL,
+    last_seen_at BIGINT NOT NULL,
+    CONSTRAINT lineage_edge_fact UNIQUE (from_key, to_key, via_key, source)
+);
+CREATE INDEX IF NOT EXISTS lineage_edge_upstream ON lineage_edge (to_key, from_key);
+CREATE INDEX IF NOT EXISTS lineage_edge_via ON lineage_edge (via_key, source);
+
+CREATE TABLE IF NOT EXISTS lineage_edge_detail (
+    edge_key BIGINT PRIMARY KEY,
+    sql_key INT,
+    description_key INT,
+    temp_tables TEXT,
+    created_by VARCHAR(256),
+    updated_by VARCHAR(256)
+);
+
+-- name is the column's path inside its asset, so renaming the asset leaves it correct. whole_name
+-- marks a name that is not inside the asset and is stored in full, as a dashboard's charts are.
+CREATE TABLE IF NOT EXISTS lineage_column (
+    column_key INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    node_key INT NOT NULL,
+    name VARCHAR(3072) NOT NULL,
+    whole_name BOOLEAN NOT NULL DEFAULT FALSE,
+    name_hash VARCHAR(64) NOT NULL,
+    sort_name VARCHAR(256) NOT NULL,
+    CONSTRAINT lineage_column_name UNIQUE (node_key, name_hash)
+);
+CREATE INDEX IF NOT EXISTS lineage_column_sorted
+    ON lineage_column (node_key, sort_name, column_key);
+
+-- mapping_no keeps the sources of one function together: concat(a, b) -> c is not a -> c and b -> c.
+CREATE TABLE IF NOT EXISTS lineage_column_edge (
+    edge_key BIGINT NOT NULL,
+    to_column_key INT NOT NULL,
+    mapping_no SMALLINT NOT NULL,
+    from_column_key INT NOT NULL,
+    function_key INT,
+    PRIMARY KEY (edge_key, to_column_key, mapping_no, from_column_key)
+);
+CREATE INDEX IF NOT EXISTS lineage_column_edge_up
+    ON lineage_column_edge (to_column_key, from_column_key);
+CREATE INDEX IF NOT EXISTS lineage_column_edge_down
+    ON lineage_column_edge (from_column_key, to_column_key);
+
+CREATE TABLE IF NOT EXISTS lineage_text (
+    text_key INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    text_hash VARCHAR(64) NOT NULL,
+    body TEXT NOT NULL,
+    CONSTRAINT lineage_text_hash UNIQUE (text_hash)
+);
+
+-- The assets whose neighbours changed, both ends of each edge. An edge that is gone could not say
+-- which assets it joined, so its key would not do.
+CREATE TABLE IF NOT EXISTS lineage_change (
+    change_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    node_key INT NOT NULL,
+    changed_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lineage_change_time ON lineage_change (changed_at);

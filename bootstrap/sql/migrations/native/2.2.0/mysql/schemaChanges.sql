@@ -171,3 +171,79 @@ CREATE TABLE IF NOT EXISTS ai_registry_skill_entity (
 -- expression index on PostgreSQL) is added by the v220 Java data migration
 -- (migration/utils/v220/DisplayNameSortKeys), per
 -- ADR:2026-10-22-guarded-index-ddl-runs-from-a-java-data-migration.
+
+-- Lineage as a graph: one row for each reason an edge exists, and one for each column mapping.
+-- entity_relationship stays the copy that is read; both are written together
+-- (ADR:2026-12-24-lineage-is-stored-as-edge-facts-beside-the-relationship-row). The v220 Java data
+-- migration (migration/utils/v220/LineageRowCopier) fills them.
+CREATE TABLE IF NOT EXISTS lineage_node (
+    node_key INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    entity_id VARCHAR(36) NOT NULL,
+    entity_type VARCHAR(64) NOT NULL,
+    UNIQUE KEY lineage_node_entity (entity_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- via_key is the pipeline the edge runs through. It is 0 rather than null when there is none: a
+-- unique key treats two nulls as different and would store the same edge twice.
+CREATE TABLE IF NOT EXISTS lineage_edge (
+    edge_key BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    from_key INT NOT NULL,
+    to_key INT NOT NULL,
+    via_key INT NOT NULL DEFAULT 0,
+    source SMALLINT NOT NULL,
+    created_at BIGINT NOT NULL,
+    last_seen_at BIGINT NOT NULL,
+    UNIQUE KEY lineage_edge_fact (from_key, to_key, via_key, source),
+    INDEX lineage_edge_upstream (to_key, from_key),
+    INDEX lineage_edge_via (via_key, source)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS lineage_edge_detail (
+    edge_key BIGINT PRIMARY KEY,
+    sql_key INT,
+    description_key INT,
+    temp_tables MEDIUMTEXT,
+    created_by VARCHAR(256),
+    updated_by VARCHAR(256)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- name is the column's path inside its asset, so renaming the asset leaves it correct. whole_name
+-- marks a name that is not inside the asset and is stored in full, as a dashboard's charts are.
+CREATE TABLE IF NOT EXISTS lineage_column (
+    column_key INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    node_key INT NOT NULL,
+    name VARCHAR(3072) NOT NULL,
+    whole_name BOOLEAN NOT NULL DEFAULT FALSE,
+    name_hash VARCHAR(64) NOT NULL,
+    sort_name VARCHAR(256) NOT NULL,
+    UNIQUE KEY lineage_column_name (node_key, name_hash),
+    INDEX lineage_column_sorted (node_key, sort_name, column_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- mapping_no keeps the sources of one function together: concat(a, b) -> c is not a -> c and b -> c.
+CREATE TABLE IF NOT EXISTS lineage_column_edge (
+    edge_key BIGINT NOT NULL,
+    to_column_key INT NOT NULL,
+    mapping_no SMALLINT NOT NULL,
+    from_column_key INT NOT NULL,
+    function_key INT,
+    PRIMARY KEY (edge_key, to_column_key, mapping_no, from_column_key),
+    INDEX lineage_column_edge_up (to_column_key, from_column_key),
+    INDEX lineage_column_edge_down (from_column_key, to_column_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS lineage_text (
+    text_key INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    text_hash VARCHAR(64) NOT NULL,
+    body LONGTEXT NOT NULL,
+    UNIQUE KEY lineage_text_hash (text_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- The assets whose neighbours changed, both ends of each edge. An edge that is gone could not say
+-- which assets it joined, so its key would not do.
+CREATE TABLE IF NOT EXISTS lineage_change (
+    change_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    node_key INT NOT NULL,
+    changed_at BIGINT NOT NULL,
+    INDEX lineage_change_time (changed_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
