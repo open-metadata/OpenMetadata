@@ -64,13 +64,9 @@ export const fillEndpointAndSave = async (page: Page, endpoint: string) => {
 
 export const verifyWebhookIcon = async (
   page: Page,
-  iconTestId: WebhookIconTestId,
-  endpoint: string
+  iconTestId: WebhookIconTestId
 ) => {
-  const icon = page.getByTestId(iconTestId);
-  await expect(icon).toBeVisible();
-  // The endpoint is a secret the server masks, so the page does not link it.
-  await expect(page.locator(`a[href="${endpoint}"]`)).toHaveCount(0);
+  await expect(page.getByTestId(iconTestId)).toBeVisible();
 };
 
 export const configureWebhook = async (

@@ -62,7 +62,6 @@ import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 
 base.describe.configure({ mode: 'serial' });
 
-const id = uuid();
 const dataConsumerUser = new UserClass();
 const editOnlyUser = new UserClass(); // this user will have only editUser permission in team
 const ownerUser = new UserClass();
@@ -545,70 +544,84 @@ test.describe('Teams Page', () => {
       teamType: 'Group',
     });
 
-    await table1.create(apiContext);
-    await team1.create(apiContext);
+    try {
+      await table1.create(apiContext);
+      await team1.create(apiContext);
 
-    await addTeamOwnerToEntity(page, table1, team1);
-    await verifyAssetsInTeamsPage(page, table1, team1, 1);
+      await addTeamOwnerToEntity(page, table1, team1);
+      await verifyAssetsInTeamsPage(page, table1, team1, 1);
 
-    // Navigate to users tab and add new user
-    await page.locator('[data-testid="users"]').click();
+      // Navigate to users tab and add new user
+      await page.locator('[data-testid="users"]').click();
 
-    const fetchUsersResponse = waitForResponseWithStatus(
-      page,
-      (response) =>
-        response.url().includes('/api/v1/users') &&
-        response.url().includes('limit=25') &&
-        response.request().method() === 'GET',
-      200
-    );
-    await page.locator('[data-testid="add-new-user"]').click();
-    await fetchUsersResponse;
+      const fetchUsersResponse = waitForResponseWithStatus(
+        page,
+        (response) =>
+          response.url().includes('/api/v1/users') &&
+          response.url().includes('limit=25') &&
+          response.request().method() === 'GET',
+        200
+      );
+      await page.locator('[data-testid="add-new-user"]').click();
+      await fetchUsersResponse;
 
-    // Search and select the user
-    await page
-      .locator('[data-testid="selectable-list"] [data-testid="searchbar"]')
-      .fill(user.getUserDisplayName());
+      // Search and select the user
+      await page
+        .locator('[data-testid="selectable-list"] [data-testid="searchbar"]')
+        .fill(user.getUserDisplayName());
 
-    await page
-      .locator('[data-testid="selectable-list"]')
-      .locator('[data-testid="owner-option"]')
-      .filter({ hasText: user.getUserDisplayName() })
-      .click();
-
-    await expect(
-      page
+      await page
         .locator('[data-testid="selectable-list"]')
         .locator('[data-testid="owner-option"]')
         .filter({ hasText: user.getUserDisplayName() })
-    ).toHaveClass(/active/);
+        .click();
 
-    const updateTeamResponse = page.waitForResponse('/api/v1/users*');
+      await expect(
+        page
+          .locator('[data-testid="selectable-list"]')
+          .locator('[data-testid="owner-option"]')
+          .filter({ hasText: user.getUserDisplayName() })
+      ).toHaveClass(/active/);
 
-    // Update the team with the new user
-    await page.locator('[data-testid="selectable-list-update-btn"]').click();
-    await updateTeamResponse;
+      const updateTeamResponse = page.waitForResponse(
+        (response) =>
+          /\/api\/v1\/teams\/[^/]+\/users$/.test(
+            new URL(response.url()).pathname
+          ) && response.request().method() === 'PUT'
+      );
 
-    // Verify the user is added to the team
-    await expect(
-      page.locator(`[data-row-key="${userName.toLowerCase()}"]`)
-    ).toBeVisible();
+      // Update the team with the new user
+      await page.locator('[data-testid="selectable-list-update-btn"]').click();
+      expect((await updateTeamResponse).status()).toBe(200);
 
-    await page
-      .locator(`[data-row-key="${userName.toLowerCase()}"]`)
-      .getByTestId('remove-user-btn')
-      .click();
+      // Verify the user is added to the team
+      await expect(
+        page.locator(`[data-row-key="${userName.toLowerCase()}"]`)
+      ).toBeVisible();
 
-    const updatedTeamResponse = page.waitForResponse('api/v1/users*');
+      await page
+        .locator(`[data-row-key="${userName.toLowerCase()}"]`)
+        .getByTestId('remove-user-btn')
+        .click();
 
-    await page.getByRole('button', { name: 'confirm' }).click();
-    await updatedTeamResponse;
+      const updatedTeamResponse = page.waitForResponse(
+        (response) =>
+          /\/api\/v1\/teams\/[^/]+\/users\/[^/]+$/.test(
+            new URL(response.url()).pathname
+          ) && response.request().method() === 'DELETE'
+      );
 
-    await expect(
-      page.locator(`[data-row-key="${userName.toLowerCase()}"]`)
-    ).not.toBeVisible();
+      await page.getByRole('button', { name: 'confirm' }).click();
+      expect((await updatedTeamResponse).status()).toBe(200);
 
-    await afterAction();
+      await expect(
+        page.locator(`[data-row-key="${userName.toLowerCase()}"]`)
+      ).not.toBeVisible();
+    } finally {
+      await table1.delete(apiContext);
+      await team1.delete(apiContext);
+      await afterAction();
+    }
   });
 });
 
@@ -679,9 +692,7 @@ test.describe('Teams Page with EditUser Permission', () => {
       await editOnlyUserPage.getByRole('button', { name: 'Confirm' }).click();
       await userResponse;
 
-      await expect(
-        editOnlyUserPage.locator(`[data-testid="${userName.toLowerCase()}"]`)
-      ).not.toBeVisible();
+      await expect(getRowByName(editOnlyUserPage, userName)).not.toBeVisible();
     });
   });
 });
@@ -690,19 +701,6 @@ test.describe('Teams Page with Data Consumer User', () => {
   test.beforeAll('Setup pre-requests', async ({ browser }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
     await dataConsumerUser.create(apiContext);
-    await user.create(apiContext);
-    await policy.create(apiContext, EDIT_USER_FOR_TEAM_RULES);
-    await role.create(apiContext, [policy.responseData.name]);
-
-    team = new TeamClass({
-      name: `PW%-data-consumer-team-${id}`,
-      displayName: `PW Data Consumer Team ${id}`,
-      description: 'playwright data consumer team description',
-      teamType: 'Group',
-      users: [user.responseData.id],
-      defaultRoles: role.responseData.id ? [role.responseData.id] : [],
-    });
-    await team.create(apiContext);
     await team2.create(apiContext);
     await afterAction();
   });
@@ -779,11 +777,7 @@ test.describe('Teams Page with Data Consumer User', () => {
     const { apiContext, afterAction } = await getDefaultAdminAPIContext(
       browser
     );
-    await user.delete(apiContext);
     await team2.delete(apiContext);
-    await team.delete(apiContext);
-    await role.delete(apiContext);
-    await policy.delete(apiContext);
     await dataConsumerUser.delete(apiContext);
     await afterAction();
   });

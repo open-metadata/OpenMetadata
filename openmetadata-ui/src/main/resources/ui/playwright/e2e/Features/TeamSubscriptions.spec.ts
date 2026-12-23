@@ -66,7 +66,7 @@ test.describe('Team Subscriptions', { tag: ['@Platform', '@Teams'] }, () => {
 
     await test.step('Verify MS Teams icon is displayed', async () => {
       await expect(page.getByTestId('subscription-modal')).not.toBeVisible();
-      await verifyWebhookIcon(page, 'msTeams-icon', endpoint);
+      await verifyWebhookIcon(page, 'msTeams-icon');
     });
   });
 
@@ -80,7 +80,7 @@ test.describe('Team Subscriptions', { tag: ['@Platform', '@Teams'] }, () => {
     });
 
     await test.step('Verify Slack icon is displayed', async () => {
-      await verifyWebhookIcon(page, 'slack-icon', endpoint);
+      await verifyWebhookIcon(page, 'slack-icon');
     });
   });
 
@@ -96,7 +96,7 @@ test.describe('Team Subscriptions', { tag: ['@Platform', '@Teams'] }, () => {
     });
 
     await test.step('Verify Google Chat icon is displayed', async () => {
-      await verifyWebhookIcon(page, 'gChat-icon', endpoint);
+      await verifyWebhookIcon(page, 'gChat-icon');
     });
   });
 
@@ -163,7 +163,7 @@ test.describe('Team Subscriptions', { tag: ['@Platform', '@Teams'] }, () => {
       await page.reload({ waitUntil: 'domcontentloaded' });
       await waitForAllLoadersToDisappear(page);
 
-      await verifyWebhookIcon(page, 'generic-icon', endpoint);
+      await verifyWebhookIcon(page, 'generic-icon');
     });
   });
 });
@@ -231,11 +231,7 @@ test.describe(
             'Webhook',
             'https://example.com/owner-webhook'
           );
-          await verifyWebhookIcon(
-            ownerPage,
-            'generic-icon',
-            'https://example.com/owner-webhook'
-          );
+          await verifyWebhookIcon(ownerPage, 'generic-icon');
         });
 
         await test.step('Owner can update webhook type', async () => {
@@ -249,11 +245,7 @@ test.describe(
             ownerPage,
             'https://hooks.slack.com/services/owner-test'
           );
-          await verifyWebhookIcon(
-            ownerPage,
-            'slack-icon',
-            'https://hooks.slack.com/services/owner-test'
-          );
+          await verifyWebhookIcon(ownerPage, 'slack-icon');
         });
 
         await test.step('Owner can remove subscription', async () => {
@@ -294,25 +286,27 @@ test.describe(
     }) => {
       const page = await browser.newPage();
 
-      await test.step('Login as data consumer and visit team page', async () => {
-        await dataConsumerUser.signIn(page);
-        await redirectToHomePage(page);
-        await restrictedTeam.visitTeamPage(page);
-        await waitForAllLoadersToDisappear(page);
-      });
+      try {
+        await test.step('Login as data consumer and visit team page', async () => {
+          await dataConsumerUser.signIn(page);
+          await redirectToHomePage(page);
+          await restrictedTeam.visitTeamPage(page);
+          await waitForAllLoadersToDisappear(page);
+        });
 
-      await test.step('Verify edit button is not visible', async () => {
-        await expect(
-          page.getByTestId('edit-team-subscription')
-        ).not.toBeVisible();
-      });
+        await test.step('Verify edit button is not visible', async () => {
+          await expect(
+            page.getByTestId('edit-team-subscription')
+          ).not.toBeVisible();
+        });
 
-      await test.step('Verify subscription details are visible (read-only)', async () => {
-        const subscriptionSection = page.getByTestId('teams-subscription');
-        await expect(subscriptionSection).toBeVisible();
-      });
-
-      await page.close();
+        await test.step('Verify subscription details are visible (read-only)', async () => {
+          const subscriptionSection = page.getByTestId('teams-subscription');
+          await expect(subscriptionSection).toBeVisible();
+        });
+      } finally {
+        await page.close();
+      }
     });
   }
 );
@@ -343,21 +337,23 @@ test.describe(
     test('data steward cannot edit team subscriptions', async ({ browser }) => {
       const page = await browser.newPage();
 
-      await test.step('Login as data steward and visit team page', async () => {
-        await dataStewardUser.signIn(page);
-        await redirectToHomePage(page);
-        await stewardTeam.visitTeamPage(page);
-        await waitForAllLoadersToDisappear(page);
-      });
+      try {
+        await test.step('Login as data steward and visit team page', async () => {
+          await dataStewardUser.signIn(page);
+          await redirectToHomePage(page);
+          await stewardTeam.visitTeamPage(page);
+          await waitForAllLoadersToDisappear(page);
+        });
 
-      await test.step('Verify edit button is not visible', async () => {
-        await expect(page.getByTestId('teams-subscription')).toBeVisible();
-        await expect(
-          page.getByTestId('edit-team-subscription')
-        ).not.toBeVisible();
-      });
-
-      await page.close();
+        await test.step('Verify edit button is not visible', async () => {
+          await expect(page.getByTestId('teams-subscription')).toBeVisible();
+          await expect(
+            page.getByTestId('edit-team-subscription')
+          ).not.toBeVisible();
+        });
+      } finally {
+        await page.close();
+      }
     });
   }
 );

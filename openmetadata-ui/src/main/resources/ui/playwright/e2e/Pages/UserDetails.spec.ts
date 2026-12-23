@@ -229,7 +229,7 @@ test.describe('User with different Roles', () => {
   }) => {
     test.slow();
 
-    await redirectToUserPage(adminPage);
+    await visitUserProfilePage(adminPage, user3.getUserName());
 
     // Step 1: Assign domain to user
     // Verify the domain edit trigger is visible
@@ -333,7 +333,7 @@ test.describe('User with different Roles', () => {
   test('Admin user can get all the roles hierarchy and edit roles', async ({
     adminPage,
   }) => {
-    await redirectToUserPage(adminPage);
+    await visitUserProfilePage(adminPage, user3.getUserName());
 
     await expect(adminPage.getByTestId('user-profile-roles')).toBeVisible();
 

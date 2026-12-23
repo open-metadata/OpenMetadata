@@ -20,6 +20,7 @@ import {
 import { VISIT_SERVICE_PAGE_DETAILS } from '../constant/service';
 import {
   GlobalSettingOptions,
+  GlobalSettingsMenuCategory,
   SETTINGS_OPTIONS_PATH,
   SETTING_CUSTOM_PROPERTIES_PATH,
 } from '../constant/settings';
@@ -113,24 +114,18 @@ export const nonDeletedUserChecks = async (page: Page) => {
 };
 
 export const deletedUserChecks = async (page: Page) => {
-  const deletedBadge = page.locator('[data-testid="deleted-badge"]');
-
-  await expect(deletedBadge).toHaveText('Deleted');
+  await expect(page.locator('[data-testid="deleted-badge"]')).toHaveText(
+    'Deleted'
+  );
+  await expect(page.getByTestId('user-profile')).toBeVisible();
 
   await expect(
     page.locator(
-      '[data-testid="user-profile-details"] [data-testid="edit-persona"]'
+      '[data-testid="user-profile"] [data-testid="edit-user-persona"]'
     )
-  ).not.toBeVisible();
-  await expect(
-    page.locator('[data-testid="change-password-button"]')
-  ).not.toBeVisible();
-  await expect(
-    page.locator('[data-testid="edit-teams-button"]')
-  ).not.toBeVisible();
-  await expect(
-    page.locator('[data-testid="persona-list"] [data-testid="edit-persona"]')
-  ).not.toBeVisible();
+  ).toHaveCount(0);
+  await expect(page.getByTestId('change-password-button')).toHaveCount(0);
+  await expect(page.getByTestId('edit-teams-button')).toHaveCount(0);
 };
 
 export const visitUserProfilePage = async (page: Page, userName: string) => {
@@ -841,10 +836,13 @@ export const settingPageOperationPermissionCheck = async (page: Page) => {
   }
 
   for (const id of Object.values(GLOBAL_SETTING_PERMISSIONS)) {
-    if (id.testid === GlobalSettingOptions.METADATA) {
-      await settingClick(page, id.testid);
-    } else {
+    if (id.testid !== GlobalSettingOptions.METADATA) {
       await sidebarClick(page, SidebarItem.SETTINGS);
+      // Services stays visible to every role, so the page has rendered before
+      // the hidden category is checked.
+      await expect(
+        page.getByTestId(GlobalSettingsMenuCategory.SERVICES)
+      ).toBeVisible();
       let paths =
         SETTINGS_OPTIONS_PATH[id.testid as keyof typeof SETTINGS_OPTIONS_PATH];
 

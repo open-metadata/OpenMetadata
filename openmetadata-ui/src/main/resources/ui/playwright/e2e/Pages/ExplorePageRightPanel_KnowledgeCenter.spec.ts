@@ -296,10 +296,13 @@ test.describe('Knowledge Center Right Panel Test Suite', () => {
           adminPage,
           getEntityDisplayName(knowledgeCenter.responseData)
         );
-        const ownerElement = adminPage
-          .getByTestId('owners-section')
-          .getByText(user1.getUserDisplayName());
-        await expect(ownerElement).not.toBeVisible();
+        const ownersSection = adminPage.locator(
+          '[data-testid="entity-summary-panel-container"] .owners-section'
+        );
+        await expect(ownersSection).toBeVisible();
+        await expect(
+          ownersSection.getByTestId(user1.getUserDisplayName())
+        ).toHaveCount(0);
       });
     });
 

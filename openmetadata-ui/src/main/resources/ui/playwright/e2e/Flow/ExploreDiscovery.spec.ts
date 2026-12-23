@@ -13,8 +13,15 @@
 import test, { expect } from '@playwright/test';
 import { EntityTypeEndpoint } from '../../support/entity/Entity.interface';
 import { TableClass } from '../../support/entity/TableClass';
-import { createNewPage, redirectToHomePage } from '../../utils/common';
+import {
+  createNewPage,
+  getApiContext,
+  redirectToHomePage,
+} from '../../utils/common';
+import { okJson } from '../../utils/apiResponse';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
+import { waitForSearchIndexed } from '../../utils/polling';
+import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 
 // use the admin user to login
 test.use({ storageState: 'playwright/.auth/admin.json' });
@@ -28,6 +35,11 @@ test.describe('Explore Assets Discovery', () => {
     const { apiContext, afterAction } = await createNewPage(browser);
     try {
       await table1.create(apiContext);
+      await waitForSearchIndexed(
+        apiContext,
+        table1.entityResponseData.fullyQualifiedName,
+        'table_search_index'
+      );
     } finally {
       await afterAction();
     }
@@ -49,58 +61,81 @@ test.describe('Explore Assets Discovery', () => {
   test('Should not display soft deleted assets in search suggestions', async ({
     page,
   }) => {
-    await table1.visitEntityPage(page);
+    const tableFqn = table1.entityResponseData.fullyQualifiedName;
+    // Each suggestion is a `data-name` link labelled with the entity's FQN;
+    // the popover's "Press Enter to find …" hint also echoes the typed name,
+    // so assert on the suggestion links, not the popover text.
+    const tableSuggestion = page
+      .getByTestId('global-search-popover')
+      .getByTestId('data-name')
+      .filter({ hasText: tableFqn });
 
+    const searchSuggestions = async () => {
+      await redirectToHomePage(page);
+      const suggestionsRes = page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/v1/search/query') &&
+          response.url().includes('exclude_source_fields=dataModel')
+      );
+      await page.getByTestId('searchBox').click();
+      await page.getByTestId('searchBox').fill(table1.entityResponseData.name);
+      await suggestionsRes;
+      await expect(page.getByTestId('global-search-popover')).toBeVisible();
+    };
+
+    await searchSuggestions();
+    await expect(tableSuggestion).toBeVisible();
+
+    await table1.visitEntityPage(page);
     await page.getByTestId('manage-button').click();
     await page.getByTestId('delete-button').click();
-
     await page.getByTestId('delete-modal').waitFor();
 
-    // Wait for the soft delete to land before reloading. Reloading straight
-    // after the click races the request: if the server has not applied the
-    // delete yet, the reloaded page renders the table as live, no deleted-badge
-    // is ever mounted, and the assertion below burns its full timeout. Passes
-    // locally where the delete returns in milliseconds; loses the race under
-    // merge-queue load.
-    const softDelete = page.waitForResponse(
+    const softDelete = waitForResponseWithStatus(
+      page,
       (response) =>
         response.request().method() === 'DELETE' &&
-        response.url().includes(`/api/v1/${EntityTypeEndpoint.Table}/`)
+        response.url().includes(`/api/v1/${EntityTypeEndpoint.Table}/`),
+      200
     );
-
     await page.getByTestId('confirm-button').click();
     await softDelete;
 
     await page.reload({ waitUntil: 'domcontentloaded' });
-
     await waitForAllLoadersToDisappear(page);
 
     await expect(page.getByTestId('deleted-badge')).toBeVisible();
 
-    await redirectToHomePage(page);
+    // The suggestions read the search index, which applies the soft delete
+    // asynchronously; wait until the index drops the live document.
+    const { apiContext, afterAction } = await getApiContext(page);
+    try {
+      await expect
+        .poll(
+          async () => {
+            const res = await apiContext.get(
+              `/api/v1/search/query?q=${encodeURIComponent(
+                `fullyQualifiedName:${JSON.stringify(tableFqn)}`
+              )}&index=table_search_index&deleted=false&from=0&size=10`
+            );
+            const json = await okJson<{
+              hits: {
+                hits: Array<{ _source?: { fullyQualifiedName?: string } }>;
+              };
+            }>(res, `Search for ${tableFqn}`);
 
-    const suggestionsRes = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/search/query') &&
-        response.url().includes('exclude_source_fields=dataModel')
-    );
+            return json.hits.hits.some(
+              (hit) => hit._source?.fullyQualifiedName === tableFqn
+            );
+          },
+          { timeout: 60_000 }
+        )
+        .toBe(false);
+    } finally {
+      await afterAction();
+    }
 
-    await page.getByTestId('searchBox').click();
-    await page.getByTestId('searchBox').fill(table1.entityResponseData.name);
-    await suggestionsRes;
-
-    // The navbar search is the only search box on the home page now; its
-    // popover is there even with no suggestions, which is the case here.
-    const suggestionsPopover = page.getByTestId('global-search-popover');
-
-    await expect(suggestionsPopover).toBeVisible();
-    // Each suggestion is a `data-name` link labelled with the entity's FQN;
-    // the popover's "Press Enter to find …" hint also echoes the typed name,
-    // so assert on the suggestion links, not the popover text.
-    await expect(
-      suggestionsPopover
-        .getByTestId('data-name')
-        .filter({ hasText: table1.entityResponseData.fullyQualifiedName })
-    ).toHaveCount(0);
+    await searchSuggestions();
+    await expect(tableSuggestion).toHaveCount(0);
   });
 });

@@ -99,26 +99,45 @@ const runManageAction = async (
       ['DELETE', 'PUT'].includes(response.request().method())
   );
   await page.getByTestId('app-action-confirm-confirm').click();
-  await actionResponse;
+
+  expect((await actionResponse).ok()).toBe(true);
 };
 
 test.describe.serial(
   'Applications in the settings modal',
   { tag: ['@Features', '@Platform'] },
   () => {
+    let originalApp: { appSchedule?: unknown; appConfiguration?: unknown } = {};
+
     test.beforeAll(async ({ browser }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
       try {
         await ensureAppInstalled(apiContext);
+        originalApp = await (await apiContext.get(APP_API)).json();
       } finally {
         await afterAction();
       }
     });
 
+    // The schedule and configuration tests save onto the seeded app, so put
+    // back what it had before this file ran.
     test.afterAll(async ({ browser }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
       try {
         await ensureAppInstalled(apiContext);
+        const current = await (await apiContext.get(APP_API)).json();
+        const restore = await apiContext.patch(`/api/v1/apps/${current.id}`, {
+          data: (['appSchedule', 'appConfiguration'] as const)
+            .filter((field) => originalApp[field] !== undefined)
+            .map((field) => ({
+              op: 'add',
+              path: `/${field}`,
+              value: originalApp[field],
+            })),
+          headers: { 'Content-Type': 'application/json-patch+json' },
+        });
+
+        expect(restore.ok()).toBe(true);
       } finally {
         await afterAction();
       }
@@ -151,9 +170,13 @@ test.describe.serial(
         .getByTestId('app-schedule-footer')
         .getByTestId('save-button')
         .click();
-      await patchResponse;
+
+      expect((await patchResponse).status()).toBe(200);
 
       await toastNotification(page, 'Schedule saved successfully');
+
+      await openApplications(page);
+      await openAppDetail(page);
 
       await expect(page.getByTestId('cron-string')).toContainText('Wednesday');
     });
@@ -190,12 +213,19 @@ test.describe.serial(
         .getByTestId('app-config-footer')
         .getByTestId('save-button')
         .click();
-      await patchResponse;
-      await configureResponse;
+
+      expect((await patchResponse).status()).toBe(200);
+      expect((await configureResponse).ok()).toBe(true);
 
       await toastNotification(page, 'Configuration saved successfully');
 
-      await expect(field).toHaveValue('8');
+      await openApplications(page);
+      await openAppDetail(page);
+      await page.getByRole('tab', { name: 'Configuration' }).click();
+
+      await expect(
+        page.locator('[id="root/changeEventRetentionPeriod"]')
+      ).toHaveValue('8');
     });
 
     test('disables and restores the app from the three-dot menu', async ({

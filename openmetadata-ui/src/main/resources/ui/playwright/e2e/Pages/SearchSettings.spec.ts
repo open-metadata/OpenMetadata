@@ -55,8 +55,8 @@ test.describe('Search Settings', () => {
       const reset = await apiContext.put(
         '/api/v1/system/settings/reset/searchSettings'
       );
-      expect(reset.status()).toBe(200);
       await adminUser.delete(apiContext);
+      expect(reset.status()).toBe(200);
     } finally {
       await afterAction();
     }

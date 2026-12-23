@@ -12,20 +12,30 @@
  */
 import { expect, Locator, Page } from '@playwright/test';
 import { waitForAllLoadersToDisappear } from './entity';
+import { waitForResponseWithStatus } from './waitHelpers';
 
 export const removePolicyFromRole = async (
   page: Page,
   policyName: string,
-  roleName: string
+  roleName: string,
+  expectedStatus = 200
 ) => {
-  // Clicking on remove action for added policy
   await page.locator(`[data-testid="remove-action-${policyName}"]`).click();
 
-  await expect(page.getByRole('dialog')).toContainText(
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText(
     `Are you sure you want to remove the ${policyName} from ${roleName}?`
   );
 
-  await page.locator('[type="button"]:has-text("Confirm")').click();
+  const patchResponse = waitForResponseWithStatus(
+    page,
+    (response) =>
+      response.request().method() === 'PATCH' &&
+      response.url().includes('/api/v1/roles/'),
+    expectedStatus
+  );
+  await dialog.getByRole('button', { name: 'Confirm' }).click();
+  await patchResponse;
 };
 
 // TODO: Remove this function once we have a better way to get locator using SearchBar

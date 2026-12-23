@@ -224,12 +224,9 @@ export const tokenExpirationForDays = async (page: Page) => {
       page.locator('[data-testid="center-panel"] [data-testid="revoke-button"]')
     ).toBeVisible();
 
-    // Verify the expiry time
-    const tokenExpiryText = await page
-      .locator('[data-testid="token-expiry"]')
-      .innerText();
-
-    expect(tokenExpiryText).toContain(`Expires on ${expiryDate}`);
+    await expect(page.getByTestId('token-expiry')).toContainText(
+      `Expires on ${expiryDate}`
+    );
   }
 };
 
@@ -320,14 +317,9 @@ export const tokenExpirationUnlimitedDays = async (page: Page) => {
 
   await expect(revokeButton).toBeVisible();
 
-  // Verify the expiry time
-  const tokenExpiry = page.locator('[data-testid="token-expiry"]');
-
-  await expect(tokenExpiry).toBeVisible();
-
-  const tokenExpiryText = await tokenExpiry.innerText();
-
-  expect(tokenExpiryText).toContain(BOT_DETAILS.unlimitedExpiryTime);
+  await expect(page.getByTestId('token-expiry')).toContainText(
+    BOT_DETAILS.unlimitedExpiryTime
+  );
 };
 
 export const redirectToBotPage = async (page: Page) => {

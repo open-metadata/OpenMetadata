@@ -680,11 +680,16 @@ export const addUserInTeam = async (page: Page, user: UserClass) => {
     )
   ).toHaveClass(/active/);
 
-  const updateTeamResponse = page.waitForResponse('/api/v1/users*');
+  const updateTeamResponse = page.waitForResponse(
+    (response) =>
+      /\/api\/v1\/teams\/[^/]+\/users$/.test(
+        new URL(response.url()).pathname
+      ) && response.request().method() === 'PUT'
+  );
 
   // Update the team with the new user
   await page.locator('[data-testid="selectable-list-update-btn"]').click();
-  await updateTeamResponse;
+  expect((await updateTeamResponse).status()).toBe(200);
 
   // Verify the user is added to the team
 
@@ -768,11 +773,16 @@ export const addUserTeam = async (
     )
   ).toHaveClass(/active/);
 
-  const updateTeamResponse = page.waitForResponse('/api/v1/users*');
+  const updateTeamResponse = page.waitForResponse(
+    (response) =>
+      /\/api\/v1\/teams\/[^/]+\/users$/.test(
+        new URL(response.url()).pathname
+      ) && response.request().method() === 'PUT'
+  );
 
   // Update the team with the new user
   await page.locator('[data-testid="selectable-list-update-btn"]').click();
-  await updateTeamResponse;
+  expect((await updateTeamResponse).status()).toBe(200);
 
   // Verify the user is added to the team
 

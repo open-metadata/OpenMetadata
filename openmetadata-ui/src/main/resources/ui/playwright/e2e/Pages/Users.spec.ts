@@ -182,6 +182,18 @@ test.beforeAll('Setup pre-requests', async ({ browser }) => {
   await afterAction();
 });
 
+test.afterAll(
+  'Delete the personas and user the persona tests made',
+  async ({ browser }) => {
+    const { apiContext, afterAction } = await performAdminLogin(browser);
+
+    await persona1.delete(apiContext);
+    await persona2.delete(apiContext);
+    await user2.delete(apiContext);
+    await afterAction();
+  }
+);
+
 test.describe('User with Admin Roles', () => {
   test('Update own admin details', async ({ adminPage }) => {
     await redirectToHomePage(adminPage);
@@ -316,7 +328,7 @@ test.describe('User with Data Consumer Roles', () => {
     }
   });
 
-  test('User should have only view permission for glossary and tags for Data Consumer', async ({
+  test('Data Consumer has view-only access to glossary, tags and settings', async ({
     dataConsumerPage,
   }) => {
     const { apiContext, afterAction } = await createAdminApiContext();
@@ -409,16 +421,12 @@ test.describe('User with Data Consumer Roles', () => {
       await expect(
         dataConsumerPage.getByTestId('import-button')
       ).not.toBeVisible();
+
+      await settingPageOperationPermissionCheck(dataConsumerPage);
     } finally {
       await userClassification.delete(apiContext);
       await afterAction();
     }
-  });
-
-  test('Operations for settings page for Data Consumer', async ({
-    dataConsumerPage,
-  }) => {
-    await settingPageOperationPermissionCheck(dataConsumerPage);
   });
 
   test('Permissions for table details page for Data Consumer', async ({
@@ -527,12 +535,6 @@ test.describe('User with Data Steward Roles', () => {
     await revokeToken(dataStewardPage);
   });
 
-  test('Operations for settings page for Data Steward', async ({
-    dataStewardPage,
-  }) => {
-    await settingPageOperationPermissionCheck(dataStewardPage);
-  });
-
   test('Check permissions for Data Steward', async ({ dataStewardPage }) => {
     test.slow();
 
@@ -544,6 +546,8 @@ test.describe('User with Data Steward Roles', () => {
     await waitForAllLoadersToDisappear(dataStewardPage);
 
     await checkStewardPermissions(dataStewardPage);
+
+    await settingPageOperationPermissionCheck(dataStewardPage);
   });
 
   test('Reset Password for Data Steward', async ({ dataStewardPage }) => {
@@ -678,8 +682,11 @@ test.describe('User Profile Dropdown Persona Interactions', () => {
       .getByRole('option', { name: persona2.data.displayName })
       .click();
 
-    const defaultPersonaChangeResponse =
-      adminPage.waitForResponse('/api/v1/users/*');
+    const defaultPersonaChangeResponse = adminPage.waitForResponse(
+      (response) =>
+        response.url().includes('/api/v1/users/') &&
+        response.request().method() === 'PATCH'
+    );
 
     await adminPage
       .locator('[data-testid="user-profile-default-persona-edit-save"]')
@@ -722,7 +729,11 @@ test.describe('User Profile Dropdown Persona Interactions', () => {
       .getByRole('combobox')
       .press('Escape');
 
-    const removePersonaResponse = adminPage.waitForResponse('/api/v1/users/*');
+    const removePersonaResponse = adminPage.waitForResponse(
+      (response) =>
+        response.url().includes('/api/v1/users/') &&
+        response.request().method() === 'PATCH'
+    );
     await adminPage
       .locator('[data-testid="user-profile-default-persona-edit-save"]')
       .click();

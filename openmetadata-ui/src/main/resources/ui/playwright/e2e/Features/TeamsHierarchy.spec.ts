@@ -12,10 +12,11 @@
  */
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
 import { expect, test } from '../../support/fixtures/base';
-import { redirectToHomePage, uuid } from '../../utils/common';
+import { createNewPage, redirectToHomePage, uuid } from '../../utils/common';
 import {
   addTeamHierarchy,
   getNewTeamDetails,
+  hardDeleteTeamsByName,
   searchTeam,
   visitTeamsPage,
 } from '../../utils/team';
@@ -43,6 +44,17 @@ test.describe(
     test.beforeEach(async ({ page }) => {
       await redirectToHomePage(page);
       await visitTeamsPage(page);
+    });
+
+    // Delete Parent Team removes them all on success; this covers a failure.
+    test.afterAll(async ({ browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+
+      try {
+        await hardDeleteTeamsByName(apiContext, teamNames);
+      } finally {
+        await afterAction();
+      }
     });
 
     test('Add teams in hierarchy', async ({ page }) => {
@@ -78,7 +90,8 @@ test.describe(
       );
 
       await page.click('[data-testid="confirm-button"]');
-      await deleteResponse;
+
+      expect((await deleteResponse).status()).toBe(200);
 
       await test.step('Deleted team is no longer searchable', async () => {
         await searchTeam(page, businessTeamName, {

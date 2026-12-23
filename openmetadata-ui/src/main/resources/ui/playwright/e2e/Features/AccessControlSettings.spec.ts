@@ -20,6 +20,7 @@ import {
 import { PolicyClass } from '../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../support/access-control/RolesClass';
 import { expect, test } from '../../support/fixtures/base';
+import { TeamClass } from '../../support/team/TeamClass';
 import { UserClass } from '../../support/user/UserClass';
 import {
   clickDetailTab,
@@ -54,33 +55,32 @@ test.describe(
       await navigateToRolesPanel(page);
 
       const { apiContext, afterAction } = await getApiContext(page);
-
-      await test.step('Click Add Role button', async () => {
-        await page.getByTestId('add-role').click();
-        await page
-          .getByTestId('add-role-container')
-          .waitFor({ state: 'visible' });
-      });
-
-      await test.step('Fill role name', async () => {
-        await page
-          .getByTestId('role-name-input')
-          .getByRole('textbox')
-          .fill(roleName);
-      });
-
-      await test.step('Select a policy', async () => {
-        const policyAutocomplete = page.getByTestId('role-policies-select');
-        await policyAutocomplete.click();
-        await policyAutocomplete.getByRole('combobox').fill('Data Consumer');
-        await page
-          .getByRole('option', { name: DEFAULT_POLICIES.dataConsumerPolicy })
-          .click();
-      });
-
       let roleId: string | undefined;
 
       try {
+        await test.step('Click Add Role button', async () => {
+          await page.getByTestId('add-role').click();
+          await page
+            .getByTestId('add-role-container')
+            .waitFor({ state: 'visible' });
+        });
+
+        await test.step('Fill role name', async () => {
+          await page
+            .getByTestId('role-name-input')
+            .getByRole('textbox')
+            .fill(roleName);
+        });
+
+        await test.step('Select a policy', async () => {
+          const policyAutocomplete = page.getByTestId('role-policies-select');
+          await policyAutocomplete.click();
+          await policyAutocomplete.getByRole('combobox').fill('Data Consumer');
+          await page
+            .getByRole('option', { name: DEFAULT_POLICIES.dataConsumerPolicy })
+            .click();
+        });
+
         await test.step('Submit and verify via toast', async () => {
           const responsePromise = page.waitForResponse(
             (r) =>
@@ -125,19 +125,19 @@ test.describe(
 
       await redirectToHomePage(page);
       const { apiContext, afterAction } = await getApiContext(page);
-      await role.create(apiContext, [DEFAULT_POLICY_FQNS.dataConsumerPolicy]);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
-      );
-
-      await openAccessControlSettings(page);
-      await navigateToRolesPanel(page);
-      await navigateToRoleDetail(page, role.responseData.displayName);
-
-      const updatedDescription = `Updated description ${uuid()}`;
-
       try {
+        await role.create(apiContext, [DEFAULT_POLICY_FQNS.dataConsumerPolicy]);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
+        );
+
+        await openAccessControlSettings(page);
+        await navigateToRolesPanel(page);
+        await navigateToRoleDetail(page, role.responseData.displayName);
+
+        const updatedDescription = `Updated description ${uuid()}`;
+
         await test.step('Click edit description and fill', async () => {
           await page.getByTestId('edit-description-btn').click();
           const editor = page.locator(
@@ -182,19 +182,19 @@ test.describe(
 
       await redirectToHomePage(page);
       const { apiContext, afterAction } = await getApiContext(page);
-      await role.create(apiContext, [DEFAULT_POLICY_FQNS.dataConsumerPolicy]);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
-      );
-
-      const newDisplayName = `Renamed Role ${uuid()}`;
-
-      await openAccessControlSettings(page);
-      await navigateToRolesPanel(page);
-      await navigateToRoleDetail(page, role.responseData.displayName);
-
       try {
+        await role.create(apiContext, [DEFAULT_POLICY_FQNS.dataConsumerPolicy]);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
+        );
+
+        const newDisplayName = `Renamed Role ${uuid()}`;
+
+        await openAccessControlSettings(page);
+        await navigateToRolesPanel(page);
+        await navigateToRoleDetail(page, role.responseData.displayName);
+
         await test.step('Click rename button and fill new name', async () => {
           await page.getByTestId('rename-role-btn').click();
           await page.getByTestId('rename-input').waitFor({ state: 'visible' });
@@ -237,17 +237,17 @@ test.describe(
 
       await redirectToHomePage(page);
       const { apiContext, afterAction } = await getApiContext(page);
-      await role.create(apiContext, [DEFAULT_POLICY_FQNS.dataConsumerPolicy]);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
-      );
-
-      await openAccessControlSettings(page);
-      await navigateToRolesPanel(page);
-      await navigateToRoleDetail(page, role.responseData.displayName);
-
       try {
+        await role.create(apiContext, [DEFAULT_POLICY_FQNS.dataConsumerPolicy]);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
+        );
+
+        await openAccessControlSettings(page);
+        await navigateToRolesPanel(page);
+        await navigateToRoleDetail(page, role.responseData.displayName);
+
         await test.step('Click Add Policy button in Policies tab', async () => {
           await page.getByTestId('add-policy').click();
           await page
@@ -312,29 +312,29 @@ test.describe(
 
       await redirectToHomePage(page);
       const { apiContext, afterAction } = await getApiContext(page);
-      await policyToRemove.create(apiContext, VIEW_ALL_RULE);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/policies/name/${encodeURIComponent(
-          policyToRemove.responseData.name
-        )}`
-      );
-      await role.create(apiContext, [
-        DEFAULT_POLICY_FQNS.dataConsumerPolicy,
-        policyToRemove.responseData.name,
-      ]);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
-      );
-
-      await openAccessControlSettings(page);
-      await navigateToRolesPanel(page);
-      await navigateToRoleDetail(page, role.responseData.displayName);
-
-      const policyDisplayName = policyToRemove.responseData.displayName;
-
       try {
+        await policyToRemove.create(apiContext, VIEW_ALL_RULE);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/policies/name/${encodeURIComponent(
+            policyToRemove.responseData.name
+          )}`
+        );
+        await role.create(apiContext, [
+          DEFAULT_POLICY_FQNS.dataConsumerPolicy,
+          policyToRemove.responseData.name,
+        ]);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
+        );
+
+        await openAccessControlSettings(page);
+        await navigateToRolesPanel(page);
+        await navigateToRoleDetail(page, role.responseData.displayName);
+
+        const policyDisplayName = policyToRemove.responseData.displayName;
+
         await test.step('Click remove button for the policy', async () => {
           await page
             .getByTestId(`remove-${policyDisplayName}`)
@@ -376,34 +376,35 @@ test.describe(
 
       await redirectToHomePage(page);
       const { apiContext, afterAction } = await getApiContext(page);
-      await role.create(apiContext, [DEFAULT_POLICY_FQNS.dataConsumerPolicy]);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
-      );
-
       // Use a dedicated test user instead of admin to avoid mutating the shared
       // admin account while other specs run in parallel.
       const testUser = new UserClass();
-      await testUser.create(apiContext);
-      await apiContext.patch(`/api/v1/users/${testUser.responseData.id}`, {
-        data: [
-          {
-            op: 'add',
-            path: '/roles',
-            value: [
-              {
-                id: role.responseData.id,
-                type: 'role',
-                name: role.responseData.name,
-              },
-            ],
-          },
-        ],
-        headers: { 'Content-Type': 'application/json-patch+json' },
-      });
 
       try {
+        await role.create(apiContext, [DEFAULT_POLICY_FQNS.dataConsumerPolicy]);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
+        );
+
+        await testUser.create(apiContext);
+        await apiContext.patch(`/api/v1/users/${testUser.responseData.id}`, {
+          data: [
+            {
+              op: 'add',
+              path: '/roles',
+              value: [
+                {
+                  id: role.responseData.id,
+                  type: 'role',
+                  name: role.responseData.name,
+                },
+              ],
+            },
+          ],
+          headers: { 'Content-Type': 'application/json-patch+json' },
+        });
+
         await openAccessControlSettings(page);
         await navigateToRolesPanel(page);
         await navigateToRoleDetail(page, role.responseData.displayName);
@@ -456,44 +457,48 @@ test.describe(
 
       await redirectToHomePage(page);
       const { apiContext, afterAction } = await getApiContext(page);
-      await role.create(apiContext, [DEFAULT_POLICY_FQNS.dataConsumerPolicy]);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
-      );
-
-      await openAccessControlSettings(page);
-      await navigateToRolesPanel(page);
-
-      const roleName = role.responseData.displayName;
-      const rolesContainer = page.getByTestId('roles-list-container');
-
-      await test.step('Find role row via pagination and click delete', async () => {
-        const roleRow = rolesContainer.getByTestId(`role-${roleName}`);
-        await getElementWithPagination(
-          page,
-          roleRow,
-          false,
-          50,
-          rolesContainer
+      try {
+        await role.create(apiContext, [DEFAULT_POLICY_FQNS.dataConsumerPolicy]);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
         );
-        await roleRow.getByTestId(`delete-action-${roleName}`).click();
-        await expect(page.getByTestId('delete-role-popover')).toBeVisible();
-      });
 
-      await test.step('Confirm deletion and verify toast', async () => {
-        const deletePromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/roles') &&
-            r.request().method() === 'DELETE'
-        );
-        await page.getByTestId('delete-role-popover-confirm').click();
-        const deleteResponse = await deletePromise;
-        expect(deleteResponse.status()).toBe(200);
-        await toastNotification(page, /successfully/i);
-      });
+        await openAccessControlSettings(page);
+        await navigateToRolesPanel(page);
 
-      await afterAction();
+        const roleName = role.responseData.displayName;
+        const rolesContainer = page.getByTestId('roles-list-container');
+
+        await test.step('Find role row via pagination and click delete', async () => {
+          const roleRow = rolesContainer.getByTestId(`role-${roleName}`);
+          await getElementWithPagination(
+            page,
+            roleRow,
+            false,
+            50,
+            rolesContainer
+          );
+          await roleRow.getByTestId(`delete-action-${roleName}`).click();
+          await expect(page.getByTestId('delete-role-popover')).toBeVisible();
+        });
+
+        await test.step('Confirm deletion and verify toast', async () => {
+          const deletePromise = page.waitForResponse(
+            (r) =>
+              r.url().includes('/api/v1/roles') &&
+              r.request().method() === 'DELETE'
+          );
+          await page.getByTestId('delete-role-popover-confirm').click();
+          const deleteResponse = await deletePromise;
+          expect(deleteResponse.status()).toBe(200);
+          await toastNotification(page, /successfully/i);
+        });
+      } finally {
+        // Already gone when the UI delete worked; a 404 is tolerated.
+        await role.delete(apiContext);
+        await afterAction();
+      }
     });
 
     test('should delete a role from the role detail header', async ({
@@ -508,36 +513,40 @@ test.describe(
 
       await redirectToHomePage(page);
       const { apiContext, afterAction } = await getApiContext(page);
-      await role.create(apiContext, [DEFAULT_POLICY_FQNS.dataConsumerPolicy]);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
-      );
-
-      await openAccessControlSettings(page);
-      await navigateToRolesPanel(page);
-      await navigateToRoleDetail(page, role.responseData.displayName);
-
-      await test.step('Click delete role button in header', async () => {
-        await page.getByTestId('delete-role-btn').click();
-        await expect(page.getByTestId('delete-role-popover')).toBeVisible();
-      });
-
-      await test.step('Confirm deletion and verify navigation back to list', async () => {
-        const deletePromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/roles') &&
-            r.request().method() === 'DELETE'
+      try {
+        await role.create(apiContext, [DEFAULT_POLICY_FQNS.dataConsumerPolicy]);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
         );
-        await page.getByTestId('delete-role-popover-confirm').click();
-        const deleteResponse = await deletePromise;
-        expect(deleteResponse.status()).toBe(200);
-        await page
-          .getByTestId('roles-list-container')
-          .waitFor({ state: 'visible' });
-      });
 
-      await afterAction();
+        await openAccessControlSettings(page);
+        await navigateToRolesPanel(page);
+        await navigateToRoleDetail(page, role.responseData.displayName);
+
+        await test.step('Click delete role button in header', async () => {
+          await page.getByTestId('delete-role-btn').click();
+          await expect(page.getByTestId('delete-role-popover')).toBeVisible();
+        });
+
+        await test.step('Confirm deletion and verify navigation back to list', async () => {
+          const deletePromise = page.waitForResponse(
+            (r) =>
+              r.url().includes('/api/v1/roles') &&
+              r.request().method() === 'DELETE'
+          );
+          await page.getByTestId('delete-role-popover-confirm').click();
+          const deleteResponse = await deletePromise;
+          expect(deleteResponse.status()).toBe(200);
+          await page
+            .getByTestId('roles-list-container')
+            .waitFor({ state: 'visible' });
+        });
+      } finally {
+        // Already gone when the UI delete worked; a 404 is tolerated.
+        await role.delete(apiContext);
+        await afterAction();
+      }
     });
   }
 );
@@ -556,88 +565,91 @@ test.describe(
       await navigateToPoliciesPanel(page);
 
       const { apiContext, afterAction } = await getApiContext(page);
-
-      await test.step('Click Add Policy button', async () => {
-        const resourceRes = page.waitForResponse(
-          (response) =>
-            response.url().includes('api/v1/policies/resources') &&
-            response.request().method() === 'GET'
-        );
-        const functionRes = page.waitForResponse(
-          (response) =>
-            response.url().includes('api/v1/policies/functions') &&
-            response.request().method() === 'GET'
-        );
-        await page.getByTestId('add-policy').click();
-        await page
-          .getByTestId('add-policy-container')
-          .waitFor({ state: 'visible' });
-        await resourceRes;
-        await functionRes;
-      });
-
-      await test.step('Fill policy name', async () => {
-        await page
-          .getByTestId('policy-name-input')
-          .getByRole('textbox')
-          .fill(policyName);
-      });
-
-      await test.step('Fill rule fields', async () => {
-        await page.getByTestId('rule-name').getByRole('textbox').fill(ruleName);
-
-        await expect
-          .poll(async () => {
-            const resourcesAutocomplete = page.getByTestId('resources');
-
-            await resourcesAutocomplete.click();
-
-            const option = page
-              .getByRole('listbox')
-              .getByRole('option', { name: 'All', exact: true });
-
-            try {
-              await option.click({ timeout: 3000 });
-
-              const chip = resourcesAutocomplete.getByTestId(
-                'autocomplete-selected-item'
-              );
-              await chip.waitFor({ state: 'visible', timeout: 2000 });
-
-              return true;
-            } catch {
-              return false;
-            }
-          })
-          .toBe(true);
-        await expect
-          .poll(async () => {
-            const operationsAutocomplete = page.getByTestId('operations');
-
-            await operationsAutocomplete.click();
-
-            const option = page
-              .getByRole('listbox')
-              .getByRole('option', { name: 'All', exact: true });
-
-            try {
-              await option.click({ timeout: 3000 });
-
-              const chip = operationsAutocomplete.getByTestId(
-                'autocomplete-selected-item'
-              );
-              await chip.waitFor({ state: 'visible', timeout: 2000 });
-
-              return true;
-            } catch {
-              return false;
-            }
-          })
-          .toBe(true);
-      });
       let createdPolicyId: string | undefined;
 
       try {
+        await test.step('Click Add Policy button', async () => {
+          const resourceRes = page.waitForResponse(
+            (response) =>
+              response.url().includes('api/v1/policies/resources') &&
+              response.request().method() === 'GET'
+          );
+          const functionRes = page.waitForResponse(
+            (response) =>
+              response.url().includes('api/v1/policies/functions') &&
+              response.request().method() === 'GET'
+          );
+          await page.getByTestId('add-policy').click();
+          await page
+            .getByTestId('add-policy-container')
+            .waitFor({ state: 'visible' });
+          await resourceRes;
+          await functionRes;
+        });
+
+        await test.step('Fill policy name', async () => {
+          await page
+            .getByTestId('policy-name-input')
+            .getByRole('textbox')
+            .fill(policyName);
+        });
+
+        await test.step('Fill rule fields', async () => {
+          await page
+            .getByTestId('rule-name')
+            .getByRole('textbox')
+            .fill(ruleName);
+
+          await expect
+            .poll(async () => {
+              const resourcesAutocomplete = page.getByTestId('resources');
+
+              await resourcesAutocomplete.click();
+
+              const option = page
+                .getByRole('listbox')
+                .getByRole('option', { name: 'All', exact: true });
+
+              try {
+                await option.click({ timeout: 3000 });
+
+                const chip = resourcesAutocomplete.getByTestId(
+                  'autocomplete-selected-item'
+                );
+                await chip.waitFor({ state: 'visible', timeout: 2000 });
+
+                return true;
+              } catch {
+                return false;
+              }
+            })
+            .toBe(true);
+          await expect
+            .poll(async () => {
+              const operationsAutocomplete = page.getByTestId('operations');
+
+              await operationsAutocomplete.click();
+
+              const option = page
+                .getByRole('listbox')
+                .getByRole('option', { name: 'All', exact: true });
+
+              try {
+                await option.click({ timeout: 3000 });
+
+                const chip = operationsAutocomplete.getByTestId(
+                  'autocomplete-selected-item'
+                );
+                await chip.waitFor({ state: 'visible', timeout: 2000 });
+
+                return true;
+              } catch {
+                return false;
+              }
+            })
+            .toBe(true);
+        });
+
         await test.step('Submit and verify via toast', async () => {
           const responsePromise = page.waitForResponse(
             (r) =>
@@ -679,19 +691,21 @@ test.describe(
 
       await redirectToHomePage(page);
       const { apiContext, afterAction } = await getApiContext(page);
-      await policy.create(apiContext, VIEW_ALL_RULE);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/policies/name/${encodeURIComponent(policy.responseData.name)}`
-      );
-
-      const updatedDescription = `Updated description ${uuid()}`;
-
-      await openAccessControlSettings(page);
-      await navigateToPoliciesPanel(page);
-      await navigateToPolicyDetail(page, policy.responseData.displayName);
-
       try {
+        await policy.create(apiContext, VIEW_ALL_RULE);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/policies/name/${encodeURIComponent(
+            policy.responseData.name
+          )}`
+        );
+
+        const updatedDescription = `Updated description ${uuid()}`;
+
+        await openAccessControlSettings(page);
+        await navigateToPoliciesPanel(page);
+        await navigateToPolicyDetail(page, policy.responseData.displayName);
+
         await test.step('Click edit description and fill new value', async () => {
           await page.getByTestId('edit-description-btn').click();
           const editor = page.locator(
@@ -736,19 +750,21 @@ test.describe(
 
       await redirectToHomePage(page);
       const { apiContext, afterAction } = await getApiContext(page);
-      await policy.create(apiContext, VIEW_ALL_RULE);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/policies/name/${encodeURIComponent(policy.responseData.name)}`
-      );
-
-      const newDisplayName = `Renamed Policy ${uuid()}`;
-
-      await openAccessControlSettings(page);
-      await navigateToPoliciesPanel(page);
-      await navigateToPolicyDetail(page, policy.responseData.displayName);
-
       try {
+        await policy.create(apiContext, VIEW_ALL_RULE);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/policies/name/${encodeURIComponent(
+            policy.responseData.name
+          )}`
+        );
+
+        const newDisplayName = `Renamed Policy ${uuid()}`;
+
+        await openAccessControlSettings(page);
+        await navigateToPoliciesPanel(page);
+        await navigateToPolicyDetail(page, policy.responseData.displayName);
+
         await test.step('Click rename button and fill new name', async () => {
           await page.getByTestId('rename-policy-btn').click();
           await page.getByTestId('rename-input').waitFor({ state: 'visible' });
@@ -791,21 +807,22 @@ test.describe(
 
       await redirectToHomePage(page);
       const { apiContext, afterAction } = await getApiContext(page);
-
-      // Seed with a rule — the API requires at least one rule at creation time.
-      await policy.create(apiContext, VIEW_ALL_RULE);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/policies/name/${encodeURIComponent(policy.responseData.name)}`
-      );
-
-      const newRuleName = `Aa PW-Rule-${uuid()}`;
-
-      await openAccessControlSettings(page);
-      await navigateToPoliciesPanel(page);
-      await navigateToPolicyDetail(page, policy.responseData.displayName);
-
       try {
+        // Seed with a rule — the API requires at least one rule at creation time.
+        await policy.create(apiContext, VIEW_ALL_RULE);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/policies/name/${encodeURIComponent(
+            policy.responseData.name
+          )}`
+        );
+
+        const newRuleName = `Aa PW-Rule-${uuid()}`;
+
+        await openAccessControlSettings(page);
+        await navigateToPoliciesPanel(page);
+        await navigateToPolicyDetail(page, policy.responseData.displayName);
+
         await test.step('Existing seeded rule row is visible', async () => {
           await expect(
             page.getByTestId(`rule-${VIEW_ALL_RULE[0].name}`)
@@ -916,20 +933,22 @@ test.describe(
 
       await redirectToHomePage(page);
       const { apiContext, afterAction } = await getApiContext(page);
-      await policy.create(apiContext, VIEW_ALL_RULE);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/policies/name/${encodeURIComponent(policy.responseData.name)}`
-      );
-
-      const existingRuleName = VIEW_ALL_RULE[0].name;
-      const updatedRuleName = `${existingRuleName}-Updated`;
-
-      await openAccessControlSettings(page);
-      await navigateToPoliciesPanel(page);
-      await navigateToPolicyDetail(page, policy.responseData.displayName);
-
       try {
+        await policy.create(apiContext, VIEW_ALL_RULE);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/policies/name/${encodeURIComponent(
+            policy.responseData.name
+          )}`
+        );
+
+        const existingRuleName = VIEW_ALL_RULE[0].name;
+        const updatedRuleName = `${existingRuleName}-Updated`;
+
+        await openAccessControlSettings(page);
+        await navigateToPoliciesPanel(page);
+        await navigateToPolicyDetail(page, policy.responseData.displayName);
+
         await test.step('Click edit rule opens the rule page, prefilled', async () => {
           await page.getByTestId(`edit-rule-${existingRuleName}`).click();
           await expect(page.getByTestId('rule-form-container')).toBeVisible();
@@ -995,17 +1014,19 @@ test.describe(
 
       await redirectToHomePage(page);
       const { apiContext, afterAction } = await getApiContext(page);
-      await policy.create(apiContext, twoRules);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/policies/name/${encodeURIComponent(policy.responseData.name)}`
-      );
-
-      await openAccessControlSettings(page);
-      await navigateToPoliciesPanel(page);
-      await navigateToPolicyDetail(page, policy.responseData.displayName);
-
       try {
+        await policy.create(apiContext, twoRules);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/policies/name/${encodeURIComponent(
+            policy.responseData.name
+          )}`
+        );
+
+        await openAccessControlSettings(page);
+        await navigateToPoliciesPanel(page);
+        await navigateToPolicyDetail(page, policy.responseData.displayName);
+
         await test.step('Cancelling the confirmation keeps the rule', async () => {
           await page.getByTestId(`delete-rule-${extraRuleName}`).click();
           await expect(page.getByTestId('delete-rule-popover')).toBeVisible();
@@ -1056,26 +1077,28 @@ test.describe(
 
       await redirectToHomePage(page);
       const { apiContext, afterAction } = await getApiContext(page);
-      await policy.create(apiContext, VIEW_ALL_RULE);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/policies/name/${encodeURIComponent(policy.responseData.name)}`
-      );
-      await role.create(apiContext, [
-        policy.responseData.name,
-        DEFAULT_POLICY_FQNS.dataConsumerPolicy,
-      ]);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
-      );
-
-      await openAccessControlSettings(page);
-      await navigateToPoliciesPanel(page);
-      await navigateToPolicyDetail(page, policy.responseData.displayName);
-      await clickDetailTab(page, 'roles');
-
       try {
+        await policy.create(apiContext, VIEW_ALL_RULE);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/policies/name/${encodeURIComponent(
+            policy.responseData.name
+          )}`
+        );
+        await role.create(apiContext, [
+          policy.responseData.name,
+          DEFAULT_POLICY_FQNS.dataConsumerPolicy,
+        ]);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/roles/name/${encodeURIComponent(role.responseData.name)}`
+        );
+
+        await openAccessControlSettings(page);
+        await navigateToPoliciesPanel(page);
+        await navigateToPolicyDetail(page, policy.responseData.displayName);
+        await clickDetailTab(page, 'roles');
+
         await test.step('Role row is visible', async () => {
           await expect(
             page.getByTestId(role.responseData.displayName)
@@ -1118,64 +1141,41 @@ test.describe(
         displayName: `AaPW Policy ${policyId}`,
         description: 'playwright for policy description',
       });
+      const team = new TeamClass();
 
       await redirectToHomePage(page);
       const { apiContext, afterAction } = await getApiContext(page);
-      await policy.create(apiContext, VIEW_ALL_RULE);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/policies/name/${encodeURIComponent(policy.responseData.name)}`
-      );
-
-      const orgTeam = await apiContext
-        .get(
-          '/api/v1/teams/name/Organization?fields=id,name,displayName,policies'
-        )
-        .then((r) => r.json());
-
-      // Link the policy to the Organization team by patching the team's policies.
-      // The canonical direction: teams own their policy list so policy.teams is derived.
-      const existingTeamPolicies: { id: string; type: string; name: string }[] =
-        orgTeam.policies ?? [];
-      const addPolicyOp =
-        existingTeamPolicies.length === 0
-          ? {
-              op: 'add',
-              path: '/policies',
-              value: [
-                {
-                  id: policy.responseData.id,
-                  type: 'policy',
-                  name: policy.responseData.name,
-                },
-              ],
-            }
-          : {
-              op: 'add',
-              path: '/policies/-',
-              value: {
-                id: policy.responseData.id,
-                type: 'policy',
-                name: policy.responseData.name,
-              },
-            };
-      await apiContext.patch(`/api/v1/teams/${orgTeam.id}`, {
-        data: [addPolicyOp],
-        headers: { 'Content-Type': 'application/json-patch+json' },
-      });
-
-      await openAccessControlSettings(page);
-      await navigateToPoliciesPanel(page);
-      await navigateToPolicyDetail(page, policy.responseData.displayName);
-      await clickDetailTab(page, 'teams');
-
       try {
+        await policy.create(apiContext, VIEW_ALL_RULE);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/policies/name/${encodeURIComponent(
+            policy.responseData.name
+          )}`
+        );
+
+        // A throwaway team, not Organization: a ViewAll policy on Organization
+        // would reach every user on the server while the test runs.
+        team.data.policies = [policy.responseData.id].filter(
+          Boolean
+        ) as string[];
+        await team.create(apiContext);
+
+        await openAccessControlSettings(page);
+        await navigateToPoliciesPanel(page);
+        await navigateToPolicyDetail(page, policy.responseData.displayName);
+        await clickDetailTab(page, 'teams');
+
         await test.step('Team row is visible', async () => {
-          await expect(page.getByTestId(orgTeam.name)).toBeVisible();
+          await expect(
+            page.getByTestId(team.responseData.displayName)
+          ).toBeVisible();
         });
 
         await test.step('Click remove and confirm', async () => {
-          await page.getByTestId(`remove-${orgTeam.name}`).click();
+          await page
+            .getByTestId(`remove-${team.responseData.displayName}`)
+            .click();
           await expect(page.getByTestId('remove-entity-popover')).toBeVisible();
           const patchPromise = page.waitForResponse(
             (r) =>
@@ -1188,9 +1188,12 @@ test.describe(
         });
 
         await test.step('Team row is gone', async () => {
-          await expect(page.getByTestId(orgTeam.name)).not.toBeVisible();
+          await expect(
+            page.getByTestId(team.responseData.displayName)
+          ).not.toBeVisible();
         });
       } finally {
+        await team.delete(apiContext);
         await policy.delete(apiContext);
         await afterAction();
       }
@@ -1208,44 +1211,52 @@ test.describe(
 
       await redirectToHomePage(page);
       const { apiContext, afterAction } = await getApiContext(page);
-      await policy.create(apiContext, VIEW_ALL_RULE);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/policies/name/${encodeURIComponent(policy.responseData.name)}`
-      );
-
-      await openAccessControlSettings(page);
-      await navigateToPoliciesPanel(page);
-
-      const policyName = policy.responseData.displayName;
-      const policiesContainer = page.getByTestId('policies-list-container');
-
-      await test.step('Find policy row via pagination and click delete', async () => {
-        const policyRow = policiesContainer.getByTestId(`policy-${policyName}`);
-        await getElementWithPagination(
-          page,
-          policyRow,
-          false,
-          50,
-          policiesContainer
+      try {
+        await policy.create(apiContext, VIEW_ALL_RULE);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/policies/name/${encodeURIComponent(
+            policy.responseData.name
+          )}`
         );
-        await policyRow.getByTestId(`delete-action-${policyName}`).click();
-        await expect(page.getByTestId('delete-policy-popover')).toBeVisible();
-      });
 
-      await test.step('Confirm deletion and verify toast', async () => {
-        const deletePromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/policies') &&
-            r.request().method() === 'DELETE'
-        );
-        await page.getByTestId('delete-policy-popover-confirm').click();
-        const deleteResponse = await deletePromise;
-        expect(deleteResponse.status()).toBe(200);
-        await toastNotification(page, /successfully/i);
-      });
+        await openAccessControlSettings(page);
+        await navigateToPoliciesPanel(page);
 
-      await afterAction();
+        const policyName = policy.responseData.displayName;
+        const policiesContainer = page.getByTestId('policies-list-container');
+
+        await test.step('Find policy row via pagination and click delete', async () => {
+          const policyRow = policiesContainer.getByTestId(
+            `policy-${policyName}`
+          );
+          await getElementWithPagination(
+            page,
+            policyRow,
+            false,
+            50,
+            policiesContainer
+          );
+          await policyRow.getByTestId(`delete-action-${policyName}`).click();
+          await expect(page.getByTestId('delete-policy-popover')).toBeVisible();
+        });
+
+        await test.step('Confirm deletion and verify toast', async () => {
+          const deletePromise = page.waitForResponse(
+            (r) =>
+              r.url().includes('/api/v1/policies') &&
+              r.request().method() === 'DELETE'
+          );
+          await page.getByTestId('delete-policy-popover-confirm').click();
+          const deleteResponse = await deletePromise;
+          expect(deleteResponse.status()).toBe(200);
+          await toastNotification(page, /successfully/i);
+        });
+      } finally {
+        // Already gone when the UI delete worked; a 404 is tolerated.
+        await policy.delete(apiContext);
+        await afterAction();
+      }
     });
 
     test('should delete a policy from the policy detail header', async ({
@@ -1260,36 +1271,42 @@ test.describe(
 
       await redirectToHomePage(page);
       const { apiContext, afterAction } = await getApiContext(page);
-      await policy.create(apiContext, VIEW_ALL_RULE);
-      await waitUntilAccessible(
-        apiContext,
-        `/api/v1/policies/name/${encodeURIComponent(policy.responseData.name)}`
-      );
-
-      await openAccessControlSettings(page);
-      await navigateToPoliciesPanel(page);
-      await navigateToPolicyDetail(page, policy.responseData.displayName);
-
-      await test.step('Click delete policy button in header', async () => {
-        await page.getByTestId('delete-policy-btn').click();
-        await expect(page.getByTestId('delete-policy-popover')).toBeVisible();
-      });
-
-      await test.step('Confirm deletion and verify navigation back to list', async () => {
-        const deletePromise = page.waitForResponse(
-          (r) =>
-            r.url().includes('/api/v1/policies') &&
-            r.request().method() === 'DELETE'
+      try {
+        await policy.create(apiContext, VIEW_ALL_RULE);
+        await waitUntilAccessible(
+          apiContext,
+          `/api/v1/policies/name/${encodeURIComponent(
+            policy.responseData.name
+          )}`
         );
-        await page.getByTestId('delete-policy-popover-confirm').click();
-        const deleteResponse = await deletePromise;
-        expect(deleteResponse.status()).toBe(200);
-        await page
-          .getByTestId('policies-list-container')
-          .waitFor({ state: 'visible' });
-      });
 
-      await afterAction();
+        await openAccessControlSettings(page);
+        await navigateToPoliciesPanel(page);
+        await navigateToPolicyDetail(page, policy.responseData.displayName);
+
+        await test.step('Click delete policy button in header', async () => {
+          await page.getByTestId('delete-policy-btn').click();
+          await expect(page.getByTestId('delete-policy-popover')).toBeVisible();
+        });
+
+        await test.step('Confirm deletion and verify navigation back to list', async () => {
+          const deletePromise = page.waitForResponse(
+            (r) =>
+              r.url().includes('/api/v1/policies') &&
+              r.request().method() === 'DELETE'
+          );
+          await page.getByTestId('delete-policy-popover-confirm').click();
+          const deleteResponse = await deletePromise;
+          expect(deleteResponse.status()).toBe(200);
+          await page
+            .getByTestId('policies-list-container')
+            .waitFor({ state: 'visible' });
+        });
+      } finally {
+        // Already gone when the UI delete worked; a 404 is tolerated.
+        await policy.delete(apiContext);
+        await afterAction();
+      }
     });
   }
 );

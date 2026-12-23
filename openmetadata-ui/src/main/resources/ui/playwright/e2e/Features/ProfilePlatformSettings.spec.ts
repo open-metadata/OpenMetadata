@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { expect, Page } from '@playwright/test';
+import { expect, Page, Response } from '@playwright/test';
 import { TableClass } from '../../support/entity/TableClass';
 import { test } from '../../support/fixtures/base';
 import {
@@ -174,12 +174,19 @@ test.describe(
         await fillField(page, 'dimension-name', name);
         await fillField(page, 'dimension-display-name', 'PW Dimension');
         await page.getByTestId('dimension-color-2').click();
-        await clickAndWaitFor(
+        const created = await clickAndWaitFor(
           page,
           page.getByTestId('save-button'),
           '**/api/v1/dataQuality/dimensions',
           201
         );
+        const dimensionPath = `/api/v1/dataQuality/dimensions/${
+          (await created.json()).id
+        }`;
+        const isDimensionWrite =
+          (method: 'PATCH' | 'DELETE') => (response: Response) =>
+            new URL(response.url()).pathname === dimensionPath &&
+            response.request().method() === method;
 
         const row = page.getByTestId(`dimension-${name}`);
         await expect(row).toContainText('PW Dimension');
@@ -194,22 +201,26 @@ test.describe(
           page.getByTestId('dimension-name').locator('input')
         ).toBeDisabled();
         await fillField(page, 'dimension-display-name', 'PW Renamed');
-        await clickAndWaitFor(
+        const renamed = waitForResponseWithStatus(
           page,
-          page.getByTestId('save-button'),
-          '**/api/v1/dataQuality/dimensions/*'
+          isDimensionWrite('PATCH'),
+          200
         );
+        await page.getByTestId('save-button').click();
+        await renamed;
         await expect(row).toContainText('PW Renamed');
 
         await page.getByTestId(`delete-${name}`).click();
         await expect(
           page.getByTestId('delete-dimension-popover')
         ).toBeVisible();
-        await clickAndWaitFor(
+        const deleted = waitForResponseWithStatus(
           page,
-          page.getByTestId('delete-dimension-popover-confirm'),
-          '**/api/v1/dataQuality/dimensions/*'
+          isDimensionWrite('DELETE'),
+          200
         );
+        await page.getByTestId('delete-dimension-popover-confirm').click();
+        await deleted;
         await expect(row).toHaveCount(0);
       } finally {
         const { apiContext, afterAction } = await getApiContext(page);
@@ -295,11 +306,12 @@ test.describe(
           .getByTestId('description-input')
           .locator('textarea')
           .fill('Edited by Playwright.');
-        await clickAndWaitFor(
+        const edited = await clickAndWaitFor(
           page,
           page.getByTestId('save-button'),
           '**/api/v1/learning/resources'
         );
+        expect((await edited.json()).description).toBe('Edited by Playwright.');
 
         await page.getByTestId('search-resources').locator('input').fill(name);
         await page.getByTestId(`delete-${name}`).click();
