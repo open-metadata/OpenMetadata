@@ -275,7 +275,7 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
     # percentile came back as the first row's value. Unqualified, it binds to the
     # innermost FROM; the outer select then reads the value through `temp`.
     col = compiler.process(elements.clauses.clauses[0], **{**kwargs, "include_table": False})
-    table = elements.clauses.clauses[1].value
+    table = compiler.preparer.quote_identifier(elements.clauses.clauses[1].value)
     percentile = elements.clauses.clauses[2].value
 
     # Check for optional 4th parameter (dimension column name string for correlation)
@@ -284,6 +284,7 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
         dimension_col = elements.clauses.clauses[3].value
 
     if dimension_col:
+        dimension_col = compiler.preparer.quote_identifier(dimension_col)
         # CORRELATED MODE: Respect GROUP BY context
         # Filter subquery by dimension: WHERE inner.dim = outer.dim
         return """
@@ -294,8 +295,8 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
                 {col} AS percentile_value,
                 ROW_NUMBER() OVER (ORDER BY {col}) AS row_num,
                 COUNT(*) OVER () AS total_count
-            FROM `{table}` AS median_inner
-            WHERE median_inner.{dimension_col} = `{table}`.{dimension_col}
+            FROM {table} AS median_inner
+            WHERE median_inner.{dimension_col} = {table}.{dimension_col}
             ) temp
         WHERE temp.row_num = ROUND({percentile} * temp.total_count)
         )
@@ -313,7 +314,7 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
                 {col} AS percentile_value,
                 ROW_NUMBER() OVER (ORDER BY {col}) AS row_num,
                 COUNT(*) OVER () AS total_count
-            FROM `{table}`
+            FROM {table}
             ) temp
         WHERE temp.row_num = ROUND({percentile} * temp.total_count)
         )
@@ -337,7 +338,7 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
        - dimension_col_name should be a string column name
     """
     col = compiler.process(elements.clauses.clauses[0])
-    table = elements.clauses.clauses[1].value
+    table = compiler.preparer.quote_identifier(elements.clauses.clauses[1].value)
     percentile = elements.clauses.clauses[2].value
 
     # Check for optional 4th parameter (dimension column name string for correlation)
@@ -346,6 +347,7 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
         dimension_col = elements.clauses.clauses[3].value
 
     if dimension_col:
+        dimension_col = compiler.preparer.quote_identifier(dimension_col)
         # CORRELATED MODE: Respect GROUP BY context
         # Uses window functions to enable correlation (avoids double-nested subquery)
         # Filter by dimension: WHERE inner.dimension = outer.dimension
@@ -355,8 +357,8 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
            SELECT {col},
                   ROW_NUMBER() OVER (ORDER BY {col}) as rn,
                   COUNT(*) OVER () as cnt
-           FROM "{table}" AS median_inner
-           WHERE median_inner.{dimension_col} = "{table}".{dimension_col}
+           FROM {table} AS median_inner
+           WHERE median_inner.{dimension_col} = {table}.{dimension_col}
              AND {col} IS NOT NULL
          )
          WHERE rn IN (
@@ -370,13 +372,13 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
         return """
         (SELECT
             {col}
-        FROM "{table}"
+        FROM {table}
         WHERE {col} IS NOT NULL
         ORDER BY {col}
         LIMIT 1
         OFFSET (
                 SELECT ROUND(COUNT(*) * {percentile} -1)
-                FROM "{table}"
+                FROM {table}
                 WHERE {col} IS NOT NULL
             )
         )
