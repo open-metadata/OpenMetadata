@@ -11678,25 +11678,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    */
   private void lockDataProducts(List<EntityReference> dataProducts) {
     if (!nullOrEmpty(dataProducts)) {
-      EntityDAO<?> dataProductDao = daoCollection.dataProductDAO();
-      List<String> ids =
-          dataProducts.stream()
-              .map(dataProduct -> dataProduct.getId().toString())
-              .distinct()
-              .toList();
-      Set<String> existing =
-          new HashSet<>(
-              EntityDAO.queryInChunks(
-                  ids,
-                  chunk -> dataProductDao.lockExistingIds(dataProductDao.getTableName(), chunk)));
-      ids.stream()
-          .filter(id -> !existing.contains(id))
-          .findFirst()
-          .ifPresent(
-              id -> {
-                throw EntityNotFoundException.byMessage(
-                    CatalogExceptionMessage.entityNotFound(DATA_PRODUCT, id));
-              });
+      // A restore of the previous version skips a data product deleted since, like its edge.
+      final var endpoints = new EntityRelationshipLocks();
+      dataProducts.forEach(
+          dataProduct -> endpoints.add(DATA_PRODUCT, dataProduct.getId().toString()));
+      endpoints.lockForWrite();
     }
   }
 
@@ -12154,7 +12140,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             firstLocks.run();
             // Relationship writes share-lock this row as an endpoint. Two updates that both held
             // that share would deadlock when each went on to rewrite the row.
-            EntityRelationshipLocks.lockExclusively(entityDAOForWrite(), List.of(original.getId()));
+            EntityRelationshipLocks.lockForRewrite(entityDAOForWrite(), List.of(original.getId()));
             restoreUpdaterState(snapshot, !firstAttempt[0]);
             firstAttempt[0] = false;
             if (importMode && optimistic) {

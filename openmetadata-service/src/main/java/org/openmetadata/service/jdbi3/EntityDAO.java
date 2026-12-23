@@ -739,16 +739,30 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   String findById(
       @Define("table") String table, @BindUUID("id") UUID id, @Define("cond") String cond);
 
-  @SqlQuery("SELECT json FROM <table> WHERE id = :id <cond> FOR UPDATE")
+  /**
+   * Locks a row its caller is about to rewrite. On PostgreSQL the lock is {@code FOR NO KEY
+   * UPDATE}: it still serializes writers of the row and conflicts with a delete's {@code FOR
+   * UPDATE}, but not with the key-share lock a relationship writer takes on the row as an endpoint
+   * ({@link #lockEndpointIds}). Two edits of entities that link to each other then cannot
+   * deadlock. MySQL has no such mode and keeps {@code FOR UPDATE}
+   * (ADR:2026-12-23-entity-writes-lock-their-own-row-then-share-lock-relationship-endpoints).
+   */
+  @ConnectionAwareSqlQuery(
+      value = "SELECT json FROM <table> WHERE id = :id <cond> FOR UPDATE",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value = "SELECT json FROM <table> WHERE id = :id <cond> FOR NO KEY UPDATE",
+      connectionType = POSTGRES)
   String findByIdForUpdate(
       @Define("table") String table, @BindUUID("id") UUID id, @Define("cond") String cond);
 
+  /** A version check before a rewrite; locks like {@link #findByIdForUpdate}. */
   @ConnectionAwareSqlQuery(
       value =
           "SELECT JSON_UNQUOTE(JSON_EXTRACT(json, '$.version')) FROM <table> WHERE id = :id FOR UPDATE",
       connectionType = MYSQL)
   @ConnectionAwareSqlQuery(
-      value = "SELECT (json->>'version')::text FROM <table> WHERE id = :id FOR UPDATE",
+      value = "SELECT (json->>'version')::text FROM <table> WHERE id = :id FOR NO KEY UPDATE",
       connectionType = POSTGRES)
   String findVersionByIdForUpdate(@Define("table") String table, @BindUUID("id") UUID id);
 
@@ -773,18 +787,48 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   @SqlQuery("SELECT id FROM <table> WHERE id IN (<ids>) ORDER BY id FOR SHARE")
   List<String> lockExistingIds(@Define("table") String table, @BindList("ids") List<String> ids);
 
-  @SqlQuery("SELECT json FROM <table> WHERE id = :id <cond> FOR SHARE")
+  /** The single-row form of {@link #lockEndpointIds}, returning the row. */
+  @ConnectionAwareSqlQuery(
+      value = "SELECT json FROM <table> WHERE id = :id <cond> FOR SHARE",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value = "SELECT json FROM <table> WHERE id = :id <cond> FOR KEY SHARE",
+      connectionType = POSTGRES)
   String findByIdForShare(
       @Define("table") String table, @BindUUID("id") UUID id, @Define("cond") String cond);
 
+  /** Locks an active entity as a relationship endpoint and returns it. */
   default T lockActiveEntity(UUID id) {
     return jsonToEntity(
         findByIdForShare(getTableName(), id, getCondition(Include.NON_DELETED)), id);
   }
 
+  /**
+   * Locks relationship endpoints a writer is about to link, so a hard delete of one waits for the
+   * writer's commit or makes the writer find it gone. On PostgreSQL this is {@code FOR KEY SHARE},
+   * which conflicts with a delete but not with {@link #findByIdForUpdate} or {@link
+   * #lockIdsForRewrite}.
+   */
+  @ConnectionAwareSqlQuery(
+      value = "SELECT id FROM <table> WHERE id IN (<ids>) ORDER BY id FOR SHARE",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value = "SELECT id FROM <table> WHERE id IN (<ids>) ORDER BY id FOR KEY SHARE",
+      connectionType = POSTGRES)
+  List<String> lockEndpointIds(@Define("table") String table, @BindList("ids") List<String> ids);
+
   /** The other side of {@link #lockExistingIds}: an exclusive lock on rows about to change or go. */
   @SqlQuery("SELECT id FROM <table> WHERE id IN (<ids>) ORDER BY id FOR UPDATE")
   List<String> lockIdsForUpdate(@Define("table") String table, @BindList("ids") List<String> ids);
+
+  /** Locks rows their caller is about to rewrite, not delete; locks like {@link #findByIdForUpdate}. */
+  @ConnectionAwareSqlQuery(
+      value = "SELECT id FROM <table> WHERE id IN (<ids>) ORDER BY id FOR UPDATE",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value = "SELECT id FROM <table> WHERE id IN (<ids>) ORDER BY id FOR NO KEY UPDATE",
+      connectionType = POSTGRES)
+  List<String> lockIdsForRewrite(@Define("table") String table, @BindList("ids") List<String> ids);
 
   @SqlQuery("SELECT json FROM <table> WHERE <nameColumnHash> = :name <cond>")
   String findByName(
@@ -793,7 +837,13 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       @BindFQN("name") String name,
       @Define("cond") String cond);
 
-  @SqlQuery("SELECT json FROM <table> WHERE <nameColumnHash> = :name <cond> FOR UPDATE")
+  /** Locks like {@link #findByIdForUpdate}. */
+  @ConnectionAwareSqlQuery(
+      value = "SELECT json FROM <table> WHERE <nameColumnHash> = :name <cond> FOR UPDATE",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value = "SELECT json FROM <table> WHERE <nameColumnHash> = :name <cond> FOR NO KEY UPDATE",
+      connectionType = POSTGRES)
   String findByNameForUpdate(
       @Define("table") String table,
       @Define("nameColumnHash") String nameColumn,

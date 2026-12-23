@@ -94,7 +94,7 @@ class MemorySourceLifecycleTest {
     relationshipDAO = mock(CollectionDAO.EntityRelationshipDAO.class);
     extensionDAO = mock(CollectionDAO.EntityExtensionDAO.class);
     when(daoCollection.contextMemoryDAO()).thenReturn(memoryDAO);
-    when(memoryDAO.lockExistingIds(any(), any())).thenAnswer(call -> call.getArgument(1));
+    when(memoryDAO.lockEndpointIds(any(), any())).thenAnswer(call -> call.getArgument(1));
     when(daoCollection.relationshipDAO()).thenReturn(relationshipDAO);
     when(daoCollection.entityExtensionDAO()).thenReturn(extensionDAO);
     when(daoCollection.isInTransaction()).thenReturn(true);
