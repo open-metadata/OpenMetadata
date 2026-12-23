@@ -37,7 +37,7 @@ from metadata.ingestion.models.patch_request import (
     RESTRICT_UPDATE_LIST,
     build_patch,
 )
-from metadata.ingestion.source.dashboard.hex.client import HexApiClient
+from metadata.ingestion.source.dashboard.hex.client import HexAccessDeniedError, HexApiClient
 from metadata.ingestion.source.dashboard.hex.metadata import HexSource
 from metadata.ingestion.source.dashboard.hex.models import AppViews, ProjectAnalytics
 
@@ -264,11 +264,18 @@ class TestHexApiClient:
         assert client.get_project_cells("proj_1") is None
         client.client.post.assert_called_once()
 
-    def test_no_components_when_the_token_cannot_export(self, make_source):
+    def test_no_components_when_the_project_has_no_export(self, make_source):
+        client = make_source().client
+        client.client.post = MagicMock(side_effect=HTTPError(response=SimpleNamespace(status_code=404)))
+
+        assert client.get_component_ids("proj_1") == []
+
+    def test_a_token_that_may_not_export_is_denied_not_empty(self, make_source):
         client = make_source().client
         client.client.post = MagicMock(side_effect=HTTPError(response=SimpleNamespace(status_code=403)))
 
-        assert client.get_component_ids("proj_1") == []
+        with pytest.raises(HexAccessDeniedError, match="lacks export permission"):
+            client.get_component_ids("proj_1")
 
 
 class TestComponentsAsCharts:
@@ -315,18 +322,15 @@ class TestComponentsAsCharts:
         assert [chart.name.root for chart in charts] == ["comp_1"]
         assert source.chart_source_state == {f"{SERVICE}.comp_1"}
 
-    def test_a_failed_listing_page_keeps_the_charts_of_unlisted_components(self, make_source):
+    def test_charts_of_unlisted_components_are_kept(self, make_source):
+        """A component the project imports but the listing doesn't return keeps its chart"""
         source = make_source()
         listing = source.client.client.get
-        pages = iter([{"values": [PROJECT, DRAFT], "pagination": {"after": "page_2"}}, ConnectionError("down")])
 
         def get(path, data=None):
-            if path != "/projects":
-                return listing(path, data)
-            page = next(pages)
-            if isinstance(page, Exception):
-                raise page
-            return page
+            if path == "/projects":
+                return {"values": [PROJECT, DRAFT], "pagination": None}
+            return listing(path, data)
 
         source.client.client.get = get
         source.metadata.dashboard.charts = EntityReferenceList(

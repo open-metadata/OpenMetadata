@@ -142,6 +142,9 @@ class HexSource(DashboardServiceSource):
 
     # The project whose imported but unlisted components keep their existing charts, with those charts' FQNs
     _kept_charts: tuple[str, list[str]] | None = None
+    _export_denied_reported = False
+    # The project whose charts neither Hex nor OpenMetadata could tell, so its dashboard is left as stored
+    _unknown_charts_project: str | None = None
 
     def __init__(
         self,
@@ -223,11 +226,24 @@ class HexSource(DashboardServiceSource):
 
                 logger.info(f"Total Hex projects with lineage: {len(self.hex_project_lineage)}")
 
-    def get_dashboards_list(self):
+    def get_dashboards_list(self) -> list[Project]:
         """
-        Get List of all dashboards
+        The workspace's projects. When they can't all be listed, none is ingested and nothing is
+        marked deleted: the projects the failed page held would otherwise read as deleted.
         """
-        items = self.client.get_projects()
+        try:
+            items = self.client.get_projects()
+        except Exception as exc:
+            for listing in (self.dashboard_listing, self.datamodel_listing, self.chart_listing):
+                listing.mark_failed()
+            self.status.failed(
+                StackTraceError(
+                    name="Hex projects",
+                    error=f"Could not list the Hex projects; nothing is ingested or marked deleted this run: {exc}",
+                    stackTrace=traceback.format_exc(),
+                )
+            )
+            return []
         self.components = {item.id: item for item in items if item.type == COMPONENT_TYPE}
         self.projects = [item for item in items if item.type != COMPONENT_TYPE]
         return self.projects
@@ -259,7 +275,7 @@ class HexSource(DashboardServiceSource):
             return None  # noqa: TRY300
         except Exception as err:
             logger.debug(traceback.format_exc())
-            logger.warning(f"Could not fetch owner data due to {err}")
+            logger.warning("Could not fetch the owner of Hex project %s: %s", dashboard_details.id, err)
         return None
 
     def yield_tags(self, dashboard_details: Project) -> Iterable[Either[OMetaTagAndClassification]]:
@@ -305,6 +321,10 @@ class HexSource(DashboardServiceSource):
 
     def yield_dashboard(self, dashboard_details: Project) -> Iterable[Either[CreateDashboardRequest]]:
         """Method to Get Dashboard Entity"""
+        if self._unknown_charts_project == dashboard_details.id:
+            # Sending it would replace the charts it holds with none
+            self.dashboard_source_state.add(self._build_fqn(Dashboard, dashboard_details))
+            return
         try:
             source_url = self.client.get_project_url(dashboard_details)
             dashboard_request = CreateDashboardRequest(
@@ -347,9 +367,11 @@ class HexSource(DashboardServiceSource):
             self.register_record(dashboard_request=dashboard_request)
 
         except Exception as exc:
+            # The project is still in Hex: one that failed to build is not marked deleted
+            self.dashboard_source_state.add(self._build_fqn(Dashboard, dashboard_details))
             yield Either(
                 left=StackTraceError(
-                    name="Dashboard",
+                    name=dashboard_details.id,
                     error=f"Error to yield dashboard for {dashboard_details.title}: {exc}",
                     stackTrace=traceback.format_exc(),
                 )
@@ -418,11 +440,18 @@ class HexSource(DashboardServiceSource):
         projects is the same chart under each of their dashboards.
         """
         existing = None
-        component_ids = self.client.get_component_ids(dashboard_details.id)
+        try:
+            component_ids = self.client.get_component_ids(dashboard_details.id)
+        except HexAccessDeniedError as exc:
+            # Denied is not empty: the dashboard keeps the charts it has, as for a failed export
+            component_ids = None
+            yield from self._report_denied_export(exc)
         if component_ids is None:
             # Unread is not gone: the charts the dashboard has keep their links and aren't deleted
             existing = component_ids = self._existing_chart_names(dashboard_details)
-        self._keep_unlisted_charts(dashboard_details, component_ids, existing)
+        if component_ids is None or not self._keep_unlisted_charts(dashboard_details, component_ids, existing):
+            yield self._charts_unknown(dashboard_details)
+            return
         for component_id in component_ids:
             component = self.components.get(component_id)
             if not component:
@@ -445,6 +474,19 @@ class HexSource(DashboardServiceSource):
                 yield Either(right=chart_request)  # pyright: ignore[reportCallIssue]
                 self.register_record_chart(chart_request=chart_request)
             except Exception as exc:
+                # The component is still in Hex: one that failed to build is not marked deleted
+                chart_fqn: str = fqn.build(  # pyright: ignore[reportAssignmentType]  # always a str for a Chart
+                    self.metadata,
+                    entity_type=Chart,
+                    service_name=self.context.get().dashboard_service,  # pyright: ignore[reportAttributeAccessIssue]
+                    chart_name=component.id,
+                )
+                self.chart_source_state.add(chart_fqn)
+                if existing is None:
+                    existing = self._existing_chart_names(dashboard_details) or []
+                # Only a chart the dashboard already links stays linked: one never created would fail the dashboard
+                if component.id in existing and self._kept_charts:
+                    self._kept_charts[1].append(chart_fqn)
                 yield Either(  # pyright: ignore[reportCallIssue]
                     left=StackTraceError(
                         name=component.id,
@@ -453,16 +495,18 @@ class HexSource(DashboardServiceSource):
                     )
                 )
 
-    def _keep_unlisted_charts(self, project: Project, component_ids: list[str], existing: list[str] | None) -> None:
+    def _keep_unlisted_charts(self, project: Project, component_ids: list[str], existing: list[str] | None) -> bool:
         """
-        A component the project imports but the listing left out, as a failed listing page
-        does, keeps the chart the dashboard already has for it, linked and not deleted
+        A component the project imports but the listing left out keeps the chart the dashboard
+        already has for it, linked and not deleted. False when those charts can't be read.
         """
         kept: list[str] = []
         unlisted = [component_id for component_id in component_ids if component_id not in self.components]
         if unlisted:
             logger.debug("Hex components %s imported by project %s are not listed", unlisted, project.id)
             existing = existing if existing is not None else self._existing_chart_names(project)
+            if existing is None:
+                return False
             # fqn.build is only None for entity types that need a search; a chart never does
             kept = [  # pyright: ignore[reportAssignmentType]
                 fqn.build(
@@ -476,11 +520,46 @@ class HexSource(DashboardServiceSource):
             ]
             self.chart_source_state.update(kept)
         self._kept_charts = (project.id, kept)
+        return True
+
+    def _report_denied_export(self, exc: HexAccessDeniedError) -> Iterable[Either[CreateChartRequest]]:
+        """Once per run: a token without export permission is denied every project alike"""
+        if self._export_denied_reported:
+            logger.debug("%s; its stored charts are kept", exc)
+            return
+        self._export_denied_reported = True
+        yield Either(  # pyright: ignore[reportCallIssue]
+            left=StackTraceError(
+                name="Hex project export",
+                error=(
+                    f"{exc}. The charts already ingested for each project Hex won't export are kept as they are;"
+                    " further denied projects are logged at DEBUG"
+                ),
+            )
+        )
+
+    def _charts_unknown(self, project: Project) -> Either[CreateChartRequest]:
+        """
+        Neither Hex nor OpenMetadata could tell the dashboard's charts: sending the dashboard would
+        unlink them and the stale-chart pass would delete them, so neither happens this run
+        """
+        self._unknown_charts_project = project.id
+        self.chart_listing.mark_failed()
+        return Either(  # pyright: ignore[reportCallIssue]
+            left=StackTraceError(
+                name=project.id,
+                error=(
+                    f"Could not read the charts of Hex project {project.id}, so its dashboard is left as stored"
+                    " and no chart is marked deleted this run"
+                ),
+            )
+        )
 
     def _kept_chart_fqns(self, project: Project) -> list[str]:
         return self._kept_charts[1] if self._kept_charts and self._kept_charts[0] == project.id else []
 
-    def _existing_chart_names(self, project: Project) -> list[str]:
+    def _existing_chart_names(self, project: Project) -> list[str] | None:
+        """None when the lookup fails: a dashboard that can't be read is not one without charts"""
         try:
             dashboard = self.metadata.get_by_name(
                 entity=Dashboard, fqn=self._build_fqn(Dashboard, project), fields=["charts"]
@@ -488,7 +567,7 @@ class HexSource(DashboardServiceSource):
         except Exception as exc:
             logger.debug(traceback.format_exc())
             logger.warning("Could not look up the charts of Hex project %s: %s", project.id, exc)
-            return []
+            return None
         return [chart.name for chart in (dashboard.charts.root if dashboard and dashboard.charts else []) if chart.name]
 
     def yield_dashboard_usage(self, dashboard_details: Project) -> Iterable[Either[DashboardUsage]]:  # pyright: ignore[reportIncompatibleMethodOverride]
@@ -633,9 +712,11 @@ class HexSource(DashboardServiceSource):
         return names
 
     def close(self):
-        if self.source_config.includeUsage:
-            self.metadata.compute_percentile(Dashboard, self.today)
-        super().close()
+        try:
+            if self.source_config.includeUsage:
+                self.metadata.compute_percentile(Dashboard, self.today)
+        finally:
+            super().close()
 
     def yield_datamodel(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, dashboard_details: Project
@@ -696,6 +777,7 @@ class HexSource(DashboardServiceSource):
             yield Either(right=data_model_request)  # pyright: ignore[reportCallIssue]
             self.register_record_datamodel(datamodel_request=data_model_request)
         except Exception as exc:
+            self._keep_data_model(dashboard_details)
             yield Either(  # pyright: ignore[reportCallIssue]
                 left=StackTraceError(
                     name=dashboard_details.id,
