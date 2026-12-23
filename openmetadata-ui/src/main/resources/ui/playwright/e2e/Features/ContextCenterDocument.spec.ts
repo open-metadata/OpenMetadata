@@ -18,6 +18,7 @@ import {
   Response,
 } from '@playwright/test';
 import { EXTENDED_TEST_TIMEOUT } from '../../constant/common';
+import { migratedTo } from '../../constant/migration';
 import { installServerLoadReducers } from '../../support/fixtures/serverLoad';
 import { test as base } from '../../support/fixtures/userPages';
 import { UserClass } from '../../support/user/UserClass';
@@ -242,108 +243,116 @@ test.describe('Context Center - Documents Page', () => {
 
   // ─── Pagination ───────────────────────────────────────────────────────────
 
-  test('scrolling to the bottom of the list loads the next page of documents', async ({
-    page,
-  }) => {
-    await navigateToDocuments(page);
-    await expect(page.getByTestId('document-row-skeleton')).toHaveCount(0);
-    const view = page.getByTestId('documents-view');
-    const rows = view.locator('[data-testid^="document-row-"]');
-    const countBefore = await rows.count();
-
-    expect(countBefore).toBeGreaterThan(0);
-
-    const scrollableContainer = view
-      .locator('[class*="overflow-y-auto"]')
-      .first();
-
-    const loadMoreResPromise = page.waitForResponse(
-      (res) =>
-        res.url().includes('/api/v1/contextCenter/drive/files') &&
-        res.url().includes('after=') &&
-        res.request().method() === 'GET'
-    );
-
-    await scrollableContainer.evaluate((el) => {
-      el.scrollTop = el.scrollHeight;
-    });
-
-    const loadMoreRes = await loadMoreResPromise;
-    expect(loadMoreRes.status()).toBe(200);
-
-    await expect(page.getByTestId('document-row-skeleton')).toHaveCount(0);
-
-    const countAfter = await rows.count();
-    expect(countAfter).toBeGreaterThan(countBefore);
-  });
-
-  test.describe('Folder file pagination', () => {
-    test('expanding a folder shows 10 files, view more loads the rest, and show less collapses back', async ({
-      page,
-    }) => {
+  test(
+    'scrolling to the bottom of the list loads the next page of documents',
+    migratedTo.browser(
+      'src/pages/ContextCenterPage/ContextCenterDocumentsPage/ContextCenterDocumentsPage.browser.test.tsx'
+    ),
+    async ({ page }) => {
       await navigateToDocuments(page);
-      await waitForAllLoadersToDisappear(page);
+      await expect(page.getByTestId('document-row-skeleton')).toHaveCount(0);
+      const view = page.getByTestId('documents-view');
+      const rows = view.locator('[data-testid^="document-row-"]');
+      const countBefore = await rows.count();
 
-      const tree = page.getByRole('treegrid', { name: 'Folders' });
-      const folderRow = await revealFolderRow(
-        page,
-        paginationFolder.displayName || paginationFolder.name
-      );
-      await expect(folderRow).toBeVisible();
-      await folderRow.scrollIntoViewIfNeeded();
+      expect(countBefore).toBeGreaterThan(0);
 
-      const countBadge = page.getByTestId(
-        `folder-file-count-badge-${paginationFolder.id}`
-      );
-      await expect(countBadge).toBeVisible();
-      await expect(countBadge).toHaveText('20');
+      const scrollableContainer = view
+        .locator('[class*="overflow-y-auto"]')
+        .first();
 
-      const deleteButton = page.getByTestId(
-        `delete-folder-btn-${paginationFolder.id}`
-      );
-      await folderRow.hover();
-      await expect(deleteButton).toBeVisible();
-      await expect(countBadge).toHaveCSS('opacity', '0');
-
-      const firstPageResPromise = page.waitForResponse(
-        (res) =>
-          res.url().includes('/api/v1/contextCenter/drive/files') &&
-          res.url().includes(`folderId=${paginationFolder.id}`) &&
-          !res.url().includes('after=') &&
-          res.request().method() === 'GET'
-      );
-      await folderRow.getByRole('button', { name: 'Expand' }).click();
-      await firstPageResPromise;
-
-      const toggleButton = page.getByTestId(
-        `folder-files-toggle-${paginationFolder.id}`
-      );
-      await expect(toggleButton).toBeVisible();
-      await expect(toggleButton).toHaveText('Show more');
-
-      const folderFileRows = tree.getByRole('row', {
-        name: /^pagination-doc-/,
-      });
-      await expect(folderFileRows).toHaveCount(10);
-
-      const viewMoreResPromise = page.waitForResponse(
+      const loadMoreResPromise = page.waitForResponse(
         (res) =>
           res.url().includes('/api/v1/contextCenter/drive/files') &&
           res.url().includes('after=') &&
           res.request().method() === 'GET'
       );
-      await toggleButton.click();
-      const viewMoreRes = await viewMoreResPromise;
-      expect(viewMoreRes.status()).toBe(200);
 
-      await expect(folderFileRows).toHaveCount(20);
-      await expect(toggleButton).toHaveText('Show less');
+      await scrollableContainer.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
 
-      await toggleButton.click();
+      const loadMoreRes = await loadMoreResPromise;
+      expect(loadMoreRes.status()).toBe(200);
 
-      await expect(folderFileRows).toHaveCount(10);
-      await expect(toggleButton).toHaveText('Show more');
-    });
+      await expect(page.getByTestId('document-row-skeleton')).toHaveCount(0);
+
+      const countAfter = await rows.count();
+      expect(countAfter).toBeGreaterThan(countBefore);
+    }
+  );
+
+  test.describe('Folder file pagination', () => {
+    test(
+      'expanding a folder shows 10 files, view more loads the rest, and show less collapses back',
+      migratedTo.browser(
+        'src/pages/ContextCenterPage/ContextCenterDocumentsPage/ContextCenterDocumentsPage.folders.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await navigateToDocuments(page);
+        await waitForAllLoadersToDisappear(page);
+
+        const tree = page.getByRole('treegrid', { name: 'Folders' });
+        const folderRow = await revealFolderRow(
+          page,
+          paginationFolder.displayName || paginationFolder.name
+        );
+        await expect(folderRow).toBeVisible();
+        await folderRow.scrollIntoViewIfNeeded();
+
+        const countBadge = page.getByTestId(
+          `folder-file-count-badge-${paginationFolder.id}`
+        );
+        await expect(countBadge).toBeVisible();
+        await expect(countBadge).toHaveText('20');
+
+        const deleteButton = page.getByTestId(
+          `delete-folder-btn-${paginationFolder.id}`
+        );
+        await folderRow.hover();
+        await expect(deleteButton).toBeVisible();
+        await expect(countBadge).toHaveCSS('opacity', '0');
+
+        const firstPageResPromise = page.waitForResponse(
+          (res) =>
+            res.url().includes('/api/v1/contextCenter/drive/files') &&
+            res.url().includes(`folderId=${paginationFolder.id}`) &&
+            !res.url().includes('after=') &&
+            res.request().method() === 'GET'
+        );
+        await folderRow.getByRole('button', { name: 'Expand' }).click();
+        await firstPageResPromise;
+
+        const toggleButton = page.getByTestId(
+          `folder-files-toggle-${paginationFolder.id}`
+        );
+        await expect(toggleButton).toBeVisible();
+        await expect(toggleButton).toHaveText('Show more');
+
+        const folderFileRows = tree.getByRole('row', {
+          name: /^pagination-doc-/,
+        });
+        await expect(folderFileRows).toHaveCount(10);
+
+        const viewMoreResPromise = page.waitForResponse(
+          (res) =>
+            res.url().includes('/api/v1/contextCenter/drive/files') &&
+            res.url().includes('after=') &&
+            res.request().method() === 'GET'
+        );
+        await toggleButton.click();
+        const viewMoreRes = await viewMoreResPromise;
+        expect(viewMoreRes.status()).toBe(200);
+
+        await expect(folderFileRows).toHaveCount(20);
+        await expect(toggleButton).toHaveText('Show less');
+
+        await toggleButton.click();
+
+        await expect(folderFileRows).toHaveCount(10);
+        await expect(toggleButton).toHaveText('Show more');
+      }
+    );
   });
 
   // ─── Folder pagination ──────────────────────────────────────────────────────
@@ -387,20 +396,24 @@ test.describe('Context Center - Documents Page', () => {
       lastPageFolder = folders[FOLDER_PAGE_SIZE];
     });
 
-    test('scrolling the sidebar folder tree loads the next page and reveals the page-2 folder', async ({
-      page,
-    }) => {
-      await navigateToDocuments(page);
-      await waitForAllLoadersToDisappear(page);
+    test(
+      'scrolling the sidebar folder tree loads the next page and reveals the page-2 folder',
+      migratedTo.browser(
+        'src/pages/ContextCenterPage/ContextCenterDocumentsPage/ContextCenterDocumentsPage.folders.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await navigateToDocuments(page);
+        await waitForAllLoadersToDisappear(page);
 
-      const targetFolderRow = getFolderTreeItem(page, lastPageFolder.name);
-      await expect(targetFolderRow).toHaveCount(0);
+        const targetFolderRow = getFolderTreeItem(page, lastPageFolder.name);
+        await expect(targetFolderRow).toHaveCount(0);
 
-      await selectFolderInSidebar(page, lastPageFolder.name);
-      await expect(
-        page.getByTestId(`folder-file-count-badge-${lastPageFolder.id}`)
-      ).toBeVisible();
-    });
+        await selectFolderInSidebar(page, lastPageFolder.name);
+        await expect(
+          page.getByTestId(`folder-file-count-badge-${lastPageFolder.id}`)
+        ).toBeVisible();
+      }
+    );
 
     test('scrolling the per-file "Move to Folder" submenu loads the next page and reveals the page-2 folder', async ({
       documentSession,
@@ -518,207 +531,228 @@ test.describe('Context Center - Documents Page', () => {
   // ─── Search ───────────────────────────────────────────────────────────────
 
   test.describe('Search', () => {
-    test('searching documents filters the list to matching results', async ({
-      page,
-    }) => {
-      await navigateToDocuments(page);
+    test(
+      'searching documents filters the list to matching results',
+      migratedTo.browser(
+        'src/pages/ContextCenterPage/ContextCenterDocumentsPage/ContextCenterDocumentsPage.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await navigateToDocuments(page);
 
-      const header = page.getByTestId('context-center-header');
-      const searchInput = header
-        .getByTestId('search-input')
-        .getByLabel('Search Documents');
-      const docSearchResPromise = page.waitForResponse(
-        (res) =>
-          res.url().includes('/api/v1/search/query') &&
-          res.url().includes('index=contextFile')
-      );
-      await searchInput.fill('seed-document');
-      const docSearchRes = await docSearchResPromise;
-      expect(docSearchRes.status()).toBe(200);
+        const header = page.getByTestId('context-center-header');
+        const searchInput = header
+          .getByTestId('search-input')
+          .getByLabel('Search Documents');
+        const docSearchResPromise = page.waitForResponse(
+          (res) =>
+            res.url().includes('/api/v1/search/query') &&
+            res.url().includes('index=contextFile')
+        );
+        await searchInput.fill('seed-document');
+        const docSearchRes = await docSearchResPromise;
+        expect(docSearchRes.status()).toBe(200);
 
-      const view = page.getByTestId('documents-view');
-      const rows = view.locator('[data-testid^="document-row-"]');
-      const count = await rows.count();
+        const view = page.getByTestId('documents-view');
+        const rows = view.locator('[data-testid^="document-row-"]');
+        const count = await rows.count();
 
-      // If the seed document was indexed, it appears; otherwise the empty state shows
-      if (count > 0) {
-        await expect(rows.filter({ visible: true })).not.toHaveCount(0);
-      } else {
-        await expect(page.getByTestId('no-data-placeholder')).toBeVisible({
+        // If the seed document was indexed, it appears; otherwise the empty state shows
+        if (count > 0) {
+          await expect(rows.filter({ visible: true })).not.toHaveCount(0);
+        } else {
+          await expect(page.getByTestId('no-data-placeholder')).toBeVisible({
+            timeout: 8000,
+          });
+        }
+      }
+    );
+
+    test(
+      'searching documents with no match shows empty state',
+      migratedTo.browser(
+        'src/pages/ContextCenterPage/ContextCenterDocumentsPage/ContextCenterDocumentsPage.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await navigateToDocuments(page);
+
+        const header = page.getByTestId('context-center-header');
+        const searchInput = header
+          .getByTestId('search-input')
+          .getByLabel('Search Documents');
+        const docNoMatchResPromise = page.waitForResponse(
+          (res) =>
+            res.url().includes('/api/v1/search/query') &&
+            res.url().includes('index=contextFile')
+        );
+        await searchInput.fill('zzznomatchzzz_playwright');
+        const docNoMatchRes = await docNoMatchResPromise;
+        expect(docNoMatchRes.status()).toBe(200);
+
+        await expect(page.getByText('No matching results')).toBeVisible({
           timeout: 8000,
         });
       }
-    });
+    );
 
-    test('searching documents with no match shows empty state', async ({
-      page,
-    }) => {
-      await navigateToDocuments(page);
+    test(
+      'clearing document search restores the full list',
+      migratedTo.browser(
+        'src/pages/ContextCenterPage/ContextCenterDocumentsPage/ContextCenterDocumentsPage.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await navigateToDocuments(page);
 
-      const header = page.getByTestId('context-center-header');
-      const searchInput = header
-        .getByTestId('search-input')
-        .getByLabel('Search Documents');
-      const docNoMatchResPromise = page.waitForResponse(
-        (res) =>
-          res.url().includes('/api/v1/search/query') &&
-          res.url().includes('index=contextFile')
-      );
-      await searchInput.fill('zzznomatchzzz_playwright');
-      const docNoMatchRes = await docNoMatchResPromise;
-      expect(docNoMatchRes.status()).toBe(200);
+        const header = page.getByTestId('context-center-header');
+        const searchInput = header
+          .getByTestId('search-input')
+          .getByLabel('Search Documents');
 
-      await expect(page.getByText('No matching results')).toBeVisible({
-        timeout: 8000,
-      });
-    });
+        const clearDocSearchResPromise = page.waitForResponse(
+          (res) =>
+            res.url().includes('/api/v1/search/query') &&
+            res.url().includes('index=contextFile')
+        );
+        await searchInput.fill('zzznomatch');
+        const clearDocSearchRes = await clearDocSearchResPromise;
+        expect(clearDocSearchRes.status()).toBe(200);
 
-    test('clearing document search restores the full list', async ({
-      page,
-    }) => {
-      await navigateToDocuments(page);
+        const browseResPromise = page.waitForResponse(
+          (res) =>
+            res.url().includes('/api/v1/contextCenter/drive/files') &&
+            !res.url().includes('search')
+        );
+        await searchInput.clear();
+        await browseResPromise;
+        await waitForAllLoadersToDisappear(page);
 
-      const header = page.getByTestId('context-center-header');
-      const searchInput = header
-        .getByTestId('search-input')
-        .getByLabel('Search Documents');
-
-      const clearDocSearchResPromise = page.waitForResponse(
-        (res) =>
-          res.url().includes('/api/v1/search/query') &&
-          res.url().includes('index=contextFile')
-      );
-      await searchInput.fill('zzznomatch');
-      const clearDocSearchRes = await clearDocSearchResPromise;
-      expect(clearDocSearchRes.status()).toBe(200);
-
-      const browseResPromise = page.waitForResponse(
-        (res) =>
-          res.url().includes('/api/v1/contextCenter/drive/files') &&
-          !res.url().includes('search')
-      );
-      await searchInput.clear();
-      await browseResPromise;
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(
-        page
-          .getByTestId('documents-view')
-          .locator('[data-testid^="document-row-"]')
-          .filter({ visible: true })
-      ).not.toHaveCount(0);
-    });
+        await expect(
+          page
+            .getByTestId('documents-view')
+            .locator('[data-testid^="document-row-"]')
+            .filter({ visible: true })
+        ).not.toHaveCount(0);
+      }
+    );
   });
 
   // ─── Search scoped to selected folder ────────────────────────────────────
 
-  test('searching with folder selected scopes results to that folder only', async ({
-    documentSession,
-    page,
-  }) => {
-    const sharedToken = uuid();
-    const folderName = `search-scope-folder-${sharedToken}`;
-    const docInFolderName = `doc-${sharedToken}-in.txt`;
-    const docOutsideName = `doc-${sharedToken}-out.txt`;
+  test(
+    'searching with folder selected scopes results to that folder only',
+    migratedTo.browser(
+      'src/pages/ContextCenterPage/ContextCenterDocumentsPage/ContextCenterDocumentsPage.browser.test.tsx'
+    ),
+    async ({ documentSession, page }) => {
+      const sharedToken = uuid();
+      const folderName = `search-scope-folder-${sharedToken}`;
+      const docInFolderName = `doc-${sharedToken}-in.txt`;
+      const docOutsideName = `doc-${sharedToken}-out.txt`;
 
-    const { apiContext } = documentSession;
-    const folderRes = await apiContext.post(
-      '/api/v1/contextCenter/drive/folders',
-      { data: { name: folderName, displayName: folderName } }
-    );
-    const folderBody = await folderRes.text();
+      const { apiContext } = documentSession;
+      const folderRes = await apiContext.post(
+        '/api/v1/contextCenter/drive/folders',
+        { data: { name: folderName, displayName: folderName } }
+      );
+      const folderBody = await folderRes.text();
 
-    expect(folderRes.status(), folderBody).toBe(201);
+      expect(folderRes.status(), folderBody).toBe(201);
 
-    const folder = parseResponseJson<ContextCenterFolder>(folderBody);
+      const folder = parseResponseJson<ContextCenterFolder>(folderBody);
 
-    contextFolderIdsToCleanup.add(folder.id);
+      contextFolderIdsToCleanup.add(folder.id);
 
-    const inFolderDoc = await uploadDocument(
-      apiContext,
-      docInFolderName,
-      Buffer.from('document inside folder'),
-      folder.fullyQualifiedName
-    );
-    const outsideDoc = await uploadDocument(
-      apiContext,
-      docOutsideName,
-      Buffer.from('document outside folder')
-    );
+      const inFolderDoc = await uploadDocument(
+        apiContext,
+        docInFolderName,
+        Buffer.from('document inside folder'),
+        folder.fullyQualifiedName
+      );
+      const outsideDoc = await uploadDocument(
+        apiContext,
+        docOutsideName,
+        Buffer.from('document outside folder')
+      );
 
-    await page.route(
-      (url) =>
-        url.pathname.includes('/api/v1/search/query') &&
-        url.searchParams.get('index') === 'contextFile',
-      async (route) => {
-        const isFolderScoped = decodeURIComponent(
-          route.request().url()
-        ).includes(folder.id);
-        const hits = isFolderScoped
-          ? [{ _source: { ...inFolderDoc } }]
-          : [{ _source: { ...inFolderDoc } }, { _source: { ...outsideDoc } }];
+      await page.route(
+        (url) =>
+          url.pathname.includes('/api/v1/search/query') &&
+          url.searchParams.get('index') === 'contextFile',
+        async (route) => {
+          const isFolderScoped = decodeURIComponent(
+            route.request().url()
+          ).includes(folder.id);
+          const hits = isFolderScoped
+            ? [{ _source: { ...inFolderDoc } }]
+            : [{ _source: { ...inFolderDoc } }, { _source: { ...outsideDoc } }];
 
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            hits: { hits, total: { value: hits.length } },
-          }),
-        });
-      }
-    );
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              hits: { hits, total: { value: hits.length } },
+            }),
+          });
+        }
+      );
 
-    await navigateToDocuments(page);
+      await navigateToDocuments(page);
 
-    const searchInput = page
-      .getByTestId('context-center-header')
-      .getByTestId('search-input')
-      .getByLabel('Search Documents');
-    const view = page.getByTestId('documents-view');
+      const searchInput = page
+        .getByTestId('context-center-header')
+        .getByTestId('search-input')
+        .getByLabel('Search Documents');
+      const view = page.getByTestId('documents-view');
 
-    const noFolderSearchResPromise = page.waitForResponse(
-      (res) =>
-        res.url().includes('/api/v1/search/query') &&
-        res.url().includes('index=contextFile')
-    );
+      const noFolderSearchResPromise = page.waitForResponse(
+        (res) =>
+          res.url().includes('/api/v1/search/query') &&
+          res.url().includes('index=contextFile')
+      );
 
-    await searchInput.fill(sharedToken);
-    await noFolderSearchResPromise;
-    await waitForAllLoadersToDisappear(page);
+      await searchInput.fill(sharedToken);
+      await noFolderSearchResPromise;
+      await waitForAllLoadersToDisappear(page);
 
-    await expect(
-      view.locator(`[data-testid="document-row-${inFolderDoc.id}"]`)
-    ).toBeVisible();
-    await expect(
-      view.locator(`[data-testid="document-row-${outsideDoc.id}"]`)
-    ).toBeVisible();
+      await expect(
+        view.locator(`[data-testid="document-row-${inFolderDoc.id}"]`)
+      ).toBeVisible();
+      await expect(
+        view.locator(`[data-testid="document-row-${outsideDoc.id}"]`)
+      ).toBeVisible();
 
-    await searchInput.clear();
-    await waitForAllLoadersToDisappear(page);
-    await selectFolderInSidebar(page, folderName);
+      await searchInput.clear();
+      await waitForAllLoadersToDisappear(page);
+      await selectFolderInSidebar(page, folderName);
 
-    await expect(
-      view.locator(`[data-testid="document-row-${inFolderDoc.id}"]`)
-    ).toBeVisible();
-    await expect(
-      view.locator(`[data-testid="document-row-${outsideDoc.id}"]`)
-    ).not.toBeVisible();
-  });
+      await expect(
+        view.locator(`[data-testid="document-row-${inFolderDoc.id}"]`)
+      ).toBeVisible();
+      await expect(
+        view.locator(`[data-testid="document-row-${outsideDoc.id}"]`)
+      ).not.toBeVisible();
+    }
+  );
 
   // ─── Basic rendering ──────────────────────────────────────────────────────
 
-  test('shows header with Upload File button', async ({ page }) => {
-    await navigateToDocuments(page);
+  test(
+    'shows header with Upload File button',
+    migratedTo.browser(
+      'src/pages/ContextCenterPage/ContextCenterDocumentsPage/ContextCenterDocumentsPage.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await navigateToDocuments(page);
 
-    const header = page.getByTestId('context-center-header');
-    await expect(header).toBeVisible();
-    await expect(header.getByTestId('breadcrumb')).toBeVisible();
-    await expect(header.getByRole('heading')).toContainText('Documents');
+      const header = page.getByTestId('context-center-header');
+      await expect(header).toBeVisible();
+      await expect(header.getByTestId('breadcrumb')).toBeVisible();
+      await expect(header.getByRole('heading')).toContainText('Documents');
 
-    await expect(
-      page.getByRole('button', { name: /upload file/i })
-    ).toBeVisible();
-  });
+      await expect(
+        page.getByRole('button', { name: /upload file/i })
+      ).toBeVisible();
+    }
+  );
 
   test('file upload attaches file and closes modal, then appears in list', async ({
     page,
@@ -760,56 +794,56 @@ test.describe('Context Center - Documents Page', () => {
 
   // ─── Req 1: All card details (name, size, updatedBy, updatedAt, folder) ──
 
-  test('uploaded document card shows name, size, updatedBy, updatedAt, and folder', async ({
-    documentSession,
-    page,
-  }) => {
-    const fileName = `card-details-${uuid()}.txt`;
-    const folderName = `card-details-folder-${uuid()}`;
+  test(
+    'uploaded document card shows name, size, updatedBy, updatedAt, and folder',
+    migratedTo.browser(
+      'src/pages/ContextCenterPage/ContextCenterDocumentsPage/ContextCenterDocumentsPage.browser.test.tsx'
+    ),
+    async ({ documentSession, page }) => {
+      const fileName = `card-details-${uuid()}.txt`;
+      const folderName = `card-details-folder-${uuid()}`;
 
-    const { apiContext } = documentSession;
-    const folderRes = await apiContext.post(
-      '/api/v1/contextCenter/drive/folders',
-      { data: { name: folderName, displayName: folderName } }
-    );
-    const folderBody = await folderRes.text();
-    expect(folderRes.status(), folderBody).toBe(201);
-    const folder = parseResponseJson<ContextCenterFolder>(folderBody);
-    contextFolderIdsToCleanup.add(folder.id);
-    await uploadDocument(
-      apiContext,
-      fileName,
-      Buffer.from('card detail test'),
-      folder.fullyQualifiedName
-    );
+      const { apiContext } = documentSession;
+      const folderRes = await apiContext.post(
+        '/api/v1/contextCenter/drive/folders',
+        { data: { name: folderName, displayName: folderName } }
+      );
+      const folderBody = await folderRes.text();
+      expect(folderRes.status(), folderBody).toBe(201);
+      const folder = parseResponseJson<ContextCenterFolder>(folderBody);
+      contextFolderIdsToCleanup.add(folder.id);
+      await uploadDocument(
+        apiContext,
+        fileName,
+        Buffer.from('card detail test'),
+        folder.fullyQualifiedName
+      );
 
-    await navigateToDocuments(page);
+      await navigateToDocuments(page);
 
-    const row = await searchAndGetDocumentRow(page, fileName);
-    await expect(row).toBeVisible();
-    await row.scrollIntoViewIfNeeded();
+      const row = await searchAndGetDocumentRow(page, fileName);
+      await expect(row).toBeVisible();
+      await row.scrollIntoViewIfNeeded();
 
-    await expect(row.getByTestId('document-name')).toHaveText(fileName);
+      await expect(row.getByTestId('document-name')).toHaveText(fileName);
 
-    const sizeEl = row.getByTestId('document-size');
-    await expect(sizeEl).toBeVisible();
-    const sizeText = await sizeEl.textContent();
-    expect(sizeText?.trim().length).toBeGreaterThan(0);
+      const sizeEl = row.getByTestId('document-size');
+      await expect(sizeEl).toBeVisible();
+      const sizeText = await sizeEl.textContent();
+      expect(sizeText?.trim().length).toBeGreaterThan(0);
 
-    const updatedByEl = row.getByTestId('document-updated-by');
-    await expect(updatedByEl).toBeVisible();
-    const updatedByText = await updatedByEl.textContent();
-    expect(updatedByText?.trim().length).toBeGreaterThan(0);
+      const updatedByEl = row.getByTestId('document-updated-by');
+      await expect(updatedByEl).toBeVisible();
+      const updatedByText = await updatedByEl.textContent();
+      expect(updatedByText?.trim().length).toBeGreaterThan(0);
 
-    const updatedAtEl = row.getByTestId('document-updated-at');
-    await expect(updatedAtEl).toBeVisible();
-    const updatedAtText = await updatedAtEl.textContent();
-    expect(updatedAtText?.trim().length).toBeGreaterThan(0);
+      await expect(row.getByTestId('document-updated-at')).toHaveCount(0);
 
-    await expect(row.getByTestId('document-folder-name')).toHaveText(
-      folderName
-    );
-  });
+      await expect(row.getByTestId('document-folder-name')).toHaveText(
+        folderName
+      );
+    }
+  );
 
   // ─── Req 2: Delete single document via card menu ──────────────────────────
 
@@ -976,60 +1010,63 @@ test.describe('Context Center - Documents Page', () => {
 
   // ─── Req 5: Preview panel — name, status, size, folder, updatedBy, updatedAt + copy link ──
 
-  test('clicking document row opens preview panel with name, status, size, folder, updatedBy, updatedAt and copy button copies correct link', async ({
-    documentSession,
-    page,
-  }) => {
-    const fileName = `preview-panel-${uuid()}.txt`;
-    const folderName = `preview-panel-folder-${uuid()}`;
+  test(
+    'clicking document row opens preview panel with name, status, size, folder, updatedBy, updatedAt and copy button copies correct link',
+    migratedTo.browser(
+      'src/pages/ContextCenterPage/ContextCenterDocumentsPage/ContextCenterDocumentsPage.browser.test.tsx'
+    ),
+    async ({ documentSession, page }) => {
+      const fileName = `preview-panel-${uuid()}.txt`;
+      const folderName = `preview-panel-folder-${uuid()}`;
 
-    const { apiContext } = documentSession;
-    const folderRes = await apiContext.post(
-      '/api/v1/contextCenter/drive/folders',
-      { data: { name: folderName, displayName: folderName } }
-    );
-    const folderBody = await folderRes.text();
-    expect(folderRes.status(), folderBody).toBe(201);
-    const folder = parseResponseJson<ContextCenterFolder>(folderBody);
-    contextFolderIdsToCleanup.add(folder.id);
-    const doc = await uploadDocument(
-      apiContext,
-      fileName,
-      Buffer.from('preview panel content'),
-      folder.fullyQualifiedName
-    );
+      const { apiContext } = documentSession;
+      const folderRes = await apiContext.post(
+        '/api/v1/contextCenter/drive/folders',
+        { data: { name: folderName, displayName: folderName } }
+      );
+      const folderBody = await folderRes.text();
+      expect(folderRes.status(), folderBody).toBe(201);
+      const folder = parseResponseJson<ContextCenterFolder>(folderBody);
+      contextFolderIdsToCleanup.add(folder.id);
+      const doc = await uploadDocument(
+        apiContext,
+        fileName,
+        Buffer.from('preview panel content'),
+        folder.fullyQualifiedName
+      );
 
-    await navigateToDocuments(page);
+      await navigateToDocuments(page);
 
-    const row = await searchAndGetDocumentRow(page, fileName);
-    await expect(row).toBeVisible();
-    await row.scrollIntoViewIfNeeded();
-    await row.click();
+      const row = await searchAndGetDocumentRow(page, fileName);
+      await expect(row).toBeVisible();
+      await row.scrollIntoViewIfNeeded();
+      await row.click();
 
-    const panel = page.getByTestId('document-preview-panel');
-    await expect(panel).toBeVisible();
-    await expect(panel.getByTestId('preview-file-name')).toHaveText(fileName);
+      const panel = page.getByTestId('document-preview-panel');
+      await expect(panel).toBeVisible();
+      await expect(panel.getByTestId('preview-file-name')).toHaveText(fileName);
 
-    await expect(page).toHaveURL(new RegExp(`document=${doc.id}`));
-    await expect(row.getByTestId('document-name')).toHaveText(fileName);
+      await expect(page).toHaveURL(new RegExp(`document=${doc.id}`));
+      await expect(row.getByTestId('document-name')).toHaveText(fileName);
 
-    await expect(panel.getByText('Status')).toBeVisible();
-    await expect(panel.getByText('Size')).toBeVisible();
-    await expect(panel.getByText('Folder', { exact: true })).toBeVisible();
-    await expect(panel.getByText(folderName)).toBeVisible();
-    await expect(panel.getByText('Updated By')).toBeVisible();
-    await expect(panel.getByText('Updated At')).toBeVisible();
+      await expect(panel.getByText('Status')).toBeVisible();
+      await expect(panel.getByText('Size')).toBeVisible();
+      await expect(panel.getByText('Folder', { exact: true })).toBeVisible();
+      await expect(panel.getByText(folderName)).toBeVisible();
+      await expect(panel.getByText('Updated By')).toBeVisible();
+      await expect(panel.getByText('Updated At')).toBeVisible();
 
-    const copyBtn = panel.getByTestId('copy-link-btn');
-    await expect(copyBtn).toBeVisible();
+      const copyBtn = panel.getByTestId('copy-link-btn');
+      await expect(copyBtn).toBeVisible();
 
-    const panelClipboardText = await copyAndGetClipboardText(page, copyBtn);
-    expect(panelClipboardText).toContain(`document=${doc.id}`);
+      const panelClipboardText = await copyAndGetClipboardText(page, copyBtn);
+      expect(panelClipboardText).toContain(`document=${doc.id}`);
 
-    await panel.getByTestId('close-preview-btn').click();
-    await panel.waitFor({ state: 'hidden' });
-    await expect(panel).not.toBeVisible();
-  });
+      await panel.getByTestId('close-preview-btn').click();
+      await panel.waitFor({ state: 'hidden' });
+      await expect(panel).not.toBeVisible();
+    }
+  );
 
   // ─── Req 5c: Extract and Retry, for a document's owners and admins only ───
 
@@ -1075,7 +1112,9 @@ test.describe('Context Center - Documents Page', () => {
           'contextFile',
           {
             queryFilter: JSON.stringify({
-              query: { bool: { filter: [{ term: { neverExtracted: true } }] } },
+              query: {
+                bool: { filter: [{ term: { neverExtracted: true } }] },
+              },
             }),
           }
         );
@@ -1229,43 +1268,46 @@ test.describe('Context Center - Documents Page', () => {
 
   // ─── Req 6: Copy link button on document list row ─────────────────────────
 
-  test('copy link button on document list row copies URL with correct document id and opening the link shows the preview panel', async ({
-    documentSession,
-    page,
-  }) => {
-    const fileName = `copy-link-row-${uuid()}.txt`;
-    const { apiContext } = documentSession;
-    const doc = await uploadDocument(
-      apiContext,
-      fileName,
-      Buffer.from('copy link test')
-    );
+  test(
+    'copy link button on document list row copies URL with correct document id and opening the link shows the preview panel',
+    migratedTo.browser(
+      'src/pages/ContextCenterPage/ContextCenterDocumentsPage/ContextCenterDocumentsPage.browser.test.tsx'
+    ),
+    async ({ documentSession, page }) => {
+      const fileName = `copy-link-row-${uuid()}.txt`;
+      const { apiContext } = documentSession;
+      const doc = await uploadDocument(
+        apiContext,
+        fileName,
+        Buffer.from('copy link test')
+      );
 
-    await navigateToDocuments(page);
+      await navigateToDocuments(page);
 
-    const row = await searchAndGetDocumentRow(page, fileName);
-    await expect(row).toBeVisible();
-    await row.scrollIntoViewIfNeeded();
+      const row = await searchAndGetDocumentRow(page, fileName);
+      await expect(row).toBeVisible();
+      await row.scrollIntoViewIfNeeded();
 
-    const copyBtn = row.getByTestId('copy-link-btn');
-    await expect(copyBtn).toBeVisible();
+      const copyBtn = row.getByTestId('copy-link-btn');
+      await expect(copyBtn).toBeVisible();
 
-    const clipboardText = await copyAndGetClipboardText(page, copyBtn);
-    expect(clipboardText).toContain(`document=${doc.id}`);
+      const clipboardText = await copyAndGetClipboardText(page, copyBtn);
+      expect(clipboardText).toContain(`document=${doc.id}`);
 
-    const newTab = await page.context().newPage();
-    await newTab.goto(clipboardText, { waitUntil: 'domcontentloaded' });
-    await newTab
-      .getByTestId('context-center-documents-page')
-      .waitFor({ state: 'visible' });
-    await waitForAllLoadersToDisappear(newTab);
+      const newTab = await page.context().newPage();
+      await newTab.goto(clipboardText, { waitUntil: 'domcontentloaded' });
+      await newTab
+        .getByTestId('context-center-documents-page')
+        .waitFor({ state: 'visible' });
+      await waitForAllLoadersToDisappear(newTab);
 
-    const panel = newTab.getByTestId('document-preview-panel');
-    await expect(panel).toBeVisible();
-    await expect(panel.getByTestId('preview-file-name')).toHaveText(fileName);
+      const panel = newTab.getByTestId('document-preview-panel');
+      await expect(panel).toBeVisible();
+      await expect(panel.getByTestId('preview-file-name')).toHaveText(fileName);
 
-    await newTab.close();
-  });
+      await newTab.close();
+    }
+  );
 
   // ─── Req 7: Bulk move 2 docs → API validated + folder name on both cards ──
 
@@ -1493,126 +1535,131 @@ test.describe('Context Center - Documents Page', () => {
 
   // ─── Req 10: Click folder → filters list; move menu hides current folder ──
 
-  test('clicking folder in sidebar shows only that folder documents and move menu show the current folder', async ({
-    documentSession,
-    page,
-  }) => {
-    const docInFolderName = `in-folder-${uuid()}.txt`;
-    const docOutsideName = `outside-folder-${uuid()}.txt`;
-    const folderName = `filter-folder-${uuid()}`;
+  test(
+    'clicking folder in sidebar shows only that folder documents and move menu show the current folder',
+    migratedTo.browser(
+      'src/pages/ContextCenterPage/ContextCenterDocumentsPage/ContextCenterDocumentsPage.folders.browser.test.tsx'
+    ),
+    async ({ documentSession, page }) => {
+      const docInFolderName = `in-folder-${uuid()}.txt`;
+      const docOutsideName = `outside-folder-${uuid()}.txt`;
+      const folderName = `filter-folder-${uuid()}`;
 
-    const { apiContext } = documentSession;
-    const folderRes = await apiContext.post(
-      '/api/v1/contextCenter/drive/folders',
-      { data: { name: folderName, displayName: folderName } }
-    );
-    const folderBody = await folderRes.text();
-    expect(folderRes.status(), folderBody).toBe(201);
-    const folder = parseResponseJson<ContextCenterFolder>(folderBody);
-    contextFolderIdsToCleanup.add(folder.id);
+      const { apiContext } = documentSession;
+      const folderRes = await apiContext.post(
+        '/api/v1/contextCenter/drive/folders',
+        { data: { name: folderName, displayName: folderName } }
+      );
+      const folderBody = await folderRes.text();
+      expect(folderRes.status(), folderBody).toBe(201);
+      const folder = parseResponseJson<ContextCenterFolder>(folderBody);
+      contextFolderIdsToCleanup.add(folder.id);
 
-    await uploadDocument(
-      apiContext,
-      docInFolderName,
-      Buffer.from('document inside folder'),
-      folder.fullyQualifiedName
-    );
-    await uploadDocument(
-      apiContext,
-      docOutsideName,
-      Buffer.from('document outside folder')
-    );
+      await uploadDocument(
+        apiContext,
+        docInFolderName,
+        Buffer.from('document inside folder'),
+        folder.fullyQualifiedName
+      );
+      await uploadDocument(
+        apiContext,
+        docOutsideName,
+        Buffer.from('document outside folder')
+      );
 
-    await navigateToDocuments(page);
+      await navigateToDocuments(page);
 
-    // Before selecting a folder: both documents should be visible and counts
-    // reflect the global total (≥2 files; DocumentsView and DocumentFolderView
-    // show the same number).
-    await expect(
-      await searchAndGetDocumentRow(page, docInFolderName)
-    ).toBeVisible();
-    await expect(
-      await searchAndGetDocumentRow(page, docOutsideName)
-    ).toBeVisible();
-
-    const documentsViewCount = page.getByTestId('documents-view-file-count');
-    const folderViewCount = page.getByTestId('folder-view-file-count');
-
-    await expect(documentsViewCount).toBeVisible();
-    await expect(folderViewCount).toBeVisible();
-
-    // Clear the search before comparing the two headers. While a search is
-    // active the DocumentsView count reports the *result* total, not the global
-    // one, so the two headers are measuring different things and comparing them
-    // is meaningless.
-    const browseResPromise = page.waitForResponse(
-      (res) =>
-        res.url().includes('/api/v1/contextCenter/drive/files') &&
-        !res.url().includes('search')
-    );
-    await getDocumentSearchInput(page).clear();
-    await browseResPromise;
-    await waitForAllLoadersToDisappear(page);
-
-    // Unsearched and unfiltered, both headers show the same system-wide total.
-    // Re-read both counts each attempt rather than comparing one to a value
-    // captured earlier: every other worker in the run is adding to and deleting
-    // from that corpus, so two reads taken a moment apart are not two views of
-    // the same number.
-    await expect
-      .poll(async () => {
-        const global = parseInt(
-          (await documentsViewCount.textContent()) ?? '0',
-          10
-        );
-        const folder = parseInt(
-          (await folderViewCount.textContent())?.match(/\d+/)?.[0] ?? '0',
-          10
-        );
-
-        return global >= 2 && folder >= global;
-      })
-      .toBe(true);
-
-    // Click the folder — triggers a server-side refetch scoped to that folder.
-    await selectFolderInSidebar(page, folderName);
-
-    // After selecting folder: only in-folder document visible.
-    await expect(getDocumentRowByName(page, docInFolderName)).toBeVisible();
-    await expect(getDocumentRowByName(page, docOutsideName)).not.toBeVisible();
-
-    // DocumentsView header count updates to reflect the folder-scoped total.
-    // Anchored: toContainText('1') would also accept "21 files" or "100 files".
-    await expect(documentsViewCount).toHaveText(/^1\s+files?$/i);
-
-    // DocumentFolderView header is not scoped by the sidebar selection, so it
-    // still counts the document outside the folder as well as the one inside
-    // it. That is the property under test, and unlike a comparison against the
-    // total captured before the click it does not depend on a number shared
-    // with every other worker: chromium-24 read 77 before selecting the folder
-    // and 52 afterwards, having lost 25 documents it never created.
-    const folderCountAfter = parseInt(
-      (await folderViewCount.textContent())?.match(/\d+/)?.[0] ?? '0',
-      10
-    );
-    expect(folderCountAfter).toBeGreaterThanOrEqual(2);
-
-    const inFolderRow = await searchAndGetDocumentRow(page, docInFolderName);
-    await inFolderRow.scrollIntoViewIfNeeded();
-    await inFolderRow.getByTestId('manage-button').click();
-    await expect(page.getByTestId('move-btn')).toBeVisible();
-    const moveButton = page.getByTestId('move-btn');
-
-    if (await moveButton.isEnabled()) {
-      await moveButton.click();
-
+      // Before selecting a folder: both documents should be visible and counts
+      // reflect the global total (≥2 files; DocumentsView and DocumentFolderView
+      // show the same number).
       await expect(
-        page.getByTestId(`move-to-folder-${folder.id}`)
+        await searchAndGetDocumentRow(page, docInFolderName)
       ).toBeVisible();
-    }
+      await expect(
+        await searchAndGetDocumentRow(page, docOutsideName)
+      ).toBeVisible();
 
-    await page.keyboard.press('Escape');
-  });
+      const documentsViewCount = page.getByTestId('documents-view-file-count');
+      const folderViewCount = page.getByTestId('folder-view-file-count');
+
+      await expect(documentsViewCount).toBeVisible();
+      await expect(folderViewCount).toBeVisible();
+
+      // Clear the search before comparing the two headers. While a search is
+      // active the DocumentsView count reports the *result* total, not the global
+      // one, so the two headers are measuring different things and comparing them
+      // is meaningless.
+      const browseResPromise = page.waitForResponse(
+        (res) =>
+          res.url().includes('/api/v1/contextCenter/drive/files') &&
+          !res.url().includes('search')
+      );
+      await getDocumentSearchInput(page).clear();
+      await browseResPromise;
+      await waitForAllLoadersToDisappear(page);
+
+      // Unsearched and unfiltered, both headers show the same system-wide total.
+      // Re-read both counts each attempt rather than comparing one to a value
+      // captured earlier: every other worker in the run is adding to and deleting
+      // from that corpus, so two reads taken a moment apart are not two views of
+      // the same number.
+      await expect
+        .poll(async () => {
+          const global = parseInt(
+            (await documentsViewCount.textContent()) ?? '0',
+            10
+          );
+          const folder = parseInt(
+            (await folderViewCount.textContent())?.match(/\d+/)?.[0] ?? '0',
+            10
+          );
+
+          return global >= 2 && folder >= global;
+        })
+        .toBe(true);
+
+      // Click the folder — triggers a server-side refetch scoped to that folder.
+      await selectFolderInSidebar(page, folderName);
+
+      // After selecting folder: only in-folder document visible.
+      await expect(getDocumentRowByName(page, docInFolderName)).toBeVisible();
+      await expect(
+        getDocumentRowByName(page, docOutsideName)
+      ).not.toBeVisible();
+
+      // DocumentsView header count updates to reflect the folder-scoped total.
+      // Anchored: toContainText('1') would also accept "21 files" or "100 files".
+      await expect(documentsViewCount).toHaveText(/^1\s+files?$/i);
+
+      // DocumentFolderView header is not scoped by the sidebar selection, so it
+      // still counts the document outside the folder as well as the one inside
+      // it. That is the property under test, and unlike a comparison against the
+      // total captured before the click it does not depend on a number shared
+      // with every other worker: chromium-24 read 77 before selecting the folder
+      // and 52 afterwards, having lost 25 documents it never created.
+      const folderCountAfter = parseInt(
+        (await folderViewCount.textContent())?.match(/\d+/)?.[0] ?? '0',
+        10
+      );
+      expect(folderCountAfter).toBeGreaterThanOrEqual(2);
+
+      const inFolderRow = await searchAndGetDocumentRow(page, docInFolderName);
+      await inFolderRow.scrollIntoViewIfNeeded();
+      await inFolderRow.getByTestId('manage-button').click();
+      await expect(page.getByTestId('move-btn')).toBeVisible();
+      const moveButton = page.getByTestId('move-btn');
+
+      if (await moveButton.isEnabled()) {
+        await moveButton.click();
+
+        await expect(
+          page.getByTestId(`move-to-folder-${folder.id}`)
+        ).toBeVisible();
+      }
+
+      await page.keyboard.press('Escape');
+    }
+  );
 
   // ─── Req 11: Duplicate in same folder → retry error; same name in diff folder → success; delete file + folder ──
 
@@ -1771,7 +1818,10 @@ test.describe('Context Center - Documents Page', () => {
       async (route) => {
         if (firstAttempt) {
           firstAttempt = false;
-          await route.fulfill({ status: 500, body: 'Simulated server error' });
+          await route.fulfill({
+            status: 500,
+            body: 'Simulated server error',
+          });
         } else {
           await route.continue();
         }
@@ -1838,7 +1888,10 @@ test.describe('Context Center - Documents Page', () => {
       '**/api/v1/contextCenter/drive/files/upload',
       async (route) => {
         if (route.request().postData()?.includes(`filename="${file2}"`)) {
-          await route.fulfill({ status: 500, body: 'Simulated server error' });
+          await route.fulfill({
+            status: 500,
+            body: 'Simulated server error',
+          });
         } else {
           await route.continue();
         }
@@ -1922,7 +1975,10 @@ test.describe('Context Center - Documents Page', () => {
       async (route) => {
         uploadCount++;
         if (uploadCount === 1) {
-          await route.fulfill({ status: 500, body: 'Simulated server error' });
+          await route.fulfill({
+            status: 500,
+            body: 'Simulated server error',
+          });
         } else {
           await route.continue();
         }

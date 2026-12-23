@@ -156,8 +156,9 @@ describe('useOwnedAndFollowed', () => {
     ).toBeLessThanOrEqual(Date.now() - CHANGE_WINDOW_DAYS * DAY_MS);
   });
 
-  // Columns inherit their table's owners and followers; counted as assets, a
-  // single followed table filled the list with its own columns.
+  // Columns inherit their table's owners, and older column documents its
+  // followers; counted as assets, a single followed table filled the list with
+  // its own columns.
   it('excludes column documents from the owned and followed pages', async () => {
     mockSearches({ followed: [hit('f1')] });
 

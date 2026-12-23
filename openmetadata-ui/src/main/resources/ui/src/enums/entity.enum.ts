@@ -42,6 +42,7 @@ export enum EntityType {
   WEBHOOK = 'webhook',
   MLMODEL = 'mlmodel',
   AI_APPLICATION = 'aiApplication',
+  AI_SKILL = 'aiSkill',
   LLM_MODEL = 'llmModel',
   MCP_SERVER = 'mcpServer',
   AGENT_EXECUTION = 'agentExecution',

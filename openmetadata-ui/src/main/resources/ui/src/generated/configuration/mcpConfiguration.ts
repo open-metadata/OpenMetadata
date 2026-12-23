@@ -44,8 +44,8 @@ export interface MCPConfiguration {
      */
     baseUrl?: string;
     /**
-     * HTTP connection timeout in milliseconds for SSO provider metadata fetching. Default:
-     * 30000ms (30 seconds)
+     * [DEPRECATED: ignored, to be removed in a later release] Calls to the SSO identity
+     * provider use fixed timeouts: 5000 ms to connect and 5000 ms to read.
      */
     connectTimeout?: number;
     /**
@@ -110,8 +110,8 @@ export interface MCPConfiguration {
      */
     readOnly?: boolean;
     /**
-     * HTTP read timeout in milliseconds for SSO provider metadata fetching. Default: 30000ms
-     * (30 seconds)
+     * [DEPRECATED: ignored, to be removed in a later release] Calls to the SSO identity
+     * provider use fixed timeouts: 5000 ms to connect and 5000 ms to read.
      */
     readTimeout?: number;
     /**

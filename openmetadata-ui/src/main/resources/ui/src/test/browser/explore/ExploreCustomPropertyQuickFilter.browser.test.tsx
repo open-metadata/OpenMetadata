@@ -26,6 +26,7 @@ import {
   Explore,
   isResultsSearch,
   openExplore,
+  openQuickFilter,
   pickOption,
   queryFilterOf,
   serveExplore,
@@ -134,7 +135,6 @@ const serve = (): Explore => {
   return explore;
 };
 
-const trigger = () => page.getByTestId('search-dropdown-extension').first();
 const panel = () => page.getByTestId('custom-property-quick-filter');
 const rule = (index: number) =>
   panel().getByTestId(`query-builder-rule-${index}`);
@@ -151,7 +151,7 @@ const pick = (control: Locator, label: string, filter = true) =>
   pickOption(control, label, { filter, leave });
 
 const openFilter = async () => {
-  await userEvent.click(trigger());
+  await openQuickFilter('extension', 'Custom Properties');
 
   await expect.element(panel()).toBeVisible();
   await expect.element(panel().getByTestId('query-builder')).toBeVisible();

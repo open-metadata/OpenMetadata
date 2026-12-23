@@ -533,6 +533,57 @@ describe('DataAssetsHeader component', () => {
     }
   );
 
+  describe('query usage strip', () => {
+    const withUsage = {
+      ...mockProps.dataAsset,
+      usageSummary: {
+        date: new Date('2026-12-16'),
+        dailyStats: { count: 128 },
+        weeklyStats: { count: 842, percentileRank: 68 },
+        monthlyStats: { count: 3620 },
+      },
+    };
+
+    it.each([
+      [true, true],
+      [false, false],
+    ])(
+      'on a table with ViewUsage %s, shows the strip: %s',
+      (canViewUsage, isShown) => {
+        render(
+          <DataAssetsHeader
+            {...mockProps}
+            dataAsset={withUsage as unknown as Table}
+            entityType={EntityType.TABLE}
+            permissions={{
+              ...DEFAULT_ENTITY_PERMISSION,
+              ViewUsage: canViewUsage,
+            }}
+          />
+        );
+
+        expect(screen.queryByTestId('table-usage-strip') !== null).toBe(
+          isShown
+        );
+      }
+    );
+
+    it('is not shown on an entity that is not a table', () => {
+      render(
+        <DataAssetsHeader
+          {...mockProps}
+          dataAsset={withUsage as typeof mockProps.dataAsset}
+          permissions={{
+            ...DEFAULT_ENTITY_PERMISSION,
+            ViewUsage: true,
+          }}
+        />
+      );
+
+      expect(screen.queryByTestId('table-usage-strip')).not.toBeInTheDocument();
+    });
+  });
+
   it('shows a dash for the source update time when the source never reported one', () => {
     render(
       <DataAssetsHeader
@@ -952,10 +1003,13 @@ describe('DataAssetsHeader component', () => {
       render(<DataAssetsHeader isDqAlertSupported {...mockProps} />);
     });
 
-    expect(getDataQualityLineage).toHaveBeenCalledWith('fullyQualifiedName', {
-      upstreamDepth: 1,
-      type: EntityType.CONTAINER,
-    });
+    expect(getDataQualityLineage).toHaveBeenCalledWith(
+      'fullyQualifiedName',
+      { upstreamDepth: 1, type: EntityType.CONTAINER },
+      undefined,
+      undefined,
+      undefined
+    );
 
     mockIsAlertSupported = false;
   });

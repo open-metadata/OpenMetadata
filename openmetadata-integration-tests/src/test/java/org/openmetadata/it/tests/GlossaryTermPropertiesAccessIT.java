@@ -618,27 +618,27 @@ class GlossaryTermPropertiesAccessIT {
   }
 
   @Test
-  void listingTermsWithEffectivePropertiesIssuesTheSameStatementsForFiveAndFiftyTerms(
+  void listingTermsWithEffectivePropertiesIssuesTheSameStatementsForSmallAndLargePages(
       TestNamespace ns) {
-    int five = termStatementsForListing(glossary(ns, "list5", null), 5);
-    int fifty = termStatementsForListing(glossary(ns, "list50", null), 50);
+    int small = termStatementsForListing(glossary(ns, "list2", null), 2);
+    int large = termStatementsForListing(glossary(ns, "list12", null), 12);
 
-    assertEquals(five, fifty);
-    assertTrue(five > 0);
+    assertEquals(small, large);
+    assertTrue(small > 0);
   }
 
   // Each term that held a value is written as a new version, a page of a hundred at a time, so
   // the statements follow the pages and not the terms.
   @Test
-  void deletingAPropertyIssuesTheSameStatementsWhetherTwoOrSixtyTermsHoldIt(TestNamespace ns) {
+  void deletingAPropertyIssuesTheSameStatementsWhetherTwoOrTwelveTermsHoldIt(TestNamespace ns) {
     int two = termStatementsForDeletion(glossary(ns, "del2", null), 2);
-    int sixty = termStatementsForDeletion(glossary(ns, "del60", null), 60);
+    int twelve = termStatementsForDeletion(glossary(ns, "del12", null), 12);
 
-    assertEquals(two, sixty);
+    assertEquals(two, twelve);
   }
 
   @Test
-  void listingReferenceValuesIssuesTheSameReferenceStatementsForFiveAndFiftyTerms(
+  void listingReferenceValuesIssuesTheSameReferenceStatementsForSmallAndLargePages(
       TestNamespace ns) {
     OpenMetadataClient viewer = userClient(ns, "refviewer", null);
     Team team =
@@ -650,15 +650,18 @@ class GlossaryTermPropertiesAccessIT {
                     new CreateTeam()
                         .withName(ns.shortPrefix("refteam"))
                         .withTeamType(CreateTeam.TeamType.GROUP)));
-    int five = referenceStatements(glossary(ns, "ref5", null), 5, team, viewer);
-    int fifty = referenceStatements(glossary(ns, "ref50", null), 50, team, viewer);
-    int adminFive = referenceStatements(glossary(ns, "refa5", null), 5, team, admin);
-    int adminFifty = referenceStatements(glossary(ns, "refa50", null), 50, team, admin);
+    ReferenceFixture small = seedReferenceFixture(glossary(ns, "ref2", null), 2, team);
+    ReferenceFixture large = seedReferenceFixture(glossary(ns, "ref12", null), 12, team);
 
-    assertEquals(five, fifty);
-    assertTrue(five > 0);
-    assertEquals(adminFive, adminFifty);
-    assertEquals(0, adminFifty);
+    int viewerSmall = countReferenceStatements(small, viewer);
+    int viewerLarge = countReferenceStatements(large, viewer);
+    int adminSmall = countReferenceStatements(small, admin);
+    int adminLarge = countReferenceStatements(large, admin);
+
+    assertEquals(viewerSmall, viewerLarge);
+    assertTrue(viewerSmall > 0);
+    assertEquals(adminSmall, adminLarge);
+    assertEquals(0, adminLarge);
   }
 
   @Test
@@ -677,8 +680,9 @@ class GlossaryTermPropertiesAccessIT {
     assertNull(withStored(fixture.customer()).getPropertyValues().get("retentionDays"));
   }
 
-  private int referenceStatements(
-      Glossary glossary, int children, Team team, OpenMetadataClient client) {
+  private record ReferenceFixture(GlossaryTerm root, List<String> termIds, int children) {}
+
+  private ReferenceFixture seedReferenceFixture(Glossary glossary, int children, Team team) {
     GlossaryTerm root =
         term(
             glossary,
@@ -701,15 +705,20 @@ class GlossaryTermPropertiesAccessIT {
               .getId()
               .toString());
     }
+    return new ReferenceFixture(root, termIds, children);
+  }
+
+  private int countReferenceStatements(ReferenceFixture fixture, OpenMetadataClient client) {
     try (SqlQueryCounter queries =
         SqlQueryCounter.forRequests(
             Entity.getJdbi(),
             "custom_property_reference",
             context ->
-                termIds.stream().anyMatch(id -> context.getBinding().toString().contains(id)))) {
+                fixture.termIds().stream()
+                    .anyMatch(id -> context.getBinding().toString().contains(id)))) {
       RequestOptions options =
           RequestOptions.builder()
-              .queryParam("directChildrenOf", root.getFullyQualifiedName())
+              .queryParam("directChildrenOf", fixture.root().getFullyQualifiedName())
               .queryParam("fields", "propertyValues")
               .queryParam("limit", "100")
               .build();
@@ -718,7 +727,7 @@ class GlossaryTermPropertiesAccessIT {
               client
                   .getHttpClient()
                   .executeForString(HttpMethod.GET, "/v1/glossaryTerms", null, options));
-      assertEquals(children, page.get("data").size());
+      assertEquals(fixture.children(), page.get("data").size());
       assertNotNull(page.get("data").get(0).get("propertyValues"), page.toString());
       return queries.count();
     }

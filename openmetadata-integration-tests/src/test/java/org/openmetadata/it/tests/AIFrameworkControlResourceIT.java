@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.openmetadata.it.util.UriTestUtils.encodeURIComponent;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -60,6 +61,18 @@ public class AIFrameworkControlResourceIT {
         secondControl.getFullyQualifiedName());
     assertEquals(firstFramework.getId(), firstControl.getFramework().getId());
     assertEquals(secondFramework.getId(), secondControl.getFramework().getId());
+
+    JsonNode page =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.GET,
+                "/v1/aiFrameworkControls?limit=1&framework="
+                    + encodeURIComponent(firstFramework.getFullyQualifiedName()),
+                null,
+                JsonNode.class);
+    assertEquals(1, page.path("paging").path("total").asInt());
+    assertEquals(firstControl.getId().toString(), page.path("data").get(0).path("id").asText());
   }
 
   @Test

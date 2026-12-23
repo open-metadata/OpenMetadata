@@ -1609,7 +1609,7 @@ public class SearchClusterFitnessAnalyzer {
     return result;
   }
 
-  private static String humanBytes(long bytes) {
+  static String humanBytes(long bytes) {
     String result;
     if (bytes < 1024L) {
       result = bytes + "B";

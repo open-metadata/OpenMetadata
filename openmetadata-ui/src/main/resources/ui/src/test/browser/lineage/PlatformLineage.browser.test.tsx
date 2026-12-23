@@ -344,7 +344,9 @@ describe('Platform lineage page', () => {
 
       await userEvent.fill(search, TABLE_NAME);
 
-      await expect.poll(() => searches.length).toBeGreaterThan(0);
+      // Opening the list searches everything; wait for the typed search, or
+      // the click races its 800 ms debounce and passes on the opening list.
+      await expect.poll(() => searches.at(-1)?.get('q')).toContain('slash');
       expect(searches[searches.length - 1].get('deleted')).toBe('false');
 
       await userEvent.click(
@@ -364,6 +366,11 @@ describe('Platform lineage page', () => {
         .toMatch(new RegExp(`^${TABLE_NAME} Lineage \\|`));
 
       await userEvent.fill(search, DATABASE.name);
+
+      await expect
+        .poll(() => searches.at(-1)?.get('q'))
+        .toContain(DATABASE.name);
+
       await userEvent.click(
         page.getByTestId(`option-${DATABASE.fullyQualifiedName}`)
       );

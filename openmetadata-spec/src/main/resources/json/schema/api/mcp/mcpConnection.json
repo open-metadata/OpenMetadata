@@ -1,0 +1,59 @@
+{
+  "$id": "https://open-metadata.org/schema/api/mcp/mcpConnection.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mcpConnection",
+  "description": "One user's access to the MCP server, for the administrator connections view: a live MCP OAuth sign-in, or the tool calls a user made through one client in the window. Never includes tokens.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.mcp.McpConnection",
+  "definitions": {
+    "connectionKind": {
+      "description": "OAuth: an MCP OAuth grant on one client, with the calls made through it; a grant that has ended shows only its calls. PersonalAccessToken: tool calls made with a personal access token. Bot: tool calls made as a bot user, or by a bot as the user. Unknown: other tool calls made as a person, including calls recorded before the token was.",
+      "type": "string",
+      "enum": ["OAuth", "PersonalAccessToken", "Bot", "Unknown"]
+    }
+  },
+  "properties": {
+    "userName": {
+      "description": "User the grant belongs to or the calls ran as.",
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "#/definitions/connectionKind"
+    },
+    "clientId": {
+      "description": "MCP OAuth client ID. Set only when kind is OAuth.",
+      "type": "string"
+    },
+    "clientName": {
+      "description": "Registered name of the MCP OAuth client, or for other kinds the client label taken from the User-Agent header.",
+      "type": "string"
+    },
+    "botName": {
+      "description": "For Bot rows, the bot that made the calls as the user, or else the bot that owns the user. Absent when no bot owns it.",
+      "type": "string"
+    },
+    "connectedSince": {
+      "description": "For a live OAuth grant, when the user signed in to the client. Otherwise, the first call in the window.",
+      "$ref": "../../type/basic.json#/definitions/timestamp"
+    },
+    "lastUsed": {
+      "description": "Last tool call in the window. For OAuth, set only when the grant made calls in the window.",
+      "$ref": "../../type/basic.json#/definitions/timestamp"
+    },
+    "lastRefreshedAt": {
+      "description": "For OAuth, the grant's last token refresh, or its sign-in when it was never refreshed. Absent when the grant has ended, so there is nothing to revoke.",
+      "$ref": "../../type/basic.json#/definitions/timestamp"
+    },
+    "calls": {
+      "description": "Tool calls in the window. For OAuth, set only when the grant made calls in the window.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "hasPersonalAccessTokens": {
+      "description": "For PersonalAccessToken and Unknown rows, whether the user currently holds a personal access token.",
+      "type": "boolean"
+    }
+  },
+  "required": ["userName", "kind"],
+  "additionalProperties": false
+}

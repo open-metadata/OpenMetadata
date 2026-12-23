@@ -33,6 +33,7 @@ export enum SettingType {
     AssetCertificationSettings = "assetCertificationSettings",
     AuthenticationConfiguration = "authenticationConfiguration",
     AuthorizerConfiguration = "authorizerConfiguration",
+    ContextHealthSettings = "contextHealthSettings",
     CustomUIThemePreference = "customUiThemePreference",
     Elasticsearch = "elasticsearch",
     EmailConfiguration = "emailConfiguration",
@@ -127,6 +128,10 @@ export enum SettingType {
  *
  * Where roles and policies are enforced when metadata is returned, so users and bots
  * receive only the assets they can view.
+ *
+ * Context Health settings (a Collate feature), read and written by admins through
+ * `/v1/system/settings` with config type `contextHealthSettings`. Rules have their own
+ * endpoints and are not part of the settings.
  */
 export interface PipelineServiceClientConfiguration {
     /**
@@ -489,11 +494,21 @@ export interface PipelineServiceClientConfiguration {
      */
     keyId?: string;
     /**
-     * RSA Private Key File Path
+     * Algorithm-neutral alias for Private Key File Path (PKCS#8 DER; supports RSA and ML-DSA
+     * keys). Takes precedence over rsaprivateKeyFilePath when set.
+     */
+    privateKeyFilePath?: string;
+    /**
+     * Algorithm-neutral alias for Public Key File Path (X.509 DER; supports RSA and ML-DSA
+     * keys). Takes precedence over rsapublicKeyFilePath when set.
+     */
+    publicKeyFilePath?: string;
+    /**
+     * Private Key File Path (PKCS#8 DER; supports RSA and ML-DSA keys)
      */
     rsaprivateKeyFilePath?: string;
     /**
-     * RSA Public Key File Path
+     * Public Key File Path (X.509 DER; supports RSA and ML-DSA keys)
      */
     rsapublicKeyFilePath?: string;
     /**
@@ -717,8 +732,8 @@ export interface PipelineServiceClientConfiguration {
      */
     baseUrl?: string;
     /**
-     * HTTP connection timeout in milliseconds for SSO provider metadata fetching. Default:
-     * 30000ms (30 seconds)
+     * [DEPRECATED: ignored, to be removed in a later release] Calls to the SSO identity
+     * provider use fixed timeouts: 5000 ms to connect and 5000 ms to read.
      */
     connectTimeout?: number;
     /**
@@ -779,8 +794,8 @@ export interface PipelineServiceClientConfiguration {
      */
     readOnly?: boolean;
     /**
-     * HTTP read timeout in milliseconds for SSO provider metadata fetching. Default: 30000ms
-     * (30 seconds)
+     * [DEPRECATED: ignored, to be removed in a later release] Calls to the SSO identity
+     * provider use fixed timeouts: 5000 ms to connect and 5000 ms to read.
      */
     readTimeout?: number;
     /**
@@ -838,6 +853,34 @@ export interface PipelineServiceClientConfiguration {
      * One toggle per surface that returns metadata. A surface left out is not enforced.
      */
     policyEnforcement?: PolicyEnforcement;
+    /**
+     * Settings for finding and judging conflicting definitions.
+     */
+    conflicts?: Conflicts;
+    /**
+     * Minimum evidence before a fix is proposed.
+     */
+    fixThresholds?: FixThresholds;
+    /**
+     * Who sees sample questions.
+     */
+    privacy?: Privacy;
+    /**
+     * Cron schedule of the analysis run.
+     */
+    schedule?: string;
+    /**
+     * Toggleable signals and their thresholds; see `GET /v1/contextHealth/signals` for limits.
+     */
+    signals?: SignalSetting[];
+    /**
+     * Surfaces left out of the analysis.
+     */
+    surfaces?: Surfaces;
+    /**
+     * Ranking weights.
+     */
+    weights?: Weights;
 }
 
 export interface AllowedFieldValueBoostFields {
@@ -2090,6 +2133,22 @@ export interface Aws {
 }
 
 /**
+ * Settings for finding and judging conflicting definitions.
+ */
+export interface Conflicts {
+    /**
+     * Maximum new definition pairs the conflict judge assesses per analysis run. Pairs over the
+     * cap wait for later runs, and 0 turns judging off.
+     */
+    maxJudgedPerRun?: number;
+    /**
+     * Maximum changed definitions the look-alike search reads per analysis run. Remaining
+     * definitions are searched in later runs, and 0 turns look-alike search off.
+     */
+    maxSearchedPerRun?: number;
+}
+
+/**
  * Connection mode for receiving Slack events. Webhook (recommended, and Slack's guidance
  * for production) receives events on a public HTTP endpoint and scales horizontally behind
  * a load balancer. SocketMode uses an outbound WebSocket connection for single-instance
@@ -2216,6 +2275,20 @@ export interface ExecutorConfiguration {
      * from quick pickup.
      */
     timerJobAcquisitionInterval?: number;
+}
+
+/**
+ * Minimum evidence before a fix is proposed.
+ */
+export interface FixThresholds {
+    /**
+     * Conversations.
+     */
+    minConversations?: number;
+    /**
+     * Distinct users.
+     */
+    minUsers?: number;
 }
 
 export interface GlobalSettings {
@@ -2988,6 +3061,24 @@ export interface PolicyEnforcementToggle {
 }
 
 /**
+ * Who sees sample questions.
+ */
+export interface Privacy {
+    /**
+     * Who sees sample questions.
+     */
+    sampleVisibility?: SampleVisibility;
+}
+
+/**
+ * Who sees sample questions.
+ */
+export enum SampleVisibility {
+    Admins = "ADMINS",
+    Nobody = "NOBODY",
+}
+
+/**
  * A SPARQL query saved by a user or curated as an installation query template.
  */
 export interface SavedSparqlQuery {
@@ -3267,6 +3358,24 @@ export enum SecretsManagerClientLoader {
 }
 
 /**
+ * One toggleable signal.
+ */
+export interface SignalSetting {
+    /**
+     * The signal code. Collate defines the codes and the server rejects unknown ones.
+     */
+    code: string;
+    /**
+     * Whether it is on.
+     */
+    enabled: boolean;
+    /**
+     * The threshold, for signals that have one.
+     */
+    threshold?: number | null;
+}
+
+/**
  * OpenMetadata Client SSL configuration. This SSL information is about the OpenMetadata
  * server. It will be picked up from the pipelineServiceClient to use/ignore SSL when
  * connecting to the OpenMetadata server.
@@ -3290,6 +3399,16 @@ export interface Config {
     sslKey?: string;
 }
 
+/**
+ * Surfaces left out of the analysis.
+ */
+export interface Surfaces {
+    /**
+     * Excluded surfaces.
+     */
+    excluded?: string[];
+}
+
 export enum Templates {
     Collate = "collate",
     Openmetadata = "openmetadata",
@@ -3311,4 +3430,37 @@ export enum VerifySSL {
     Ignore = "ignore",
     NoSSL = "no-ssl",
     Validate = "validate",
+}
+
+/**
+ * Ranking weights.
+ *
+ * Ranking weights. The ranking uses users, accuracy, readiness and effort; tokens and speed
+ * stay 0 and hidden until those figures exist.
+ */
+export interface Weights {
+    /**
+     * Weight of accuracy gain.
+     */
+    accuracy?: number;
+    /**
+     * Weight of effort.
+     */
+    effort?: number;
+    /**
+     * Weight of readiness gain.
+     */
+    readiness?: number;
+    /**
+     * Weight of speed. Not used in v1.
+     */
+    speed?: number;
+    /**
+     * Weight of token savings. Not used in v1.
+     */
+    tokens?: number;
+    /**
+     * Weight of users helped.
+     */
+    users?: number;
 }

@@ -77,17 +77,17 @@
     <!-- Version of com.fasterxml.jackson:jackson-bom. Since 2.20 jackson-annotations is
          versioned without a patch digit (2.23), unlike core/databind (2.23.0), so it is
          managed only through the BOM below and must never take this property. -->
-    <jackson.version>2.23.0</jackson.version>
+    <jackson.version>2.23.1</jackson.version>
     <!-- fabric8 serializes with Jackson 3 (tools-jackson.version), not jackson.version. Only the
          k8s operator uses it, through the Java Operator SDK, so move it together with
          java-operator-sdk.version in openmetadata-k8s-operator/pom.xml
          (ADR:2026-11-30-omjob-status-carries-only-the-fields-the-chart-crd-declares). -->
     <fabric8.version>8.0.0</fabric8.version>
-    <tools-jackson.version>3.3.0</tools-jackson.version>
-    <plexus-utils.version>4.2.0</plexus-utils.version>
+    <tools-jackson.version>3.3.1</tools-jackson.version>
+    <plexus-utils.version>4.3.0</plexus-utils.version>
     <!-- Single source for the AWS SDK v2 BOM version, consumed by the root BOM
          import below and by openmetadata-service's BOM import. -->
-    <awssdk.version>2.59.10</awssdk.version>
+    <awssdk.version>2.60.4</awssdk.version>
     <dropwizard.version>5.0.2</dropwizard.version>
     <dropwizard-jdbi3.version>5.0.2</dropwizard-jdbi3.version>
     <diffMatch.version>1.0</diffMatch.version>
@@ -97,7 +97,7 @@
     <jakarta.servlet-api.version>6.1.0</jakarta.servlet-api.version>
     <maven-dependency-plugin.version>3.11.0</maven-dependency-plugin.version>
     <maven-jar-plugin.version>3.5.1</maven-jar-plugin.version>
-    <maven-surefire.version>3.6.1</maven-surefire.version>
+    <maven-surefire.version>3.7.0</maven-surefire.version>
     <maven-javadoc-plugin.version>3.12.0</maven-javadoc-plugin.version>
     <maven-source-plugin.version>3.4.0</maven-source-plugin.version>
     <jakarta.version>3.0.2</jakarta.version>
@@ -119,7 +119,7 @@
          getTypeParameters().get(0) throws. Fixed on upstream master, not yet released. -->
     <jsonschema2pojo.version>1.3.2</jsonschema2pojo.version>
     <lombok.version>1.18.48</lombok.version>
-    <tomcat-jdbc.version>11.0.29</tomcat-jdbc.version>
+    <tomcat-jdbc.version>11.0.30</tomcat-jdbc.version>
     <hikaricp.version>7.1.0</hikaricp.version>
     <!-- CVE-2026-15687: Directory Traversal in copyDirectoryFromPod, vulnerable [,25.0.1).
          Lives at the root because two modules consume it — openmetadata-service and
@@ -130,12 +130,12 @@
     <httpasyncclient.version>4.1.5</httpasyncclient.version>
     <openapiswagger.version>2.2.56</openapiswagger.version>
     <httpclient.version>4.5.14</httpclient.version>
-    <spring.version>7.1.0</spring.version>
+    <spring.version>7.1.1</spring.version>
     <log4j.version>2.26.1</log4j.version>
     <org.junit.jupiter.version>5.11.4</org.junit.jupiter.version>
     <org.junit.platform.version>1.11.4</org.junit.platform.version>
     <dropwizard-health.version>5.0.0</dropwizard-health.version>
-    <handlebars.version>4.5.8</handlebars.version>
+    <handlebars.version>4.6.1</handlebars.version>
     <fernet.version>1.5.0</fernet.version>
     <antlr.version>4.13.2</antlr.version>
     <!-- Apache Jena RDF client libraries. Pinned project-wide so
@@ -196,16 +196,17 @@
     <simplejavamail.version>8.12.6</simplejavamail.version>
     <dropwizardkafka.version>1.8.0</dropwizardkafka.version>
     <maven-release-plugin.version>3.3.1</maven-release-plugin.version>
-    <unboundsdk.version>7.0.6</unboundsdk.version>
+    <unboundsdk.version>7.0.7</unboundsdk.version>
     <dropwizard-web.version>3.0.1</dropwizard-web.version>
     <snakeyaml.version>2.7</snakeyaml.version>
     <woodstox.version>5.4.0</woodstox.version>
     <slack.version>1.29.2</slack.version>
-    <spotless.version>2.41.1</spotless.version>
+    <spotless.version>3.12.0</spotless.version>
+    <google-java-format.version>1.18.1</google-java-format.version>
     <picocli.version>4.7.7</picocli.version>
     <!-- CVE-2026-70410: unsafe reflection in AvaticaUtils#instantiatePlugin, fixed in 1.29.0.
          Pulled transitively via calcite-core; 1.42.0 (latest) still declares 1.28.0. -->
-    <avatica.version>1.29.0</avatica.version>
+    <avatica.version>1.30.0</avatica.version>
     <!-- 1.5.38 clears CVE-2026-13006 (code execution via Janino conditional config, fixed in 1.5.37).
          Do not move to 1.6.x yet: it removed PatternLayout.DEFAULT_CONVERTER_MAP, which Dropwizard's
          LogbackAccessRequestLayout (5.0.0 through 5.0.2) reads in its static initializer, so text
@@ -216,7 +217,7 @@
     <everit.version>1.14.6</everit.version>
     <!-- 12.1.14 clears CVE-2026-19863 (jetty-security) and CVE-2026-76184, CVE-2026-77711,
          CVE-2026-19864 (jetty-client), all fixed in 12.1.13. -->
-    <jetty.version>12.1.15</jetty.version>
+    <jetty.version>12.1.16</jetty.version>
     <jakarta-el.version>5.0.0-M1</jakarta-el.version>
     <mcp-sdk.version>2.2.1</mcp-sdk.version>
     <lettuce.version>6.7.1.RELEASE</lettuce.version>
@@ -631,7 +632,7 @@
       <dependency>
         <groupId>jakarta.xml.bind</groupId>
         <artifactId>jakarta.xml.bind-api</artifactId>
-        <version>4.0.5</version>
+        <version>4.0.6</version>
       </dependency>
 
       <dependency>
@@ -826,7 +827,7 @@
       <dependency>
         <groupId>io.netty</groupId>
         <artifactId>netty-bom</artifactId>
-        <version>4.2.21.Final</version>
+        <version>4.2.22.Final</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
@@ -910,7 +911,7 @@
       <dependency>
         <groupId>org.apache.httpcomponents.client5</groupId>
         <artifactId>httpclient5</artifactId>
-        <version>5.6.5</version>
+        <version>5.6.6</version>
       </dependency>
       <dependency>
         <groupId>org.apache.commons</groupId>
@@ -944,7 +945,8 @@
         <version>1.87</version>
       </dependency>
       <!-- Force patched tools.jackson 3.x (jsonschema2pojo-core pulls 3.0.2 transitively).
-           3.1.8 clears CVE-2026-89425, CVE-2026-91777 and CVE-2026-110879.
+           3.1.8 clears CVE-2026-89425, CVE-2026-91777 and CVE-2026-110879; 3.3.1 clears
+           CVE-2026-142546, CVE-2026-142547 and CVE-2026-150521.
            jsonschema2pojo-core is scope=provided so none of this reaches the runtime
            classpath, but Snyk's Maven scanner walks the provided tree. -->
       <dependency>
@@ -1192,6 +1194,7 @@
                 <include>src/test/java/**/*.java</include>
               </includes>
               <googleJavaFormat>
+                <version>${google-java-format.version}</version>
                 <style>GOOGLE</style>
                 <reflowLongStrings>false</reflowLongStrings>
                 <formatJavadoc>false</formatJavadoc>
@@ -1343,7 +1346,7 @@
       <plugin>
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>versions-maven-plugin</artifactId>
-        <version>2.25.3</version>
+        <version>2.26.0</version>
         <configuration>
           <generateBackupPoms>false</generateBackupPoms>
         </configuration>

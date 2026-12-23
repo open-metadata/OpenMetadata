@@ -17,6 +17,7 @@ import static org.openmetadata.service.exception.CatalogExceptionMessage.entityN
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import org.openmetadata.schema.EntityInterface;
@@ -43,7 +44,7 @@ import org.openmetadata.service.util.EntityUtil.RelationIncludes;
  * so for an admin a reference, also read from the database, is the cheaper read. Both branches
  * still call the authorizer, so a wrong admin answer can only cost a read, never skip a check.
  */
-final class LineageEdgeAccess {
+public final class LineageEdgeAccess {
 
   /** One end as a route names it: its type, its name and whether a deleted end counts. */
   record LineageEnd(String entityType, String fullyQualifiedName, Include include) {}
@@ -91,6 +92,30 @@ final class LineageEdgeAccess {
     ResolvedEnd resolved = resolve(end, isAdmin.test(securityContext));
     authorize(securityContext, resolved, operation);
     return resolved.reference();
+  }
+
+  public static void authorizeReference(
+      Authorizer authorizer,
+      SecurityContext context,
+      EntityReference reference,
+      MetadataOperation operation) {
+    authorizer.authorize(
+        context,
+        new OperationContext(reference.getType(), operation),
+        new ResourceContext<>(reference.getType(), reference.getId(), reference.getName()));
+  }
+
+  /**
+   * Used under the repository's edge lock. A newly linked pipeline needs visibility because the
+   * edge copies its details into the downstream asset's search document.
+   */
+  public static Consumer<EntityReference> pipelineCheck(
+      Authorizer authorizer, SecurityContext context) {
+    return pipeline -> {
+      if (pipeline != null) {
+        authorizeReference(authorizer, context, pipeline, MetadataOperation.VIEW_BASIC);
+      }
+    };
   }
 
   private ResolvedEnd resolve(LineageEnd end, boolean admin) {

@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.HttpUrl;
@@ -76,6 +77,24 @@ public class OpenMetadataHttpClient implements HttpClient {
       return SHARED_OBJECT_MAPPER.readValue(responseString, responseType);
     } catch (IOException e) {
       throw new OpenMetadataException("Failed to parse response: " + e.getMessage(), e);
+    }
+  }
+
+  private void applyDynamicHeaders(final Request.Builder requestBuilder) {
+    for (final Supplier<Map<String, String>> provider : config.getHeaderProviders()) {
+      final Map<String, String> dynamicHeaders = provider.get();
+      if (dynamicHeaders != null) {
+        applyHeaderEntries(requestBuilder, dynamicHeaders);
+      }
+    }
+  }
+
+  private static void applyHeaderEntries(
+      final Request.Builder requestBuilder, final Map<String, String> headers) {
+    for (final Map.Entry<String, String> entry : headers.entrySet()) {
+      if (entry.getKey() != null && entry.getValue() != null) {
+        requestBuilder.header(entry.getKey(), entry.getValue());
+      }
     }
   }
 
@@ -236,6 +255,8 @@ public class OpenMetadataHttpClient implements HttpClient {
     for (Map.Entry<String, String> entry : config.getHeaders().entrySet()) {
       requestBuilder.addHeader(entry.getKey(), entry.getValue());
     }
+
+    applyDynamicHeaders(requestBuilder);
 
     // Add authorization header
     if (config.getAccessToken() != null) {

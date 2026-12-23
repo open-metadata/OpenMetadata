@@ -13,15 +13,18 @@
 
 package org.openmetadata.service.security.jwt;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.NotEmpty;
 import lombok.Getter;
 import lombok.Setter;
 
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public class JWKSKey {
   @NotEmpty @Getter @Setter private String kty;
   @NotEmpty @Getter @Setter private String kid;
-  @NotEmpty @Getter @Setter private String n;
-  @NotEmpty @Getter @Setter private String e;
+  @Getter @Setter private String n;
+  @Getter @Setter private String e;
+  @Getter @Setter private String pub;
   @NotEmpty @Getter @Setter private String alg = "RS256";
   @NotEmpty @Getter @Setter private String use = "sig";
 }

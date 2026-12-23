@@ -24,6 +24,7 @@ import {
   PageType,
 } from '../../../interface/knowledge-center.interface';
 import { many, uid } from '../fixtures/entities';
+import { servePages as serveContextCenter } from '../fixtures/knowledgePages';
 import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { currentUrl } from '../renderWithApp';
@@ -146,7 +147,8 @@ describe('Landing page Context Center', suiteTimeout(150_000), () => {
     'opens an article from its row',
     async () => {
       await openWithPages(PAGES);
-      serveArticlesPage();
+      // The article route reads the page by name, unlike the footer's list.
+      const server = serveContextCenter(PAGES);
 
       await userEvent.click(
         widget().getByTestId(`context-page-open-${PAGES[1].id}`)
@@ -155,6 +157,12 @@ describe('Landing page Context Center', suiteTimeout(150_000), () => {
       await arrivesAt(
         `/context-center/articles/${PAGES[1].fullyQualifiedName}`
       );
+
+      await expect
+        .poll(() => server.reads.map((url) => url.pathname))
+        .toContain(
+          `/api/v1/contextCenter/pages/name/${PAGES[1].fullyQualifiedName}`
+        );
     },
     scaled(90_000)
   );

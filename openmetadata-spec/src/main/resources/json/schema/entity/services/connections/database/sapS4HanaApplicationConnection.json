@@ -1,0 +1,72 @@
+{
+  "$id": "https://open-metadata.org/schema/entity/services/connections/database/sapS4HanaApplicationConnection.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SapS4HanaApplicationConnection",
+  "description": "Logical business entities exposed by SAP S/4HANA OData services over HTTPS.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.services.connections.database.SapS4HanaApplicationConnection",
+  "definitions": {
+    "sapS4HanaApplicationType": {
+      "description": "SAP S/4HANA service type",
+      "type": "string",
+      "enum": [
+        "SapS4HanaApplication"
+      ],
+      "default": "SapS4HanaApplication"
+    }
+  },
+  "properties": {
+    "type": {
+      "title": "Service Type",
+      "description": "Service Type",
+      "$ref": "#/definitions/sapS4HanaApplicationType",
+      "default": "SapS4HanaApplication"
+    },
+    "hostPort": {
+      "expose": true,
+      "title": "Host and Port",
+      "description": "Base URL of the SAP S/4HANA instance (e.g. https://s4hana.example.com).",
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://"
+    },
+    "authType": {
+      "title": "Authentication Type",
+      "description": "Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for SAP S/4HANA Cloud.",
+      "oneOf": [
+        {
+          "$ref": "../dashboard/sapS4Hana/basicAuth.json"
+        },
+        {
+          "$ref": "../dashboard/sapS4Hana/oAuthCredentials.json"
+        }
+      ]
+    },
+    "clientNumber": {
+      "title": "Client Number",
+      "description": "SAP client number (Mandant), typically a 3-digit string (e.g. '100').",
+      "type": "string",
+      "default": "100",
+      "pattern": "^[0-9]{3}$"
+    },
+    "supportsMetadataExtraction": {
+      "title": "Supports Metadata Extraction",
+      "$ref": "../connectionBasicType.json#/definitions/supportsMetadataExtraction"
+    },
+    "services": {
+      "title": "OData Services",
+      "description": "Approved service names or absolute paths on the SAP host. Omit to discover services through the SAP Gateway catalog.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "hostPort",
+    "authType"
+  ]
+}

@@ -66,7 +66,7 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../../utils/EntitySearchUtils';
-import { getColumnSorter } from '../../../utils/EntitySortUtils';
+import { columnSorter } from '../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getEntityDetailsUrl } from '../../../utils/RouterUtils';
 import { makeData } from '../../../utils/SearchIndexUtils';
@@ -304,7 +304,7 @@ const SearchIndexFieldsTable = ({
         key: TABLE_COLUMNS_KEYS.NAME,
         width: 220,
         fixed: 'left',
-        sorter: getColumnSorter<SearchIndexField, 'name'>('name'),
+        sorter: columnSorter,
         className: 'cursor-pointer',
         onCell: (record: SearchIndexField) => ({
           onClick: (event: React.MouseEvent) => handleFieldClick(record, event),

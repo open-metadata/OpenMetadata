@@ -22,6 +22,7 @@ import {
   MEMORIES_API,
   navigateToArticle,
   navigateToDashboard,
+  openUploadModal,
   parseResponseJson,
   recordMemoryOutcomes,
   uploadDocument,
@@ -395,10 +396,8 @@ test.describe('Context Center - Dashboard', () => {
 
         await navigateToDashboard(page);
 
-        await page.getByRole('button', { name: /upload file/i }).click();
-
+        await openUploadModal(page);
         const modal = page.getByRole('dialog', { name: /upload documents/i });
-        await expect(modal).toBeVisible();
 
         const fileName = `cc-dashboard-upload-${uuid()}.txt`;
         const fileInput = page.getByTestId('file-upload-input');

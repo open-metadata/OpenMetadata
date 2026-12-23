@@ -18,6 +18,11 @@ import { differenceBy } from 'lodash';
 import { FC, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DOCUMENT_LINKABLE_ASSET_QUERY_FILTER } from '../../../constants/ContextCenter.constants';
+import {
+  OWNERS_CONTENT_CLASS_NAME,
+  OWNERS_HEADER_CLASS_NAME,
+  OWNERS_SECTION_CLASS_NAME,
+} from '../../../constants/EntitySummaryPanelUtils.constant';
 import { EntityType } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { ContextFile } from '../../../generated/entity/data/contextFile';
@@ -179,8 +184,8 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
     <>
       <Card className="tw:shrink-0" data-testid="document-governance-card">
         <Box className="tw:py-4" direction="col" gap={4}>
-          <div className="owners-section">
-            <div className="owners-header">
+          <div className={OWNERS_SECTION_CLASS_NAME}>
+            <div className={OWNERS_HEADER_CLASS_NAME}>
               <Typography size="text-xs" weight="semibold">
                 {t('label.owner-plural')}
               </Typography>
@@ -197,7 +202,7 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
                 />
               )}
             </div>
-            <div className="owners-content">
+            <div className={OWNERS_CONTENT_CLASS_NAME}>
               <Owner
                 hasPermission={canEditOwners}
                 isCompactView={false}

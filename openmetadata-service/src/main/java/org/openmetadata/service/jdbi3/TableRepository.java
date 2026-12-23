@@ -57,7 +57,6 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -1425,26 +1424,21 @@ public class TableRepository extends EntityRepository<Table> {
     return table;
   }
 
-  // Takes out of the data model each glossary term that is not Approved and that it newly applies
-  // to the table or a matching stored column, to be kept as pending.
+  // An unresolved model column can still contribute labels through the stored data model.
   private List<HeldTerm> holdUnapprovedModelTerms(Table table, DataModel dataModel) {
-    Map<String, Set<String>> held =
+    final Map<String, List<TagLabel>> stored = glossaryTagsByTarget(table);
+    // Unresolved annotations have no stored target that could already carry the term.
+    stored.remove(null);
+    final Map<String, Set<String>> held =
         ApprovedGlossaryTermGuard.heldTermHashesByTarget(
-            modelTagsByTarget(table, dataModel), glossaryTagsByTarget(table));
+            modelTagsByTarget(table, dataModel), stored);
     List<HeldTerm> heldTerms = new ArrayList<>();
     if (!held.isEmpty()) {
       dataModel.setTags(
           takeHeld(heldTerms, table.getFullyQualifiedName(), dataModel.getTags(), held));
       for (Column modelColumn : listOrEmpty(dataModel.getColumns())) {
-        storedColumn(table, modelColumn)
-            .ifPresent(
-                column ->
-                    modelColumn.setTags(
-                        takeHeld(
-                            heldTerms,
-                            column.getFullyQualifiedName(),
-                            modelColumn.getTags(),
-                            held)));
+        final String target = modelColumnTargetFqn(table, modelColumn);
+        modelColumn.setTags(takeHeld(heldTerms, target, modelColumn.getTags(), held));
       }
     }
     return heldTerms;
@@ -1453,27 +1447,46 @@ public class TableRepository extends EntityRepository<Table> {
   private static List<TagLabel> takeHeld(
       List<HeldTerm> heldTerms, String target, List<TagLabel> tags, Map<String, Set<String>> held) {
     List<TagLabel> remaining = new ArrayList<>(listOrEmpty(tags));
-    ApprovedGlossaryTermGuard.takeTerms(remaining, held.get(target))
-        .forEach(label -> heldTerms.add(new HeldTerm(target, label)));
+    final List<TagLabel> taken = ApprovedGlossaryTermGuard.takeTerms(remaining, held.get(target));
+    if (target != null) {
+      taken.forEach(label -> heldTerms.add(new HeldTerm(target, label)));
+    }
     return tags == null && remaining.isEmpty() ? null : remaining;
   }
 
+  // ADR:2026-12-17-a-column-update-reserves-exact-names-before-case-only-renames
   private static Optional<Column> storedColumn(Table table, Column modelColumn) {
-    return listOrEmpty(table.getColumns()).stream()
-        .filter(column -> EntityUtil.columnNameMatch.test(column, modelColumn))
-        .findAny();
+    final List<Column> columns = listOrEmpty(table.getColumns());
+    final Optional<Column> exact =
+        columns.stream()
+            .filter(column -> column.getName().equals(modelColumn.getName()))
+            .findFirst();
+    return exact.or(
+        () -> {
+          final List<Column> candidates =
+              columns.stream()
+                  .filter(column -> EntityUtil.columnNameMatch.test(column, modelColumn))
+                  .limit(2)
+                  .toList();
+          return candidates.size() == 1 ? Optional.of(candidates.getFirst()) : Optional.empty();
+        });
   }
 
-  // The labels a data model applies, keyed by the table or matching stored column they land on.
+  private static String modelColumnTargetFqn(Table table, Column modelColumn) {
+    return storedColumn(table, modelColumn).map(Column::getFullyQualifiedName).orElse(null);
+  }
+
+  // Group unresolved labels under null so the same approval check covers them in one batch.
   private static Map<String, List<TagLabel>> modelTagsByTarget(Table table, DataModel dataModel) {
     Map<String, List<TagLabel>> tagsByTarget = new HashMap<>();
-    tagsByTarget.put(table.getFullyQualifiedName(), listOrEmpty(dataModel.getTags()));
+    tagsByTarget.put(
+        table.getFullyQualifiedName(), new ArrayList<>(listOrEmpty(dataModel.getTags())));
     for (Column modelColumn : listOrEmpty(dataModel.getColumns())) {
-      storedColumn(table, modelColumn)
-          .ifPresent(
-              column ->
-                  tagsByTarget.put(
-                      column.getFullyQualifiedName(), listOrEmpty(modelColumn.getTags())));
+      final List<TagLabel> tags = listOrEmpty(modelColumn.getTags());
+      if (!tags.isEmpty()) {
+        final String target = modelColumnTargetFqn(table, modelColumn);
+        tagsByTarget.computeIfAbsent(target, ignored -> new ArrayList<>()).addAll(tags);
+      }
     }
     return tagsByTarget;
   }
@@ -1534,14 +1547,9 @@ public class TableRepository extends EntityRepository<Table> {
     table.setTags(mergedTableTags);
     applyTags(table);
 
-    // Carry forward the column description from the model to table columns, if empty
     List<String> updatedColumnFqns = new ArrayList<>();
     for (Column modelColumn : listOrEmpty(dataModel.getColumns())) {
-      Column stored =
-          table.getColumns().stream()
-              .filter(c -> EntityUtil.columnNameMatch.test(c, modelColumn))
-              .findAny()
-              .orElse(null);
+      Column stored = storedColumn(table, modelColumn).orElse(null);
       if (stored == null) {
         continue;
       }
@@ -2579,7 +2587,7 @@ public class TableRepository extends EntityRepository<Table> {
       throw new EntitySpecViolationException("Table not found: " + toParent);
     }
     try {
-      validateColumn(toTable, getColumnName(column));
+      validateColumn(toTable, FullyQualifiedName.unquoteName(getColumnName(column)));
     } catch (IllegalArgumentException e) {
       throw new IllegalArgumentException(e.getMessage() + " in table " + toParent, e);
     }
@@ -2826,7 +2834,7 @@ public class TableRepository extends EntityRepository<Table> {
           .filter(
               fqn -> updated.getFullyQualifiedName().equals(FullyQualifiedName.getParentFQN(fqn)))
           .map(FullyQualifiedName::getColumnName)
-          .filter(name -> !remaining.contains(name.toLowerCase()))
+          .filter(name -> !remaining.contains(FullyQualifiedName.unquoteName(name).toLowerCase()))
           .collect(Collectors.toSet());
     }
 
@@ -3296,7 +3304,12 @@ public class TableRepository extends EntityRepository<Table> {
       List<EntityReference> piiOwners,
       Authorizer authorizer,
       SecurityContext securityContext) {
-
+    boolean isColumnSpecificSort = ColumnSortOrder.isColumnSpecific(sortBy);
+    if (isColumnSpecificSort && !nullOrEmpty(table.getColumns())) {
+      Map<String, Double> profileValues =
+          profileSortValues(table, sortBy, piiOwners, authorizer, securityContext);
+      table.getColumns().sort(ColumnSortOrder.comparator(sortBy, sortOrder, profileValues));
+    }
     ResultList<FieldInterface> page =
         new ChildFieldPageReader(this, ChildFieldResolver.specFor(Entity.TABLE))
             .read(
@@ -3304,7 +3317,7 @@ public class TableRepository extends EntityRepository<Table> {
                 limit,
                 offset,
                 fieldsParam,
-                sortBy,
+                isColumnSpecificSort ? null : sortBy,
                 sortOrder,
                 (parent, columns, requestedFields) ->
                     enrichColumnPage(
@@ -3359,6 +3372,33 @@ public class TableRepository extends EntityRepository<Table> {
         ? PIIMasker.getTableProfile(piiOwners, columns, authorizer, securityContext)
         : PIIMasker.getTableProfile(
             table.getFullyQualifiedName(), columns, authorizer, securityContext);
+  }
+
+  /**
+   * Each top-level column's value for a profile-metric sort, by FQN, read from its latest profile
+   * after this caller's PII masking: a masked column sorts as one with no profile, so its position
+   * reveals nothing. Works on copies, so neither the profiles nor the tags masking hydrates reach
+   * the response.
+   */
+  private Map<String, Double> profileSortValues(
+      Table table,
+      String sortBy,
+      List<EntityReference> piiOwners,
+      Authorizer authorizer,
+      SecurityContext securityContext) {
+    Map<String, Double> values = new HashMap<>();
+    if (ColumnSortOrder.isProfileMetric(sortBy) && !nullOrEmpty(table.getColumns())) {
+      List<Column> copies = JsonUtils.deepCopyList(table.getColumns(), Column.class);
+      addMaskedProfile(table, copies, "profile", piiOwners, authorizer, securityContext)
+          .forEach(
+              column -> {
+                Double value = ColumnSortOrder.profileMetric(sortBy, column.getProfile());
+                if (value != null) {
+                  values.put(column.getFullyQualifiedName(), value);
+                }
+              });
+    }
+    return values;
   }
 
   /** Narrows a generic child page back to the Column-typed result this API has always returned. */
@@ -3725,7 +3765,9 @@ public class TableRepository extends EntityRepository<Table> {
 
     List<Column> matchingTree =
         pruneColumnsToMatches(allColumns, searchTerm, columnFilter, tagsByHash);
-    matchingTree.sort(columnComparator(sortBy, sortOrder));
+    Map<String, Double> profileValues =
+        profileSortValues(table, sortBy, null, authorizer, securityContext);
+    matchingTree.sort(ColumnSortOrder.comparator(sortBy, sortOrder, profileValues));
 
     int total = matchingTree.size();
     int startIndex = Math.min(offset, total);
@@ -3806,8 +3848,7 @@ public class TableRepository extends EntityRepository<Table> {
     return matchesQuery && matchesTags && matchesDescription;
   }
 
-  // Blank counts as missing, as in the hasDescription check of
-  // ColumnMetadataGrouper.calculateGroupStatus: a description of only whitespace documents nothing.
+  // Blank counts as missing: a description of only whitespace documents nothing.
   // ADR:2026-12-10-column-search-filters-on-the-description-with-a-three-way-hasdescription
   private static boolean hasDescription(Column column) {
     return !nullOrEmpty(column.getDescription()) && !column.getDescription().isBlank();
@@ -3824,23 +3865,6 @@ public class TableRepository extends EntityRepository<Table> {
 
   // The UI mirrors this order to find a deep-linked column's page (getColumnPageForFqn); change
   // both together. ADR:2026-11-24-column-deep-link-page-mirrors-server-column-sort
-  private Comparator<Column> columnComparator(String sortBy, String sortOrder) {
-    Comparator<Column> comparator;
-    if ("ordinalPosition".equals(sortBy)) {
-      comparator =
-          Comparator.comparing(
-              Column::getOrdinalPosition, Comparator.nullsLast(Comparator.naturalOrder()));
-    } else {
-      comparator =
-          Comparator.comparing(
-              Column::getName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
-    }
-    if ("desc".equalsIgnoreCase(sortOrder)) {
-      comparator = comparator.reversed();
-    }
-    return comparator;
-  }
-
   /**
    * Column-level filters. {@code tagFQNs}, {@code glossaryTermFQNs} and {@code hasDescription}
    * mirror the independent column filters in the UI. Values within each tag group are OR-ed; the
@@ -3973,16 +3997,18 @@ public class TableRepository extends EntityRepository<Table> {
     String docJson = JsonUtils.pojoToJson(doc);
 
     // Use getIndexOrAliasName to get the correct index name with prefix
-    String indexName =
-        searchRepository.routeToStagedIfActive(
+    List<String> indexNames =
+        searchRepository.writeIndexesFor(
             searchRepository.getIndexOrAliasName("pipeline_status_search_index"));
-    searchRepository.getSearchClient().createEntity(indexName, docId, docJson);
+    for (String indexName : indexNames) {
+      searchRepository.getSearchClient().createEntity(indexName, docId, docJson);
+    }
 
     LOG.debug(
-        "Indexed pipeline status for table {} and pipeline {} to index {} with doc ID {}",
+        "Indexed pipeline status for table {} and pipeline {} to {} with doc ID {}",
         table.getFullyQualifiedName(),
         pipelineFqn,
-        indexName,
+        indexNames,
         docId);
   }
 }

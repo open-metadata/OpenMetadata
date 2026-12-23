@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ch.qos.logback.classic.Logger;
@@ -29,6 +30,7 @@ import java.net.ServerSocket;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -36,6 +38,8 @@ import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -46,9 +50,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.service.exception.CatalogGenericExceptionMapper;
 import org.openmetadata.service.rdf.RdfWriteMode;
 import org.openmetadata.service.rdf.inference.InferenceDirtyMarker;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.slf4j.LoggerFactory;
 
 /**
@@ -308,6 +319,90 @@ class JenaFusekiDatasetAdminTest {
       logger.detachAppender(appender);
       appender.stop();
       release.close();
+    }
+  }
+
+  /**
+   * With Knowledge Graph enforcement on and no policy filter, every non-admin caller is refused
+   * before a query reaches the store, with a message that does not describe the deployment; an
+   * administrator's reads are not filtered and still run.
+   */
+  @Test
+  void scopedReadsFailClosedWithoutThePolicyFilterForUsersBotsAndImpersonatedUsers() {
+    final Map<String, SubjectContext> callers =
+        Map.of(
+            "ordinary user", subject("alice", false, false, null),
+            "bot", subject("ingestion-bot", false, true, null),
+            "impersonated user", subject("alice", false, false, "ingestion-bot"));
+    try (JenaFusekiStorage storage = storage();
+        MockedStatic<PolicyEnforcement> enforcement =
+            PolicyEnforcementStubs.enforcing(PolicyEnforcement.Surface.KNOWLEDGE_GRAPH)) {
+      callers.forEach(
+          (name, caller) -> {
+            requests.clear();
+            final RdfPolicyFilterUnavailableException refusal =
+                assertThrows(
+                    RdfPolicyFilterUnavailableException.class,
+                    () ->
+                        storage.executeSparqlQuery(SELECT_ALL, "json", AccessScope.forUser(caller)),
+                    name);
+            assertEquals(RdfPolicyFilterUnavailableException.CALLER_MESSAGE, refusal.getMessage());
+            assertFalse(refusal.getMessage().contains(FusekiWriteCapabilities.POLICY_AST), name);
+            assertFalse(refusal.getMessage().contains("openmetadata/fuseki"), name);
+            assertEquals(
+                503, new CatalogGenericExceptionMapper().toResponse(refusal).getStatus(), name);
+            assertTrue(
+                requests.stream().allMatch(request -> request.startsWith("OPTIONS ")),
+                name + " sent " + requests);
+          });
+
+      assertDoesNotThrow(
+          () ->
+              storage.executeSparqlQuery(
+                  SELECT_ALL, "json", AccessScope.forUser(subject("admin", true, false, null))));
+    }
+  }
+
+  private static final String SELECT_ALL = "SELECT * WHERE { ?s ?p ?o }";
+
+  private static SubjectContext subject(
+      final String name, final boolean admin, final boolean bot, final String impersonatedBy) {
+    return new SubjectContext(
+        new User().withName(name).withIsAdmin(admin).withIsBot(bot), impersonatedBy);
+  }
+
+  @Test
+  void policyFilterProbeWorksWithoutWriteExtensionsAndCanRefreshAfterAnUpgrade() {
+    optionsHeaders = Map.of(FusekiWriteCapabilities.REQUEST_ID, "1");
+    try (JenaFusekiStorage storage = storage()) {
+      assertFalse(storage.supportsPolicyAst());
+
+      optionsHeaders = Map.of(FusekiWriteCapabilities.POLICY_AST, "1");
+      assertTrue(storage.refreshPolicyAstSupport());
+      assertTrue(storage.supportsPolicyAst());
+    }
+  }
+
+  @Test
+  void interactiveCapabilityProbeTimesOutWhileTheStoreIsStalled() {
+    final CountDownLatch release = new CountDownLatch(1);
+    try (JenaFusekiStorage storage = storage()) {
+      bodyForPath =
+          (method, path) -> {
+            if (method.equals("OPTIONS")) {
+              try {
+                release.await(15, TimeUnit.SECONDS);
+              } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+              }
+            }
+            return "";
+          };
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(7),
+          () -> assertThrows(IllegalStateException.class, storage::refreshPolicyAstSupport));
+    } finally {
+      release.countDown();
     }
   }
 

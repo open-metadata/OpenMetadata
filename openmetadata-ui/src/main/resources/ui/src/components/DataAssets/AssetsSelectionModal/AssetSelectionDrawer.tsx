@@ -55,13 +55,20 @@ export const AssetSelectionDrawer = ({
     onCancel,
   });
 
+  // Closing while a saved change waits to be indexed would skip the page's refresh.
+  const handleCancel = useCallback(() => {
+    if (!state.isRefreshPending) {
+      onCancel();
+    }
+  }, [onCancel, state.isRefreshPending]);
+
   const handleOpenChange = useCallback(
     (isOpen: boolean) => {
       if (!isOpen) {
-        onCancel();
+        handleCancel();
       }
     },
-    [onCancel]
+    [handleCancel]
   );
 
   return (
@@ -73,7 +80,7 @@ export const AssetSelectionDrawer = ({
       isOpen={open}
       width={670}
       onOpenChange={handleOpenChange}>
-      <SlideoutMenu.Header data-testid="drawer-header" onClose={onCancel}>
+      <SlideoutMenu.Header data-testid="drawer-header" onClose={handleCancel}>
         <Typography as="h4" data-testid="drawer-heading">
           {title ?? t('label.add-entity', { entity: t('label.asset-plural') })}
         </Typography>
@@ -81,6 +88,7 @@ export const AssetSelectionDrawer = ({
       <SlideoutMenu.Content className="tw:overflow-hidden">
         {open && (
           <AssetSelectionContentBody
+            activeFilter={state.activeFilter}
             aggregations={state.aggregations}
             assetJobResponse={state.assetJobResponse}
             assetsFilter={state.assetsFilter}
@@ -116,9 +124,10 @@ export const AssetSelectionDrawer = ({
           errorCount={state.failedStatus?.failedRequest?.length ?? 0}
           hasAssetJobResponse={!isUndefined(state.assetJobResponse)}
           isLoading={state.isLoading || isUndefined(state.activeEntity)}
+          isRefreshPending={state.isRefreshPending}
           isSaveLoading={state.isSaveLoading}
           selectedCount={state.selectedItems?.size ?? 0}
-          onCancel={onCancel}
+          onCancel={handleCancel}
           onSave={state.onSaveAction}
         />
       </SlideoutMenu.Footer>

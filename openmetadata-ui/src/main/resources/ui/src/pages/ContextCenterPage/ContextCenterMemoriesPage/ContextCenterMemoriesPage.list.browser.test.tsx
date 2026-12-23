@@ -315,6 +315,50 @@ describe('Context Center memories list', suiteTimeout(90_000), () => {
       .toBeVisible();
   });
 
+  test('Updated By asks for updatedBy asc and shows the rows in the order the server returns', async () => {
+    // Its name sorts before "admin", its display name after, so the order
+    // follows the sort key and not the label shown.
+    const earlyUser = {
+      id: uid('0a8f0c1e', 31),
+      name: 'aaa_sort_author',
+      displayName: 'Zed Sort Author',
+      email: 'aaa_sort_author@example.com',
+    };
+    const earlyAuthor = userRef({ user: earlyUser, allowed: [] });
+    const adminLatest = memoryOf('admin_latest', userRef(ADMIN), memoryId(21), {
+      updatedAt: 2,
+    });
+    const earlyUpdated = memoryOf('early_updated', earlyAuthor, memoryId(22), {
+      updatedAt: 1,
+    });
+    const { lists } = serveMemories(ADMIN, {
+      memories: [adminLatest, earlyUpdated],
+      profiles: [earlyUser],
+    });
+
+    await openMemoriesPage(adminLatest);
+
+    expect(shownRows()).toEqual(rowIds([adminLatest, earlyUpdated]));
+    await expect
+      .element(row(earlyUpdated))
+      .toHaveTextContent(earlyAuthor.displayName ?? '');
+
+    await userEvent.click(page.getByRole('button', { name: /^Sort:/ }));
+    await userEvent.click(
+      page.getByRole('menuitemradio', { name: 'Updated By' })
+    );
+
+    await expect.poll(shownRows).toEqual(rowIds([earlyUpdated, adminLatest]));
+
+    const sent = lists[lists.length - 1].searchParams;
+
+    expect(sent.get('sortBy')).toBe('updatedBy');
+    expect(sent.get('sortOrder')).toBe('asc');
+    await expect
+      .element(page.getByRole('button', { name: 'Sort: Updated By' }))
+      .toBeVisible();
+  });
+
   test('opening the page with ?memory= opens that memory', async () => {
     serve();
     serveEntity('contextCenter/memories', SECOND);

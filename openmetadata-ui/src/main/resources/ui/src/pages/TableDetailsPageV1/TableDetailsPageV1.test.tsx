@@ -1147,10 +1147,13 @@ describe('TableDetailsPageV1 data quality indicator', () => {
     await renderPage();
 
     await waitFor(() =>
-      expect(getDataQualityLineage).toHaveBeenCalledWith(expect.any(String), {
-        upstreamDepth: 1,
-        type: EntityType.TABLE,
-      })
+      expect(getDataQualityLineage).toHaveBeenCalledWith(
+        expect.any(String),
+        { upstreamDepth: 1, type: EntityType.TABLE },
+        undefined,
+        undefined,
+        undefined
+      )
     );
 
     expect(getListTestCaseIncidentStatus).not.toHaveBeenCalled();
