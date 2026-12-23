@@ -924,10 +924,10 @@ public class WorkflowHandler {
   private record EndedRuns(Map<String, List<UUID>> openTaskIdsByProcess) {}
 
   /**
-   * Deletes {@code processes} one at a time, each right after its open tasks were read, and records
-   * its run as CANCELLED once it is gone. A process that ended meanwhile is left as it ended. One that
-   * cannot be deleted, such as a process another thread is moving on, stays as it is and does not
-   * stop the others. Returns false when one was left.
+   * Deletes {@code processes} one at a time, each with the trigger that called it and right after its
+   * open tasks were read, and records its run as CANCELLED once it is gone. A process that finished
+   * meanwhile keeps its own end. One that cannot be deleted, such as a process another thread is
+   * moving on, stays as it is and does not stop the others. Returns false when one was left.
    */
   private boolean deleteProcessInstances(
       List<ProcessInstance> processes, String reason, EndedRuns endedRuns) {
@@ -935,11 +935,18 @@ public class WorkflowHandler {
     boolean deleted = true;
     for (ProcessInstance process : processes) {
       try {
-        addOpenTasks(process, endedRuns);
-        runtimeService.deleteProcessInstance(process.getId(), "Workflow definition deleted");
+        // A trigger that committed after the triggers were listed still waits on this process.
+        // Deleting only this one would complete that call, and the trigger would carry on.
+        String topProcessId =
+            Objects.requireNonNullElse(process.getRootProcessInstanceId(), process.getId());
+        addOpenTasks(topProcessId, endedRuns);
+        runtimeService.deleteProcessInstance(topProcessId, "Workflow definition deleted");
         recordRunCancelled(process.getBusinessKey(), reason);
       } catch (FlowableObjectNotFoundException e) {
         LOG.info("Process instance {} ended before it was deleted", process.getId());
+        // A process that finished recorded its own end, which this keeps; one that another delete
+        // removed did not, and its run would stay RUNNING.
+        recordRunCancelled(process.getBusinessKey(), reason);
       } catch (FlowableException e) {
         deleted = false;
         LOG.warn("Could not delete process instance {}: {}", process.getId(), e.getMessage());
@@ -949,26 +956,27 @@ public class WorkflowHandler {
   }
 
   /**
-   * Adds the open tasks of {@code process} to {@code endedRuns}. They are read while the process
-   * exists, as the delete removes what links them, and for the very process deleted next: a run that
-   * commits after an earlier listing would be deleted without its task being closed.
+   * Adds the open tasks of the process, and of those it called, to {@code endedRuns}. They are read
+   * while the process exists, as the delete removes what links them, and for the very process deleted
+   * next: a run that commits after an earlier listing would be deleted without its task being closed.
    */
-  private void addOpenTasks(ProcessInstance process, EndedRuns endedRuns) {
+  private void addOpenTasks(String processInstanceId, EndedRuns endedRuns) {
     // Deleting a trigger deletes the main process it called, which holds the tasks.
     WorkflowTaskCloser taskCloser = workflowTaskCloser();
     Stream.concat(
-            Stream.of(process),
+            Stream.of(processInstanceId),
             processEngine
                 .getRuntimeService()
                 .createProcessInstanceQuery()
-                .superProcessInstanceId(process.getId())
+                .superProcessInstanceId(processInstanceId)
                 .list()
-                .stream())
+                .stream()
+                .map(ProcessInstance::getId))
         .forEach(
-            ended ->
+            endedId ->
                 endedRuns
                     .openTaskIdsByProcess()
-                    .put(ended.getId(), taskCloser.findTaskIds(List.of(ended.getId()))));
+                    .put(endedId, taskCloser.findTaskIds(List.of(endedId))));
   }
 
   // A trigger and the process it called share the run, which goes on while either is left.

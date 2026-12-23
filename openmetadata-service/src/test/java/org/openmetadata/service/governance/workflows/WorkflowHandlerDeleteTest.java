@@ -14,6 +14,7 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.flowable.common.engine.api.FlowableObjectNotFoundException;
 import org.flowable.common.engine.api.FlowableOptimisticLockingException;
 import org.flowable.engine.ManagementService;
 import org.flowable.engine.ProcessEngine;
@@ -52,23 +53,29 @@ class WorkflowHandlerDeleteTest {
   private final RuntimeService runtimeService = mock(RuntimeService.class);
   private final List<ProcessInstance> liveProcesses = new ArrayList<>();
   private final List<WorkflowStatus> recordedEnds = new ArrayList<>();
+  private final List<String> deletedProcessIds = new ArrayList<>();
+  private final ProcessInstance process = mock(ProcessInstance.class);
   private int refusedDeletes;
+  private boolean deletedElsewhere;
   private WorkflowHandler workflowHandler;
 
   @BeforeEach
   void setUp() throws ReflectiveOperationException {
-    ProcessInstance process = mock(ProcessInstance.class);
     when(process.getId()).thenReturn(PROCESS_ID);
     when(process.getBusinessKey()).thenReturn(runId.toString());
     liveProcesses.add(process);
     when(runtimeService.createProcessInstanceQuery()).thenAnswer(ignored -> liveProcessQuery());
     doAnswer(
-            ignored -> {
+            invocation -> {
+              deletedProcessIds.add(invocation.getArgument(0));
               if (refusedDeletes > 0) {
                 refusedDeletes--;
                 throw new FlowableOptimisticLockingException("another thread moved the process on");
               }
               liveProcesses.clear();
+              if (deletedElsewhere) {
+                throw new FlowableObjectNotFoundException("no process instance found");
+              }
               return null;
             })
         .when(runtimeService)
@@ -114,6 +121,29 @@ class WorkflowHandlerDeleteTest {
 
     assertEquals(0, liveProcesses.size(), "processes left running");
     assertEquals(List.of(WorkflowStatus.CANCELLED), recordedEnds);
+  }
+
+  /** A process another delete removed records no end of its own, so its run would stay RUNNING. */
+  @Test
+  void aRunWhoseProcessWasDeletedMeanwhileIsRecordedAsCancelled() {
+    deletedElsewhere = true;
+
+    workflowHandler.deleteWorkflowDefinition(new WorkflowDefinition().withName(WORKFLOW_NAME));
+
+    assertEquals(List.of(WorkflowStatus.CANCELLED), recordedEnds);
+  }
+
+  /**
+   * Deleting a called process on its own completes the call, so its trigger would carry on and
+   * record the run as FINISHED.
+   */
+  @Test
+  void aProcessCalledByATriggerIsDeletedThroughThatTrigger() {
+    when(process.getRootProcessInstanceId()).thenReturn("trigger-1");
+
+    workflowHandler.deleteWorkflowDefinition(new WorkflowDefinition().withName(WORKFLOW_NAME));
+
+    assertEquals(List.of("trigger-1"), deletedProcessIds);
   }
 
   /** Answers from {@link #liveProcesses}; the process has no parent and calls no other. */

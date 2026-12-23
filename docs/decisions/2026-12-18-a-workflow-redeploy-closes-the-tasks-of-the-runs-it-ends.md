@@ -45,7 +45,10 @@ closed, and the held edit it reviewed was never handed back.
 
 - The delete reads a run and its tasks right before it deletes that process, one process at a time.
   The run is recorded as CANCELLED only once no process of it is left, so a run whose process could
-  not be deleted stays running with its task open. A process that ended meanwhile is left as it ended.
+  not be deleted stays running with its task open. A process that finished meanwhile keeps its own end.
+- A main process is deleted through the trigger that called it, also when that trigger committed after
+  the triggers were listed. Deleted on its own, it would complete the call, and the trigger would
+  record the run as FINISHED.
 - A run that commits after its definition's processes were listed makes the foreign key refuse the
   deployment's delete. The delete then lists and ends the processes again, at most 3 times, 200 ms
   apart. It does the same when another thread was working on a process or a job.
