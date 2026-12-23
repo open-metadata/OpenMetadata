@@ -78,7 +78,12 @@ class SQARowSamplerMixin:
             query = self.runner._select_from_sample(*cols)
             query = query.filter(_filter)
 
-        self._inspection_query = compile_literal_sql(query.statement, query.session.get_bind().dialect)
+        bind = query.session.get_bind()
+        self._inspection_query = compile_literal_sql(
+            query.statement,
+            bind.dialect,
+            schema_translate_map=bind.get_execution_options().get("schema_translate_map"),
+        )
 
         rows = query.limit(FAILED_ROW_SAMPLE_SIZE).all()
         return [col.name for col in cols], [list(row) for row in rows]
