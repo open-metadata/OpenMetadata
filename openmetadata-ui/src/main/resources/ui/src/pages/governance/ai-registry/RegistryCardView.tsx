@@ -16,6 +16,8 @@ import {
   Box,
   Card,
   DomainTag,
+  Grid,
+  Typography,
 } from '@openmetadata/ui-core-components';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -25,6 +27,7 @@ import RegistryAssetTitle from './RegistryAssetTitle';
 import { formatReviewCreatedAt, RegistryRow } from './RegistryBrowse.utils';
 import RegistryOwner from './RegistryOwner';
 import {
+  autoFill,
   getRegistryStatusColor,
   REGISTRY_ALERT_VALUES,
   REGISTRY_RISK_LEVELS,
@@ -71,7 +74,10 @@ export default function RegistryCardView({
   };
 
   return (
-    <div className="tw:grid tw:auto-rows-max tw:grid-cols-[repeat(auto-fill,minmax(min(400px,100%),1fr))] tw:content-start tw:gap-4 tw:overflow-y-auto tw:py-5 tw:normal-nums">
+    <Grid
+      className="tw:auto-rows-max tw:content-start tw:overflow-y-auto tw:py-5 tw:normal-nums"
+      gap="4"
+      style={autoFill(400)}>
       {rows.map((row) => {
         const updated = formatReviewCreatedAt(row.updatedAt, i18n.language);
 
@@ -92,11 +98,15 @@ export default function RegistryCardView({
                     )
                   }
                 />
-                <p className="tw:m-0 tw:line-clamp-2 tw:min-h-10 tw:text-sm tw:text-secondary">
+                <Typography
+                  as="div"
+                  className="tw:min-h-10 tw:text-secondary"
+                  ellipsis={{ rows: 2 }}
+                  size="text-sm">
                   {(row.description &&
                     getTextFromHtmlString(row.description)) ||
                     t('label.no-description')}
-                </p>
+                </Typography>
                 <Box
                   align="center"
                   className="tw:min-h-6 tw:text-xs tw:text-tertiary"
@@ -107,26 +117,24 @@ export default function RegistryCardView({
                       <DomainTag key={ref.id} label={getEntityName(ref)} />
                     ))
                   ) : (
-                    <span>
+                    <Typography size="text-xs">
                       {t('label.no-entity', {
                         entity: t('label.domain-lowercase'),
                       })}
-                    </span>
+                    </Typography>
                   )}
                   {facts(row).map(({ key, text, alert }) => (
-                    <span key={key}>
-                      <span aria-hidden className="tw:mx-1 tw:text-quaternary">
+                    <Box align="center" gap={1} key={key}>
+                      <Typography aria-hidden color="quaternary" size="text-xs">
                         ·
-                      </span>
-                      <span
-                        className={
-                          alert
-                            ? 'tw:font-medium tw:text-error-primary'
-                            : undefined
-                        }>
+                      </Typography>
+                      <Typography
+                        color={alert ? 'danger' : undefined}
+                        size="text-xs"
+                        weight={alert ? 'medium' : undefined}>
                         {text}
-                      </span>
-                    </span>
+                      </Typography>
+                    </Box>
                   ))}
                 </Box>
                 <Box
@@ -137,9 +145,9 @@ export default function RegistryCardView({
                   <RegistryOwner owners={row.owners} />
                   <Box align="center" className="tw:shrink-0" gap={2}>
                     {updated && (
-                      <span className="tw:text-quaternary">
+                      <Typography color="quaternary" size="text-xs">
                         {t('message.updated-date', { date: updated })}
-                      </span>
+                      </Typography>
                     )}
                     {reviewAction(row)}
                   </Box>
@@ -149,6 +157,6 @@ export default function RegistryCardView({
           </Card>
         );
       })}
-    </div>
+    </Grid>
   );
 }

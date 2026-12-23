@@ -11,7 +11,13 @@
  *  limitations under the License.
  */
 
-import { Badge, ButtonUtility } from '@openmetadata/ui-core-components';
+import {
+  Badge,
+  Box,
+  ButtonUtility,
+  Card,
+  Typography,
+} from '@openmetadata/ui-core-components';
 import {
   BookOpen01,
   Edit01,
@@ -81,10 +87,10 @@ export default function RegistrySkillFiles({ asset }: { asset: AISkill }) {
 
   if (!files.length) {
     return (
-      <div className="tw:relative tw:min-h-60">
+      <Box className="tw:relative tw:min-h-60">
         <NoDataPlaceholder title={t('message.no-files-yet')} />
         {editButton}
-      </div>
+      </Box>
     );
   }
   const file = files.find((item) => item.path === selectedPath) ?? files[0];
@@ -94,9 +100,13 @@ export default function RegistrySkillFiles({ asset }: { asset: AISkill }) {
     <RegistrySplitView
       header={
         <>
-          <h2 className="tw:m-0 tw:text-sm tw:font-semibold tw:text-primary">
+          <Typography
+            as="h2"
+            className="not-prose tw:m-0"
+            size="text-sm"
+            weight="semibold">
             {t('label.file-plural')}
-          </h2>
+          </Typography>
           <Badge color="gray" size="sm" type="color">
             {files.length}
           </Badge>
@@ -124,12 +134,20 @@ export default function RegistrySkillFiles({ asset }: { asset: AISkill }) {
       subtitle={`${root}/${file.path}`}
       title={splitPath(file.path).name}
       onSelect={setSelectedPath}>
-      <h3 className="tw:m-0 tw:text-sm tw:font-semibold tw:text-primary">
+      <Typography
+        as="h3"
+        className="not-prose tw:m-0"
+        size="text-sm"
+        weight="semibold">
         {t('label.content')}
-      </h3>
-      <pre className="tw:m-0 tw:mt-3 tw:rounded-lg tw:border tw:border-secondary tw:bg-secondary tw:px-3.5 tw:py-3 tw:font-mono tw:text-sm tw:break-words tw:whitespace-pre-wrap tw:text-secondary">
-        {file.content || '—'}
-      </pre>
+      </Typography>
+      <Card className="tw:mt-3" color="secondary" size="sm">
+        <Card.Content>
+          <pre className="tw:m-0 tw:font-mono tw:text-sm tw:break-words tw:whitespace-pre-wrap tw:text-secondary">
+            {file.content || '—'}
+          </pre>
+        </Card.Content>
+      </Card>
     </RegistrySplitView>
   );
 }

@@ -20,6 +20,8 @@ import {
   DataProductTag,
   DomainTag,
   Table,
+  TableCard,
+  Typography,
 } from '@openmetadata/ui-core-components';
 import { ClipboardCheck } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
@@ -34,12 +36,12 @@ import {
   getAIRegistryDetailPath,
   getAIRegistryReviewPath,
 } from '../../../utils/RouterUtils';
+import RegistryBoardView from './RegistryBoardView';
 import {
   formatReviewCreatedAt,
   RegistryRow,
   RegistryView,
 } from './RegistryBrowse.utils';
-import RegistryBoardView from './RegistryBoardView';
 import RegistryCardView from './RegistryCardView';
 import RegistryOwner from './RegistryOwner';
 import {
@@ -128,13 +130,17 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
     }
 
     return (
-      <span className="tw:mt-1 tw:block tw:text-xs tw:font-medium tw:whitespace-nowrap tw:text-tertiary">
+      <Typography
+        className="tw:mt-1 tw:block tw:whitespace-nowrap"
+        color="secondary"
+        size="text-xs"
+        weight="medium">
         {author}
         {author && time && ' · '}
         {time && createdAt !== undefined && (
           <time dateTime={new Date(createdAt).toISOString()}>{time}</time>
         )}
-      </span>
+      </Typography>
     );
   };
   const assetParts = (row: RegistryRow) => {
@@ -147,11 +153,10 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
     const label = t(labelKey);
     const styles = REGISTRY_TABLE_STYLES;
     const name = (
-      <Box align="center" className="tw:gap-2.5!" gap={2}>
+      <Box align="center" gap={2}>
         <span
           className={classNames(
             'tw:flex tw:shrink-0 tw:items-center tw:justify-center tw:rounded-lg',
-            'tw:bg-[color-mix(in_oklch,currentColor_10%,var(--tw-background-color-surface))]!',
             styles.tile,
             className
           )}>
@@ -159,7 +164,7 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
         </span>
         <Box className="tw:min-w-0" direction="col">
           <Link
-            className={`tw:min-w-0 tw:truncate tw:font-semibold tw:text-primary tw:no-underline! tw:hover:text-brand-secondary ${styles.name}`}
+            className={`tw:min-w-0 tw:truncate tw:font-semibold tw:text-primary tw:hover:text-brand-secondary ${styles.name}`}
             title={getEntityName(row)}
             to={getAIRegistryDetailPath(
               row.entityType,
@@ -167,27 +172,20 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
             )}>
             {getEntityName(row)}
           </Link>
-          <span className="tw:truncate tw:text-xs tw:font-medium tw:text-tertiary">
+          <Typography ellipsis color="secondary" size="text-xs" weight="medium">
             {row.deployment || row.fullyQualifiedName}
-          </span>
+          </Typography>
         </Box>
       </Box>
     );
     const domains = row.domains?.length ? (
-      <Box className="tw:[&>.tag-accent]:bg-surface!" gap={1} wrap="wrap">
+      <Box gap={1} wrap="wrap">
         {row.domains.map((ref) => (
-          <DomainTag
-            className="tw:h-[19px] tw:rounded-md tw:border-l-[3px]! tw:border-l-brand! tw:px-2 tw:py-0 tw:text-xs tw:leading-none! tw:font-medium! tw:shadow-none"
-            color="var(--tw-text-color-secondary)"
-            key={ref.id}
-            label={getEntityName(ref)}
-          />
+          <DomainTag key={ref.id} label={getEntityName(ref)} />
         ))}
       </Box>
     ) : (
-      <span>
-        {t('label.no-entity', { entity: t('label.domain-lowercase') })}
-      </span>
+      t('label.no-entity', { entity: t('label.domain-lowercase') })
     );
     const products = row.dataProducts?.length ? (
       <Box gap={1} wrap="wrap">
@@ -200,7 +198,7 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
         ))}
       </Box>
     ) : (
-      <span>{t('label.none')}</span>
+      t('label.none')
     );
 
     return {
@@ -220,7 +218,9 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
   }
 
   return (
-    <div className="tw:my-5 tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:shadow-xs">
+    <TableCard.Root
+      className="tw:my-5 tw:flex tw:min-h-0 tw:flex-col"
+      size="sm">
       <Table
         stickyHeader
         aria-label={t('label.ai-registry')}
@@ -254,7 +254,7 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
 
             return (
               <Table.Row
-                className={row.status === 'In Review' ? 'tw:h-19!' : 'tw:h-16!'}
+                className={row.status === 'In Review' ? 'tw:h-19' : 'tw:h-16'}
                 id={row.id}
                 key={row.id}
                 onAction={() => navigate(path)}>
@@ -322,6 +322,6 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
           })}
         </Table.Body>
       </Table>
-    </div>
+    </TableCard.Root>
   );
 }

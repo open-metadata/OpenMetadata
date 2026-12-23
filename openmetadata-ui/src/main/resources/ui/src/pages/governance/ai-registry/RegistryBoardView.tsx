@@ -17,6 +17,8 @@ import {
   Box,
   Card,
   DomainTag,
+  Dot,
+  Typography,
 } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import type { ReactNode } from 'react';
@@ -82,12 +84,14 @@ export default function RegistryBoardView({
     </Box>
   );
   const inline = (label: string, value: ReactNode) => (
-    <div className="tw:grid tw:grid-cols-[72px_minmax(0,1fr)] tw:items-center">
-      <dt className="tw:text-xs tw:text-quaternary">{label}</dt>
-      <dd className="tw:m-0 tw:flex tw:min-h-5.5 tw:min-w-0 tw:items-center tw:text-xs tw:text-secondary">
+    <Box align="center">
+      <dt className="tw:w-18 tw:shrink-0 tw:text-xs tw:text-quaternary">
+        {label}
+      </dt>
+      <dd className="tw:m-0 tw:flex tw:min-h-5.5 tw:min-w-0 tw:flex-1 tw:items-center tw:text-xs tw:text-secondary">
         {value}
       </dd>
-    </div>
+    </Box>
   );
   const pii = (row: RegistryRow) => {
     if (row.accessesPII) {
@@ -188,17 +192,19 @@ export default function RegistryBoardView({
                 header
               )}
               gap={2}>
-              <span
-                aria-hidden
-                className={classNames(
-                  'tw:size-2 tw:rounded-full tw:bg-current',
-                  dot
-                )}
-              />
-              <h2 className="tw:m-0 tw:flex-1 tw:text-sm tw:font-semibold tw:text-primary">
+              <Dot aria-hidden className={dot} size="sm" />
+              <Typography
+                as="h2"
+                className="not-prose tw:m-0"
+                size="text-sm"
+                weight="semibold">
                 {label}
-              </h2>
-              <Badge color="gray" size="sm" type="modern">
+              </Typography>
+              <Badge
+                className="tw:ml-auto"
+                color="gray"
+                size="sm"
+                type="modern">
                 {bucket.length}
               </Badge>
             </Box>
@@ -210,11 +216,15 @@ export default function RegistryBoardView({
                 {bucket.map(renderCard)}
               </Box>
             ) : (
-              <p className="tw:m-0 tw:px-3.5 tw:py-2 tw:text-center tw:text-sm tw:text-quaternary">
+              <Typography
+                as="div"
+                className="tw:px-3.5 tw:py-2 tw:text-center"
+                color="quaternary"
+                size="text-sm">
                 {t('label.no-entity', {
                   entity: t('label.asset-plural-lowercase'),
                 })}
-              </p>
+              </Typography>
             )}
           </section>
         );

@@ -17,6 +17,8 @@ import {
   Button,
   ButtonUtility,
   Card,
+  Table,
+  Typography,
 } from '@openmetadata/ui-core-components';
 import {
   ArrowUpRight,
@@ -72,7 +74,7 @@ export function RegistryReference({
       {name}
     </Link>
   ) : (
-    <span>{name}</span>
+    <>{name}</>
   );
 }
 
@@ -92,7 +94,13 @@ const translate = (t: (key: string) => string, key: string) =>
 function Heading({ title, count }: { title: string; count?: number }) {
   return (
     <>
-      <h2 className="tw:m-0 tw:text-sm tw:font-semibold">{title}</h2>
+      <Typography
+        as="h2"
+        className="not-prose tw:m-0"
+        size="text-sm"
+        weight="semibold">
+        {title}
+      </Typography>
       {Boolean(count) && (
         <Badge color="gray" size="sm">
           {count}
@@ -218,7 +226,9 @@ function EmptyValue({ label, edit }: { label: string; edit?: () => void }) {
   return edit ? (
     <AddButton label={label} onClick={edit} />
   ) : (
-    <span className="tw:font-normal tw:text-tertiary">{EMPTY}</span>
+    <Typography color="secondary" size="text-sm" weight="regular">
+      {EMPTY}
+    </Typography>
   );
 }
 
@@ -242,7 +252,9 @@ function FieldItem({
   const empty = isEmpty(value);
 
   return (
-    <div className="tw:relative tw:min-h-11.5 tw:min-w-0 tw:pl-12">
+    <Box
+      className="tw:relative tw:min-h-11.5 tw:min-w-0 tw:pl-12"
+      direction="col">
       <span
         aria-hidden
         className={`tw:absolute tw:top-1.25 tw:left-0 tw:flex tw:size-9 tw:items-center tw:justify-center tw:rounded-lg ${className}`}>
@@ -265,7 +277,7 @@ function FieldItem({
           <FieldValue name={name} value={value} />
         )}
       </dd>
-    </div>
+    </Box>
   );
 }
 
@@ -309,7 +321,9 @@ function Value({ value }: { value: RegistryValue }) {
         )}
       </Box>
     ) : (
-      <span className="tw:text-tertiary">{t('label.none')}</span>
+      <Typography color="secondary" size="text-sm">
+        {t('label.none')}
+      </Typography>
     );
   }
   if (typeof value === 'object' && value !== null) {
@@ -345,19 +359,20 @@ function SpecificationRows({
         const label = translate(t, key);
 
         return (
-          <div
-            className="tw:grid tw:grid-cols-[minmax(0,26%)_minmax(0,1fr)] tw:gap-2 tw:border-b tw:border-secondary tw:py-2 tw:text-sm"
+          <Box
+            className="tw:border-b tw:border-secondary tw:py-2 tw:text-sm"
+            gap={2}
             key={key}>
-            <dt className="tw:m-0 tw:text-tertiary">
+            <dt className="tw:m-0 tw:min-w-0 tw:basis-1/4 tw:shrink-0 tw:text-tertiary">
               <Box align="center" gap={1}>
                 {label}
                 {edit && <Pencil label={label} onClick={edit} />}
               </Box>
             </dt>
-            <dd className="tw:m-0 tw:font-medium tw:break-words">
+            <dd className="tw:m-0 tw:min-w-0 tw:flex-1 tw:font-medium tw:break-words">
               <Value value={value} />
             </dd>
-          </div>
+          </Box>
         );
       })}
     </dl>
@@ -372,7 +387,7 @@ export function ReferenceCell({ entity }: { entity: EntityReference }) {
   return (
     <Box align="center" className="tw:min-w-0 tw:font-semibold" gap={3}>
       {Icon && (
-        <span className="tw:flex tw:size-9 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:border-secondary tw:bg-primary tw:text-utility-purple-700">
+        <span className="tw:flex tw:size-9 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:border-secondary tw:text-utility-purple-700">
           <Icon className="tw:size-5" />
         </span>
       )}
@@ -422,69 +437,67 @@ function RecordTable({
   const columns = block.columns ?? [];
 
   return (
-    <div className="tw:-mx-5 tw:-mb-4 tw:overflow-x-auto">
-      <table className="tw:w-full tw:min-w-140 tw:table-fixed tw:border-collapse tw:text-left tw:text-sm">
-        <thead>
-          <tr>
-            {columns.map((label) => (
-              <th
-                className="tw:h-9 tw:border-y tw:border-secondary tw:bg-secondary tw:px-3 tw:py-0 tw:text-xs tw:font-medium tw:text-tertiary tw:first:pl-5 tw:last:pr-5"
-                key={label}
-                scope="col">
-                {t(label)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
+    <Box className="tw:-mx-4 tw:-mb-2" direction="col">
+      <Table
+        aria-label={t(block.title)}
+        highlightRowOnHover={Boolean(onSelectRecord)}
+        size="compact">
+        <Table.Header>
+          {columns.map((label, col) => (
+            <Table.Head
+              id={label}
+              isRowHeader={col === 0}
+              key={label}
+              label={t(label)}
+            />
+          ))}
+        </Table.Header>
+        <Table.Body>
           {block.records?.map((row) => (
-            <tr
-              className="tw:border-b tw:border-secondary tw:transition-colors tw:last:border-b-0 tw:hover:bg-secondary"
-              key={JSON.stringify(row)}>
+            <Table.Row id={JSON.stringify(row)} key={JSON.stringify(row)}>
               {row.map((value, col) => (
-                <td
-                  className={classNames(
-                    'tw:h-15 tw:px-3 tw:py-2 tw:text-secondary tw:first:pl-5 tw:last:pr-5',
-                    { 'tw:font-semibold tw:text-primary': col === 0 }
-                  )}
-                  key={columns[col]}>
+                <Table.Cell key={columns[col]}>
                   <RecordCell
                     value={value}
                     onSelect={col === 0 ? onSelectRecord : undefined}
                   />
-                </td>
+                </Table.Cell>
               ))}
-            </tr>
+            </Table.Row>
           ))}
-        </tbody>
-      </table>
-    </div>
+        </Table.Body>
+      </Table>
+    </Box>
   );
 }
-
-const CODE_CLASS =
-  'tw:m-0 tw:rounded-lg tw:border tw:border-secondary tw:bg-secondary tw:px-3.5 tw:py-3 ' +
-  'tw:font-mono tw:text-sm tw:whitespace-pre-wrap tw:break-words tw:text-secondary';
 
 function CodeBlock({ content }: { content: string }) {
   let offset = 0;
 
   return (
-    <pre className={CODE_CLASS}>
-      {/* Template {{variables}} are highlighted. */}
-      {content.split(/(\{\{[^}]+\}\})/).map((part) => {
-        const key = offset;
-        offset += part.length;
+    <Card color="secondary" size="sm">
+      <Card.Content>
+        <pre className="tw:m-0 tw:font-mono tw:text-sm tw:break-words tw:whitespace-pre-wrap tw:text-secondary">
+          {/* Template {{variables}} are highlighted. */}
+          {content.split(/(\{\{[^}]+\}\})/).map((part) => {
+            const key = offset;
+            offset += part.length;
 
-        return part.startsWith('{{') ? (
-          <span className="tw:font-medium tw:text-brand-secondary" key={key}>
-            {part}
-          </span>
-        ) : (
-          part
-        );
-      })}
-    </pre>
+            return part.startsWith('{{') ? (
+              <Typography
+                color="brand"
+                key={key}
+                size="text-sm"
+                weight="medium">
+                {part}
+              </Typography>
+            ) : (
+              part
+            );
+          })}
+        </pre>
+      </Card.Content>
+    </Card>
   );
 }
 
@@ -511,18 +524,19 @@ function SpecificationHeader({ block }: { block: RegistryBlock }) {
 
   return (
     <Card.Header
-      className="tw:px-5 tw:pt-4.5 tw:pb-0"
       extra={
         block.annotation && (
-          <span className="tw:text-xs tw:text-tertiary">
+          <Typography color="secondary" size="text-xs">
             {t(block.annotation)}
-          </span>
+          </Typography>
         )
       }
       hasDivider={false}
       subtitle={
         block.subtitle && (
-          <span className="tw:text-sm">{t(block.subtitle)}</span>
+          <Typography color="secondary" size="text-sm">
+            {t(block.subtitle)}
+          </Typography>
         )
       }
       title={
@@ -551,9 +565,9 @@ function EmptyBlock({ block }: { block: RegistryBlock }) {
   return edit ? (
     <AddButton label={translate(t, block.title)} onClick={edit} />
   ) : (
-    <span className="tw:text-sm tw:text-tertiary">
+    <Typography color="secondary" size="text-sm">
       {block.columns ? EMPTY : t('label.no-data')}
-    </span>
+    </Typography>
   );
 }
 
@@ -587,17 +601,10 @@ export function RegistrySpecification({
   block: RegistryBlock;
   onSelectRecord?: (id: string) => void;
 }) {
-  const hasTable = Boolean(block.columns && block.records?.length);
-
   return (
-    <Card className="tw:min-w-0 tw:shadow-xs" size="sm">
+    <Card className="tw:min-w-0" size="sm">
       <SpecificationHeader block={block} />
-      <Card.Content
-        className={classNames(
-          'tw:px-5',
-          block.layout ? 'tw:pt-4' : 'tw:pt-3',
-          hasTable ? 'tw:pb-4' : 'tw:pb-5'
-        )}>
+      <Card.Content>
         <SpecificationBody block={block} onSelectRecord={onSelectRecord} />
       </Card.Content>
     </Card>

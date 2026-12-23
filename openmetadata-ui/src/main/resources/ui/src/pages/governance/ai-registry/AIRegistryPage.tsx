@@ -140,16 +140,17 @@ export default function AIRegistryPage() {
     />
   );
   const searchBar = (
-    <Searchbar
-      removeMargin
-      containerClassName="tw:w-full tw:min-w-0 tw:sm:w-85! tw:[&_[role=group]]:shadow-none"
-      placeholder={t('label.search-entity', {
-        entity: t('label.asset-plural'),
-      })}
-      searchValue={search}
-      typingInterval={250}
-      onSearch={(value) => setParam('q', value)}
-    />
+    <Box className="tw:w-full tw:min-w-0 tw:sm:w-85">
+      <Searchbar
+        removeMargin
+        placeholder={t('label.search-entity', {
+          entity: t('label.asset-plural'),
+        })}
+        searchValue={search}
+        typingInterval={250}
+        onSearch={(value) => setParam('q', value)}
+      />
+    </Box>
   );
   const addOptions = REGISTRY_ADD_OPTIONS.filter(({ type }) =>
     createTypes.includes(type === 'agent' ? 'aiApplication' : type)

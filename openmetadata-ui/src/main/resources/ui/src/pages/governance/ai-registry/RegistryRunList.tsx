@@ -21,6 +21,7 @@ import {
   ButtonGroupItem,
   Card,
   Grid,
+  Typography,
 } from '@openmetadata/ui-core-components';
 import {
   CheckCircle,
@@ -41,6 +42,7 @@ import {
 import { formatDate } from '../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { t } from '../../../utils/i18next/LocalUtil';
+import { autoFill } from './RegistryPresentation.constants';
 import { FieldGrid, RegistryReference } from './RegistrySpecification';
 import RegistrySplitView from './RegistrySplitView';
 
@@ -82,11 +84,6 @@ const BAR_COLORS = [
 
 const LINK = 'tw:text-primary tw:hover:text-brand-secondary';
 
-// Core Grid defaults to 24 fixed columns; these panels wrap by width instead.
-const autoFill = (min: number) => ({
-  gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${min}px), 1fr))`,
-});
-
 const seconds = (ms?: number) =>
   ms == null ? undefined : `${(ms / 1000).toFixed(1)} s`;
 const money = (value?: number) =>
@@ -123,13 +120,18 @@ function RunCard({
   iconClassName: string;
 }) {
   return (
-    <Card className="tw:shadow-xs" size="sm">
+    <Card size="sm">
       <Card.Header
-        className="tw:px-4 tw:pt-3.5 tw:pb-0"
         hasDivider={false}
         title={
           <Box align="center" gap={2}>
-            <h3 className="tw:m-0 tw:text-sm tw:font-semibold">{title}</h3>
+            <Typography
+              as="h3"
+              className="not-prose tw:m-0"
+              size="text-sm"
+              weight="semibold">
+              {title}
+            </Typography>
             {items.length > 1 && (
               <Badge color="gray" size="sm" type="color">
                 {items.length}
@@ -138,7 +140,7 @@ function RunCard({
           </Box>
         }
       />
-      <Card.Content className="tw:px-4 tw:pt-1 tw:pb-3">
+      <Card.Content>
         {items.length ? (
           <ul className="tw:m-0 tw:list-none tw:p-0">
             {items.map((item) => (
@@ -150,20 +152,31 @@ function RunCard({
                   className={`tw:flex tw:size-9 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:border-secondary ${iconClassName}`}>
                   {item.icon}
                 </span>
-                <span className="tw:min-w-0 tw:flex-1">
-                  <span className="tw:block tw:truncate tw:text-sm tw:font-semibold tw:text-primary">
+                <Box className="tw:min-w-0 tw:flex-1" direction="col">
+                  <Typography
+                    ellipsis
+                    className="tw:text-primary"
+                    size="text-sm"
+                    weight="semibold">
                     {item.name}
-                  </span>
+                  </Typography>
                   {item.detail && (
-                    <span className="tw:block tw:truncate tw:text-xs tw:text-tertiary tw:tabular-nums">
+                    <Typography
+                      ellipsis
+                      className="tw:tabular-nums"
+                      color="secondary"
+                      size="text-xs">
                       {item.detail}
-                    </span>
+                    </Typography>
                   )}
-                </span>
+                </Box>
                 {item.end && (
-                  <span className="tw:shrink-0 tw:text-xs tw:text-tertiary tw:tabular-nums">
+                  <Typography
+                    className="tw:shrink-0 tw:tabular-nums"
+                    color="secondary"
+                    size="text-xs">
                     {item.end}
-                  </span>
+                  </Typography>
                 )}
                 {item.badge && (
                   <BadgeWithDot
@@ -177,9 +190,9 @@ function RunCard({
             ))}
           </ul>
         ) : (
-          <p className="tw:m-0 tw:mt-1.5 tw:text-sm tw:text-tertiary">
+          <Typography as="div" color="secondary" size="text-sm">
             {empty}
-          </p>
+          </Typography>
         )}
       </Card.Content>
     </Card>
@@ -214,10 +227,14 @@ function TimeBar({ run }: { run: AgentExecution }) {
   }
 
   return (
-    <div className="tw:mt-6">
-      <h3 className="tw:m-0 tw:text-sm tw:font-semibold tw:text-primary">
+    <Box className="tw:mt-6" direction="col">
+      <Typography
+        as="h3"
+        className="not-prose tw:m-0"
+        size="text-sm"
+        weight="semibold">
         {t('label.where-the-time-went')}
-      </h3>
+      </Typography>
       <Box aria-hidden className="tw:mt-3 tw:h-2.5 tw:overflow-hidden" gap={1}>
         {parts.map((part) => (
           <span
@@ -227,21 +244,26 @@ function TimeBar({ run }: { run: AgentExecution }) {
           />
         ))}
       </Box>
-      <ul className="tw:m-0 tw:mt-2.5 tw:flex tw:list-none tw:flex-wrap tw:gap-x-6 tw:gap-y-1.5 tw:p-0 tw:text-xs tw:text-secondary">
+      <ul className="tw:m-0 tw:mt-2.5 tw:flex tw:list-none tw:flex-wrap tw:gap-x-6 tw:gap-y-1.5 tw:p-0">
         {parts.map((part) => (
           <li className="tw:flex tw:items-center tw:gap-1.5" key={part.key}>
             <span
               aria-hidden
               className={`tw:size-2 tw:rounded-xs ${part.color}`}
             />
-            {part.name}
-            <span className="tw:font-semibold tw:text-primary tw:tabular-nums">
+            <Typography className="tw:text-secondary" size="text-xs">
+              {part.name}
+            </Typography>
+            <Typography
+              className="tw:text-primary tw:tabular-nums"
+              size="text-xs"
+              weight="semibold">
               {seconds(part.ms)}
-            </span>
+            </Typography>
           </li>
         ))}
       </ul>
-    </div>
+    </Box>
   );
 }
 
@@ -369,17 +391,21 @@ function RunDetails({ run }: { run: AgentExecution }) {
         }}
       />
       <Card className="tw:mt-5" size="sm" variant="muted">
-        <Card.Content className="tw:px-4 tw:py-3.5">
+        <Card.Content>
           <Grid colGap="3" rowGap="3" style={autoFill(160)}>
             {facts.map(([label, value]) => (
-              <div className="tw:min-w-0" key={label}>
-                <div className="tw:text-xs tw:text-tertiary">
+              <Box className="tw:min-w-0" direction="col" key={label}>
+                <Typography color="secondary" size="text-xs">
                   {t(label as string)}
-                </div>
-                <div className="tw:truncate tw:text-sm tw:font-medium tw:text-primary">
+                </Typography>
+                <Typography
+                  ellipsis
+                  className="tw:text-primary"
+                  size="text-sm"
+                  weight="medium">
                   {value || '—'}
-                </div>
-              </div>
+                </Typography>
+              </Box>
             ))}
           </Grid>
         </Card.Content>
@@ -435,9 +461,13 @@ export default function RegistryRunList({ runs }: { runs: AgentExecution[] }) {
       }
       header={
         <>
-          <h2 className="tw:m-0 tw:text-sm tw:font-semibold tw:text-primary">
+          <Typography
+            as="h2"
+            className="not-prose tw:m-0"
+            size="text-sm"
+            weight="semibold">
             {t('label.recent-run-plural')}
-          </h2>
+          </Typography>
           <ButtonGroup
             disallowEmptySelection
             aria-label={t('label.show-run-plural')}

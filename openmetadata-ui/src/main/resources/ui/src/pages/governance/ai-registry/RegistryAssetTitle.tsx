@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Box } from '@openmetadata/ui-core-components';
+import { Box, Typography } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -60,9 +60,9 @@ export default function RegistryAssetTitle({
           to={getAIRegistryDetailPath(row.entityType, row.fullyQualifiedName)}>
           {name}
         </Link>
-        <span className="tw:truncate tw:text-xs tw:text-tertiary">
+        <Typography ellipsis color="secondary" size="text-xs">
           {subtype ? `${label} · ${subtype}` : label}
-        </span>
+        </Typography>
       </Box>
       {trailing}
     </Box>

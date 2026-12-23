@@ -11,7 +11,13 @@
  *  limitations under the License.
  */
 
-import { Box, ButtonUtility, Card } from '@openmetadata/ui-core-components';
+import {
+  Box,
+  ButtonUtility,
+  Card,
+  Divider,
+  Typography,
+} from '@openmetadata/ui-core-components';
 import { ChevronDown, ChevronUp } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import type { ComponentType, ReactNode } from 'react';
@@ -91,24 +97,34 @@ function SplitRow({ item }: { item: RegistrySplitItem }) {
         role={item.iconLabel ? 'img' : undefined}>
         <Icon className="tw:size-4" />
       </span>
-      <span className="tw:min-w-0 tw:flex-1">
-        <span className="tw:block tw:truncate tw:font-medium tw:text-primary tw:tabular-nums">
+      <Box className="tw:min-w-0 tw:flex-1" direction="col">
+        <Typography
+          ellipsis
+          className="tw:text-primary tw:tabular-nums"
+          size="text-sm"
+          weight="medium">
           {item.title}
-        </span>
+        </Typography>
         {item.subtitle && (
-          <span className="tw:block tw:truncate tw:text-xs tw:text-tertiary">
+          <Typography ellipsis color="secondary" size="text-xs">
             {item.subtitle}
-          </span>
+          </Typography>
         )}
-      </span>
-      <span className="tw:flex tw:shrink-0 tw:flex-col tw:items-end tw:text-secondary tw:tabular-nums">
-        {item.end && <span>{item.end}</span>}
+      </Box>
+      <Box align="end" className="tw:shrink-0" direction="col">
+        {item.end && (
+          <Typography
+            className="tw:text-secondary tw:tabular-nums"
+            size="text-sm">
+            {item.end}
+          </Typography>
+        )}
         {item.endNote && (
-          <span className={`tw:text-xs tw:text-quaternary ${MONO}`}>
+          <Typography className={MONO} color="quaternary" size="text-xs">
             {item.endNote}
-          </span>
+          </Typography>
         )}
-      </span>
+      </Box>
     </ListBoxItem>
   );
 }
@@ -131,15 +147,15 @@ export default function RegistrySplitView({
   const next = items[index + 1];
 
   return (
-    <Card className="tw:@container tw:shadow-xs" size="sm">
+    <Card className="tw:@container" size="sm">
       <Box className="tw:@max-[800px]:flex-col" direction="row">
-        <div className="tw:w-80 tw:shrink-0 tw:border-r tw:border-secondary tw:@max-[800px]:w-full tw:@max-[800px]:border-r-0">
-          <Box
-            align="center"
-            className="tw:h-18 tw:border-b tw:border-secondary tw:px-5"
-            gap={2}>
+        <Box
+          className="tw:w-80 tw:shrink-0 tw:@max-[800px]:w-full"
+          direction="col">
+          <Box align="center" className="tw:h-18 tw:px-5" gap={2}>
             {header}
           </Box>
+          <Divider />
           <ListBox
             disallowEmptySelection
             aria-label={label}
@@ -156,7 +172,7 @@ export default function RegistrySplitView({
                 <ListBoxSection
                   id={`${group.name}-${group.items[0].id}`}
                   key={`${group.name}-${group.items[0].id}`}>
-                  <Header className="tw:truncate tw:border-b tw:border-secondary tw:bg-secondary tw:px-5 tw:text-xs/[35px] tw:font-medium tw:text-tertiary">
+                  <Header className="tw:truncate tw:border-b tw:border-secondary tw:bg-secondary tw:px-5 tw:py-2 tw:text-xs tw:font-medium tw:text-tertiary">
                     {group.name}
                   </Header>
                   {group.items.map((item) => (
@@ -170,26 +186,32 @@ export default function RegistrySplitView({
               )
             )}
           </ListBox>
-        </div>
+        </Box>
+        <Divider className="tw:@max-[800px]:hidden" orientation="vertical" />
         <section aria-label={title} className="tw:min-w-0 tw:flex-1">
-          <Box
-            align="center"
-            className="tw:h-18 tw:border-b tw:border-secondary tw:pr-4 tw:pl-6"
-            gap={2}>
-            <div className="tw:min-w-0 tw:flex-1">
-              <Box align="center" gap={2}>
-                <h2 className="tw:m-0 tw:truncate tw:text-lg tw:font-semibold tw:text-primary">
+          <Box align="center" className="tw:h-18 tw:pr-4 tw:pl-6" gap={2}>
+            <Box className="tw:min-w-0 tw:flex-1" direction="col">
+              <Box align="center" className="tw:min-w-0" gap={2}>
+                <Typography
+                  ellipsis
+                  as="h2"
+                  className="not-prose tw:m-0"
+                  size="text-lg"
+                  weight="semibold">
                   {title}
-                </h2>
+                </Typography>
                 {badge}
               </Box>
               {subtitle && (
-                <p
-                  className={`tw:m-0 tw:truncate tw:text-xs tw:text-tertiary ${MONO}`}>
+                <Typography
+                  ellipsis
+                  className={MONO}
+                  color="secondary"
+                  size="text-xs">
                   {subtitle}
-                </p>
+                </Typography>
               )}
-            </div>
+            </Box>
             <ButtonUtility
               color="tertiary"
               icon={ChevronUp}
@@ -207,7 +229,10 @@ export default function RegistrySplitView({
               onClick={() => next && onSelect(next.id)}
             />
           </Box>
-          <div className="tw:px-6 tw:pt-5 tw:pb-6">{children}</div>
+          <Divider />
+          <Box className="tw:px-6 tw:pt-5 tw:pb-6" direction="col">
+            {children}
+          </Box>
         </section>
       </Box>
     </Card>

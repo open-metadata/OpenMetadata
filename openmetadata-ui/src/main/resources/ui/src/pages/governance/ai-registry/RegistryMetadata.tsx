@@ -77,10 +77,12 @@ export default function RegistryMetadata({
   );
 
   return (
-    <aside aria-label={t('label.metadata')}>
+    <aside
+      aria-label={t('label.metadata')}
+      className="tw:shrink-0 tw:@2xl:w-85">
       <Box align="stretch" direction="col" gap={6}>
         {type !== 'promptTemplate' && (
-          <div data-testid="KnowledgePanel.DataProducts">
+          <Box data-testid="KnowledgePanel.DataProducts" direction="col">
             <DataProductsContainer
               newLook
               activeDomains={asset.domains}
@@ -94,14 +96,14 @@ export default function RegistryMetadata({
               }
               onSave={onDataProductsChange}
             />
-          </div>
+          </Box>
         )}
-        <div data-testid="KnowledgePanel.Tags">
+        <Box data-testid="KnowledgePanel.Tags" direction="col">
           {tagsContainer(TagSource.Classification, permissions.canEditTags)}
-        </div>
-        <div data-testid="KnowledgePanel.GlossaryTerms">
+        </Box>
+        <Box data-testid="KnowledgePanel.GlossaryTerms" direction="col">
           {tagsContainer(TagSource.Glossary, permissions.canEditGlossaryTerms)}
-        </div>
+        </Box>
         {!historical && Articles && (
           <Articles
             deleted={asset.deleted}
