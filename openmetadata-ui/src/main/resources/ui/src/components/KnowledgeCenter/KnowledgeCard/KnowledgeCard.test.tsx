@@ -393,16 +393,16 @@ describe('Knowledge Card', () => {
     expect(screen.getByTestId('delete-widget-modal')).toBeInTheDocument();
   });
 
-  it('should render the link with target _blank for quick links', () => {
+  it('should open quick links in a new tab without an opener', () => {
     render(
       <KnowledgeCard {...mockProps} knowledgeItem={QUICK_LINK_MOCK_DATA} />,
       { wrapper: MemoryRouter }
     );
 
-    expect(screen.getByTestId('knowledge-link')).toHaveAttribute(
-      'target',
-      '_blank'
-    );
+    const link = screen.getByTestId('knowledge-link');
+
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
   it('should neutralise a javascript: quick link url (XSS guard)', () => {
