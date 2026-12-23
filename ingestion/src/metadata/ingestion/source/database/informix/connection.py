@@ -12,6 +12,7 @@
 Source connection handler
 """
 
+from contextlib import closing
 from urllib.parse import quote, quote_plus
 
 from sqlalchemy import event
@@ -121,24 +122,30 @@ def get_connection_url(connection: InformixConnectionConfig) -> str:
 
 LOCK_WAIT_SECONDS = 30
 
+# Each statement with what happens to reads when the server refuses it.
+_SESSION_SETTINGS = (
+    ("SET ISOLATION TO COMMITTED READ", "reads may hold locks until the connection closes"),
+    (f"SET LOCK MODE TO WAIT {LOCK_WAIT_SECONDS}", "reads fail at once on a row another session has locked"),
+)
+
 
 def _use_committed_read(engine: Engine) -> None:
     """Stop read-only connections holding locks for their whole lifetime.
 
     We chose committed read instead of autocommit to prevent accidental writes.
     Committed read still needs each row to be unlocked, and by default Informix
-    fails the query at once when another session holds one, so wait for it.
+    fails the query at once when another session holds one, so wait for it
+    (ADR:2026-12-23-informix-reads-wait-for-locked-rows).
     """
 
     @event.listens_for(engine, "connect")
     def _(dbapi_connection, _):
-        try:
-            cursor = dbapi_connection.cursor()
-            cursor.execute("SET ISOLATION TO COMMITTED READ")
-            cursor.execute(f"SET LOCK MODE TO WAIT {LOCK_WAIT_SECONDS}")
-            cursor.close()
-        except Exception as exc:
-            logger.warning("Could not set Committed Read; reads may hold locks until the connection closes: %s", exc)
+        for statement, consequence in _SESSION_SETTINGS:
+            try:
+                with closing(dbapi_connection.cursor()) as cursor:
+                    cursor.execute(statement)
+            except Exception as exc:
+                logger.warning("Could not run '%s'; %s: %s", statement, consequence, exc)
 
 
 class InformixConnection(BaseConnection[InformixConnectionConfig, Engine]):
