@@ -40,6 +40,7 @@ const DisplayName: React.FC<DisplayNamePropsWithParent> = ({
   allowRename,
   hasEditPermission = false,
   entityType,
+  showName = false,
 }) => {
   const { t } = useTranslation();
 
@@ -70,11 +71,10 @@ const DisplayName: React.FC<DisplayNamePropsWithParent> = ({
   };
 
   const renderMainContent = useMemo(() => {
-    if (isEmpty(displayName)) {
+    if (isEmpty(isString(displayName) ? displayName.trim() : displayName)) {
       return renderNameWithOptionalLink(name);
     }
 
-    // Lead with the label people recognise; for some connectors (Power BI) `name` is a source ID.
     return (
       <>
         <Typography
@@ -82,17 +82,19 @@ const DisplayName: React.FC<DisplayNamePropsWithParent> = ({
           data-testid="column-display-name">
           {renderNameWithOptionalLink(displayName)}
         </Typography>
-        <Typography
-          as="span"
-          className="d-block break-word"
-          color="secondary"
-          data-testid="column-entity-name"
-          size="text-xs">
-          {name}
-        </Typography>
+        {showName && (
+          <Typography
+            as="span"
+            className="d-block break-word"
+            color="secondary"
+            data-testid="column-entity-name"
+            size="text-xs">
+            {name}
+          </Typography>
+        )}
       </>
     );
-  }, [displayName, name, renderNameWithOptionalLink]);
+  }, [displayName, name, renderNameWithOptionalLink, showName]);
 
   return (
     <div

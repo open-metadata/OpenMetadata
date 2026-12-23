@@ -265,8 +265,10 @@ test.describe('Bulk Edit Entity', { tag: '@quarantine' }, () => {
       // than one row (e.g. sibling entities from earlier steps that share
       // the parent).
       await expect(
-        page.getByTestId('column-name').filter({ hasText: table.database.name })
-      ).toHaveText(`${databaseDetails.displayName}${table.database.name}`);
+        page
+          .getByTestId('column-name')
+          .filter({ has: page.getByTestId(table.database.name) })
+      ).toHaveText(databaseDetails.displayName);
 
       await expect(page.locator(`td ${descriptionBoxReadOnly}`)).toContainText(
         'Playwright Database description.'
@@ -404,8 +406,10 @@ test.describe('Bulk Edit Entity', { tag: '@quarantine' }, () => {
 
       // Verify Details updated. See sibling-row note in the Database step.
       await expect(
-        page.getByTestId('column-name').filter({ hasText: table.schema.name })
-      ).toHaveText(`${databaseSchemaDetails1.displayName}${table.schema.name}`);
+        page
+          .getByTestId('column-name')
+          .filter({ has: page.getByTestId(table.schema.name) })
+      ).toHaveText(databaseSchemaDetails1.displayName);
 
       await expect(page.locator(`td ${descriptionBoxReadOnly}`)).toContainText(
         'Playwright Database Schema description.'
@@ -545,8 +549,10 @@ test.describe('Bulk Edit Entity', { tag: '@quarantine' }, () => {
       // the schema listing can render 15+ table rows on redirect (each with a
       // column-name span), so this narrows to the just-edited table.
       await expect(
-        page.getByTestId('column-name').filter({ hasText: table.entity.name })
-      ).toHaveText(`${tableDetails1.displayName}${table.entity.name}`);
+        page
+          .getByTestId('column-name')
+          .filter({ has: page.getByTestId(table.entity.name) })
+      ).toHaveText(tableDetails1.displayName);
 
       await expect(page.locator(`td ${descriptionBoxReadOnly}`)).toContainText(
         'Playwright Table description'
