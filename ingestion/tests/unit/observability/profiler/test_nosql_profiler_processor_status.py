@@ -16,16 +16,29 @@ Validates that status records are reported correctly at the profiler processor l
 for NoSQL databases, with one status entry per metric group.
 """
 
+import logging
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid4
+
+import pytest
 
 from metadata.generated.schema.entity.data.table import Column as EntityColumn
 from metadata.generated.schema.entity.data.table import ColumnName, DataType, Table
+from metadata.generated.schema.entity.services.connections.database.mongoDBConnection import (
+    MongoDBConnection,
+)
+from metadata.generated.schema.tests.customMetric import CustomMetric
+from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.profiler.api.models import ThreadPoolMetrics
 from metadata.profiler.interface.nosql.profiler_interface import NoSQLProfilerInterface
 from metadata.profiler.metrics.core import MetricTypes
+from metadata.profiler.metrics.static.max import Max
 from metadata.profiler.metrics.static.row_count import RowCount
+from metadata.profiler.metrics.static.unique_count import UniqueCount
+from metadata.profiler.metrics.system.system import System
+from metadata.profiler.metrics.window.median import Median
+from metadata.utils.logger import Loggers
 from metadata.utils.sqa_like_column import SQALikeColumn
 
 
@@ -219,3 +232,67 @@ class TestNoSQLProfilerProcessorStatus(TestCase):
             self.nosql_profiler_interface.status.records[0],
             "test_collection.id__Static",
         )
+
+
+@pytest.fixture
+def nosql_interface(monkeypatch):
+    table = Table(
+        id=uuid4(),
+        name="test_collection",
+        fullyQualifiedName="mongo.default.test_db.test_collection",
+        databaseSchema=EntityReference(id=uuid4(), type="databaseSchema", name="test_db"),
+        columns=[EntityColumn(name="age", dataType=DataType.INT)],
+    )
+    client = MagicMock()
+    collection = client["test_db"]["test_collection"]
+    collection.count_documents.return_value = 10
+    collection.aggregate.return_value = [{"_id": None, "max": 42}]
+    monkeypatch.setattr("metadata.profiler.interface.profiler_interface.get_ssl_connection", lambda _: client)
+    return NoSQLProfilerInterface(MongoDBConnection(hostPort="localhost:27017"), None, table, None, Mock())
+
+
+def test_supported_metrics_are_aggregated_without_a_null_column(nosql_interface, caplog):
+    table = nosql_interface.table
+    column = nosql_interface.get_columns()[0]
+    with caplog.at_level(logging.DEBUG, logger=Loggers.PROFILER_INTERFACE.value):
+        results = nosql_interface.get_all_metrics(
+            [
+                ThreadPoolMetrics(metrics=[RowCount], metric_type=MetricTypes.Table, table=table),
+                ThreadPoolMetrics(metrics=[Max], metric_type=MetricTypes.Static, table=table, column=column),
+                ThreadPoolMetrics(metrics=System, metric_type=MetricTypes.System, table=table),
+                ThreadPoolMetrics(metrics=UniqueCount, metric_type=MetricTypes.Query, table=table, column=column),
+                ThreadPoolMetrics(metrics=[Median], metric_type=MetricTypes.Window, table=table, column=column),
+            ]
+        )
+
+    assert results["table"] == {"rowCount": 10}
+    assert set(results["columns"]) == {"age"}
+    assert results["columns"]["age"]["max"] == 42
+    assert "system" not in results
+    assert "Query metrics are not supported" in caplog.text
+    assert "Window metrics are not supported" in caplog.text
+    assert "System metrics are not supported" in caplog.text
+    assert not nosql_interface.status.failures
+
+
+@pytest.mark.parametrize("column_name", [None, "age"])
+def test_unsupported_custom_metric_logs_warning(nosql_interface, caplog, column_name):
+    table = nosql_interface.table
+    metric = CustomMetric(
+        name="custom_count", expression="SELECT COUNT(*) FROM test_collection", columnName=column_name
+    )
+    column = nosql_interface.get_columns()[0] if column_name else None
+    with caplog.at_level(logging.WARNING, logger=Loggers.PROFILER_INTERFACE.value):
+        results = nosql_interface.get_all_metrics(
+            [
+                ThreadPoolMetrics(metrics=[RowCount], metric_type=MetricTypes.Table, table=table),
+                ThreadPoolMetrics(metrics=[metric], metric_type=MetricTypes.Custom, table=table, column=column),
+            ]
+        )
+
+    assert "custom_count" in caplog.text
+    assert "mongo.default.test_db.test_collection" in caplog.text
+    assert "not supported" in caplog.text
+    assert results["table"] == {"rowCount": 10}
+    assert not results["columns"]
+    assert not nosql_interface.status.failures
