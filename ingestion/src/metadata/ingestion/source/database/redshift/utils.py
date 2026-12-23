@@ -25,7 +25,6 @@ from sqlalchemy.engine import reflection
 from sqlalchemy.sql import sqltypes
 from sqlalchemy_redshift.dialect import (
     REDSHIFT_ISCHEMA_NAMES,
-    RedshiftDialectMixin,
     RelationKey,
 )
 
@@ -40,7 +39,9 @@ from metadata.utils.sqlalchemy_utils import get_table_comment_wrapper
 
 sa_version = Version(sa.__version__)
 
-ischema_names = pg_ischema_names
+# A copy, so Redshift's types never replace the ones the PostgreSQL-based
+# connectors read from SQLAlchemy's shared map (geometry among them).
+ischema_names = dict(pg_ischema_names)
 GEOGRAPHY = create_sqlalchemy_type("GEOGRAPHY")
 ischema_names["geography"] = GEOGRAPHY
 ischema_names.update({"binary varying": sqltypes.VARBINARY})
@@ -181,9 +182,7 @@ def _get_column_info(self, *args, **kwargs):
         del kwdrs["identity"]
     elif sa_version >= Version("1.4.0") and "identity" not in kwdrs:
         kwdrs["identity"] = None
-    column_info = super(  # pylint: disable=protected-access
-        RedshiftDialectMixin, self
-    )._get_column_info(*args, **kwdrs)
+    column_info = _get_pg_column_info(self, *args, **kwdrs)
 
     # raw_data_type is not included in column_info as
     # redshift doesn't support complex data types directly

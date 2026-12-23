@@ -18,7 +18,7 @@ import os
 from unittest import TestCase
 
 import pytest
-from sqlalchemy import Column, Integer, MetaData, Table
+from sqlalchemy import Column, Integer, MetaData, Table, cast, literal, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateTable
 
@@ -258,7 +258,7 @@ class TestDecimalPrecisionContract:
 
 def test_create_sqlalchemy_type_repr_ignores_reflection_arguments():
     """MetaData.reflect passes typmod args, e.g. GEOMETRY("Point", "4326") for
-    geometry(Point,4326); the placeholder type must accept and ignore them (#40870).
+    geometry(Point,4326); the placeholder type must accept them (#40870).
     """
     geometry = create_sqlalchemy_type("GEOMETRY")
 
@@ -309,4 +309,57 @@ def test_create_sqlalchemy_type_renders_in_ddl():
         schema="public",
     )
 
-    assert "g GEOMETRY" in str(CreateTable(table))
+    assert "g GEOMETRY(Point,4326)" in str(CreateTable(table))
+
+
+class TestCreateSqlalchemyType:
+    """Placeholder types must accept reflected arguments without changing their bare rendering."""
+
+    def test_reflected_arguments_are_accepted_and_rendered(self):
+        geometry = create_sqlalchemy_type("GEOMETRY")
+
+        assert str(geometry("Point", "4326")) == "GEOMETRY(Point,4326)"
+
+    def test_keyword_arguments_are_accepted(self):
+        geometry = create_sqlalchemy_type("GEOMETRY")
+
+        assert str(geometry(timezone=True)) == "GEOMETRY"
+
+    @pytest.mark.parametrize(
+        "name,rendered",
+        [("GEOMETRY", "GEOMETRY"), ("TIMESTAMP WITH TIME ZONE", "TIMESTAMP WITH TIME ZONE"), ("Map", "Map()")],
+    )
+    def test_a_bare_type_renders_as_before(self, name, rendered):
+        sqlalchemy_type = create_sqlalchemy_type(name)()
+
+        assert (str(sqlalchemy_type), repr(sqlalchemy_type)) == (rendered, f"{name}()")
+
+    def test_arguments_do_not_change_the_mapped_type(self):
+        geometry = create_sqlalchemy_type("GEOMETRY")
+
+        assert ColumnTypeParser.get_column_type(geometry("Point", "4326")) == ColumnTypeParser.get_column_type(
+            geometry()
+        )
+
+    def test_create_table_compiles_with_the_postgres_dialect(self):
+        geometry = create_sqlalchemy_type("GEOMETRY")
+        table = Table("places", MetaData(), Column("location", geometry("Point", "4326")))
+
+        assert "location GEOMETRY(Point,4326)" in str(CreateTable(table).compile(dialect=postgresql.dialect()))
+
+    def test_a_compared_literal_renders_as_its_own_type(self):
+        geometry = create_sqlalchemy_type("GEOMETRY")
+        table = Table("places", MetaData(), Column("location", geometry("Point", "4326")))
+
+        query = select(table.c.location).where(table.c.location == "POINT(1 1)")
+
+        assert "WHERE places.location = 'POINT(1 1)'" in str(
+            query.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+        )
+
+    def test_statements_differing_only_in_arguments_are_cached_apart(self):
+        geometry = create_sqlalchemy_type("GEOMETRY")
+
+        point, polygon = (select(cast(literal("x"), geometry(shape, "4326"))) for shape in ("Point", "Polygon"))
+
+        assert point._generate_cache_key() != polygon._generate_cache_key()

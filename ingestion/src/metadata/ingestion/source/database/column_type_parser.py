@@ -17,26 +17,45 @@ from typing import Any
 
 from sqlalchemy.dialects.postgresql import BYTEA
 from sqlalchemy.sql import sqltypes as types
-from sqlalchemy.types import TypeEngine
+from sqlalchemy.types import TypeEngine, UserDefinedType
 
 from metadata.generated.schema.entity.data.table import DataType
 from metadata.ingestion.source import sqa_types
 
 
-def create_sqlalchemy_type(name: str):
-    # Reflection passes typmod arguments to dialect type constructors, e.g.
-    # GEOMETRY("Point", "4326") for geometry(Point,4326) during
-    # MetaData.reflect(). These placeholder types carry no state, so accept
-    # and ignore whatever the dialect hands over.
-    sqlalchemy_type = type(
+def create_sqlalchemy_type(name: str) -> type[UserDefinedType]:
+    """Build a placeholder SQLAlchemy type for a source type SQLAlchemy doesn't know.
+
+    Reflection instantiates the type with the source's arguments, such as
+    ``GEOMETRY("Point", "4326")`` for ``geometry(Point,4326)``, so the type
+    accepts them and renders them back in DDL. Without arguments it renders as it
+    always has, which the column type mapping relies on.
+    """
+
+    def init(self, *args: Any, **kwargs: Any) -> None:  # pylint: disable=unused-argument
+        self.type_args = args
+
+    def get_col_spec(self, **kw: Any) -> str:  # pylint: disable=unused-argument
+        if self.type_args:
+            return f"{name}({','.join(str(arg) for arg in self.type_args)})"
+        return name if name == name.upper() else f"{name}()"
+
+    return type(
         name,
-        (TypeEngine,),
+        (UserDefinedType,),
         {
-            "__init__": lambda self, *args, **kwargs: None,
+            "cache_ok": True,
+            # The arguments render in DDL, so statements that differ only in them
+            # must not share a compiled form.
+            "_static_cache_key": property(lambda self: (type(self), self.type_args)),
+            "__init__": init,
+            "get_col_spec": get_col_spec,
+            # UserDefinedType binds a compared literal as this type, which can't
+            # render it; compare as the literal's own type, as TypeEngine does.
+            "coerce_compared_value": TypeEngine.coerce_compared_value,
             "__repr__": lambda self: f"{name}()",
         },
     )
-    return sqlalchemy_type  # noqa: RET504
 
 
 NUMERIC_TYPES_SUPPORTING_PRECISION = {

@@ -18,7 +18,7 @@ import traceback
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine, reflection
-from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.exc import NoReferencedTableError
 from sqlalchemy.schema import CreateTable, MetaData, Table
 
 from metadata.utils.logger import ingestion_logger
@@ -135,49 +135,154 @@ def convert_numpy_to_list(data):
 UNNORMALIZED_TABLE_NAME_DIALECTS: set[str] = set()
 
 
+def _rollback(connection) -> None:
+    """Roll back an aborted transaction so the connection stays usable.
+
+    Without this, psycopg2 raises InFailedSqlTransaction on every query that
+    follows (e.g. get_table_comment).
+    """
+    try:  # noqa: SIM105
+        connection.rollback()
+    except Exception:
+        pass
+
+
+def _reflect_schema(inspector, connection, schema_name: str, reflection_options: dict) -> dict[str, Table]:
+    """Reflect a schema's tables, keyed by the name the source lists each one by.
+
+    The schema is reflected at once where it can be. One table SQLAlchemy can't
+    reflect, such as one with a column type it can't build, fails that call, so
+    the tables are then reflected one by one and only that table loses its DDL.
+    ADR:2026-12-22-a-table-that-cant-be-reflected-costs-only-its-own-ddl
+    """
+    if inspector.dialect.name not in UNNORMALIZED_TABLE_NAME_DIALECTS:
+        meta = MetaData()
+        try:
+            meta.reflect(bind=connection, schema=schema_name, **reflection_options)
+        except Exception as exc:
+            logger.debug(traceback.format_exc())
+            logger.warning(
+                "Failed to reflect schema %s at once, reflecting its tables one by one: %s", schema_name, exc
+            )
+            _rollback(connection)
+        else:
+            # Tables of other schemas are only foreign key targets.
+            return {table.name: table for table in meta.tables.values() if table.schema == schema_name}
+    return _reflect_tables_one_by_one(inspector, connection, schema_name, reflection_options)
+
+
+def _reflect_tables_one_by_one(inspector, connection, schema_name: str, reflection_options: dict) -> dict[str, Table]:
+    """Reflect each table on its own, so one that fails costs no other table its DDL.
+
+    A dialect in UNNORMALIZED_TABLE_NAME_DIALECTS lists names that SQLAlchemy
+    can't reflect by, so each table is reflected by its normalized name.
+    """
+    unnormalized = inspector.dialect.name in UNNORMALIZED_TABLE_NAME_DIALECTS
+    meta = MetaData()
+    tables: dict[str, Table] = {}
+    failed: set[tuple[str | None, str]] = set()
+    for listed_name in inspector.get_table_names(schema=schema_name):
+        name = inspector.dialect.normalize_name(listed_name) if unnormalized else listed_name
+        try:
+            tables[listed_name] = _reflect_table(meta, connection, schema_name, name, reflection_options)
+        except Exception as exc:
+            logger.warning("Failed to get table ddl for %s.%s: %s", schema_name, listed_name, exc)
+            failed.add((schema_name, name))
+    for table in tables.values():
+        _resolve_foreign_keys(table, meta, connection, reflection_options, failed)
+    return tables
+
+
+def _reflect_table(meta: MetaData, connection, schema: str | None, table_name: str, reflection_options: dict) -> Table:
+    """Reflect one table into ``meta``, without the tables its foreign keys point at.
+
+    Following a foreign key would reflect the referenced table too, so a table
+    pointing at one that can't be reflected would fail with it. Reflecting by
+    name, unlike ``MetaData.reflect(only=...)``, doesn't list the whole schema
+    for each table. A table that fails is not left in ``meta``.
+    """
+    try:
+        return Table(
+            table_name,
+            meta,
+            schema=schema,
+            autoload_with=connection,
+            **{**reflection_options, "resolve_fks": False},
+        )
+    except Exception:
+        logger.debug(traceback.format_exc())
+        _rollback(connection)
+        raise
+
+
+def _resolve_foreign_keys(table: Table, meta: MetaData, connection, reflection_options: dict, failed: set) -> None:
+    """Load the tables ``table``'s foreign keys point at; drop each key whose table won't load.
+
+    Rendering a foreign key needs the referenced table in ``meta``. The per-table
+    pass leaves out tables in other schemas, and can't load a table that fails.
+    Only the referenced table itself is loaded: its own foreign keys don't matter,
+    since only this schema's tables are rendered.
+    """
+    for constraint in list(table.foreign_key_constraints):
+        if _is_resolved(constraint):
+            continue
+        # No schema means the connection's default one (dialects name the schema of a
+        # same-schema target), which is where Table(schema=None) reflects it from.
+        schema, table_name, _ = constraint.elements[0]._column_tokens  # pylint: disable=protected-access
+        target = (schema, table_name)
+        if target not in failed:
+            try:
+                _reflect_table(meta, connection, schema, table_name, reflection_options)
+            except Exception:
+                failed.add(target)
+        if not _is_resolved(constraint):
+            logger.warning(
+                "Leaving foreign key %s out of the ddl for %s.%s: %s.%s can't be reflected",
+                constraint.name,
+                table.schema,
+                table.name,
+                schema,
+                table_name,
+            )
+            _drop_foreign_key(table, constraint)
+
+
+def _is_resolved(constraint) -> bool:
+    try:
+        constraint.referred_table  # noqa: B018
+    except NoReferencedTableError:
+        return False
+    return True
+
+
+def _drop_foreign_key(table, constraint) -> None:
+    table.constraints.discard(constraint)
+    for element in constraint.elements:
+        element.parent.foreign_keys.discard(element)
+        table.foreign_keys.discard(element)
+
+
 @reflection.cache
 def get_all_table_ddls(self, connection, query, schema_name, **kw):  # pylint: disable=unused-argument
     """
     Method to fetch ddl of all available tables
     """
+    self.all_table_ddls = {}
+    self.current_db = schema_name
     try:
-        self.all_table_ddls: dict[tuple[str, str], str] = {}
-        self.current_db: str = schema_name
-        meta = MetaData()
         reflection_options = {name: kw[name] for name in self.dialect.reflection_options if name in kw}
-        if self.dialect.name in UNNORMALIZED_TABLE_NAME_DIALECTS:
-            # MetaData.reflect needs normalized names from get_table_names. A dialect that lists
-            # dictionary names instead (Oracle's CUSTOMERS, not customers) reflects each table by
-            # its normalized name, and keeps its DDL under the listed name the source looks it up by.
-            for name in self.get_table_names(schema_name):
-                table = Table(
-                    self.dialect.normalize_name(name),
-                    meta,
-                    schema=schema_name,
-                    autoload_with=connection,
-                    # Loads each foreign key's target too, so CreateTable can render the reference.
-                    **reflection_options,
-                )
-                self.all_table_ddls[(schema_name, name)] = str(CreateTable(table))
-            return
-        meta.reflect(bind=connection, schema=schema_name, **reflection_options)
-        for table in meta.sorted_tables or []:
-            self.all_table_ddls[(table.schema, table.name)] = str(CreateTable(table))
+        tables = _reflect_schema(self, connection, schema_name, reflection_options)
     except Exception as exc:
         logger.debug(traceback.format_exc())
         logger.warning("Failed to get table ddls for %s: %s", schema_name, exc)
-        # Roll back the aborted transaction so the connection remains usable
-        # for subsequent queries (e.g. get_table_comment). Without this,
-        # psycopg2 raises InFailedSqlTransaction on every query that follows.
-        if isinstance(exc, ProgrammingError):
-            try:  # noqa: SIM105
-                connection.rollback()
-            except Exception:
-                pass
-        try:  # noqa: SIM105
-            connection.rollback()
-        except Exception:
-            pass
+        _rollback(connection)
+        return
+    for listed_name, table in tables.items():
+        try:
+            self.all_table_ddls[(schema_name, listed_name)] = str(CreateTable(table))
+        except Exception as exc:
+            logger.debug(traceback.format_exc())
+            logger.warning("Failed to render table ddl for %s.%s: %s", schema_name, listed_name, exc)
 
 
 def get_table_ddl_wrapper(self, connection, query, table_name, schema=None, **kw):  # pylint: disable=unused-argument

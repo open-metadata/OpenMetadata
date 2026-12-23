@@ -17,7 +17,6 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from sqlalchemy import sql, text
-from sqlalchemy.dialects.postgresql.base import PGDialect
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy_redshift.dialect import (
     FOREIGN_KEY_RE,
@@ -93,7 +92,6 @@ from metadata.ingestion.source.database.redshift.strategy import (
 from metadata.ingestion.source.database.redshift.utils import (
     _get_all_relation_info,
     _get_column_info,
-    _get_pg_column_info,
     _get_schema_column_info,
     _load_domains,
     _redshift_initialize,
@@ -103,6 +101,7 @@ from metadata.ingestion.source.database.redshift.utils import (
     get_table_comment,
     get_temp_table_names,
     get_view_definition,
+    ischema_names,
 )
 from metadata.utils import fqn
 from metadata.utils.helpers import clean_up_starting_ending_double_quotes_in_string
@@ -125,7 +124,7 @@ RedshiftDialectMixin.initialize = _redshift_initialize
 RedshiftDialectMixin._load_domains = _load_domains
 RedshiftDialectMixin.get_columns = get_columns
 RedshiftDialectMixin.get_multi_columns = get_multi_columns
-PGDialect._get_column_info = _get_pg_column_info
+RedshiftDialectMixin.ischema_names = ischema_names  # pyright: ignore[reportAttributeAccessIssue]
 RedshiftDialect.get_all_table_comments = get_all_table_comments
 RedshiftDialect.get_table_comment = get_table_comment
 RedshiftDialect.get_view_definition = get_view_definition
