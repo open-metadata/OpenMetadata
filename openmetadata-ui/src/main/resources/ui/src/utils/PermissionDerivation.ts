@@ -14,6 +14,7 @@
 import { OperationPermission } from '../context/PermissionProvider/PermissionProvider.interface';
 import { Operation } from '../generated/entity/policies/policy';
 import {
+  DEFAULT_ENTITY_PERMISSION,
   getPrioritizedEditPermission,
   getPrioritizedViewPermission,
 } from './PermissionsUtils';
@@ -27,6 +28,12 @@ export interface DerivedPermissionFlags {
   canEditDescription: boolean;
   canEditDisplayName: boolean;
   canEditCustomFields: boolean;
+  /** Declare a property definition on the glossary or term being viewed. */
+  canCreateProperty: boolean;
+  canEditProperty: boolean;
+  canDeleteProperty: boolean;
+  /** Set the values of the properties the viewed term has. */
+  canEditPropertyValues: boolean;
   canEditOwners: boolean;
   canEditDomains: boolean;
   canEditTier: boolean;
@@ -51,8 +58,14 @@ export interface DerivedPermissionFlags {
   can: (operation: Operation) => boolean;
 }
 
+// EditAll implies the four property operations, though two of them do not start with "Edit".
+const PROPERTY_OPERATIONS = new Set<Operation>([
+  Operation.CreateProperty,
+  Operation.DeleteProperty,
+]);
+
 const isEditOperation = (operation: Operation): boolean =>
-  operation.startsWith('Edit');
+  operation.startsWith('Edit') || PROPERTY_OPERATIONS.has(operation);
 
 const isViewOperation = (operation: Operation): boolean =>
   operation.startsWith('View');
@@ -63,7 +76,7 @@ const isViewOperation = (operation: Operation): boolean =>
  * read-only); view and delete flags are not (delete surfaces restore/purge).
  */
 export const getDerivedPermissionFlags = (
-  permissions: OperationPermission,
+  permissions: OperationPermission = DEFAULT_ENTITY_PERMISSION,
   deleted = false
 ): DerivedPermissionFlags => {
   // Boolean() is load-bearing: getPrioritizedEditPermission returns
@@ -84,6 +97,10 @@ export const getDerivedPermissionFlags = (
     canEditDescription: edit(Operation.EditDescription),
     canEditDisplayName: edit(Operation.EditDisplayName),
     canEditCustomFields: edit(Operation.EditCustomFields),
+    canCreateProperty: edit(Operation.CreateProperty),
+    canEditProperty: edit(Operation.EditProperty),
+    canDeleteProperty: edit(Operation.DeleteProperty),
+    canEditPropertyValues: edit(Operation.EditPropertyValues),
     canEditOwners: edit(Operation.EditOwners),
     canEditDomains: edit(Operation.EditDomains),
     canEditTier: edit(Operation.EditTier),

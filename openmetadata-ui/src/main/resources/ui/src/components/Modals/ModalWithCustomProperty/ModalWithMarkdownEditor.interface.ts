@@ -12,6 +12,7 @@
  */
 import { EntityType } from '../../../enums/entity.enum';
 import { EntityReference } from '../../../generated/entity/type';
+import type { Hyperlink } from '../../../generated/type/customProperties/complexTypes';
 import { TableTypePropertyValueType } from '../../common/CustomPropertyTable/CustomPropertyTable.interface';
 
 export type ExtensionDataTypes =
@@ -21,7 +22,8 @@ export type ExtensionDataTypes =
   | EntityReference
   | EntityReference[]
   | { start: number; end: number }
-  | TableTypePropertyValueType;
+  | TableTypePropertyValueType
+  | Hyperlink;
 
 export interface ExtensionDataProps {
   [key: string]: ExtensionDataTypes;

@@ -163,7 +163,14 @@ REDSHIFT_GET_ALL_RELATION_INFO = textwrap.dedent(
     """
     SELECT
       c.relname as name,
-      c.relkind
+      -- Redshift stores a materialized view as relkind 'v', like a plain view. Only its
+      -- definition tells them apart, and reading it needs no more than seeing the view.
+      CASE
+        WHEN c.relkind = 'v'
+          AND LOWER(LTRIM(pg_catalog.pg_get_viewdef(c.oid))) LIKE 'create materialized view%'
+        THEN 'm'
+        ELSE c.relkind
+      END AS relkind
     FROM pg_catalog.pg_class c
     LEFT JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
     WHERE (c.relkind IN ('r', 'S', 'f') {view_filter})
@@ -220,7 +227,7 @@ REDSHIFT_GET_SCHEMA_COLUMN_INFO = textwrap.dedent(
               null as "notnull",
               null as "comment",
               null as "adsrc",
-              null as "attnum",
+              col_num as "attnum",
               col_type as "format_type",
               null as "default",
               null as "schema_oid",
@@ -252,7 +259,7 @@ REDSHIFT_GET_SCHEMA_COLUMN_INFO = textwrap.dedent(
                null AS "notnull",
                null AS "comment",
                null AS "adsrc",
-               null AS "attnum",
+               columnnum AS "attnum",
                CASE
                  WHEN external_type = 'int' THEN 'integer'
                  ELSE
@@ -617,13 +624,28 @@ ORDER BY end_time DESC
 """
 
 
+# stl_insert and stl_delete hold one row per slice. Joining them row by row multiplies an
+# UPDATE's count by the number of slices it deleted from, so each side is summed per
+# query and table first.
 REDSHIFT_SYSTEM_METRICS_QUERY = """
-with data as (
+with inserted as (
+    select query, tbl, SUM("rows") AS "rows", MIN(starttime) AS starttime
+    from pg_catalog.stl_insert
+    where {history_filter}
+    group by query, tbl
+),
+deleted as (
+    select query, tbl, SUM("rows") AS "rows", MIN(starttime) AS starttime
+    from pg_catalog.stl_delete
+    where {history_filter}
+    group by query, tbl
+),
+data as (
     select
         {alias}.*
     from
-        pg_catalog.stl_insert si
-        {join_type} join pg_catalog.stl_delete sd on si.query = sd.query
+        inserted si
+        {join_type} join deleted sd on si.query = sd.query and si.tbl = sd.tbl
     where
         {condition}
 )
@@ -639,8 +661,7 @@ FROM
 where
     sti."database" = '{database}' AND
     sti."schema" = '{schema}' AND
-    "rows" != 0 AND
-    DATE(data.starttime) >= CURRENT_DATE - 1
+    "rows" != 0
 GROUP BY 2,3,4,5
 ORDER BY 5 DESC
 """
@@ -674,7 +695,7 @@ WITH data AS (
     WHERE
         {condition}
         AND {alias}.table_name <> ''
-        AND DATE({alias}.start_time) >= CURRENT_DATE - 1
+        AND {history_filter}
         AND {alias}.output_rows <> 0
 )
 SELECT

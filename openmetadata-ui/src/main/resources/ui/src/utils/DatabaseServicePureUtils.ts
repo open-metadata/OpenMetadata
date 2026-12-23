@@ -54,6 +54,8 @@ const databaseSchemaLoaders: Partial<
     loadConnectionSchema('connections/database/starrocksConnection.json'),
   [DatabaseServiceType.Druid]: () =>
     loadConnectionSchema('connections/database/druidConnection.json'),
+  [DatabaseServiceType.DuckDB]: () =>
+    loadConnectionSchema('connections/database/duckDBConnection.json'),
   [DatabaseServiceType.DynamoDB]: () =>
     loadConnectionSchema('connections/database/dynamoDBConnection.json'),
   [DatabaseServiceType.Exasol]: () =>
@@ -64,6 +66,8 @@ const databaseSchemaLoaders: Partial<
     loadConnectionSchema('connections/database/hiveConnection.json'),
   [DatabaseServiceType.Impala]: () =>
     loadConnectionSchema('connections/database/impalaConnection.json'),
+  [DatabaseServiceType.Informix]: () =>
+    loadConnectionSchema('connections/database/informixConnection.json'),
   [DatabaseServiceType.MariaDB]: () =>
     loadConnectionSchema('connections/database/mariaDBConnection.json'),
   [DatabaseServiceType.Mssql]: () =>
@@ -102,6 +106,10 @@ const databaseSchemaLoaders: Partial<
     loadConnectionSchema('connections/database/domoDatabaseConnection.json'),
   [DatabaseServiceType.SapHana]: () =>
     loadConnectionSchema('connections/database/sapHanaConnection.json'),
+  [DatabaseServiceType.SapS4HanaApplication]: () =>
+    loadConnectionSchema(
+      'connections/database/sapS4HanaApplicationConnection.json'
+    ),
   [DatabaseServiceType.SapERP]: () =>
     loadConnectionSchema('connections/database/sapErpConnection.json'),
   [DatabaseServiceType.MongoDB]: () =>

@@ -38,12 +38,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.sso.browser.SsoBrowser;
 import org.openmetadata.it.sso.config.SecurityConfigSwap;
 import org.openmetadata.it.sso.config.SecurityConfigSwap.Answer;
@@ -51,11 +51,14 @@ import org.openmetadata.it.sso.config.SsoConfigs;
 import org.openmetadata.it.sso.oidc.MockOidcIdentity;
 import org.openmetadata.it.sso.oidc.MockOidcProvider;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.ClientType;
 import org.openmetadata.schema.configuration.SecurityConfiguration;
+import org.openmetadata.schema.security.client.OidcClientConfig;
+import org.openmetadata.schema.services.connections.metadata.AuthProvider;
 import org.openmetadata.schema.system.SecurityValidationResponse;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -68,7 +71,7 @@ import org.openmetadata.service.security.saml.MockSamlIdp;
  * configuration it had, in the database as well as in memory, and a provider switch through PATCH
  * applies the new provider's settings instead of dropping them.
  */
-@Isolated
+@Tag(TestLane.SERIAL)
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 class SsoSecurityConfigApplyIT {
@@ -221,6 +224,36 @@ class SsoSecurityConfigApplyIT {
     } finally {
       heldBind.answer();
       admin.shutdownNow();
+      directory.shutDown(true);
+      securityConfig.restoreBaseline();
+    }
+  }
+
+  @Test
+  @DisplayName("an LDAP save is applied next to an OIDC block left from an earlier setup")
+  void ldapSaveIsAppliedNextToALeftoverOidcBlock() throws Exception {
+    InMemoryDirectoryServer directory = startDirectory();
+    try {
+      SecurityConfiguration ldap =
+          SsoConfigs.ldap(
+              securityConfig.originalCopy(),
+              directory.getListenPort(),
+              LDAP_BIND_DN,
+              LDAP_BIND_PASSWORD,
+              LDAP_USERS_DN);
+      ldap.getAuthenticationConfiguration()
+          .withClientType(ClientType.CONFIDENTIAL)
+          .withOidcConfiguration(
+              new OidcClientConfig()
+                  .withClientAuthenticationMethod(
+                      OidcClientConfig.ClientAuthenticationMethod.PRIVATE_KEY_JWT));
+
+      Answer answer = SecurityConfigSwap.attemptPut(ldap);
+
+      assertEquals(200, answer.status(), answer.body());
+      assertEquals(
+          AuthProvider.LDAP, SecurityConfigurationManager.getCurrentAuthConfig().getProvider());
+    } finally {
       directory.shutDown(true);
       securityConfig.restoreBaseline();
     }

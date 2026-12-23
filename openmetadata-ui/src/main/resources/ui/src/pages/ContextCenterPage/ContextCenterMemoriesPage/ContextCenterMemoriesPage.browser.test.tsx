@@ -18,59 +18,25 @@
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import {
-  ContextMemory,
-  ContextMemoryStatus,
-} from '../../../generated/entity/context/contextMemory';
+import { ContextMemory } from '../../../generated/entity/context/contextMemory';
 import { Operation } from '../../../generated/entity/policies/policy';
-import { EntityReference } from '../../../generated/type/entityReference';
 import { queryClient } from '../../../queryClient';
+import {
+  AUTHOR,
+  memoryOf,
+  serveMemories as serveMemoryList,
+  userRef,
+} from '../../../test/browser/fixtures/contextMemories';
 import { serveEntity } from '../../../test/browser/fixtures/entityPage';
-import { serveList } from '../../../test/browser/fixtures/paging';
 import {
   ADMIN,
   DATA_CONSUMER,
   Persona,
-  servePersona,
 } from '../../../test/browser/fixtures/personas';
-import { EMPTY_LIST, worker } from '../../../test/browser/msw';
+import { worker } from '../../../test/browser/msw';
 import { networkIdle } from '../../../test/browser/network';
 import { renderApp } from '../../../test/browser/renderWithApp';
 import { scaled, suiteTimeout } from '../../../test/browser/timeouts';
-
-const MEMORIES_API = '/api/v1/contextCenter/memories';
-
-const userRef = ({ user }: Persona): EntityReference => ({
-  id: user.id,
-  name: user.name,
-  displayName: user.displayName,
-  type: 'user',
-});
-
-const AUTHOR: EntityReference = {
-  id: '0a8f0c1e-0000-4000-8000-0000000000f1',
-  name: 'pw_memory_author',
-  displayName: 'PW Memory Author',
-  type: 'user',
-};
-
-const memoryOf = (
-  name: string,
-  owner: EntityReference,
-  id: string
-): ContextMemory => ({
-  id,
-  name,
-  fullyQualifiedName: name,
-  title: `PW ${name}`,
-  question: `What does ${name} hold?`,
-  answer: `The content of ${name}.`,
-  entityStatus: ContextMemoryStatus.Approved,
-  owners: [owner],
-  updatedBy: owner.name,
-  updatedAt: 1_778_756_959_299,
-  version: 0.1,
-});
 
 const OWN = memoryOf(
   'own_memory',
@@ -83,52 +49,9 @@ const OTHERS = memoryOf(
   '0a8f0c1e-0000-4000-8000-00000000a002'
 );
 
-/**
- * The memories list, the signed-in persona's permissions (each memory lookup
- * evaluated against that memory's owners), a hard DELETE that removes the
- * memory from the next list response, the authors' profiles and the
- * needs-review count (no review tasks).
- */
-const serveMemories = (persona: Persona) => {
-  const memories = [OWN, OTHERS];
-  const lookups: string[] = [];
-  const deletes: string[] = [];
-  serveList(MEMORIES_API, memories);
-  servePersona(persona, ({ resource, fqn, id }) => {
-    if (resource === 'contextMemory' && fqn) {
-      lookups.push(fqn);
-    }
-
-    return (
-      memories.find(
-        (memory) => memory.fullyQualifiedName === fqn || memory.id === id
-      ) ?? { owners: [] }
-    );
-  });
-  const profiles = [persona.user, AUTHOR];
-  worker.use(
-    http.get('/api/v1/users/name/:name', ({ params }) => {
-      const profile = profiles.find((user) => user.name === params.name);
-
-      return profile
-        ? HttpResponse.json(profile)
-        : HttpResponse.json({ code: 404 }, { status: 404 });
-    }),
-    http.get('/api/v1/tasks/assigned', () => HttpResponse.json(EMPTY_LIST)),
-    http.delete(`${MEMORIES_API}/:id`, ({ params, request }) => {
-      deletes.push(`${params.id}${new URL(request.url).search}`);
-      // serveList reads this array on every request: the next list omits it.
-      memories.splice(
-        memories.findIndex((memory) => memory.id === params.id),
-        1
-      );
-
-      return HttpResponse.json({});
-    })
-  );
-
-  return { lookups, deletes };
-};
+// A fresh list per test: a DELETE removes the memory from it.
+const serveMemories = (persona: Persona) =>
+  serveMemoryList(persona, { memories: [OWN, OTHERS] });
 
 const row = (memory: ContextMemory) =>
   page.getByTestId(`memory-row-${memory.id}`);

@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -73,6 +74,7 @@ import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnect
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
+import org.openmetadata.schema.type.ClassificationLanguage;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
@@ -100,14 +102,17 @@ import org.openmetadata.service.resources.services.ingestionpipelines.IngestionP
 import org.openmetadata.service.resources.services.ingestionpipelines.ProgressSseManager;
 import org.openmetadata.service.secrets.DBSecretsManager;
 import org.openmetadata.service.secrets.SecretMapOwnership;
+import org.openmetadata.service.secrets.SecretMapOwnership.WriteContext;
 import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManager.SecretInventory;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
+import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil;
 import org.openmetadata.service.util.TimezoneUtil;
@@ -121,9 +126,19 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   private static final String PATCH_FIELDS =
       "sourceConfig,airflowConfig,loggerLevel,enabled,deployed,processingEngine";
   private static final String SOURCE_CONFIG_TYPE = "type";
+  private static final String SOURCE_CONFIG_CLASSIFICATION_LANGUAGE = "classificationLanguage";
+  private static final String SOURCE_CONFIG_SPACY_MODEL = "spacyModel";
+  private static final int MAX_SPACY_MODEL_LENGTH = 128;
+  private static final Pattern SPACY_MODEL_PATTERN = Pattern.compile("^[A-Za-z][A-Za-z0-9_]*$");
   private static final String SOURCE_CONFIG_TYPE_REQUIRED = "sourceConfig.config.type is required";
   private static final String SOURCE_CONFIG_OBJECT_REQUIRED =
       "sourceConfig.config must be an object with type";
+  private static final String INVALID_SPACY_MODEL =
+      "sourceConfig.config.spacyModel must be an installed spaCy model package name matching"
+          + " ^[A-Za-z][A-Za-z0-9_]*$ (max 128 characters)";
+  private static final String SPACY_MODEL_NOT_ALLOWED_FOR_ANY_LANGUAGE =
+      "sourceConfig.config.spacyModel cannot be set when"
+          + " sourceConfig.config.classificationLanguage is 'any'";
 
   private static final String PIPELINE_STATUS_JSON_SCHEMA = "ingestionPipelineStatus";
   public static final String PIPELINE_STATUS_EXTENSION = "ingestionPipeline.pipelineStatus";
@@ -142,6 +157,22 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   private static final String RUNNER_NAME_TAKEN =
       "Ingestion pipeline '%s' cannot be sent to the ingestion runner: the runner knows it by the"
           + " same name as the deployed pipeline '%s'. Recreate one of the two under another name.";
+
+  /**
+   * Set only inside {@link #forceDelete}, which clears it in a {@code finally}: its runner teardown
+   * tolerates an unreachable runner and records here whether it skipped the cleanup.
+   */
+  private static final ThreadLocal<ForcedRunnerCleanup> FORCED_RUNNER_CLEANUP = new ThreadLocal<>();
+
+  private static final class ForcedRunnerCleanup {
+    private final UUID pipelineId;
+    private boolean wasSkipped;
+
+    private ForcedRunnerCleanup(UUID pipelineId) {
+      this.pipelineId = pipelineId;
+    }
+  }
+
   @Setter private PipelineServiceClientInterface pipelineServiceClient;
   @Setter @Getter private LogStorageInterface logStorage;
   @Setter @Getter private LogStorageConfiguration logStorageConfiguration;
@@ -167,15 +198,6 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   }
 
   private static final String SORT_ORDER_DESC = "desc";
-
-  /** SQL tokens for one scan direction, so the keyset queries never assemble them ad hoc. */
-  private record SortDirection(String order, String reverseOrder, String forward, String backward) {
-    static SortDirection of(boolean ascending) {
-      return ascending
-          ? new SortDirection("ASC", "DESC", ">", "<")
-          : new SortDirection("DESC", "ASC", "<", ">");
-    }
-  }
 
   /**
    * When the filter carries {@code sortField=displayName}, list forward ordered by the value the
@@ -222,7 +244,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     String beforeCursor = null;
     String afterCursor = null;
     if (limitParam > 0) {
-      SortDirection direction = SortDirection.of(isAscending(filter));
+      EntityDAO.KeysetDirection direction = EntityDAO.KeysetDirection.of(isAscending(filter));
       entities =
           hydrateByDisplayName(
               forwardJsons(filter, direction, limitParam, after), fields, uriInfo, filter);
@@ -236,7 +258,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   }
 
   private List<String> forwardJsons(
-      ListFilter filter, SortDirection direction, int limitParam, String after) {
+      ListFilter filter, EntityDAO.KeysetDirection direction, int limitParam, String after) {
     // getCondition registers derived bind params on the filter and the serviceType variant is a
     // join the plain ListFilter condition cannot express, so resolve the scope once.
     String condition = ingestionPipelineDAO().displayNameSortCondition(filter);
@@ -276,7 +298,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     String beforeCursor = null;
     String afterCursor = null;
     if (limitParam > 0) {
-      SortDirection direction = SortDirection.of(isAscending(filter));
+      EntityDAO.KeysetDirection direction = EntityDAO.KeysetDirection.of(isAscending(filter));
       entities =
           hydrateByDisplayName(
               beforeJsons(filter, direction, limitParam, before), fields, uriInfo, filter);
@@ -295,7 +317,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   }
 
   private List<String> beforeJsons(
-      ListFilter filter, SortDirection direction, int limitParam, String before) {
+      ListFilter filter, EntityDAO.KeysetDirection direction, int limitParam, String before) {
     String condition = ingestionPipelineDAO().displayNameSortCondition(filter);
     String displayExpr = ingestionPipelineDAO().displayNameSortExpression();
     DisplayNameCursor cursor = parseDisplayNameCursor(before);
@@ -379,14 +401,28 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
 
   @Override
   public void setFullyQualifiedName(IngestionPipeline ingestionPipeline) {
-    if (ingestionPipeline.getService() == null) {
-      // Service might not be set when listing with minimal fields
-      EntityReference service = getContainer(ingestionPipeline.getId());
-      ingestionPipeline.withService(service);
-    }
+    EntityReference service = resolveService(ingestionPipeline);
+    ingestionPipeline.withService(service);
     ingestionPipeline.setFullyQualifiedName(
-        FullyQualifiedName.add(
-            ingestionPipeline.getService().getFullyQualifiedName(), ingestionPipeline.getName()));
+        FullyQualifiedName.add(service.getFullyQualifiedName(), ingestionPipeline.getName()));
+  }
+
+  /**
+   * The pipeline's service with its name. Listing with minimal fields leaves the service unset, and
+   * a write may reference it by id alone; the FQN then still finds the stored pipeline, whose
+   * secrets a write sending the masks back keeps.
+   */
+  private EntityReference resolveService(IngestionPipeline ingestionPipeline) {
+    EntityReference service = ingestionPipeline.getService();
+    EntityReference stored = service == null ? getContainer(ingestionPipeline.getId()) : service;
+    return namesServiceByIdOnly(service) ? Entity.getEntityReference(service, Include.ALL) : stored;
+  }
+
+  private static boolean namesServiceByIdOnly(EntityReference service) {
+    return service != null
+        && service.getFullyQualifiedName() == null
+        && service.getId() != null
+        && service.getType() != null;
   }
 
   @Override
@@ -557,6 +593,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     ingestionPipeline.setService(service.getEntityReference());
     validateSourceConfigHasType(ingestionPipeline);
     validateTestSuiteConfig(ingestionPipeline, service);
+    validateAutoClassificationConfig(ingestionPipeline);
     if (ingestionPipeline.getAirflowConfig() != null
         && ingestionPipeline.getAirflowConfig().getPipelineTimezone() != null) {
       String timezone =
@@ -600,6 +637,48 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     if (!hasSourceConfigType(config, configMap)) {
       throw new BadRequestException(SOURCE_CONFIG_TYPE_REQUIRED);
     }
+  }
+
+  static void validateAutoClassificationConfig(IngestionPipeline pipeline) {
+    if (PipelineType.AUTO_CLASSIFICATION.equals(pipeline.getPipelineType())) {
+      final Object rawConfig = getRequiredSourceConfig(pipeline);
+      final Map<?, ?> config = getSourceConfigMap(rawConfig);
+      final Object spacyModel = config.get(SOURCE_CONFIG_SPACY_MODEL);
+      if (spacyModel == null) {
+        removeNullSpacyModel(pipeline, rawConfig);
+      } else {
+        validateConfiguredSpacyModel(config, spacyModel);
+      }
+    }
+  }
+
+  private static void removeNullSpacyModel(IngestionPipeline pipeline, Object rawConfig) {
+    if (rawConfig instanceof Map<?, ?> rawMap && rawMap.containsKey(SOURCE_CONFIG_SPACY_MODEL)) {
+      final Map<Object, Object> normalized = new LinkedHashMap<>(rawMap);
+      normalized.remove(SOURCE_CONFIG_SPACY_MODEL);
+      pipeline.getSourceConfig().setConfig(normalized);
+    }
+  }
+
+  private static void validateConfiguredSpacyModel(Map<?, ?> config, Object spacyModel) {
+    if (isAnyClassificationLanguage(config)) {
+      throw new BadRequestException(SPACY_MODEL_NOT_ALLOWED_FOR_ANY_LANGUAGE);
+    }
+    if (!(spacyModel instanceof String modelName)
+        || modelName.length() > MAX_SPACY_MODEL_LENGTH
+        || !SPACY_MODEL_PATTERN.matcher(modelName).matches()) {
+      throw new BadRequestException(INVALID_SPACY_MODEL);
+    }
+  }
+
+  private static boolean isAnyClassificationLanguage(Map<?, ?> config) {
+    final Object language = config.get(SOURCE_CONFIG_CLASSIFICATION_LANGUAGE);
+    final String languageCode =
+        language instanceof ClassificationLanguage enumLanguage
+            ? enumLanguage.value()
+            : language instanceof String stringLanguage ? stringLanguage : null;
+    return languageCode != null
+        && ClassificationLanguage.ANY.value().equalsIgnoreCase(languageCode.trim());
   }
 
   private static Object getRequiredSourceConfig(IngestionPipeline ingestionPipeline) {
@@ -803,12 +882,22 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     return true;
   }
 
+  private static final ThreadLocal<Map<UUID, WriteContext<IngestionPipeline>>> SECRET_WRITES =
+      new ThreadLocal<>();
+
   @Override
   protected IngestionPipeline prepareForStorage(IngestionPipeline ingestionPipeline) {
     final SecretsManager secretsManager = SecretsManagerFactory.getSecretsManager();
 
     if (secretsManager != null) {
-      secretsManager.encryptIngestionPipeline(ingestionPipeline);
+      Map<UUID, WriteContext<IngestionPipeline>> writes = SECRET_WRITES.get();
+      WriteContext<IngestionPipeline> context =
+          writes == null ? null : writes.get(ingestionPipeline.getId());
+      if (context == null) {
+        secretsManager.encryptIngestionPipeline(ingestionPipeline);
+      } else {
+        secretsManager.encryptIngestionPipelineForWrite(ingestionPipeline, context);
+      }
     }
     return ingestionPipeline;
   }
@@ -867,28 +956,51 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
       write.run();
       return;
     }
-    List<SecretInventory> inputs =
-        entities.stream().map(entity -> secretInventory(manager, entity)).toList();
     executeInTransaction(
         () -> {
           SecretMapOwnership ownership =
               new SecretMapOwnership(daoCollection.entityExtensionDAO(), manager);
           ownership.lock();
-          List<SecretInventory> originals =
+          List<IngestionPipeline> originalEntities =
               entities.stream()
-                  .map(
-                      entity ->
-                          update
-                              ? secretInventory(manager, lockStoredForSecretWrite(entity))
-                              : null)
+                  .map(entity -> update ? lockStoredForSecretWrite(entity) : null)
+                  .toList();
+          final List<String> roots = new ArrayList<>(entities.size());
+          for (int i = 0; i < entities.size(); i++) {
+            roots.add(
+                manager.validatePipelineSecretWrite(entities.get(i), originalEntities.get(i)));
+          }
+          List<SecretInventory> originals =
+              originalEntities.stream()
+                  .map(original -> original == null ? null : secretInventory(manager, original))
                   .toList();
           SecretMapOwnership.preserveWriteInputs(daoCollection, entities);
-          write.run();
+          Map<UUID, WriteContext<IngestionPipeline>> previousWrites = SECRET_WRITES.get();
+          Map<UUID, WriteContext<IngestionPipeline>> scopedWrites =
+              previousWrites == null ? new HashMap<>() : new HashMap<>(previousWrites);
+          for (int i = 0; i < entities.size(); i++) {
+            UUID id = entities.get(i).getId();
+            scopedWrites.put(
+                id, ownership.forWrite(daoCollection, id, roots.get(i), originalEntities.get(i)));
+          }
+          SECRET_WRITES.set(scopedWrites);
+          try {
+            write.run();
+          } finally {
+            if (previousWrites == null) {
+              SECRET_WRITES.remove();
+            } else {
+              SECRET_WRITES.set(previousWrites);
+            }
+          }
           for (int i = 0; i < entities.size(); i++) {
             IngestionPipeline entity = entities.get(i);
             ownership.recordWrite(
-                entity.getId(), originals.get(i), inputs.get(i), secretInventory(manager, entity));
-            String root = inputs.get(i).root();
+                entity.getId(),
+                originals.get(i),
+                secretInventory(manager, entity),
+                scopedWrites.get(entity.getId()));
+            String root = roots.get(i);
             PostCommitActionQueue.runOrDefer(() -> cleanOwnedSecrets(manager, root));
           }
           return null;
@@ -993,42 +1105,70 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
    * restored or hard-deleted; pausing it would need a restore-time redeploy hook that does not
    * exist yet.
    *
-   * <p>The teardown stays here rather than moving to {@link #entitySpecificCleanup} (where the
-   * pipeline's time series went) because it is a blocking remote call that must not run inside the
-   * real transaction {@code cleanup()} opens, and because {@code forceDelete} threads
-   * {@code allowUnavailableRunner} through the overload below and reads back the skip flag.
+   * <p>A direct hard delete already removed the runner schedule in {@link #preDelete}, before its
+   * rows went. Only a cascade's descendants are torn down here, after the commit. It is not in
+   * {@link #entitySpecificCleanup} because it is a blocking remote call that must not run inside the
+   * real transaction {@code cleanup()} opens.
    */
   @Override
   protected void postDelete(IngestionPipeline entity, boolean hardDelete) {
+    finishDelete(entity, hardDelete);
     // Inside an ancestor's cascade the user asked to delete a service, not this DAG. Letting an
-    // unreachable Airflow propagate here aborted the entire subtree delete and rolled the rows
+    // unreachable runner propagate here aborted the entire subtree delete and rolled the rows
     // back, so a service with any ingestion pipeline under it became undeletable whenever the
-    // scheduler was down. A direct delete of the pipeline itself still surfaces the failure.
-    boolean cascading = EntityRepository.isInHardDeleteCascade();
-    if (postDelete(entity, hardDelete, cascading) && cascading) {
-      LOG.warn(
-          "Ingestion runner unreachable during cascade delete; DAG left behind [pipelineFqn={}, pipelineId={}]",
-          entity.getFullyQualifiedName(),
-          entity.getId());
+    // runner was down.
+    boolean isCascadeTeardown = hardDelete && EntityRepository.isInHardDeleteCascade();
+    if (isCascadeTeardown && deleteDeployedPipeline(entity, true)) {
+      warnRunnerCleanupSkippedInCascade(entity);
     }
   }
 
-  /**
-   * Variant of {@link #postDelete(IngestionPipeline, boolean)} for {@code forceDelete}: tolerates an
-   * unreachable ingestion runner when {@code allowUnavailableRunner} is set and reports back whether
-   * the runner cleanup was skipped, so the caller can warn about the DAG left behind.
-   */
-  private boolean postDelete(
-      IngestionPipeline entity, boolean hardDelete, boolean allowUnavailableRunner) {
+  private void finishDelete(IngestionPipeline entity, boolean hardDelete) {
     if (hardDelete) {
       scheduleSecretDeletion(entity);
     }
     super.postDelete(entity, hardDelete);
-    boolean wasRunnerCleanupSkipped = false;
     if (hardDelete) {
-      wasRunnerCleanupSkipped = deleteDeployedPipeline(entity, allowUnavailableRunner);
+      // After the rows go: the survivor's deploy refuses a runner name the deleted row still holds.
+      findDeployedNamesake(entity).ifPresent(namesake -> redeployNamesakeOf(entity, namesake));
     }
-    return wasRunnerCleanupSkipped;
+  }
+
+  /**
+   * The runner goes first on a direct hard delete. Its rows are committed before {@code postDelete}
+   * runs, so a runner failure there left the pipeline gone and its schedule running, with nothing
+   * left to retry from (ADR:2026-12-18-a-direct-pipeline-delete-removes-its-runner-schedule-first).
+   * Here a failure keeps the pipeline; force delete still tolerates an unreachable runner. A
+   * cascade's descendants are torn down in {@code postDelete} instead: this runs inside the cascade's
+   * transaction, where a blocking remote call must not happen.
+   */
+  @Override
+  protected void preDelete(IngestionPipeline entity, String deletedBy, boolean hardDelete) {
+    super.preDelete(entity, deletedBy, hardDelete);
+    if (hardDelete && !EntityRepository.isInHardDeleteCascade()) {
+      // The delete hands over the stored entity, which has no service; some runners route by it.
+      if (entity.getService() == null) {
+        entity.setService(getContainer(entity.getId()));
+      }
+      ForcedRunnerCleanup forced = forcedRunnerCleanupOf(entity);
+      boolean wasRunnerCleanupSkipped = deleteDeployedPipeline(entity, forced != null);
+      if (forced != null) {
+        forced.wasSkipped = wasRunnerCleanupSkipped;
+      }
+    }
+  }
+
+  /** The force delete's state, only for the pipeline that force delete targets. */
+  private static ForcedRunnerCleanup forcedRunnerCleanupOf(IngestionPipeline entity) {
+    ForcedRunnerCleanup forced = FORCED_RUNNER_CLEANUP.get();
+    return forced != null && forced.pipelineId.equals(entity.getId()) ? forced : null;
+  }
+
+  private static void warnRunnerCleanupSkippedInCascade(IngestionPipeline entity) {
+    LOG.warn(
+        "Ingestion runner unreachable during cascade delete; DAG left behind [pipelineFqn={}, pipelineId={}]",
+        entity.getFullyQualifiedName(),
+        entity.getId());
   }
 
   /**
@@ -1052,7 +1192,8 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     // Exception handling splits by caller intent (allowUnavailableRunner):
     //   * cascade / force delete: opt in to skipping unavailable runners
     //   * direct hard delete of a DEPLOYED pipeline: surface the unavailable
-    //     runner (caller needs to know cleanup didn't happen)
+    //     runner; this runs before the rows go, so the pipeline stays and the
+    //     delete can be retried
     //   * direct hard delete of an UNDEPLOYED pipeline: return false rather
     //     than throwing — the pipeline may never have touched Airflow at all
     //     (metadata-only intent), and requiring a live runner just to hard-
@@ -1068,7 +1209,6 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
           "Not deleting '{}' from the ingestion runner: it is known there by the same name as the deployed pipeline '{}'",
           entity.getFullyQualifiedName(),
           deployedNamesake.get().getFullyQualifiedName());
-      redeployNamesakeOf(entity, deployedNamesake.get());
     } else if (pipelineServiceClient != null) {
       try {
         pipelineServiceClient.deletePipeline(entity);
@@ -1093,6 +1233,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
    * Two pipelines deployed under one runner name before the namesake guard overwrote each other's
    * runner object, so it may still hold the deleted pipeline's config. Redeploying the survivor gives
    * it back its own; a failure leaves it as it was, since the delete itself has already happened.
+   * {@code finishDelete} runs it on every hard delete path, after the rows go.
    */
   private void redeployNamesakeOf(IngestionPipeline deleted, EntityReference namesake) {
     IngestionPipeline survivor =
@@ -1112,6 +1253,86 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     }
   }
 
+  /**
+   * A deployed agent keeps the bot token of its last deploy (e.g. in a CronWorkflow or a ConfigMap),
+   * so a token issued to its bot reaches it only through a redeploy. Runs after the token is
+   * committed and off the request thread (ADR:2026-12-07-a-new-bot-token-redeploys-the-bots-agents).
+   */
+  public void redeployPipelinesOfBotUser(UUID botUserId) {
+    if (pipelineServiceClient != null) {
+      PostCommitActionQueue.runOrDefer(
+          () ->
+              AsyncService.getInstance()
+                  .executeDatabaseTask(
+                      AsyncService.DatabaseOperation.PIPELINE_REDEPLOY,
+                      botUserId.toString(),
+                      () -> redeployDeployedPipelinesOfBotUser(botUserId)));
+    }
+  }
+
+  void redeployDeployedPipelinesOfBotUser(UUID botUserId) {
+    try {
+      findFrom(botUserId, Entity.USER, Relationship.CONTAINS, Entity.BOT, Include.ALL).stream()
+          .findFirst()
+          .ifPresent(bot -> redeployDeployedPipelinesOf(bot.getName()));
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not redeploy the agents of bot user {} with its new token: {} ({})",
+          botUserId,
+          extractErrorContext(e.getMessage()),
+          e.getClass().getSimpleName());
+    }
+  }
+
+  void redeployDeployedPipelinesOf(String botName) {
+    Set<String> bots = listBotNames();
+    listAll(new Fields(Set.of(Entity.FIELD_SERVICE)), new ListFilter(Include.NON_DELETED)).stream()
+        .filter(pipeline -> Boolean.TRUE.equals(pipeline.getDeployed()))
+        .filter(pipeline -> botName.equals(botOf(pipeline, bots)))
+        .map(pipeline -> stillDeployed(pipeline.getId()))
+        .flatMap(Optional::stream)
+        .forEach(this::redeployWithCurrentToken);
+  }
+
+  // Re-read just before deploying: an agent deleted, undeployed or edited since the list was taken
+  // must not get its old state back on the runner
+  private static Optional<IngestionPipeline> stillDeployed(UUID pipelineId) {
+    IngestionPipeline current =
+        Entity.getEntityOrNull(
+            Entity.INGESTION_PIPELINE, pipelineId, Entity.FIELD_SERVICE, Include.NON_DELETED);
+    return Optional.ofNullable(current)
+        .filter(pipeline -> Boolean.TRUE.equals(pipeline.getDeployed()));
+  }
+
+  private static Set<String> listBotNames() {
+    return Entity.getEntityRepository(Entity.BOT)
+        .listAll(Fields.EMPTY_FIELDS, new ListFilter(Include.NON_DELETED))
+        .stream()
+        .map(EntityInterface::getName)
+        .collect(Collectors.toUnmodifiableSet());
+  }
+
+  // As OpenMetadataConnectionBuilder does, a pipeline type without a bot of its own runs as the
+  // ingestion bot
+  private static String botOf(IngestionPipeline pipeline, Set<String> bots) {
+    String typeBot = OpenMetadataConnectionBuilder.getBotFromPipeline(pipeline);
+    return bots.contains(typeBot) ? typeBot : Entity.INGESTION_BOT_NAME;
+  }
+
+  // One agent's failure must not keep the others on the old token. The reason is cut down by
+  // extractErrorContext, so a runner echoing the config cannot put the token in the log.
+  private void redeployWithCurrentToken(IngestionPipeline pipeline) {
+    try {
+      deployPipelineBeforeUpdate(pipeline);
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not redeploy '{}' with the new token of its bot; redeploy it by hand: {} ({})",
+          pipeline.getFullyQualifiedName(),
+          extractErrorContext(e.getMessage()),
+          e.getClass().getSimpleName());
+    }
+  }
+
   private void deletePipelineStatuses(IngestionPipeline entity) {
     daoCollection
         .entityExtensionTimeSeriesDao()
@@ -1120,18 +1341,24 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
 
   @Transaction
   public ForcedDeleteResult forceDelete(String deletedBy, UUID id) {
-    RestUtil.DeleteResponse<IngestionPipeline> response =
-        deleteInternal(deletedBy, id, false, true);
-    boolean wasRunnerCleanupSkipped = postDelete(response.entity(), true, true);
+    ForcedRunnerCleanup runnerCleanup = new ForcedRunnerCleanup(id);
+    RestUtil.DeleteResponse<IngestionPipeline> response;
+    FORCED_RUNNER_CLEANUP.set(runnerCleanup);
+    try {
+      response = deleteInternal(deletedBy, id, false, true);
+    } finally {
+      FORCED_RUNNER_CLEANUP.remove();
+    }
+    finishDelete(response.entity(), true);
     deleteFromSearch(response.entity(), true);
-    if (wasRunnerCleanupSkipped) {
+    if (runnerCleanup.wasSkipped) {
       LOG.warn(
           "Force delete skipped ingestion runner cleanup [user={}, pipelineFqn={}, pipelineId={}]",
           deletedBy,
           response.entity().getFullyQualifiedName(),
           id);
     }
-    return new ForcedDeleteResult(response, wasRunnerCleanupSkipped);
+    return new ForcedDeleteResult(response, runnerCleanup.wasSkipped);
   }
 
   public record ForcedDeleteResult(
@@ -2145,6 +2372,54 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     recordQueuedPipelineStatus(
         uriInfo, ingestionPipeline.getFullyQualifiedName(), response.getRunId());
     return response;
+  }
+
+  /**
+   * A killed workflow usually dies before it can report its end, so the server records the kill
+   * itself or the run shows as running forever. ADR:2026-12-03-a-killed-ingestion-run-ends-failed
+   */
+  public PipelineServiceClientResponse killIngestionPipeline(
+      UriInfo uriInfo, IngestionPipeline ingestionPipeline) {
+    PipelineServiceClientResponse response;
+    if (pipelineServiceClient == null) {
+      response =
+          new PipelineServiceClientResponse().withCode(200).withReason("Pipeline Client Disabled");
+    } else {
+      assertOwnsRunnerName(ingestionPipeline);
+      response = pipelineServiceClient.killIngestion(ingestionPipeline);
+      if (isSuccessful(response)) {
+        failRunsInProgress(uriInfo, ingestionPipeline.getFullyQualifiedName());
+      }
+    }
+    return response;
+  }
+
+  private static boolean isSuccessful(PipelineServiceClientResponse response) {
+    return response != null && response.getCode() >= 200 && response.getCode() < 300;
+  }
+
+  private void failRunsInProgress(UriInfo uriInfo, String pipelineFqn) {
+    long killedAt = System.currentTimeMillis();
+    getRecentPipelineStatuses(pipelineFqn).stream()
+        .filter(run -> isRunGoing(run) && !nullOrEmpty(run.getRunId()))
+        .forEach(run -> failKilledRun(uriInfo, pipelineFqn, run, killedAt));
+  }
+
+  // The kill already succeeded, so a failed write must not turn the response into an error.
+  private void failKilledRun(
+      UriInfo uriInfo, String pipelineFqn, PipelineStatus run, long killedAt) {
+    try {
+      addPipelineStatus(
+          uriInfo,
+          pipelineFqn,
+          run.withPipelineState(PipelineStatusType.FAILED).withEndDate(killedAt));
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Failed to record killed run [{}] of pipeline [{}] as failed: {}",
+          run.getRunId(),
+          pipelineFqn,
+          e.getMessage());
+    }
   }
 
   // Single deploy-time hook for enableStreamableLogs, shared by every deploy path.

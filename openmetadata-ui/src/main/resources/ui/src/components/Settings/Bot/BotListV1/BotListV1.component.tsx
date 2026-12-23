@@ -66,7 +66,6 @@ import Table from '../../../common/Table/TableV2';
 import TitleBreadcrumb from '../../../common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { TitleBreadcrumbProps } from '../../../common/TitleBreadcrumb/TitleBreadcrumb.interface';
 import PageHeader from '../../../PageHeader/PageHeader.component';
-import './bot-list-v1.less';
 import { BotListV1Props } from './BotListV1.interfaces';
 
 const BOT_SEARCH_PAGE_SIZE = 100;
@@ -303,7 +302,7 @@ const BotListV1 = ({
           return (
             <Link data-testid={`bot-link-${name}`} to={getBotsPath(fqn)}>
               <Typography
-                className="text-ellipsis bot-link tw:text-primary"
+                className="text-ellipsis bot-link tw:text-link"
                 ellipsis={{ tooltip: true, excludeTriggerFromTabOrder: true }}>
                 {renderHighlightedText(highlightSearchText(name, searchTerm))}
               </Typography>

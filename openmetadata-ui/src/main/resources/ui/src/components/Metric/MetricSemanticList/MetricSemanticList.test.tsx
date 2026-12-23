@@ -97,6 +97,14 @@ describe('MetricSemanticList', () => {
     ).toBeInTheDocument();
   });
 
+  it('reads items from the metric field when no items are passed', () => {
+    renderList({ items: undefined });
+
+    expect(screen.getByTestId('semantic-item-order_date')).toBeInTheDocument();
+    expect(screen.getByTestId('semantic-item-region')).toBeInTheDocument();
+    expect(screen.getByTestId('semantic-list-count')).toHaveTextContent('2');
+  });
+
   it('renders the badge when the accessor returns a value', () => {
     renderList({
       items: [{ name: 'order_date' }],

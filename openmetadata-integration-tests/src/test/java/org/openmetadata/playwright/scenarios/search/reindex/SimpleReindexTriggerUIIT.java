@@ -17,6 +17,7 @@ import org.openmetadata.it.search.IndexAliasInspector;
 import org.openmetadata.it.search.ReindexHelpers;
 import org.openmetadata.it.search.SearchAssertions;
 import org.openmetadata.it.server.ServerHandle;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.playwright.ui.UiSession;
@@ -50,7 +51,7 @@ import org.slf4j.LoggerFactory;
  * touches the global search-index app serializes against this one.
  */
 @ExtendWith({UiSessionExtension.class, TestNamespaceExtension.class})
-@ResourceLock(value = "SEARCH_INDEX_APP", mode = ResourceAccessMode.READ_WRITE)
+@ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ_WRITE)
 class SimpleReindexTriggerUIIT {
 
   private static final Logger LOG = LoggerFactory.getLogger(SimpleReindexTriggerUIIT.class);

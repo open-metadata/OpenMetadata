@@ -19,9 +19,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.api.data.MetricDimension;
+import org.openmetadata.schema.api.data.MetricExpression;
+import org.openmetadata.schema.api.data.MetricMeasure;
+import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.type.AIContext;
+import org.openmetadata.schema.type.CardinalityDistribution;
 import org.openmetadata.schema.type.ColumnLineage;
 import org.openmetadata.schema.type.TableData;
 import org.openmetadata.schema.type.aicontext.AssetContext;
@@ -46,6 +52,40 @@ import org.openmetadata.schema.type.personaContext.ContextSection;
  * the schema table, and the foreign-key / join cross-links an agent needs for SQL generation.
  */
 class AIContextMarkdownTest {
+
+  @Test
+  void metricGenericSemanticsPreserveTheAcceptedConceptMarkdown() {
+    final ConceptContext concept =
+        new ConceptContext()
+            .withDefinition("SUM(amount)")
+            .withFilters(List.of("status = 'paid'", "amount > 0"))
+            .withGranularity("MONTH")
+            .withUnit("DOLLARS");
+    final AIContext context =
+        new AIContext()
+            .withEntityType("metric")
+            .withFullyQualifiedName("revenue")
+            .withAssetContext(
+                new AssetContext()
+                    .withConceptContext(concept)
+                    .withGeneric(new GenericAssetContext().withDefinition("SUM(amount)")));
+    final String original = AIContextMarkdown.render(context);
+    final Metric metric =
+        new Metric()
+            .withMetricExpression(new MetricExpression().withCode("SUM(amount)"))
+            .withDimensions(List.of(new MetricDimension().withName("region")))
+            .withMeasures(List.of(new MetricMeasure().withName("amount").withAggregation("sum")));
+    context
+        .getAssetContext()
+        .withGeneric(AIContextBuilder.buildMetricContext(metric, concept, true, false));
+
+    assertEquals(original, AIContextMarkdown.render(context));
+    assertTrue(original.contains("(status = 'paid')\nAND (amount > 0)"));
+    assertTrue(original.contains("MONTH"));
+    assertTrue(original.contains("DOLLARS"));
+    assertFalse(original.contains("Dimensions"));
+    assertFalse(original.contains("Measures"));
+  }
 
   @Test
   void renderPreservesColumnGlossaryDefinitionsOnTheirField() {
@@ -729,6 +769,255 @@ class AIContextMarkdownTest {
 
     assertFalse(markdown.contains("z".repeat(200)), "a blob column must not crowd out the context");
     assertTrue(markdown.contains("\u2026 |"), "a capped value must be marked as elided");
+  }
+
+  @Test
+  void render_emitsLowCardinalityValuesInDataProfile() {
+    final AIContext context =
+        sampleContext()
+            .withObservability(
+                new Observability()
+                    .withRowCount(500.0)
+                    .withColumnProfiles(
+                        List.of(
+                            new ColumnProfileSummary()
+                                .withName("status")
+                                .withNullProportion(0.0)
+                                .withDistinctCount(3.0)
+                                .withCardinalityDistribution(
+                                    new CardinalityDistribution()
+                                        .withCategories(
+                                            List.of("Active", "Closed", "Pending", "Others"))),
+                            new ColumnProfileSummary()
+                                .withName("category")
+                                .withNullProportion(0.0)
+                                .withDistinctCount(2.0)
+                                .withCardinalityDistribution(
+                                    new CardinalityDistribution()
+                                        .withCategories(List.of("Active", "Others"))),
+                            new ColumnProfileSummary()
+                                .withName("user_id")
+                                .withNullProportion(0.0)
+                                .withDistinctCount(500.0)
+                                .withCardinalityDistribution(
+                                    new CardinalityDistribution()
+                                        .withCategories(List.of("U1", "U2"))))));
+
+    final String markdown = AIContextMarkdown.render(context);
+
+    assertTrue(
+        markdown.contains("| Column | Null % | Distinct | Min | Max | Values |"),
+        "Data Profile should include Values column when low-cardinality enums exist");
+    assertTrue(
+        markdown.contains("| status | 0% | 3 |  |  | `Active`, `Closed`, `Pending` |"),
+        "Synthetic Others bucket must be omitted when categories count disagrees with distinctCount");
+    assertTrue(
+        markdown.contains("| category | 0% | 2 |  |  | `Active`, `Others` |"),
+        "Real Others category must be preserved when categories match distinctCount");
+    assertFalse(
+        markdown.contains("`U1`"), "High-cardinality columns (>15 distinct) must omit enum values");
+  }
+
+  @Test
+  void render_truncatesEnumValuesAtWholeValueBoundariesAndPreservesLiteralChars() {
+    final String longCategory = "category_value_".repeat(3);
+    final AIContext context =
+        sampleContext()
+            .withObservability(
+                new Observability()
+                    .withRowCount(100.0)
+                    .withColumnProfiles(
+                        List.of(
+                            new ColumnProfileSummary()
+                                .withName("long_enum")
+                                .withDistinctCount(5.0)
+                                .withCardinalityDistribution(
+                                    new CardinalityDistribution()
+                                        .withCategories(
+                                            List.of(
+                                                longCategory + "1",
+                                                longCategory + "2",
+                                                longCategory + "3",
+                                                longCategory + "4",
+                                                longCategory + "5"))),
+                            new ColumnProfileSummary()
+                                .withName("special_enum")
+                                .withDistinctCount(2.0)
+                                .withCardinalityDistribution(
+                                    new CardinalityDistribution()
+                                        .withCategories(List.of("foo`bar", " padded "))),
+                            new ColumnProfileSummary()
+                                .withName("empty_enum")
+                                .withDistinctCount(2.0)
+                                .withCardinalityDistribution(
+                                    new CardinalityDistribution()
+                                        .withCategories(Arrays.asList("", "Active", null))))));
+
+    final String markdown = AIContextMarkdown.render(context);
+
+    assertTrue(
+        markdown.contains(
+            "`" + longCategory + "1`, `" + longCategory + "2`, `" + longCategory + "3`, \u2026 |"),
+        "Enum values must truncate at whole value boundaries with ellipsis outside backticks");
+    assertFalse(
+        markdown.contains(longCategory + "4"),
+        "Value exceeding character budget must be elided completely rather than sliced mid-span");
+    assertTrue(
+        markdown.contains("``foo`bar``, `  padded  `"),
+        "Backticks and surrounding spaces in observed categories must be preserved verbatim");
+    assertTrue(
+        markdown.contains("| empty_enum |  | 2 |  |  | \"\", `Active` |"),
+        "Empty string category must be preserved explicitly while null categories are skipped");
+  }
+
+  @Test
+  void render_infersForeignKeyCardinalityOnlyWhenUndeclared() {
+    final AIContext context = sampleContext();
+    context
+        .getAssetContext()
+        .getTable()
+        .withPrimaryKey(List.of("id"))
+        .withColumns(
+            List.of(
+                new FieldContext().withName("id").withConstraint("PRIMARY_KEY"),
+                new FieldContext().withName("badge_id").withConstraint("UNIQUE"),
+                new FieldContext().withName("external_id").withConstraint("NOT_NULL_UNIQUE"),
+                new FieldContext().withName("profile_id"),
+                new FieldContext().withName("near_unique_id"),
+                new FieldContext().withName("customer_id")))
+        .withForeignKeys(
+            List.of(
+                new ForeignKey()
+                    .withColumns(List.of("badge_id"))
+                    .withReferredColumns(List.of("svc.db.sch.badges.id")),
+                new ForeignKey()
+                    .withColumns(List.of("external_id"))
+                    .withReferredColumns(List.of("svc.db.sch.external.id")),
+                new ForeignKey()
+                    .withColumns(List.of("profile_id"))
+                    .withReferredColumns(List.of("svc.db.sch.profiles.id")),
+                new ForeignKey()
+                    .withColumns(List.of("near_unique_id"))
+                    .withReferredColumns(List.of("svc.db.sch.items.id")),
+                new ForeignKey()
+                    .withColumns(List.of("customer_id"))
+                    .withReferredColumns(List.of("svc.db.sch.customers.id"))
+                    .withRelationshipType("MANY_TO_ONE")));
+    context.withObservability(
+        new Observability()
+            .withProfileSample(null)
+            .withProfileSampleType("PERCENTAGE")
+            .withColumnProfiles(
+                List.of(
+                    new ColumnProfileSummary().withName("profile_id").withUniqueProportion(1.0),
+                    new ColumnProfileSummary()
+                        .withName("near_unique_id")
+                        .withUniqueProportion(0.9995))));
+
+    final String fullProfileMd = AIContextMarkdown.render(context);
+    assertTrue(fullProfileMd.contains("`badge_id` → `svc.db.sch.badges.id` [1:1]"));
+    assertTrue(fullProfileMd.contains("`external_id` → `svc.db.sch.external.id` [1:1]"));
+    assertTrue(
+        fullProfileMd.contains(
+            "`profile_id` → `svc.db.sch.profiles.id` [1:1 observed in profile]"));
+    assertTrue(fullProfileMd.contains("`near_unique_id` → `svc.db.sch.items.id` [N:1]"));
+    assertTrue(fullProfileMd.contains("`customer_id` → `svc.db.sch.customers.id` (MANY_TO_ONE)"));
+
+    // Sampled profile at 1.0 must degrade to [N:1], while UNIQUE constraints stay [1:1].
+    context.getObservability().withProfileSample(50.0);
+    final String sampledProfileMd = AIContextMarkdown.render(context);
+    assertTrue(sampledProfileMd.contains("`badge_id` → `svc.db.sch.badges.id` [1:1]"));
+    assertTrue(sampledProfileMd.contains("`external_id` → `svc.db.sch.external.id` [1:1]"));
+    assertTrue(sampledProfileMd.contains("`profile_id` → `svc.db.sch.profiles.id` [N:1]"));
+  }
+
+  @Test
+  void render_doesNotMergeCaseDistinctQuotedColumnsForFkOrJsonKeys() {
+    final AIContext context = sampleContext();
+    context
+        .getAssetContext()
+        .getTable()
+        .withPrimaryKey(List.of("ID"))
+        .withColumns(
+            List.of(
+                new FieldContext().withName("ID").withConstraint("UNIQUE"),
+                new FieldContext().withName("id"),
+                new FieldContext().withName("meta").withDataType("jsonb").withDataTypeEnum("JSON"),
+                new FieldContext().withName("META").withDataType("jsonb").withDataTypeEnum("JSON")))
+        .withForeignKeys(
+            List.of(
+                new ForeignKey()
+                    .withColumns(List.of("id"))
+                    .withReferredColumns(List.of("svc.db.sch.other.id")),
+                new ForeignKey()
+                    .withColumns(List.of("ID"))
+                    .withReferredColumns(List.of("svc.db.sch.other.ID"))))
+        .withSampleData(
+            new TableData()
+                .withColumns(List.of("meta", "META"))
+                .withRows(List.of(List.of("{\"lower_key\": 1}", "{\"upper_key\": 2}"))));
+    context.withObservability(
+        new Observability()
+            .withProfileSample(null)
+            .withProfileSampleType("PERCENTAGE")
+            .withColumnProfiles(
+                List.of(
+                    new ColumnProfileSummary().withName("ID").withUniqueProportion(1.0),
+                    new ColumnProfileSummary().withName("id").withUniqueProportion(0.2))));
+
+    final String markdown = AIContextMarkdown.render(context);
+
+    assertTrue(
+        markdown.contains("`id` → `svc.db.sch.other.id` [N:1]"),
+        "Lowercase id must not inherit UNIQUE/PK/profile evidence from uppercase ID");
+    assertTrue(
+        markdown.contains("`ID` → `svc.db.sch.other.ID` [1:1]"),
+        "Exact match on uppercase ID must still resolve as [1:1]");
+    assertTrue(markdown.contains("- `meta`: `lower_key`"));
+    assertTrue(markdown.contains("- `META`: `upper_key`"));
+  }
+
+  @Test
+  void render_extractsObservedJsonKeysInSampleDataAndCapsTotalLength() {
+    final String veryLongKey = "k".repeat(350);
+    final AIContext context = sampleContext();
+    context
+        .getAssetContext()
+        .getTable()
+        .withColumns(
+            List.of(
+                new FieldContext()
+                    .withName("metrics_json")
+                    .withDataType("jsonb")
+                    .withDataTypeEnum("JSON"),
+                new FieldContext()
+                    .withName("wide_json")
+                    .withDataType("jsonb")
+                    .withDataTypeEnum("JSON"),
+                new FieldContext().withName("name").withDataType("varchar")))
+        .withSampleData(
+            new TableData()
+                .withColumns(List.of("metrics_json", "wide_json", "name"))
+                .withRows(
+                    List.of(
+                        List.of(
+                            "{\"techmeter\": 0.8, \"nested\": {\"whalemotion\": 1}}",
+                            "{\"short_key\": 1, \"" + veryLongKey + "\": 2}",
+                            "alpha"),
+                        List.of(Map.of("makermotion", 0.4), "{not-valid-json", "beta"))));
+
+    final String markdown = AIContextMarkdown.render(context);
+
+    assertTrue(markdown.contains("**Observed JSON keys (non-exhaustive):**"));
+    assertTrue(
+        markdown.contains(
+            "- `metrics_json`: `techmeter`, `nested`, `nested.whalemotion`, `makermotion`"));
+    assertTrue(
+        markdown.contains("- `wide_json`: `short_key`, \u2026"),
+        "JSON keys summary must cap total character length at whole-key boundaries");
+    assertFalse(
+        markdown.contains(veryLongKey),
+        "Over-budget JSON key must be omitted rather than crowding out the markdown context");
   }
 
   private String render() {

@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import './operation-cell.less';
 import {
@@ -18,6 +19,17 @@ import {
   OperationBadgeProps,
   OperationSummaryProps,
 } from './OperationCell.interface';
+
+const BADGE_CLASS = classNames(
+  'bulk-edit-operation-badge tw:inline-flex tw:items-center tw:gap-1.5 tw:rounded-full tw:border tw:py-0.75',
+  'tw:pr-2.5 tw:pl-2 tw:text-xs tw:leading-3.5 tw:font-semibold tw:tracking-wider tw:whitespace-nowrap tw:uppercase'
+);
+const SUMMARY_ITEM_CLASS = classNames(
+  'tw:inline-flex tw:min-h-14 tw:flex-col tw:items-start tw:justify-center',
+  'tw:gap-0.5 tw:bg-surface tw:px-4.5 tw:py-2.5 tw:not-last:border-r tw:not-last:border-subtle'
+);
+const COUNT_CLASS =
+  'bulk-edit-operation-summary-count tw:text-[length:var(--tw-text-lg)] tw:leading-5.5 tw:font-bold tw:tabular-nums';
 
 export const getOperationLabel = (
   operation: BulkActionOperation,
@@ -46,15 +58,20 @@ export const OperationBadge = ({
     operation === 'CREATE' && originalName && originalName !== currentName;
 
   return (
-    <div className="bulk-edit-operation-cell">
+    <div className="tw:flex tw:min-w-0 tw:flex-col tw:items-start tw:gap-1.5">
       <span
-        className={`bulk-edit-operation-badge bulk-edit-operation-badge-${operation.toLowerCase()}`}>
-        <span className="bulk-edit-operation-dot" />
+        className={classNames(
+          BADGE_CLASS,
+          `bulk-edit-operation-badge-${operation.toLowerCase()}`
+        )}>
+        <span className="bulk-edit-operation-dot tw:size-1.75 tw:rounded-full" />
         {getOperationLabel(operation, t)}
       </span>
       {showRenameHint && (
-        <span className="bulk-edit-operation-rename-hint">
-          <span className="bulk-edit-operation-old-name">{originalName}</span>
+        <span className="bulk-edit-operation-rename-hint tw:inline-flex tw:min-w-0 tw:items-center tw:gap-1 tw:text-xs tw:leading-3.5 tw:whitespace-nowrap tw:text-utility-gray-500">
+          <span className="tw:max-w-26 tw:truncate tw:line-through">
+            {originalName}
+          </span>
           <span className="bulk-edit-operation-new-name">
             {t('label.new-lowercase')}
           </span>
@@ -72,15 +89,18 @@ export const OperationSummary = ({
 
   return (
     <div
-      className="bulk-edit-operation-summary"
+      className="bulk-edit-operation-summary tw:m-0 tw:inline-flex tw:shrink-0 tw:items-stretch tw:overflow-hidden tw:rounded-xl tw:border tw:border-subtle"
       data-testid="bulk-edit-operation-summary">
       {operations.map((operation) => (
-        <div className="bulk-edit-operation-summary-item" key={operation}>
+        <div className={SUMMARY_ITEM_CLASS} key={operation}>
           <span
-            className={`bulk-edit-operation-summary-count bulk-edit-operation-summary-count-${operation.toLowerCase()}`}>
+            className={classNames(
+              COUNT_CLASS,
+              `bulk-edit-operation-summary-count-${operation.toLowerCase()}`
+            )}>
             {summary[operation]}
           </span>
-          <span className="bulk-edit-operation-summary-label">
+          <span className="tw:text-[length:var(--tw-text-xs)] tw:leading-4 tw:font-medium tw:text-utility-gray-600">
             {getOperationLabel(operation, t).toLowerCase()}
           </span>
         </div>

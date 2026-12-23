@@ -54,7 +54,9 @@ import jakarta.ws.rs.core.UriBuilder;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -69,6 +71,7 @@ import org.openmetadata.schema.api.events.EventsRecord;
 import org.openmetadata.schema.api.events.TypedEvent;
 import org.openmetadata.schema.entity.events.AlertType;
 import org.openmetadata.schema.entity.events.EventSubscription;
+import org.openmetadata.schema.entity.events.FailedEvent;
 import org.openmetadata.schema.entity.events.FailedEventResponse;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.entity.events.SubscriptionStatus;
@@ -98,6 +101,7 @@ import org.openmetadata.service.events.consumer.EventPublisherException;
 import org.openmetadata.service.events.consumer.schedule.AlertJobs;
 import org.openmetadata.service.events.consumer.schedule.EventSubscriptionScheduler;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.glossary.GlossaryTermPropertyVisibility;
 import org.openmetadata.service.jdbi3.EventSubscriptionRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
@@ -748,20 +752,15 @@ public class EventSubscriptionResource
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     try {
       ResultList<TypedEvent> result = fetchEventRecords(id, statusParam, limit, paginationOffset);
-      SubjectContext subject = DefaultAuthorizer.getSubjectContext(securityContext);
-      if (!subject.isAdmin() && !subject.isBot()) {
-        // Events about users carry their email, which only admins and bots read.
-        result.getData().stream()
-            .flatMap(event -> listOrEmpty(event.getData()).stream())
-            .forEach(
-                event -> {
-                  if (event instanceof ChangeEvent changeEvent) {
-                    PIIMasker.maskUserChangeEvent(changeEvent);
-                  } else if (event instanceof FailedEventResponse failed) {
-                    PIIMasker.maskUserChangeEvent(failed.getChangeEvent());
-                  }
-                });
-      }
+      UnaryOperator<ChangeEvent> view = eventView(securityContext);
+      result
+          .getData()
+          .forEach(
+              typed ->
+                  typed.setData(
+                      listOrEmpty(typed.getData()).stream()
+                          .map(event -> shownEvent(view, event))
+                          .toList()));
       return Response.ok().entity(result).build();
     } catch (EntityNotFoundException e) {
       LOG.error("Entity not found for ID: {}", id, e);
@@ -924,7 +923,7 @@ public class EventSubscriptionResource
     EventSubscriptionDiagnosticInfo diagnosticInfo =
         AlertDiagnostics.diagnosticInfo(subscriptionId, limit, paginationOffset, listCountOnly);
 
-    return Response.ok().entity(diagnosticInfo).build();
+    return Response.ok().entity(shownDiagnostics(securityContext, diagnosticInfo)).build();
   }
 
   @GET
@@ -1048,7 +1047,7 @@ public class EventSubscriptionResource
         AlertDiagnostics.diagnosticInfo(
             subscription.getId(), limit, paginationOffset, listCountOnly);
 
-    return Response.ok().entity(diagnosticInfo).build();
+    return Response.ok().entity(shownDiagnostics(securityContext, diagnosticInfo)).build();
   }
 
   @GET
@@ -1100,7 +1099,7 @@ public class EventSubscriptionResource
           EventSubscriptionScheduler.getInstance()
               .getFailedEventsByIdAndSource(id, source, limit, paginationOffset);
 
-      return Response.ok().entity(failedEvents).build();
+      return Response.ok().entity(shownFailures(securityContext, failedEvents)).build();
     } catch (Exception e) {
       LOG.error("Error retrieving failed events for subscription ID: {}", id, e);
       return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
@@ -1160,7 +1159,7 @@ public class EventSubscriptionResource
           EventSubscriptionScheduler.getInstance()
               .getFailedEventsByIdAndSource(subscription.getId(), source, limit, paginationOffset);
 
-      return Response.ok().entity(failedEvents).build();
+      return Response.ok().entity(shownFailures(securityContext, failedEvents)).build();
 
     } catch (EntityNotFoundException ex) {
       return Response.status(Response.Status.NOT_FOUND)
@@ -1220,7 +1219,7 @@ public class EventSubscriptionResource
           EventSubscriptionScheduler.getInstance()
               .getAllFailedEvents(source, limit, paginationOffset);
 
-      return Response.ok().entity(failedEvents).build();
+      return Response.ok().entity(shownFailures(securityContext, failedEvents)).build();
     } catch (Exception e) {
       LOG.error("Error retrieving all failed events", e);
       return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
@@ -1278,7 +1277,7 @@ public class EventSubscriptionResource
           EventSubscriptionScheduler.getInstance()
               .getSuccessfullySentChangeEventsForAlert(id, limit, paginationOffset);
 
-      return Response.ok().entity(changeEvents).build();
+      return Response.ok().entity(shownChangeEvents(securityContext, changeEvents)).build();
     } catch (EntityNotFoundException e) {
       LOG.error("Alert not found: {}", id, e);
       return Response.status(Response.Status.NOT_FOUND)
@@ -1346,7 +1345,7 @@ public class EventSubscriptionResource
               .getSuccessfullySentChangeEventsForAlert(
                   subscription.getId(), limit, paginationOffset);
 
-      return Response.ok().entity(changeEvents).build();
+      return Response.ok().entity(shownChangeEvents(securityContext, changeEvents)).build();
     } catch (EntityNotFoundException e) {
       LOG.error("Alert not found with name: {}", name, e);
       return Response.status(Response.Status.NOT_FOUND)
@@ -1565,6 +1564,54 @@ public class EventSubscriptionResource
 
   public static List<FilterResourceDescriptor> getNotificationsFilterDescriptors() {
     return AlertCatalog.load().served(AlertType.NOTIFICATION);
+  }
+
+  // Every listing of stored events passes through here: what an event records is not what every
+  // reader may see of it.
+  private UnaryOperator<ChangeEvent> eventView(SecurityContext securityContext) {
+    SubjectContext subject = DefaultAuthorizer.getSubjectContext(securityContext);
+    // Events about users carry their email, which only admins and bots read.
+    boolean masksUsers = !subject.isAdmin() && !subject.isBot();
+    Optional<UnaryOperator<ChangeEvent>> redaction =
+        GlossaryTermPropertyVisibility.eventRedaction(authorizer, securityContext);
+    return event -> {
+      ChangeEvent masked = masksUsers ? PIIMasker.maskUserChangeEvent(event) : event;
+      return masked == null ? null : redaction.map(shown -> shown.apply(masked)).orElse(masked);
+    };
+  }
+
+  // A failure recorded by a consumer that makes its own deliveries carries no change event.
+  private static Object shownEvent(UnaryOperator<ChangeEvent> view, Object event) {
+    Object shown = event;
+    if (event instanceof ChangeEvent changeEvent) {
+      shown = view.apply(changeEvent);
+    } else if (event instanceof FailedEvent failed) {
+      failed.setChangeEvent(view.apply(failed.getChangeEvent()));
+    } else if (event instanceof FailedEventResponse failed) {
+      failed.setChangeEvent(view.apply(failed.getChangeEvent()));
+    }
+    return shown;
+  }
+
+  private List<ChangeEvent> shownChangeEvents(
+      SecurityContext securityContext, List<ChangeEvent> events) {
+    return events.stream().map(eventView(securityContext)).toList();
+  }
+
+  private List<FailedEventResponse> shownFailures(
+      SecurityContext securityContext, List<FailedEventResponse> failures) {
+    UnaryOperator<ChangeEvent> view = eventView(securityContext);
+    failures.forEach(failure -> shownEvent(view, failure));
+    return failures;
+  }
+
+  private EventSubscriptionDiagnosticInfo shownDiagnostics(
+      SecurityContext securityContext, EventSubscriptionDiagnosticInfo info) {
+    return info.withRelevantUnprocessedEventsList(
+            shownChangeEvents(
+                securityContext, listOrEmpty(info.getRelevantUnprocessedEventsList())))
+        .withTotalUnprocessedEventsList(
+            shownChangeEvents(securityContext, listOrEmpty(info.getTotalUnprocessedEventsList())));
   }
 
   private ResultList<TypedEvent> fetchEventRecords(

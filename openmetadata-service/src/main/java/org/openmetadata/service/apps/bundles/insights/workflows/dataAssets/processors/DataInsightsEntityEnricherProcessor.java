@@ -14,6 +14,7 @@ import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.system.IndexingError;
 import org.openmetadata.schema.system.StepStats;
+import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.change.ChangeSummary;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
@@ -40,6 +41,7 @@ import org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.proce
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.SearchIndexException;
 import org.openmetadata.service.search.SearchIndexUtils;
+import org.openmetadata.service.search.indexes.TestCaseIndex;
 import org.openmetadata.service.workflows.interfaces.Processor;
 
 @Slf4j
@@ -237,6 +239,9 @@ public class DataInsightsEntityEnricherProcessor
     EntityInterface<?> entity = window.entity();
     Map<String, Object> entityMap = JsonUtils.getMap(entity);
     entityMap.keySet().retainAll(context.entityTypeFields());
+    if (entity instanceof TestCase) {
+      TestCaseIndex.removeNonIndexableTestSuiteFields(entityMap);
+    }
     stripNestedColumnChildren(entityMap);
     Map<String, ChangeSummary> changeSummary = SearchIndexUtils.getChangeSummaryMap(entity);
     return new EnrichmentTarget(entity, entityMap, changeSummary, context, window.shape());

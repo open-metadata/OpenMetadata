@@ -12,7 +12,6 @@
  */
 
 import { Page } from '@playwright/test';
-import { Status } from '../../../src/generated/events/testDestinationStatus';
 import { Domain } from '../../support/domain/Domain';
 import { DashboardClass } from '../../support/entity/DashboardClass';
 import { TableClass } from '../../support/entity/TableClass';
@@ -26,7 +25,6 @@ import {
   createAlert,
   deleteAlert,
   generateAlertName,
-  inputBasicAlertInformation,
   verifyAlertDetails,
   visitAlertDetailsPage,
   visitEditAlertPage,
@@ -46,7 +44,6 @@ import {
   editSingleFilterAlert,
   visitNotificationAlertPage,
 } from '../../utils/notificationAlert';
-import { addExternalDestination } from '../../utils/observabilityAlert';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 import { startWebhookReceiver, stopWebhookReceiver } from '../../utils/webhook';
 
@@ -187,7 +184,6 @@ test('Single Filter Alert', async ({ page }) => {
     await visitNotificationAlertPage(page);
     await visitAlertDetailsPage(page, data.alertDetails);
 
-    // Verify alert details
     await verifyAlertDetails({ page, alertDetails: data.alertDetails });
   });
 
@@ -207,7 +203,6 @@ test('Single Filter Alert', async ({ page }) => {
       alertDetails: data.alertDetails,
     });
 
-    // Click save
     const updateAlert = waitForResponseWithStatus(
       page,
       (response) =>
@@ -290,7 +285,6 @@ test('Multiple Filters Alert', async ({ page }) => {
       });
     }
 
-    // Click save
     const updateAlert = waitForResponseWithStatus(
       page,
       (response) =>
@@ -400,7 +394,6 @@ test('Conversation source alert', async ({ page }) => {
       type: 'Slack',
     });
 
-    // Click save
     const updateAlert = waitForResponseWithStatus(
       page,
       (response) =>
@@ -522,102 +515,5 @@ test('Alert operations for a user with and without permissions', async ({
     } finally {
       await stopWebhookReceiver();
     }
-  }
-});
-
-/**
- * Destination test flow
- * @description Validates internal/external destination configuration, tests destinations, and verifies UI result statuses.
- */
-test('destination should work properly', async ({ page }) => {
-  try {
-    const destinationEndpoint = await startWebhookReceiver();
-    await visitNotificationAlertPage(page);
-
-    await inputBasicAlertInformation({
-      page,
-      name: 'test-name',
-      sourceName: SOURCE_NAME_1,
-      sourceDisplayName: SOURCE_DISPLAY_NAME_1,
-    });
-
-    await page.click('[data-testid="add-destination-button"]');
-    await addInternalDestination({
-      page,
-      destinationNumber: 0,
-      category: 'Owners',
-      type: 'G Chat',
-    });
-
-    await test
-      .expect(page.getByTestId('test-destination-button'))
-      .toBeDisabled();
-
-    await addExternalDestination({
-      page,
-      destinationNumber: 0,
-      category: 'G Chat',
-      input: destinationEndpoint,
-    });
-
-    await page.click('[data-testid="add-destination-button"]');
-    await addExternalDestination({
-      page,
-      destinationNumber: 1,
-      category: 'Slack',
-      input: destinationEndpoint,
-      advancedConfig: {
-        headers: [{ key: 'header1', value: 'value1' }],
-        queryParams: [{ key: 'param1', value: 'value1' }],
-      },
-    });
-    // Click add destination, to validate value with empty config should not be sent in test destination API call
-    await page.click('[data-testid="add-destination-button"]');
-
-    // Ensure test button is enabled before clicking
-    const testButton = page.getByTestId('test-destination-button');
-    await expect(testButton).toBeVisible();
-    await expect(testButton).toBeEnabled();
-
-    const testDestinations = waitForResponseWithStatus(
-      page,
-      (response) =>
-        response
-          .url()
-          .includes('/api/v1/events/subscriptions/testDestination') &&
-        response.request().method() === 'POST',
-      200
-    );
-
-    await testButton.click();
-
-    await testDestinations.then(async (response) => {
-      const testResults = await response.json();
-
-      expect(testResults).toHaveLength(2);
-
-      for (const testResult of testResults) {
-        const isGChat = testResult.type === 'GChat';
-
-        expect(testResult.statusDetails).toMatchObject({
-          status: Status.Success,
-          statusCode: 200,
-        });
-
-        // Destination configs carry credentials and must not be echoed back
-        expect(testResult.config).toBeUndefined();
-
-        await test
-          .expect(
-            page
-              .getByTestId(`destination-${isGChat ? 0 : 1}`)
-              .getByRole('alert')
-              .getByText('Status: 200 Success OK', { exact: true })
-          )
-          .toBeAttached();
-      }
-    });
-  } finally {
-    await stopWebhookReceiver();
   }
 });

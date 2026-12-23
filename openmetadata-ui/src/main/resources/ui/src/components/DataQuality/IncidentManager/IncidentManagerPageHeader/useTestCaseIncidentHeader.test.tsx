@@ -12,11 +12,13 @@
  */
 import { renderHook, waitFor } from '@testing-library/react';
 import { act } from 'react';
+import { ResourceEntity } from '../../../../enums/permissions.enum';
 import {
   Severities,
   TestCaseResolutionStatus,
   TestCaseResolutionStatusTypes,
 } from '../../../../generated/tests/testCaseResolutionStatus';
+import { useEntityPermissions } from '../../../../hooks/useEntityPermissions/useEntityPermissions';
 import {
   MOCK_TASK_DATA,
   MOCK_TEST_CASE_DATA,
@@ -44,11 +46,21 @@ const mockEntityPermissions = {
   EditCustomFields: true,
 };
 
-const mockUseActivityFeedProviderValue = {
-  postFeed: jest.fn(),
-  testCaseResolutionStatus: MOCK_TEST_CASE_RESOLUTION_STATUS,
-  updateTestCaseIncidentStatus: jest.fn(),
+const mockFeedActions = {
+  fetchUpdatedTask: jest.fn(),
 };
+const mockAddStatuses = jest.fn();
+
+import { useIncidentHistory } from '../../../../hooks/useIncidentHistory';
+
+jest.mock('../../../../hooks/useIncidentHistory', () => ({
+  getIncidentStateId: jest.requireActual('../../../../hooks/useIncidentHistory')
+    .getIncidentStateId,
+  useIncidentHistory: jest.fn().mockImplementation(() => ({
+    statuses: MOCK_TEST_CASE_RESOLUTION_STATUS,
+    addStatuses: mockAddStatuses,
+  })),
+}));
 
 const mockFetchTaskCount = jest.fn();
 
@@ -88,16 +100,9 @@ jest.mock('../../../../rest/testAPI', () => ({
     ),
 }));
 
-jest.mock(
-  '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider',
-  () => ({
-    useActivityFeedProvider: jest
-      .fn()
-      .mockImplementation(() => mockUseActivityFeedProviderValue),
-    __esModule: true,
-    default: 'ActivityFeedProvider',
-  })
-);
+jest.mock('../../../ActivityFeed/ActivityFeedProvider/useFeedActions', () => ({
+  useFeedActions: jest.fn().mockImplementation(() => mockFeedActions),
+}));
 
 let mockParams: Record<string, string | undefined> = { fqn: 'fqn' };
 
@@ -119,6 +124,15 @@ jest.mock(
   '../../../../pages/IncidentManager/IncidentManagerDetailPage/useTestCase.store',
   () => ({
     useTestCaseStore: jest.fn().mockImplementation(() => mockUseTestCaseStore),
+  })
+);
+
+let mockTablePermission: Record<string, boolean> = {};
+
+jest.mock(
+  '../../../../hooks/useEntityPermissions/useEntityPermissions',
+  () => ({
+    useEntityPermissions: jest.fn(() => ({ permissions: mockTablePermission })),
   })
 );
 
@@ -174,6 +188,7 @@ describe('useTestCaseIncidentHeader', () => {
     // Reset between tests: the deny-path tests below mutate this fixture in
     // place, and it must not leak into unrelated tests.
     mockUseTestCaseStore.testCasePermission = mockEntityPermissions;
+    mockTablePermission = {};
   });
 
   it('should fetch the incident task and resolution status on mount', async () => {
@@ -291,6 +306,28 @@ describe('useTestCaseIncidentHeader', () => {
     });
   });
 
+  it("shares the task view's history entry when the task carries its own stateId", async () => {
+    const task = {
+      ...MOCK_TASK_DATA[1],
+      payload: { testCaseResolutionStatusId: 'resolution-state-id' },
+    };
+    (getIncidentTaskByStateId as jest.Mock).mockResolvedValueOnce(task);
+    const { result } = renderIncidentHeaderHook();
+
+    await waitFor(() => expect(result.current.incidentTask).toEqual(task));
+
+    expect(useIncidentHistory).toHaveBeenLastCalledWith(
+      'resolution-state-id',
+      false
+    );
+
+    await act(async () => {
+      await result.current.handleSeverityUpdate(Severities.Severity1);
+    });
+
+    expect(mockFeedActions.fetchUpdatedTask).toHaveBeenCalledWith(task.id);
+  });
+
   it('handleSeverityUpdate should patch the incident and update the provider', async () => {
     const { result } = renderIncidentHeaderHook();
 
@@ -304,9 +341,7 @@ describe('useTestCaseIncidentHeader', () => {
       MOCK_TEST_CASE_INCIDENT.data[0].id,
       expect.arrayContaining([expect.objectContaining({ path: '/severity' })])
     );
-    expect(
-      mockUseActivityFeedProviderValue.updateTestCaseIncidentStatus
-    ).toHaveBeenCalled();
+    expect(mockAddStatuses).toHaveBeenCalled();
     expect(result.current.testCaseStatusData?.severity).toBe(
       Severities.Severity1
     );
@@ -327,9 +362,7 @@ describe('useTestCaseIncidentHeader', () => {
       MOCK_TEST_CASE_INCIDENT.data[0].stateId,
       expect.objectContaining({ transitionId: 'assign' })
     );
-    expect(
-      mockUseActivityFeedProviderValue.updateTestCaseIncidentStatus
-    ).toHaveBeenCalled();
+    expect(mockAddStatuses).toHaveBeenCalled();
   });
 
   it('handleAcknowledgeIncident should ack the incident and publish the new status', async () => {
@@ -348,9 +381,7 @@ describe('useTestCaseIncidentHeader', () => {
     expect(result.current.testCaseStatusData).toEqual(
       MOCK_TEST_CASE_INCIDENT.data[0]
     );
-    expect(
-      mockUseActivityFeedProviderValue.updateTestCaseIncidentStatus
-    ).toHaveBeenCalled();
+    expect(mockAddStatuses).toHaveBeenCalled();
   });
 
   // The server has applied the transition by the time the read-back runs, so a
@@ -476,6 +507,58 @@ describe('useTestCaseIncidentHeader', () => {
     // fall back to the (now-denied) EditAll value.
     expect(result.current.hasEditStatusPermission).toBe(false);
     expect(result.current.hasEditOwnerPermission).toBe(false);
+  });
+
+  it('should grant hasEditStatusPermission from table EditTests when the test case permission denies it', async () => {
+    const deniedTestCasePermissions = {
+      ...mockEntityPermissions,
+      EditAll: false,
+      EditStatus: false,
+    };
+    mockUseTestCaseStore.testCasePermission = deniedTestCasePermissions;
+    mockTablePermission = { EditAll: false, EditTests: true };
+
+    const { result } = renderIncidentHeaderHook();
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(useEntityPermissions).toHaveBeenCalledWith(
+      ResourceEntity.TABLE,
+      'sample_data.ecommerce_db.shopify.dim_address',
+      { enabled: true }
+    );
+    expect(result.current.hasEditStatusPermission).toBe(true);
+    expect(result.current.hasEditOwnerPermission).toBe(false);
+  });
+
+  it('should grant hasEditStatusPermission from table EditAll when the test case permission denies it', async () => {
+    mockUseTestCaseStore.testCasePermission = {
+      ...mockEntityPermissions,
+      EditAll: false,
+    };
+    mockTablePermission = { EditAll: true };
+
+    const { result } = renderIncidentHeaderHook();
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.hasEditStatusPermission).toBe(true);
+  });
+
+  it('should keep table EditTests from granting edit on version pages and deleted test cases', async () => {
+    mockTablePermission = { EditTests: true };
+    const { result: versionResult } = renderIncidentHeaderHook(true);
+
+    await waitFor(() => expect(versionResult.current.isLoading).toBe(false));
+
+    expect(versionResult.current.hasEditStatusPermission).toBe(false);
+
+    mockUseTestCaseStore.testCase = { ...MOCK_TEST_CASE_DATA, deleted: true };
+    const { result: deletedResult } = renderIncidentHeaderHook();
+
+    await waitFor(() => expect(deletedResult.current.isLoading).toBe(false));
+
+    expect(deletedResult.current.hasEditStatusPermission).toBe(false);
   });
 
   it('should disable edit permissions on version pages', async () => {

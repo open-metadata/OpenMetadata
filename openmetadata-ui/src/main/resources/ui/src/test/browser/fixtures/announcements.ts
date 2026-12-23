@@ -26,6 +26,8 @@ export interface AnnouncementServer {
   patches: Operation[][];
   /** Each DELETE as `<id>?<query>`. */
   deletes: string[];
+  /** The query of every list read, in order. */
+  lists: URLSearchParams[];
 }
 
 /** AnnouncementRepository derives the status from the window, not the stored row. */
@@ -40,36 +42,56 @@ const statusOf = ({ startTime, endTime }: Announcement) => {
 
 /**
  * Serves `/api/v1/announcements` as the server does: list filtered by
- * `entityLink`, `active` and `status`; create, patch and delete by id.
+ * `entityLink`, `system`, `type`, `active` and `status`; get, create, patch and
+ * delete by id.
+ * `seed` is what the server already holds, in the list's order.
  */
-export const serveAnnouncements = (): AnnouncementServer => {
-  let stored: Announcement[] = [];
-  let next = 0;
+export const serveAnnouncements = (
+  seed: Announcement[] = []
+): AnnouncementServer => {
+  let stored: Announcement[] = [...seed];
+  let next = seed.length;
   const server: AnnouncementServer = {
     current: () => stored,
     created: [],
     patches: [],
     deletes: [],
+    lists: [],
   };
   const withStatus = (a: Announcement) => ({ ...a, status: statusOf(a) });
 
   worker.use(
     http.get('/api/v1/announcements', ({ request }) => {
       const params = new URL(request.url).searchParams;
+      server.lists.push(params);
+      const system = params.get('system');
       const status =
         params.get('active') === 'true'
           ? AnnouncementStatus.Active
           : params.get('status');
-      const data = stored
-        .map(withStatus)
-        .filter(
-          (a) =>
-            (!params.has('entityLink') ||
-              a.entityLink === params.get('entityLink')) &&
-            (!status || a.status === status)
+      const data = stored.map(withStatus).filter((a) => {
+        const inScope =
+          system === null || (system === 'true') === !a.entityLink;
+        const filters: [string | null, unknown][] = [
+          [params.get('entityLink'), a.entityLink],
+          [params.get('type'), a.type],
+          [status, a.status],
+        ];
+
+        return (
+          inScope &&
+          filters.every(([wanted, actual]) => !wanted || wanted === actual)
         );
+      });
 
       return HttpResponse.json({ data, paging: { total: data.length } });
+    }),
+    http.get('/api/v1/announcements/:id', ({ params }) => {
+      const found = stored.find((a) => a.id === params.id);
+
+      return found
+        ? HttpResponse.json(withStatus(found))
+        : HttpResponse.json({ code: 404 }, { status: 404 });
     }),
     http.post('/api/v1/announcements', async ({ request }) => {
       const body = (await request.json()) as CreateAnnouncement;

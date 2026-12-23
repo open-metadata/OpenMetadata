@@ -1194,6 +1194,127 @@ describe('CSV utils ClassBase', () => {
       expect(onClose).toHaveBeenCalledWith(true);
     });
 
+    describe('custom-properties empty state', () => {
+      const openAddCustomProperty = async (appMode: string) => {
+        mockGetTypeByFQN.mockResolvedValueOnce({ customProperties: [] });
+        useAppModeStore.getState().setMode(appMode);
+        const editor = csvUtils.getEditor(
+          'extension',
+          EntityType.METRIC,
+          multipleOwner,
+          { usePlainTextEditor: true }
+        );
+
+        if (!editor) {
+          throw new Error('Expected extension editor to be defined');
+        }
+
+        await act(async () => {
+          render(
+            <>
+              {editor({
+                row: { extension: '' },
+                column: { key: 'extension' },
+                onRowChange: jest.fn(),
+                onClose: jest.fn(),
+              } as unknown as Parameters<typeof editor>[0])}
+            </>
+          );
+        });
+
+        await waitFor(() =>
+          expect(
+            document.querySelector('.bulk-edit-custom-property-empty-action')
+          ).not.toBeNull()
+        );
+        fireEvent.click(
+          document.querySelector(
+            '.bulk-edit-custom-property-empty-action'
+          ) as HTMLElement
+        );
+      };
+
+      let openSpy: jest.SpyInstance;
+
+      beforeEach(() => {
+        openSpy = jest.spyOn(globalThis, 'open').mockImplementation(() => null);
+      });
+
+      afterEach(() => {
+        useAppModeStore.getState().setMode(DEFAULT_APP_MODE);
+        openSpy.mockRestore();
+        globalThis.history.replaceState(null, '', '/');
+      });
+
+      it('should open the classic custom-properties settings page in a new tab', async () => {
+        await openAddCustomProperty(DEFAULT_APP_MODE);
+
+        expect(openSpy).toHaveBeenCalledWith(
+          '/settings/customProperties/metrics',
+          '_blank',
+          'noopener,noreferrer'
+        );
+      });
+
+      it('should open the settings modal over the grid in AI mode', async () => {
+        await openAddCustomProperty(AI_APP_MODE);
+
+        expect(openSpy).not.toHaveBeenCalled();
+        expect(globalThis.location.hash).toBe('#custom-properties/metric');
+      });
+    });
+
+    it('should edit a metric hyperlink custom property as URL|display text', async () => {
+      mockGetTypeByFQN.mockResolvedValueOnce({
+        customProperties: [
+          {
+            name: 'docs',
+            displayName: 'Docs',
+            description: '',
+            propertyType: { name: 'hyperlink-cp' },
+          },
+        ],
+      });
+      const editor = csvUtils.getEditor(
+        'extension',
+        EntityType.METRIC,
+        multipleOwner,
+        { usePlainTextEditor: true }
+      );
+      const onRowChange = jest.fn();
+
+      if (!editor) {
+        throw new Error('Expected extension editor to be defined');
+      }
+
+      await act(async () => {
+        render(
+          <>
+            {editor({
+              row: { extension: 'docs:https://example.com/old|Old docs' },
+              column: { key: 'extension' },
+              onRowChange,
+              onClose: jest.fn(),
+            } as unknown as Parameters<typeof editor>[0])}
+          </>
+        );
+      });
+
+      // Shown in its cell form, not as JSON; a typed value is saved as typed.
+      fireEvent.change(
+        await screen.findByDisplayValue('https://example.com/old|Old docs'),
+        { target: { value: 'https://example.com/new|Docs' } }
+      );
+      fireEvent.click(screen.getByRole('button', { name: /update/i }));
+
+      await waitFor(() => {
+        expect(onRowChange).toHaveBeenCalledWith(
+          { extension: 'docs:https://example.com/new|Docs' },
+          true
+        );
+      });
+    });
+
     it('falls back to startCase(name) for custom properties without a displayName', async () => {
       // A property edited through the custom-property edit form can end up
       // with displayName: "" (or none) stored on the server. The bulk-edit

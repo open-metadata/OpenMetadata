@@ -13,6 +13,7 @@
 import { APIRequestContext, expect, Page, test } from '@playwright/test';
 import { LONG_ACTION_TIMEOUT } from '../../constant/common';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { MetricClass } from '../../support/entity/MetricClass';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
@@ -127,137 +128,155 @@ const attachScreenshot = async (page: Page, testId: string, name: string) => {
   });
 };
 
+const REVIEW_IT = migratedTo.javaIT(
+  'MetricResourceIT#post_metricWithReviewersCreatesApprovalTaskAndReviewerCanApprove'
+);
+
 test.describe('Metric Governance', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
-  test('a metric with no reviewers is approved on creation', async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    let metricId: string | undefined;
+  test(
+    'a metric with no reviewers is approved on creation',
+    migratedTo.javaIT(
+      'MetricResourceIT#post_metricWithoutReviewers_isApproved'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+      let metricId: string | undefined;
 
-    try {
-      const metric = await createMetric(apiContext, {
-        name: `pw-metric-auto-approved-${uuid()}`,
-        description: 'No reviewers, so nothing to approve',
-      });
-      metricId = metric.id;
+      try {
+        const metric = await createMetric(apiContext, {
+          name: `pw-metric-auto-approved-${uuid()}`,
+          description: 'No reviewers, so nothing to approve',
+        });
+        metricId = metric.id;
 
-      expect(metric.entityStatus).toBe('Approved');
-    } finally {
-      if (metricId) {
-        await apiContext.delete(
-          `/api/v1/metrics/${metricId}?recursive=true&hardDelete=true`
-        );
+        expect(metric.entityStatus).toBe('Approved');
+      } finally {
+        if (metricId) {
+          await apiContext.delete(
+            `/api/v1/metrics/${metricId}?recursive=true&hardDelete=true`
+          );
+        }
+        await afterAction();
       }
-      await afterAction();
     }
-  });
+  );
 
-  test('a complete non-reviewer change enters review automatically', async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    const reviewer = new UserClass();
-    let metricId: string | undefined;
+  test(
+    'a complete non-reviewer change enters review automatically',
+    REVIEW_IT,
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+      const reviewer = new UserClass();
+      let metricId: string | undefined;
 
-    try {
-      await reviewer.create(apiContext);
+      try {
+        await reviewer.create(apiContext);
 
-      const metric = await createMetric(apiContext, {
-        name: `pw-metric-reviewed-${uuid()}`,
-        description: 'Awaiting review',
-        reviewers: [{ id: reviewer.responseData.id, type: 'user' }],
-      });
-      metricId = metric.id;
+        const metric = await createMetric(apiContext, {
+          name: `pw-metric-reviewed-${uuid()}`,
+          description: 'Awaiting review',
+          reviewers: [{ id: reviewer.responseData.id, type: 'user' }],
+        });
+        metricId = metric.id;
 
-      await expectMetricStatus(apiContext, metric.id, 'In Review');
-    } finally {
-      if (metricId) {
-        await apiContext.delete(
-          `/api/v1/metrics/${metricId}?recursive=true&hardDelete=true`
-        );
+        await expectMetricStatus(apiContext, metric.id, 'In Review');
+      } finally {
+        if (metricId) {
+          await apiContext.delete(
+            `/api/v1/metrics/${metricId}?recursive=true&hardDelete=true`
+          );
+        }
+        await reviewer.delete(apiContext);
+        await afterAction();
       }
-      await reviewer.delete(apiContext);
-      await afterAction();
     }
-  });
+  );
 
-  test('a reviewer-authored metric change is auto-approved', async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    const reviewer = new UserClass(undefined, true);
-    let reviewerAfterAction: (() => Promise<void>) | undefined;
-    let metricId: string | undefined;
+  test(
+    'a reviewer-authored metric change is auto-approved',
+    migratedTo.javaIT(
+      'MetricResourceIT#post_metricCreatedByItsReviewer_isAutoApproved'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+      const reviewer = new UserClass(undefined, true);
+      let reviewerAfterAction: (() => Promise<void>) | undefined;
+      let metricId: string | undefined;
 
-    try {
-      await reviewer.create(apiContext);
-      const reviewerSession = await performUserLogin(browser, reviewer);
-      reviewerAfterAction = reviewerSession.afterAction;
-      const metric = await createMetric(reviewerSession.apiContext, {
-        name: `pw-metric-reviewer-authored-${uuid()}`,
-        description: 'Complete metric authored by its reviewer',
-        reviewers: [{ id: reviewer.responseData.id, type: 'user' }],
-      });
-      metricId = metric.id;
+      try {
+        await reviewer.create(apiContext);
+        const reviewerSession = await performUserLogin(browser, reviewer);
+        reviewerAfterAction = reviewerSession.afterAction;
+        const metric = await createMetric(reviewerSession.apiContext, {
+          name: `pw-metric-reviewer-authored-${uuid()}`,
+          description: 'Complete metric authored by its reviewer',
+          reviewers: [{ id: reviewer.responseData.id, type: 'user' }],
+        });
+        metricId = metric.id;
 
-      await expectMetricStatus(
-        reviewerSession.apiContext,
-        metric.id,
-        'Approved'
-      );
-    } finally {
-      await reviewerAfterAction?.();
-      if (metricId) {
-        await apiContext.delete(
-          `/api/v1/metrics/${metricId}?recursive=true&hardDelete=true`
+        await expectMetricStatus(
+          reviewerSession.apiContext,
+          metric.id,
+          'Approved'
         );
+      } finally {
+        await reviewerAfterAction?.();
+        if (metricId) {
+          await apiContext.delete(
+            `/api/v1/metrics/${metricId}?recursive=true&hardDelete=true`
+          );
+        }
+        await reviewer.delete(apiContext);
+        await afterAction();
       }
-      await reviewer.delete(apiContext);
-      await afterAction();
     }
-  });
+  );
 
-  test('reports Unknown health with a reason when nothing is linked', async ({
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    let metricId: string | undefined;
+  test(
+    'reports Unknown health with a reason when nothing is linked',
+    migratedTo.javaIT(
+      'MetricResourceIT#get_metricObservability_withoutAssets_isUnknown'
+    ),
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+      let metricId: string | undefined;
 
-    try {
-      const metric = await createMetric(apiContext, {
-        name: `pw-metric-health-${uuid()}`,
-        description: 'No assets linked',
-      });
-      metricId = metric.id;
+      try {
+        const metric = await createMetric(apiContext, {
+          name: `pw-metric-health-${uuid()}`,
+          description: 'No assets linked',
+        });
+        metricId = metric.id;
 
-      const response = await apiContext.get(
-        `/api/v1/metrics/${metric.id}/observability`
-      );
-
-      expect(response.ok()).toBeTruthy();
-
-      const observability = await response.json();
-
-      expect(observability.health).toBe('Unknown');
-      expect(observability.upstreamAssetCount).toBe(0);
-      expect(observability.reasonCode).toBe('NoLinkedAssets');
-      expect(observability.statusCounts).toEqual({
-        aborted: 0,
-        failed: 0,
-        missing: 0,
-        passed: 0,
-        queued: 0,
-        terminal: 0,
-      });
-    } finally {
-      if (metricId) {
-        await apiContext.delete(
-          `/api/v1/metrics/${metricId}?recursive=true&hardDelete=true`
+        const response = await apiContext.get(
+          `/api/v1/metrics/${metric.id}/observability`
         );
+
+        expect(response.ok()).toBeTruthy();
+
+        const observability = await response.json();
+
+        expect(observability.health).toBe('Unknown');
+        expect(observability.upstreamAssetCount).toBe(0);
+        expect(observability.reasonCode).toBe('NoLinkedAssets');
+        expect(observability.statusCounts).toEqual({
+          aborted: 0,
+          failed: 0,
+          missing: 0,
+          passed: 0,
+          queued: 0,
+          terminal: 0,
+        });
+      } finally {
+        if (metricId) {
+          await apiContext.delete(
+            `/api/v1/metrics/${metricId}?recursive=true&hardDelete=true`
+          );
+        }
+        await afterAction();
       }
-      await afterAction();
     }
-  });
+  );
 
   test('edits the Metric definition from Overview', async ({ browser }) => {
     const { page, apiContext, afterAction } = await performAdminLogin(browser, {

@@ -11,7 +11,7 @@ argument-hint: "[--base <ref>] [--add-it A,B] [--add-unit C] [--add-area D] [--r
 | --- | --- | --- | --- | --- |
 | Unit tests | full | full | — | impacted classes |
 | Integration tests (`openmetadata-integration-tests`) | skipped | full, every lane and engine | — | impacted classes |
-| search-it (`tests/search/*IT`) | — | — | openmetadata-nightly | impacted classes |
+| search-it (`@Tag(TestLane.SEARCH_CLUSTER)`, `tests/search/*IT`) | — | — | openmetadata-nightly | impacted classes |
 | JavaUIIT (`*UIIT`), scale-it | — | — | openmetadata-nightly | reported, not run |
 
 The merge queue is the first CI run of the ITs. An IT failure there ejects the PR and
@@ -140,15 +140,15 @@ other engines, and lanes the workflow doesn't run (the Redis workflow has no rdf
 Copy the exact line from `make java_affected` when you can. The general shape:
 
 ```bash
-mvn -B verify -pl :openmetadata-integration-tests -am -Dspring-boot.repackage.skip=true \
+mvn -B verify -pl :openmetadata-integration-tests -am -DskipBootJar=true \
   -Pmysql-elasticsearch -DintegrationTests.lane=parallel -Dit.test=TableResourceIT \
   -Dfailsafe.failIfNoSpecifiedTests=false -Dtest=NoUnitTestsInThisRun -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
-- Lane: `parallel` by default. Classes listed in the IT pom's `integrationTests.globalStateTests`,
-  `multiNodeTests` and `retryQueueTests` use `global-state`; `rdfTests` use `rdf`.
-  `tests/search/*IT` use `-Psearch-it -DdatabaseType=postgres -DsearchType=opensearch` instead
-  of an engine profile.
+- Lane: `parallel` by default. Classes tagged `@Tag(TestLane.SERIAL)`, and those in the IT pom's
+  `multiNodeTests` and `retryQueueTests`, use `global-state`; `@Tag(TestLane.RDF)` classes use `rdf`.
+  `@Tag(TestLane.SEARCH_CLUSTER)` classes use `-Psearch-it -DdatabaseType=postgres
+  -DsearchType=opensearch` instead of an engine profile.
 - Engine: `-Pmysql-elasticsearch`, or `-Ppostgres-opensearch` for Postgres SQL and OpenSearch
   code. Without any `-P<engine>`, a lane run executes zero tests and still prints BUILD SUCCESS.
 - Without a lane, `-Dit.test` runs the class twice, once in each failsafe execution.

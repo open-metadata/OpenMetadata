@@ -120,7 +120,8 @@ const selectTagSuggestion = async ({
 // The dialog is visible before its body has mounted, so a one-shot isVisible()
 // on the comment field races the mount and silently skips the required comment.
 const fillModalComment = async (modal: Locator, comment: string) => {
-  const commentInput = modal.locator('textarea').last();
+  // A transition's comment field is a rich-text editor, not a <textarea>.
+  const commentInput = modal.getByRole('textbox', { name: /comment/i });
   const hasCommentField = await commentInput
     .waitFor({ state: 'visible', timeout: 3000 })
     .then(() => true)

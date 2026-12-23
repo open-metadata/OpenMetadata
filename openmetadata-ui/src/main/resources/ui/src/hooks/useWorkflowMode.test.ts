@@ -308,3 +308,76 @@ describe('useWorkflowMode — view mode restrictions', () => {
     expect(result.current.canDelete).toBe(true);
   });
 });
+
+describe('useWorkflowMode — role permissions', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  const onDemandWorkflow = {
+    ...regularWorkflow,
+    trigger: {
+      type: Type.PeriodicBatchEntity,
+      config: { schedule: { scheduleTimeline: 'None' } },
+    } as WorkflowDefinition['trigger'],
+  } as WorkflowDefinition;
+
+  it('keeps a view-only user in view mode with nothing to edit, run or delete', () => {
+    const { result } = renderHook(() =>
+      useWorkflowMode('some-fqn', onDemandWorkflow, {
+        canEdit: false,
+        canDelete: false,
+      })
+    );
+
+    act(() => result.current.enterEditMode());
+
+    expect(mockSetSearchParams).not.toHaveBeenCalled();
+    expect(result.current.isViewMode).toBe(true);
+    expect(result.current.isEditMode).toBe(false);
+    expect(result.current.showEditButton).toBe(false);
+    expect(result.current.showSaveButton).toBe(false);
+    expect(result.current.showRunButton).toBe(false);
+    expect(result.current.showDeleteButton).toBe(false);
+    expect(result.current.isFormDisabled).toBe(true);
+  });
+
+  it('lets an editor edit and run but not delete without Delete', () => {
+    const { result } = renderHook(() =>
+      useWorkflowMode('some-fqn', onDemandWorkflow, {
+        canEdit: true,
+        canDelete: false,
+      })
+    );
+
+    expect(result.current.showEditButton).toBe(true);
+    expect(result.current.showRunButton).toBe(true);
+    expect(result.current.showDeleteButton).toBe(false);
+
+    act(() => result.current.enterEditMode());
+
+    expect(result.current.isEditMode).toBe(true);
+    expect(result.current.showSaveButton).toBe(true);
+  });
+
+  it('shows delete only when the capability and the Delete permission both allow it', () => {
+    const { result } = renderHook(() =>
+      useWorkflowMode('some-fqn', regularWorkflow, {
+        canEdit: true,
+        canDelete: true,
+      })
+    );
+
+    expect(result.current.showDeleteButton).toBe(true);
+  });
+
+  it('opens a new workflow read-only for a user without Create', () => {
+    const { result } = renderHook(() =>
+      useWorkflowMode(undefined, undefined, {
+        canEdit: false,
+        canDelete: false,
+      })
+    );
+
+    expect(result.current.isEditMode).toBe(false);
+    expect(result.current.showSaveButton).toBe(false);
+  });
+});

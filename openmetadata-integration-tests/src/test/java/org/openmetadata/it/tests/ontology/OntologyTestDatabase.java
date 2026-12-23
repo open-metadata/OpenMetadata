@@ -80,7 +80,7 @@ public final class OntologyTestDatabase {
           .filter(
               statement ->
                   statement.matches(
-                      "(?s).*CREATE TABLE IF NOT EXISTS (entity_relationship|entity_extension|openmetadata_settings|tag_usage|tag|glossary_entity|glossary_term_entity|change_event|user_entity) \\(.*"))
+                      "(?s).*CREATE TABLE IF NOT EXISTS (entity_relationship|entity_extension|openmetadata_settings|tag_usage|tag|glossary_entity|glossary_term_entity|change_event|user_entity|bot_entity) \\(.*"))
           .forEach(handle::execute);
     }
     for (String version : List.of("1.6.0", "2.0.0", "2.1.0")) {
@@ -142,16 +142,23 @@ public final class OntologyTestDatabase {
 
   public static void migrate(Handle handle, ConnectionType dialect) {
     migrateRepositoryTables(handle, dialect);
+    ontologyStatements(dialect, "2.1.0").stream()
+        .dropWhile(statement -> !statement.contains("CREATE TABLE IF NOT EXISTS ontology_entity ("))
+        .forEach(handle::execute);
+    ontologyStatements(dialect, "2.2.0").forEach(handle::execute);
+  }
+
+  /** Only ontology statements: the rest of a version's file needs tables this database lacks. */
+  private static List<String> ontologyStatements(ConnectionType dialect, String version) {
     Path migration =
         repositoryRoot()
-            .resolve("bootstrap/sql/migrations/native/2.1.0")
+            .resolve("bootstrap/sql/migrations/native")
+            .resolve(version)
             .resolve(dialect == ConnectionType.MYSQL ? "mysql" : "postgres")
             .resolve("schemaChanges.sql");
-    // Only ontology statements: the rest of the file needs tables this database lacks.
-    MigrationFile.parseSQLFile(migration.toFile(), dialect).stream()
-        .dropWhile(statement -> !statement.contains("CREATE TABLE IF NOT EXISTS ontology_entity ("))
+    return MigrationFile.parseSQLFile(migration.toFile(), dialect).stream()
         .filter(statement -> statement.toLowerCase(Locale.ROOT).contains("ontology"))
-        .forEach(handle::execute);
+        .toList();
   }
 
   public static Path repositoryRoot() {

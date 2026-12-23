@@ -5,6 +5,7 @@ import static org.flowable.common.engine.api.delegate.event.FlowableEngineEventT
 import static org.flowable.common.engine.api.delegate.event.FlowableEngineEventType.PROCESS_COMPLETED_WITH_ERROR_END_EVENT;
 import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
+import static org.openmetadata.service.governance.workflows.WorkflowVariableHandler.getNamespacedVariableName;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -50,7 +51,8 @@ public class WorkflowFailureListener implements FlowableEventListener {
           "Entity deleted",
           Workflow.SUPERSEDED_BY_NEWER_RUN,
           Workflow.TERMINATED_BY_ADMIN,
-          Workflow.TASK_CLOSED_BY_USER);
+          Workflow.TASK_CLOSED_BY_USER,
+          Workflow.YIELDED_TO_REVIEW_DECISION);
 
   private static final String DRAFT_TASK_CANCEL_CAUSE_PREFIX = "Workflow-managed draft task ";
 
@@ -249,7 +251,7 @@ public class WorkflowFailureListener implements FlowableEventListener {
               System.currentTimeMillis());
 
       Map<String, Object> stageData = new HashMap<>();
-      stageData.put(STATUS_VARIABLE_KEY, "FAILED");
+      stageData.put(getNamespacedVariableName(GLOBAL_NAMESPACE, EXCEPTION_VARIABLE), errorMessage);
       stageData.put("failureType", failureType);
       stageData.put("processInstanceId", processInstanceId);
       stageData.put("exception", errorMessage);

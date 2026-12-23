@@ -28,6 +28,7 @@ import org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.TestCase;
+import org.openmetadata.schema.tests.type.Assigned;
 import org.openmetadata.schema.tests.type.Severity;
 import org.openmetadata.schema.tests.type.TestCaseResolutionStatus;
 import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
@@ -407,6 +408,108 @@ public class IncidentPaginationIT {
                   client.testCaseResolutionStatuses().searchList(params);
               assertEquals(1, response.getData().size(), "Incident latest search should not fail");
             });
+  }
+
+  /**
+   * The Incident Manager's filters. Its incidents sit on their own table, so the paging tests above
+   * keep their counts. The second incident is opened after the first one's statuses and then
+   * re-prioritized, so its {@code updatedAt} falls in a window its {@code timestamp} misses.
+   */
+  @Test
+  public void testSearchListFiltersByAssigneeStatusTestCaseAndDateField() throws Exception {
+    Table table = createTestTable();
+    String originFqn = table.getFullyQualifiedName();
+    TestCase assigned = createTestCase(table, 0, "columnValuesToBeNotNull");
+    TestCase reprioritized = createTestCase(table, 1, "columnValuesToBeNotNull");
+    createIncidentStatus(assigned);
+    client
+        .testCaseResolutionStatuses()
+        .create(
+            new CreateTestCaseResolutionStatus()
+                .withTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.Assigned)
+                .withTestCaseReference(assigned.getFullyQualifiedName())
+                .withTestCaseResolutionStatusDetails(
+                    new Assigned().withAssignee(SharedEntities.get().USER1_REF)));
+    TestCaseResolutionStatus opened =
+        client
+            .testCaseResolutionStatuses()
+            .create(
+                new CreateTestCaseResolutionStatus()
+                    .withTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.New)
+                    .withTestCaseReference(reprioritized.getFullyQualifiedName())
+                    .withSeverity(Severity.Severity2));
+    TestCaseResolutionStatus updated =
+        client
+            .testCaseResolutionStatuses()
+            .patch(
+                opened.getId(),
+                JsonUtils.readTree(
+                    "[{\"op\":\"replace\",\"path\":\"/severity\",\"value\":\"Severity1\"}]"));
+    assertTrue(updated.getUpdatedAt() > opened.getTimestamp(), "the patch must move updatedAt");
+    String windowStart = String.valueOf(opened.getTimestamp() + 1);
+    String windowEnd = String.valueOf(updated.getUpdatedAt());
+    List<String> onlyAssigned = List.of(assigned.getFullyQualifiedName());
+    List<String> onlyReprioritized = List.of(reprioritized.getFullyQualifiedName());
+
+    await("Incident Manager filters narrow the latest incidents")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(2))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              assertEquals(
+                  onlyAssigned,
+                  latestIncidentFqns(
+                      originParams(originFqn)
+                          .addFilter("assignee", SharedEntities.get().USER1.getName())));
+              assertEquals(
+                  onlyAssigned,
+                  latestIncidentFqns(
+                      originParams(originFqn)
+                          .addFilter(
+                              "testCaseResolutionStatusType",
+                              TestCaseResolutionStatusTypes.Assigned.value())));
+              ListParams byTestCase =
+                  originParams(originFqn)
+                      .addFilter("testCaseFQN", reprioritized.getFullyQualifiedName());
+              assertEquals(onlyReprioritized, latestIncidentFqns(byTestCase));
+              assertEquals(
+                  1,
+                  client
+                      .testCaseResolutionStatuses()
+                      .searchList(byTestCase)
+                      .getPaging()
+                      .getTotal());
+              assertEquals(
+                  onlyReprioritized,
+                  latestIncidentFqns(dateWindow(originFqn, "updatedAt", windowStart, windowEnd)));
+              assertEquals(
+                  List.of(),
+                  latestIncidentFqns(dateWindow(originFqn, "timestamp", windowStart, windowEnd)));
+            });
+  }
+
+  private static ListParams originParams(String originFqn) {
+    return new ListParams()
+        .withLimit(PAGE_SIZE)
+        .withOffset(0)
+        .withLatest(true)
+        .addFilter("originEntityFQN", originFqn);
+  }
+
+  private static ListParams dateWindow(
+      String originFqn, String dateField, String startTs, String endTs) {
+    return originParams(originFqn)
+        .addFilter("dateField", dateField)
+        .addFilter("startTs", startTs)
+        .addFilter("endTs", endTs);
+  }
+
+  private List<String> latestIncidentFqns(ListParams params) {
+    return client.testCaseResolutionStatuses().searchList(params).getData().stream()
+        .map(incident -> incident.getTestCaseReference().getFullyQualifiedName())
+        .sorted()
+        .toList();
   }
 
   private JsonNode searchIncidentSource(String incidentId) throws Exception {

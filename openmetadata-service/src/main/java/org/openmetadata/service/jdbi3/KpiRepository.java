@@ -1,5 +1,6 @@
 package org.openmetadata.service.jdbi3;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.Entity.DATA_INSIGHT_CHART;
 import static org.openmetadata.service.Entity.DATA_INSIGHT_CUSTOM_CHART;
@@ -29,6 +30,9 @@ import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO.OrderBy;
 import org.openmetadata.service.resources.kpi.KpiResource;
+import org.openmetadata.service.search.SearchGateway;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 
@@ -127,7 +131,10 @@ public class KpiRepository extends EntityRepository<Kpi> {
         DataInsightCustomChart chart =
             getEntity(DATA_INSIGHT_CUSTOM_CHART, entry.getKey(), null, Include.NON_DELETED);
         DataInsightCustomChartResultList resultList =
-            searchRepository.getSearchClient().buildDIChart(chart, start, end);
+            searchRepository
+                .getSearchGateway()
+                .buildDIChart(
+                    chart, start, end, false, AccessScope.system(SystemReason.KPI_EVALUATION));
 
         DataInsightCustomChartResult result = getMostRecentResult(resultList);
         if (result != null) {
@@ -225,7 +232,14 @@ public class KpiRepository extends EntityRepository<Kpi> {
     DataInsightCustomChartResultList resultList;
     try {
       resultList =
-          searchRepository.getSearchClient().buildDIChart(dataInsightCustomChart, start, end);
+          searchRepository
+              .getSearchGateway()
+              .buildDIChart(
+                  dataInsightCustomChart,
+                  start,
+                  end,
+                  false,
+                  AccessScope.system(SystemReason.KPI_EVALUATION));
     } catch (IOException e) {
       throw new RuntimeException(e);
     }
@@ -245,12 +259,34 @@ public class KpiRepository extends EntityRepository<Kpi> {
     return null;
   }
 
+  /**
+   * The KPI's chart over the whole catalog, as the scheduled evaluation computes it, so every caller
+   * reads the same values. A caller whose search reads are filtered gets the rows without their
+   * group and term labels, which can name assets the caller may not view
+   * (ADR:2026-12-10-data-insights-snapshot-charts-apply-the-callers-search-policy).
+   */
   public DataInsightCustomChartResultList getKpiResults(
-      String fqn, Long startTs, Long endTs, OrderBy orderBy) throws IOException {
+      String fqn, Long startTs, Long endTs, OrderBy orderBy, AccessScope caller)
+      throws IOException {
     Kpi kpi = getEntityByName(KPI, fqn, UPDATE_FIELDS, null);
     DataInsightCustomChart dataInsightCustomChart =
         getEntity(kpi.getDataInsightChart(), null, Include.NON_DELETED);
-    return searchRepository.getSearchClient().buildDIChart(dataInsightCustomChart, startTs, endTs);
+    SearchGateway gateway = searchRepository.getSearchGateway();
+    DataInsightCustomChartResultList results =
+        gateway.buildDIChart(
+            dataInsightCustomChart,
+            startTs,
+            endTs,
+            false,
+            AccessScope.system(SystemReason.KPI_EVALUATION));
+    return gateway.filtersRows(caller) ? withoutLabels(results) : results;
+  }
+
+  static DataInsightCustomChartResultList withoutLabels(DataInsightCustomChartResultList results) {
+    if (results != null) {
+      listOrEmpty(results.getResults()).forEach(row -> row.withGroup(null).withTerm(null));
+    }
+    return results;
   }
 
   @Override

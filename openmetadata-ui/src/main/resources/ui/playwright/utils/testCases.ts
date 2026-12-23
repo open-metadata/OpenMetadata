@@ -14,7 +14,6 @@ import { APIRequestContext, expect, Page, Response } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-  RUN_TEST_CASE_BUTTON_TEST_ID,
   TEST_CASE_LAST_RUN_BANNER_TEST_IDS,
   type TestCaseLastRunBannerStatus,
 } from '../constant/dataQuality';
@@ -237,17 +236,6 @@ export const waitForTestSuiteDetailsResponse = (page: Page) =>
     200
   );
 
-export const visitTestSuiteDetailsPage = async (
-  page: Page,
-  suiteFqn: string
-) => {
-  const detailsPromise = waitForTestSuiteDetailsResponse(page);
-  await page.goto(`/test-suites/${encodeURIComponent(suiteFqn)}`, {
-    waitUntil: 'domcontentloaded',
-  });
-  await detailsPromise;
-};
-
 export const waitForFailedRowsSampleResponse = (page: Page) =>
   waitForResponseWithStatus(
     page,
@@ -466,45 +454,6 @@ export const navigateToImportPage = async (
 };
 
 /**
- * Upload CSV file and wait for processing
- * @param page - Playwright page object
- * @param filePath - Path to CSV file
- */
-export const uploadCSVFile = async (page: Page, filePath: string) => {
-  await page.locator('[type="file"]').waitFor({ state: 'attached' });
-  await page.setInputFiles('[type="file"]', filePath);
-  await startCsvPreviewAndWaitForGrid(page);
-};
-
-/**
- * Validate import grid is visible with all expected elements
- * @param page - Playwright page object
- */
-export const validateImportGrid = async (page: Page) => {
-  await expect(page.getByRole('grid')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Next' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Previous' })).toBeVisible();
-  await expect(page.getByTestId('add-row-btn')).toBeVisible();
-};
-
-/**
- * Wait for async import response and proceed to validation
- * @param page - Playwright page object
- */
-export const waitForImportAsyncResponse = async (page: Page) => {
-  const asyncImportResponse = page.waitForResponse(
-    (response) =>
-      response.url().includes('/api/v1/dataQuality/testCases/name') &&
-      response.url().includes('importAsync') &&
-      response.url().includes('dryRun=true') &&
-      response.url().includes('recursive=true') &&
-      response.request().method() === 'PUT'
-  );
-  await page.getByRole('button', { name: 'Next' }).click();
-  await asyncImportResponse;
-};
-
-/**
  * Verify page access based on user permissions
  * @param page - Playwright page object
  * @param url - URL to navigate to
@@ -579,35 +528,6 @@ export const verifyButtonVisibility = async (
       await expect(page.getByTestId('bulk-edit-button')).not.toBeVisible();
     }
   }
-};
-
-/**
- * Navigate to bulk edit page and wait for grid to load
- * @param page - Playwright page object
- */
-export const navigateToBulkEditPage = async (page: Page) => {
-  await page.getByTestId('bulk-edit-button').click();
-  await waitForAllLoadersToDisappear(page);
-  await expect(page.locator('.rdg-header-row')).toBeVisible();
-};
-
-/**
- * Cancel bulk edit and wait for redirect
- * @param page - Playwright page object
- * @param expectedUrl - Expected URL after cancel
- */
-export const cancelBulkEditAndVerifyRedirect = async (
-  page: Page,
-  expectedUrl: string
-) => {
-  const cancelButton = page.getByRole('button', { name: /cancel/i });
-  const testCaseListResponse = page.waitForResponse(
-    '/api/v1/dataQuality/testCases/search/list*'
-  );
-  await cancelButton.click();
-  await testCaseListResponse;
-
-  expect(page.url()).toContain(expectedUrl);
 };
 
 /**
@@ -1022,23 +942,6 @@ export const isPipelinePermissionResponse =
 export const isRunTestCaseResponse = (response: Response) =>
   response.url().endsWith('/api/v1/services/ingestionPipelines/run') &&
   response.request().method() === 'POST';
-
-export const expectRunTestCaseDisabledWithReason = async (
-  page: Page,
-  reason: string
-) => {
-  const reasonTrigger = page.getByRole('group', { name: reason });
-
-  await expect(page.getByTestId(RUN_TEST_CASE_BUTTON_TEST_ID)).toBeDisabled();
-  await expect(reasonTrigger).toBeVisible();
-
-  // React Aria opens a tooltip on hover only once a pointer press has happened on
-  // the page, which a freshly loaded page has not seen; keyboard focus opens it
-  // regardless, and reaching the reason by keyboard is what the wrapper is for.
-  await reasonTrigger.focus();
-
-  await expect(page.getByRole('tooltip')).toHaveText(reason);
-};
 
 /**
  * Creates a table-level test definition plus one test case that uses it, runs

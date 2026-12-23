@@ -44,6 +44,7 @@ class RecreateWithEmbeddingsTest {
     }
 
     assertEquals(Optional.of(STAGED_CHUNKS), context.getStagedChunkIndex());
+    verify(vectorService).beginStagedChunkRecreate();
   }
 
   @Test

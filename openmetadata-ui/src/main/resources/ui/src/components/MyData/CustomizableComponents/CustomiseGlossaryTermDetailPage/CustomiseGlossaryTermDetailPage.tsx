@@ -20,7 +20,6 @@ import { useTranslation } from 'react-i18next';
 import { Page } from '../../../../generated/system/ui/page';
 import { useGridLayoutDirection } from '../../../../hooks/useGridLayoutDirection';
 import { useCustomizeStore } from '../../../../pages/CustomizablePage/CustomizeStore';
-import '../../../../pages/MyDataPage/my-data.less';
 import { isSameDetailsPageLayout } from '../../../../utils/CustomizePage/GridLayoutDragUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';

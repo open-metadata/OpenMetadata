@@ -46,7 +46,7 @@ The plugin enforces a structured development workflow:
 ```
 1. /planning          — Design before code (brainstorm, propose, get approval)
 2. /tdd               — Write failing test, implement, refactor
-3. /test-enforcement   — Verify 90% coverage, integration tests, Playwright E2E
+3. /test-enforcement   — Verify 90% coverage, integration tests, browser tests, Playwright E2E
 4. /verification       — Show evidence of passing tests before claiming done
 5. /code-review        — Two-stage review (spec compliance + code quality)
 ```
@@ -62,7 +62,9 @@ The `openmetadata-workflow` meta-skill is loaded at session start and directs Cl
 | [OpenMetadata Workflow](openmetadata-workflow/SKILL.md) | *(auto-loaded)* | Meta-skill: routes tasks to the right workflow |
 | [Planning](planning/SKILL.md) | `/planning` | Brainstorm approaches, get approval, create step-by-step plan |
 | [TDD](tdd/SKILL.md) | `/tdd` | RED-GREEN-REFACTOR for Java, Python, and TypeScript |
-| [Test Enforcement](test-enforcement/SKILL.md) | `/test-enforcement` | Enforce 90% line coverage, integration tests, Playwright E2E |
+| [Test Plan](test-plan/SKILL.md) | `/test-plan` | Before writing any Java test: list the behaviours, find existing tests, pick the lowest kind and package, write the PR Test plan |
+| [Test Enforcement](test-enforcement/SKILL.md) | `/test-enforcement` | Find changed Java lines no test runs (E9), integration tests, browser tests for page behaviour, Playwright for journeys |
+| [Writing Browser Tests](writing-browser-tests/SKILL.md) | `/writing-browser-tests` | Write or move a Vitest browser test: mount, fixtures, mocked `/api`, waits, migration tags |
 | [Systematic Debugging](systematic-debugging/SKILL.md) | `/systematic-debugging` | 4-phase root cause analysis |
 | [Code Review](code-review/SKILL.md) | `/code-review` | Two-stage review: spec compliance then code quality |
 | [Verification](verification/SKILL.md) | `/verification` | Evidence-based completion — show test output, not claims |
@@ -86,7 +88,7 @@ The `openmetadata-workflow` meta-skill is loaded at session start and directs Cl
 
 | Agent | Purpose |
 |-------|---------|
-| [java-reviewer](agents/java-reviewer.md) | Review Java code — Dropwizard, Flyway, JUnit 5, spotless, 90% coverage |
+| [java-reviewer](agents/java-reviewer.md) | Review Java code: Dropwizard, Flyway, JUnit 5, spotless, IT playbook rules |
 | [python-reviewer](agents/python-reviewer.md) | Review Python code — Pydantic 2.x, pytest, connector architecture, 90% coverage |
 | [frontend-reviewer](agents/frontend-reviewer.md) | Review TypeScript/React — core components, `tw:` prefix, i18n, Jest/Playwright |
 
@@ -119,8 +121,8 @@ The `/test-enforcement` skill enforces these targets:
 
 | Layer | Target | Tool |
 |-------|--------|------|
-| Java service (`openmetadata-service`) | 90% line coverage | JaCoCo |
-| API endpoints | 100% of changed endpoints have integration tests | `openmetadata-integration-tests` |
+| Java service (`openmetadata-service`) | Each changed line or branch no test runs gets a test or a reason in the plan (E9); no percentage target | JaCoCo |
+| API endpoints | Each changed behaviour has a test at the lowest kind that can see it (E11, E2) | unit tests, `openmetadata-integration-tests` |
 | React components | 90% line coverage | Jest |
 | UI features | Browser tests for page behaviour; Playwright E2E for cross-feature journeys | Vitest browser mode + Playwright |
 | Python ingestion | 90% line coverage | pytest --cov |

@@ -51,7 +51,11 @@ export const ColumnFilter = ({
         <Checkbox
           isSelected={selectedKeys.indexOf(filter.value as React.Key) > -1}
           key={String(filter.value)}
-          label={startCase(filter.text as string)}
+          label={
+            filter.isDisplayLabel
+              ? (filter.text as string)
+              : startCase(filter.text as string)
+          }
           // Rendered inside the table header, which provides react-aria's row
           // selection checkbox context; opt out of it.
           slot={null}

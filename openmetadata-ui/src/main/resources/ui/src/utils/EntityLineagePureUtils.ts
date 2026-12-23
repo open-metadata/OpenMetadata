@@ -44,6 +44,7 @@ import type {
   LineageNodeType,
 } from '../interface/lineage.interface';
 import { addLineage, deleteLineageEdge } from '../rest/miscAPI';
+import { invalidateLineageQueries } from '../rest/queries/lineageQuery';
 import {
   getNodeLineageData,
   getUpstreamDownstreamNodesEdges,
@@ -88,6 +89,7 @@ export const dragHandle = (event: ReactMouseEvent) => {
 export const addLineageHandler = async (edge: AddLineage): Promise<void> => {
   try {
     await addLineage(edge);
+    void invalidateLineageQueries();
   } catch (err) {
     showErrorToast(
       err as AxiosError,
@@ -108,6 +110,7 @@ export const removeLineageHandler = async (data: EdgeData): Promise<void> => {
       data.toEntity,
       data.toId
     );
+    void invalidateLineageQueries();
   } catch (err) {
     showErrorToast(
       err as AxiosError,
@@ -228,7 +231,9 @@ const createLoadMoreNode = (
     columns: [],
     type: EntityLineageNodeType.LOAD_MORE,
     name: `load_more_${uniqueNodeId}_${parentNode.id}`,
-    displayName: 'Load More',
+    displayName: t('label.load-more-count', {
+      count: totalCount - currentCount,
+    }),
     fullyQualifiedName: `load_more_${uniqueNodeId}_${parentNode.id}`,
     pagination_data: {
       index: currentCount,
@@ -394,6 +399,9 @@ const countEdgesByEndpoint = (
 ) => {
   const counts = new Map<string, number>();
   Object.values(edges).forEach((edge) => {
+    if (edge.revealed) {
+      return;
+    }
     const id = edge[endpoint].id;
     counts.set(id, (counts.get(id) ?? 0) + 1);
   });
@@ -531,6 +539,23 @@ const extractTempLineageNodes = (
   return { nodes: pureNewNodes, edges: newEdges };
 };
 
+/**
+ * The cross edges whose two ends are both loaded. One end of a cross edge can
+ * sit on a page not loaded yet; it is drawn once that page is.
+ */
+const getDrawnCrossEdges = (
+  crossEdges: Record<string, EdgeDetails> | undefined,
+  nodesArray: LineageNodeType[]
+): EdgeDetails[] => {
+  const loaded = new Set(nodesArray.map((node) => node.fullyQualifiedName));
+
+  return Object.values(crossEdges ?? {}).filter(
+    (edge) =>
+      loaded.has(edge.fromEntity.fullyQualifiedName) &&
+      loaded.has(edge.toEntity.fullyQualifiedName)
+  );
+};
+
 export const parseLineageData = (
   data: LineageData,
   entityFqn: string,
@@ -541,15 +566,18 @@ export const parseLineageData = (
   edges: EdgeDetails[];
   entity: LineageNodeType;
 } => {
-  const { nodes, downstreamEdges, upstreamEdges } = data;
+  const { nodes, downstreamEdges, upstreamEdges, crossEdges } = data;
 
   const nodesArray = removeDuplicateNodes(processNodeArray(nodes, rootFqn));
 
   const processedNodes: LineageNodeType[] = [...nodesArray];
 
+  // Cross edges are drawn but left out of the pagination below, which counts
+  // a node's drawn children to know where its next page starts.
   const allEdges = [
     ...Object.values(downstreamEdges),
     ...Object.values(upstreamEdges),
+    ...getDrawnCrossEdges(crossEdges, nodesArray),
   ];
   const processedEdges =
     pipelineViewMode === PipelineViewMode.Node

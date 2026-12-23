@@ -65,4 +65,25 @@ describe('useTaskStatusCounts', () => {
       })
     );
   });
+
+  it("counts one task type's tasks across the catalog", () => {
+    renderHook(() =>
+      useTaskStatusCounts({
+        type: 'taskType',
+        taskType: 'ContextHealthFix',
+      } as TaskListScope)
+    );
+
+    capturedCountQueries.forEach((query) => query.queryFn());
+
+    expect(capturedCountQueries[0].queryKey.slice(1)).toEqual([
+      'taskType:ContextHealthFix',
+      'all',
+    ]);
+    expect(mockListTasks).toHaveBeenCalledWith({
+      type: 'ContextHealthFix',
+      limit: 1,
+      statusGroup: undefined,
+    });
+  });
 });

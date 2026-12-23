@@ -1,19 +1,29 @@
 package org.openmetadata.service.ontology;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.schema.api.data.OntologyConceptQueryDialect;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.OntologyRowFilter;
+import org.openmetadata.schema.type.OntologyRowFilterOperator;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.BoundConcept;
 import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.BoundTable;
 import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.Generated;
 import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.Hop;
+import org.openmetadata.service.ontology.sql.TypedValues;
 
 class OntologyConceptSqlGeneratorTest {
   private static final String TRANSFERS = "finance.warehouse.payments.transfers";
@@ -84,8 +94,8 @@ class OntologyConceptSqlGeneratorTest {
             "\n",
             "SELECT t2.account_id, t2.iban",
             "FROM payments.transfers t0",
-            "JOIN payments.customers t1 ON t0.customer_id = t1.customer_id -- part of",
-            "JOIN payments.accounts t2 ON t1.customer_id = t2.owner_id AND t1.region = t2.owner_region -- holds",
+            "JOIN payments.customers t1 ON t0.customer_id = t1.customer_id",
+            "JOIN payments.accounts t2 ON t1.customer_id = t2.owner_id AND t1.region = t2.owner_region",
             "LIMIT 50"),
         generated.sql());
     assertEquals(List.of(TRANSFERS, CUSTOMERS, ACCOUNTS), generated.tables());
@@ -121,11 +131,11 @@ class OntologyConceptSqlGeneratorTest {
 
     assertEquals(
         "SELECT t1.customer_id, t1.name\nFROM payments.transfers t0\n"
-            + "JOIN payments.customers t1 ON t0.payer_id = t1.customer_id -- paid by\nLIMIT 50",
+            + "JOIN payments.customers t1 ON t0.payer_id = t1.customer_id\nLIMIT 50",
         forward.sql());
     assertEquals(
         "SELECT t1.transfer_id, t1.payer_id\nFROM payments.customers t0\n"
-            + "JOIN payments.transfers t1 ON t0.customer_id = t1.payer_id -- pays\nLIMIT 50",
+            + "JOIN payments.transfers t1 ON t0.customer_id = t1.payer_id\nLIMIT 50",
         inverse.sql());
   }
 
@@ -158,7 +168,7 @@ class OntologyConceptSqlGeneratorTest {
 
     assertEquals(
         "SELECT t1.*\nFROM payments.transfers t0\n"
-            + "JOIN payments.customers t1 ON t0.payer_id = t1.customer_id -- paid by\nLIMIT 50",
+            + "JOIN payments.customers t1 ON t0.payer_id = t1.customer_id\nLIMIT 50",
         generated.sql());
   }
 
@@ -166,7 +176,7 @@ class OntologyConceptSqlGeneratorTest {
   void aBoundHopIgnoresTheOnlyForeignKeyWhenItIsOnAnotherColumn() {
     assertEquals(
         "SELECT t1.customer_id\nFROM payments.transfers t0\n"
-            + "JOIN payments.customers t1 ON t0.payee_id = t1.customer_id -- received by\nLIMIT 50",
+            + "JOIN payments.customers t1 ON t0.payee_id = t1.customer_id\nLIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 concept("Funds Transfer", payeeBoundTransfers()),
                 List.of(
@@ -182,7 +192,7 @@ class OntologyConceptSqlGeneratorTest {
   void aBoundHopFromTheReferredTableIgnoresTheOnlyForeignKeyWhenItIsOnAnotherColumn() {
     assertEquals(
         "SELECT t1.transfer_id\nFROM payments.customers t0\n"
-            + "JOIN payments.transfers t1 ON t0.customer_id = t1.payee_id -- received\nLIMIT 50",
+            + "JOIN payments.transfers t1 ON t0.customer_id = t1.payee_id\nLIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 concept("Customer", identifiedCustomers()),
                 List.of(
@@ -207,7 +217,7 @@ class OntologyConceptSqlGeneratorTest {
 
     assertEquals(
         "SELECT t1.name\nFROM payments.transfers t0\n"
-            + "JOIN payments.customers t1 ON t0.payee_id = t1.customer_id -- received by\nLIMIT 50",
+            + "JOIN payments.customers t1 ON t0.payee_id = t1.customer_id\nLIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 concept("Funds Transfer", transfers),
                 List.of(
@@ -262,7 +272,7 @@ class OntologyConceptSqlGeneratorTest {
 
     assertEquals(
         "SELECT t1.account_id\nFROM payments.customers t0\n"
-            + "JOIN payments.accounts t1 ON t0.customer_id = t1.customer_id -- holds\nLIMIT 50",
+            + "JOIN payments.accounts t1 ON t0.customer_id = t1.customer_id\nLIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 concept("Customer", customers),
                 List.of(new Hop(HOLDS, null, "holds", concept("Account", accounts))))
@@ -294,7 +304,7 @@ class OntologyConceptSqlGeneratorTest {
 
     assertEquals(
         "SELECT t1.transfer_id\nFROM payments.customers t0\n"
-            + "JOIN payments.transfers t1 ON t0.customer_id = t1.payee_id -- received\nLIMIT 50",
+            + "JOIN payments.transfers t1 ON t0.customer_id = t1.payee_id\nLIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 concept("Customer", customers),
                 List.of(
@@ -319,7 +329,7 @@ class OntologyConceptSqlGeneratorTest {
 
     assertEquals(
         "SELECT t1.customer_id\nFROM payments.transfers t0\n"
-            + "JOIN payments.customers t1 ON t0.payee_id = t1.customer_id -- received by\nLIMIT 50",
+            + "JOIN payments.customers t1 ON t0.payee_id = t1.customer_id\nLIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 concept("Funds Transfer", payeeBoundTransfers()),
                 List.of(new Hop(RECEIVED_BY, null, "received by", concept("Customer", customers))))
@@ -416,11 +426,11 @@ class OntologyConceptSqlGeneratorTest {
 
     assertEquals(
         "SELECT t1.customer_id, t1.name\nFROM payments.transfers t0\n"
-            + "JOIN payments.customers t1 ON t0.payee_id = t1.customer_id -- received by\nLIMIT 50",
+            + "JOIN payments.customers t1 ON t0.payee_id = t1.customer_id\nLIMIT 50",
         forward.sql());
     assertEquals(
         "SELECT t1.transfer_id\nFROM payments.customers t0\n"
-            + "JOIN payments.transfers t1 ON t0.customer_id = t1.payee_id -- received\nLIMIT 50",
+            + "JOIN payments.transfers t1 ON t0.customer_id = t1.payee_id\nLIMIT 50",
         inverse.sql());
   }
 
@@ -464,7 +474,7 @@ class OntologyConceptSqlGeneratorTest {
 
     assertEquals(
         "SELECT t1.employee_id\nFROM payments.employees t0\n"
-            + "JOIN payments.employees t1 ON t0.manager_id = t1.employee_id -- managed by\n"
+            + "JOIN payments.employees t1 ON t0.manager_id = t1.employee_id\n"
             + "LIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 employee, List.of(new Hop(MANAGED_BY, null, "managed by", employee)))
@@ -484,7 +494,7 @@ class OntologyConceptSqlGeneratorTest {
 
     assertEquals(
         "SELECT t1.name\nFROM payments.employees t0\n"
-            + "JOIN payments.employees t1 ON t0.manager_id = t1.employee_id -- managed by\n"
+            + "JOIN payments.employees t1 ON t0.manager_id = t1.employee_id\n"
             + "LIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 concept("Employee", employees),
@@ -521,7 +531,7 @@ class OntologyConceptSqlGeneratorTest {
 
     assertEquals(
         "SELECT t1.employee_id, t1.manager_id\nFROM payments.employees t0\n"
-            + "JOIN payments.employees t1 ON t0.employee_id = t1.manager_id -- manages\n"
+            + "JOIN payments.employees t1 ON t0.employee_id = t1.manager_id\n"
             + "LIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 employee, List.of(new Hop(MANAGES, MANAGED_BY, "manages", employee)))
@@ -534,7 +544,7 @@ class OntologyConceptSqlGeneratorTest {
 
     assertEquals(
         "SELECT t1.employee_id, t1.manager_id\nFROM payments.employees t0\n"
-            + "JOIN payments.employees t1 ON t0.manager_id = t1.employee_id -- managed by\n"
+            + "JOIN payments.employees t1 ON t0.manager_id = t1.employee_id\n"
             + "LIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 employee, List.of(new Hop(MANAGED_BY, MANAGES, "managed by", employee)))
@@ -550,7 +560,7 @@ class OntologyConceptSqlGeneratorTest {
 
     assertEquals(
         "SELECT t1.employee_id, t1.manager_id\nFROM payments.employees t0\n"
-            + "JOIN payments.employees t1 ON t0.employee_id = t1.manager_id -- manages\n"
+            + "JOIN payments.employees t1 ON t0.employee_id = t1.manager_id\n"
             + "LIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 concept("Manager", managers),
@@ -607,7 +617,7 @@ class OntologyConceptSqlGeneratorTest {
 
     assertEquals(
         "SELECT t1.employee_id\nFROM payments.employees t0\n"
-            + "JOIN payments.employees t1 ON t0.manager_id = t1.employee_id -- managed by\n"
+            + "JOIN payments.employees t1 ON t0.manager_id = t1.employee_id\n"
             + "LIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 employee, List.of(new Hop(MANAGED_BY, MANAGED_BY, "managed by", employee)))
@@ -632,7 +642,7 @@ class OntologyConceptSqlGeneratorTest {
     assertEquals(
         "SELECT t1.customer_id\nFROM payments.accounts t0\n"
             + "JOIN payments.customers t1 ON t0.account_id = t1.primary_account_id"
-            + " -- primary account of\nLIMIT 50",
+            + "\nLIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 concept("Account", accounts),
                 List.of(
@@ -659,7 +669,7 @@ class OntologyConceptSqlGeneratorTest {
 
     assertEquals(
         "SELECT t1.employee_id, t1.boss_id\nFROM payments.employees t0\n"
-            + "JOIN payments.employees t1 ON t0.employee_id = t1.boss_id -- manages\n"
+            + "JOIN payments.employees t1 ON t0.employee_id = t1.boss_id\n"
             + "LIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 employee, List.of(new Hop(MANAGES, MANAGED_BY, "manages", employee)))
@@ -673,7 +683,7 @@ class OntologyConceptSqlGeneratorTest {
     assertEquals(
         "SELECT t1.category_id, t1.parent_id\nFROM payments.categories t0\n"
             + "JOIN payments.categories t1"
-            + " ON t0.category_id = t1.parent_id AND t0.region = t1.parent_region -- has part\n"
+            + " ON t0.category_id = t1.parent_id AND t0.region = t1.parent_region\n"
             + "LIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 category, List.of(new Hop(HAS_PART, PART_OF, "has part", category)))
@@ -687,7 +697,7 @@ class OntologyConceptSqlGeneratorTest {
     assertEquals(
         "SELECT t1.category_id, t1.parent_id\nFROM payments.categories t0\n"
             + "JOIN payments.categories t1"
-            + " ON t0.parent_id = t1.category_id AND t0.parent_region = t1.region -- part of\n"
+            + " ON t0.parent_id = t1.category_id AND t0.parent_region = t1.region\n"
             + "LIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 category, List.of(new Hop(PART_OF, HAS_PART, "part of", category)))
@@ -734,7 +744,7 @@ class OntologyConceptSqlGeneratorTest {
     assertEquals(
         "SELECT t1.customer_id\nFROM payments.transfers t0\n"
             + "JOIN payments.customers t1"
-            + " ON t0.payer_id = t1.customer_id AND t0.payer_region = t1.region -- paid by\n"
+            + " ON t0.payer_id = t1.customer_id AND t0.payer_region = t1.region\n"
             + "LIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 concept("Funds Transfer", transfers),
@@ -796,7 +806,7 @@ class OntologyConceptSqlGeneratorTest {
 
     assertEquals(
         "SELECT t1.employee_id\nFROM payments.employees t0\n"
-            + "JOIN payments.employees t1 ON t0.manager_id = t1.employee_id -- managed by\n"
+            + "JOIN payments.employees t1 ON t0.manager_id = t1.employee_id\n"
             + "LIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 employee, List.of(new Hop(MANAGED_BY, MANAGES, "managed by", employee)))
@@ -827,7 +837,7 @@ class OntologyConceptSqlGeneratorTest {
 
     assertEquals(
         "SELECT t1.customer_id\nFROM payments.transfers t0\n"
-            + "JOIN payments.vip_customers t1 ON t0.payer_id = t1.customer_id -- paid by\n"
+            + "JOIN payments.vip_customers t1 ON t0.payer_id = t1.customer_id\n"
             + "LIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 concept("Funds Transfer", transfers),
@@ -909,7 +919,7 @@ class OntologyConceptSqlGeneratorTest {
 
     assertEquals(
         "SELECT t1.name\nFROM payments.transfers t0\n"
-            + "JOIN payments.customers t1 ON t0.customer_id = t1.\"cust.id\" -- part of\nLIMIT 50",
+            + "JOIN payments.customers t1 ON t0.customer_id = t1.\"cust.id\"\nLIMIT 50",
         OntologyConceptSqlGenerator.generate(
                 concept("Funds Transfer", payments),
                 List.of(new Hop(PART_OF, null, "part of", concept("Customer", customers))))
@@ -936,6 +946,192 @@ class OntologyConceptSqlGeneratorTest {
     assertEquals(
         "SELECT \"c\"\"d\"\nFROM payments.transfers\nLIMIT 50",
         OntologyConceptSqlGenerator.generate(concept("X", ansi), List.of()).sql());
+  }
+
+  static Stream<Arguments> filteredStatements() {
+    return Stream.of(
+        Arguments.of(
+            "Postgres",
+            "SELECT transfer_id\nFROM payments.transfers\nWHERE status = E'a''b\\\\c:d'\nLIMIT 50",
+            "SELECT transfer_id\nFROM payments.transfers\nWHERE status = E'a''b\\\\c\\:d'\nLIMIT 50"),
+        Arguments.of(
+            "Redshift",
+            "SELECT transfer_id\nFROM payments.transfers\nWHERE status = 'a''b\\\\c:d'\nLIMIT 50",
+            "SELECT transfer_id\nFROM payments.transfers\nWHERE status = 'a''b\\\\c\\:d'\nLIMIT 50"),
+        Arguments.of(
+            "Trino",
+            "SELECT transfer_id\nFROM payments.transfers\nWHERE status = 'a''b\\c:d'\nLIMIT 50",
+            "SELECT transfer_id\nFROM payments.transfers\nWHERE status = 'a''b\\c\\:d'\nLIMIT 50"),
+        Arguments.of(
+            "Mysql",
+            "SELECT `transfer_id`\nFROM `payments`.`transfers`\nWHERE `status` = 'a''b\\\\c:d'\nLIMIT 50",
+            "SELECT `transfer_id`\nFROM `payments`.`transfers`\nWHERE `status` = 'a''b\\\\c\\:d'\nLIMIT 50"),
+        Arguments.of(
+            "Clickhouse",
+            "SELECT `transfer_id`\nFROM `payments`.`transfers`\nWHERE `status` = 'a''b\\\\c:d'\nLIMIT 50",
+            "SELECT `transfer_id`\nFROM `payments`.`transfers`\nWHERE `status` = 'a''b\\\\c\\:d'\nLIMIT 50"),
+        Arguments.of(
+            "BigQuery",
+            "SELECT `transfer_id`\nFROM `payments`.`transfers`\nWHERE `status` = 'a\\'b\\\\c:d'\nLIMIT 50",
+            "SELECT `transfer_id`\nFROM `payments`.`transfers`\nWHERE `status` = 'a\\'b\\\\c\\:d'\nLIMIT 50"),
+        Arguments.of(
+            "Snowflake",
+            "SELECT \"transfer_id\"\nFROM \"payments\".\"transfers\"\nWHERE \"status\" = 'a''b\\\\c:d'\nLIMIT 50",
+            "SELECT \"transfer_id\"\nFROM \"payments\".\"transfers\"\nWHERE \"status\" = 'a''b\\\\c\\:d'\nLIMIT 50"),
+        Arguments.of(
+            "Databricks",
+            "SELECT `transfer_id`\nFROM `payments`.`transfers`\nWHERE `status` = 'a\\'b\\\\c:d'\nLIMIT 50",
+            "SELECT `transfer_id`\nFROM `payments`.`transfers`\nWHERE `status` = 'a\\'b\\\\c\\:d'\nLIMIT 50"),
+        Arguments.of(
+            "Mssql",
+            "SELECT TOP 50 [transfer_id]\nFROM [payments].[transfers]\nWHERE [status] = N'a''b\\c:d'",
+            "SELECT TOP 50 [transfer_id]\nFROM [payments].[transfers]\nWHERE [status] = N'a''b\\c\\:d'"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("filteredStatements")
+  void aRowFilterValueIsWrittenAsTheEngineOfTheServiceReadsItAndNeverAsItArrived(
+      final String serviceType, final String sql, final String escapedSql) {
+    final String arrived = "a'b\\c:d";
+    final BoundTable transfers =
+        filtered(
+            table(TRANSFERS, serviceType, "transfer_id"),
+            ColumnDataType.VARCHAR,
+            filter("status", OntologyRowFilterOperator.EQUALS, arrived));
+
+    final Generated generated =
+        OntologyConceptSqlGenerator.generate(concept("Funds Transfer", transfers), List.of());
+
+    assertEquals(sql, generated.sql());
+    assertEquals(escapedSql, generated.escapedSql());
+    assertFalse(generated.sql().contains(arrived), generated::sql);
+  }
+
+  @Test
+  void theRowFilterOfEachTableReadIsAppliedUnderTheAliasOfThatTable() {
+    final BoundTable transfers =
+        filtered(
+            withConstraints(
+                table(TRANSFERS, "Postgres", "transfer_id"),
+                foreignKey(List.of("customer_id"), CUSTOMERS, "customer_id")),
+            ColumnDataType.VARCHAR,
+            filter("status", OntologyRowFilterOperator.IN, List.of("open", "held")));
+    final BoundTable accounts =
+        filtered(
+            withConstraints(
+                table(ACCOUNTS, "Postgres", "account_id"),
+                foreignKey(List.of("owner_id"), CUSTOMERS, "customer_id")),
+            ColumnDataType.DATE,
+            filter("closed_on", OntologyRowFilterOperator.IS_NULL, null));
+
+    final Generated generated =
+        OntologyConceptSqlGenerator.generate(
+            concept("Funds Transfer", transfers),
+            List.of(
+                new Hop(
+                    PART_OF,
+                    null,
+                    "part of",
+                    concept("Customer", table(CUSTOMERS, "Postgres", "name"))),
+                new Hop(HOLDS, null, "holds", concept("Account", accounts))));
+
+    assertEquals(
+        String.join(
+            "\n",
+            "SELECT t2.account_id",
+            "FROM payments.transfers t0",
+            "JOIN payments.customers t1 ON t0.customer_id = t1.customer_id",
+            "JOIN payments.accounts t2 ON t1.customer_id = t2.owner_id",
+            "WHERE t0.status IN ('open', 'held')",
+            "  AND t2.closed_on IS NULL",
+            "LIMIT 50"),
+        generated.sql());
+  }
+
+  @Test
+  void aTableJoinedToItselfAppliesItsRowFilterToEachAlias() {
+    final BoundTable employees =
+        filtered(
+            managerBoundEmployees(),
+            ColumnDataType.BOOLEAN,
+            filter("active", OntologyRowFilterOperator.EQUALS, true));
+
+    final Generated generated =
+        OntologyConceptSqlGenerator.generate(
+            concept("Employee", employees),
+            List.of(new Hop(MANAGED_BY, null, "managed by", concept("Employee", employees))));
+
+    assertEquals(
+        "SELECT t1.employee_id, t1.manager_id\nFROM payments.employees t0\n"
+            + "JOIN payments.employees t1 ON t0.manager_id = t1.employee_id\n"
+            + "WHERE t0.active = TRUE\n  AND t1.active = TRUE\nLIMIT 50",
+        generated.sql());
+  }
+
+  @Test
+  void aRowFilterOnANestedColumnNamesEachSegmentOfItsPath() {
+    final OntologyRowFilter onCity =
+        new OntologyRowFilter()
+            .withColumn(List.of("Address", "city"))
+            .withOperator(OntologyRowFilterOperator.NOT_EQUALS)
+            .withValue("Paris");
+    final BoundTable customers =
+        filtered(table(CUSTOMERS, "BigQuery", "name"), ColumnDataType.STRING, onCity);
+
+    assertEquals(
+        "SELECT `name`\nFROM `payments`.`customers`\nWHERE `Address`.`city` <> 'Paris'\nLIMIT 50",
+        OntologyConceptSqlGenerator.generate(concept("Customer", customers), List.of()).sql());
+  }
+
+  @Test
+  void aColonInANameIsBareForAPersonAndEscapedForAReaderOfParameters() {
+    final Generated generated =
+        OntologyConceptSqlGenerator.generate(
+            concept(
+                "Funds Transfer", table("finance.warehouse.payments.t:1", "Postgres", "a:b", ":c")),
+            List.of());
+
+    assertEquals("SELECT \"a:b\", \":c\"\nFROM payments.\"t:1\"\nLIMIT 50", generated.sql());
+    assertEquals(
+        "SELECT \"a\\:b\", \"\\:c\"\nFROM payments.\"t\\:1\"\nLIMIT 50", generated.escapedSql());
+  }
+
+  @Test
+  void aNameThatHoldsAControlCharacterIsANamedBadRequest() {
+    assertEquals(
+        "SQL generation does not support a name that holds a control character",
+        assertThrows(BadRequestException.class, () -> sqlFor(TRANSFERS, "Postgres", "transfer\nid"))
+            .getMessage());
+    assertEquals(
+        "SQL generation does not support a name that holds a control character",
+        assertThrows(
+                BadRequestException.class,
+                () -> sqlFor("finance.warehouse.payments.\"trans\tfers\"", "Mysql", "transfer_id"))
+            .getMessage());
+  }
+
+  @Test
+  void aRelationLabelIsNoPartOfTheStatement() {
+    final BoundTable transfers =
+        withConstraints(
+            table(TRANSFERS, "Postgres", "transfer_id"),
+            foreignKey(List.of("customer_id"), CUSTOMERS, "customer_id"));
+    final String label = "part of\n; DROP TABLE customers; -- */";
+
+    final Generated generated =
+        OntologyConceptSqlGenerator.generate(
+            concept("Funds Transfer", transfers),
+            List.of(
+                new Hop(
+                    PART_OF,
+                    null,
+                    label,
+                    concept("Customer", table(CUSTOMERS, "Postgres", "name")))));
+
+    assertEquals(
+        "SELECT t1.name\nFROM payments.transfers t0\n"
+            + "JOIN payments.customers t1 ON t0.customer_id = t1.customer_id\nLIMIT 50",
+        generated.sql());
   }
 
   @Test
@@ -1038,6 +1234,28 @@ class OntologyConceptSqlGeneratorTest {
 
   private static BoundConcept concept(final String label, final BoundTable table) {
     return new BoundConcept(label, List.of(table));
+  }
+
+  private static OntologyRowFilter filter(
+      final String column, final OntologyRowFilterOperator operator, final Object value) {
+    return new OntologyRowFilter()
+        .withColumn(List.of(column))
+        .withOperator(operator)
+        .withValue(value);
+  }
+
+  /** The table with a row filter on a column of the given data type, parsed as a write parses it. */
+  private static BoundTable filtered(
+      final BoundTable table, final ColumnDataType type, final OntologyRowFilter filter) {
+    final Column column = new Column().withName(filter.getColumn().getLast()).withDataType(type);
+    return new BoundTable(
+        table.fullyQualifiedName(),
+        table.serviceType(),
+        table.columns(),
+        table.objectColumns(),
+        table.identifier(),
+        table.constraints(),
+        () -> TypedValues.rowFilter(column, filter));
   }
 
   private static BoundTable table(

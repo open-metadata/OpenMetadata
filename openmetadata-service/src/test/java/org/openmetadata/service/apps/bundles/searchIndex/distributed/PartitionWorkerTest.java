@@ -26,7 +26,6 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
@@ -61,6 +60,7 @@ import org.mockito.quality.Strictness;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.system.EntityError;
+import org.openmetadata.schema.system.IndexingError;
 import org.openmetadata.schema.type.Paging;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
@@ -75,9 +75,6 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.search.ReindexContext;
-import org.openmetadata.service.search.SearchRepository;
-import org.openmetadata.service.search.vector.UnrecordedStagedChunkDeleteException;
-import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.util.RestUtil;
 import org.openmetadata.service.workflows.searchIndex.PaginatedEntitiesSource;
 import org.openmetadata.service.workflows.searchIndex.PaginatedEntityTimeSeriesSource;
@@ -845,6 +842,49 @@ class PartitionWorkerTest {
     verify(coordinator).completePartition(partition.getId(), 0L, 2L, 0L);
   }
 
+  /**
+   * A partition whose writes the cluster refused is not completed, which could let its entity be
+   * promoted from an incomplete staged index before the sink's listener has failed the job. The
+   * worker fails the job itself first.
+   */
+  @Test
+  void aPartitionWhoseWritesWereRefusedFailsTheJobInsteadOfCompleting() {
+    PartitionWorker partitionWorker =
+        new PartitionWorker(coordinator, bulkSink, BATCH_SIZE, stagedIndexContext);
+    SearchIndexPartition partition = buildPartition("table", 0, 2);
+    SearchIndexException readerFailure =
+        new SearchIndexException(
+            new IndexingError()
+                .withErrorSource(IndexingError.ErrorSource.READER)
+                .withFailedCount(2)
+                .withMessage("reader failed"));
+    when(coordinator.getCollectionDAO()).thenReturn(collectionDAO);
+    when(collectionDAO.searchIndexServerStatsDAO()).thenReturn(searchIndexServerStatsDAO);
+    when(bulkSink.flushAndAwait(30)).thenReturn(true);
+    when(bulkSink.writeBlockReason())
+        .thenReturn("index [t] blocked by: [TOO_MANY_REQUESTS/12/disk usage exceeded]");
+    ServerIdentityResolver resolver = mock(ServerIdentityResolver.class);
+    when(resolver.getServerId()).thenReturn("server-a");
+
+    try (MockedStatic<ServerIdentityResolver> resolverMock =
+            mockStatic(ServerIdentityResolver.class);
+        MockedConstruction<PaginatedEntitiesSource> ignored =
+            mockConstruction(
+                PaginatedEntitiesSource.class,
+                (mock, context) -> doThrow(readerFailure).when(mock).readNextKeyset(null))) {
+      resolverMock.when(ServerIdentityResolver::getInstance).thenReturn(resolver);
+
+      partitionWorker.processPartition(partition);
+    }
+
+    verify(coordinator, never()).completePartition(any(), anyLong(), anyLong(), anyLong());
+    verify(coordinator)
+        .failJob(
+            partition.getJobId(),
+            ReindexWriteBlock.jobError(
+                "server-a", "index [t] blocked by: [TOO_MANY_REQUESTS/12/disk usage exceeded]"));
+  }
+
   @Test
   void processPartitionStopsAfterReadWhenStopRequestedMidLoop() {
     PartitionWorker partitionWorker =
@@ -938,46 +978,6 @@ class PartitionWorkerTest {
             eq("Failed to write batch to search index: sink unavailable"),
             any());
     verify(coordinator).completePartition(partition.getId(), 0L, 1L, 0L);
-  }
-
-  @Test
-  void aPartitionThatCannotRecordAMissedStagedChunkDeleteFailsWithoutARetry() {
-    PartitionWorker partitionWorker =
-        new PartitionWorker(coordinator, bulkSink, BATCH_SIZE, stagedIndexContext);
-    SearchIndexPartition partition = buildPartition("table", 0, 2);
-    ResultList<EntityInterface<?>> resultList = new ResultList<>();
-    resultList.setData(List.of(mock(EntityInterface.class), mock(EntityInterface.class)));
-    SearchRepository searchRepository = mock(SearchRepository.class);
-    VectorIndexService vectorService = mock(VectorIndexService.class);
-    when(searchRepository.getVectorIndexService()).thenReturn(vectorService);
-    doThrow(new UnrecordedStagedChunkDeleteException("data_asset_embeddings_chunks_g1"))
-        .when(vectorService)
-        .requireStagedChunkFailuresRecorded();
-    when(coordinator.getCollectionDAO()).thenReturn(collectionDAO);
-    when(collectionDAO.searchIndexServerStatsDAO()).thenReturn(searchIndexServerStatsDAO);
-    when(bulkSink.flushAndAwait(30)).thenReturn(true);
-    when(bulkSink.getPendingVectorTaskCount()).thenReturn(0);
-    ServerIdentityResolver resolver = mock(ServerIdentityResolver.class);
-    when(resolver.getServerId()).thenReturn("server-a");
-
-    try (MockedStatic<ServerIdentityResolver> resolverMock =
-            mockStatic(ServerIdentityResolver.class);
-        MockedStatic<Entity> entityMock = mockStatic(Entity.class);
-        MockedConstruction<PaginatedEntitiesSource> ignored =
-            mockConstruction(
-                PaginatedEntitiesSource.class,
-                (mock, context) -> doReturn(resultList).when(mock).readNextKeyset(null))) {
-      resolverMock.when(ServerIdentityResolver::getInstance).thenReturn(resolver);
-      entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
-
-      partitionWorker.processPartition(partition);
-    }
-
-    verify(coordinator)
-        .failPartitionWithoutRetry(
-            eq(partition.getId()), startsWith(VectorIndexService.UNRECORDED_STAGED_DELETE));
-    verify(coordinator, never()).failPartition(any(), any());
-    verify(coordinator, never()).completePartition(any(), anyLong(), anyLong(), anyLong());
   }
 
   @Test

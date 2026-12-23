@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ReactNode } from 'react';
 import { EntityName } from '../../../components/Modals/EntityNameModal/EntityNameModal.interface';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { EntityType } from '../../../enums/entity.enum';
@@ -46,11 +45,14 @@ import { PipelineService } from '../../../generated/entity/services/pipelineServ
 import { SearchService } from '../../../generated/entity/services/searchService';
 import { StorageService } from '../../../generated/entity/services/storageService';
 import { EntityReference } from '../../../generated/entity/type';
+import { EntityHeader } from '../../../generated/system/ui/page';
 import { Style } from '../../../generated/type/schema';
+import { LifecycleRequests } from '../../../hooks/useLifecycleRequests';
 import { QueryVote } from '../../../interface/entity/vote.interface';
 import { ServicesType } from '../../../interface/service.interface';
 import { ManageButtonProps } from '../../common/EntityPageInfos/ManageButton/ManageButton.interface';
 import { TitleBreadcrumbProps } from '../../common/TitleBreadcrumb/TitleBreadcrumb.interface';
+import { HeaderProperty } from '../EntityHeaderProperties/EntityHeaderProperties.types';
 
 export type DataAssetsType =
   | Table
@@ -145,7 +147,8 @@ export type DataAssetsHeaderProps = {
   badge?: React.ReactNode;
   /** Entity-specific primary actions, rendered ahead of the manage menu. */
   headerActions?: React.ReactNode;
-  afterDomainUpdateAction?: (asset: DataAssetWithDomains) => void;
+  /** Receives the entity after the header saves a domain or custom property change. */
+  afterEntityUpdateAction?: (asset: DataAssetWithDomains) => void;
   afterDeleteAction?: (isSoftDelete?: boolean, version?: number) => void;
   /** Called when an async delete job reports failure, to undo optimistic UI. */
   onDeleteFailure?: () => void;
@@ -159,6 +162,8 @@ export type DataAssetsHeaderProps = {
   onUpdateVote?: (data: QueryVote, id: string) => Promise<void>;
   onUpdateRetentionPeriod?: (value: string) => Promise<void>;
   extraDropdownContent?: ManageButtonProps['extraDropdownContent'];
+  /** Stages the user can ask the asset's lifecycle for, offered from its stage badge. */
+  lifecycleRequests?: LifecycleRequests;
   onMetricUpdate?: (updatedData: Metric, key?: keyof Metric) => Promise<void>;
   isCustomizedView?: boolean;
   disableRunAgentsButton?: boolean;
@@ -168,6 +173,10 @@ export type DataAssetsHeaderProps = {
   onStyleUpdate?: (style: Style | null) => Promise<void>;
   disableRunAgentsButtonMessage?: string;
   breadcrumbData?: TitleBreadcrumbProps['titleLinks'];
+  /** The header being customized; only read when `isCustomizedView` is set. */
+  entityHeader?: EntityHeader;
+  personaName?: string;
+  onEntityHeaderChange?: (entityHeader?: EntityHeader) => void;
 } & (
   | DataAssetTable
   | DataAssetTopic
@@ -341,7 +350,8 @@ export interface DataAssetWorksheet {
   entityType: EntityType.WORKSHEET;
 }
 export interface DataAssetHeaderInfo {
-  extraInfo: ReactNode;
+  /** The entity type's read-only header properties, empty ones included. */
+  extraInfo: HeaderProperty[];
   breadcrumbs: TitleBreadcrumbProps['titleLinks'];
 }
 

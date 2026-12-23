@@ -61,7 +61,7 @@
     {
       "name": "column.tags",
       "required": false,
-      "description": "Fully qualified classification tag names associated with the column separated by ';'.. These tags are automatically applied along with the glossary term, when it is used to label an entity.",
+      "description": "Fully qualified classification tag names associated with the column separated by ';'. Tags derived from a glossary term are not exported: re-importing them would store them as manual tags that outlive their source.",
       "examples": [
         "`PII.Sensitive`",
         "`PII.Sensitive;PersonalData.Personal`"
@@ -70,7 +70,7 @@
     {
       "name": "column.glossaryTerms",
       "required": false,
-      "description": "Fully qualified glossary term names associated with the column separated by ';'.. Tags automatically derived along with some glossaryTerm will be in `tags`.",
+      "description": "Fully qualified glossary term names associated with the column separated by ';'. Glossary terms the column inherits from its table are not exported: re-importing them would store them as the column's own terms.",
       "examples": [
         "`Glossary.GlossaryTerm1`",
         "`Glossary.GlossaryTerm1.GlossaryTerm2`"

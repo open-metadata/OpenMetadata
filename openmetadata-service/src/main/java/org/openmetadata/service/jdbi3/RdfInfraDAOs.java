@@ -37,6 +37,7 @@ import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.entity.data.RelationshipType;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
@@ -74,7 +75,13 @@ public interface RdfInfraDAOs {
   OntologyAxiomDAO ontologyAxiomDAO();
 
   @CreateSqlObject
+  OntologyShapeDAO ontologyShapeDAO();
+
+  @CreateSqlObject
   OntologyChangeSetDAO ontologyChangeSetDAO();
+
+  @CreateSqlObject
+  OntologyDeclinedDefinitionDAO ontologyDeclinedDefinitionDAO();
 
   @CreateSqlObject
   OntologyAnnexDAO ontologyAnnexDAO();
@@ -154,6 +161,16 @@ public interface RdfInfraDAOs {
         @BindList("iriHashes") List<String> iriHashes,
         @Bind("limit") int limit,
         @Define("locking") String locking);
+
+    /** The rows that declare these IRIs, soft-deleted ones included. */
+    @SqlQuery(
+        "SELECT json FROM <table> WHERE ontologyId = :ontologyId "
+            + "AND iriHash IN (<iriHashes>) ORDER BY name, id LIMIT :limit")
+    List<String> findDeclarationsIncludingDeleted(
+        @Define("table") String table,
+        @BindUUID("ontologyId") UUID ontologyId,
+        @BindList("iriHashes") List<String> iriHashes,
+        @Bind("limit") int limit);
   }
 
   interface OntologyConceptDAO extends OntologyMemberDAO<OntologyConcept> {
@@ -187,6 +204,17 @@ public interface RdfInfraDAOs {
                 + "AND iriHash = md5(:iri) AND json->>'iri' = :iri AND deleted = FALSE",
         connectionType = POSTGRES)
     String findByIri(@BindUUID("ontologyId") UUID ontologyId, @Bind("iri") String iri);
+
+    /** The live object properties of an ontology after the given name and id, in that order. */
+    @SqlQuery(
+        "SELECT json FROM ontology_property_entity WHERE ontologyId = :ontologyId "
+            + "AND deleted = FALSE AND kind = 'OBJECT' AND (name > :afterName "
+            + "OR (name = :afterName AND id > :afterId)) ORDER BY name, id LIMIT :limit")
+    List<String> listObjectProperties(
+        @BindUUID("ontologyId") UUID ontologyId,
+        @Bind("afterName") String afterName,
+        @Bind("afterId") String afterId,
+        @Bind("limit") int limit);
 
     @Override
     default String getTableName() {
@@ -249,6 +277,23 @@ public interface RdfInfraDAOs {
     @Override
     default Class<OntologyAxiom> getEntityClass() {
       return OntologyAxiom.class;
+    }
+
+    @Override
+    default String getNameHashColumn() {
+      return "fqnHash";
+    }
+  }
+
+  interface OntologyShapeDAO extends OntologyMemberDAO<OntologyShape> {
+    @Override
+    default String getTableName() {
+      return "ontology_shape_entity";
+    }
+
+    @Override
+    default Class<OntologyShape> getEntityClass() {
+      return OntologyShape.class;
     }
 
     @Override
@@ -440,113 +485,14 @@ public interface RdfInfraDAOs {
   }
 
   interface RdfInferenceRuleDAO {
-    @ConnectionAwareSqlUpdate(
-        value =
-            "INSERT INTO rdf_inference_rule "
-                + "(name, json, systemRule, dirty, deleted, updatedAt) "
-                + "VALUES (:name, :json, :systemRule, TRUE, FALSE, :updatedAt) "
-                + "ON DUPLICATE KEY UPDATE name = VALUES(name)",
-        connectionType = MYSQL)
-    @ConnectionAwareSqlUpdate(
-        value =
-            "INSERT INTO rdf_inference_rule "
-                + "(name, json, systemRule, dirty, deleted, updatedAt) "
-                + "VALUES (:name, :json::jsonb, :systemRule, TRUE, FALSE, :updatedAt) "
-                + "ON CONFLICT (name) DO NOTHING",
-        connectionType = POSTGRES)
-    void insertIfAbsent(
-        @Bind("name") String name,
-        @Bind("json") String json,
-        @Bind("systemRule") boolean systemRule,
-        @Bind("updatedAt") long updatedAt);
-
-    @ConnectionAwareSqlUpdate(
-        value =
-            "INSERT INTO rdf_inference_rule "
-                + "(name, json, systemRule, dirty, deleted, updatedAt) "
-                + "VALUES (:name, :json, FALSE, TRUE, FALSE, :updatedAt) "
-                + "ON DUPLICATE KEY UPDATE json = VALUES(json), dirty = TRUE, deleted = FALSE, "
-                + "updatedAt = VALUES(updatedAt), lastError = NULL, dirtyVersion = dirtyVersion + 1",
-        connectionType = MYSQL)
-    @ConnectionAwareSqlUpdate(
-        value =
-            "INSERT INTO rdf_inference_rule "
-                + "(name, json, systemRule, dirty, deleted, updatedAt) "
-                + "VALUES (:name, :json::jsonb, FALSE, TRUE, FALSE, :updatedAt) "
-                + "ON CONFLICT (name) DO UPDATE SET json = EXCLUDED.json, dirty = TRUE, "
-                + "deleted = FALSE, updatedAt = EXCLUDED.updatedAt, lastError = NULL, "
-                + "dirtyVersion = rdf_inference_rule.dirtyVersion + 1",
-        connectionType = POSTGRES)
-    void upsert(
-        @Bind("name") String name, @Bind("json") String json, @Bind("updatedAt") long updatedAt);
-
-    @SqlUpdate(
-        "UPDATE rdf_inference_rule SET deleted = TRUE, dirty = FALSE, updatedAt = :updatedAt "
-            + "WHERE name = :name")
-    void softDelete(@Bind("name") String name, @Bind("updatedAt") long updatedAt);
-
-    /**
-     * Clears the dirty flag only when nothing invalidated the rule after a run read it at {@code
-     * dirtyVersion}, so a change that lands during the run is still pending afterwards.
-     */
-    @SqlUpdate(
-        "UPDATE rdf_inference_rule SET "
-            + "dirty = CASE WHEN dirtyVersion = :dirtyVersion THEN FALSE ELSE TRUE END, "
-            + "lastMaterializedAt = :completedAt, lastTripleCount = :tripleCount, lastError = NULL "
-            + "WHERE name = :name")
-    void markMaterialized(
-        @Bind("name") String name,
-        @Bind("completedAt") long completedAt,
-        @Bind("tripleCount") long tripleCount,
-        @Bind("dirtyVersion") long dirtyVersion);
-
-    @SqlUpdate(
-        "UPDATE rdf_inference_rule SET "
-            + "dirty = CASE WHEN dirtyVersion = :dirtyVersion THEN FALSE ELSE TRUE END, "
-            + "lastMaterializedAt = :completedAt, lastTripleCount = 0 WHERE name = :name")
-    void markCleared(
-        @Bind("name") String name,
-        @Bind("completedAt") long completedAt,
-        @Bind("dirtyVersion") long dirtyVersion);
-
-    @SqlUpdate(
-        "UPDATE rdf_inference_rule SET dirty = TRUE, lastError = :lastError WHERE name = :name")
-    void markFailed(@Bind("name") String name, @Bind("lastError") String lastError);
-
     @SqlUpdate(
         "UPDATE rdf_inference_rule SET dirty = TRUE, dirtyVersion = dirtyVersion + 1 "
             + "WHERE deleted = FALSE")
     void markAllDirty();
 
-    @ConnectionAwareSqlUpdate(
-        value =
-            "UPDATE rdf_inference_rule SET json = :json, lastError = :lastError, "
-                + "updatedAt = :updatedAt, dirty = TRUE, dirtyVersion = dirtyVersion + 1 "
-                + "WHERE name = :name",
-        connectionType = MYSQL)
-    @ConnectionAwareSqlUpdate(
-        value =
-            "UPDATE rdf_inference_rule SET json = :json::jsonb, lastError = :lastError, "
-                + "updatedAt = :updatedAt, dirty = TRUE, dirtyVersion = dirtyVersion + 1 "
-                + "WHERE name = :name",
-        connectionType = POSTGRES)
-    void disable(
-        @Bind("name") String name,
-        @Bind("json") String json,
-        @Bind("lastError") String lastError,
-        @Bind("updatedAt") long updatedAt);
-
     @SqlQuery("SELECT * FROM rdf_inference_rule WHERE deleted = FALSE ORDER BY name")
     @RegisterRowMapper(RdfInferenceRuleRowMapper.class)
     List<RdfInferenceRuleRow> listActive();
-
-    /** Names of every rule ever stored, soft-deleted ones included. */
-    @SqlQuery("SELECT name FROM rdf_inference_rule ORDER BY name")
-    List<String> listNames();
-
-    @SqlQuery("SELECT * FROM rdf_inference_rule WHERE name = :name AND deleted = FALSE")
-    @RegisterRowMapper(RdfInferenceRuleRowMapper.class)
-    RdfInferenceRuleRow findActive(@Bind("name") String name);
 
     class RdfInferenceRuleRowMapper implements RowMapper<RdfInferenceRuleRow> {
       @Override

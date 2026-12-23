@@ -13,4 +13,16 @@
 
 import { describeAdvancedSearchField } from './advancedSearchField.contract';
 
-describeAdvancedSearchField({ id: 'Tier', name: 'tier.tagFQN' });
+describeAdvancedSearchField({
+  id: 'Tier',
+  name: 'tier.tagFQN',
+  suggestField: {
+    index: 'tag',
+    field: 'fullyQualifiedName',
+    q: {
+      query: {
+        bool: { must: { term: { 'classification.name.keyword': 'tier' } } },
+      },
+    },
+  },
+});

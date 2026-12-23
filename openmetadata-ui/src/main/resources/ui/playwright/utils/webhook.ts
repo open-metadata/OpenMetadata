@@ -103,6 +103,12 @@ export const clearCapturedWebhookRequests = () => {
   capturedWebhookRequests.length = 0;
 };
 
+export const findWebhookRequestBody = (matches: (body: string) => boolean) =>
+  [...capturedWebhookRequests]
+    .reverse()
+    .find((request) => request.method === 'POST' && matches(request.body))
+    ?.body;
+
 export const getAddedColumnNames = (payload: ChangeEvent) => {
   const addedColumns = payload.changeDescription?.fieldsAdded?.find(
     (field) => field.name === 'columns'

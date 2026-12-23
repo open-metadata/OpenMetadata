@@ -11,7 +11,7 @@ Legacy `--om-*` is compatibility only; never add usage. Policy: ADR:2026-10-13-o
 ## Tailwind & tokens (ADR:2026-10-20-less-non-colour-values-read-tailwind-theme-vars)
 
 - **All Tailwind utility classes use the `tw:` prefix** (`tw:flex`, `tw:text-sm`, `tw:bg-blue-500`) to
-  avoid collisions with existing Ant Design/Less styles.
+  avoid collisions with existing Less styles.
 - **New styling is `tw:` utilities on core components, not LESS.** `yarn tw-guard` blocks new `.less`
   files. When you touch a LESS rule, prefer moving it onto the component.
 - **Use design tokens, never hardcoded colour or spacing.** Full token reference, dark-mode guide and
@@ -31,7 +31,7 @@ Legacy `--om-*` is compatibility only; never add usage. Policy: ADR:2026-10-13-o
 - **Non-colour values read Tailwind theme vars**: `calc(var(--tw-spacing) * N)`, `--tw-radius-*`,
   `--tw-shadow-*`, `--tw-text-*`, `--tw-font-weight-*`, `--tw-default-transition-duration`; off-scale
   values round up a step, never new `--om-*` non-colour refs. `yarn token-audit` fails on colours and
-  raw spacing; radius, font, z-index and duration warn. Colour roles go to `globals.css`. Existing `variables.less` `@variable`s stay for antd theming only.
+  raw spacing; radius, font, z-index and duration warn. Colour roles go to `globals.css`. Existing `variables.less` `@variable`s stay only for the remaining `.less` consumers.
 
 ## Core components keep their own styling (ADR:2026-10-11-migrated-antd-components-adopt-core-styling)
 
@@ -75,7 +75,7 @@ Light mode is frozen: reach dark with tokens that adapt, never by changing light
 [`docs/colors.md`](../../openmetadata-ui/src/main/resources/ui/docs/colors.md).
 
 - **Scope:** dark mode is AI mode on core/Tailwind surfaces only. Classic mode gets no dark theme
-  and antd-only surfaces (`.ant-*`) are not themed for dark — migrate them to core instead
+  and legacy-only surfaces are not themed for dark — migrate them to core instead
   (ADR:2026-10-12-dark-mode-targets-ai-mode-core-surfaces-only).
 - **Surfaces:** page → `tw:bg-page`; card/panel → core `<Card>` or `tw:bg-surface` (a card inside a
   `bg-surface` panel, modal or drawer uses `Card variant="muted"`/`"tile"` — ADR:2026-11-05-nested-cards-sit-one-step-off-their-panel); modal, drawer →
@@ -90,7 +90,7 @@ Light mode is frozen: reach dark with tokens that adapt, never by changing light
 - **Icons:** `tw:text-fg-*` (e.g. `fg-quaternary`), not text tokens. SVGs use `fill`/`stroke="currentColor"`
   — a baked-in hex never follows the theme.
 - **LESS/CSS:** the bridge vars above (`var(--tw-background-color-surface)`, not `-primary`). LESS
-  `darken()`/`fade()`/`lighten()` break on `var()`-backed variables. Theme antd through `variables.less`.
+  `darken()`/`fade()`/`lighten()` break on `var()`-backed variables.
 - **Contrast against the parent, not just the page:** a control using the same token as its container
   vanishes in dark (toggle off-track `bg-tertiary` on a `bg-surface` card). Icons need ≥3:1.
 - **Audit every aspect in both themes:** background, text, border/outline, shadow, icon fill/stroke,

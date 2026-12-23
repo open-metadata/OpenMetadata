@@ -26,6 +26,7 @@ from impala.sqlalchemy import ImpalaDialect
 from metadata.ingestion.source.database.impala.metadata import (
     get_columns,
     get_impala_table_or_view_names,
+    get_table_comment,
     get_view_definition,
 )
 
@@ -102,3 +103,31 @@ def test_describe_columns_quotes_benign_schema_and_table():
 def test_describe_columns_rejects_unquotable_names(hostile):
     with pytest.raises(ValueError):
         get_columns(ImpalaDialect(), _FakeConnection([]), hostile, schema="db")
+
+
+def test_show_tables_quotes_benign_schema():
+    emitted = []
+
+    get_impala_table_or_view_names(_FakeConnection(emitted), schema="dbx", target_type="table")
+
+    assert emitted == ["show tables IN `dbx`"]
+
+
+@pytest.mark.parametrize("hostile", ["d`b", "db\\"])
+def test_show_tables_rejects_unquotable_schema(hostile):
+    with pytest.raises(ValueError):
+        get_impala_table_or_view_names(_FakeConnection([]), schema=hostile, target_type="table")
+
+
+def test_table_comment_quotes_benign_schema_and_table():
+    emitted = []
+
+    get_table_comment(ImpalaDialect(), _FakeConnection(emitted), "vy", "dbx")
+
+    assert [statement.strip() for statement in emitted] == ["describe formatted `dbx`.`vy`"]
+
+
+@pytest.mark.parametrize("hostile", ["v`y", "v\\"])
+def test_table_comment_rejects_unquotable_names(hostile):
+    with pytest.raises(ValueError):
+        get_table_comment(ImpalaDialect(), _FakeConnection([]), hostile, "db")

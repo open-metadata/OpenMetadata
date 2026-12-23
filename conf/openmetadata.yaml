@@ -60,8 +60,8 @@ server:
 
       # Buffer sizes for better throughput
       outputBufferSize: ${SERVER_OUTPUT_BUFFER_SIZE:-32KiB}
-      inputBufferSize: ${SERVER_INPUT_BUFFER_SIZE:-8KiB}
-      maxRequestHeaderSize: ${SERVER_MAX_REQUEST_HEADER_SIZE:-8KiB}
+      inputBufferSize: ${SERVER_INPUT_BUFFER_SIZE:-16KiB}
+      maxRequestHeaderSize: ${SERVER_MAX_REQUEST_HEADER_SIZE:-16KiB}
       maxResponseHeaderSize: ${SERVER_MAX_RESPONSE_HEADER_SIZE:-8KiB}
       headerCacheSize: ${SERVER_HEADER_CACHE_SIZE:-512B}  # Cache parsed headers (in bytes)
 
@@ -417,10 +417,6 @@ objectStorage:
   azure:
     containerName: ${ASSET_UPLOADER_AZURE_CONTAINER_NAME:-"my-container"}
     connectionString: ${ASSET_UPLOADER_AZURE_CONNECTION_STRING:-""}
-    useManagedIdentity: ${ASSET_UPLOADER_AZURE_USE_MANAGED_IDENTITY:-false}
-    clientId: ${ASSET_UPLOADER_AZURE_CLIENT_ID:-"clientId"}
-    tenantId: ${ASSET_UPLOADER_AZURE_TENANT_ID:-"tenantId"}
-    clientSecret: ${ASSET_UPLOADER_AZURE_CLIENT_SECRET:-"clientSecret"}
     blobEndpoint: ${ASSET_UPLOADER_AZURE_BLOB_ENDPOINT:-""}
     prefixPath: ${ASSET_UPLOADER_AZURE_PREFIX_PATH:-"assets/default"}
 
@@ -452,6 +448,8 @@ configSource:
 
 mcpConfiguration:
   offeredTools: ${MCP_OFFERED_TOOLS:-[]}
+  # Tool calls one user may make a minute on each server; 0 turns the limit off.
+  toolCallsPerMinute: ${MCP_TOOL_CALLS_PER_MINUTE:-120}
   # extensions: {}
 
 appConfiguration:
@@ -607,22 +605,25 @@ authenticationConfiguration:
     #optional
     maxPoolSize: ${AUTHENTICATION_LDAP_POOL_SIZE:-3}
     sslEnabled: ${AUTHENTICATION_LDAP_SSL_ENABLED:-}
-    truststoreConfigType: ${AUTHENTICATION_LDAP_TRUSTSTORE_TYPE:-TrustAll}
+    truststoreConfigType: ${AUTHENTICATION_LDAP_TRUSTSTORE_TYPE:-JVMDefault}
     trustStoreConfig:
       customTrustManagerConfig:
         trustStoreFilePath: ${AUTHENTICATION_LDAP_TRUSTSTORE_PATH:-}
         trustStoreFilePassword: ${AUTHENTICATION_LDAP_KEYSTORE_PASSWORD:-}
         trustStoreFileFormat: ${AUTHENTICATION_LDAP_SSL_KEY_FORMAT:-}
-        verifyHostname: ${AUTHENTICATION_LDAP_SSL_VERIFY_CERT_HOST:-}
-        examineValidityDates: ${AUTHENTICATION_LDAP_EXAMINE_VALIDITY_DATES:-}
+        verifyHostname: ${AUTHENTICATION_LDAP_SSL_VERIFY_CERT_HOST:-true}
+        examineValidityDates: ${AUTHENTICATION_LDAP_EXAMINE_VALIDITY_DATES:-true}
       hostNameConfig:
         allowWildCards: ${AUTHENTICATION_LDAP_ALLOW_WILDCARDS:-}
         acceptableHostNames: ${AUTHENTICATION_LDAP_ALLOWED_HOSTNAMES:-[]}
       jvmDefaultConfig:
-        verifyHostname: ${AUTHENTICATION_LDAP_SSL_VERIFY_CERT_HOST:-}
+        verifyHostname: ${AUTHENTICATION_LDAP_SSL_VERIFY_CERT_HOST:-true}
       trustAllConfig:
         examineValidityDates: ${AUTHENTICATION_LDAP_EXAMINE_VALIDITY_DATES:-true}
 
+# JWT signing key pair (PKCS#8 DER private key, X.509 DER public key). Supports RSA (RS256) and
+# post-quantum ML-DSA (ML-DSA-44, ML-DSA-65, ML-DSA-87 per RFC 9964); the algorithm is detected
+# from the key pair. Replace the shipped default key before production (docs/jwt-signing-key-rotation.md).
 jwtTokenConfiguration:
   rsapublicKeyFilePath: ${RSA_PUBLIC_KEY_FILE_PATH:-"./conf/public_key.der"}
   rsaprivateKeyFilePath: ${RSA_PRIVATE_KEY_FILE_PATH:-"./conf/private_key.der"}
@@ -698,20 +699,26 @@ llmConfiguration:
       accessKeyId: ${AWS_ACCESS_KEY_ID:-""}
       secretAccessKey: ${AWS_SECRET_ACCESS_KEY:-""}
       sessionToken: ${AWS_SESSION_TOKEN:-""}
+      assumeRoleArn: ${AWS_IAM_ROLE_ARN:-""}
+      assumeRoleExternalId: "${AWS_IAM_ROLE_EXTERNAL_ID:-}"
+      assumeRoleSessionName: "${AWS_IAM_ROLE_SESSION_NAME:-OpenMetadataSession}"
     modelId: ${LLM_BEDROCK_MODEL_ID:-"eu.anthropic.claude-haiku-5-5"}
     maxTokens: ${LLM_BEDROCK_MAX_TOKENS:-4096}
   google:
     apiKey: ${LLM_GOOGLE_API_KEY:-""}
     modelId: ${LLM_GOOGLE_MODEL_ID:-"gemini-2.5-flash"}
+    # Set vertexProject to use Vertex AI with Application Default Credentials for Google embeddings.
+    vertexProject: ${LLM_GOOGLE_VERTEX_PROJECT:-""}
+    vertexLocation: ${LLM_GOOGLE_VERTEX_LOCATION:-"us-central1"}
     maxTokens: ${LLM_GOOGLE_MAX_TOKENS:-4096}
   anthropic:
     apiKey: ${LLM_ANTHROPIC_API_KEY:-""}
-    modelId: ${LLM_ANTHROPIC_MODEL_ID:-"claude-3-5-sonnet-20240620"}
+    modelId: ${LLM_ANTHROPIC_MODEL_ID:-"claude-sonnet-5-5"}
     baseUrl: ${LLM_ANTHROPIC_BASE_URL:-"https://api.anthropic.com"}
     maxTokens: ${LLM_ANTHROPIC_MAX_TOKENS:-4096}
   # Vector embeddings for semantic search. Credentials reuse the provider blocks above
-  # (bedrock.awsConfig, openai.apiKey/endpoint, google.apiKey). The embedding provider may differ
-  # from the chat provider above.
+  # (bedrock.awsConfig, openai.apiKey/endpoint, google.apiKey or Vertex AI settings).
+  # The embedding provider may differ from the chat provider above.
   embeddings:
     provider: ${EMBEDDING_PROVIDER:-bedrock}  # bedrock | openai | google | djl
     maxConcurrentRequests: ${MAX_CONCURRENT_EMBEDDING_REQUESTS:-10}
@@ -818,14 +825,20 @@ pipelineServiceClientConfiguration:
     # or '{"type":"Localhost","localhostProfile":"profiles/ingestion.json"}' for a local profile.
     seccomp: ${K8S_SECCOMP:-null}
     extraEnvVars: ${K8S_EXTRA_ENV_VARS:-[]}
+    extraVolumes: ${K8S_EXTRA_VOLUMES:-[]}
+    extraVolumeMounts: ${K8S_EXTRA_VOLUME_MOUNTS:-[]}
     podAnnotations: ${K8S_POD_ANNOTATIONS:-""}
     podLabels: ${K8S_POD_LABELS:-""}
     tolerations: ${K8S_TOLERATIONS:-[]}
     useOMJobOperator: ${USE_OMJOB_OPERATOR:-"true"}
 
 
-# no_encryption_at_rest is the default value, and it does what it says. Please read the manual on how
-# to secure your instance of OpenMetadata with TLS and encryption at rest.
+# Fernet key that encrypts the secrets stored in the database. Set FERNET_KEY to a key of your own,
+# for example the output of `openssl rand -base64 32`. While the keys include the default below, the
+# server logs an error on every start and the Health Check page reports it. To change the key of a
+# deployment that already stores secrets, follow docs/fernet-key-rotation.md: the servers learn the
+# new key, `rotate-fernet-key --apply` re-encrypts the stored secrets, then the old key is removed.
+# no_encryption_at_rest turns encryption off.
 fernetConfiguration:
   fernetKey: ${FERNET_KEY:-jJ/9sz0g0OHxsfxOoSfdFdmk3ysNmPRnH3TUAbz3IHA=}
 
@@ -877,6 +890,14 @@ bulkOperation:
   queueSize: ${BULK_OPERATION_QUEUE_SIZE:-1000}
   # Timeout in seconds for entire bulk operation
   timeoutSeconds: ${BULK_OPERATION_TIMEOUT_SECONDS:-300}
+
+# Limits on import/export and ontology bulk background jobs. Past either, a submission gets 429.
+# (ADR:2026-12-11-csv-background-jobs-are-capped-per-user-and-overall)
+backgroundJobLimits:
+  # Jobs one user may have queued or running
+  maxActiveJobsPerUser: ${BACKGROUND_JOB_MAX_ACTIVE_PER_USER:-5}
+  # Jobs that may be queued across all users
+  maxQueuedJobs: ${BACKGROUND_JOB_MAX_QUEUED:-100}
 
 alerting:
   # A tick of an alert stops after the event it is processing once it has run this long, commits,
@@ -1012,6 +1033,21 @@ cache:
   entityTtlSeconds: ${CACHE_ENTITY_TTL:-172800}             # 48 hour for entities
   relationshipTtlSeconds: ${CACHE_RELATIONSHIP_TTL:-172800} # 48 hour for relationships
   tagTtlSeconds: ${CACHE_TAG_TTL:-172800}                   # 48 hour for tags
+
+  # Memory & payload controls
+  # Compress entity and read-bundle JSON at/above this UTF-8 byte threshold. Set to 0 to disable
+  # (recommended temporarily during rolling upgrades from pods without om:gz1: decode support).
+  compressionThresholdBytes: ${CACHE_COMPRESSION_THRESHOLD_BYTES:-2048}
+  # Skip caching individual entity/bundle entries larger than this post-compression size (bytes). 0 = unlimited.
+  maxEntrySizeBytes: ${CACHE_MAX_ENTRY_SIZE_BYTES:-0}
+  # Do not populate Redis on createOrUpdate lookup misses (prevents ingestion sweeps filling Redis with cold entities).
+  populateOnUpsert: ${CACHE_POPULATE_ON_UPSERT:-false}
+  # Comma-separated entity types to exclude from Redis entity, read-bundle, tag, owner, domain,
+  # CONTAINS-parent, and warmup caches (e.g. "table,testCase").
+  excludedEntityTypes: ${CACHE_EXCLUDED_ENTITY_TYPES:-}
+  # Session store backend: auto (Redis when provider=redis), jdbc (keep sessions in DB), or redis.
+  # Changing this switches to an empty store: update all pods together and expect one forced sign-in.
+  sessionStore: ${CACHE_SESSION_STORE:-auto}
 
   # Redis configuration
   redis:

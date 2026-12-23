@@ -21,6 +21,7 @@
   ],
   "skills": [
     "./code-review",
+    "./component-docs",
     "./connector-audit",
     "./connector-building",
     "./connector-review",
@@ -38,11 +39,15 @@
     "./tdd",
     "./test-enforcement",
     "./test-locally",
+    "./test-plan",
     "./ui-checkstyle",
     "./ui-core-components",
     "./ui-pr-recording",
+    "./ui-review",
     "./vendor",
     "./verification",
+    "./write-stories",
+    "./writing-browser-tests",
     "./writing-playwright-tests"
   ],
   "commands": []

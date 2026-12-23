@@ -18,7 +18,6 @@ import {
 
 import classNames from 'classnames';
 import { useMemo } from 'react';
-import './ingestion-stepper.style.less';
 
 type Props = {
   steps: Array<{

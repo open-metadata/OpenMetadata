@@ -20,6 +20,7 @@ from uuid import UUID
 import sqlalchemy
 from pytest import mark
 from snowflake.sqlalchemy import dialect as snowflake_dialect
+from sqlalchemy.dialects import mysql
 from sqlalchemy.dialects.mysql.pymysql import MySQLDialect_pymysql
 
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
@@ -410,6 +411,48 @@ def test_redshift_mapper_does_not_leak_geometry_into_other_dialects():
 
     assert CommonMapTypes().return_custom_type(geometry_col, DatabaseServiceType.Postgres) is CustomTypes.GEOMETRY.value
     assert redshift_mapper.return_custom_type(geometry_col, DatabaseServiceType.Redshift) is GEOMETRY
+
+
+@mark.parametrize("data_type", [DataType.VARBINARY, DataType.BINARY])
+def test_redshift_binary_columns_read_hex_text(data_type):
+    """psycopg2 returns Redshift VARBYTE as hex text such as '616263', which the bytes-only
+    HexByteString rejected, failing every table with such a column in the sampler."""
+    from metadata.profiler.orm.converter.redshift.converter import RedshiftMapTypes
+    from metadata.profiler.orm.types.custom_hex_byte_string import HexTextByteString
+
+    column = Column(name="payload", dataType=data_type)
+
+    assert RedshiftMapTypes().return_custom_type(column, DatabaseServiceType.Redshift) is HexTextByteString
+    assert CommonMapTypes().return_custom_type(column, DatabaseServiceType.Postgres) is CustomTypes.BYTES.value
+
+
+def test_hex_text_byte_string_decodes_hex_text_and_bytes_alike():
+    from metadata.profiler.orm.types.custom_hex_byte_string import HexTextByteString
+
+    decoder = HexTextByteString()
+
+    assert decoder.process_result_value("616263", None) == "abc"
+    assert decoder.process_result_value(b"abc", None) == "abc"
+    assert decoder.process_result_value(None, None) is None
+
+
+def test_redshift_super_samples_as_documents():
+    """SUPER had no profiler type, so its samples persisted as "OPENMETADATA_UNDETERMIND[<json>]"."""
+    from metadata.profiler.orm.converter.redshift.converter import RedshiftMapTypes
+    from metadata.profiler.orm.types.redshift_super import RedshiftSuper
+
+    column = Column(name="payload", dataType=DataType.SUPER)
+    super_type = RedshiftMapTypes().return_custom_type(column, DatabaseServiceType.Redshift)
+
+    def parse(value):
+        return super_type().process_result_value(value, None)
+
+    assert super_type is RedshiftSuper
+    assert RedshiftSuper.__name__ in NOT_COMPUTE
+    assert parse('{"kind":"fixture","count":2}') == {"kind": "fixture", "count": 2}
+    assert parse("[1,2]") == [1, 2]
+    assert parse("not json") == "not json"
+    assert parse(None) is None
 
 
 def test_mariadb_mapper_does_not_leak_time_override_into_other_dialects():
@@ -829,7 +872,7 @@ def test_doris_largeint_numeric_metrics_and_sum_sql(mock_schema, mock_database):
         assert expr is not None, f"{metric_cls.__name__} returned None for Doris LARGEINT column"
 
     doris_dialect = DorisPyMySQLDialect()
-    # StarRocksConnection uses mysql+pymysql (MySQLDialect_pymysql), so LARGEINT SUM must also skip UNSIGNED cast there.
+    # StarRocks uses the MySQL dialect and must also preserve the LARGEINT range.
     mysql_pymysql_dialect = MySQLDialect_pymysql()
 
     for dialect in (doris_dialect, mysql_pymysql_dialect):
@@ -838,7 +881,7 @@ def test_doris_largeint_numeric_metrics_and_sum_sql(mock_schema, mock_database):
         assert "CAST(" not in sum_sql
 
     mysql_int_sum_sql = str(sqlalchemy.select(Sum(int_col).fn()).compile(dialect=mysql_pymysql_dialect))
-    assert "CAST(regular_int AS UNSIGNED INTEGER)" in mysql_int_sum_sql
+    assert "SUM(regular_int)" in mysql_int_sum_sql
 
     # Doris/StarRocks send 128-bit LARGEINT as MYSQL_TYPE_STRING while supports_native_decimal is True.
     max_int128 = "170141183460469231731687303715884105727"
@@ -859,3 +902,69 @@ def test_doris_largeint_numeric_metrics_and_sum_sql(mock_schema, mock_database):
             assert processor(min_int128) == Decimal(min_int128)
             assert processor(12.5) == 12.5
             assert processor(None) is None
+
+
+@mark.parametrize(
+    "column_type",
+    [
+        mysql.TINYINT(),
+        mysql.SMALLINT(),
+        mysql.INTEGER(),
+        mysql.BIGINT(),
+        mysql.BIGINT(unsigned=True),
+        mysql.DECIMAL(10, 2),
+    ],
+    ids=["tinyint", "smallint", "int", "bigint", "unsigned-bigint", "decimal"],
+)
+def test_mysql_sum_preserves_numeric_values(column_type):
+    col = sqlalchemy.Column("amount", column_type)
+    sum_sql = str(sqlalchemy.select(Sum(col).fn()).compile(dialect=mysql.dialect()))
+
+    assert "SUM(amount)" in sum_sql
+
+
+def test_mysql_mapper_reads_year_and_bit_instead_of_undetermined():
+    """MySQL YEAR and BIT had no entry in the common map, so their samples were stored
+    as OPENMETADATA_UNDETERMIND[...]. The MySQL mapper uses the dialect's own types."""
+    from metadata.profiler.orm.converter.mysql.converter import MySQLMapTypes, MySQLTime
+
+    mapper = converter_registry[DatabaseServiceType.Mysql]()
+    assert isinstance(mapper, MySQLMapTypes)
+    for data_type, sqa_type in (
+        (DataType.YEAR, mysql.YEAR),
+        (DataType.BIT, mysql.BIT),
+        (DataType.TIME, MySQLTime),
+    ):
+        assert mapper.return_custom_type(Column(name="c", dataType=data_type), DatabaseServiceType.Mysql) is sqa_type
+        assert mapper.map_sqa_to_om_types()[sqa_type] == {data_type}
+    # Other dialects keep the common map.
+    assert MySQLMapTypes._TYPE_MAP is not CommonMapTypes._TYPE_MAP
+    assert CommonMapTypes._TYPE_MAP[DataType.TIME] is sqlalchemy.TIME
+    assert DataType.YEAR not in CommonMapTypes._TYPE_MAP
+    assert DataType.BIT not in CommonMapTypes._TYPE_MAP
+
+
+def test_mysql_time_reads_min_max_seconds_and_driver_timedeltas():
+    """MIN/MAX of a MySQL TIME column compile to TIME_TO_SEC and return an int while the
+    expression keeps the TIME type. SQLAlchemy's MySQL TIME reader failed on that int
+    ('int' object has no attribute 'microseconds') and every static metric of the column was lost."""
+    from datetime import time, timedelta
+
+    from sqlalchemy.dialects.mysql import TIME
+
+    from metadata.profiler.orm.converter.mysql.converter import MySQLTime
+
+    dialect = MySQLDialect_pymysql()
+    time_type = dialect.type_descriptor(MySQLTime())
+    assert isinstance(time_type, MySQLTime)
+    assert isinstance(time_type, TIME)  # MinFn/MaxFn still compile TIME_TO_SEC for it
+
+    process = time_type.result_processor(dialect, None)
+    assert process(45296) == 45296
+    assert process(Decimal("45296.500")) == Decimal("45296.500")  # TIME(3)
+    assert process(None) is None
+    assert process(timedelta(hours=12, minutes=34, seconds=56)) == time(12, 34, 56)
+
+    column = sqlalchemy.Column("time_col", MySQLTime())
+    for metric, sql in ((Min, "MIN(TIME_TO_SEC(time_col))"), (Max, "MAX(TIME_TO_SEC(time_col))")):
+        assert sql in str(metric(column).fn().compile(dialect=dialect))

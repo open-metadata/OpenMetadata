@@ -54,48 +54,50 @@ const MembersInlineEntityTab: FC<MembersInlineEntityTabProps> = ({
     <Box direction="col">
       {isAdding && (
         <Card className="tw:m-4">
-          <Card.Content className="tw:flex tw:flex-col tw:gap-4">
-            <Typography
-              className="tw:text-primary"
-              size="text-sm"
-              weight="semibold">
-              {t('label.add-entity', { entity: entityLabel })}
-            </Typography>
-            <Autocomplete
-              data-testid={addSelectTestId}
-              filterOption={filterOption}
-              items={items}
-              placeholder={t('label.search-entity', { entity: entityLabel })}
-              selectedItems={selectedNew.map((id) => {
-                const match = available.find(
-                  (r) => (r.fullyQualifiedName ?? r.name) === id
-                );
+          <Card.Content>
+            <Box direction="col" gap={4}>
+              <Typography
+                className="tw:text-primary"
+                size="text-sm"
+                weight="semibold">
+                {t('label.add-entity', { entity: entityLabel })}
+              </Typography>
+              <Autocomplete
+                data-testid={addSelectTestId}
+                filterOption={filterOption}
+                items={items}
+                placeholder={t('label.search-entity', { entity: entityLabel })}
+                selectedItems={selectedNew.map((id) => {
+                  const match = available.find(
+                    (r) => (r.fullyQualifiedName ?? r.name) === id
+                  );
 
-                return {
-                  id,
-                  label: match?.displayName || match?.name || id,
-                };
-              })}
-              onItemCleared={(key: Key) => onItemCleared(String(key))}
-              onItemInserted={(key: Key) => onItemInserted(String(key))}>
-              {(item) => (
-                <Autocomplete.Item id={item.id} key={item.id}>
-                  {item.label}
-                </Autocomplete.Item>
-              )}
-            </Autocomplete>
-            <Box direction="row" gap={3} justify="end">
-              <Button color="tertiary" size="xs" onPress={onCancelAdd}>
-                {t('label.cancel')}
-              </Button>
-              <Button
-                color="primary"
-                isDisabled={selectedNew.length === 0}
-                isLoading={isSavingInline}
-                size="xs"
-                onPress={onConfirmAdd}>
-                {t('label.save')}
-              </Button>
+                  return {
+                    id,
+                    label: match?.displayName || match?.name || id,
+                  };
+                })}
+                onItemCleared={(key: Key) => onItemCleared(String(key))}
+                onItemInserted={(key: Key) => onItemInserted(String(key))}>
+                {(item) => (
+                  <Autocomplete.Item id={item.id} key={item.id}>
+                    {item.label}
+                  </Autocomplete.Item>
+                )}
+              </Autocomplete>
+              <Box direction="row" gap={3} justify="end">
+                <Button color="tertiary" size="xs" onPress={onCancelAdd}>
+                  {t('label.cancel')}
+                </Button>
+                <Button
+                  color="primary"
+                  isDisabled={selectedNew.length === 0}
+                  isLoading={isSavingInline}
+                  size="xs"
+                  onPress={onConfirmAdd}>
+                  {t('label.save')}
+                </Button>
+              </Box>
             </Box>
           </Card.Content>
         </Card>

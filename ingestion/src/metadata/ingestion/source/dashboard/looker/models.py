@@ -74,6 +74,7 @@ class LkmlFile(BaseModel):
 class LookMLRepo(BaseModel):
     name: str = Field(None, description="Repository name")
     path: str = Field(None, description="RepositoryPath")
+    cloned: bool = Field(default=True, description="Whether the repository was cloned; a local path always counts")
 
 
 class LookMLManifest(BaseModel):

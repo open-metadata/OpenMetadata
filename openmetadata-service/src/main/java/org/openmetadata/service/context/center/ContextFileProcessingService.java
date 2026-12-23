@@ -37,9 +37,11 @@ import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.jdbi3.ContextFileRepository;
 import org.openmetadata.service.jdbi3.ContextMemoryRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
+import org.openmetadata.service.jobs.GenericBackgroundWorker;
 import org.openmetadata.service.jobs.JobDAO;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.util.FreshReadScope;
+import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RequestEntityCache;
 
 /**
@@ -453,6 +455,7 @@ public class ContextFileProcessingService {
           JsonUtils.pojoToJson(args),
           Entity.ADMIN_USER_NAME,
           includeRunning);
+      PostCommitActionQueue.runOrDefer(GenericBackgroundWorker::notifyJobEnqueued);
     } catch (RuntimeException e) {
       LOG.error("Unable to queue knowledge pill extraction for file {}", fileId, e);
       queued = false;

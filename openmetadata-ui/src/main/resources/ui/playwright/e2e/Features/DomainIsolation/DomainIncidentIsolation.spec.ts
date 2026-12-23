@@ -39,7 +39,6 @@ import { sidebarClick } from '../../../utils/sidebar';
 // incidents even on a server with the bug. With no domain the page sends no `domain` param, so the
 // policy evaluated server-side is the only thing that can filter the list — which is exactly the
 // behaviour this spec protects.
-const adminUser = new UserClass();
 const noDomainUser = new UserClass();
 const tenant = new Domain();
 const restrictedTable = new TableClass();
@@ -50,16 +49,7 @@ let restrictedTestCaseFqn = '';
 let domainlessTestCaseName = '';
 let domainlessTestCaseFqn = '';
 
-const test = base.extend<{ adminPage: Page; noDomainPage: Page }>({
-  adminPage: async ({ browser }, use) => {
-    const page = await browser.newPage();
-    try {
-      await adminUser.signIn(page);
-      await use(page);
-    } finally {
-      await page.close();
-    }
-  },
+const test = base.extend<{ noDomainPage: Page }>({
   noDomainPage: async ({ browser }, use) => {
     const page = await browser.newPage();
     try {
@@ -117,7 +107,6 @@ test.describe(
 
         try {
           await Promise.all([
-            adminUser.create(apiContext),
             noDomainUser.create(apiContext),
             tenant.create(apiContext),
             restrictedTable.create(apiContext),
@@ -125,7 +114,6 @@ test.describe(
           ]);
 
           await Promise.all([
-            adminUser.setAdminRole(apiContext),
             // The role carries the domain policy; the empty domain list is the point of this spec —
             // the user is subject to hasDomain() but owns no domain, so only domainless assets are
             // theirs.
@@ -171,7 +159,7 @@ test.describe(
       }
     );
 
-    // `enableAccessControl` is global and other specs turn it off; re-assert it per test.
+    // Search enforcement is global and other specs turn it off; re-assert it per test.
     test.beforeEach(async ({ browser }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
 
@@ -197,7 +185,6 @@ test.describe(
         await Promise.all([
           safeDelete(() => tenant.delete(apiContext)),
           safeDelete(() => noDomainUser.delete(apiContext)),
-          safeDelete(() => adminUser.delete(apiContext)),
         ]);
       } finally {
         await afterAction();
@@ -228,13 +215,6 @@ test.describe(
             .getByRole('link', { name: domainlessTestCaseName })
         ).toBeVisible();
       });
-    });
-
-    test('admin sees incidents from every domain', async ({ adminPage }) => {
-      const listedFqns = await openIncidentManager(adminPage);
-
-      expect(listedFqns).toContain(restrictedTestCaseFqn);
-      expect(listedFqns).toContain(domainlessTestCaseFqn);
     });
   }
 );

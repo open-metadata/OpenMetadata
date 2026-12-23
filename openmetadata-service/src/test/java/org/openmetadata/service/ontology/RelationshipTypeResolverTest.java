@@ -53,6 +53,15 @@ class RelationshipTypeResolverTest {
   }
 
   @Test
+  void requireLooksUpADottedNameAsOneQuotedSegment() {
+    RelationshipType partOf = type("part.of");
+    when(relationshipTypeDAO.findEntityByName("\"part.of\"", Include.NON_DELETED))
+        .thenReturn(partOf);
+
+    assertSame(partOf, resolver().require("part.of"));
+  }
+
+  @Test
   void requireByNameReturnsTypeFromDao() {
     RelationshipType broader = type("broader");
     when(relationshipTypeDAO.findEntityByName("broader", Include.NON_DELETED)).thenReturn(broader);

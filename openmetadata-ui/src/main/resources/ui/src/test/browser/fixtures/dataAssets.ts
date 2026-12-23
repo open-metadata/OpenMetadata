@@ -32,6 +32,7 @@ import { Directory } from '../../../generated/entity/data/directory';
 import { File } from '../../../generated/entity/data/file';
 import { Metric } from '../../../generated/entity/data/metric';
 import { FeatureType, Mlmodel } from '../../../generated/entity/data/mlmodel';
+import { Page, PageType } from '../../../generated/entity/data/page';
 import { Pipeline } from '../../../generated/entity/data/pipeline';
 import {
   DataType as SearchFieldType,
@@ -251,4 +252,14 @@ export const makeChart = (): Chart => ({
   service: ref(1501, 'dashboardService', 'pw_dashboard_service'),
   chartType: ChartType.Bar,
   dashboards: [],
+});
+
+/** A Context Center article: no service, its FQN is its name. */
+export const makeKnowledgePage = (): Page & { id: string } => ({
+  ...UNTOUCHED,
+  id: id(16),
+  name: 'pw_knowledge_page',
+  fullyQualifiedName: 'pw_knowledge_page',
+  pageType: PageType.Article,
+  page: {},
 });

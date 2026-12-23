@@ -16,9 +16,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
@@ -50,11 +52,23 @@ import org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.DataA
 import org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.TestCaseSnapshotStore;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 
+/**
+ * Test case coverage in the Data Insights snapshots. The tests detach the live test case alias,
+ * replace the shared test case snapshot stream and close the capture checkpoints, so they hold
+ * {@link SharedResourceLocks#DATA_INSIGHTS_STREAMS}; every workflow is filtered to the test's own
+ * service.
+ */
 @ExtendWith(TestNamespaceExtension.class)
-@Isolated("Exercises the upgrade from the shared live alias to a snapshot data stream")
+@ResourceLock(
+    value = SharedResourceLocks.DATA_INSIGHTS_STREAMS,
+    mode = ResourceAccessMode.READ_WRITE)
 @Execution(ExecutionMode.SAME_THREAD)
 class DataInsightTestCaseCoverageIT {
+  private static final AccessScope CHART_SCOPE = AccessScope.system(SystemReason.UNIT_TEST);
+
   private static SearchRepository repository;
   private static SearchClient search;
   private static DataInsightsSearchInterface insights;
@@ -458,8 +472,9 @@ class DataInsightTestCaseCoverageIT {
         new DataInsightCustomChart()
             .withName("coverage_it")
             .withChartDetails(JsonUtils.getMap(details));
-    return search
-        .buildDIChart(chart, day, TimestampUtils.getEndOfDayTimestamp(day))
+    return repository
+        .getSearchGateway()
+        .buildDIChart(chart, day, TimestampUtils.getEndOfDayTimestamp(day), false, CHART_SCOPE)
         .getResults()
         .stream()
         .mapToDouble(result -> result.getCount())
@@ -478,8 +493,9 @@ class DataInsightTestCaseCoverageIT {
         new DataInsightCustomChart()
             .withName("test_summary_it")
             .withChartDetails(JsonUtils.getMap(details));
-    return search
-        .buildDIChart(chart, day, TimestampUtils.getEndOfDayTimestamp(day))
+    return repository
+        .getSearchGateway()
+        .buildDIChart(chart, day, TimestampUtils.getEndOfDayTimestamp(day), false, CHART_SCOPE)
         .getResults()
         .getFirst()
         .getCount();
@@ -498,8 +514,9 @@ class DataInsightTestCaseCoverageIT {
         new DataInsightCustomChart()
             .withName("test_dates_it")
             .withChartDetails(JsonUtils.getMap(details));
-    return search
-        .buildDIChart(chart, day, TimestampUtils.getEndOfDayTimestamp(day))
+    return repository
+        .getSearchGateway()
+        .buildDIChart(chart, day, TimestampUtils.getEndOfDayTimestamp(day), false, CHART_SCOPE)
         .getResults()
         .stream()
         .mapToDouble(result -> result.getCount())

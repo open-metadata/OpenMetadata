@@ -31,7 +31,6 @@ import {
 } from '../../../../utils/BotsUtils';
 import CopyButton from '../../../common/CopyButton/CopyButton';
 import UserPopOverCard from '../../../common/PopOverCard/UserPopOverCard';
-import './auth-mechanism.less';
 
 interface Props {
   authenticationMechanism: AuthenticationMechanism | PersonalAccessToken;
@@ -113,7 +112,7 @@ const AuthMechanism: FC<Props> = ({
           inline
           align="center"
           className={`layout-space layout-space-horizontal ${classNames(
-            'w-full justify-between auth-mechanism-space',
+            'w-full justify-between auth-mechanism-space tw:*:first:w-full',
             isSCIMBot && 'm-t-xs'
           )}`}
           gap={2}

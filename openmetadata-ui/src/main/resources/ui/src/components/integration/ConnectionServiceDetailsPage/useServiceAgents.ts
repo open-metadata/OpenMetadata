@@ -35,7 +35,7 @@ import {
   getAiAutomationsByService,
   triggerOnDemandApp,
 } from '../../../rest/applicationAPI';
-import { getIngestionPipelines } from '../../../rest/ingestionPipelineAPI';
+import { getAllIngestionPipelines } from '../../../rest/ingestionPipelineAPI';
 import {
   getWorkflowInstancesForApplication,
   getWorkflowInstanceStateById,
@@ -83,6 +83,11 @@ export const useServiceAgents = ({
   // switch belongs to the previous service and must not be stored.
   const currentFqnRef = useRef(serviceFqn);
   currentFqnRef.current = serviceFqn;
+  // Each list fetch takes a number, and only the latest one may store its answer or end the loading
+  // state. A service switch and a refresh both start a new fetch, so this also covers two fetches of
+  // the same service, which the fqn check above cannot tell apart.
+  const ingestionRequestRef = useRef(0);
+  const collateAgentRequestRef = useRef(0);
 
   const {
     isPending: isAgentActionPending,
@@ -94,6 +99,7 @@ export const useServiceAgents = ({
   >([]);
   const [isIngestionPipelineLoading, setIsIngestionPipelineLoading] =
     useState(true);
+  const [pipelinesLoadedFqn, setPipelinesLoadedFqn] = useState<string>();
   const [collateAgentsList, setCollateAgentsList] = useState<
     CollateAgentAutomation[]
   >([]);
@@ -119,44 +125,46 @@ export const useServiceAgents = ({
     serviceFqn
   );
 
-  const getAllIngestionWorkflows = useCallback(
-    async (paging?: Omit<Paging, 'total'>, limit?: number) => {
-      if (!serviceFqn) {
-        return;
+  // The whole list is read and the Metadata view pages it on screen, so the summary card and the
+  // badge count every agent.
+  const getAllIngestionWorkflows = useCallback(async () => {
+    const requestId = ++ingestionRequestRef.current;
+    const isLatest = () => requestId === ingestionRequestRef.current;
+    if (!serviceFqn) {
+      return;
+    }
+    try {
+      setIsIngestionPipelineLoading(true);
+      const pipelines = await getAllIngestionPipelines({
+        arrQueryFields: [
+          TabSpecificField.OWNERS,
+          TabSpecificField.PIPELINE_STATUSES,
+        ],
+        serviceFilter: serviceFqn,
+        serviceType: getEntityTypeFromServiceCategory(serviceCategory),
+        pipelineType: SERVICE_INGESTION_PIPELINE_TYPES,
+      });
+      if (isLatest()) {
+        setIngestionPipelines(pipelines);
+        handleIngestionPagingChange({ total: pipelines.length });
       }
-      try {
-        setIsIngestionPipelineLoading(true);
-        const response = await getIngestionPipelines({
-          arrQueryFields: [
-            TabSpecificField.OWNERS,
-            TabSpecificField.PIPELINE_STATUSES,
-          ],
-          serviceFilter: serviceFqn,
-          serviceType: getEntityTypeFromServiceCategory(serviceCategory),
-          paging,
-          pipelineType: SERVICE_INGESTION_PIPELINE_TYPES,
-          limit,
-        });
-        if (currentFqnRef.current === serviceFqn) {
-          setIngestionPipelines(response.data ?? []);
-          handleIngestionPagingChange(response.paging ?? ({} as Paging));
-        }
-      } catch (error) {
-        if (currentFqnRef.current === serviceFqn) {
-          setIngestionPipelines([]);
-          handleIngestionPagingChange({} as Paging);
-          showErrorToast(error as AxiosError);
-        }
-      } finally {
-        if (currentFqnRef.current === serviceFqn) {
-          setIsIngestionPipelineLoading(false);
-        }
+    } catch (error) {
+      if (isLatest()) {
+        setIngestionPipelines([]);
+        handleIngestionPagingChange({} as Paging);
+        showErrorToast(error as AxiosError);
       }
-    },
-    [serviceFqn, serviceCategory, handleIngestionPagingChange]
-  );
+    } finally {
+      if (isLatest()) {
+        setIsIngestionPipelineLoading(false);
+        setPipelinesLoadedFqn(serviceFqn);
+      }
+    }
+  }, [serviceFqn, serviceCategory, handleIngestionPagingChange]);
 
   const fetchCollateAgentsList = useCallback(async () => {
+    const requestId = ++collateAgentRequestRef.current;
+    const isLatest = () => requestId === collateAgentRequestRef.current;
     // A deleted service has no live automations and the endpoint 404s on it.
     if (!fetchAiAgents || !serviceFqn || isServiceDeleted) {
       setCollateAgentsList([]);
@@ -170,16 +178,16 @@ export const useServiceAgents = ({
         serviceFqn,
         getEntityTypeFromServiceCategory(serviceCategory)
       );
-      if (currentFqnRef.current === serviceFqn) {
+      if (isLatest()) {
         setCollateAgentsList(data);
         handleCollateAgentPagingChange({ total: data.length });
       }
     } catch (error) {
-      if (currentFqnRef.current === serviceFqn) {
+      if (isLatest()) {
         showErrorToast(error as AxiosError);
       }
     } finally {
-      if (currentFqnRef.current === serviceFqn) {
+      if (isLatest()) {
         setIsCollateAgentLoading(false);
       }
     }
@@ -325,20 +333,15 @@ export const useServiceAgents = ({
   ]);
 
   // One list per click: refreshing Metadata must not refetch the AI automations and vice versa.
-  // The page size is passed through so a refresh stays on the page size the user picked.
   const refreshAgentsList = useCallback(
     (agentListType: ServiceAgentSubTabs) => {
       if (agentListType === ServiceAgentSubTabs.COLLATE_AI) {
         fetchCollateAgentsList();
       } else {
-        getAllIngestionWorkflows({}, ingestionPagingInfo.pageSize);
+        getAllIngestionWorkflows();
       }
     },
-    [
-      getAllIngestionWorkflows,
-      fetchCollateAgentsList,
-      ingestionPagingInfo.pageSize,
-    ]
+    [getAllIngestionWorkflows, fetchCollateAgentsList]
   );
 
   const agentCounts: Record<ServiceAgentSubTabs, number> = useMemo(
@@ -363,8 +366,10 @@ export const useServiceAgents = ({
     autoPilotAction,
     collateAgentPagingInfo,
     collateAgentsList,
+    ingestionPagingInfo,
     ingestionPipelines,
     isCollateAgentLoading,
+    isIngestionPipelineFirstLoad: pipelinesLoadedFqn !== serviceFqn,
     isIngestionPipelineLoading,
     metadataAgents,
     refreshAgentsList,

@@ -75,6 +75,7 @@ import {
   isTaskOpen,
   pairFieldChanges,
   parseActivityFilter,
+  parseActivityValues,
   sendReaction,
 } from './inbox.utils';
 
@@ -655,5 +656,18 @@ describe('inbox.utils', () => {
     it("holds to the endpoints' 90-day cap", () => {
       expect(getActivityLookbackDays(-365 * DAY)).toBe(90);
     });
+  });
+});
+
+describe('parseActivityValues', () => {
+  it.each([
+    ['nothing', undefined, []],
+    ['an empty string', '', []],
+    ['null', 'null', []],
+    ['a single value', '{"id":"a"}', [{ id: 'a' }]],
+    ['a list', '[{"id":"a"},{"id":"b"}]', [{ id: 'a' }, { id: 'b' }]],
+    ['JSON truncated by the server', '[{"id":"a"},{"id', undefined],
+  ])('reads %s', (_, value, expected) => {
+    expect(parseActivityValues<{ id: string }>(value)).toEqual(expected);
   });
 });

@@ -24,7 +24,6 @@ import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import ProfilePicture from '../../common/ProfilePicture/ProfilePicture';
 import { getLandingPageHeaderTintStyle } from '../HomeLandingPage/landingPageHeaderColor';
-import './header-theme.less';
 
 interface HeaderThemeProps {
   selectedColor: string;
@@ -69,7 +68,7 @@ const HeaderTheme = ({ selectedColor, setSelectedColor }: HeaderThemeProps) => {
         })}
         variant={tintStyle ? 'flat' : 'gradient'}
       />
-      <div className="select-background-container">
+      <div className="select-background-container tw:pt-7">
         <Typography className="display-xs font-semibold">
           {t('label.select-background')}
         </Typography>

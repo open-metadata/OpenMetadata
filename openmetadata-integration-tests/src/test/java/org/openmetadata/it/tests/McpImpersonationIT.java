@@ -27,10 +27,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.tests.mcp.McpTestBase;
 import org.openmetadata.it.tests.mcp.McpTestUtils;
+import org.openmetadata.it.util.OwnedUser;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -42,11 +45,11 @@ import org.openmetadata.service.Entity;
  * {@code X-Impersonate-User} on {@code /mcp} follows REST's rules, and a write an approval workflow
  * holds answers as held.
  */
-// The held-write test deploys an Enforce workflow, which receives the signals of every glossary
-// event, so the class runs alone, as ChangeRequestAdmissionIT does.
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
+@ResourceLock(
+    value = SharedResourceLocks.GOVERNANCE_HOOK_WORKFLOWS,
+    mode = ResourceAccessMode.READ_WRITE)
 class McpImpersonationIT extends McpTestBase {
   private static final String IMPERSONATE_HEADER = "X-Impersonate-User";
   private static final String USER_CONTEXT = "get_user_context";
@@ -118,7 +121,8 @@ class McpImpersonationIT extends McpTestBase {
 
   @Test
   void aHeldPatchAnswersPendingApprovalWithItsChangeRequest(TestNamespace ns) throws Exception {
-    Glossary glossary = gatedGlossary(ns, ORIGINAL_DN);
+    Glossary glossary =
+        gatedGlossary(ns, ORIGINAL_DN, OwnedUser.createAllowAll(ns, "reviewer").ref());
     deployHookWorkflow(
         ns, INCLUDE_DESCRIPTION, NO_EXCLUDE, filterScopedTo(glossary.getFullyQualifiedName()));
 

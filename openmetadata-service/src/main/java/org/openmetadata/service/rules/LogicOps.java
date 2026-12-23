@@ -12,6 +12,7 @@ import io.github.jamsesso.jsonlogic.evaluator.JsonLogicEvaluator;
 import io.github.jamsesso.jsonlogic.evaluator.JsonLogicExpression;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,6 +25,7 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.DomainRepository;
 
 public class LogicOps {
 
@@ -34,7 +36,8 @@ public class LogicOps {
     IS_REVIEWER("isReviewer"),
     IS_OWNER("isOwner"),
     IS_UPDATED_BEFORE("isUpdatedBefore"),
-    IS_UPDATED_AFTER("isUpdatedAfter");
+    IS_UPDATED_AFTER("isUpdatedAfter"),
+    HAS_PARENT("hasParent");
 
     public final String key;
 
@@ -52,6 +55,33 @@ public class LogicOps {
 
   private static void addCustomPublicOps(JsonLogic jsonLogic) {
     jsonLogic.addOperation(CustomLogicOps.IS_PROPERTY_SET.key, LogicOps::isPropertySet);
+    // {"some": [{"var": "tags"}, {"hasParent": [{"var": "tagFQN"},
+    // ["<#E::classification::PII>"]]}]}
+    jsonLogic.addOperation(
+        new JsonLogicExpression() {
+          @Override
+          public String key() {
+            return CustomLogicOps.HAS_PARENT.key;
+          }
+
+          // Unlike a plain operation this one sees `data`, the element `some` is checking, so it
+          // can
+          // match the element's kind (a tag's source, a reference's type) against each link's.
+          @Override
+          public Object evaluate(
+              JsonLogicEvaluator evaluator, JsonLogicArray arguments, Object data, String jsonPath)
+              throws JsonLogicEvaluationException {
+            boolean matches = false;
+            if (arguments.size() == 2) {
+              matches =
+                  ParentMatcher.hasParent(
+                      data,
+                      evaluator.evaluate(arguments.get(0), data, jsonPath + "[0]"),
+                      evaluator.evaluate(arguments.get(1), data, jsonPath + "[1]"));
+            }
+            return matches;
+          }
+        });
     jsonLogic.addOperation(
         CustomLogicOps.LENGTH.key,
         (args) -> {
@@ -231,8 +261,9 @@ public class LogicOps {
               Set<UUID> dpDomainIds =
                   dpDomains.stream().map(EntityReference::getId).collect(Collectors.toSet());
 
-              // Use Collections.disjoint for O(n+m) performance instead of O(n*m)
-              boolean hasMatchingDomain = !Collections.disjoint(entityDomainIds, dpDomainIds);
+              boolean hasMatchingDomain =
+                  DomainRepository.isWithinAnyDomain(
+                      entityDomainIds, dpDomainIds, serverResolvedFqns(dpDomains));
 
               if (!hasMatchingDomain) {
                 return false; // Domain mismatch found
@@ -287,6 +318,16 @@ public class LogicOps {
    */
   public static List<String> getCustomOpsKeys() {
     return Arrays.stream(CustomLogicOps.values()).map(op -> op.key).toList();
+  }
+
+  // The asset's domain references come from the request body, so their FQNs are never trusted: a
+  // forged FQN could pass the subdomain check. The asset domains are looked up by id instead.
+  private static Map<UUID, String> serverResolvedFqns(List<EntityReference> dataProductDomains) {
+    Map<UUID, String> fqnById = new HashMap<>();
+    dataProductDomains.stream()
+        .filter(domain -> domain.getFullyQualifiedName() != null)
+        .forEach(domain -> fqnById.put(domain.getId(), domain.getFullyQualifiedName()));
+    return fqnById;
   }
 
   private static List<EntityReference> getDataProductDomains(EntityReference dataProduct) {

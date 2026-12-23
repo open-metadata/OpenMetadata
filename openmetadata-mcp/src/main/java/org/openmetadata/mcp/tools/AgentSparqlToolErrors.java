@@ -15,6 +15,7 @@ package org.openmetadata.mcp.tools;
 
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.service.rdf.agent.AgentSparqlException;
+import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
 import org.openmetadata.service.security.AuthorizationException;
 
 /**
@@ -39,6 +40,7 @@ public final class AgentSparqlToolErrors {
       case FEDERATION_NOT_ALLOWED -> new AuthorizationException(message);
       case EXECUTION_CAPACITY_EXHAUSTED, RDF_REPOSITORY_UNAVAILABLE -> new RdfRetryLaterException(
           message + ". Retry shortly.", failure);
+      case POLICY_FILTER_UNAVAILABLE -> new RdfPolicyFilterUnavailableException(message);
       case PROJECTION_NOT_READY -> projectionNotReady(failure);
       case EXECUTION_TIMEOUT -> new RdfQueryTimeoutException(message, failure);
       default -> new IllegalStateException(message, failure);

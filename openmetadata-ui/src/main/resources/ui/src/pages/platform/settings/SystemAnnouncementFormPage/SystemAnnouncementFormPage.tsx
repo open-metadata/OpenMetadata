@@ -12,14 +12,18 @@
  */
 import { PageLayout } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import DocumentTitle from '../../../../components/common/DocumentTitle/DocumentTitle';
 import HeaderBreadcrumb from '../../../../components/common/HeaderBreadcrumb/HeaderBreadcrumb.component';
+import { NavigationBlocker } from '../../../../components/common/NavigationBlocker/NavigationBlocker';
+import { NavigationGuardModal } from '../../../../components/common/NavigationGuardModal/NavigationGuardModal';
 import { SystemAnnouncementFormMode } from '../../../../components/platform/settings/announcements/SystemAnnouncementForm/SystemAnnouncementForm.types';
 import SystemAnnouncementFormLoader from '../../../../components/platform/settings/announcements/SystemAnnouncementFormLoader/SystemAnnouncementFormLoader';
 import { ROUTES } from '../../../../constants/constants';
 import { useIsAiMode } from '../../../../hooks/useAppMode';
+import { usePersonalSpaceStore } from '../../../../hooks/usePersonalSpaceStore';
 import { getSystemAnnouncementBreadcrumbs } from '../../../../utils/platform/systemAnnouncements.utils';
 
 interface SystemAnnouncementFormPageProps {
@@ -40,36 +44,69 @@ const SystemAnnouncementFormPage = ({
       ? t('label.edit-entity', { entity })
       : t('label.add-entity', { entity });
 
-  const backToList = () => navigate(ROUTES.SETTINGS_ANNOUNCEMENTS);
+  // The form holds this slot while it has unsaved edits. The settings modal
+  // reads it for its own exits; this page has none of those, so it guards
+  // every way off the page (breadcrumbs, sidebar, browser Back) instead.
+  const hasUnsavedChanges = usePersonalSpaceStore(
+    (state) => state.exitGuard !== null
+  );
+  // Cancel and Save leave on purpose: Cancel has already asked, Save has kept
+  // the edits. Navigating straight from their handler would meet the blocker's
+  // history patches, which only detach once it re-renders disabled.
+  const [isLeaving, setIsLeaving] = useState(false);
+
+  // An effect, not inline: NavigationBlocker is a child, so its effects have
+  // detached the history patches by the time this runs.
+  useEffect(() => {
+    if (isLeaving) {
+      navigate(ROUTES.SETTINGS_ANNOUNCEMENTS);
+    }
+  }, [isLeaving, navigate]);
+
+  const backToList = () => setIsLeaving(true);
 
   return (
-    <PageLayout data-testid="system-announcement-form-page">
-      <DocumentTitle title={title} />
-      <PageLayout.PageHeader
-        breadcrumb={
-          <HeaderBreadcrumb
-            noMargin
-            className="tw:text-xs"
-            items={getSystemAnnouncementBreadcrumbs(title)}
-            showHome={false}
-          />
-        }
-        subtitle={t('message.system-announcements-description')}
-        title={title}
-        variant={isAiMode ? 'gradient' : 'flat'}
-      />
-      <PageLayout.Content
-        className={classNames('tw:flex tw:min-h-0 tw:flex-col', {
-          'tw:pt-4': isAiMode,
-        })}>
-        <SystemAnnouncementFormLoader
-          id={id}
-          mode={mode}
-          onCancel={backToList}
-          onSaved={backToList}
+    <NavigationBlocker
+      enabled={hasUnsavedChanges && !isLeaving}
+      // Each time the form turns dirty again the blocker pushes another guard
+      // entry, so the default history.go(-2) on a confirmed Back can land on
+      // this page again.
+      leaveTo={ROUTES.SETTINGS_ANNOUNCEMENTS}
+      renderModal={({ isOpen, onLeave, onStay }) => (
+        <NavigationGuardModal
+          isOpen={isOpen}
+          onLeave={onLeave}
+          onStay={onStay}
         />
-      </PageLayout.Content>
-    </PageLayout>
+      )}>
+      <PageLayout data-testid="system-announcement-form-page">
+        <DocumentTitle title={title} />
+        <PageLayout.PageHeader
+          breadcrumb={
+            <HeaderBreadcrumb
+              noMargin
+              className="tw:text-xs"
+              items={getSystemAnnouncementBreadcrumbs(title)}
+              showHome={false}
+            />
+          }
+          subtitle={t('message.system-announcements-description')}
+          title={title}
+          variant={isAiMode ? 'gradient' : 'flat'}
+        />
+        <PageLayout.Content
+          className={classNames('tw:flex tw:min-h-0 tw:flex-col', {
+            'tw:pt-4': isAiMode,
+          })}>
+          <SystemAnnouncementFormLoader
+            id={id}
+            mode={mode}
+            onCancel={backToList}
+            onSaved={backToList}
+          />
+        </PageLayout.Content>
+      </PageLayout>
+    </NavigationBlocker>
   );
 };
 

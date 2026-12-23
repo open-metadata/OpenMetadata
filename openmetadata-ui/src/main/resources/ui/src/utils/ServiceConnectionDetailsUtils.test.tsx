@@ -245,6 +245,23 @@ describe('getKeyValues', () => {
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
+  it('shows each object in an array as one labelled line per field', () => {
+    renderConnection({
+      hosts: [
+        { purviewType: 'sql_table', qualifiedNamePattern: '^mssql://(.+)$' },
+        { purviewType: 'adls_path', groups: ['a', 'b'] },
+      ],
+    });
+
+    const [rule, other] = screen.getAllByTestId('array-item');
+
+    expect(rule).toHaveTextContent(
+      'Purview Type: sql_tableQualified Name Pattern: ^mssql://(.+)$'
+    );
+    expect(other).toHaveTextContent('Groups: ["a","b"]');
+    expect(screen.queryByText(/\[object Object\]/)).not.toBeInTheDocument();
+  });
+
   it('skips a filter pattern whose includes and excludes are both empty', () => {
     render(
       <div>
@@ -274,5 +291,46 @@ describe('getKeyValues', () => {
       'false'
     );
     expect(screen.getByRole('textbox', { name: 'retries' })).toHaveValue('0');
+  });
+});
+
+describe('getKeyValues for a GCS config source', () => {
+  const renderGcsConfigSource = (gcpConfig: Record<string, unknown>) =>
+    render(
+      <div>
+        {getKeyValues({
+          obj: { configSource: { securityConfig: { gcpConfig } } },
+          schemaPropertyObject: datalakeSchema.properties,
+          schema: datalakeSchema,
+          serviceCategory: 'databaseServices',
+        })}
+      </div>
+    );
+
+  const inputWithValue = (value: string) =>
+    screen
+      .getAllByTestId('input-field')
+      .find((input) => (input as HTMLInputElement).value === value);
+
+  it('renders the private key of GCP credential values as a password input', () => {
+    renderGcsConfigSource({
+      type: 'service_account',
+      projectId: 'analytics',
+      privateKey: '*********',
+    });
+
+    expect(inputWithValue('*********')).toHaveAttribute('type', 'password');
+  });
+
+  it('leaves the path of a GCP credentials path option readable', () => {
+    renderGcsConfigSource({
+      type: 'gcp_credential_path',
+      path: '/keys/service-account.json',
+    });
+
+    expect(inputWithValue('/keys/service-account.json')).toHaveAttribute(
+      'type',
+      'text'
+    );
   });
 });

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import test, { expect } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { CODE_EDITOR_CONTENT, CODE_EDITOR_LINE } from '../../utils/codeEditor';
 import { redirectToHomePage } from '../../utils/common';
 import { visitEntityPage } from '../../utils/entity';
@@ -30,19 +31,25 @@ test.describe('Schema definition (views)', () => {
     await redirectToHomePage(page);
   });
 
-  test('Verify schema definition (views) of table entity', async ({ page }) => {
-    await visitEntityPage({
-      page,
-      searchTerm: table.term,
-      dataTestId: `${table.serviceName}-${table.term}`,
-    });
+  test(
+    'Verify schema definition (views) of table entity',
+    migratedTo.browser(
+      'src/test/browser/entity-features/SchemaDefinition.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await visitEntityPage({
+        page,
+        searchTerm: table.term,
+        dataTestId: `${table.serviceName}-${table.term}`,
+      });
 
-    await page.click('[data-testid="schema_definition"]');
+      await page.click('[data-testid="schema_definition"]');
 
-    await expect(
-      page.locator(CODE_EDITOR_LINE).filter({ visible: true })
-    ).not.toHaveCount(0);
+      await expect(
+        page.locator(CODE_EDITOR_LINE).filter({ visible: true })
+      ).not.toHaveCount(0);
 
-    await expect(page.locator(CODE_EDITOR_CONTENT)).toContainText(query);
-  });
+      await expect(page.locator(CODE_EDITOR_CONTENT)).toContainText(query);
+    }
+  );
 });
