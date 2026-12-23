@@ -15,6 +15,7 @@ import {
   ACTION_TIMEOUT,
   EXTENDED_TEST_TIMEOUT,
 } from '../../../constant/common';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { getApiContext } from '../../../utils/common';
 import { enableAiAppMode, redirectToAiModeHomePage } from '../../Utils/appMode';
@@ -208,88 +209,108 @@ test.describe('AI Observability - test case detail breadcrumb origin', () => {
     await enableAiAppMode(page);
   });
 
-  test('leads with Data Quality when opened from the test cases tab', async ({
-    page,
-  }) => {
-    await openTestCaseFromDataQualityList(page, testCaseName);
+  test(
+    'leads with Data Quality when opened from the test cases tab',
+    migratedTo.browser(
+      'src/test/browser/data-quality/test-case-details/TestCaseBreadcrumb.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await openTestCaseFromDataQualityList(page, testCaseName);
 
-    // THE REGRESSION: before the fix this was the table asset trail regardless
-    // of where the user came from.
-    await expect(firstTrailCrumb(page)).toHaveAccessibleName('Data Quality');
-    await expect(currentCrumb(page)).toHaveText(testCaseName);
-  });
+      // THE REGRESSION: before the fix this was the table asset trail regardless
+      // of where the user came from.
+      await expect(firstTrailCrumb(page)).toHaveAccessibleName('Data Quality');
+      await expect(currentCrumb(page)).toHaveText(testCaseName);
+    }
+  );
 
-  test('keeps the Data Quality origin when switching tabs on the detail page', async ({
-    page,
-  }) => {
-    await openTestCaseFromDataQualityList(page, testCaseName);
-    await expect(firstTrailCrumb(page)).toHaveAccessibleName('Data Quality');
+  test(
+    'keeps the Data Quality origin when switching tabs on the detail page',
+    migratedTo.browser(
+      'src/test/browser/data-quality/test-case-details/TestCaseBreadcrumb.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await openTestCaseFromDataQualityList(page, testCaseName);
+      await expect(firstTrailCrumb(page)).toHaveAccessibleName('Data Quality');
 
-    // Tab navigation must forward location.state, otherwise the origin crumb is
-    // lost on the very first tab switch and the trail silently reverts to the
-    // asset path. Index 1 rather than a fixed id so the guard holds whichever
-    // optional tabs this test case exposes.
-    // eslint-disable-next-line om-playwright/no-positional-locator -- index rather than a fixed id so the guard holds whichever optional tabs this test case exposes
-    const secondTab = page.getByTestId('tabs').getByRole('tab').nth(1);
-    await secondTab.click();
+      // Tab navigation must forward location.state, otherwise the origin crumb is
+      // lost on the very first tab switch and the trail silently reverts to the
+      // asset path. Index 1 rather than a fixed id so the guard holds whichever
+      // optional tabs this test case exposes.
+      // eslint-disable-next-line om-playwright/no-positional-locator -- index rather than a fixed id so the guard holds whichever optional tabs this test case exposes
+      const secondTab = page.getByTestId('tabs').getByRole('tab').nth(1);
+      await secondTab.click();
 
-    await expect(secondTab).toHaveAttribute('aria-selected', 'true');
-    await expect(firstTrailCrumb(page)).toHaveAccessibleName('Data Quality');
-  });
+      await expect(secondTab).toHaveAttribute('aria-selected', 'true');
+      await expect(firstTrailCrumb(page)).toHaveAccessibleName('Data Quality');
+    }
+  );
 
-  test('leads with Incident Manager when opened from the incident listing', async ({
-    page,
-  }) => {
-    // 40s group bound + navigation can top the 60s default. Sized from that
-    // bound, not guessed.
-    test.setTimeout(90_000);
+  test(
+    'leads with Incident Manager when opened from the incident listing',
+    migratedTo.browser(
+      'src/test/browser/data-quality/test-case-details/TestCaseBreadcrumb.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      // 40s group bound + navigation can top the 60s default. Sized from that
+      // bound, not guessed.
+      test.setTimeout(90_000);
 
-    await openTestCaseFromIncidentList(
-      page,
-      incidentTestCaseName,
-      incidentTestCaseFqn
-    );
+      await openTestCaseFromIncidentList(
+        page,
+        incidentTestCaseName,
+        incidentTestCaseFqn
+      );
 
-    await expect(firstTrailCrumb(page)).toHaveAccessibleName(
-      'Incident Manager'
-    );
-    await expect(currentCrumb(page)).toHaveText(incidentTestCaseName);
+      await expect(firstTrailCrumb(page)).toHaveAccessibleName(
+        'Incident Manager'
+      );
+      await expect(currentCrumb(page)).toHaveText(incidentTestCaseName);
 
-    // The crumb returns to the listing as it was left, filters included.
-    await firstTrailCrumb(page).click();
+      // The crumb returns to the listing as it was left, filters included.
+      await firstTrailCrumb(page).click();
 
-    await expect(page).toHaveURL(/groupBy=table.*testCaseFQN=/);
-  });
+      await expect(page).toHaveURL(/groupBy=table.*testCaseFQN=/);
+    }
+  );
 
-  test('keeps the origin across a reload, since history state survives', async ({
-    page,
-  }) => {
-    // 30s row bound plus a second full page load after the reload.
-    test.setTimeout(90_000);
+  test(
+    'keeps the origin across a reload, since history state survives',
+    migratedTo.browser(
+      'src/test/browser/data-quality/test-case-details/TestCaseBreadcrumb.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      // 30s row bound plus a second full page load after the reload.
+      test.setTimeout(90_000);
 
-    await openTestCaseFromDataQualityList(page, testCaseName);
-    await expect(firstTrailCrumb(page)).toHaveAccessibleName('Data Quality');
+      await openTestCaseFromDataQualityList(page, testCaseName);
+      await expect(firstTrailCrumb(page)).toHaveAccessibleName('Data Quality');
 
-    // A reload does NOT lose the origin: `location.state` is backed by
-    // `history.state`, which the browser persists on the session-history entry,
-    // so react-router restores it. Only a genuinely fresh navigation (the
-    // deep-link case above) has no origin. Asserted explicitly because it is
-    // easy to assume the opposite and "fix" the fallback in the wrong
-    // direction.
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await expectDetailPageLoaded(page);
+      // A reload does NOT lose the origin: `location.state` is backed by
+      // `history.state`, which the browser persists on the session-history entry,
+      // so react-router restores it. Only a genuinely fresh navigation (the
+      // deep-link case above) has no origin. Asserted explicitly because it is
+      // easy to assume the opposite and "fix" the fallback in the wrong
+      // direction.
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expectDetailPageLoaded(page);
 
-    await expect(firstTrailCrumb(page)).toHaveAccessibleName('Data Quality');
-  });
+      await expect(firstTrailCrumb(page)).toHaveAccessibleName('Data Quality');
+    }
+  );
 
-  test('always heads the trail with the observability module crumb', async ({
-    page,
-  }) => {
-    await gotoTestCaseDirectly(page, testCaseFqn);
+  test(
+    'always heads the trail with the observability module crumb',
+    migratedTo.browser(
+      'src/test/browser/data-quality/test-case-details/TestCaseBreadcrumb.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await gotoTestCaseDirectly(page, testCaseFqn);
 
-    await expect(
-      // eslint-disable-next-line om-playwright/no-positional-locator -- the trail head is defined by position; that it is the observability crumb is the assertion
-      detailBreadcrumb(page).getByRole('link').first()
-    ).toHaveAccessibleName(OBSERVABILITY_CRUMB);
-  });
+      await expect(
+        // eslint-disable-next-line om-playwright/no-positional-locator -- the trail head is defined by position; that it is the observability crumb is the assertion
+        detailBreadcrumb(page).getByRole('link').first()
+      ).toHaveAccessibleName(OBSERVABILITY_CRUMB);
+    }
+  );
 });

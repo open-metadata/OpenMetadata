@@ -132,7 +132,7 @@ class GlossaryCsvMoveIT {
         row("newParent", "term")
             + rowsThatEndTheBatch()
             + row("oldParent", "child")
-            + row("", "term")
+            + row("oldParent", "newParent")
             + rowsThatEndTheBatch()
             + row("oldParent.term.child", "leaf"));
 
@@ -278,9 +278,26 @@ class GlossaryCsvMoveIT {
   void lastRowOfARepeatedTermWins() throws IOException {
     final String term = createTermUnder("oldParent", "term");
 
-    importFile(row("oldParent", "term") + row("newParent", "term"));
+    importFile(row("newParent", "term") + row("newParent", "term").replace(",d,", ",last,"));
 
     assertEquals(fqn("newParent.term"), fqnOf(term));
+    assertEquals("last", get("/v1/glossaryTerms/" + term).path("description").asText());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "oldParent, newParent, oldParent",
+    "newParent, oldParent, oldParent",
+    "newParent, otherParent, newParent"
+  })
+  void rowThatGivesATermASecondPathFails(
+      final String firstParent, final String secondParent, final String kept) throws IOException {
+    createTerm(glossary, "", "otherParent");
+    final String term = createTermUnder("oldParent", "term");
+
+    importFile(row(firstParent, "term") + row(secondParent, "term"), 1);
+
+    assertEquals(fqn(kept + ".term"), fqnOf(term));
   }
 
   @Test

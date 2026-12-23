@@ -23,7 +23,8 @@ changed parent or name with the bulk write, which leaves descendants and tag usa
   first moves a term.
 - A row that would put its term below itself fails, also when only an earlier row of the file makes
   it so. The preview reports it too.
-- When a file lists a term more than once, its last row wins.
+- When rows repeat a term at the same path, the last one wins. A file gives a term one path: a row
+  at the stored path is kept, or else the first one, and the rows at another path fail.
 - A row whose resulting domains, own or inherited, do not cover the term's data products fails. The
   data products are not dropped.
 

@@ -35,6 +35,7 @@ import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
 import static org.openmetadata.service.util.EntityUtil.compareTagLabel;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.annotations.VisibleForTesting;
 import jakarta.json.JsonPatch;
 import java.io.IOException;
 import java.net.URI;
@@ -42,12 +43,15 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
@@ -445,6 +449,9 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     // True while no row of this import can have anything to keep or check; computed on the first
     // row and dropped as soon as a row names a property.
     private Boolean withoutProperties;
+    // Record numbers of the rows that reuse a term name, filled from the whole file on the first
+    // row.
+    private Set<Long> duplicateNameRows;
 
     GlossaryCsv(Glossary glossary, String user) {
       super(GLOSSARY_TERM, HEADERS, user);
@@ -472,6 +479,22 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       }
       CSVRecord csvRecord = getNextRecord(printer, csvRecords);
       if (csvRecord == null) return;
+      if (duplicateNameRows == null) {
+        duplicateNameRows =
+            rowsReusingNames(
+                csvRecords,
+                HEADERS.size(),
+                glossary.getFullyQualifiedName(),
+                fqn -> repository.findByNameOrNull(fqn, Include.ALL) != null);
+      }
+      if (duplicateNameRows.contains(csvRecord.getRecordNumber())) {
+        importFailure(
+            printer,
+            CatalogExceptionMessage.duplicateGlossaryTerm(
+                csvRecord.get(1), glossary.getFullyQualifiedName()),
+            csvRecord);
+        return;
+      }
 
       // TODO add header
       // Handle parent GlossaryTerm with dependency resolution
@@ -488,7 +511,8 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
         }
       }
 
-      String glossaryTermFqn = termFqn(parentFqn, csvRecord.get(1));
+      String glossaryTermFqn =
+          termFqn(glossary.getFullyQualifiedName(), parentFqn, csvRecord.get(1));
       GlossaryTerm glossaryTerm =
           repository.startImportRow(
               new GlossaryTerm()
@@ -558,19 +582,18 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       }
     }
 
-    private String termFqn(String parentFqn, String name) {
-      return nullOrEmpty(parentFqn)
-          ? FullyQualifiedName.build(glossary.getFullyQualifiedName(), name)
-          : FullyQualifiedName.add(parentFqn, name);
-    }
-
     private void readDataProductsAhead(
         GlossaryTermRepository repository, List<CSVRecord> csvRecords) {
       rowsReadAhead = Math.min(recordIndex + DEFAULT_BATCH_SIZE, csvRecords.size());
       List<String> fqns =
           csvRecords.subList(recordIndex, rowsReadAhead).stream()
               .filter(row -> row.size() == HEADERS.size() && !nullOrEmpty(row.get(1)))
-              .map(row -> termFqn(storedParentFqn(row.get(0)), row.get(1)))
+              .map(
+                  row ->
+                      termFqn(
+                          glossary.getFullyQualifiedName(),
+                          storedParentFqn(row.get(0)),
+                          row.get(1)))
               .toList();
       dataProducts = repository.getDataProductsByTerm(fqns);
     }
@@ -710,6 +733,57 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     private String storedFqn(UUID termId) {
       return Entity.getEntityReferenceById(GLOSSARY_TERM, termId, Include.ALL)
           .getFullyQualifiedName();
+    }
+
+    /**
+     * The record numbers of the rows that would give a term a name, ignoring case, that the file
+     * also gives a different term. Where one of those terms is stored, the rows of the others fail;
+     * otherwise the rows of all but the first fail. Read from the whole file before any row is
+     * imported, so a dry run and a real import reject the same rows whatever their order.
+     */
+    @VisibleForTesting
+    public static Set<Long> rowsReusingNames(
+        final List<CSVRecord> csvRecords,
+        final int columnCount,
+        final String glossaryFqn,
+        final Predicate<String> isStored) {
+      final Map<String, Map<String, List<Long>>> rowsByFqnByName = new HashMap<>();
+      // The first record is the header; a row with the wrong column count is left to getNextRecord
+      for (final CSVRecord csvRecord : csvRecords.subList(1, csvRecords.size())) {
+        if (csvRecord.size() == columnCount && !nullOrEmpty(csvRecord.get(1))) {
+          rowsByFqnByName
+              .computeIfAbsent(
+                  csvRecord.get(1).toLowerCase(Locale.ROOT), n -> new LinkedHashMap<>())
+              .computeIfAbsent(
+                  termFqn(glossaryFqn, csvRecord.get(0), csvRecord.get(1)),
+                  fqn -> new ArrayList<>())
+              .add(csvRecord.getRecordNumber());
+        }
+      }
+      return rowsByFqnByName.values().stream()
+          .filter(rowsByFqn -> rowsByFqn.size() > 1)
+          .flatMap(rowsByFqn -> rowsOfOtherTerms(rowsByFqn, isStored).stream())
+          .collect(Collectors.toSet());
+    }
+
+    /** The rows of the terms sharing one name other than the stored ones, or else the first. */
+    private static List<Long> rowsOfOtherTerms(
+        final Map<String, List<Long>> rowsByFqn, final Predicate<String> isStored) {
+      final Set<String> stored =
+          rowsByFqn.keySet().stream().filter(isStored).collect(Collectors.toSet());
+      final Set<String> kept =
+          stored.isEmpty() ? Set.of(rowsByFqn.keySet().iterator().next()) : stored;
+      return rowsByFqn.entrySet().stream()
+          .filter(entry -> !kept.contains(entry.getKey()))
+          .flatMap(entry -> entry.getValue().stream())
+          .toList();
+    }
+
+    private static String termFqn(
+        final String glossaryFqn, final String parentFqn, final String name) {
+      return nullOrEmpty(parentFqn)
+          ? FullyQualifiedName.build(glossaryFqn, name)
+          : FullyQualifiedName.add(parentFqn, name);
     }
 
     private boolean isWithoutProperties(GlossaryTermRepository repository) {

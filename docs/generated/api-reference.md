@@ -13,7 +13,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 - Source is the annotations, **not** `openapi.yml` (a config stub with no endpoints; the
   full spec is assembled at runtime by Dropwizard).
 
-**2067 endpoints** across 76 resource packages · 2057 carry a summary.
+**2060 endpoints** across 76 resource packages · 2050 carry a summary.
 
 ## (root)
 
@@ -374,15 +374,8 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/v1/columns/bulk-update-async` | Bulk update columns asynchronously |
-| `POST` | `/v1/columns/bulk-update-preview` | Preview bulk column updates (dry-run) |
-| `GET` | `/v1/columns/export` | Export unique column names to CSV |
-| `GET` | `/v1/columns/grid` | Get column grid with metadata grouping |
-| `POST` | `/v1/columns/import` | Import column metadata from CSV (with dry-run) |
-| `POST` | `/v1/columns/import-async` | Import column metadata from CSV asynchronously |
 | `GET` | `/v1/columns/name/{fqn}` | Get a column by fully qualified name |
 | `PUT` | `/v1/columns/name/{fqn}` | Update a column by fully qualified name |
-| `GET` | `/v1/columns/search` | Search and group columns by name |
 
 ## context
 
