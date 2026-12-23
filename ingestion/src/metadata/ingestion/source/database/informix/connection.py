@@ -65,6 +65,10 @@ _SSL_VERIFY_MODES = {SslMode.verify_ca, SslMode.verify_full}
 # plaintext.
 _SSL_UNVERIFIED_MODES = {SslMode.require, SslMode.allow, SslMode.prefer}
 
+# ADR:2026-12-23-informix-reads-wait-for-locked-rows
+_LOCK_WAIT_OPTION = "IFX_LOCK_MODE_WAIT"
+_DEFAULT_LOCK_WAIT_SECONDS = "30"
+
 
 def _ssl_params(connection: InformixConnectionConfig) -> dict[str, str]:
     """The driver's SSL properties for the configured sslMode.
@@ -116,37 +120,23 @@ def get_connection_url(connection: InformixConnectionConfig) -> str:
 
     params = {"INFORMIXSERVER": connection.serverName, **_ssl_params(connection)}
     params.update(get_connection_options_dict(connection) or {})
+    # JDBC property names are case-insensitive, so do not append a second value.
+    if not any(key.upper() == _LOCK_WAIT_OPTION and value for key, value in params.items()):
+        params[_LOCK_WAIT_OPTION] = _DEFAULT_LOCK_WAIT_SECONDS
     url += "?" + "&".join(f"{key}={quote_plus(str(value))}" for key, value in params.items() if value)
     return url
 
 
-LOCK_WAIT_SECONDS = 30
-
-# With both applied, reads take no locks, so they never block another session's inserts or updates.
-# The text beside each statement is the warning logged if the server refuses it.
-_SESSION_SETTINGS = (
-    ("SET ISOLATION TO COMMITTED READ", "reads may hold locks until the connection closes"),
-    (f"SET LOCK MODE TO WAIT {LOCK_WAIT_SECONDS}", "reads fail at once on a row another session has locked"),
-)
-
-
 def _use_committed_read(engine: Engine) -> None:
-    """Stop read-only connections holding locks for their whole lifetime.
-
-    We chose committed read instead of autocommit to prevent accidental writes.
-    Committed read still needs each row to be unlocked, and by default Informix
-    fails the query at once when another session holds one, so wait for it
-    (ADR:2026-12-23-informix-reads-wait-for-locked-rows).
-    """
+    """Apply Committed Read without enabling autocommit."""
 
     @event.listens_for(engine, "connect")
     def _(dbapi_connection, _):
-        for statement, consequence in _SESSION_SETTINGS:
-            try:
-                with closing(dbapi_connection.cursor()) as cursor:
-                    cursor.execute(statement)
-            except Exception as exc:
-                logger.warning("Could not run '%s'; %s: %s", statement, consequence, exc)
+        try:
+            with closing(dbapi_connection.cursor()) as cursor:
+                cursor.execute("SET ISOLATION TO COMMITTED READ")
+        except Exception as exc:
+            logger.warning("Could not set Committed Read; reads may hold locks until the connection closes: %s", exc)
 
 
 class InformixConnection(BaseConnection[InformixConnectionConfig, Engine]):

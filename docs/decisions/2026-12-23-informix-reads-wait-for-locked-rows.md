@@ -1,10 +1,10 @@
-# The Informix connector waits up to 30 seconds for a row another session has locked
+# The Informix connector defaults to a 30-second lock wait
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-23 (initial)
 - **Deciders:** harshach
 - **Guard:** `ingestion/tests/integration/informix/test_locking.py::test_a_read_waits_for_a_row_another_session_has_locked`
-- **Related:** #41621, #39679
+- **Related:** #41621
 
 ## Context
 The connector reads with Committed Read so that it does not hold locks. Committed Read still has to
@@ -13,8 +13,8 @@ a lock on one. A nightly run lost a whole ingestion this way: the query that lis
 a locked row in `sysmaster:sysdatabases` ("ISAM error: record is locked").
 
 ## Decision
-Every connection runs `SET LOCK MODE TO WAIT 30`. A read waits up to 30 seconds for a locked row,
-then fails as before.
+The connector defaults the JDBC URL property `IFX_LOCK_MODE_WAIT` to `30`. An explicit value in
+`connectionOptions` takes precedence. For example, `"0"` keeps the driver's fail-fast behavior.
 
 - Failing at once is wrong because most locks are released within moments.
 - Waiting without a limit is wrong because one abandoned transaction would hang the ingestion.
@@ -24,6 +24,5 @@ then fails as before.
 that a stuck one is reported in the same run.
 
 ## Consequences
-An ingestion on a busy server is slower instead of failing. The wait applies to each query, so a row
-that stays locked can cost 30 seconds every time it is read. Revisit the value if users report
-either lock errors after the wait or long stalls.
+A read on a busy server can finish if the lock is released before the timeout. The wait applies per
+lock, so a query that encounters multiple locks can take longer than 30 seconds.

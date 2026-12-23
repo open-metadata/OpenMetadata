@@ -19,12 +19,16 @@ exists: under autocommit a write that reached the server would be committed
 rather than rolled back when the connection returns to the pool.
 """
 
-from threading import Timer
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
+from tenacity import Retrying, retry_if_exception_type, stop_after_delay, wait_fixed
 
-from metadata.ingestion.source.database.informix.connection import _use_committed_read
+from metadata.generated.schema.entity.services.connections.database.informixConnection import (
+    InformixConnection as InformixConnectionConfig,
+)
+from metadata.ingestion.source.database.informix.connection import InformixConnection
 
 from .conftest import (  # noqa: TID252
     ANSI_DATABASE,
@@ -44,12 +48,15 @@ def _locks_on(container, database: str) -> int:
 
 @pytest.fixture
 def ansi_engine(informix_container):
-    """An engine on the ANSI database, wired exactly as the connector wires one."""
     port = informix_container.get_exposed_port(INFORMIX_PORT)
-    engine = create_engine(
-        f"informix://{USERNAME}:{PASSWORD}@localhost:{port}/{ANSI_DATABASE}?INFORMIXSERVER={SERVER_NAME}&DELIMIDENT=y"
+    config = InformixConnectionConfig(
+        hostPort=f"localhost:{port}",
+        database=ANSI_DATABASE,
+        username=USERNAME,
+        password=PASSWORD,
+        serverName=SERVER_NAME,
     )
-    _use_committed_read(engine)
+    engine = InformixConnection(config).client
     yield engine
     engine.dispose()
 
@@ -74,12 +81,20 @@ def test_an_uncommitted_write_is_still_rolled_back(ansi_engine):
 
 
 def test_a_read_waits_for_a_row_another_session_has_locked(ansi_engine):
-    with ansi_engine.connect() as writer, ansi_engine.connect() as reader:
+    def read_ledger():
+        with ansi_engine.connect() as reader:
+            return reader.scalars(text("SELECT id FROM ledger")).all()
+
+    waiting_reader = text(
+        "SELECT FIRST 1 waiter FROM sysmaster:syslocks WHERE dbsname = :db AND tabname = 'ledger' AND waiter > 0"
+    )
+    with ThreadPoolExecutor(max_workers=1) as executor, ansi_engine.connect() as writer:
         writer.execute(text("INSERT INTO ledger VALUES (98)"))
-        release = Timer(2, writer.rollback)
-        release.start()
-        try:
-            rows = reader.execute(text("SELECT id FROM ledger")).fetchall()
-        finally:
-            release.join()
-        assert 98 not in [row[0] for row in rows]
+        rows = executor.submit(read_ledger)
+        for attempt in Retrying(
+            retry=retry_if_exception_type(AssertionError), stop=stop_after_delay(10), wait=wait_fixed(0.1), reraise=True
+        ):
+            with attempt:
+                assert writer.execute(waiting_reader, {"db": ANSI_DATABASE}).scalar() is not None
+        writer.rollback()
+        assert rows.result(timeout=10) == [1]

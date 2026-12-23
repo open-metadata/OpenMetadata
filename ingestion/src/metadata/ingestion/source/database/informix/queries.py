@@ -247,7 +247,8 @@ def _utc_datetime(epoch_seconds: str) -> str:
 # compared as epochs. sql_begintxtime is not a time at all -- it is a tick counter,
 # and reads as a date in 1970 -- so the start is the finish less the runtime. A
 # statement run outside any database reports its database as the literal '<None>'.
-# The connector's own statements carry the OpenMetadata query comment and are left out.
+# The connector's own statements are filtered by the OpenMetadata query comment.
+# Connection setup runs before that comment is added, so its SET statements are filtered separately.
 INFORMIX_SQL_STATEMENT = (
     """
 SELECT FIRST {result_limit}
