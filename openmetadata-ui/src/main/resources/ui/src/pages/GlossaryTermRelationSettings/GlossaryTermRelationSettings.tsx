@@ -332,13 +332,23 @@ const GlossaryTermRelationSettingsPage = () => {
     }
   }, [deleteSelectedRelationshipType, deleteTarget]);
 
-  const [drawerTitleKey, saveLabelKey] = editingRelationshipType
-    ? ['label.edit-entity', 'label.update']
-    : ['label.add-entity', 'label.add'];
+  const [drawerTitleKey, saveLabelKey, drawerSubtitleKey] =
+    editingRelationshipType
+      ? [
+          'label.edit-entity',
+          'label.update',
+          'message.relation-type-edit-drawer-subtitle',
+        ]
+      : [
+          'label.add-entity',
+          'label.add',
+          'message.relation-type-add-drawer-subtitle',
+        ];
   const drawerTitle = t(drawerTitleKey, { entity: t('label.relation-type') });
 
   const { drawerHeader } = useDrawerHeader({
     title: drawerTitle,
+    subtitle: t(drawerSubtitleKey),
     onClose: closeForm,
   });
 

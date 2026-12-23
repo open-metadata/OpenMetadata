@@ -470,7 +470,7 @@ export const DataInsightChartCard = ({
         ? DataInsightChart.PercentageOfDataAssetWithDescriptionKpi
         : DataInsightChart.PercentageOfDataAssetWithOwnerKpi;
 
-      return kpi.data.find((value) => value.dataInsightChart.name === kpiChart)
+      return kpi.data.find((value) => value.dataInsightChart?.name === kpiChart)
         ?.targetValue;
     }
 

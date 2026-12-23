@@ -711,6 +711,16 @@ public class UserRepository extends EntityRepository<User> {
     }
   }
 
+  @Override
+  protected Runnable preparePostDeleteCleanup(List<User> users) {
+    return prepareOwnedAssetsEviction(users.stream().map(User::getId).toList());
+  }
+
+  @Override
+  protected void softDeleteAdditionalChildren(UUID userId, String deletedBy) {
+    evictOwnedAssets(userId);
+  }
+
   protected void entitySpecificCleanup(User entityInterface) {
     TaskAssigneeCleanup.removeAssignee(entityInterface.getId(), USER);
     CollectionDAO transactionDAO = RepositoryTransactionContext.currentDAO();
@@ -2044,6 +2054,7 @@ public class UserRepository extends EntityRepository<User> {
   @Override
   protected void postRestore(User entity) {
     super.postRestore(entity);
+    evictOwnedAssets(entity.getId());
     invalidateTeamMembershipNowAndAfterCommit();
     Credentials.changed(entity.getName());
   }

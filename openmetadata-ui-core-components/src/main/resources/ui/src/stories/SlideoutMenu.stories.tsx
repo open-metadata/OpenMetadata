@@ -500,7 +500,7 @@ const CreationDrawerDemo = ({
   );
 };
 
-/** Creation drawer default: inset 12px, radius 16, light scrim. A scrim click does not close it. */
+/** Creation drawer default: inset 12px, radius 16, the shared backdrop. A scrim click does not close it. */
 export const Floating: Story = {
   render: () => (
     <CreationDrawerDemo

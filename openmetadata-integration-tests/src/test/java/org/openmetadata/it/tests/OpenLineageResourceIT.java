@@ -530,6 +530,81 @@ public class OpenLineageResourceIT {
     }
   }
 
+  @Test
+  void testEventTimeWithUtcOffsetAndMicroseconds(TestNamespace ns) throws Exception {
+    String namespace = ns.prefix("offset_micros_ns");
+    List<String> eventTimes =
+        List.of(
+            "2026-09-08T08:29:49.711594+00:00",
+            "2026-09-08T08:29:49.711594Z",
+            "2026-09-08T08:29:49.711+00:00",
+            "2026-09-08T08:29:49.711Z",
+            "2026-09-08T08:29:49+00:00",
+            "2026-09-08T08:29:49Z",
+            "2026-09-08T13:59:49.711594+05:30");
+
+    for (int i = 0; i < eventTimes.size(); i++) {
+      String response =
+          OpenLineage.event()
+              .withEventType("START")
+              .withEventTime(eventTimes.get(i))
+              .withJob(ns.prefix("offset_job_" + i), namespace)
+              .withRun(UUID.randomUUID().toString())
+              .send();
+      assertNotNull(response);
+      JsonNode json = MAPPER.readTree(response);
+      assertEquals("success", json.get("status").asText(), response);
+    }
+  }
+
+  @Test
+  void testUnparseableEventTimeReturns400NamingValue(TestNamespace ns) throws Exception {
+    String namespace = ns.prefix("invalid_event_time_ns");
+    List<String> invalidEventTimes =
+        List.of(
+            "not-a-timestamp",
+            "2026-09-08T08:29:49",
+            "2026-02-30T00:00:00Z",
+            "2026-09-08T08:29:49+0530");
+
+    for (int i = 0; i < invalidEventTimes.size(); i++) {
+      String invalidValue = invalidEventTimes.get(i);
+      OpenLineage.RunEventBuilder invalidEvent =
+          OpenLineage.event()
+              .withEventType(i % 2 == 0 ? "COMPLETE" : "START")
+              .withEventTime(invalidValue)
+              .withJob(ns.prefix("invalid_time_job_" + i), namespace)
+              .withRun(UUID.randomUUID().toString());
+
+      InvalidRequestException rejection =
+          assertThrows(InvalidRequestException.class, invalidEvent::send, invalidValue);
+      assertEquals(400, rejection.getStatusCode(), invalidValue);
+      assertTrue(rejection.getMessage().contains(invalidValue), rejection.getMessage());
+
+      JsonNode body = MAPPER.readTree(rejection.getResponseBody());
+      assertEquals("failure", body.get("status").asText(), rejection.getResponseBody());
+      assertEquals(0, body.get("lineageEdgesCreated").asInt(), rejection.getResponseBody());
+      assertTrue(body.get("message").asText().contains(invalidValue), rejection.getResponseBody());
+    }
+
+    String batchInvalidTime = "2026-09-08T08:29:49";
+    OpenLineage.BatchEventBuilder singleBadBatch =
+        OpenLineage.batch()
+            .addEvent(
+                OpenLineage.event()
+                    .withEventType("COMPLETE")
+                    .withEventTime(batchInvalidTime)
+                    .withJob(ns.prefix("invalid_batch_job"), namespace)
+                    .withRun(UUID.randomUUID().toString()));
+    InvalidRequestException batchRejection =
+        assertThrows(InvalidRequestException.class, singleBadBatch::send);
+    assertEquals(400, batchRejection.getStatusCode());
+    JsonNode batchBody = MAPPER.readTree(batchRejection.getResponseBody());
+    assertTrue(
+        batchBody.get("failedEvents").get(0).get("reason").asText().contains(batchInvalidTime),
+        batchRejection.getResponseBody());
+  }
+
   private Map<String, Object> createSchemaFacet() {
     Map<String, Object> facet = new HashMap<>();
     facet.put("_producer", "https://github.com/OpenLineage/OpenLineage/test");

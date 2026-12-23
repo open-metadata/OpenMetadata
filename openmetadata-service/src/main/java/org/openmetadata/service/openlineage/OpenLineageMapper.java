@@ -15,9 +15,11 @@ package org.openmetadata.service.openlineage;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
+import jakarta.ws.rs.BadRequestException;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -101,13 +103,19 @@ public class OpenLineageMapper {
   }
 
   public OpenLineageEventPlan mapRunEvent(OpenLineageRunEvent event, String updatedBy) {
-    return isProcessable(event) ? planEvent(event, updatedBy) : OpenLineageEventPlan.skippedEvent();
+    OpenLineageEventPlan plan = OpenLineageEventPlan.skippedEvent();
+    if (event != null) {
+      final long eventTimeMillis = resolveEventTimeMillis(event);
+      if (isProcessable(event)) {
+        plan = planEvent(event, updatedBy, eventTimeMillis);
+      }
+    }
+    return plan;
   }
 
   private boolean isProcessable(OpenLineageRunEvent event) {
     boolean processable =
-        event != null
-            && shouldProcessEvent(event)
+        shouldProcessEvent(event)
             && !nullOrEmpty(event.getInputs())
             && !nullOrEmpty(event.getOutputs());
     if (!processable) {
@@ -120,7 +128,8 @@ public class OpenLineageMapper {
    * Resolves every dataset once, then writes an edge for each input/output pair whose ends both
    * resolved. The datasets and job that did not resolve are kept for the response.
    */
-  private OpenLineageEventPlan planEvent(OpenLineageRunEvent event, String updatedBy) {
+  private OpenLineageEventPlan planEvent(
+      OpenLineageRunEvent event, String updatedBy, long eventTimeMillis) {
     Map<String, UnresolvedEntity> unresolvedDatasets = new LinkedHashMap<>();
     Map<OpenLineageInputDataset, EntityReference> inputs =
         resolveDatasets(
@@ -138,7 +147,8 @@ public class OpenLineageMapper {
     moveOutputsOffLaterOutputs(
         outputs, resolvedFqns, fqnsByName(inputs), updatedBy, unresolvedDatasets);
     List<UnresolvedEntity> unresolvedJobs = new ArrayList<>();
-    EdgeDetails details = edgeDetails(event, resolvePipeline(event, unresolvedJobs));
+    EdgeDetails details =
+        edgeDetails(event, resolvePipeline(event, unresolvedJobs), eventTimeMillis);
     return new OpenLineageEventPlan(
         false,
         buildEdges(details, inputs, outputs),
@@ -356,9 +366,10 @@ public class OpenLineageMapper {
    * historical replay (e.g. Kinesis backlog) reconstruct the real timeline rather than collapsing
    * everything to ingestion wall-clock.
    */
-  private EdgeDetails edgeDetails(OpenLineageRunEvent event, EntityReference pipeline) {
+  private EdgeDetails edgeDetails(
+      OpenLineageRunEvent event, EntityReference pipeline, long eventTimeMillis) {
     return new EdgeDetails(
-        buildDescription(event), pipeline, extractSqlQuery(event), resolveEventTimeMillis(event));
+        buildDescription(event), pipeline, extractSqlQuery(event), eventTimeMillis);
   }
 
   private boolean shouldProcessEvent(OpenLineageRunEvent event) {
@@ -369,16 +380,28 @@ public class OpenLineageMapper {
     return allowedEventTypes.contains(eventType.value());
   }
 
-  private static long resolveEventTimeMillis(OpenLineageRunEvent event) {
-    Date eventTime = event.getEventTime();
-    long resolved;
+  static long resolveEventTimeMillis(final OpenLineageRunEvent event) {
+    final String eventTime = event.getEventTime();
+    final long resolved;
     if (eventTime != null) {
-      resolved = eventTime.getTime();
+      resolved = parseEventTimeMillis(eventTime);
     } else {
-      Long nominalStart = parseNominalStartTime(event);
+      final Long nominalStart = parseNominalStartTime(event);
       resolved = (nominalStart != null) ? nominalStart : System.currentTimeMillis();
     }
     return resolved;
+  }
+
+  private static long parseEventTimeMillis(final String eventTime) {
+    try {
+      return OffsetDateTime.parse(eventTime).toInstant().toEpochMilli();
+    } catch (DateTimeParseException | ArithmeticException e) {
+      throw new BadRequestException(
+          String.format(
+              "Invalid eventTime '%s': expected RFC 3339 date-time with timezone offset",
+              eventTime),
+          e);
+    }
   }
 
   private static Long parseNominalStartTime(OpenLineageRunEvent event) {

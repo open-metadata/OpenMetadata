@@ -1510,7 +1510,8 @@ export const testTableSearch = async (
   page: Page,
   searchIndex: string,
   searchTerm: string,
-  notVisibleText: string
+  notVisibleText: string,
+  visibleText = searchTerm
 ) => {
   await waitForAllLoadersToDisappear(page);
 
@@ -1525,7 +1526,7 @@ export const testTableSearch = async (
     // The term also appears in the search box, so assert on presence/absence
     // of *visible* matches rather than on a single element.
     await expect(
-      page.getByText(searchTerm).filter({ visible: true })
+      page.getByText(visibleText).filter({ visible: true })
     ).not.toHaveCount(0, { timeout: 5_000 });
     await expect(
       page.getByText(notVisibleText).filter({ visible: true })

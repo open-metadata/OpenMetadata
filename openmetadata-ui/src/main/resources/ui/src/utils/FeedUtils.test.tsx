@@ -13,7 +13,7 @@
 import { FQN_SEPARATOR_CHAR } from '../constants/char.constants';
 import { EntityType, FqnPart } from '../enums/entity.enum';
 import { SearchIndex } from '../enums/search.enum';
-import { suggestions } from './FeedUtils';
+import { suggestions, userMentionItemWithAvatar } from './FeedUtils';
 import {
   entityDisplayName,
   getBackendFormat,
@@ -166,5 +166,46 @@ describe('getFrontEndFormat', () => {
     const message = 'Hello world';
 
     expect(getFrontEndFormat(message)).toBe('Hello world');
+  });
+});
+
+describe('userMentionItemWithAvatar', () => {
+  const item = {
+    id: '1',
+    value: 'Aaron Johnson',
+    link: '/users/aaron_johnson0',
+    name: 'aaron_johnson0',
+    displayName: 'Aaron Johnson',
+    breadcrumbs: [],
+  };
+
+  it('fills the mention row with the avatar and name before returning it', () => {
+    const consoleError = jest.spyOn(console, 'error').mockImplementation();
+
+    const element = userMentionItemWithAvatar(item);
+
+    const legacyRenderWarnings = consoleError.mock.calls.filter((args) =>
+      String(args[0]).includes('ReactDOM.render')
+    );
+    consoleError.mockRestore();
+
+    expect(element.querySelector('[data-testid="avatar"]')).toHaveTextContent(
+      'A'
+    );
+    expect(element).toHaveTextContent('Aaron Johnson');
+    expect(legacyRenderWarnings).toEqual([]);
+  });
+
+  it('shows the profile image when the user has one', () => {
+    const element = userMentionItemWithAvatar(item, {
+      id: '1',
+      name: 'aaron_johnson0',
+      email: 'aaron@example.com',
+      profile: { images: { image: 'https://example.com/a.png' } },
+    });
+
+    expect(
+      element.querySelector('[data-testid="profile-image"]')
+    ).toHaveAttribute('src', 'https://example.com/a.png');
   });
 });
