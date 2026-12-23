@@ -299,7 +299,7 @@ export const ContextPreviewModal = ({
   }, [fetchPreview, open]);
 
   const { frontMatterText, bodyMarkdown } = useMemo(() => {
-    const frontMatter = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
+    const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(markdown);
     if (!frontMatter) {
       return { bodyMarkdown: markdown, frontMatterText: '' };
     }
@@ -332,7 +332,7 @@ export const ContextPreviewModal = ({
 
         continue;
       }
-      const match = insideFence ? null : line.match(/^(#{1,2})\s+(.*)/);
+      const match = insideFence ? null : /^(#{1,2})\s+(.*)/.exec(line);
       if (!match) {
         continue;
       }

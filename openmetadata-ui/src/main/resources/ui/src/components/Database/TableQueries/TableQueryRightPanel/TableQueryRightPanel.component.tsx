@@ -167,7 +167,7 @@ const TableQueryRightPanel = ({
                   </Typography>
                 ),
               }}>
-              {query.users && query.users.length ? (
+              {query.users?.length ? (
                 <Box
                   inline
                   align="center"
@@ -214,7 +214,7 @@ const TableQueryRightPanel = ({
                   </Typography>
                 ),
               }}>
-              {query.usedBy && query.usedBy.length ? (
+              {query.usedBy?.length ? (
                 <Box
                   inline
                   align="center"

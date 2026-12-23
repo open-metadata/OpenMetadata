@@ -164,7 +164,7 @@ export const EntityImport = ({
         activeImportJob.initialResult
       ) {
         setCsvImportResult(importResults);
-        onCsvResultUpdate && onCsvResultUpdate(importResults);
+        onCsvResultUpdate?.(importResults);
         setCsvFileResult(activeImportJob.initialResult);
         setActiveStep(2);
         handleResetImportJob();
@@ -174,7 +174,7 @@ export const EntityImport = ({
 
       if (activeImportJob.type === 'onValidate') {
         setCsvImportResult(importResults);
-        onCsvResultUpdate && onCsvResultUpdate(importResults);
+        onCsvResultUpdate?.(importResults);
         setActiveStep(3);
         setIsImporting(false);
         handleResetImportJob();
@@ -227,7 +227,7 @@ export const EntityImport = ({
     }
 
     return () => {
-      socket && socket.off(SOCKET_EVENTS.CSV_IMPORT_CHANNEL);
+      socket?.off(SOCKET_EVENTS.CSV_IMPORT_CHANNEL);
     };
   }, [socket]);
 

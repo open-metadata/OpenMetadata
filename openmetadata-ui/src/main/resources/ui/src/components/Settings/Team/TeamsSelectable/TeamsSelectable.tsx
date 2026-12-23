@@ -51,17 +51,16 @@ const TeamsSelectable = ({
     } else if (value) {
       newValue.push(value);
     }
-    onSelectionChange &&
-      onSelectionChange(
-        newValue.map(
-          (val) =>
-            ({
-              id: val.value,
-              displayName: val.label,
-              type: 'team',
-            } as EntityReference)
-        )
-      );
+    onSelectionChange?.(
+      newValue.map(
+        (val) =>
+          ({
+            id: val.value,
+            displayName: val.label,
+            type: 'team',
+          } as EntityReference)
+      )
+    );
   };
 
   // TreeSelect fetches once when it first opens; awaiting the shared request

@@ -187,6 +187,11 @@ A rule with a legacy backlog is still `error`: its existing violations are recor
 so `ui / lint` would fail any PR that touches such a file. Fix an autofixing rule's backlog
 tree-wide when enabling it, and baseline only its suggestion-only violations.
 
+**No type-aware rules** (ADR:2026-12-23-ui-lint-runs-no-type-aware-rules). `ui / lint` lints only
+the files a pull request changes, and a rule that reads types (`no-floating-promises`,
+`no-deprecated`, …) reports on files that import a change, which no pull request lints. Every
+enabled rule depends only on the file it lints.
+
 The stock `sonarjs/no-duplicate-string` is `off` because it flags i18n keys (`t('label.…')`) that
 must stay inline; the i18n-aware `openmetadata-i18n/no-duplicate-string` replacement is enforced at
 `error`. `eslint-plugin-sonarjs` is pinned **exactly**, so a new rule version lands in a reviewed

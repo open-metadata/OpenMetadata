@@ -105,7 +105,7 @@ const startsWithDescription = (
   );
 
 const formatExplanationFieldMatch = (fieldValue: string) => {
-  const fieldMatch = fieldValue.match(/^([^:]+):(.+?)(?: in \d+)?$/);
+  const fieldMatch = /^([^:]+):(.+?)(?: in \d+)?$/.exec(fieldValue);
 
   if (!fieldMatch?.[1] || !fieldMatch?.[2]) {
     return;
@@ -120,18 +120,18 @@ const formatExplanationFieldMatch = (fieldValue: string) => {
 
 const getReadableExplanation = (description: string) => {
   const normalizedDescription = description.replace(/\s+/g, ' ').trim();
-  const weightMatch = normalizedDescription.match(/^weight\(([^)]+)\)/i);
+  const weightMatch = /^weight\(([^)]+)\)/i.exec(normalizedDescription);
   if (weightMatch?.[1]) {
     return formatExplanationFieldMatch(weightMatch[1]);
   }
 
-  const exactMatch = normalizedDescription.match(/^ConstantScore\(([^)]+)\)/i);
+  const exactMatch = /^ConstantScore\(([^)]+)\)/i.exec(normalizedDescription);
   if (exactMatch?.[1]) {
     return formatExplanationFieldMatch(exactMatch[1]);
   }
 
-  const signalMatch = normalizedDescription.match(
-    /^field value function: .*doc\['([^']+)'\]/i
+  const signalMatch = /^field value function: .*doc\['([^']+)'\]/i.exec(
+    normalizedDescription
   );
   if (signalMatch?.[1]) {
     return signalMatch[1];
@@ -182,9 +182,8 @@ const findSignalSubtree = (root?: SearchExplanation) => {
 
 const getSignalLabel = (detail: SearchExplanation, baselineLabel: string) => {
   const description = normalizeDescription(detail.description);
-  const fieldValueMatch = description.match(
-    /^field value function: [^(]*\(doc\['([^']+)'\]/i
-  );
+  const fieldValueMatch =
+    /^field value function: [^(]*\(doc\['([^']+)'\]/i.exec(description);
 
   if (fieldValueMatch?.[1]) {
     return fieldValueMatch[1];

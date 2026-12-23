@@ -64,14 +64,13 @@ const TeamsSelectableNew = forwardRef<HTMLDivElement, TeamsSelectableProps>(
       } else if (value) {
         newValue.push(value);
       }
-      onSelectionChange &&
-        onSelectionChange(
-          newValue.map((val) => ({
-            id: val.value,
-            displayName: val.label,
-            type: 'team',
-          }))
-        );
+      onSelectionChange?.(
+        newValue.map((val) => ({
+          id: val.value,
+          displayName: val.label,
+          type: 'team',
+        }))
+      );
     };
 
     // TreeSelect fetches once when it first opens; awaiting the shared request

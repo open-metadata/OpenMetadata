@@ -31,9 +31,7 @@ jest.mock(
         {showEditButton && (
           <button
             data-testid="edit-description"
-            onClick={() =>
-              onDescriptionUpdate && onDescriptionUpdate('updatedHTML')
-            }>
+            onClick={() => onDescriptionUpdate?.('updatedHTML')}>
             Edit Description
           </button>
         )}

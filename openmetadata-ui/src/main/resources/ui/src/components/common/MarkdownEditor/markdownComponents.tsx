@@ -66,7 +66,7 @@ export const preprocessMarkdownText = (text: string): string => {
         const encodedFqn = encodeURIComponent(fqn);
 
         return `[${
-          match.match(/\[([^\]]+)\]/)?.[1]
+          /\[([^\]]+)\]/.exec(match)?.[1]
         }](#${entityType}/${encodedFqn})`;
       }
 

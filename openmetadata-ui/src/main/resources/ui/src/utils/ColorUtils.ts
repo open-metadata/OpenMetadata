@@ -21,7 +21,7 @@ export const getFirstAlphanumeric = (name: string): string => {
    * \p{N} → matches any kind of numeric digit (Arabic-Indic, Roman numerals, etc.).
    * u flag → required for Unicode property escapes to work.
    */
-  const match = name.match(/[\p{L}\p{N}]/u);
+  const match = /[\p{L}\p{N}]/u.exec(name);
 
   return match ? match[0].toLowerCase() : name.charAt(0).toLowerCase();
 };
