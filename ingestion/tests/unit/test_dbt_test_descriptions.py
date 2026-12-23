@@ -16,7 +16,7 @@ test case is kept in sync on re-ingestion.
 Regression tests for https://github.com/open-metadata/OpenMetadata/issues/27792
 """
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from metadata.generated.schema.tests.testCase import TestCase
 from metadata.ingestion.source.database.dbt.constants import DbtCommonEnum
@@ -54,7 +54,12 @@ def _make_dbt_test(manifest_node):
 
 def _make_dbt_source(existing_entity=None, update_descriptions=False):
     source = MagicMock(spec=DbtSource)
-    for method_name in ("create_dbt_test_case", "create_dbt_tests_definition", "patch_dbt_test_case_description"):
+    for method_name in (
+        "create_dbt_test_case",
+        "create_dbt_tests_definition",
+        "patch_dbt_test_case_description",
+        "_missing_test_column",
+    ):
         setattr(source, method_name, getattr(DbtSource, method_name).__get__(source, DbtSource))
     source.metadata = MagicMock()
     source.metadata.get_by_name.return_value = existing_entity
@@ -69,11 +74,7 @@ def _make_existing_test_case():
 
 
 def _run_create_test_case(source, manifest_node):
-    with patch("metadata.ingestion.source.database.dbt.metadata.fqn") as mock_fqn:
-        mock_fqn.split.return_value = UPSTREAM_TABLE_FQN.split(".")
-        mock_fqn.build.return_value = TEST_CASE_FQN
-
-        return list(source.create_dbt_test_case(_make_dbt_test(manifest_node)))
+    return list(source.create_dbt_test_case(_make_dbt_test(manifest_node)))
 
 
 class TestGetDbtTestDescription:

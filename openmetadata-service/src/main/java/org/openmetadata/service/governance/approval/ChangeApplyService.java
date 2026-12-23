@@ -38,11 +38,13 @@ import org.openmetadata.schema.governance.changeRequest.ChangeRevision;
 import org.openmetadata.schema.governance.changeRequest.DecisionType;
 import org.openmetadata.schema.governance.changeRequest.LifecycleEventType;
 import org.openmetadata.schema.governance.changeRequest.MutationOp;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.EntityCacheBypass;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.governance.workflows.RegistryReviewNotes;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.util.FreshReadScope;
 
@@ -448,6 +450,7 @@ public final class ChangeApplyService {
       ChangeSelection selection) {
     final List<MutationOp> fieldOps = fieldOps(repository, split.applicable());
     final List<MutationOp> relationOps = relationOps(repository, split.applicable());
+    boolean wroteFieldVersion = false;
     if (!fieldOps.isEmpty()) {
       JsonPatch patch =
           JsonUtils.getJsonPatch(
@@ -455,11 +458,18 @@ public final class ChangeApplyService {
       final ApprovedApplication approval =
           new ApprovedApplication(
               request.getId(), revision.getId(), request.getEntityId(), request.getRequestedBy());
-      repository.applyApprovedChange(approval, patch);
+      final EntityInterface<?> updated = repository.applyApprovedChange(approval, patch).entity();
+      wroteFieldVersion = updated.getVersion() > currentTree.path("version").asDouble();
+      if (updated.getEntityStatus() == EntityStatus.IN_REVIEW
+          && !EntityStatus.IN_REVIEW
+              .value()
+              .equals(currentTree.path(Entity.FIELD_ENTITY_STATUS).asText())) {
+        RegistryReviewNotes.publishHeld(request, updated.getVersion());
+      }
     }
     if (!relationOps.isEmpty()) {
       repository.applyStagedRelations(
-          request.getEntityId(), relationOps, request.getRequestedBy(), !fieldOps.isEmpty());
+          request.getEntityId(), relationOps, request.getRequestedBy(), wroteFieldVersion);
     }
     final EntityInterface published =
         readCurrent(repository, request.getEntityId(), split.applicable());

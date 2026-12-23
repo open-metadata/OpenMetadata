@@ -51,6 +51,7 @@ import { ProviderType } from '../../generated/entity/bot';
 import { Classification } from '../../generated/entity/classification/classification';
 import { Tag } from '../../generated/entity/classification/tag';
 import { Operation } from '../../generated/entity/policies/accessControl/rule';
+import { EntityReference } from '../../generated/entity/type';
 import { withPageLayout } from '../../hoc/withPageLayout';
 import { useEntityPermissions } from '../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../hooks/useFqn';
@@ -93,6 +94,7 @@ const TagsPage = () => {
     useState<Classification>();
   const [editTag, setEditTag] = useState<Tag>();
   const [error, setError] = useState<string>('');
+  const [classificationError, setClassificationError] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isClassificationLoading, setIsClassificationLoading] =
     useState<boolean>(false);
@@ -105,6 +107,7 @@ const TagsPage = () => {
   const [editClassification, setEditClassification] =
     useState<Classification>();
   const classificationDetailsRef = useRef<ClassificationDetailsRef>(null);
+  const classificationRequestIdRef = useRef(0);
 
   const [deleteTags, setDeleteTags] = useState<DeleteTagsType>({
     data: undefined,
@@ -186,11 +189,20 @@ const TagsPage = () => {
   };
 
   const fetchCurrentClassification = async (fqn: string) => {
+    // The route can change while this request is in flight (the effect below
+    // bumps the id): only the current route's request may write the
+    // classification, its error and the loading state.
+    const requestId = classificationRequestIdRef.current;
+    const isLatestRequest = () =>
+      requestId === classificationRequestIdRef.current;
     setIsClassificationLoading(true);
     try {
       const currentClassification = await getClassificationByName(fqn, {
         fields: tagClassBase.getClassificationFields(),
       });
+      if (!isLatestRequest()) {
+        return;
+      }
       if (currentClassification) {
         setClassifications((prevClassifications) =>
           prevClassifications.map((data) => {
@@ -209,17 +221,21 @@ const TagsPage = () => {
         showErrorToast(t('server.unexpected-response'));
       }
     } catch (err) {
-      const errMsg = getErrorText(
-        err as AxiosError,
-        t('server.entity-fetch-error', {
-          entity: t('label.tag-category-lowercase'),
-        })
-      );
-      showErrorToast(errMsg);
-      setError(errMsg);
-      setCurrentClassification(undefined);
+      if (isLatestRequest()) {
+        const errMsg = getErrorText(
+          err as AxiosError,
+          t('server.entity-fetch-error', {
+            entity: t('label.tag-category-lowercase'),
+          })
+        );
+        showErrorToast(errMsg);
+        setClassificationError(errMsg);
+        setCurrentClassification(undefined);
+      }
     } finally {
-      setIsClassificationLoading(false);
+      if (isLatestRequest()) {
+        setIsClassificationLoading(false);
+      }
     }
   };
 
@@ -227,6 +243,7 @@ const TagsPage = () => {
     try {
       const res = await createClassification(data);
       await fetchClassifications();
+      setCurrentClassification({ ...res, termCount: 0 });
       navigate(getTagPath(res.fullyQualifiedName));
     } catch (error) {
       if (
@@ -399,6 +416,14 @@ const TagsPage = () => {
     [updateClassification]
   );
 
+  const handleClassificationDomainsUpdate = useCallback(
+    (id: string, domains?: EntityReference[]) =>
+      setCurrentClassification((prev) =>
+        prev?.id === id ? { ...prev, domains } : prev
+      ),
+    []
+  );
+
   const handleCreatePrimaryTag = async (data: CreateTag) => {
     try {
       await createTag({
@@ -515,6 +540,11 @@ const TagsPage = () => {
   }, []);
 
   useEffect(() => {
+    // A route change supersedes any classification load still in flight, also
+    // when the new route (/tags) starts none.
+    classificationRequestIdRef.current += 1;
+    setClassificationError('');
+    setIsClassificationLoading(false);
     /**
      * If ClassificationName is present then fetch that category
      */
@@ -789,7 +819,7 @@ const TagsPage = () => {
               data-testid="classification-nav">
               <NavList
                 activeUrl={getTagPath(
-                  currentClassification?.fullyQualifiedName
+                  currentClassification?.fullyQualifiedName ?? tagCategoryName
                 )}
                 className="tw:mt-0 tw:px-2 tw:lg:px-2"
                 items={classificationNavItems}
@@ -804,6 +834,7 @@ const TagsPage = () => {
       isLoading,
       classificationNavItems,
       currentClassification,
+      tagCategoryName,
       createClassificationPermission,
       handleClassificationDrawerOpen,
       classificationForm,
@@ -853,20 +884,24 @@ const TagsPage = () => {
     </Box>
   );
 
+  const renderLoadError = (message: string) => (
+    <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+      <NoDataPlaceholder data-testid="no-data-placeholder" title={message} />
+    </div>
+  );
+
+  const deleteTagName = deleteTags.data?.name ?? '';
+
   if (isLoading) {
     return <Loader />;
   }
   if (error) {
-    return (
-      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
-        <NoDataPlaceholder data-testid="no-data-placeholder" title={error} />
-      </div>
-    );
+    return renderLoadError(error);
   }
 
   return (
     <div>
-      {classifications.length === 0 ? (
+      {classifications.length === 0 && !classificationError ? (
         classificationEmptyState
       ) : (
         <ResizableLeftPanels
@@ -886,27 +921,36 @@ const TagsPage = () => {
           secondPanel={{
             children: (
               <>
-                <ClassificationDetails
-                  classificationPermissions={classificationPermissions}
-                  currentClassification={currentClassification}
-                  deleteTags={deleteTags}
-                  disableEditButton={disableEditButton}
-                  handleActionDeleteTag={handleActionDeleteTag}
-                  handleAddNewTagClick={handleAddNewTagClick}
-                  handleAfterDeleteAction={handleAfterDeleteAction}
-                  handleEditClassificationClick={handleEditClassificationClick}
-                  handleEditTagClick={handleEditTagClick}
-                  handleToggleDisable={handleToggleDisable}
-                  handleUpdateClassification={handleUpdateClassification}
-                  isAddingTag={false}
-                  isClassificationLoading={isClassificationLoading}
-                  ref={classificationDetailsRef}
-                />
+                {classificationError ? (
+                  renderLoadError(classificationError)
+                ) : (
+                  <ClassificationDetails
+                    classificationPermissions={classificationPermissions}
+                    currentClassification={currentClassification}
+                    deleteTags={deleteTags}
+                    disableEditButton={disableEditButton}
+                    handleActionDeleteTag={handleActionDeleteTag}
+                    handleAddNewTagClick={handleAddNewTagClick}
+                    handleAfterDeleteAction={handleAfterDeleteAction}
+                    handleClassificationDomainsUpdate={
+                      handleClassificationDomainsUpdate
+                    }
+                    handleEditClassificationClick={
+                      handleEditClassificationClick
+                    }
+                    handleEditTagClick={handleEditTagClick}
+                    handleToggleDisable={handleToggleDisable}
+                    handleUpdateClassification={handleUpdateClassification}
+                    isAddingTag={false}
+                    isClassificationLoading={isClassificationLoading}
+                    ref={classificationDetailsRef}
+                  />
+                )}
 
                 <DeleteModal
-                  entityTitle={deleteTags.data?.name ?? ''}
+                  entityTitle={deleteTagName}
                   message={t('message.delete-entity-message', {
-                    entity: deleteTags.data?.name ?? '',
+                    entity: deleteTagName,
                   })}
                   open={deleteTags.state}
                   onCancel={handleCancelClassificationDelete}

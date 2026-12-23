@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Plan, run, and report the Playwright specs a branch must pass locally.
 
-Pull-request checks no longer run Playwright; the merge queue runs the full
-suite. Before merging, developers run the impact-mapped subset locally. This
+Pull-request checks do not run Playwright; the merge queue runs the selected
+plan. Before merging, developers run the same plan locally. This
 wrapper feeds the branch diff to ``select_playwright_tests.py`` — the same
 planner CI uses — so the local selection never drifts from the CI one.
 
@@ -42,6 +42,7 @@ from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 SELECTOR_PATH = SCRIPT_DIR / "select_playwright_tests.py"
+GENERATOR_PATH = SCRIPT_DIR / "generate_playwright_impact_map.py"
 UI_ROOT = "openmetadata-ui/src/main/resources/ui"
 IMPACT_MAP = ".github/playwright/impact-map.json"
 RESULTS_JSON = "playwright/output/results.json"
@@ -113,7 +114,17 @@ def run_selector(repo_root: Path, changed_files: list[str]) -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as tmp:
         changed_path = Path(tmp, "changed-files.txt")
         output_path = Path(tmp, "plan.json")
+        generated_path = Path(tmp, "impact-map.generated.json")
         changed_path.write_text("\n".join(changed_files) + "\n", encoding="utf-8")
+        env = {key: value for key, value in os.environ.items() if key != "GITHUB_OUTPUT"}
+        # Same generated map CI builds at plan time, so local == CI.
+        subprocess.run(
+            [sys.executable, str(GENERATOR_PATH), "--output", str(generated_path)],
+            cwd=repo_root,
+            check=True,
+            env=env,
+            stdout=subprocess.DEVNULL,
+        )
         subprocess.run(
             [
                 sys.executable,
@@ -124,16 +135,14 @@ def run_selector(repo_root: Path, changed_files: list[str]) -> dict[str, Any]:
                 str(changed_path),
                 "--impact-map",
                 IMPACT_MAP,
+                "--generated-impact-map",
+                str(generated_path),
                 "--output",
                 str(output_path),
             ],
             cwd=repo_root,
             check=True,
-            env={
-                key: value
-                for key, value in os.environ.items()
-                if key != "GITHUB_OUTPUT"
-            },
+            env=env,
         )
         return json.loads(output_path.read_text(encoding="utf-8"))
 
@@ -152,30 +161,25 @@ def build_plan(repo_root: Path, changed_files: list[str]) -> LocalPlan:
     unmapped_code_files: list[str] = []
     add_canaries = False
 
-    # CI escalates unmapped code paths to the full suite. Locally that is not
-    # practical, so plan the targeted set for everything else, add one canary
-    # per project, and surface the gap so the impact map gets extended.
+    # CI runs the full suite when a diff cannot be bounded. Locally that is not
+    # practical, so run the targeted set the selector computed before
+    # escalating, add one canary per project, and surface the unmapped files so
+    # the impact map gets extended.
     if plan["mode"] == "full":
         unmapped_code_files = plan.get("unmappedCodeFiles", [])
-        plan = run_selector(
-            repo_root,
-            [path for path in changed_files if path not in unmapped_code_files],
-        )
+        print(f"CI would run the full suite: {plan['reason']}", file=sys.stderr)
         add_canaries = True
+    selectors = plan.get("targetedSelectors", plan["selectors"])
 
-    selected = {selector["spec"] for selector in plan["selectors"]}
+    selected = {selector["spec"] for selector in selectors}
     canary_specs = resolve_entries(impact_map["canary"], repo_root)
     if add_canaries:
         selected |= canary_specs
     selected = {spec for spec in selected if not SELECTOR.matches(spec, delegated)}
 
     direct = set(plan.get("directChangedSpecs", []))
-    smoke = resolve_entries(impact_map["smoke"], repo_root)
-    canaries_requested = (
-        add_canaries
-        or plan.get("sharedInfrastructureChanged")
-        or plan.get("unmappedChange")
-    )
+    smoke = set(plan.get("smoke", []))
+    canaries_requested = add_canaries or plan.get("unmappedFiles")
     reasons: dict[str, str] = {}
     for spec in selected:
         if spec in direct:

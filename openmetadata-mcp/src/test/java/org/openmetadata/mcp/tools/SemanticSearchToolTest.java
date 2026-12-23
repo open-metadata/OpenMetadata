@@ -32,7 +32,7 @@ import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchRepository;
-import org.openmetadata.service.search.vector.OpenSearchVectorService;
+import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.VectorSearchParameters;
 import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
 import org.openmetadata.service.security.Authorizer;
@@ -48,9 +48,10 @@ class SemanticSearchToolTest {
   private Authorizer authorizer;
   private CatalogSecurityContext securityContext;
   private SearchRepository searchRepository;
-  private OpenSearchVectorService vectorService;
+  private VectorIndexService vectorService;
   private final List<Metric> knownMetrics = new ArrayList<>();
   private final List<String> requestedMetricNames = new ArrayList<>();
+  private final List<Object> hierarchyCallers = new ArrayList<>();
 
   @BeforeEach
   void setUp() {
@@ -58,14 +59,16 @@ class SemanticSearchToolTest {
         new SemanticSearchTool(
             ignored -> Optional.empty(),
             ALL_VIEWABLE,
-            names -> {
+            (names, caller, callerContext) -> {
               requestedMetricNames.addAll(names);
+              hierarchyCallers.add(caller);
+              hierarchyCallers.add(callerContext);
               return knownMetrics;
             });
     authorizer = mock(Authorizer.class);
     securityContext = mock(CatalogSecurityContext.class);
     searchRepository = mock(SearchRepository.class);
-    vectorService = mock(OpenSearchVectorService.class);
+    vectorService = mock(VectorIndexService.class);
 
     Entity.setSearchRepository(searchRepository);
     lenient().when(searchRepository.getVectorIndexService()).thenReturn(vectorService);
@@ -483,6 +486,10 @@ class SemanticSearchToolTest {
     assertEquals("Finance", byName.get("RevenueEU").get("metricGroup"));
     assertFalse(byName.get("db.schema.revenue").containsKey("childrenCount"));
     assertEquals(List.of("Revenue", "RevenueEU"), requestedMetricNames);
+    assertEquals(
+        List.of(authorizer, securityContext),
+        hierarchyCallers,
+        "the hierarchy is read as the caller may read it");
   }
 
   @Test
@@ -887,24 +894,6 @@ class SemanticSearchToolTest {
     Optional<PageCursor.Cursor> decoded = PageCursor.decode((String) result.get("nextCursor"));
     assertTrue(decoded.isPresent());
     assertEquals(3, decoded.get().offset());
-  }
-
-  /**
-   * When the response budget keeps fewer viewable hits than there were, the next page must start
-   * right after the last one kept: dropped hits before it are behind the cursor, those after it are
-   * not.
-   */
-  @Test
-  void budgetCutResumesRightAfterTheLastViewableHitKept() {
-    List<SemanticSearchTool.ViewableHit> viewable =
-        List.of(
-            new SemanticSearchTool.ViewableHit(Map.of(), 0),
-            new SemanticSearchTool.ViewableHit(Map.of(), 2),
-            new SemanticSearchTool.ViewableHit(Map.of(), 3));
-
-    assertEquals(3, SemanticSearchTool.consumedThrough(5, viewable, 2));
-    assertEquals(5, SemanticSearchTool.consumedThrough(5, viewable, 3));
-    assertEquals(5, SemanticSearchTool.consumedThrough(5, List.of(), 0));
   }
 
   private Map<String, Object> createHit(String entityType, String fqn, String name, double score) {

@@ -336,17 +336,14 @@ class SystemRepositoryPatchSettingTest {
 
   @Test
   void putEmailSettingPreservesOmittedPassword() {
-    Settings stored =
-        new Settings()
-            .withConfigType(SettingsType.EMAIL_CONFIGURATION)
-            .withConfigValue(emailSettings(SMTP_PASSWORD, ORIGINAL_SENDER));
+    String storedJson = JsonUtils.pojoToJson(emailSettings(SMTP_PASSWORD, ORIGINAL_SENDER));
     Settings update =
         new Settings()
             .withConfigType(SettingsType.EMAIL_CONFIGURATION)
             .withConfigValue(
                 JsonUtils.readValue(
                     JsonUtils.pojoToJson(emailSettings(null, UPDATED_SENDER)), Object.class));
-    when(systemDAO.getConfigWithKey(EMAIL_SETTING_NAME)).thenReturn(stored);
+    when(systemDAO.getConfigJsonWithKey(EMAIL_SETTING_NAME)).thenReturn(storedJson);
 
     Response response = systemRepository.createOrUpdate(update);
 

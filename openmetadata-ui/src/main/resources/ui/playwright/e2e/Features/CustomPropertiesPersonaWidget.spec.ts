@@ -192,7 +192,7 @@ test.describe(
           }
 
           await expect(dialog.getByTestId('add-widget-summary')).toContainText(
-            '2 properties · Full width'
+            '2 properties · Full property'
           );
 
           await dialog.getByTestId('add-widget-button').click();
@@ -208,7 +208,7 @@ test.describe(
           ).toBeVisible();
           await expect(
             page.getByTestId('custom-properties-widget-style')
-          ).toHaveText('Full width');
+          ).toHaveText('Full property');
 
           await sizeTab(page, firstProperty, 'Small').click();
 

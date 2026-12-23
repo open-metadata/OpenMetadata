@@ -29,12 +29,10 @@ jest.mock('../ActivityFeedPanel/FeedPanelHeader', () =>
   ))
 );
 
-jest.mock('../ActivityFeedPanel/FeedPanelBodyV1', () =>
-  jest.fn(() => <div data-testid="feed-panel-body" />)
-);
-
-jest.mock('../ActivityFeedPanel/ActivityPanelBody', () =>
-  jest.fn(() => <div data-testid="activity-panel-body" />)
+jest.mock('../ActivityFeedPanel/FeedItemDetail', () =>
+  jest.fn(({ activity }) => (
+    <div data-testid={activity ? 'activity-panel-body' : 'feed-panel-body'} />
+  ))
 );
 
 jest.mock('../ActivityFeedPanel/TaskPanelHeader', () =>
@@ -98,6 +96,25 @@ describe('ActivityFeedDrawer', () => {
 
     expect(screen.getByTestId('task-panel-header')).toBeInTheDocument();
     expect(await screen.findByTestId('task-tab')).toBeInTheDocument();
+  });
+
+  it('opens a task about no known entity as a table task', async () => {
+    const { TaskTabNew } = jest.requireMock(
+      '../../Entity/Task/TaskTab/TaskTabNew.component'
+    );
+    mockProvider.mockReturnValue({
+      hideDrawer: mockHideDrawer,
+      selectedTask: { id: 'task-1', about: {} },
+    });
+
+    render(<ActivityFeedDrawer open />, { wrapper: MemoryRouter });
+
+    await screen.findByTestId('task-tab');
+
+    expect(TaskTabNew).toHaveBeenCalledWith(
+      expect.objectContaining({ entityType: 'table' }),
+      expect.anything()
+    );
   });
 
   it('hides the drawer on Escape', () => {

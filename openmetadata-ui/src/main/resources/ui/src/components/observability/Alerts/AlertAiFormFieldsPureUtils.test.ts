@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import type { TFunction } from 'i18next';
 import { ALERT_AI_DEFAULT_DOWNSTREAM_DEPTH } from '../../../constants/Alerts.constants';
 import {
   ArgumentsInput,
@@ -21,11 +22,15 @@ import {
   SubscriptionType,
   Type,
 } from '../../../generated/events/eventSubscription';
-import { ModifiedDestination } from '../../../utils/AlertsClassBase.interface';
+import {
+  ModifiedDestination,
+  ModifiedEventSubscription,
+} from '../../../utils/AlertsClassBase.interface';
 import { AlertAiFormValue } from './AlertAiFormFields.interface';
 import {
   getAlertAiSectionInputs,
   getAlertAiSectionVisibility,
+  getAlertFieldAccess,
   getDestinationTypeUpdate,
   getDestinationWithNotifyDownstream,
   getRuleItems,
@@ -35,6 +40,7 @@ import {
   getRulesWithName,
   getRulesWithoutIndex,
   getRuntimeArguments,
+  getTextArgumentCopy,
   hasExternalDestinationConfig,
   setValueAtPath,
   updateAlertAiValue,
@@ -72,6 +78,66 @@ describe('AlertAiFormFieldsPureUtils', () => {
       shouldRenderActionsSection: true,
       shouldRenderFiltersSection: true,
       shouldRenderSourceSection: true,
+    });
+  });
+
+  describe('getAlertFieldAccess', () => {
+    const value = (enabled?: boolean) => ({ enabled } as AlertAiFormValue);
+
+    it('leaves an enabled alert editable', () => {
+      expect(
+        getAlertFieldAccess({ isEditMode: true, value: value(true) })
+      ).toEqual({
+        isAlertEnabled: true,
+        isFieldDisabled: false,
+        areRulesReadOnly: undefined,
+      });
+    });
+
+    it('treats an alert with no enabled flag as enabled', () => {
+      expect(
+        getAlertFieldAccess({ isEditMode: true, value: value() })
+          .isFieldDisabled
+      ).toBe(false);
+    });
+
+    it('makes a saved alert read-only while it is switched off', () => {
+      expect(
+        getAlertFieldAccess({ isEditMode: true, value: value(false) })
+      ).toEqual({
+        isAlertEnabled: false,
+        isFieldDisabled: true,
+        areRulesReadOnly: true,
+      });
+    });
+
+    it('keeps a new alert editable when it is switched off', () => {
+      expect(getAlertFieldAccess({ value: value(false) })).toEqual({
+        isAlertEnabled: false,
+        isFieldDisabled: false,
+        areRulesReadOnly: undefined,
+      });
+    });
+
+    it('makes a view-only form read-only whatever the alert state', () => {
+      expect(
+        getAlertFieldAccess({ isViewOnly: true, value: value(true) })
+      ).toEqual({
+        isAlertEnabled: true,
+        isFieldDisabled: true,
+        areRulesReadOnly: true,
+      });
+    });
+
+    it('keeps rules read-only when the alert has rules without selections', () => {
+      const access = getAlertFieldAccess({
+        alert: { hasRulesWithoutSelections: true } as ModifiedEventSubscription,
+        isEditMode: true,
+        value: value(true),
+      });
+
+      expect(access.isFieldDisabled).toBe(false);
+      expect(access.areRulesReadOnly).toBe(true);
     });
   });
 
@@ -298,6 +364,16 @@ describe('AlertAiFormFieldsPureUtils', () => {
     ).toEqual([
       { id: 'filterByOwner', isDisabled: true, label: 'filterByOwner' },
     ]);
+  });
+
+  it('prompts for a data product when configuring a selected-product filter', () => {
+    const translate = ((key: string, options?: { type: string }) =>
+      options?.type ? `${key}: ${options.type}` : key) as TFunction;
+
+    expect(getTextArgumentCopy('dataProductIdList', translate)).toEqual({
+      label: 'label.data-product',
+      placeholder: 'label.search-by-type: label.data-product-lowercase',
+    });
   });
 
   it('uses descriptor arguments for runtime rules', () => {

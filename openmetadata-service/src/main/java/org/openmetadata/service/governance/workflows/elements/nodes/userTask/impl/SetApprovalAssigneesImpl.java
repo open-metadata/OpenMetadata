@@ -1,6 +1,5 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl;
 
-import static org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy.ASSIGN_ADMINS;
 import static org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy.NONE;
 import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
@@ -10,50 +9,35 @@ import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RU
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.flowable.common.engine.api.delegate.Expression;
 import org.flowable.engine.delegate.BpmnError;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
-import org.openmetadata.schema.EntityInterface;
-import org.openmetadata.schema.entity.classification.Classification;
-import org.openmetadata.schema.entity.classification.Tag;
-import org.openmetadata.schema.entity.data.Glossary;
-import org.openmetadata.schema.entity.data.GlossaryTerm;
-import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.tasks.Task;
-import org.openmetadata.schema.entity.teams.Team;
-import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy;
 import org.openmetadata.schema.type.EntityReference;
-import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
-import org.openmetadata.service.governance.approval.ChangeRequestRun;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
-import org.openmetadata.service.jdbi3.EntityRepository;
-import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.TaskRepository;
-import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver.WorkflowStartVariables;
-import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 public class SetApprovalAssigneesImpl implements JavaDelegate {
-  private static final int ADMIN_PAGE_SIZE = 50;
+  private static final String CHOSEN_BY_RULE_SUFFIX = "ChosenByRule";
   private Expression assigneesExpr;
   private Expression assigneesVarNameExpr;
   private Expression inputNamespaceMapExpr;
@@ -65,34 +49,20 @@ public class SetApprovalAssigneesImpl implements JavaDelegate {
       // Returning an incident to triage must not immediately reassign its owner or candidates.
       if (Boolean.TRUE.equals(
           execution.getVariable(WorkflowStartVariables.INCIDENT_ASSIGNEES_CLEARED))) {
-        execution.setVariable(
-            assigneesVarNameExpr.getValue(execution).toString(), JsonUtils.pojoToJson(List.of()));
+        String clearedVarName = assigneesVarNameExpr.getValue(execution).toString();
+        execution.setVariable(clearedVarName, JsonUtils.pojoToJson(List.of()));
+        execution.setVariable(chosenByRuleVariable(clearedVarName), false);
         execution.setVariable("hasAssignees", true);
         return;
       }
       InputNamespaces inputNamespaces = InputNamespaces.from(inputNamespaceMapExpr, execution);
-      Map<String, Object> assigneesConfig =
-          JsonUtils.readOrConvertValue(assigneesExpr.getValue(execution), Map.class);
-
-      // Get the entity
+      AssigneeRule rule = AssigneeRule.from(assigneesExpr.getValue(execution));
       MessageParser.EntityLink entityLink =
           MessageParser.EntityLink.parse(
               (String)
                   varHandler.getNamespacedVariable(
                       inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE),
                       RELATED_ENTITY_VARIABLE));
-      EntityRepository<?> entityRepository = Entity.getEntityRepository(entityLink.getEntityType());
-      boolean entitySupportsReviewers = entityRepository.isSupportsReviewers();
-      String relationshipFields =
-          getRelationshipFieldsForAssigneeResolution(
-              entityLink.getEntityType(), entitySupportsReviewers);
-      if (Boolean.TRUE.equals(assigneesConfig.get("addDomainOwners"))
-          && !Entity.DOMAIN.equals(entityLink.getEntityType())) {
-        relationshipFields += ",domains";
-      }
-      EntityInterface<?> entity = Entity.getEntity(entityLink, relationshipFields, Include.ALL);
-
-      Set<String> assignees = new LinkedHashSet<>();
 
       List<String> taskReviewers = resolveTaskProvidedAssignees(execution, "taskReviewers");
       List<String> taskAssignees = resolveTaskProvidedAssignees(execution, "taskAssignees");
@@ -105,143 +75,67 @@ public class SetApprovalAssigneesImpl implements JavaDelegate {
           execution.getProcessInstanceId(),
           taskReviewers,
           taskAssignees);
-      assignees.addAll(taskReviewers);
+      Set<String> requesterEntityLinks = resolveRequesterEntityLinks(varHandler, execution);
+      Set<String> assignees = new LinkedHashSet<>(taskReviewers);
       assignees.addAll(taskAssignees);
-
       if (!hasExplicitTaskAssignees) {
-        assignees.addAll(
-            getEntityLinkStringFromEntityReferenceWithTeamExpansion(
-                resolveCandidateIds(assigneesConfig.get("candidateIds"))));
-        // Process addReviewers flag
-        Boolean addReviewers = (Boolean) assigneesConfig.getOrDefault("addReviewers", true);
-        boolean ownersAssignable = isOwnerAutoAssignmentEnabled(execution);
-        if (addReviewers) {
-          List<EntityReference> effectiveReviewers =
-              entitySupportsReviewers
-                  ? resolveEffectiveReviewers(entityLink.getEntityType(), entity)
-                  : List.of();
-          if (!effectiveReviewers.isEmpty()) {
-            List<String> reviewerAssignees =
-                getEntityLinkStringFromEntityReferenceWithTeamExpansion(effectiveReviewers);
-            assignees.addAll(reviewerAssignees);
-          } else if (ownersAssignable
-              && !entitySupportsReviewers
-              && entity.getOwners() != null
-              && !entity.getOwners().isEmpty()) {
-            // Fallback to owners if entity doesn't support reviewers
-            List<String> ownerAssignees =
-                getEntityLinkStringFromEntityReferenceWithTeamExpansion(entity.getOwners());
-            assignees.addAll(ownerAssignees);
-          } else if (ownersAssignable
-              && entity.getOwners() != null
-              && !entity.getOwners().isEmpty()) {
-            // Final fallback to owners if no reviewers exist and addReviewers is true
-            List<String> ownerAssignees =
-                getEntityLinkStringFromEntityReferenceWithTeamExpansion(entity.getOwners());
-            assignees.addAll(ownerAssignees);
-          }
-        }
-
-        // Process addOwners flag
-        Boolean addOwners = (Boolean) assigneesConfig.getOrDefault("addOwners", false);
-        if (addOwners && ownersAssignable && entity.getOwners() != null) {
-          List<String> ownerAssignees =
-              getEntityLinkStringFromEntityReferenceWithTeamExpansion(entity.getOwners());
-          assignees.addAll(ownerAssignees);
-        }
-        if (Boolean.TRUE.equals(assigneesConfig.get("addDomainOwners"))) {
-          assignees.addAll(
-              getEntityLinkStringFromEntityReferenceWithTeamExpansion(
-                  resolveDomainOwners(entityLink.getEntityType(), entity)));
-        }
-
-        // Process users array
-        List<String> userFqns = (List<String>) assigneesConfig.get("users");
-        if (userFqns != null) {
-          for (String userFqn : userFqns) {
-            if (userFqn != null && !userFqn.trim().isEmpty()) {
-              assignees.add(new MessageParser.EntityLink("user", userFqn).getLinkString());
-            }
-          }
-        }
-
-        // Process teams array and expand to individual users
-        List<String> teamFqns = (List<String>) assigneesConfig.get("teams");
-        if (teamFqns != null) {
-          for (String teamFqn : teamFqns) {
-            if (teamFqn != null && !teamFqn.trim().isEmpty()) {
-              try {
-                MessageParser.EntityLink teamLink = new MessageParser.EntityLink("team", teamFqn);
-                Team team = Entity.getEntity(teamLink, "users", Include.ALL);
-                if (team.getUsers() != null) {
-                  assignees.addAll(getEntityLinkStringFromEntityReference(team.getUsers()));
-                }
-              } catch (Exception e) {
-                LOG.warn("Failed to expand team {}: {}", teamFqn, e.getMessage());
-              }
-            }
-          }
-        }
+        assignees =
+            ApprovalAssigneeRules.fromEntity(
+                rule,
+                entityLink,
+                List.copyOf(assignees),
+                requesterEntityLinks,
+                isOwnerAutoAssignmentEnabled(execution));
       }
 
-      boolean workflowManagedTask =
-          Boolean.TRUE.equals(execution.getVariable("taskWorkflowManaged"))
-              || execution.getVariable("taskEntityId") != null;
+      boolean workflowManagedTask = isTaskWorkflowStep(execution);
       List<String> assigneeList = new ArrayList<>(assignees);
 
       // Prevent self-approval: remove the requester from the assignees. Task-managed workflows
       // (DAR, GlossaryApproval, RequestApproval) publish the requester as `taskUpdatedBy`; entity
       // workflows (glossary term / tag approval, certification changes, …) publish it as the
       // global `updatedBy`. Both are checked because each variable is authoritative for its own
-      // workflow family — reading only one silently leaves the other's requester on the list. A
-      // non-workflow-managed task under the "none" strategy keeps the requester when no one else is
-      // available, so the task stays actionable; "assignAdmins" and "wait" have a fallback of their
-      // own below, and workflow-managed tasks rely on it too. A change request is never given back
-      // to its requester.
-      // A stored definition may carry the key with a null value; it means the default, none.
-      final EmptyAssigneeStrategy emptyAssigneeStrategy =
-          Optional.ofNullable(assigneesConfig.get("emptyAssigneeStrategy"))
-              .map(String::valueOf)
-              .map(EmptyAssigneeStrategy::fromValue)
-              .orElse(NONE);
-      final boolean assignAdmins = emptyAssigneeStrategy == ASSIGN_ADMINS;
-      Set<String> requesterEntityLinks = resolveRequesterEntityLinks(varHandler, execution);
-      List<String> preRemovalAssignees = new ArrayList<>(assigneeList);
-      boolean removedRequester = assigneeList.removeAll(requesterEntityLinks);
-      boolean reviewsChangeRequest = ChangeRequestRun.from(varHandler).isPresent();
-      if (removedRequester
-          && assigneeList.isEmpty()
-          && !workflowManagedTask
-          && !reviewsChangeRequest
-          && emptyAssigneeStrategy == NONE) {
-        assigneeList.addAll(preRemovalAssignees);
-      }
+      // workflow family — reading only one silently leaves the other's requester on the list. The
+      // requester is never given back their own approval, even when no one else is left: the task
+      // would be filed by them, and TaskAuthorPolicy denies a filer ResolveTask, so only an admin
+      // could act on it. An emptied list goes to the empty-assignee strategy below instead.
+      // ADR:2026-11-25-an-approval-never-goes-to-its-requester
+      final EmptyAssigneeStrategy emptyAssigneeStrategy = rule.emptyStrategy();
+      final boolean assignAdmins = rule.fallsBackToAdmins();
+      assigneeList.removeAll(requesterEntityLinks);
 
       // Empty-assignee strategy: when nothing resolved (no reviewers/owners, or the only
       // assignee was the requester and was stripped above), apply the node's configured
-      // fallback. ASSIGN_ADMINS routes to all platform admins, excluding the requester so
+      // fallback. ASSIGN_ADMINS, and SERVICE_AND_DOMAIN_OWNERS once the service and domain owners
+      // resolved no one, route to all platform admins, excluding the requester so
       // self-approval can never happen. NONE leaves the list empty, so the approval node approves
       // automatically.
       if (assigneeList.isEmpty() && assignAdmins) {
-        List<String> admins = resolveAdminAssignees();
+        List<String> admins = ApprovalAssigneeRules.admins();
         admins.removeAll(requesterEntityLinks);
         assigneeList.addAll(admins);
         if (assigneeList.isEmpty()) {
           LOG.warn(
-              "[Process: {}] Admin fallback resolved no assignees — the only platform admin is the requester; task left unassigned",
+              "[Process: {}] Admin fallback resolved no assignees — the only platform admin is the requester; the task falls back to the asset's owners other than the requester",
               execution.getProcessInstanceId());
         }
       }
 
       // Persist the list as JSON array so TaskListener can read it.
       // Using setVariable instead of setVariableLocal to ensure visibility across subprocess.
-      execution.setVariable(
-          assigneesVarNameExpr.getValue(execution).toString(), JsonUtils.pojoToJson(assigneeList));
+      String assigneesVarName = assigneesVarNameExpr.getValue(execution).toString();
+      execution.setVariable(assigneesVarName, JsonUtils.pojoToJson(assigneeList));
+      // Only a list the rule chose follows the entity's owners and reviewers later; one copied from
+      // the task's own assignees stays as it was picked.
+      execution.setVariable(chosenByRuleVariable(assigneesVarName), !hasExplicitTaskAssignees);
 
       // An explicit admin fallback must never turn into implicit approval when no eligible
       // admin remains (for example, the requester is the sole admin). Keep an open task.
       boolean hasAssignees =
-          workflowManagedTask || emptyAssigneeStrategy != NONE || !assigneeList.isEmpty();
+          workflowManagedTask
+              || emptyAssigneeStrategy != NONE
+              || !assigneeList.isEmpty()
+              || AIAssetApprovalWorkflow.requiresSkillReview(execution, entityLink.getEntityType());
       execution.setVariable("hasAssignees", hasAssignees);
 
       LOG.debug(
@@ -260,43 +154,14 @@ public class SetApprovalAssigneesImpl implements JavaDelegate {
     }
   }
 
+  /** The variable saying whether the step's assignee rule chose the list in it. */
+  public static String chosenByRuleVariable(String assigneesVarName) {
+    return assigneesVarName + CHOSEN_BY_RULE_SUFFIX;
+  }
+
   // Unset means on: only a workflow that explicitly turned owner auto-assignment off skips owners.
   private static boolean isOwnerAutoAssignmentEnabled(DelegateExecution execution) {
     return !Boolean.FALSE.equals(execution.getVariable(WorkflowStartVariables.AUTO_ASSIGN_OWNERS));
-  }
-
-  private List<EntityReference> resolveDomainOwners(
-      final String entityType, final EntityInterface<?> entity) {
-    if (Entity.DOMAIN.equals(entityType)) {
-      return entity.getOwners() == null ? List.of() : entity.getOwners();
-    }
-    return entity.getDomains() == null
-        ? List.of()
-        : entity.getDomains().stream()
-            .map(
-                reference ->
-                    Entity.<Domain>getEntity(
-                        Entity.DOMAIN, reference.getId(), "owners", Include.NON_DELETED))
-            .filter(domain -> domain.getOwners() != null)
-            .flatMap(domain -> domain.getOwners().stream())
-            .toList();
-  }
-
-  private List<EntityReference> resolveCandidateIds(final Object value) {
-    if (value == null) {
-      return List.of();
-    }
-    final EntityReference[] references = JsonUtils.convertValue(value, EntityReference[].class);
-    return Arrays.stream(references).map(this::resolveCandidate).flatMap(Optional::stream).toList();
-  }
-
-  private Optional<EntityReference> resolveCandidate(final EntityReference candidate) {
-    try {
-      return Optional.of(Entity.getEntityReference(candidate, Include.NON_DELETED));
-    } catch (EntityNotFoundException missing) {
-      LOG.debug("Approval candidate {} no longer exists", candidate.getId());
-      return Optional.empty();
-    }
   }
 
   /**
@@ -369,75 +234,6 @@ public class SetApprovalAssigneesImpl implements JavaDelegate {
     }
   }
 
-  private List<String> resolveAdminAssignees() {
-    UserRepository userRepository = (UserRepository) Entity.getEntityRepository(Entity.USER);
-    ListFilter listFilter = new ListFilter(Include.NON_DELETED);
-    listFilter.addQueryParam("isAdmin", "true");
-    List<String> admins = new ArrayList<>();
-    String after = null;
-    try {
-      do {
-        ResultList<User> page =
-            userRepository.listAfter(
-                null, EntityUtil.Fields.EMPTY_FIELDS, listFilter, ADMIN_PAGE_SIZE, after);
-        page.getData()
-            .forEach(
-                user ->
-                    admins.add(
-                        new MessageParser.EntityLink(Entity.USER, user.getFullyQualifiedName())
-                            .getLinkString()));
-        after = page.getPaging().getAfter();
-      } while (after != null);
-    } catch (Exception e) {
-      // Degrade gracefully: a transient admin-lookup failure must not fail the whole
-      // approval workflow. Return whatever was collected so the task is created (possibly
-      // unassigned) rather than raising a BpmnError.
-      LOG.warn("Failed to resolve admin assignees for empty-assignee fallback: {}", e.getMessage());
-    }
-    return admins;
-  }
-
-  private List<String> getEntityLinkStringFromEntityReference(List<EntityReference> assignees) {
-    return assignees.stream()
-        .map(
-            reviewer ->
-                new MessageParser.EntityLink(reviewer.getType(), reviewer.getFullyQualifiedName())
-                    .getLinkString())
-        .toList();
-  }
-
-  private List<String> getEntityLinkStringFromEntityReferenceWithTeamExpansion(
-      List<EntityReference> assignees) {
-    List<String> result = new ArrayList<>();
-
-    for (EntityReference assignee : assignees) {
-      if ("team".equals(assignee.getType())) {
-        try {
-          MessageParser.EntityLink teamLink =
-              new MessageParser.EntityLink("team", assignee.getFullyQualifiedName());
-          Team team = Entity.getEntity(teamLink, "users", Include.ALL);
-          if (team.getUsers() != null && !team.getUsers().isEmpty()) {
-            List<String> teamMembers = getEntityLinkStringFromEntityReference(team.getUsers());
-            result.addAll(teamMembers);
-          } else {
-            LOG.warn(
-                "Team {} has no users or users list is null", assignee.getFullyQualifiedName());
-          }
-        } catch (Exception e) {
-          LOG.error(
-              "Failed to expand team {}: {}", assignee.getFullyQualifiedName(), e.getMessage());
-        }
-      } else {
-        String userLink =
-            new MessageParser.EntityLink(assignee.getType(), assignee.getFullyQualifiedName())
-                .getLinkString();
-        result.add(userLink);
-      }
-    }
-
-    return result;
-  }
-
   private List<String> resolveTaskProvidedAssignees(
       DelegateExecution execution, String variableName) {
     Object rawValue = execution.getVariable(variableName);
@@ -459,7 +255,7 @@ public class SetApprovalAssigneesImpl implements JavaDelegate {
         return List.of();
       }
 
-      return getEntityLinkStringFromEntityReferenceWithTeamExpansion(references);
+      return ApprovalAssigneeRules.expandTeams(references);
     } catch (Exception exc) {
       LOG.warn(
           "Failed to resolve workflow-provided assignees from '{}': {}",
@@ -467,6 +263,33 @@ public class SetApprovalAssigneesImpl implements JavaDelegate {
           exc.getMessage());
       return List.of();
     }
+  }
+
+  /**
+   * A task workflow's start sets taskWorkflowManaged and taskEntityId. In an entity workflow an
+   * earlier approval step's CreateTask also leaves taskEntityId at process scope, so a task id whose
+   * task belongs to an entity-event workflow does not make this step a task workflow's: without
+   * this, a later step with nobody to ask opened a task instead of approving.
+   */
+  private static boolean isTaskWorkflowStep(DelegateExecution execution) {
+    final Object taskEntityId = execution.getVariable("taskEntityId");
+    return Boolean.TRUE.equals(execution.getVariable("taskWorkflowManaged"))
+        || (taskEntityId != null && !belongsToEntityEventWorkflow(taskEntityId.toString()));
+  }
+
+  private static boolean belongsToEntityEventWorkflow(String taskEntityId) {
+    boolean entityEventTask = false;
+    try {
+      final TaskRepository taskRepository =
+          (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+      final Task task =
+          taskRepository.get(null, UUID.fromString(taskEntityId), taskRepository.getFields(""));
+      entityEventTask =
+          TaskWorkflowLifecycleResolver.isEntityEventWorkflow(task.getWorkflowDefinitionId());
+    } catch (EntityNotFoundException | IllegalArgumentException exc) {
+      LOG.debug("Task '{}' not found; treating the step as a task workflow's", taskEntityId);
+    }
+    return entityEventTask;
   }
 
   private List<String> resolveCurrentTaskAssignees(DelegateExecution execution) {
@@ -480,77 +303,17 @@ public class SetApprovalAssigneesImpl implements JavaDelegate {
       Task task =
           taskRepository.get(
               null,
-              java.util.UUID.fromString(taskEntityId.toString()),
+              UUID.fromString(taskEntityId.toString()),
               taskRepository.getFields(TaskRepository.FIELD_ASSIGNEES));
       if (TaskWorkflowLifecycleResolver.isEntityEventWorkflow(task.getWorkflowDefinitionId())
           || task.getAssignees() == null
           || task.getAssignees().isEmpty()) {
         return List.of();
       }
-      return getEntityLinkStringFromEntityReferenceWithTeamExpansion(task.getAssignees());
+      return ApprovalAssigneeRules.expandTeams(task.getAssignees());
     } catch (Exception exc) {
       LOG.warn("Failed to resolve current task assignees from taskEntityId: {}", exc.getMessage());
       return List.of();
     }
-  }
-
-  private String getRelationshipFieldsForAssigneeResolution(
-      String entityType, boolean entitySupportsReviewers) {
-    if (!entitySupportsReviewers) {
-      return "owners";
-    }
-
-    return switch (entityType) {
-      case Entity.TAG -> "reviewers,owners,classification";
-      case Entity.GLOSSARY_TERM -> "reviewers,owners,parent,glossary";
-      default -> "reviewers,owners";
-    };
-  }
-
-  private List<EntityReference> resolveEffectiveReviewers(
-      String entityType, EntityInterface<?> entity) {
-    if (entity.getReviewers() != null && !entity.getReviewers().isEmpty()) {
-      return entity.getReviewers();
-    }
-
-    return switch (entityType) {
-      case Entity.GLOSSARY_TERM -> resolveGlossaryTermReviewers((GlossaryTerm) entity);
-      case Entity.TAG -> resolveTagReviewers((Tag) entity);
-      default -> List.of();
-    };
-  }
-
-  private List<EntityReference> resolveGlossaryTermReviewers(GlossaryTerm term) {
-    if (term.getParent() != null) {
-      GlossaryTerm parentTerm =
-          Entity.getEntity(
-              term.getParent().withType(Entity.GLOSSARY_TERM), "reviewers", Include.NON_DELETED);
-      if (parentTerm.getReviewers() != null && !parentTerm.getReviewers().isEmpty()) {
-        return parentTerm.getReviewers();
-      }
-    }
-
-    if (term.getGlossary() != null) {
-      Glossary glossary = Entity.getEntity(term.getGlossary(), "reviewers", Include.NON_DELETED);
-      if (glossary.getReviewers() != null && !glossary.getReviewers().isEmpty()) {
-        return glossary.getReviewers();
-      }
-    }
-
-    return List.of();
-  }
-
-  private List<EntityReference> resolveTagReviewers(Tag tag) {
-    if (tag.getClassification() == null) {
-      return List.of();
-    }
-
-    Classification classification =
-        Entity.getEntity(tag.getClassification(), "reviewers", Include.NON_DELETED);
-    if (classification.getReviewers() != null && !classification.getReviewers().isEmpty()) {
-      return classification.getReviewers();
-    }
-
-    return List.of();
   }
 }

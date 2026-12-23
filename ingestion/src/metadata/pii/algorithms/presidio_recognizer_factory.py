@@ -29,6 +29,7 @@ from metadata.generated.schema.type.patternRecognizer import PatternRecognizer
 from metadata.generated.schema.type.predefinedRecognizer import PredefinedRecognizer
 from metadata.generated.schema.type.recognizer import Recognizer
 from metadata.generated.schema.type.recognizers.regexFlags import RegexFlags
+from metadata.pii.algorithms.personal_date_recognizer import PersonalDateRecognizer
 from metadata.pii.algorithms.presidio_utils import (
     decorate_recognizer,
     enhance_using_context,
@@ -211,11 +212,24 @@ class PresidioRecognizerFactory:
     @staticmethod
     def _create_predefined_recognizer(
         config: PredefinedRecognizer,
-        recognizer: Recognizer,  # pyright: ignore[reportUnusedParameter]
+        recognizer: Recognizer,
     ) -> EntityRecognizer | None:
         """Create a custom recognizer with user-defined logic."""
         try:
-            predefined_class = getattr(predefined_recognizers, config.name.value)
+            if (
+                config.name.value == "PersonalDateRecognizer"
+                and config.supportedEntities
+                and [entity.value for entity in config.supportedEntities] != ["DATE_TIME"]
+            ):
+                logger.warning(
+                    "Skipping recognizer %s: PersonalDateRecognizer supports only DATE_TIME", recognizer.name.root
+                )
+                return None
+            predefined_class = (
+                PersonalDateRecognizer
+                if config.name.value == "PersonalDateRecognizer"
+                else getattr(predefined_recognizers, config.name.value)
+            )
         except AttributeError:
             logger.error(f"Recognizer {config.name} not found")
             return None

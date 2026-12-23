@@ -38,7 +38,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.ColumnsEntityInterface;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.entity.data.APIEndpoint;
+import org.openmetadata.schema.entity.data.Container;
+import org.openmetadata.schema.entity.data.DashboardDataModel;
+import org.openmetadata.schema.entity.data.MlModel;
+import org.openmetadata.schema.entity.data.Pipeline;
+import org.openmetadata.schema.entity.data.SearchIndex;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.data.Topic;
+import org.openmetadata.schema.entity.data.Worksheet;
 import org.openmetadata.schema.tests.DataQualityReport;
 import org.openmetadata.schema.tests.Datum;
 import org.openmetadata.schema.tests.type.DataQualityReportMetadata;
@@ -46,7 +54,12 @@ import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeSummaryMap;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Field;
+import org.openmetadata.schema.type.MlFeature;
+import org.openmetadata.schema.type.MlFeatureSource;
+import org.openmetadata.schema.type.SearchIndexField;
 import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.schema.type.Task;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.type.change.ChangeSummary;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -236,7 +249,8 @@ public final class SearchIndexUtils {
             target ->
                 target.equals(normalize.apply(type))
                     || ((target.equals(normalize.apply(GLOBAL_SEARCH_ALIAS))
-                            || target.equals(normalize.apply(DATA_ASSET_SEARCH_ALIAS)))
+                            || target.equals(normalize.apply(DATA_ASSET_SEARCH_ALIAS))
+                            || target.equals(normalize.apply(OntologyTermSearch.ALIAS)))
                         && mapping.getParentAliases() != null
                         && mapping.getParentAliases().stream()
                             .map(normalize)
@@ -1014,12 +1028,20 @@ public final class SearchIndexUtils {
   }
 
   private static String getPropertyTypeSafe(String entityType, String propertyName) {
+    return findPropertyType(entityType, propertyName).orElse("unknown");
+  }
+
+  /**
+   * The property's current type name, or empty when it is not defined. Empty is kept apart from any
+   * name because a user-created field type may itself be called "unknown".
+   */
+  public static Optional<String> findPropertyType(
+      final String entityType, final String propertyName) {
     try {
-      return TypeRegistry.getCustomPropertyType(entityType, propertyName);
-    } catch (Exception e) {
-      LOG.debug(
-          "Could not find property type for {}.{}, using 'unknown'", entityType, propertyName);
-      return "unknown";
+      return Optional.ofNullable(TypeRegistry.getCustomPropertyType(entityType, propertyName));
+    } catch (final Exception e) {
+      LOG.debug("Could not find property type for {}.{}", entityType, propertyName);
+      return Optional.empty();
     }
   }
 
@@ -1319,27 +1341,95 @@ public final class SearchIndexUtils {
   }
 
   /**
+   * The complete tag-FQN set search access control matches tag conditions against, mirroring each
+   * repository's canonical {@code getAllTags(entity)} across root and child structures (table/data
+   * model/container/worksheet columns, pipeline tasks, topic & API endpoint schema fields, ML model
+   * features & sources, and search index fields).
+   */
+  public static List<String> policyTagFqns(EntityInterface<?> entity) {
+    Set<String> fqns = new LinkedHashSet<>();
+    if (entity != null) {
+      addTagFqns(fqns, entity.getTags());
+      addNestedPolicyTagFqns(fqns, entity);
+    }
+    return List.copyOf(fqns);
+  }
+
+  /**
    * The tag FQNs search access control matches a tag condition on a table or its columns against:
    * every tag the table's own endpoints decide on.
    */
   public static List<String> policyTagFqns(Table table) {
-    // The tags TableRepository.allTags merges, collected by FQN alone: merging the labels
-    // themselves
-    // scans the merged list once per tag, which on a wide table is the cost of every column.
-    Set<String> fqns = new LinkedHashSet<>();
-    addTagFqns(fqns, table.getTags());
-    addColumnTagFqns(fqns, table.getColumns());
-    if (table.getDataModel() != null) {
-      addTagFqns(fqns, table.getDataModel().getTags());
-      addColumnTagFqns(fqns, table.getDataModel().getColumns());
+    return policyTagFqns((EntityInterface<?>) table);
+  }
+
+  private static void addNestedPolicyTagFqns(Set<String> fqns, EntityInterface<?> entity) {
+    switch (entity) {
+      case Table table -> {
+        addColumnTagFqns(fqns, table.getColumns());
+        if (table.getDataModel() != null) {
+          addTagFqns(fqns, table.getDataModel().getTags());
+          addColumnTagFqns(fqns, table.getDataModel().getColumns());
+        }
+      }
+      case Pipeline pipeline -> {
+        for (Task task : listOrEmpty(pipeline.getTasks())) {
+          addTagFqns(fqns, task.getTags());
+        }
+      }
+      case Topic topic -> {
+        if (topic.getMessageSchema() != null) {
+          addFieldTagFqns(fqns, topic.getMessageSchema().getSchemaFields());
+        }
+      }
+      case Container container -> {
+        if (container.getDataModel() != null) {
+          addColumnTagFqns(fqns, container.getDataModel().getColumns());
+        }
+      }
+      case DashboardDataModel model -> addColumnTagFqns(fqns, model.getColumns());
+      case MlModel mlModel -> {
+        for (MlFeature feature : listOrEmpty(mlModel.getMlFeatures())) {
+          addTagFqns(fqns, feature.getTags());
+          for (MlFeatureSource source : listOrEmpty(feature.getFeatureSources())) {
+            addTagFqns(fqns, source.getTags());
+          }
+        }
+      }
+      case SearchIndex searchIndex -> addSearchIndexFieldTagFqns(fqns, searchIndex.getFields());
+      case APIEndpoint endpoint -> {
+        if (endpoint.getResponseSchema() != null) {
+          addFieldTagFqns(fqns, endpoint.getResponseSchema().getSchemaFields());
+        }
+        if (endpoint.getRequestSchema() != null) {
+          addFieldTagFqns(fqns, endpoint.getRequestSchema().getSchemaFields());
+        }
+      }
+      case Worksheet worksheet -> addColumnTagFqns(fqns, worksheet.getColumns());
+      default -> {
+        // Entity types without child tag containers carry all policy tags on entity.getTags().
+      }
     }
-    return List.copyOf(fqns);
   }
 
   private static void addColumnTagFqns(Set<String> fqns, List<Column> columns) {
     for (Column column : listOrEmpty(columns)) {
       addTagFqns(fqns, column.getTags());
       addColumnTagFqns(fqns, column.getChildren());
+    }
+  }
+
+  private static void addFieldTagFqns(Set<String> fqns, List<Field> fields) {
+    for (Field field : listOrEmpty(fields)) {
+      addTagFqns(fqns, field.getTags());
+      addFieldTagFqns(fqns, field.getChildren());
+    }
+  }
+
+  private static void addSearchIndexFieldTagFqns(Set<String> fqns, List<SearchIndexField> fields) {
+    for (SearchIndexField field : listOrEmpty(fields)) {
+      addTagFqns(fqns, field.getTags());
+      addSearchIndexFieldTagFqns(fqns, field.getChildren());
     }
   }
 

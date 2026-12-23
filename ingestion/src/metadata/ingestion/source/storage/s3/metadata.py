@@ -11,12 +11,12 @@
 """S3 object store extraction metadata"""
 
 import json
-import secrets
 import traceback
 from collections.abc import Iterable
 from copy import deepcopy
 from datetime import datetime, timedelta
 from enum import Enum
+from urllib.parse import quote, urlparse
 
 from pydantic import ValidationError
 
@@ -69,11 +69,12 @@ from metadata.readers.archive import (
     open_archive_reader,
 )
 from metadata.readers.dataframe.reader_factory import SupportedTypes
-from metadata.readers.file.base import ReadException
+from metadata.readers.file.base import FileMissingException, ReadException
 from metadata.readers.file.config_source_factory import get_reader
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_container
 from metadata.utils.logger import ingestion_logger
+from metadata.utils.path_pattern import pick_sample_keys, sample_key_candidates
 from metadata.utils.s3_utils import list_s3_objects
 from metadata.utils.schema_inference import InferenceReport
 from metadata.utils.storage_utils import COLD_STORAGE_CLASSES, is_excluded_artifact
@@ -88,6 +89,11 @@ WILD_CARD = "*"
 class S3Metric(Enum):
     NUMBER_OF_OBJECTS = "NumberOfObjects"
     BUCKET_SIZE_BYTES = "BucketSizeBytes"
+
+
+def _is_aws_endpoint(endpoint_url: str) -> bool:
+    hostname = urlparse(endpoint_url).hostname or ""
+    return hostname.endswith(".amazonaws.com")
 
 
 class S3Source(StorageServiceSource):
@@ -160,6 +166,7 @@ class S3Source(StorageServiceSource):
                 self._unstructured_container_cache.clear()
 
             except ValidationError as err:
+                self._listing_incomplete = True
                 self.status.failed(
                     StackTraceError(
                         name=bucket_response.name,
@@ -168,6 +175,7 @@ class S3Source(StorageServiceSource):
                     )
                 )
             except Exception as err:
+                self._listing_incomplete = True
                 self.status.failed(
                     StackTraceError(
                         name=bucket_response.name,
@@ -367,13 +375,12 @@ class S3Source(StorageServiceSource):
         if not metadata_entry.structureFormat:
             return None
 
-        sample_key = self._get_sample_file_path(bucket_name=bucket_name, metadata_entry=metadata_entry)
-        # if we have a sample file to fetch a schema from
-        if sample_key:
+        sample_keys = self._get_sample_file_paths(bucket_name=bucket_name, metadata_entry=metadata_entry)
+        if sample_keys:
             try:
-                columns = self._get_columns(
+                columns = self._get_columns_from_samples(
                     container_name=bucket_name,
-                    sample_key=sample_key,
+                    sample_keys=sample_keys,
                     metadata_entry=metadata_entry,
                     config_source=S3Config(securityConfig=self.service_connection.awsConfig),
                     client=self.s3_client,
@@ -382,8 +389,8 @@ class S3Source(StorageServiceSource):
             except Exception as err:
                 self.status.failed(
                     error=StackTraceError(
-                        name=f"{bucket_name}/{sample_key}",
-                        error=f"Error extracting columns from [{bucket_name}/{sample_key}] due to: [{err}]",
+                        name=f"{bucket_name}/{metadata_entry.dataPath}",
+                        error=f"Error extracting columns from [{bucket_name}] files {sample_keys} due to: [{err}]",
                         stackTrace=traceback.format_exc(),
                     )
                 )
@@ -439,10 +446,20 @@ class S3Source(StorageServiceSource):
                     if structured_container:
                         yield structured_container
         except Exception as err:
-            logger.warning(
-                f"Error while generating structured containers by depth for {metadata_entry.dataPath} - {err}"
+            # Surface the error on the workflow status (e.g. AccessDenied from
+            # list_s3_objects) instead of silently logging it, so a partial or
+            # empty listing is reported as a failure rather than success.
+            # Mark the listing incomplete so container deletion is skipped:
+            # the source state is missing every container we could not list,
+            # and deleting against it would drop live containers.
+            self._listing_incomplete = True
+            self.status.failed(
+                StackTraceError(
+                    name=metadata_entry.dataPath,
+                    error=f"Error while generating structured containers by depth for {metadata_entry.dataPath} - {err}",
+                    stackTrace=traceback.format_exc(),
+                )
             )
-            logger.debug(traceback.format_exc())
 
     def _generate_structured_containers(
         self,
@@ -664,8 +681,9 @@ class S3Source(StorageServiceSource):
                 else:
                     results.append(S3BucketResponse.model_validate(bucket))
         except Exception as err:
+            self._listing_incomplete = True
             logger.debug(traceback.format_exc())
-            logger.error(f"Failed to fetch buckets list - {err}")
+            logger.error("Failed to fetch buckets list - %s", err)
         return results
 
     def _fetch_metric(self, bucket_name: str, metric: S3Metric) -> float:
@@ -745,10 +763,10 @@ class S3Source(StorageServiceSource):
 
         return full_path
 
-    def _get_sample_file_path(self, bucket_name: str, metadata_entry: MetadataEntry) -> str | None:
+    def _get_sample_file_paths(self, bucket_name: str, metadata_entry: MetadataEntry) -> list[str]:
         """
-        Given a bucket and a metadata entry, returns the full path key to a
-        file which can then be used to infer schema, or None if no suitable
+        Given a bucket and a metadata entry, returns a few random non-empty
+        file keys to infer the schema from, or an empty list if no suitable
         file exists.
 
         Spark/Delta artifacts (``_SUCCESS``, ``_SUCCESS.crc``,
@@ -763,7 +781,7 @@ class S3Source(StorageServiceSource):
         """
         prefix = self._get_sample_file_prefix(metadata_entry=metadata_entry)
         if not prefix:
-            return None
+            return []
 
         # this will look only in the first 1000 files under that path
         # (default for list_objects_v2). Pagination would incur unwanted costs.
@@ -774,91 +792,68 @@ class S3Source(StorageServiceSource):
                 for entry in response.get(S3_CLIENT_ROOT_RESPONSE, []) or []
                 if entry
                 and entry.get("Key")
+                and entry.get("Size") != 0
                 and not entry.get("Key").endswith("/")
                 and not is_excluded_artifact(entry.get("Key"))
             ]
-            # Prefer files that match the requested structureFormat
-            # extension when one is set; fall back to any remaining file
-            # if none match (some tables write parquet with uncommon
-            # extensions like .pq / .parq).
-            fmt = (metadata_entry.structureFormat or "").strip().lower()
-            if fmt:
-                preferred = [k for k in all_keys if k.lower().endswith("." + fmt)]
-                candidate_keys = preferred or all_keys
-            else:
-                candidate_keys = all_keys
+            candidate_keys = sample_key_candidates(all_keys, metadata_entry.structureFormat)
 
             if candidate_keys:
-                result_key = secrets.choice(candidate_keys)
-                logger.info(f"File {result_key} was picked to infer data structure from.")
-                return result_key
-            logger.warning(f"No sample files found in {prefix} with {metadata_entry.structureFormat} extension")
-            return None  # noqa: TRY300
+                result_keys = pick_sample_keys(candidate_keys)
+                logger.info("Files %s were picked to infer data structure from.", result_keys)
+                return result_keys
+            logger.warning("No sample files found in %s with %s extension", prefix, metadata_entry.structureFormat)
+            return []  # noqa: TRY300
         except Exception:
             logger.debug(traceback.format_exc())
-            logger.warning(f"Error when trying to list objects in S3 bucket {bucket_name} at prefix {prefix}")
-            return None
+            self._listing_incomplete = True
+            logger.warning("Error when trying to list objects in S3 bucket %s at prefix %s", bucket_name, prefix)
+            return []
 
     def get_aws_bucket_region(self, bucket_name: str) -> str:
         """
         Method to fetch the bucket region
         """
-        region = None
         try:
             region_resp = self.s3_client.get_bucket_location(Bucket=bucket_name)
-            region = region_resp.get("LocationConstraint")
+            # AWS reports buckets in us-east-1 with a null LocationConstraint
+            return region_resp.get("LocationConstraint") or "us-east-1"
         except Exception:
             logger.debug(traceback.format_exc())
             logger.error(f"Unable to get the region for bucket: {bucket_name}")
-        return region or self.service_connection.awsConfig.awsRegion
+        return self.service_connection.awsConfig.awsRegion
 
     def _get_bucket_source_url(self, bucket_name: str) -> str | None:
+        return self._get_object_source_url(bucket_name=bucket_name)
+
+    def _get_object_source_url(self, bucket_name: str, prefix: str | None = None) -> str | None:
         """
-        Method to get the source url of s3 bucket
-        """
-        try:
-            # Check if custom console endpoint URL is configured (for external S3-compatible storage)
-            console_endpoint_url = getattr(self.service_connection, "consoleEndpointURL", None)
+        Link to the bucket (or prefix) in the storage provider's web console.
 
-            # If no custom console endpoint, use AWS S3 console with region
-            if not console_endpoint_url:
-                region = self.get_aws_bucket_region(bucket_name=bucket_name)
-                return f"https://s3.console.aws.amazon.com/s3/buckets/{bucket_name}?region={region}&tab=objects"
-
-            # For external S3-compatible storage, user provides the full base path
-            # (e.g., http://localhost:9001/browser/ for MinIO)
-            # We just append the bucket name
-            base_url = str(console_endpoint_url).rstrip("/")
-            return f"{base_url}/{bucket_name}/"  # noqa: TRY300
-
-        except Exception as exc:
-            logger.debug(traceback.format_exc())
-            logger.error(f"Unable to get source url: {exc}")
-        return None
-
-    def _get_object_source_url(self, bucket_name: str, prefix: str) -> str | None:
-        """
-        Method to get the source url of s3 bucket
+        S3-compatible services get `{consoleEndpointURL}/{bucket}/{prefix}/`. When such a
+        service is configured through a non-AWS `endPointURL` without a console URL there
+        is no console to link to, so no URL is generated rather than a dead AWS console
+        link. Alternate AWS endpoints (PrivateLink, FIPS) still get the AWS console.
         """
         try:
-            # Check if custom console endpoint URL is configured (for external S3-compatible storage)
-            console_endpoint_url = getattr(self.service_connection, "consoleEndpointURL", None)
+            console_endpoint_url = self.service_connection.consoleEndpointURL
+            encoded_prefix = quote(prefix) if prefix else None
 
-            # If no custom console endpoint, use AWS S3 console with region
-            if not console_endpoint_url:
-                region = self.get_aws_bucket_region(bucket_name=bucket_name)
-                return (
-                    f"https://s3.console.aws.amazon.com/s3/buckets/{bucket_name}"
-                    f"?region={region}&prefix={prefix}/"
-                    f"&showversions=false"
-                )
+            if console_endpoint_url:
+                base_url = str(console_endpoint_url).rstrip("/")
+                if encoded_prefix:
+                    return f"{base_url}/{bucket_name}/{encoded_prefix}/"
+                return f"{base_url}/{bucket_name}/"
 
-            # For external S3-compatible storage, user provides the full base path
-            # (e.g., http://localhost:9001/browser/ for MinIO)
-            # We just append the bucket name and prefix
-            base_url = str(console_endpoint_url).rstrip("/")
-            return f"{base_url}/{bucket_name}/{prefix}/"  # noqa: TRY300
+            endpoint_url = self.service_connection.awsConfig.endPointURL
+            if endpoint_url and not _is_aws_endpoint(str(endpoint_url)):
+                return None
 
+            region = self.get_aws_bucket_region(bucket_name=bucket_name)
+            base_url = f"https://s3.console.aws.amazon.com/s3/buckets/{bucket_name}?region={region}"
+            if encoded_prefix:
+                return f"{base_url}&prefix={encoded_prefix}/&showversions=false"
+            return f"{base_url}&tab=objects"  # noqa: TRY300
         except Exception as exc:
             logger.debug(traceback.format_exc())
             logger.error(f"Unable to get source url: {exc}")
@@ -888,10 +883,17 @@ class S3Source(StorageServiceSource):
                 bucket_name=bucket_name,
                 verbose=False,
             )
-        except ReadException:
+        except FileMissingException:
             logger.info(
                 f"No manifest file found at {manifest_uri} — falling back to "
                 f"defaultManifest / global manifest if configured."
+            )
+            return None
+        except ReadException as exc:
+            # The manifest may exist and list containers earlier runs ingested; deleting them now would be wrong
+            self._listing_incomplete = True
+            logger.warning(
+                "Could not read bucket manifest %s, skipping container deletion for this run - %s", manifest_uri, exc
             )
             return None
 
@@ -904,6 +906,7 @@ class S3Source(StorageServiceSource):
                 f"This bucket will use the defaultManifest fallback if one is "
                 f"configured; otherwise no nested containers will be ingested."
             )
+            self._listing_incomplete = True
             logger.warning(msg)
             self.status.warning(bucket_name, msg)
             return None
@@ -917,12 +920,14 @@ class S3Source(StorageServiceSource):
                 f"fallback if one is configured; otherwise no nested "
                 f"containers will be ingested."
             )
+            self._listing_incomplete = True
             logger.warning(msg)
             self.status.warning(bucket_name, msg)
             return None
         except Exception as exc:  # pragma: no cover — defensive
             logger.debug(traceback.format_exc())
             msg = f"Unexpected error loading manifest {manifest_uri}: {exc}"
+            self._listing_incomplete = True
             logger.warning(msg)
             self.status.warning(bucket_name, msg)
             return None

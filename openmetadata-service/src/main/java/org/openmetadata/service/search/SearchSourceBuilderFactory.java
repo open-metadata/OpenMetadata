@@ -2,15 +2,20 @@ package org.openmetadata.service.search;
 
 import static org.openmetadata.service.search.SearchUtils.isDataAssetIndex;
 import static org.openmetadata.service.search.SearchUtils.isDataQualityIndex;
+import static org.openmetadata.service.search.SearchUtils.isOntologyIndex;
 import static org.openmetadata.service.search.SearchUtils.isServiceIndex;
 import static org.openmetadata.service.search.SearchUtils.isTimeSeriesIndex;
 import static org.openmetadata.service.search.SearchUtils.mapEntityTypesToIndexNames;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.openmetadata.schema.api.search.AssetTypeConfiguration;
+import org.openmetadata.schema.api.search.FieldBoost;
 import org.openmetadata.schema.api.search.SearchSettings;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 
 /**
@@ -23,6 +28,13 @@ import org.openmetadata.service.Entity;
  * <F> The FunctionScoreQueryBuilder type
  */
 public interface SearchSourceBuilderFactory<S, Q, H, F> {
+  Set<String> REGISTRY_ASSET_TYPES =
+      Set.of(
+          Entity.AI_APPLICATION,
+          Entity.AI_SKILL,
+          Entity.LLM_MODEL,
+          Entity.MCP_SERVER,
+          Entity.PROMPT_TEMPLATE);
   Set<String> FUZZY_FIELDS =
       Set.of(
           "name",
@@ -81,7 +93,7 @@ public interface SearchSourceBuilderFactory<S, Q, H, F> {
       return buildDataQualitySearchBuilderV2(indexName, searchQuery, fromOffset, size);
     }
 
-    if (isDataAssetIndex(indexName)) {
+    if (isDataAssetIndex(indexName) || isOntologyIndex(indexName)) {
       return buildDataAssetSearchBuilderV2(
           indexName, searchQuery, fromOffset, size, includeExplain, includeAggregations);
     }
@@ -98,9 +110,46 @@ public interface SearchSourceBuilderFactory<S, Q, H, F> {
           "user",
           "team_search_index",
           "team" -> buildUserOrTeamSearchBuilderV2(searchQuery, fromOffset, size);
-      default -> buildAggregateSearchBuilderV2(searchQuery, fromOffset, size, includeAggregations);
+      default -> buildMultiIndexSearchBuilder(
+          indexName, searchQuery, fromOffset, size, includeExplain, includeAggregations);
     };
   }
+
+  default S buildMultiIndexSearchBuilder(
+      String indexName,
+      String query,
+      int from,
+      int size,
+      boolean explain,
+      boolean includeAggregations) {
+    List<String> types = List.of();
+    if (indexName.contains(",")) {
+      final var repository = Entity.getSearchRepository();
+      types =
+          Arrays.stream(indexName.split(","))
+              .map(String::trim)
+              .map(repository::getIndexNameWithoutAlias)
+              .map(SearchUtils::mapEntityTypesToIndexNames)
+              .distinct()
+              .toList();
+    }
+    return !types.isEmpty() && REGISTRY_ASSET_TYPES.containsAll(types)
+        ? buildRegistrySearchBuilder(
+            new RegistrySearchRequest(
+                types, query, new SearchPage(from, size), explain, includeAggregations))
+        : buildAggregateSearchBuilderV2(query, from, size, includeAggregations);
+  }
+
+  record SearchPage(int from, int size) {}
+
+  record RegistrySearchRequest(
+      List<String> types,
+      String query,
+      SearchPage page,
+      boolean explain,
+      boolean includeAggregations) {}
+
+  S buildRegistrySearchBuilder(RegistrySearchRequest request);
 
   S buildServiceSearchBuilderV2(String query, int from, int size);
 
@@ -177,11 +226,44 @@ public interface SearchSourceBuilderFactory<S, Q, H, F> {
 
   default AssetTypeConfiguration findAssetTypeConfig(
       String indexName, SearchSettings searchSettings) {
-    String assetType = mapEntityTypesToIndexNames(indexName);
+    return assetTypeConfiguration(indexName, searchSettings);
+  }
+
+  /**
+   * The asset type configuration of {@code searchSettings} that applies to {@code indexName}, or the
+   * default configuration when no asset type matches. Needs no engine factory, so callers that hold
+   * none can use it.
+   */
+  static AssetTypeConfiguration assetTypeConfiguration(
+      String indexName, SearchSettings searchSettings) {
+    final var repository = Entity.getSearchRepository();
+    final String index =
+        repository == null ? indexName : repository.getIndexNameWithoutAlias(indexName);
+    final boolean ontology = isOntologyIndex(index);
+    final String assetType = mapEntityTypesToIndexNames(ontology ? index : indexName);
     return searchSettings.getAssetTypeConfigurations().stream()
         .filter(config -> config.getAssetType().equals(assetType))
         .findFirst()
-        .orElse(searchSettings.getDefaultConfiguration());
+        .orElseGet(
+            () ->
+                ontology
+                    ? ontologySearchConfiguration(searchSettings.getDefaultConfiguration())
+                    : searchSettings.getDefaultConfiguration());
+  }
+
+  private static AssetTypeConfiguration ontologySearchConfiguration(
+      AssetTypeConfiguration defaults) {
+    final var config = JsonUtils.deepCopy(defaults, AssetTypeConfiguration.class);
+    final var fields = new ArrayList<>(config.getSearchFields());
+    for (var field : List.of("synonyms", "domainLabels", "rangeLabels")) {
+      fields.add(
+          new FieldBoost()
+              .withField(field)
+              .withBoost(2.0)
+              .withMatchType(FieldBoost.MatchType.STANDARD));
+    }
+    // Derive the default ranking stages from the ontology fields.
+    return config.withSearchFields(fields).withRanking(null);
   }
 
   /**

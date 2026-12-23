@@ -86,22 +86,20 @@ def return_azure_storage_options(config_source: AzureConfig, client: Any = None)
     `account_name` is omitted here because callers instantiating
     `AzureBlobFileSystem(account_name=..., **storage_options)` pass it explicitly.
     `client` is the connection's BlobServiceClient; its token cache is reused for every read.
+    On the commercial cloud adlfs resolves authentication itself when the service principal
+    is incomplete, so nothing is forwarded.
     """
     connection_args = config_source.securityConfig
     if connection_args is None:
-        raise ValueError("Azure securityConfig is required")
+        return {}
 
     account_name = AzureClient.validate_resource_name(connection_args.accountName, "Account Name")
     endpoint_suffix = AzureClient.resolve_endpoint_suffix(connection_args.endpointSuffix)
     authority = AzureClient.resolve_authority(endpoint_suffix, connection_args.authority)
 
-    if (
-        endpoint_suffix == AzureClient.DEFAULT_ENDPOINT_SUFFIX
-        and authority is None
-        and connection_args.tenantId
-        and connection_args.clientId
-        and connection_args.clientSecret
-    ):
+    if endpoint_suffix == AzureClient.DEFAULT_ENDPOINT_SUFFIX and authority is None:
+        if not (connection_args.tenantId and connection_args.clientId and connection_args.clientSecret):
+            return {}
         return {
             "tenant_id": connection_args.tenantId,
             "client_id": connection_args.clientId,

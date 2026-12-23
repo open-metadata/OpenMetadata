@@ -66,6 +66,7 @@ import {
   getActivityChange,
   getActivityEventLabel,
   getActivityKindType,
+  getActivityLookbackDays,
   getFeedSortTimestamp,
   getInboxDateRange,
   getInboxTabBadge,
@@ -74,6 +75,7 @@ import {
   isTaskOpen,
   pairFieldChanges,
   parseActivityFilter,
+  parseActivityValues,
   sendReaction,
 } from './inbox.utils';
 
@@ -633,5 +635,39 @@ describe('inbox.utils', () => {
 
       expect(pairFieldChanges([created])).toEqual([created]);
     });
+  });
+
+  // `getCurrentMillis` is mocked to 0 here, so a start is that far in the past.
+  describe('getActivityLookbackDays', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+
+    // A 30-day window starts at midnight 30 days ago: a 30-day look-back from
+    // mid-afternoon stops short of it.
+    it("reaches back to the window's first midnight", () => {
+      expect(getActivityLookbackDays(-(30 * DAY + 15 * 60 * 60 * 1000))).toBe(
+        31
+      );
+    });
+
+    it('asks for at least a day', () => {
+      expect(getActivityLookbackDays(0)).toBe(1);
+    });
+
+    it("holds to the endpoints' 90-day cap", () => {
+      expect(getActivityLookbackDays(-365 * DAY)).toBe(90);
+    });
+  });
+});
+
+describe('parseActivityValues', () => {
+  it.each([
+    ['nothing', undefined, []],
+    ['an empty string', '', []],
+    ['null', 'null', []],
+    ['a single value', '{"id":"a"}', [{ id: 'a' }]],
+    ['a list', '[{"id":"a"},{"id":"b"}]', [{ id: 'a' }, { id: 'b' }]],
+    ['JSON truncated by the server', '[{"id":"a"},{"id', undefined],
+  ])('reads %s', (_, value, expected) => {
+    expect(parseActivityValues<{ id: string }>(value)).toEqual(expected);
   });
 });

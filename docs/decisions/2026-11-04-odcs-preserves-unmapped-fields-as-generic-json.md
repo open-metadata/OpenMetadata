@@ -1,7 +1,7 @@
 # ODCS preserves unmapped fields as generic JSON
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-04 (initial), v2 2026-11-06 (quality-rule baselines)
+- **Revisions:** v1 2026-11-04 (initial), v2 2026-11-06 (quality-rule baselines), v3 2026-12-07 (root `domain` and `dataProduct` are export-owned)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `ODCSGenericPreservationTest`, `DataContractResourceIT`
 - **Related:** [#33493](https://github.com/open-metadata/OpenMetadata/issues/33493), ADR:2026-11-03-odcs-io-follows-the-published-v3-1-0-schema
@@ -67,3 +67,9 @@ Future unmapped metadata can survive import/export without adding generated stor
 Operational meaning is still controlled by native mappings and authorization. Serialization uses
 JSON trees at the export boundary so unknown fields are not reparsed through an older typed model.
 YAML comments, anchors and formatting are not retained, since preservation starts after parsing.
+
+## Amendment v3
+
+Root `domain` and `dataProduct` are no longer preserved: the export writes them from the governed
+asset (ADR:2026-12-07-odcs-export-takes-data-product-and-domain-from-the-governed-asset), so an
+import does not store them and an export ignores values stored before this change.

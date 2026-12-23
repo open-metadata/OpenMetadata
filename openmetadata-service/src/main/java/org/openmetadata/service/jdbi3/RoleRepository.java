@@ -248,7 +248,7 @@ public class RoleRepository extends EntityRepository<Role> {
   }
 
   @Override
-  protected void preDelete(Role entity, String deletedBy) {
+  protected void preDelete(Role entity, String deletedBy, boolean hardDelete) {
     if (FALSE.equals(entity.getAllowDelete())) {
       throw new IllegalArgumentException(
           CatalogExceptionMessage.systemEntityDeleteNotAllowed(entity.getName(), Entity.ROLE));
@@ -286,6 +286,9 @@ public class RoleRepository extends EntityRepository<Role> {
     @Transaction
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      restrictSystemProviderChange(updated::setProvider);
+      restrictAllowDeleteChange(
+          original.getAllowDelete(), updated.getAllowDelete(), updated::setAllowDelete);
       compareAndUpdate(
           "policies",
           () -> {

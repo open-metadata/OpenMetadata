@@ -43,3 +43,16 @@ export const TEST_CASE_STATUS_CHART_STATUS: Partial<
   [TestCaseStatus.Failed]: 'failed',
   [TestCaseStatus.Aborted]: 'warning',
 };
+
+/** Ringed status-icon look shared by the DQ statistic and status-chart widgets. */
+export const STATUS_ICON_CLASS =
+  'tw:size-10 tw:shrink-0 tw:rounded-full tw:border-6 tw:p-1.5 tw:*:size-5';
+
+export const STATUS_ICON_COLOR_CLASS: Record<string, string> = {
+  success:
+    'tw:border-utility-success-50 tw:bg-utility-success-100 tw:text-utility-success-700',
+  failed:
+    'tw:border-utility-error-50 tw:bg-utility-error-100 tw:text-utility-error-700',
+  aborted:
+    'tw:border-utility-warning-50 tw:bg-utility-warning-100 tw:text-utility-warning-600',
+};

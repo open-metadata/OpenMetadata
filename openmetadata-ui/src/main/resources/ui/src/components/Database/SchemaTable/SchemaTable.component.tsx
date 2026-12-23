@@ -48,6 +48,7 @@ import {
 import {
   COLUMN_CONSTRAINT_TYPE_OPTIONS,
   HIGHLIGHTED_ROW_SELECTOR,
+  MISSING_DESCRIPTION_FILTER_VALUE,
   TABLE_SCROLL_VALUE,
 } from '../../../constants/Table.constants';
 import {
@@ -62,19 +63,17 @@ import {
   Constraint,
   Table as TableType,
 } from '../../../generated/entity/data/table';
-import { Type } from '../../../generated/entity/type';
 import { TestSummary } from '../../../generated/tests/testCase';
-import { CustomProperty } from '../../../generated/type/customProperty';
 import { TagSource } from '../../../generated/type/schema';
 import { TagLabel } from '../../../generated/type/tagLabel';
 import { usePaging } from '../../../hooks/paging/usePaging';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import { useEntityTypeCustomProperties } from '../../../hooks/useEntityTypeCustomProperties';
 import { useFqn } from '../../../hooks/useFqn';
 import { useFqnDeepLink } from '../../../hooks/useFqnDeepLink';
 import { useSub } from '../../../hooks/usePubSub';
 import { useScrollToElement } from '../../../hooks/useScrollToElement';
 import { useTableFilters } from '../../../hooks/useTableFilters';
-import { getTypeByFQN } from '../../../rest/metadataTypeAPI';
 import {
   getTableColumnsByFQN,
   searchTableColumnsByFQN,
@@ -85,20 +84,25 @@ import { Suggestion, SuggestionType } from '../../../types/taskSuggestion';
 import { getLayoutGutter } from '../../../utils/common/layout.utils';
 import { getBulkEditButton } from '../../../utils/EntityBulkEdit/EntityBulkEditUtils';
 import { getFrequentlyJoinedColumns } from '../../../utils/EntityColumnUtils';
-import { getEntityName } from '../../../utils/EntityNameUtils';
+import {
+  getColumnDisplayName,
+  getEntityName,
+  getReadableColumnName,
+} from '../../../utils/EntityNameUtils';
 import { getEntityBulkEditPath } from '../../../utils/EntityPureUtils';
 import {
   highlightSearchArrayElement,
   highlightSearchText,
   renderHighlightedText,
 } from '../../../utils/EntitySearchUtils';
+import { toChildFieldSortBy } from '../../../utils/EntitySortUtils';
 import { getEntityColumnFQN } from '../../../utils/FeedUtilsPure';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getEntityDetailsUrl } from '../../../utils/RouterUtils';
 import { columnFilterIcon } from '../../../utils/TableColumn.util';
 import {
   findColumnByEntityLink,
-  getCustomPropertyColumnKey,
+  getColumnPageForFqn,
   getExpandAllKeysToDepth,
   getHighlightedRowClassName,
   pruneEmptyChildren,
@@ -128,8 +132,13 @@ import { EntityName } from '../../Modals/EntityNameModal/EntityNameModal.interfa
 import { ColumnFilter } from '../ColumnFilter/ColumnFilter.component';
 import TableDescription from '../TableDescription/TableDescription.component';
 import TableTags from '../TableTags/TableTags.component';
-import { ColumnCustomPropertyCell } from './ColumnCustomPropertyCell';
+import { getCustomPropertyColumns } from './ColumnCustomPropertyCell.utils';
 import { TableCellRendered } from './SchemaTable.interface';
+import {
+  getColumnFilterParams,
+  getLastPage,
+  SchemaColumnFilter,
+} from './SchemaTable.utils';
 const ModalWithMarkdownEditor = withSuspenseFallback(
   lazy(() =>
     import('../../Modals/ModalWithMarkdownEditor/ModalWithMarkdownEditor').then(
@@ -157,10 +166,12 @@ const SchemaTable = () => {
       : 'name'
   );
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
-  const [activeTagFilter, setActiveTagFilter] = useState<{
-    tags: string[];
-    glossaryTerms: string[];
-  }>({ tags: [], glossaryTerms: [] });
+  const [activeColumnFilter, setActiveColumnFilter] =
+    useState<SchemaColumnFilter>({
+      tags: [],
+      glossaryTerms: [],
+      missingDescription: false,
+    });
 
   const {
     currentPage,
@@ -178,12 +189,18 @@ const SchemaTable = () => {
 
   const searchText = filters.columnSearch ?? '';
 
-  const tagsParam = activeTagFilter.tags.join(',');
-  const glossaryTermsParam = activeTagFilter.glossaryTerms.join(',');
-  const hasTagFilter = Boolean(tagsParam || glossaryTermsParam);
+  const columnFilterParams = useMemo(
+    () => getColumnFilterParams(activeColumnFilter),
+    [activeColumnFilter]
+  );
+  const hasColumnFilter = !isEmpty(columnFilterParams);
 
   // Pagination state for columns
   const [tableColumns, setTableColumns] = useState<Column[]>([]);
+  // Searching also resets to page 1, which can start a plain list fetch next
+  // to the search; only the latest request may set the rows, or a slower
+  // earlier response replaces the newer one.
+  const latestColumnsRequest = useRef(0);
   const [columnsLoading, setColumnsLoading] = useState(true); // Start with loading state
   const [hasInitialLoad, setHasInitialLoad] = useState(false);
   const {
@@ -196,7 +213,6 @@ const SchemaTable = () => {
   const [editConstraint, setEditConstraint] = useState<
     Constraint | undefined
   >();
-  const [columnTypeDetail, setColumnTypeDetail] = useState<Type>();
 
   const {
     permissions: tablePermissions,
@@ -264,35 +280,16 @@ const SchemaTable = () => {
     [tablePermissions, deleted]
   );
 
+  const { customProperties, error: entityTypeDetailError } =
+    useEntityTypeCustomProperties(
+      canViewCustomFields ? ENTITY_PATH.column : undefined
+    );
+
   useEffect(() => {
-    if (!canViewCustomFields) {
-      setColumnTypeDetail(undefined);
-
-      return;
+    if (entityTypeDetailError) {
+      showErrorToast(entityTypeDetailError as AxiosError);
     }
-
-    let cancelled = false;
-
-    const fetchColumnTypeDetail = async () => {
-      try {
-        const res = await getTypeByFQN(ENTITY_PATH.column);
-        if (!cancelled) {
-          setColumnTypeDetail(res);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setColumnTypeDetail(undefined);
-          showErrorToast(error as AxiosError);
-        }
-      }
-    };
-
-    void fetchColumnTypeDetail();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [canViewCustomFields]);
+  }, [entityTypeDetailError]);
 
   const searchTableColumns = useCallback(
     async (
@@ -309,6 +306,8 @@ const SchemaTable = () => {
         return;
       }
 
+      const request = ++latestColumnsRequest.current;
+      const isLatest = () => request === latestColumnsRequest.current;
       setColumnsLoading(true);
       try {
         const offset = (page - 1) * pageSize;
@@ -320,15 +319,25 @@ const SchemaTable = () => {
           limit: pageSize,
           offset: offset,
           fields: 'tags,customMetrics,extension',
-          sortBy: sortByParam,
+          sortBy: toChildFieldSortBy(sortByParam),
           sortOrder: sortOrderParam,
-          ...(tagsParam ? { tags: tagsParam } : {}),
-          ...(glossaryTermsParam ? { glossaryTerms: glossaryTermsParam } : {}),
+          ...columnFilterParams,
         });
+        if (!isLatest()) {
+          return;
+        }
 
         setTableColumns(pruneEmptyChildren(response.data) || []);
         handlePagingChange(response.paging);
+        // A refetch after the matches shrank (e.g. the last ones were just
+        // described) can land past the end: show the new last page instead.
+        if (isEmpty(response.data) && page > 1) {
+          handlePageChange(getLastPage(response.paging.total, pageSize));
+        }
       } catch {
+        if (!isLatest()) {
+          return;
+        }
         setTableColumns([]);
         handlePagingChange({
           offset: 1,
@@ -336,17 +345,19 @@ const SchemaTable = () => {
           total: 0,
         });
       } finally {
-        setColumnsLoading(false);
+        if (isLatest()) {
+          setColumnsLoading(false);
+        }
       }
     },
     [
       tableFqn,
       pageSize,
       handlePagingChange,
+      handlePageChange,
       sortBy,
       sortOrder,
-      tagsParam,
-      glossaryTermsParam,
+      columnFilterParams,
     ]
   );
 
@@ -364,6 +375,8 @@ const SchemaTable = () => {
         return;
       }
 
+      const request = ++latestColumnsRequest.current;
+      const isLatest = () => request === latestColumnsRequest.current;
       setColumnsLoading(true);
       try {
         const offset = (page - 1) * pageSize;
@@ -374,13 +387,19 @@ const SchemaTable = () => {
           limit: pageSize,
           offset: offset,
           fields: 'tags,customMetrics,extension',
-          sortBy: sortByParam,
+          sortBy: toChildFieldSortBy(sortByParam),
           sortOrder: sortOrderParam,
         });
+        if (!isLatest()) {
+          return;
+        }
 
         setTableColumns(pruneEmptyChildren(response.data) || []);
         handlePagingChange(response.paging);
       } catch {
+        if (!isLatest()) {
+          return;
+        }
         setTableColumns([]);
         handlePagingChange({
           offset: 1,
@@ -388,7 +407,9 @@ const SchemaTable = () => {
           total: 0,
         });
       } finally {
-        setColumnsLoading(false);
+        if (isLatest()) {
+          setColumnsLoading(false);
+        }
       }
     },
     [tableFqn, pageSize, handlePagingChange, sortBy, sortOrder]
@@ -408,7 +429,15 @@ const SchemaTable = () => {
       const tags = (tableFilters?.[TABLE_COLUMNS_KEYS.TAGS] as string[]) ?? [];
       const glossaryTerms =
         (tableFilters?.[TABLE_COLUMNS_KEYS.GLOSSARY] as string[]) ?? [];
-      setActiveTagFilter({ tags, glossaryTerms });
+      const descriptionFilter =
+        (tableFilters?.[TABLE_COLUMNS_KEYS.DESCRIPTION] as string[]) ?? [];
+      setActiveColumnFilter({
+        tags,
+        glossaryTerms,
+        missingDescription: descriptionFilter.includes(
+          MISSING_DESCRIPTION_FILTER_VALUE
+        ),
+      });
       handlePageChange(INITIAL_PAGING_VALUE, {
         cursorType: null,
         cursorValue: undefined,
@@ -417,35 +446,91 @@ const SchemaTable = () => {
     [handlePageChange]
   );
 
-  const fetchTestCaseSummary = async () => {
+  const testSuiteId = table?.testSuite?.id;
+
+  const fetchTestCaseSummary = async (id: string) => {
     try {
-      const response = await getTestCaseExecutionSummary(table?.testSuite?.id);
+      const response = await getTestCaseExecutionSummary(id);
       setTestCaseSummary(response);
     } catch {
       setTestCaseSummary(undefined);
     }
   };
 
+  // Without a test suite id the endpoint summarises every test suite, not
+  // this table's.
   useEffect(() => {
-    void fetchTestCaseSummary();
-  }, [tableFqn]);
+    if (testSuiteId) {
+      void fetchTestCaseSummary(testSuiteId);
+    } else {
+      setTestCaseSummary(undefined);
+    }
+  }, [testSuiteId]);
 
   useEffect(() => {
-    if (searchText || hasTagFilter) {
+    if (searchText || hasColumnFilter) {
       void searchTableColumns(searchText, currentPage, sortBy, sortOrder);
     }
   }, [
     searchText,
-    hasTagFilter,
+    hasColumnFilter,
     currentPage,
     searchTableColumns,
     sortBy,
     sortOrder,
   ]);
 
+  // A shared column link carries no page, so jump once to the page holding the
+  // column; otherwise its highlighted row never renders and nothing scrolls.
+  const deepLinkPage = useMemo(
+    () =>
+      columnPart && fqn
+        ? getColumnPageForFqn(
+            table?.columns ?? [],
+            fqn,
+            toChildFieldSortBy(sortBy),
+            sortOrder,
+            pageSize
+          )
+        : undefined,
+    [columnPart, fqn, table?.columns, sortBy, sortOrder, pageSize]
+  );
+  const handledDeepLinkRef = useRef<string>();
+  const pendingDeepLinkPageRef = useRef<number>();
+
   useEffect(() => {
-    if (searchText || hasTagFilter) {
+    if (
+      !deepLinkPage ||
+      fqn === handledDeepLinkRef.current ||
+      searchText ||
+      hasColumnFilter
+    ) {
       return;
+    }
+    handledDeepLinkRef.current = fqn;
+    if (deepLinkPage !== currentPage) {
+      pendingDeepLinkPageRef.current = deepLinkPage;
+      handlePageChange(deepLinkPage);
+    }
+  }, [
+    deepLinkPage,
+    fqn,
+    searchText,
+    hasColumnFilter,
+    currentPage,
+    handlePageChange,
+  ]);
+
+  useEffect(() => {
+    if (searchText || hasColumnFilter) {
+      return;
+    }
+    // The page-1 fetch would race the deep-link page and, landing last, overwrite it.
+    if (pendingDeepLinkPageRef.current !== undefined) {
+      if (pendingDeepLinkPageRef.current !== currentPage) {
+        return;
+      }
+      pendingDeepLinkPageRef.current = undefined;
     }
     void fetchTableColumns(currentPage, sortBy, sortOrder);
   }, [
@@ -453,7 +538,7 @@ const SchemaTable = () => {
     pageSize,
     currentPage,
     searchText,
-    hasTagFilter,
+    hasColumnFilter,
     fetchTableColumns,
     sortBy,
     sortOrder,
@@ -464,6 +549,23 @@ const SchemaTable = () => {
       setHasInitialLoad(true);
     }
   }, [tableColumns]);
+
+  // With the missing-description filter on, a saved description drops that column
+  // from the server's matches. Refetch the page so later pages keep their offsets
+  // and the total stays right. Accepted suggestions reach this page through the
+  // table columns sync below, so the suggestion handler does not refetch again.
+  const refreshMissingDescriptionPage = useCallback(() => {
+    if (activeColumnFilter.missingDescription) {
+      void searchTableColumns(searchText, currentPage, sortBy, sortOrder);
+    }
+  }, [
+    activeColumnFilter.missingDescription,
+    searchTableColumns,
+    searchText,
+    currentPage,
+    sortBy,
+    sortOrder,
+  ]);
 
   // Propagates column edits made elsewhere (e.g. the column detail panel writes to the
   // table query cache) into the loaded page. Reference equality so the first load (and
@@ -491,7 +593,8 @@ const SchemaTable = () => {
         return update ? { ...col, ...pruneEmptyChildren([update])[0] } : col;
       })
     );
-  }, [table?.columns, hasInitialLoad]);
+    refreshMissingDescriptionPage();
+  }, [table?.columns, hasInitialLoad, refreshMissingDescriptionPage]);
 
   const updateDescriptionTagFromSuggestions = useCallback(
     (suggestion: Suggestion) => {
@@ -571,6 +674,7 @@ const SchemaTable = () => {
           },
           'description'
         );
+        refreshMissingDescriptionPage();
       } catch (error) {
         showErrorToast(error as AxiosError);
       } finally {
@@ -762,7 +866,23 @@ const SchemaTable = () => {
 
   const renderDisplayName = useCallback(
     (name: Column['name'], record: Column) => {
-      const { displayName } = record;
+      const hasDisplayName = !isEmpty(record.displayName);
+      const primaryLabelClassName =
+        'm-b-0 d-block break-word cursor-pointer text-link-color';
+      // The display name leads when set; the column name stays as a secondary line.
+      const nameLabel = (
+        <Typography
+          className={
+            hasDisplayName ? 'm-b-0 d-block break-word' : primaryLabelClassName
+          }
+          color={hasDisplayName ? 'secondary' : undefined}
+          data-testid="column-name"
+          size={hasDisplayName ? 'text-xs' : undefined}>
+          {renderHighlightedText(
+            highlightSearchText(getReadableColumnName(name), searchText)
+          )}
+        </Typography>
+      );
 
       return (
         <div className="d-inline-flex flex-column hover-icon-group tw:max-w-full">
@@ -773,13 +893,17 @@ const SchemaTable = () => {
                 columnConstraint: record.constraint,
                 tableConstraints,
               })}
-              <Typography
-                className={classNames(
-                  'm-b-0 d-block break-word cursor-pointer text-link-color'
-                )}
-                data-testid="column-name">
-                {renderHighlightedText(highlightSearchText(name, searchText))}
-              </Typography>
+              {hasDisplayName ? (
+                <Typography
+                  className={primaryLabelClassName}
+                  data-testid="column-display-name">
+                  {renderHighlightedText(
+                    highlightSearchText(getEntityName(record), searchText)
+                  )}
+                </Typography>
+              ) : (
+                nameLabel
+              )}
             </div>
             <div className="d-flex items-center gap-2">
               {editDisplayNamePermission && (
@@ -806,15 +930,7 @@ const SchemaTable = () => {
               )}
             </div>
           </div>
-          {isEmpty(displayName) ? null : (
-            <Typography
-              className="m-b-0 d-block break-word"
-              data-testid="column-display-name">
-              {renderHighlightedText(
-                highlightSearchText(getEntityName(record), searchText)
-              )}
-            </Typography>
-          )}
+          {hasDisplayName ? nameLabel : null}
         </div>
       );
     },
@@ -832,25 +948,13 @@ const SchemaTable = () => {
     [testCountsByColumnFqn]
   );
 
-  const customPropertyColumns: ColumnsType<Column> = useMemo(
+  const customPropertyColumns = useMemo(
     () =>
-      (columnTypeDetail?.customProperties ?? []).map(
-        (property: CustomProperty) => ({
-          title: getEntityName(property),
-          dataIndex: 'extension',
-          key: getCustomPropertyColumnKey(property.name),
-          width: 230,
-          render: (_: Column['extension'], record: Column) => (
-            <ColumnCustomPropertyCell
-              hasEditPermissions={editCustomFieldsPermission}
-              property={property}
-              record={record}
-              onExtensionUpdate={handleExtensionUpdate}
-            />
-          ),
-        })
-      ),
-    [columnTypeDetail, editCustomFieldsPermission, handleExtensionUpdate]
+      getCustomPropertyColumns<Column>(customProperties, {
+        canEdit: editCustomFieldsPermission,
+        onExtensionUpdate: handleExtensionUpdate,
+      }),
+    [customProperties, editCustomFieldsPermission, handleExtensionUpdate]
   );
 
   const columns: ColumnsType<Column> = useMemo(
@@ -903,6 +1007,18 @@ const SchemaTable = () => {
         key: TABLE_COLUMNS_KEYS.DESCRIPTION,
         width: 300,
         render: renderDescription,
+        filterIcon: columnFilterIcon,
+        filters: [
+          {
+            text: t('label.no-description'),
+            value: MISSING_DESCRIPTION_FILTER_VALUE,
+            isDisplayLabel: true,
+          },
+        ],
+        filterDropdown: ColumnFilter,
+        filteredValue: activeColumnFilter.missingDescription
+          ? [MISSING_DESCRIPTION_FILTER_VALUE]
+          : null,
       },
       {
         title: t('label.tag-plural'),
@@ -925,8 +1041,8 @@ const SchemaTable = () => {
         ),
         filters: tagFilter.Classification,
         filterDropdown: ColumnFilter,
-        filteredValue: activeTagFilter.tags.length
-          ? activeTagFilter.tags
+        filteredValue: activeColumnFilter.tags.length
+          ? activeColumnFilter.tags
           : null,
       },
       {
@@ -950,8 +1066,8 @@ const SchemaTable = () => {
         ),
         filters: tagFilter.Glossary,
         filterDropdown: ColumnFilter,
-        filteredValue: activeTagFilter.glossaryTerms.length
-          ? activeTagFilter.glossaryTerms
+        filteredValue: activeColumnFilter.glossaryTerms.length
+          ? activeColumnFilter.glossaryTerms
           : null,
       },
       {
@@ -974,7 +1090,7 @@ const SchemaTable = () => {
       renderDisplayName,
       renderDataQuality,
       tagFilter,
-      activeTagFilter,
+      activeColumnFilter,
       sortBy,
       sortOrder,
       handleColumnHeaderSortToggle,
@@ -1032,12 +1148,12 @@ const SchemaTable = () => {
 
   useEffect(() => {
     setExpandedRowKeys((prev) => {
-      const depth = searchText || hasTagFilter ? Number.MAX_SAFE_INTEGER : 1;
+      const depth = searchText || hasColumnFilter ? Number.MAX_SAFE_INTEGER : 1;
       const autoKeys = getExpandAllKeysToDepth(tableColumns ?? [], depth);
 
       return [...new Set([...autoKeys, ...prev])];
     });
-  }, [tableColumns, searchText, hasTagFilter]);
+  }, [tableColumns, searchText, hasColumnFilter]);
 
   // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
   useEffect(() => {
@@ -1064,7 +1180,7 @@ const SchemaTable = () => {
       currentPage,
       showPagination,
       isLoading: columnsLoading,
-      isNumberBased: Boolean(searchText || hasTagFilter),
+      isNumberBased: Boolean(searchText || hasColumnFilter),
       pageSize,
       paging,
       pagingHandler: handleColumnsPageChange,
@@ -1075,7 +1191,7 @@ const SchemaTable = () => {
       showPagination,
       columnsLoading,
       searchText,
-      hasTagFilter,
+      hasColumnFilter,
       pageSize,
       paging,
       handleColumnsPageChange,
@@ -1157,7 +1273,7 @@ const SchemaTable = () => {
           <ModalWithMarkdownEditor
             header={`${t('label.edit-entity', {
               entity: t('label.column'),
-            })}: "${getEntityName(editColumn)}"`}
+            })}: "${getColumnDisplayName(editColumn)}"`}
             placeholder={t('message.enter-column-description')}
             value={editColumn.description as string}
             visible={Boolean(editColumn)}
@@ -1172,7 +1288,7 @@ const SchemaTable = () => {
           entity={editColumnDisplayName}
           title={`${t('label.edit-entity', {
             entity: t('label.column'),
-          })}: "${editColumnDisplayName?.name}"`}
+          })}: "${getReadableColumnName(editColumnDisplayName?.name)}"`}
           visible={Boolean(editColumnDisplayName)}
           onCancel={() => setEditColumnDisplayName(undefined)}
           onSave={handleEditColumnData}

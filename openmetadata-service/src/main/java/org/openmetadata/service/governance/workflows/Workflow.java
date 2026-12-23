@@ -21,6 +21,17 @@ public class Workflow {
   public static final String TRIGGERING_VERSION_VARIABLE = "triggeringVersion";
   // The type of the change event that started the run. Only a create may carry no change to judge.
   public static final String TRIGGERING_EVENT_TYPE_VARIABLE = "triggeringEventType";
+  // Set on the run a lifecycle starts after an approved status request moved its entity.
+  public static final String LIFECYCLE_RESTART_VARIABLE = "lifecycleRestart";
+  // The user of the one bot that made the triggering change, set only when some workflow on the
+  // entity type lists that bot in triggeringBots. Each workflow's trigger filter starts the run
+  // only
+  // if its own triggeringBots list contains this bot.
+  public static final String CHANGED_BY_BOT_VARIABLE = "changedByBot";
+  // Set only on a run started because a field the entity inherits changed on a parent: the
+  // parent and the fields, as an InheritedChange. The run judges that change instead of the
+  // entity's own stored one, which the parent's edit never touched.
+  public static final String INHERITED_CHANGE_VARIABLE = "inheritedChange";
   public static final String ENTITY_LIST_VARIABLE = "entityList";
   public static final String BATCH_SINK_PROCESSED_VARIABLE = "batchSinkProcessed";
   public static final String TRIGGERING_OBJECT_ID_VARIABLE = "triggeringObjectId";
@@ -57,6 +68,11 @@ public class Workflow {
   // Whitelisted in WorkflowFailureListener so PROCESS_CANCELLED stays silent for it.
   public static final String TASK_CLOSED_BY_USER =
       "Workflow process ended because its task was closed";
+  // Cause string passed to deleteProcessInstance, and the comment closing its task, when a newer
+  // run finds the asset's review decided, or being decided, by a reviewer of an earlier run.
+  // Whitelisted in WorkflowFailureListener so PROCESS_CANCELLED stays silent for it.
+  public static final String YIELDED_TO_REVIEW_DECISION =
+      "A reviewer of an earlier run decided the asset's review first";
   public static final String APPROVE_CONDITION = "approve";
   public static final String REJECT_CONDITION = "reject";
   public static final String LEGACY_APPROVE_CONDITION = "true";

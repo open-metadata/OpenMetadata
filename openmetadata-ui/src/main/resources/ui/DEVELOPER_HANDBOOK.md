@@ -317,9 +317,9 @@ folders stay at the top level.
 Usage guidance:
 - Component-level usage:
   - Prefer components from `openmetadata-ui-core-components` (Button, Input, Select, Modal, Table, Tabs, etc.) over raw elements or other UI libraries.
-  - Do not use Ant Design for new UI work; see the top-level [CLAUDE.md](../../../../../CLAUDE.md) styling section for the full component/token reference.
+  - Ant Design has been removed; UntitledUI via `@openmetadata/ui-core-components` replaced it. See the top-level [CLAUDE.md](../../../../../CLAUDE.md) styling section for the full component/token reference.
 - Styling:
-  - Use Tailwind utility classes with the `tw:` prefix (e.g., `tw:flex`, `tw:text-sm`) to avoid conflicts with legacy Ant Design/LESS styles.
+  - Use Tailwind utility classes with the `tw:` prefix (e.g., `tw:flex`, `tw:text-sm`) to avoid conflicts with legacy LESS styles.
   - Use CSS custom properties (design tokens) defined in `openmetadata-ui-core-components` for colors instead of hardcoded values.
   - Use `.style.less` only for component-specific static styles/layout that predate the Tailwind migration.
 - Icons:
@@ -349,7 +349,6 @@ Usage guidance:
 
 - New forms use the `react-hook-form` + `react-aria` stack from `@openmetadata/ui-core-components` (`getField`/`FieldProp`/`FieldTypes`/`HookForm`/`FormFields`): a form is `FieldProp[]` config objects + RHF state + a pure values→payload transform.
 - Full reference: [docs/formutils.md](./docs/formutils.md) — field types, validation, composition, escape hatches, and the drawer caller pattern.
-- Do not use the legacy Ant Design `getField`/`generateFormFields` from `@utils/formUtils` for new forms.
 
 ---
 

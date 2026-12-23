@@ -143,6 +143,13 @@ def supports_column_comments(self, connection) -> bool:
     return True
 
 
+def _schema_filter(schema: str | None) -> tuple[str, dict[str, str]]:
+    """Schema predicate for the v_catalog lookups, with the name bound rather than inlined."""
+    if schema is None:
+        return "1", {}
+    return "lower(table_schema) = :schema", {"schema": schema.lower()}
+
+
 @reflection.cache
 def get_columns(self, connection, table_name, schema=None, **kw):  # pylint: disable=too-many-locals,unused-argument
     """
@@ -155,10 +162,8 @@ def get_columns(self, connection, table_name, schema=None, **kw):  # pylint: dis
     since they are reflected through `get_pk_constraint`, so the query only cost a
     catalog read per table (issue #29429).
     """
-    if schema is not None:
-        schema_condition = f"lower(table_schema) = '{schema.lower()}'"
-    else:
-        schema_condition = "1"
+    schema_condition, params = _schema_filter(schema)
+    params["table"] = table_name.lower()
 
     include_comments = kw.get("vertica_include_comments", True)
     columns_query = (
@@ -166,10 +171,10 @@ def get_columns(self, connection, table_name, schema=None, **kw):  # pylint: dis
         if include_comments and supports_column_comments(self, connection)
         else VERTICA_GET_COLUMNS_WITHOUT_COMMENTS
     )
-    sql_query = sql.text(dedent(columns_query.format(table=table_name.lower(), schema_condition=schema_condition)))
+    sql_query = sql.text(dedent(columns_query.format(schema_condition=schema_condition)))
 
     columns = {}
-    for row in connection.execute(sql_query):
+    for row in connection.execute(sql_query, params):
         name = row.column_name
         dtype = row.data_type.lower()
         default = row.column_default
@@ -294,15 +299,11 @@ def get_view_definition(self, connection, view_name, schema=None, **kw):  # pyli
     to ensure that the column lineage and target table
     can be properly inferred.
     """
-    if schema is not None:
-        schema_condition = f"lower(table_schema) = '{schema.lower()}'"
-    else:
-        schema_condition = "1"
+    schema_condition, params = _schema_filter(schema)
+    params["view_name"] = view_name.lower()
 
-    sql_query = sql.text(
-        dedent(VERTICA_VIEW_DEFINITION.format(view_name=view_name.lower(), schema_condition=schema_condition))
-    )
-    rows = list(connection.execute(sql_query))
+    sql_query = sql.text(dedent(VERTICA_VIEW_DEFINITION.format(schema_condition=schema_condition)))
+    rows = list(connection.execute(sql_query, params))
     if len(rows) >= 1:
         return f"CREATE VIEW {view_name} AS {rows[0][0]}"
     return None

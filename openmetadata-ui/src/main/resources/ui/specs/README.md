@@ -10,8 +10,8 @@ Machine- and human-readable specifications for the OpenMetadata design system.
 | **Go-forward** ✅ | UntitledUI + Tailwind | `tw:` utility classes | `globals.css` `@theme` → [tokens/tailwind-utility-reference.md](tokens/tailwind-utility-reference.md) | `yarn tw-audit` |
 | **Legacy** ⚠️ (deprecated) | Remaining stylesheet consumers | Existing `--om-*` aliases are compatibility only; migrate to `--tw-*` | [foundations/color.md](foundations/color.md), [tokens/token-reference.md](tokens/token-reference.md) | `yarn token-audit` |
 
-**New work uses UntitledUI + Tailwind. Do not add new Antd components, new
-`.less` files, or new `assets/svg/` raw-SVG files/imports** — `yarn tw-guard` blocks new debt. Never hardcode a value in
+**New work uses UntitledUI + Tailwind** through `@openmetadata/ui-core-components`, which replaced
+Ant Design (no longer installed). **Do not add new `.less` files, or new `assets/svg/` raw-SVG files/imports** — `yarn tw-guard` blocks new debt. Never hardcode a value in
 either stack: use a `tw:` token utility in TSX. In existing `.less`/`.css` and canvas token strings,
 read colours from the Tailwind
 bridge vars the utilities compile to (`var(--tw-background-color-surface)`, `--tw-text-color-*`,
@@ -66,7 +66,7 @@ foundation and component specs below are legacy; translate them to the theme var
 | Command | What it does |
 | --- | --- |
 | `yarn tw-audit` | **(go-forward)** Lint `.tsx`/`.ts` for hardcoded values. Explicit `tw:dark:*` and `--ai-*` usage are review warnings; resolvable arbitrary values remain errors. |
-| `yarn tw-audit:report` | Full inventory + which token each raw hex matches + Antd/Less debt count. |
+| `yarn tw-audit:report` | Full inventory + which token each raw hex matches + Less debt count. |
 | `yarn tw-guard` | Fails on new `--om-*` stylesheet declarations/references or raw-SVG files/imports; reports new `.less` files. |
 | ESLint `deprecated-om-tokens` / `no-new-om-tokens` | Existing JS/TS references warn; increased references per file fail. Prune the suppression baseline after migration; never increase it. |
 | `yarn token-drift` | Rejects removing statically referenced tokens, including JS/TS, Tailwind shorthand, and CSSOM consumers. |

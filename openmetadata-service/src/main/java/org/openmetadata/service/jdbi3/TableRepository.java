@@ -16,7 +16,6 @@ package org.openmetadata.service.jdbi3;
 import static java.util.stream.Collectors.groupingBy;
 import static org.openmetadata.common.utils.CommonUtil.listOf;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
-import static org.openmetadata.common.utils.CommonUtil.nullOrDefault;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.csv.CsvUtil.addField;
 import static org.openmetadata.csv.CsvUtil.addGlossaryTerms;
@@ -58,7 +57,6 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -78,6 +76,7 @@ import org.apache.commons.lang3.tuple.Pair;
 import org.apache.commons.lang3.tuple.Triple;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.common.utils.CommonUtil;
+import org.openmetadata.csv.CsvEntityDiff;
 import org.openmetadata.csv.CsvExportProgressCallback;
 import org.openmetadata.csv.CsvImportProgressCallback;
 import org.openmetadata.csv.EntityCsv;
@@ -122,10 +121,12 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.exception.EntitySpecViolationException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.ApprovedGlossaryTermGuard.HeldTerm;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.ExtensionRecord;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.resources.databases.DatabaseUtil;
 import org.openmetadata.service.resources.databases.TableResource;
+import org.openmetadata.service.search.OntologyTermSearch;
 import org.openmetadata.service.search.PropagationDescriptor;
 import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
 import org.openmetadata.service.security.Authorizer;
@@ -138,11 +139,16 @@ import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.LikeEscape;
+import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil;
 import org.openmetadata.service.util.ValidatorUtil;
 
 @Slf4j
 public class TableRepository extends EntityRepository<Table> {
+  private static final List<StoredParentReference<Table>> STORED_PARENT_REFERENCES =
+      List.of(
+          new StoredParentReference<>(Table::getDatabaseSchema, Table::setDatabaseSchema),
+          new StoredParentReference<>(Table::getDatabase, Table::setDatabase));
 
   // Table fields that can be patched in a PATCH request
   public static final String PATCH_FIELDS =
@@ -167,6 +173,7 @@ public class TableRepository extends EntityRepository<Table> {
   private static final String DEFAULT_SCHEMA_FIELDS = "database,service,serviceType";
 
   public static final String COLUMN_FIELD = "columns";
+  private static final int TABLE_ANCESTORS = 3; // schema, database and service
   public static final String TABLE_CONSTRAINTS_FIELD = "tableConstraints";
   public static final String CUSTOM_METRICS = "customMetrics";
   private static final String RETENTION_PERIOD_FIELD = "retentionPeriod";
@@ -235,7 +242,9 @@ public class TableRepository extends EntityRepository<Table> {
   @Override
   public void setFieldsInBulk(Fields fields, List<Table> entities) {
     // Bulk fetch and set default fields for all tables
+    // The page's schemas are already loaded, so only the database copy still needs a query.
     fetchAndSetDefaultFields(entities);
+    refreshStoredReferences(entities, Table::getDatabase, Table::setDatabase);
 
     fetchAndSetFields(entities, fields);
     setInheritedFields(entities, fields);
@@ -336,36 +345,51 @@ public class TableRepository extends EntityRepository<Table> {
 
   @Override
   public void setInheritedFields(Table table, Fields fields) {
-    if (table.getDatabaseSchema() == null || table.getDatabaseSchema().getId() == null) {
-      return;
+    if (hasId(table.getDatabaseSchema())) {
+      inheritFromSchema(table, fields);
     }
+  }
 
-    boolean needsOwnersOrDomains = requiresParentForOwnersOrDomains(table, fields);
-    boolean needsRetention =
+  private void inheritFromSchema(final Table table, final Fields fields) {
+    final boolean needsOwnersOrDomains = requiresParentForOwnersOrDomains(table, fields);
+    final boolean needsRetention =
         shouldResolveRetentionInheritance(fields) && table.getRetentionPeriod() == null;
-    boolean needsTags = requiresParentForPropagatedTags(fields);
-    if (!needsOwnersOrDomains && !needsRetention && !needsTags) {
-      return;
-    }
-
-    DatabaseSchema schema =
-        loadInheritanceParentLeniently(
-            table.getDatabaseSchema(),
-            inheritanceParentFields(needsOwnersOrDomains, needsRetention, needsTags),
-            DatabaseSchema.class);
-    if (schema == null) {
-      return;
-    }
-    if (needsOwnersOrDomains) {
+    final boolean needsTags = requiresParentForPropagatedTags(fields) && hasTaggedAncestor(table);
+    final DatabaseSchema schema =
+        needsOwnersOrDomains || needsRetention || needsTags
+            ? loadInheritanceParentLeniently(
+                table.getDatabaseSchema(),
+                inheritanceParentFields(needsOwnersOrDomains, needsRetention, needsTags),
+                DatabaseSchema.class)
+            : null;
+    if (schema != null && needsOwnersOrDomains) {
       inheritOwners(table, fields, schema);
       inheritDomains(table, fields, schema);
     }
-    if (needsRetention) {
+    if (schema != null && needsRetention) {
       table.withRetentionPeriod(schema.getRetentionPeriod());
     }
-    // The schema was loaded through the inheritance path, so its own tags already carry the
-    // database's and the service's -- that is what makes propagation transitive.
-    inheritTags(table, fields, schema);
+    if (schema != null && needsTags) {
+      // The schema was loaded through the inheritance path, so its own tags already carry the
+      // database's and the service's -- that is what makes propagation transitive.
+      inheritTags(table, fields, schema);
+    }
+  }
+
+  /**
+   * One lookup decides whether the schema, database and service have to be loaded for their tags,
+   * which costs several queries for each. It uses the names of the resolved parent references: the
+   * prefix of the table's own name can be stale on a legacy row. An unresolved parent is loaded.
+   */
+  private boolean hasTaggedAncestor(final Table table) {
+    final List<String> ancestors =
+        Stream.of(table.getDatabaseSchema(), table.getDatabase(), table.getService())
+            .filter(Objects::nonNull)
+            .map(EntityReference::getFullyQualifiedName)
+            .filter(Objects::nonNull)
+            .toList();
+    return ancestors.size() < TABLE_ANCESTORS
+        || !daoCollection.tagUsageDAO().getTagsInternalBatch(ancestors).isEmpty();
   }
 
   private void setDefaultFields(Table table) {
@@ -514,7 +538,12 @@ public class TableRepository extends EntityRepository<Table> {
             serviceRef = servicesByDatabase.get(databaseRef.getId());
           }
 
-          table.withDatabaseSchema(schemaRef).withDatabase(databaseRef).withService(serviceRef);
+          // Every stored row reaches this path because service is stripped from storage
+          // (hasDefaultFields is false), which is what keeps the schema reference current on lists.
+          table
+              .withDatabaseSchema(schema.getEntityReference())
+              .withDatabase(databaseRef)
+              .withService(serviceRef);
           if (table.getServiceType() == null) {
             table.withServiceType(schema.getServiceType());
           }
@@ -1124,6 +1153,8 @@ public class TableRepository extends EntityRepository<Table> {
     try (var ignored = phase("tableProfileDataHydrate")) {
       setFieldsInternal(table, Fields.EMPTY_FIELDS);
     }
+    // Profiles are time-series rows that no entity hook sees; the graph carries the latest one.
+    RdfUpdater.updateEntity(table);
     return table.withProfile(createTableProfile.getTableProfile());
   }
 
@@ -1160,6 +1191,20 @@ public class TableRepository extends EntityRepository<Table> {
       throw new IllegalArgumentException("entityType must be table, column or system");
     }
     daoCollection.profilerDataTimeSeriesDao().deleteAtTimestamp(fqn, extension, timestamp);
+    if (!SYSTEM_PROFILE_EXTENSION.equals(extension)) {
+      refreshProfiledTable(
+          TABLE_COLUMN_PROFILE_EXTENSION.equals(extension)
+              ? FullyQualifiedName.getTableFQN(fqn)
+              : fqn);
+    }
+  }
+
+  /** A deleted profile may have been the latest one, which the graph then has to replace. */
+  private void refreshProfiledTable(String tableFqn) {
+    if (RdfUpdater.isEnabled()) {
+      Optional.ofNullable(findByNameOrNull(tableFqn, NON_DELETED))
+          .ifPresent(RdfUpdater::updateEntity);
+    }
   }
 
   public ResultList<TableProfile> getTableProfiles(String fqn, Long startTs, Long endTs) {
@@ -1395,33 +1440,100 @@ public class TableRepository extends EntityRepository<Table> {
     return table;
   }
 
-  // The labels a data model applies, keyed by the table or matching stored column they land on.
+  // An unresolved model column can still contribute labels through the stored data model.
+  private List<HeldTerm> holdUnapprovedModelTerms(Table table, DataModel dataModel) {
+    final Map<String, List<TagLabel>> stored = glossaryTagsByTarget(table);
+    // Unresolved annotations have no stored target that could already carry the term.
+    stored.remove(null);
+    final Map<String, Set<String>> held =
+        ApprovedGlossaryTermGuard.heldTermHashesByTarget(
+            modelTagsByTarget(table, dataModel), stored);
+    List<HeldTerm> heldTerms = new ArrayList<>();
+    if (!held.isEmpty()) {
+      dataModel.setTags(
+          takeHeld(heldTerms, table.getFullyQualifiedName(), dataModel.getTags(), held));
+      for (Column modelColumn : listOrEmpty(dataModel.getColumns())) {
+        final String target = modelColumnTargetFqn(table, modelColumn);
+        modelColumn.setTags(takeHeld(heldTerms, target, modelColumn.getTags(), held));
+      }
+    }
+    return heldTerms;
+  }
+
+  private static List<TagLabel> takeHeld(
+      List<HeldTerm> heldTerms, String target, List<TagLabel> tags, Map<String, Set<String>> held) {
+    List<TagLabel> remaining = new ArrayList<>(listOrEmpty(tags));
+    final List<TagLabel> taken = ApprovedGlossaryTermGuard.takeTerms(remaining, held.get(target));
+    if (target != null) {
+      taken.forEach(label -> heldTerms.add(new HeldTerm(target, label)));
+    }
+    return tags == null && remaining.isEmpty() ? null : remaining;
+  }
+
+  // ADR:2026-12-17-a-column-update-reserves-exact-names-before-case-only-renames
+  private static Optional<Column> storedColumn(Table table, Column modelColumn) {
+    final List<Column> columns = listOrEmpty(table.getColumns());
+    final Optional<Column> exact =
+        columns.stream()
+            .filter(column -> column.getName().equals(modelColumn.getName()))
+            .findFirst();
+    return exact.or(
+        () -> {
+          final List<Column> candidates =
+              columns.stream()
+                  .filter(column -> EntityUtil.columnNameMatch.test(column, modelColumn))
+                  .limit(2)
+                  .toList();
+          return candidates.size() == 1 ? Optional.of(candidates.getFirst()) : Optional.empty();
+        });
+  }
+
+  private static String modelColumnTargetFqn(Table table, Column modelColumn) {
+    return storedColumn(table, modelColumn).map(Column::getFullyQualifiedName).orElse(null);
+  }
+
+  // Group unresolved labels under null so the same approval check covers them in one batch.
   private static Map<String, List<TagLabel>> modelTagsByTarget(Table table, DataModel dataModel) {
     Map<String, List<TagLabel>> tagsByTarget = new HashMap<>();
-    tagsByTarget.put(table.getFullyQualifiedName(), listOrEmpty(dataModel.getTags()));
+    tagsByTarget.put(
+        table.getFullyQualifiedName(), new ArrayList<>(listOrEmpty(dataModel.getTags())));
     for (Column modelColumn : listOrEmpty(dataModel.getColumns())) {
-      listOrEmpty(table.getColumns()).stream()
-          .filter(column -> EntityUtil.columnNameMatch.test(column, modelColumn))
-          .findAny()
-          .ifPresent(
-              column ->
-                  tagsByTarget.put(
-                      column.getFullyQualifiedName(), listOrEmpty(modelColumn.getTags())));
+      final List<TagLabel> tags = listOrEmpty(modelColumn.getTags());
+      if (!tags.isEmpty()) {
+        final String target = modelColumnTargetFqn(table, modelColumn);
+        tagsByTarget.computeIfAbsent(target, ignored -> new ArrayList<>()).addAll(tags);
+      }
     }
     return tagsByTarget;
   }
 
+  /**
+   * The whole stored row, with the fields {@link #addDataModel} merges into set on it. addDataModel
+   * writes the entire row back with {@code dao.update}, so it cannot start from {@code get()}: that
+   * nulls every field not requested, and the write then deleted them, schemaDefinition among them.
+   */
+  private Table getWholeStoredTable(UUID tableId) {
+    final Fields fields =
+        getFields(Set.of(FIELD_OWNERS, FIELD_TAGS, COLUMN_FIELD, TABLE_CONSTRAINTS_FIELD));
+    final Table table = setFieldsInternal(find(tableId, NON_DELETED, false), fields);
+    setInheritedFields(table, fields);
+    return table;
+  }
+
+  /**
+   * addDataModel used to drop schemaDefinition while the row kept the sourceHash of the request
+   * that carried it. Such a row takes the full update, so the next ingestion run writes it back.
+   */
+  @Override
+  protected boolean hasLostSourceFields(Table stored, Table incoming) {
+    return !nullOrEmpty(incoming.getSchemaDefinition())
+        && nullOrEmpty(stored.getSchemaDefinition());
+  }
+
   @Transaction
-  public Table addDataModel(UUID tableId, DataModel dataModel) {
-    Table table =
-        get(
-            null,
-            tableId,
-            getFields(Set.of(FIELD_OWNERS, FIELD_TAGS, COLUMN_FIELD, TABLE_CONSTRAINTS_FIELD)),
-            NON_DELETED,
-            false);
-    ApprovedGlossaryTermGuard.checkNewlyApplied(
-        modelTagsByTarget(table, dataModel), glossaryTagsByTarget(table));
+  public Table addDataModel(UUID tableId, DataModel dataModel, String updatedBy) {
+    Table table = getWholeStoredTable(tableId);
+    List<HeldTerm> heldTerms = holdUnapprovedModelTerms(table, dataModel);
 
     // Update the sql fields only if correct value is present
     if (dataModel.getRawSql() == null || dataModel.getRawSql().isBlank()) {
@@ -1451,14 +1563,9 @@ public class TableRepository extends EntityRepository<Table> {
     table.setTags(mergedTableTags);
     applyTags(table);
 
-    // Carry forward the column description from the model to table columns, if empty
     List<String> updatedColumnFqns = new ArrayList<>();
     for (Column modelColumn : listOrEmpty(dataModel.getColumns())) {
-      Column stored =
-          table.getColumns().stream()
-              .filter(c -> EntityUtil.columnNameMatch.test(c, modelColumn))
-              .findAny()
-              .orElse(null);
+      Column stored = storedColumn(table, modelColumn).orElse(null);
       if (stored == null) {
         continue;
       }
@@ -1470,10 +1577,11 @@ public class TableRepository extends EntityRepository<Table> {
       }
     }
     if (!updatedColumnFqns.isEmpty()) {
-      daoCollection.tagUsageDAO().deleteTagsByTargets(updatedColumnFqns);
+      daoCollection.tagUsageDAO().deleteShownTagsByTargets(updatedColumnFqns);
     }
     applyColumnTags(table.getColumns());
-    dao.update(table.getId(), table.getFullyQualifiedName(), JsonUtils.pojoToJson(table));
+    dao.update(table.getId(), table.getFullyQualifiedName(), serializeForStorage(table));
+    storePendingGlossaryTerms(heldTerms, updatedBy);
     // addDataModel bypasses the EntityRepository.update() path, so invalidateCachesAfterStore
     // never runs. Drop every cached variant manually so the next GET rebuilds with the freshly
     // merged tags/dataModel instead of stale pre-merge JSON. It also bypasses postUpdate, which is
@@ -1514,7 +1622,7 @@ public class TableRepository extends EntityRepository<Table> {
     // where we have access to both original and updated entities to properly detect removed
     // columns.
     if (!update) {
-      validateTableConstraints(table, Collections.emptySet());
+      validateTableConstraints(table, Collections.emptySet(), Collections.emptyList());
     }
   }
 
@@ -1624,9 +1732,106 @@ public class TableRepository extends EntityRepository<Table> {
     return constraint;
   }
 
+  // Tables that refer to a removed column would keep a constraint nothing can satisfy. They are
+  // found through the RELATED_TO link a foreign key leaves, soft-deleted ones included so that a
+  // later restore finds nothing stale.
+  private void removeConstraintsReferringTo(Table table, Set<String> removedColumns) {
+    if (removedColumns.isEmpty()) {
+      return;
+    }
+    List<EntityReference> referrers =
+        findFrom(table.getId(), TABLE, Relationship.RELATED_TO, TABLE, ALL);
+    for (EntityReference referrer : referrers) {
+      if (!referrer.getId().equals(table.getId())) {
+        dropConstraintsReferringTo(referrer.getId(), table, removedColumns);
+      }
+    }
+  }
+
+  private void dropConstraintsReferringTo(
+      UUID referrerId, Table table, Set<String> removedColumns) {
+    dropStoredConstraints(
+        referrerId,
+        table.getUpdatedBy(),
+        constraint ->
+            refersToRemovedColumn(constraint, table.getFullyQualifiedName(), removedColumns),
+        "removed column(s) " + removedColumns + " of table " + table.getFullyQualifiedName());
+  }
+
+  /**
+   * Issue #25491: a hard delete sweeps the table's RELATED_TO edges but not the tableConstraints
+   * JSON of the tables that referred to it, leaving foreign keys dangling on a table that no
+   * longer exists — and unlinking such a key later failed on the missing table, blocking every
+   * write to the referring table. ADR:2026-12-12-hard-deleting-a-table-drops-the-foreign-keys-that-referred-to-it
+   * The single delete runs this in its cleanup transaction; the bulk cascade runs it per chunk,
+   * before the chunk's reference sweep, and skips referrers the same cascade is deleting.
+   */
+  private void dropConstraintsReferringToDeletedTable(
+      String deletedBy, Table table, Set<UUID> referrersBeingDeleted) {
+    List<EntityReference> referrers =
+        findFrom(table.getId(), TABLE, Relationship.RELATED_TO, TABLE, ALL);
+    for (EntityReference referrer : referrers) {
+      if (!referrer.getId().equals(table.getId())
+          && !referrersBeingDeleted.contains(referrer.getId())) {
+        dropStoredConstraints(
+            referrer.getId(),
+            deletedBy,
+            constraint -> refersToTable(constraint, table.getFullyQualifiedName()),
+            "the deleted table " + table.getFullyQualifiedName());
+      }
+    }
+  }
+
+  /**
+   * Drops the stored constraints of a referring table that {@code stale} rejects, through the same
+   * PATCH path a user edit takes, so the relationships and the search document follow the JSON.
+   */
+  private void dropStoredConstraints(
+      UUID referrerId, String updatedBy, Predicate<TableConstraint> stale, String reason) {
+    Table original = get(null, referrerId, getFields(TABLE_CONSTRAINTS_FIELD), ALL, false);
+    List<TableConstraint> stored = listOrEmpty(original.getTableConstraints());
+    List<TableConstraint> kept =
+        stored.stream()
+            .filter(constraint -> !stale.test(constraint))
+            .collect(Collectors.toCollection(ArrayList::new));
+    if (kept.size() < stored.size()) {
+      Table updated = JsonUtils.deepCopy(original, Table.class).withTableConstraints(kept);
+      updated.setUpdatedBy(updatedBy);
+      updated.setUpdatedAt(System.currentTimeMillis());
+      EntityUpdater updater = getUpdater(original, updated, Operation.PATCH, null);
+      updater.setPatchedFields(Set.of(TABLE_CONSTRAINTS_FIELD));
+      updater.update();
+      LOG.info(
+          "Removed {} constraint(s) of table {} that referred to {}",
+          stored.size() - kept.size(),
+          original.getFullyQualifiedName(),
+          reason);
+    }
+  }
+
+  private static boolean refersToTable(TableConstraint constraint, String tableFqn) {
+    return listOrEmpty(constraint.getReferredColumns()).stream()
+        .anyMatch(column -> FullyQualifiedName.getParentFQN(column).equals(tableFqn));
+  }
+
+  private static boolean refersToRemovedColumn(
+      TableConstraint constraint, String tableFqn, Set<String> removedColumns) {
+    return listOrEmpty(constraint.getReferredColumns()).stream()
+        .filter(column -> FullyQualifiedName.getParentFQN(column).equals(tableFqn))
+        .anyMatch(
+            column ->
+                removedColumns.stream()
+                    .anyMatch(name -> name.equalsIgnoreCase(getColumnName(column))));
+  }
+
   @Override
   protected List<String> getFieldsStrippedFromStorageJson() {
     return List.of("service");
+  }
+
+  @Override
+  protected List<StoredParentReference<Table>> getStoredParentReferences() {
+    return STORED_PARENT_REFERENCES;
   }
 
   @Override
@@ -1678,7 +1883,7 @@ public class TableRepository extends EntityRepository<Table> {
       collectColumnFqns(table.getColumns(), columnFqns);
     }
     if (!columnFqns.isEmpty()) {
-      daoCollection.tagUsageDAO().deleteTagsByTargets(columnFqns);
+      daoCollection.tagUsageDAO().deleteShownTagsByTargets(columnFqns);
     }
   }
 
@@ -1828,8 +2033,37 @@ public class TableRepository extends EntityRepository<Table> {
   /** Only reached on hard delete, so soft-deleted tables keep serving their satellite data. */
   @Override
   protected void entitySpecificCleanup(String deletedBy, Table table) {
+    cleanupTable(deletedBy, table, Set.of());
+  }
+
+  /**
+   * The bulk cascade runs this hook per chunk, before the chunk's reference sweep, so a referrer
+   * the same cascade is deleting would be PATCHed right before its row is deleted. Referrers in
+   * the batch are skipped: the cascade deletes them and sweeps their edges anyway.
+   */
+  @Override
+  protected void bulkEntitySpecificCleanup(List<Table> entities, String deletedBy) {
+    Set<UUID> deleting = entities.stream().map(Table::getId).collect(Collectors.toSet());
+    for (Table table : entities) {
+      cleanupTable(deletedBy, table, deleting);
+    }
+  }
+
+  private void cleanupTable(String deletedBy, Table table, Set<UUID> referrersBeingDeleted) {
     deleteResidualTestCases(table, deletedBy);
     deleteResidualExecutableTestSuite(table, deletedBy);
+    dropConstraintsReferringToDeletedTable(deletedBy, table, referrersBeingDeleted);
+  }
+
+  @Override
+  protected void postRestore(Table table) {
+    super.postRestore(table);
+    refreshOntologyBindings(table);
+  }
+
+  private void refreshOntologyBindings(Table table) {
+    PostCommitActionQueue.runOrDefer(
+        () -> OntologyTermSearch.bindingsChanged(table.getEntityReference()));
   }
 
   /**
@@ -1845,6 +2079,7 @@ public class TableRepository extends EntityRepository<Table> {
   @Override
   protected void postDelete(Table table, boolean hardDelete) {
     super.postDelete(table, hardDelete);
+    refreshOntologyBindings(table);
     if (hardDelete) {
       long deletedAt = System.currentTimeMillis();
       AsyncService.getInstance()
@@ -2307,7 +2542,13 @@ public class TableRepository extends EntityRepository<Table> {
         CustomMetric.class);
   }
 
-  private void validateTableConstraints(Table table, Set<String> columnsBeingRemoved) {
+  /** Validates constraints that no stored row holds yet, so each must refer to an existing column. */
+  public void validateTableConstraints(Table table, Set<String> columnsBeingRemoved) {
+    validateTableConstraints(table, columnsBeingRemoved, Collections.emptyList());
+  }
+
+  private void validateTableConstraints(
+      Table table, Set<String> columnsBeingRemoved, List<TableConstraint> storedConstraints) {
     if (!nullOrEmpty(table.getTableConstraints())) {
       Set<TableConstraint> constraintSet = new HashSet<>();
       for (TableConstraint constraint : table.getTableConstraints()) {
@@ -2323,19 +2564,48 @@ public class TableRepository extends EntityRepository<Table> {
           }
           validateColumn(table, column);
         }
-        if (!nullOrEmpty(constraint.getReferredColumns())) {
-          for (String column : constraint.getReferredColumns()) {
-            String toParent = FullyQualifiedName.getParentFQN(column);
-            String columnName = getColumnName(column);
-            try {
-              Table toTable = findByName(toParent, ALL);
-              validateColumn(toTable, columnName);
-            } catch (EntityNotFoundException e) {
-              throw new EntitySpecViolationException("Table not found: " + toParent);
-            }
-          }
-        }
+        validateReferredColumns(table, constraint, storedConstraints);
       }
+    }
+  }
+
+  // A constraint the table already stores is not rejected when the column it refers to has since
+  // disappeared: that would block every later write to the table, a restore included. It is kept
+  // and logged. A new or changed constraint must still refer to an existing column.
+  private void validateReferredColumns(
+      Table table, TableConstraint constraint, List<TableConstraint> storedConstraints) {
+    boolean alreadyStored =
+        storedConstraints.stream()
+            .anyMatch(stored -> EntityUtil.tableConstraintMatch.test(stored, constraint));
+    for (String column : listOrEmpty(constraint.getReferredColumns())) {
+      try {
+        validateReferredColumn(column);
+      } catch (EntitySpecViolationException | IllegalArgumentException e) {
+        if (!alreadyStored) {
+          throw e;
+        }
+        LOG.warn(
+            "Keeping the stored {} constraint of table {} that refers to {}: {}",
+            constraint.getConstraintType(),
+            table.getFullyQualifiedName(),
+            column,
+            e.getMessage());
+      }
+    }
+  }
+
+  private void validateReferredColumn(String column) {
+    String toParent = FullyQualifiedName.getParentFQN(column);
+    Table toTable;
+    try {
+      toTable = findByName(toParent, ALL);
+    } catch (EntityNotFoundException e) {
+      throw new EntitySpecViolationException("Table not found: " + toParent);
+    }
+    try {
+      validateColumn(toTable, FullyQualifiedName.unquoteName(getColumnName(column)));
+    } catch (IllegalArgumentException e) {
+      throw new IllegalArgumentException(e.getMessage() + " in table " + toParent, e);
     }
   }
 
@@ -2494,7 +2764,8 @@ public class TableRepository extends EntityRepository<Table> {
       }
 
       // Validate constraints, skipping validation for removed columns
-      validateTableConstraints(updatedTable, removedColumns);
+      validateTableConstraints(
+          updatedTable, removedColumns, listOrEmpty(origTable.getTableConstraints()));
       if (operation.isPatch()
           && !nullOrEmpty(updatedTable.getTableConstraints())
           && !nullOrEmpty(origTable.getTableConstraints())) {
@@ -2531,7 +2802,7 @@ public class TableRepository extends EntityRepository<Table> {
 
       // manage table ER relationship based on table constraints
       addConstraintRelationship(origTable, added);
-      deleteConstraintRelationship(origTable, deleted);
+      deleteConstraintRelationship(origTable, deleted, referredTables(updatedConstraints));
     }
 
     /**
@@ -2550,6 +2821,11 @@ public class TableRepository extends EntityRepository<Table> {
       boolean hasRenames = !originalUpdatedColumnFqnMap.isEmpty();
       boolean hasDeletes = !deletedColumns.isEmpty();
 
+      // Writes to other tables, so baseline pass only, like the lineage reconcile below. A PATCH
+      // of the columns alone never reaches updateTableConstraints on that pass.
+      if (isIndexBaselinePass() && hasDeletes) {
+        removeConstraintsReferringTo(updated, removedColumnNames(deletedColumns));
+      }
       if (isIndexBaselinePass() && (hasRenames || hasDeletes)) {
         LineageRepository lineageRepository = Entity.getLineageRepository();
         if (lineageRepository != null) {
@@ -2561,6 +2837,21 @@ public class TableRepository extends EntityRepository<Table> {
         deferReactOperation(
             () -> flushColumnLineageSearchUpdates(deletedColumnFqns, renamedColumnFqns));
       }
+    }
+
+    // A column whose data type changed is deleted and added back under the same name: it stays.
+    private Set<String> removedColumnNames(List<String> deletedColumnFqns) {
+      Set<String> remaining =
+          listOrEmpty(updated.getColumns()).stream()
+              .filter(Objects::nonNull)
+              .map(column -> column.getName().toLowerCase())
+              .collect(Collectors.toSet());
+      return deletedColumnFqns.stream()
+          .filter(
+              fqn -> updated.getFullyQualifiedName().equals(FullyQualifiedName.getParentFQN(fqn)))
+          .map(FullyQualifiedName::getColumnName)
+          .filter(name -> !remaining.contains(FullyQualifiedName.unquoteName(name).toLowerCase()))
+          .collect(Collectors.toSet());
     }
 
     private void flushColumnLineageSearchUpdates(
@@ -2606,21 +2897,42 @@ public class TableRepository extends EntityRepository<Table> {
     }
   }
 
-  private void deleteConstraintRelationship(Table table, List<TableConstraint> constraints) {
+  // Tables the constraints refer to. A constraint replaced by one that still refers to the same
+  // table, such as a foreign key whose column pairing was corrected, keeps the link to it.
+  private static Set<String> referredTables(List<TableConstraint> constraints) {
+    Set<String> tables = new HashSet<>();
+    for (TableConstraint constraint : listOrEmpty(constraints)) {
+      for (String column : listOrEmpty(constraint.getReferredColumns())) {
+        tables.add(FullyQualifiedName.getParentFQN(column));
+      }
+    }
+    return tables;
+  }
+
+  private void deleteConstraintRelationship(
+      Table table, List<TableConstraint> constraints, Set<String> stillReferredTables) {
     if (!nullOrEmpty(constraints)) {
       for (TableConstraint constraint : constraints) {
         if (!nullOrEmpty(constraint.getReferredColumns())) {
           for (String column : constraint.getReferredColumns()) {
             String toParent = FullyQualifiedName.getParentFQN(column);
+            if (stillReferredTables.contains(toParent)) {
+              continue;
+            }
             try {
               EntityReference toTable = Entity.getEntityReferenceByName(TABLE, toParent, ALL);
               deleteRelationship(
                   table.getId(), TABLE, toTable.getId(), TABLE, Relationship.RELATED_TO);
               searchRepository.deleteRelationshipFromSearch(table.getId(), toTable.getId());
             } catch (EntityNotFoundException e) {
-              throw EntityNotFoundException.byName(
-                  String.format(
-                      "Failed to add table constraint due to missing table %s", toParent));
+              // The referred table was hard-deleted and its delete swept the edge already: there
+              // is nothing left to unlink, and failing here would block every later write to this
+              // table (issue #25491).
+              LOG.warn(
+                  "Skipping the unlink of a {} constraint of table {}: table {} no longer exists",
+                  constraint.getConstraintType(),
+                  table.getFullyQualifiedName(),
+                  toParent);
             }
           }
         }
@@ -2676,10 +2988,14 @@ public class TableRepository extends EntityRepository<Table> {
       if (Boolean.FALSE.equals(importResult.getDryRun())) { // If not dry run, create the entity
         try {
           JsonPatch jsonPatch = JsonUtils.getJsonPatch(originalTable, table);
-          UUID pendingChangeRequestId =
-              repository.patch(null, table.getId(), importedBy, jsonPatch).pendingChangeRequestId();
-          if (pendingChangeRequestId != null) {
-            result = pendingApprovalDetail(pendingChangeRequestId);
+          if (!jsonPatch.toJsonArray().isEmpty()) {
+            UUID pendingChangeRequestId =
+                repository
+                    .patch(null, table.getId(), importedBy, jsonPatch)
+                    .pendingChangeRequestId();
+            if (pendingChangeRequestId != null) {
+              result = pendingApprovalDetail(pendingChangeRequestId);
+            }
           }
         } catch (Exception ex) {
           for (int i = 1; i < records.size(); i++) {
@@ -2724,9 +3040,12 @@ public class TableRepository extends EntityRepository<Table> {
                 .withFullyQualifiedName(
                     table.getFullyQualifiedName() + Entity.SEPARATOR + columnFqn);
       }
-      column.withDisplayName(csvRecord.get(1));
-      column.withDescription(csvRecord.get(2));
-      column.withDataTypeDisplay(csvRecord.get(3));
+      column.withDisplayName(
+          CsvEntityDiff.preserveEmptyAsExisting(column.getDisplayName(), csvRecord.get(1)));
+      column.withDescription(
+          CsvEntityDiff.preserveEmptyAsExisting(column.getDescription(), csvRecord.get(2)));
+      column.withDataTypeDisplay(
+          CsvEntityDiff.preserveEmptyAsExisting(column.getDataTypeDisplay(), csvRecord.get(3)));
       column.withDataType(
           nullOrEmpty(csvRecord.get(4)) ? null : ColumnDataType.fromValue(csvRecord.get(4)));
       column.withArrayDataType(
@@ -2740,11 +3059,7 @@ public class TableRepository extends EntityRepository<Table> {
               List.of(
                   Pair.of(7, TagLabel.TagSource.CLASSIFICATION),
                   Pair.of(8, TagLabel.TagSource.GLOSSARY)));
-      column.withTags(nullOrEmpty(tagLabels) ? null : tagLabels);
-      column.withOrdinalPosition(
-          nullOrDefault(
-              column.getOrdinalPosition(),
-              Long.valueOf((csvRecord.getRecordNumber() - 1)).intValue()));
+      column.withTags(CsvEntityDiff.resolveTags(column.getTags(), tagLabels));
 
       // If Column Does not Exist add it to the table
       if (!columnExists) {
@@ -2753,6 +3068,7 @@ public class TableRepository extends EntityRepository<Table> {
         if (splitColumnName.length == 1) {
           List<Column> tableColumns =
               table.getColumns() == null ? new ArrayList<>() : table.getColumns();
+          column.withOrdinalPosition(CsvEntityDiff.nextOrdinalPosition(tableColumns));
           tableColumns.add(column);
           table.withColumns(tableColumns);
         } else {
@@ -2772,13 +3088,11 @@ public class TableRepository extends EntityRepository<Table> {
 
           // Update Name And Ordinal position in the parent column
           column.withName(splitColumnName[splitColumnName.length - 1]);
-          column.withOrdinalPosition(
-              nullOrEmpty(parentColumn.getChildren()) ? 0 : parentColumn.getChildren().size());
-          // Add this column to children of Parent
           List<Column> children =
               nullOrEmpty(parentColumn.getChildren())
                   ? new ArrayList<>()
                   : parentColumn.getChildren();
+          column.withOrdinalPosition(CsvEntityDiff.nextOrdinalPosition(children));
           children.add(column);
           parentColumn.withChildren(children);
         }
@@ -3006,7 +3320,12 @@ public class TableRepository extends EntityRepository<Table> {
       List<EntityReference> piiOwners,
       Authorizer authorizer,
       SecurityContext securityContext) {
-
+    boolean isColumnSpecificSort = ColumnSortOrder.isColumnSpecific(sortBy);
+    if (isColumnSpecificSort && !nullOrEmpty(table.getColumns())) {
+      Map<String, Double> profileValues =
+          profileSortValues(table, sortBy, piiOwners, authorizer, securityContext);
+      table.getColumns().sort(ColumnSortOrder.comparator(sortBy, sortOrder, profileValues));
+    }
     ResultList<FieldInterface> page =
         new ChildFieldPageReader(this, ChildFieldResolver.specFor(Entity.TABLE))
             .read(
@@ -3014,7 +3333,7 @@ public class TableRepository extends EntityRepository<Table> {
                 limit,
                 offset,
                 fieldsParam,
-                sortBy,
+                isColumnSpecificSort ? null : sortBy,
                 sortOrder,
                 (parent, columns, requestedFields) ->
                     enrichColumnPage(
@@ -3069,6 +3388,33 @@ public class TableRepository extends EntityRepository<Table> {
         ? PIIMasker.getTableProfile(piiOwners, columns, authorizer, securityContext)
         : PIIMasker.getTableProfile(
             table.getFullyQualifiedName(), columns, authorizer, securityContext);
+  }
+
+  /**
+   * Each top-level column's value for a profile-metric sort, by FQN, read from its latest profile
+   * after this caller's PII masking: a masked column sorts as one with no profile, so its position
+   * reveals nothing. Works on copies, so neither the profiles nor the tags masking hydrates reach
+   * the response.
+   */
+  private Map<String, Double> profileSortValues(
+      Table table,
+      String sortBy,
+      List<EntityReference> piiOwners,
+      Authorizer authorizer,
+      SecurityContext securityContext) {
+    Map<String, Double> values = new HashMap<>();
+    if (ColumnSortOrder.isProfileMetric(sortBy) && !nullOrEmpty(table.getColumns())) {
+      List<Column> copies = JsonUtils.deepCopyList(table.getColumns(), Column.class);
+      addMaskedProfile(table, copies, "profile", piiOwners, authorizer, securityContext)
+          .forEach(
+              column -> {
+                Double value = ColumnSortOrder.profileMetric(sortBy, column.getProfile());
+                if (value != null) {
+                  values.put(column.getFullyQualifiedName(), value);
+                }
+              });
+    }
+    return values;
   }
 
   /** Narrows a generic child page back to the Column-typed result this API has always returned. */
@@ -3345,7 +3691,7 @@ public class TableRepository extends EntityRepository<Table> {
       Include include,
       String sortBy,
       String sortOrder,
-      ColumnTagFilter columnTagFilter,
+      ColumnFilter columnFilter,
       Authorizer authorizer,
       SecurityContext securityContext) {
     Table table = get(null, id, getFields(fieldsParam), include, false);
@@ -3357,7 +3703,7 @@ public class TableRepository extends EntityRepository<Table> {
         fieldsParam,
         sortBy,
         sortOrder,
-        columnTagFilter,
+        columnFilter,
         authorizer,
         securityContext);
   }
@@ -3394,7 +3740,7 @@ public class TableRepository extends EntityRepository<Table> {
       Include include,
       String sortBy,
       String sortOrder,
-      ColumnTagFilter columnTagFilter,
+      ColumnFilter columnFilter,
       Authorizer authorizer,
       SecurityContext securityContext) {
     Table table = getByName(null, fqn, getFields(fieldsParam), include, false);
@@ -3406,7 +3752,7 @@ public class TableRepository extends EntityRepository<Table> {
         fieldsParam,
         sortBy,
         sortOrder,
-        columnTagFilter,
+        columnFilter,
         authorizer,
         securityContext);
   }
@@ -3419,7 +3765,7 @@ public class TableRepository extends EntityRepository<Table> {
       String fieldsParam,
       String sortBy,
       String sortOrder,
-      ColumnTagFilter columnTagFilter,
+      ColumnFilter columnFilter,
       Authorizer authorizer,
       SecurityContext securityContext) {
     if (nullOrEmpty(table.getColumns())) {
@@ -3429,13 +3775,15 @@ public class TableRepository extends EntityRepository<Table> {
     List<Column> allColumns = JsonUtils.deepCopyList(table.getColumns(), Column.class);
 
     String searchTerm = nullOrEmpty(query) ? null : query.toLowerCase().trim();
-    boolean hasTagFilter = columnTagFilter != null && !columnTagFilter.isEmpty();
+    boolean hasTagFilter = columnFilter != null && columnFilter.hasTagFilter();
     Map<String, List<TagLabel>> tagsByHash =
         hasTagFilter ? resolveColumnTagsForFilter(table) : Map.of();
 
     List<Column> matchingTree =
-        pruneColumnsToMatches(allColumns, searchTerm, columnTagFilter, tagsByHash);
-    matchingTree.sort(columnComparator(sortBy, sortOrder));
+        pruneColumnsToMatches(allColumns, searchTerm, columnFilter, tagsByHash);
+    Map<String, Double> profileValues =
+        profileSortValues(table, sortBy, null, authorizer, securityContext);
+    matchingTree.sort(ColumnSortOrder.comparator(sortBy, sortOrder, profileValues));
 
     int total = matchingTree.size();
     int startIndex = Math.min(offset, total);
@@ -3473,7 +3821,7 @@ public class TableRepository extends EntityRepository<Table> {
   }
 
   /**
-   * Prune the column tree to nodes that match the search term and tag filter, keeping every matched
+   * Prune the column tree to nodes that match the search term and column filters, keeping every matched
    * node at its real depth together with its ancestor path. Mirrors the UI's getFilteredTagsData so
    * the server-side filter renders the same nested view, paginated across the whole table instead of
    * the loaded page. A node is kept when it matches itself or has a kept descendant; a kept node's
@@ -3482,16 +3830,15 @@ public class TableRepository extends EntityRepository<Table> {
   private List<Column> pruneColumnsToMatches(
       List<Column> columns,
       String searchTerm,
-      ColumnTagFilter columnTagFilter,
+      ColumnFilter columnFilter,
       Map<String, List<TagLabel>> tagsByHash) {
     List<Column> pruned = new ArrayList<>();
     for (Column column : columns) {
       List<Column> prunedChildren =
           nullOrEmpty(column.getChildren())
               ? new ArrayList<>()
-              : pruneColumnsToMatches(
-                  column.getChildren(), searchTerm, columnTagFilter, tagsByHash);
-      boolean matches = columnMatchesSearch(column, searchTerm, columnTagFilter, tagsByHash);
+              : pruneColumnsToMatches(column.getChildren(), searchTerm, columnFilter, tagsByHash);
+      boolean matches = columnMatchesSearch(column, searchTerm, columnFilter, tagsByHash);
       if (matches || !prunedChildren.isEmpty()) {
         column.setChildren(prunedChildren);
         pruned.add(column);
@@ -3503,14 +3850,24 @@ public class TableRepository extends EntityRepository<Table> {
   private boolean columnMatchesSearch(
       Column column,
       String searchTerm,
-      ColumnTagFilter columnTagFilter,
+      ColumnFilter columnFilter,
       Map<String, List<TagLabel>> tagsByHash) {
     boolean matchesQuery = searchTerm == null || columnNameMatches(column, searchTerm);
     boolean matchesTags =
-        columnTagFilter == null
-            || columnTagFilter.isEmpty()
-            || columnMatchesTagFilter(column, columnTagFilter, tagsByHash);
-    return matchesQuery && matchesTags;
+        columnFilter == null
+            || !columnFilter.hasTagFilter()
+            || columnMatchesTagFilter(column, columnFilter, tagsByHash);
+    boolean matchesDescription =
+        columnFilter == null
+            || columnFilter.hasDescription() == null
+            || columnFilter.hasDescription() == hasDescription(column);
+    return matchesQuery && matchesTags && matchesDescription;
+  }
+
+  // Blank counts as missing: a description of only whitespace documents nothing.
+  // ADR:2026-12-10-column-search-filters-on-the-description-with-a-three-way-hasdescription
+  private static boolean hasDescription(Column column) {
+    return !nullOrEmpty(column.getDescription()) && !column.getDescription().isBlank();
   }
 
   private boolean columnNameMatches(Column column, String searchTerm) {
@@ -3522,31 +3879,18 @@ public class TableRepository extends EntityRepository<Table> {
     return nameMatches || displayNameMatches;
   }
 
-  private Comparator<Column> columnComparator(String sortBy, String sortOrder) {
-    Comparator<Column> comparator;
-    if ("ordinalPosition".equals(sortBy)) {
-      comparator =
-          Comparator.comparing(
-              Column::getOrdinalPosition, Comparator.nullsLast(Comparator.naturalOrder()));
-    } else {
-      comparator =
-          Comparator.comparing(
-              Column::getName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
-    }
-    if ("desc".equalsIgnoreCase(sortOrder)) {
-      comparator = comparator.reversed();
-    }
-    return comparator;
-  }
-
+  // The UI mirrors this order to find a deep-linked column's page (getColumnPageForFqn); change
+  // both together. ADR:2026-11-24-column-deep-link-page-mirrors-server-column-sort
   /**
-   * Column-level tag filter. {@code tagFQNs} and {@code glossaryTermFQNs} mirror the two
-   * independent column filters in the UI. Values within each group are OR-ed; the two groups are
-   * AND-ed when both are present (matching AntD's cross-column filter semantics).
+   * Column-level filters. {@code tagFQNs}, {@code glossaryTermFQNs} and {@code hasDescription}
+   * mirror the independent column filters in the UI. Values within each tag group are OR-ed; the
+   * filters are AND-ed when several are present (matching AntD's cross-column filter semantics). A
+   * null {@code hasDescription} does not filter on the description.
    */
-  public record ColumnTagFilter(Set<String> tagFQNs, Set<String> glossaryTermFQNs) {
-    public boolean isEmpty() {
-      return nullOrEmpty(tagFQNs) && nullOrEmpty(glossaryTermFQNs);
+  public record ColumnFilter(
+      Set<String> tagFQNs, Set<String> glossaryTermFQNs, Boolean hasDescription) {
+    public boolean hasTagFilter() {
+      return !nullOrEmpty(tagFQNs) || !nullOrEmpty(glossaryTermFQNs);
     }
   }
 
@@ -3580,15 +3924,15 @@ public class TableRepository extends EntityRepository<Table> {
   }
 
   private boolean columnMatchesTagFilter(
-      Column column, ColumnTagFilter columnTagFilter, Map<String, List<TagLabel>> tagsByHash) {
+      Column column, ColumnFilter columnFilter, Map<String, List<TagLabel>> tagsByHash) {
     List<TagLabel> tags =
         tagsByHash.get(FullyQualifiedName.buildHash(column.getFullyQualifiedName()));
     Set<String> columnTagFQNs =
         nullOrEmpty(tags)
             ? Set.of()
             : tags.stream().map(TagLabel::getTagFQN).collect(Collectors.toSet());
-    return matchesTagGroup(columnTagFQNs, columnTagFilter.tagFQNs())
-        && matchesTagGroup(columnTagFQNs, columnTagFilter.glossaryTermFQNs());
+    return matchesTagGroup(columnTagFQNs, columnFilter.tagFQNs())
+        && matchesTagGroup(columnTagFQNs, columnFilter.glossaryTermFQNs());
   }
 
   private boolean matchesTagGroup(Set<String> columnTagFQNs, Set<String> filterGroup) {
@@ -3669,16 +4013,18 @@ public class TableRepository extends EntityRepository<Table> {
     String docJson = JsonUtils.pojoToJson(doc);
 
     // Use getIndexOrAliasName to get the correct index name with prefix
-    String indexName =
-        searchRepository.routeToStagedIfActive(
+    List<String> indexNames =
+        searchRepository.writeIndexesFor(
             searchRepository.getIndexOrAliasName("pipeline_status_search_index"));
-    searchRepository.getSearchClient().createEntity(indexName, docId, docJson);
+    for (String indexName : indexNames) {
+      searchRepository.getSearchClient().createEntity(indexName, docId, docJson);
+    }
 
     LOG.debug(
-        "Indexed pipeline status for table {} and pipeline {} to index {} with doc ID {}",
+        "Indexed pipeline status for table {} and pipeline {} to {} with doc ID {}",
         table.getFullyQualifiedName(),
         pipelineFqn,
-        indexName,
+        indexNames,
         docId);
   }
 }

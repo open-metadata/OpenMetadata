@@ -18,16 +18,22 @@ import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
@@ -55,19 +61,24 @@ import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.tests.type.DataQualityReportRequest;
 import org.openmetadata.schema.tests.type.DataQualityReportResult;
 import org.openmetadata.schema.tests.type.TestSummary;
+import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.dqtests.TestSuiteResource;
+import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineResource;
 
 /**
  * Integration tests for TestSuite entity operations.
@@ -78,6 +89,12 @@ import org.openmetadata.service.resources.dqtests.TestSuiteResource;
  */
 @Execution(ExecutionMode.CONCURRENT)
 public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite> {
+  private static final String TIER = "Tier.Tier3";
+  private static final String CERTIFICATION = "Certification.Gold";
+  private static final String ORIGIN_ENTITY_FIELD = "originEntityFQN";
+  private static final String STATUS_FIELD = "testCaseResult.testCaseStatus";
+
+  private static final String TEST_CASE_RESULT_SUMMARY_FIELD = "testCaseResultSummary";
 
   // Disable tests that don't apply to TestSuite
   {
@@ -896,6 +913,110 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
   }
 
   @Test
+  void softDeletedFailedTestIsExcludedFromSuiteDetailAndSearchList(TestNamespace ns)
+      throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final SoftDeletedResultFixture fixture = createSoftDeletedResultFixture(client, ns);
+    final TestSuite before = client.testSuites().get(fixture.suite().getId().toString(), "summary");
+    assertEquals(1, before.getSummary().getFailed());
+    assertLatestResultTimestamp(fixture.suite(), fixture.failedAt());
+
+    client.testCases().delete(fixture.failedCase().getId().toString(), Map.of("recursive", "true"));
+
+    assertLatestResultTimestamp(fixture.suite(), fixture.passedAt());
+    assertOnlyActiveSuccessfulResults(
+        client.testSuites().get(fixture.suite().getId().toString(), "summary"));
+    Awaitility.await("deleted failing case is absent from suite list summary")
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(
+            () -> assertOnlyActiveSuccessfulResults(searchTestSuite(client, fixture.suite())));
+  }
+
+  private SoftDeletedResultFixture createSoftDeletedResultFixture(
+      OpenMetadataClient client, TestNamespace ns) throws Exception {
+    final Table table = createTableForBasicTestSuite(ns, "soft_deleted_failure");
+    final List<TestCase> testCases = createTestCases(client, ns, table, 2);
+    final TestSuite suite =
+        createEntity(
+            new CreateTestSuite()
+                .withName(ns.prefix("suite_soft_deleted_failure"))
+                .withDescription("Soft-delete result isolation regression"));
+    addTestCasesToLogicalTestSuite(suite.getId(), testCases.stream().map(TestCase::getId).toList());
+    final long failedAt = System.currentTimeMillis();
+    final long passedAt = failedAt - 1000;
+    final String passedCase = testCases.get(0).getFullyQualifiedName();
+    client.testCaseResults().forTestCase(passedCase).timestamp(passedAt).passed().create();
+    client
+        .testCaseResults()
+        .forTestCase(testCases.get(1).getFullyQualifiedName())
+        .timestamp(failedAt)
+        .failed()
+        .create();
+    return new SoftDeletedResultFixture(suite, testCases.get(1), passedCase, passedAt, failedAt);
+  }
+
+  private static void assertOnlyActiveSuccessfulResults(final TestSuite suite) {
+    assertEquals(0, suite.getSummary().getFailed());
+    assertEquals(1, suite.getSummary().getSuccess());
+    assertEquals(1, suite.getSummary().getTotal());
+    assertEquals(1, suite.getTestCaseResultSummary().size());
+  }
+
+  private static void assertLatestResultTimestamp(final TestSuite suite, final long expected) {
+    final var rows =
+        Entity.getCollectionDAO()
+            .testCaseResultTimeSeriesDao()
+            .getMaxTimestampForTestSuites(List.of(suite.getId().toString()));
+    assertEquals(1, rows.size());
+    assertEquals(expected, rows.getFirst().maxTimestamp());
+  }
+
+  @Test
+  void suiteCompletionEmitsOnlyTheSurvivingResult(final TestNamespace ns) throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final SoftDeletedResultFixture fixture = createSoftDeletedResultFixture(client, ns);
+    client.testCases().delete(fixture.failedCase().getId().toString(), Map.of("recursive", "true"));
+    final IngestionPipeline pipeline = createTestSuitePipeline(client, ns, fixture.suite());
+    final long offset = Entity.getCollectionDAO().changeEventDAO().getLatestOffset();
+    putPipelineStatus(client, pipeline, PipelineStatusType.SUCCESS);
+
+    Awaitility.await("completion event includes only the live success")
+        .atMost(Duration.ofSeconds(30))
+        .untilAsserted(() -> assertCompletionResults(fixture, offset));
+  }
+
+  private static void assertCompletionResults(
+      final SoftDeletedResultFixture fixture, final long offset) {
+    final var events =
+        Entity.getChangeEventRepository()
+            .list(
+                0,
+                Long.MAX_VALUE,
+                List.of(),
+                List.of(Entity.TEST_SUITE),
+                List.of(),
+                List.of(),
+                offset,
+                1000);
+    final JsonNode results =
+        events.getData().stream()
+            .filter(event -> fixture.suite().getId().equals(event.getEntityId()))
+            .filter(event -> event.getChangeDescription() != null)
+            .flatMap(event -> event.getChangeDescription().getFieldsUpdated().stream())
+            .filter(field -> TEST_CASE_RESULT_SUMMARY_FIELD.equals(field.getName()))
+            .map(field -> JsonUtils.valueToTree(field.getNewValue()))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("No suite completion event"));
+    assertEquals(1, results.size());
+    assertEquals(fixture.passedCase(), results.get(0).path("testCaseName").asText());
+    assertEquals("Success", results.get(0).path("status").asText());
+  }
+
+  private record SoftDeletedResultFixture(
+      TestSuite suite, TestCase failedCase, String passedCase, long passedAt, long failedAt) {}
+
+  @Test
   void test_addTestCasesToBasicTestSuite_400(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
 
@@ -1194,6 +1315,148 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
   // ===================================================================
 
   @Test
+  void test_dataQualityReportCountsWideTableAndUnexecutedTests(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    List<Column> columns =
+        IntStream.range(0, 12)
+            .mapToObj(i -> new Column().withName("col_" + i).withDataType(ColumnDataType.INT))
+            .toList();
+    Table table = createTableForBasicTestSuite(ns, "dq_summary_wide", columns);
+    TestSuite suite = createBasicTestSuiteForTable(table);
+
+    List<TestCase> executedTests = new ArrayList<>();
+    for (Column column : columns) {
+      CreateTestCase request =
+          new CreateTestCase()
+              .withName(ns.prefix("dq_summary_" + column.getName()))
+              .withEntityLink(
+                  "<#E::table::%s::columns::%s>"
+                      .formatted(table.getFullyQualifiedName(), column.getName()))
+              .withTestDefinition("columnValuesToBeNotNull");
+      executedTests.add(client.testCases().create(request));
+    }
+    TestCaseBuilder.create(client)
+        .name(ns.prefix("dq_summary_unexecuted"))
+        .forTable(table)
+        .testDefinition("tableRowCountToEqual")
+        .parameter("value", "100")
+        .create();
+    recordTestCaseResults(client, executedTests, 8, 4);
+
+    // Match fetchTestCaseResultByTestSuiteId in dataQualityDashboardAPI.ts.
+    String query =
+        """
+        {"query":{"bool":{"must":[
+          {"bool":{"should":[
+            {"nested":{"path":"testSuites","query":{"term":{"testSuites.id":"%s"}}}},
+            {"term":{"testSuite.id":"%s"}}
+          ]}},
+          {"term":{"deleted":false}}
+        ]}}}
+        """
+            .formatted(suite.getId(), suite.getId());
+    String aggregationQuery =
+        "bucketName=entityLinks:aggType=terms:field=entityFQN&size=10000,"
+            + "bucketName=status_counts:aggType=terms:field=testCaseResult.testCaseStatus&missing=notrun";
+
+    Awaitility.await("wide table summary includes all executed and unexecuted tests")
+        .atMost(SEARCH_CONVERGENCE_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(
+            () -> {
+              DataQualityReport report = getDataQualityReport(query, "testCase", aggregationQuery);
+              JsonNode rows = JsonUtils.valueToTree(report.getData());
+              assertTrue(rows.isArray(), "Expected flattened aggregation rows");
+              Map<String, Integer> counts = new HashMap<>();
+              for (JsonNode row : rows) {
+                JsonNode count = row.path("document_count");
+                assertFalse(count.isMissingNode(), "Missing document_count in " + row);
+                counts.merge(
+                    row.path("testCaseResult.testCaseStatus").asText(),
+                    Integer.parseInt(count.asText()),
+                    Integer::sum);
+              }
+              int total = counts.values().stream().mapToInt(Integer::intValue).sum();
+              assertAll(
+                  () -> assertEquals(executedTests.size() + 1, total),
+                  () -> assertEquals(8, counts.getOrDefault("success", 0).intValue()),
+                  () -> assertEquals(4, counts.getOrDefault("failed", 0).intValue()),
+                  () -> assertEquals(1, counts.getOrDefault("notrun", 0).intValue()));
+            });
+  }
+
+  /**
+   * The dashboard's owner, tier and certification filters, in the shapes DataQualityPureUtils sends.
+   * Each table carries one of the three before its test cases exist, so their documents inherit it.
+   * Every report is also scoped to the three tables, so other tests' test cases never count.
+   */
+  @Test
+  void test_dataQualityReport_scopesCountsByOwnerTierAndCertification(TestNamespace ns)
+      throws Exception {
+    EntityReference owner = SharedEntities.get().USER1_REF;
+    Table owned = dashboardTable(ns, "dq_owner", table -> table.setOwners(List.of(owner)));
+    Table tiered =
+        dashboardTable(ns, "dq_tier", table -> table.setTags(List.of(classificationTag(TIER))));
+    Table certified =
+        dashboardTable(
+            ns,
+            "dq_cert",
+            table ->
+                table.setCertification(
+                    new AssetCertification().withTagLabel(classificationTag(CERTIFICATION))));
+    List<String> tableFqns =
+        List.of(
+            owned.getFullyQualifiedName(),
+            tiered.getFullyQualifiedName(),
+            certified.getFullyQualifiedName());
+    String ownerFilter =
+        """
+        {"nested":{"path":"owners","query":{"term":{"owners.name":"%s"}}}}"""
+            .formatted(owner.getName());
+    String tierFilter =
+        """
+        {"bool":{"should":[{"term":{"tier.tagFQN":"%s"}}],"minimum_should_match":1}}"""
+            .formatted(TIER);
+    String certificationFilter =
+        """
+        {"bool":{"should":[{"term":{"certification.tagLabel.tagFQN":"%s"}}]}}"""
+            .formatted(CERTIFICATION);
+
+    Awaitility.await("dashboard filters scope the data quality report")
+        .atMost(SEARCH_CONVERGENCE_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(
+            () -> {
+              assertEquals(
+                  Map.of(
+                      lowerCase(owned.getFullyQualifiedName()), 2,
+                      lowerCase(tiered.getFullyQualifiedName()), 2,
+                      lowerCase(certified.getFullyQualifiedName()), 2),
+                  reportCounts(dashboardQuery(tableFqns, null), ORIGIN_ENTITY_FIELD));
+              assertEquals(
+                  Map.of(lowerCase(owned.getFullyQualifiedName()), 2),
+                  reportCounts(dashboardQuery(tableFqns, ownerFilter), ORIGIN_ENTITY_FIELD));
+              assertEquals(
+                  Map.of(lowerCase(tiered.getFullyQualifiedName()), 2),
+                  reportCounts(dashboardQuery(tableFqns, tierFilter), ORIGIN_ENTITY_FIELD));
+              assertEquals(
+                  Map.of(lowerCase(certified.getFullyQualifiedName()), 2),
+                  reportCounts(
+                      dashboardQuery(tableFqns, certificationFilter), ORIGIN_ENTITY_FIELD));
+              assertEquals(
+                  Map.of("failed", 1, "success", 1),
+                  reportCounts(dashboardQuery(tableFqns, certificationFilter), STATUS_FIELD));
+              assertEquals(
+                  1,
+                  reportCounts(
+                          dashboardQuery(tableFqns, certificationFilter),
+                          "dataQualityDimensionName",
+                          STATUS_FIELD)
+                      .get("uniqueness/failed"));
+            });
+  }
+
+  @Test
   void test_dataQualityReportBatch_matchesSingleEndpoint(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
 
@@ -1235,6 +1498,83 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
         JsonUtils.pojoToJson(getDataQualityReport(scopedQuery, "testCase", coverageAgg)),
         JsonUtils.pojoToJson(byKey.get("coverage").getReport()),
         "Batch coverage report should match the single endpoint result");
+  }
+
+  /**
+   * The Data Quality overview groups a table's test cases by dimension. A test case whose
+   * definition has no dimension lands in the NoDimension bucket instead of dropping out.
+   */
+  @Test
+  void test_dataQualityReport_groupsDimensionsWithNoDimensionBucket(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = createTableForBasicTestSuite(ns, "dq_dimensions");
+    String columnLink =
+        "<#E::table::%s::columns::%s>"
+            .formatted(table.getFullyQualifiedName(), table.getColumns().getFirst().getName());
+    org.openmetadata.schema.tests.TestDefinition noDimension =
+        client
+            .testDefinitions()
+            .create(
+                new org.openmetadata.schema.api.tests.CreateTestDefinition()
+                    .withName(ns.prefix("no_dimension"))
+                    .withDescription("A definition without a data quality dimension")
+                    .withEntityType(org.openmetadata.schema.type.TestDefinitionEntityType.TABLE)
+                    .withTestPlatforms(
+                        List.of(org.openmetadata.schema.tests.TestPlatform.OPEN_METADATA)));
+    List<TestCase> testCases =
+        List.of(
+            client
+                .testCases()
+                .create(
+                    new CreateTestCase()
+                        .withName(ns.prefix("dq_dim_accuracy"))
+                        .withEntityLink(columnLink)
+                        .withTestDefinition("columnValuesToBeBetween")),
+            dimensionTestCase(client, ns, table, "dq_dim_integrity_a", "tableRowCountToEqual"),
+            dimensionTestCase(client, ns, table, "dq_dim_integrity_b", "tableRowCountToEqual"),
+            dimensionTestCase(
+                client, ns, table, "dq_dim_none", noDimension.getFullyQualifiedName()));
+    recordTestCaseResults(client, testCases, testCases.size(), 0);
+
+    String query =
+        """
+        {"query":{"bool":{"must":[{"term":{"originEntityFQN":"%s"}}]}}}
+        """
+            .formatted(table.getFullyQualifiedName());
+    String aggregationQuery =
+        "bucketName=dimension:aggType=terms:field=dataQualityDimensionName&missing=NoDimension,"
+            + "bucketName=status:aggType=terms:field=testCaseResult.testCaseStatus";
+
+    Awaitility.await("the dimension report counts every test case, NoDimension included")
+        .atMost(SEARCH_CONVERGENCE_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(
+            () -> {
+              Map<String, Integer> counts = new HashMap<>();
+              for (JsonNode row :
+                  JsonUtils.valueToTree(
+                      getDataQualityReport(query, "testCase", aggregationQuery).getData())) {
+                counts.merge(
+                    row.path("dataQualityDimensionName").asText(),
+                    Integer.parseInt(row.path("document_count").asText()),
+                    Integer::sum);
+              }
+              assertEquals(Map.of("Accuracy", 1, "Integrity", 2, "NoDimension", 1), counts);
+            });
+  }
+
+  private static TestCase dimensionTestCase(
+      OpenMetadataClient client, TestNamespace ns, Table table, String name, String definition) {
+    TestCaseBuilder builder =
+        TestCaseBuilder.create(client)
+            .name(ns.prefix(name))
+            .forTable(table)
+            .testDefinition(definition);
+    if ("tableRowCountToEqual".equals(definition)) {
+      builder.parameter("value", "100");
+    }
+    return builder.create();
   }
 
   @Test
@@ -1280,6 +1620,66 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
   // ===================================================================
   // HELPER METHODS
   // ===================================================================
+
+  /** A table labelled by {@code label}, with a passing row count test and a failing unique test. */
+  private Table dashboardTable(TestNamespace ns, String suffix, Consumer<Table> label)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = createTableForBasicTestSuite(ns, suffix);
+    label.accept(table);
+    client.tables().update(table.getId().toString(), table);
+    TestCase rowCount =
+        TestCaseBuilder.create(client)
+            .name(ns.prefix(suffix + "_row_count"))
+            .forTable(table)
+            .testDefinition("tableRowCountToEqual")
+            .parameter("value", "100")
+            .create();
+    TestCase unique =
+        TestCaseBuilder.create(client)
+            .name(ns.prefix(suffix + "_unique"))
+            .forColumn(table, "id")
+            .testDefinition("columnValuesToBeUnique")
+            .create();
+    recordTestCaseResults(client, List.of(rowCount, unique), 1, 1);
+    return table;
+  }
+
+  private static TagLabel classificationTag(String tagFqn) {
+    return new TagLabel()
+        .withTagFQN(tagFqn)
+        .withSource(TagLabel.TagSource.CLASSIFICATION)
+        .withLabelType(TagLabel.LabelType.MANUAL);
+  }
+
+  private static String dashboardQuery(List<String> tableFqns, String filter) {
+    String filterClause = filter == null ? "" : filter + ",";
+    return """
+        {"query":{"bool":{"must":[{"terms":{"originEntityFQN":%s}},%s{"term":{"deleted":false}}]}}}"""
+        .formatted(JsonUtils.pojoToJson(tableFqns), filterClause);
+  }
+
+  /** Document counts keyed by the lower-cased bucket values of {@code fields}, joined by "/". */
+  private Map<String, Integer> reportCounts(String q, String... fields) {
+    String aggregationQuery =
+        IntStream.range(0, fields.length)
+            .mapToObj(i -> "bucketName=b" + i + ":aggType=terms:field=" + fields[i])
+            .collect(Collectors.joining(","));
+    Map<String, Integer> counts = new HashMap<>();
+    for (JsonNode row :
+        JsonUtils.valueToTree(getDataQualityReport(q, "testCase", aggregationQuery).getData())) {
+      String key =
+          Arrays.stream(fields)
+              .map(field -> lowerCase(row.path(field).asText()))
+              .collect(Collectors.joining("/"));
+      counts.merge(key, Integer.parseInt(row.path("document_count").asText()), Integer::sum);
+    }
+    return counts;
+  }
+
+  private static String lowerCase(String value) {
+    return value.toLowerCase(Locale.ROOT);
+  }
 
   private String scopedTestCaseQuery(UUID testSuiteId) {
     return """
@@ -1331,6 +1731,19 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
   }
 
   private Table createTableForBasicTestSuite(TestNamespace ns, String suffix) {
+    return createTableForBasicTestSuite(
+        ns,
+        suffix,
+        List.of(
+            new Column().withName("id").withDataType(ColumnDataType.INT),
+            new Column()
+                .withName("name")
+                .withDataType(ColumnDataType.VARCHAR)
+                .withDataLength(255)));
+  }
+
+  private Table createTableForBasicTestSuite(
+      TestNamespace ns, String suffix, List<Column> columns) {
     OpenMetadataClient client = SdkClients.adminClient();
     String shortId = ns.shortPrefix();
 
@@ -1366,13 +1779,7 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
     CreateTable tableRequest = new CreateTable();
     tableRequest.setName("t_" + shortId + "_" + suffix);
     tableRequest.setDatabaseSchema(schema.getFullyQualifiedName());
-    tableRequest.setColumns(
-        List.of(
-            new Column().withName("id").withDataType(ColumnDataType.INT),
-            new Column()
-                .withName("name")
-                .withDataType(ColumnDataType.VARCHAR)
-                .withDataLength(255)));
+    tableRequest.setColumns(columns);
 
     return client.tables().create(tableRequest);
   }
@@ -1692,5 +2099,210 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
 
     assertEquals(200, response.getStatusCode());
     return new String(response.getEntity().getContent().readAllBytes(), StandardCharsets.UTF_8);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void pipelineCreateRequiresSuiteTable(boolean basic, TestNamespace ns) {
+    final Table table = createTableForBasicTestSuite(ns, "pipeline_config");
+    final TestSuite suite =
+        basic ? createBasicTestSuiteForTable(table) : createEntity(createMinimalRequest(ns));
+    final CreateIngestionPipeline request = suitePipelineRequest(ns, suite);
+    request.setSourceConfig(
+        new SourceConfig()
+            .withConfig(
+                new TestSuitePipeline().withEntityFullyQualifiedName("other.db.schema.table")));
+
+    final OpenMetadataException exception =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> SdkClients.adminClient().ingestionPipelines().create(request));
+    assertEquals(400, exception.getStatusCode());
+    request.setSourceConfig(new SourceConfig().withConfig(new TestSuitePipeline()));
+    assertNotNull(SdkClients.adminClient().ingestionPipelines().create(request).getId());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"PUT", "PATCH", "PATCH_BY_NAME"})
+  void pipelineUpdatesKeepSuiteTable(String operation, TestNamespace ns) {
+    final Table table = createTableForBasicTestSuite(ns, "pipeline_update");
+    final TestSuite suite = createBasicTestSuiteForTable(table);
+    final CreateIngestionPipeline request = suitePipelineRequest(ns, suite);
+    final IngestionPipeline pipeline =
+        SdkClients.adminClient().ingestionPipelines().create(request);
+    final String replacement = "other.db.schema.table";
+    final OpenMetadataException exception =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> updatePipelineTable(operation, pipeline, request, replacement));
+
+    assertEquals(400, exception.getStatusCode());
+    final IngestionPipeline stored =
+        SdkClients.adminClient().ingestionPipelines().get(pipeline.getId().toString());
+    assertEquals(suite.getId(), stored.getService().getId());
+    assertEquals(
+        table.getFullyQualifiedName(),
+        JsonUtils.convertValue(stored.getSourceConfig().getConfig(), TestSuitePipeline.class)
+            .getEntityFullyQualifiedName());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"basic", "logical", "clear"})
+  void suitePatchKeepsTableAssociation(String mode, TestNamespace ns) {
+    final boolean basic = !mode.equals("logical");
+    final Table table = createTableForBasicTestSuite(ns, "suite_attributes");
+    final Table replacement = createTableForBasicTestSuite(ns, "suite_replacement");
+    final TestSuite suite =
+        basic ? createBasicTestSuiteForTable(table) : createEntity(createMinimalRequest(ns));
+    final var patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/basic")
+        .put("value", mode.equals("clear") ? null : !basic);
+    patch
+        .addObject()
+        .put("op", "add")
+        .put("path", "/basicEntityReference")
+        .set(
+            "value",
+            JsonUtils.getObjectMapper()
+                .valueToTree(mode.equals("clear") ? null : replacement.getEntityReference()));
+    patch.addObject().put("op", "add").put("path", "/description").put("value", "Updated suite");
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(HttpMethod.PATCH, getResourcePath() + suite.getId(), patch, TestSuite.class);
+
+    final TestSuite stored = getEntity(suite.getId().toString());
+    assertEquals(suite.getBasic(), stored.getBasic());
+    assertEquals(suite.getBasicEntityReference(), stored.getBasicEntityReference());
+    assertEquals("Updated suite", stored.getDescription());
+  }
+
+  @Test
+  void suitePutKeepsTableAssociation(TestNamespace ns) {
+    final Table table = createTableForBasicTestSuite(ns, "suite_put");
+    final TestSuite basicSuite = createBasicTestSuiteForTable(table);
+    final CreateTestSuite basicUpdate =
+        new CreateTestSuite()
+            .withName(table.getFullyQualifiedName())
+            .withBasicEntityReference(table.getFullyQualifiedName())
+            .withDescription("Updated basic suite");
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(HttpMethod.PUT, getResourcePath() + "basic", basicUpdate, TestSuite.class);
+
+    final TestSuite storedBasic = getEntity(basicSuite.getId().toString());
+    assertEquals(Boolean.TRUE, storedBasic.getBasic());
+    assertEquals(basicSuite.getBasicEntityReference(), storedBasic.getBasicEntityReference());
+    assertEquals("Updated basic suite", storedBasic.getDescription());
+
+    final TestSuite logicalSuite = createEntity(createMinimalRequest(ns));
+    final CreateTestSuite logicalUpdate =
+        new CreateTestSuite()
+            .withName(logicalSuite.getName())
+            .withBasicEntityReference(table.getFullyQualifiedName())
+            .withDescription("Updated logical suite");
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(HttpMethod.PUT, getResourcePath(), logicalUpdate, TestSuite.class);
+
+    final TestSuite storedLogical = getEntity(logicalSuite.getId().toString());
+    assertEquals(Boolean.FALSE, storedLogical.getBasic());
+    assertEquals(null, storedLogical.getBasicEntityReference());
+    assertEquals("Updated logical suite", storedLogical.getDescription());
+  }
+
+  @Test
+  void pipelinePatchValidatesRestoredSuite(TestNamespace ns) {
+    final TestSuite suite =
+        createBasicTestSuiteForTable(createTableForBasicTestSuite(ns, "original_suite"));
+    final TestSuite other =
+        createBasicTestSuiteForTable(createTableForBasicTestSuite(ns, "other_suite"));
+    final IngestionPipeline pipeline =
+        SdkClients.adminClient().ingestionPipelines().create(suitePipelineRequest(ns, suite));
+    final var patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/service")
+        .set("value", JsonUtils.getObjectMapper().valueToTree(other.getEntityReference()));
+    patch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/sourceConfig/config/entityFullyQualifiedName")
+        .put("value", other.getBasicEntityReference().getFullyQualifiedName());
+
+    final OpenMetadataException exception =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.adminClient()
+                    .getHttpClient()
+                    .execute(
+                        HttpMethod.PATCH,
+                        IngestionPipelineResource.COLLECTION_PATH + pipeline.getId(),
+                        patch,
+                        IngestionPipeline.class));
+    assertEquals(400, exception.getStatusCode());
+    final IngestionPipeline stored =
+        SdkClients.adminClient().ingestionPipelines().get(pipeline.getId().toString());
+    assertEquals(suite.getId(), stored.getService().getId());
+    assertEquals(
+        suite.getBasicEntityReference().getFullyQualifiedName(),
+        JsonUtils.convertValue(stored.getSourceConfig().getConfig(), TestSuitePipeline.class)
+            .getEntityFullyQualifiedName());
+  }
+
+  private CreateIngestionPipeline suitePipelineRequest(TestNamespace ns, TestSuite suite) {
+    final String tableFqn =
+        suite.getBasicEntityReference() == null
+            ? null
+            : suite.getBasicEntityReference().getFullyQualifiedName();
+    return new CreateIngestionPipeline()
+        .withName(ns.uniqueShortId())
+        .withPipelineType(PipelineType.TEST_SUITE)
+        .withService(suite.getEntityReference())
+        .withSourceConfig(
+            new SourceConfig()
+                .withConfig(new TestSuitePipeline().withEntityFullyQualifiedName(tableFqn)))
+        .withAirflowConfig(new AirflowConfig());
+  }
+
+  private void updatePipelineTable(
+      String operation,
+      IngestionPipeline pipeline,
+      CreateIngestionPipeline request,
+      String tableFqn) {
+    final var client = SdkClients.adminClient().getHttpClient();
+    if (operation.equals("PUT")) {
+      request.setSourceConfig(
+          new SourceConfig()
+              .withConfig(new TestSuitePipeline().withEntityFullyQualifiedName(tableFqn)));
+      client.execute(
+          HttpMethod.PUT,
+          IngestionPipelineResource.COLLECTION_PATH,
+          request,
+          IngestionPipeline.class);
+    } else {
+      final String target =
+          operation.equals("PATCH_BY_NAME")
+              ? "name/" + pipeline.getFullyQualifiedName()
+              : pipeline.getId().toString();
+      client.execute(
+          HttpMethod.PATCH,
+          IngestionPipelineResource.COLLECTION_PATH + target,
+          JsonUtils.getObjectMapper()
+              .valueToTree(
+                  List.of(
+                      Map.of(
+                          "op",
+                          "replace",
+                          "path",
+                          "/sourceConfig/config/entityFullyQualifiedName",
+                          "value",
+                          tableFqn))),
+          IngestionPipeline.class);
+    }
   }
 }

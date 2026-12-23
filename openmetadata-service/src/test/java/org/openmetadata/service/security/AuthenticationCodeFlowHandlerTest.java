@@ -100,6 +100,7 @@ import org.openmetadata.service.security.session.SessionStatus;
 import org.openmetadata.service.security.session.UserSession;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.RestUtil.PutResponse;
+import org.pac4j.core.context.HttpConstants;
 import org.pac4j.core.exception.TechnicalException;
 import org.pac4j.oidc.client.OidcClient;
 import org.pac4j.oidc.config.OidcConfiguration;
@@ -232,6 +233,19 @@ class AuthenticationCodeFlowHandlerTest {
 
     verify(response).setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
     verify(response, never()).sendRedirect(anyString());
+  }
+
+  @Test
+  void handleCallback_failedMcpSignIn_tellsItsCallbackWhy() throws Exception {
+    AuthenticationCodeFlowHandler handler =
+        handlerAnsweringProviderError(TEST_SERVER_URL + MCP_CALLBACK, "server_error");
+
+    handler.handleCallback(request, response);
+
+    verify(request)
+        .setAttribute(
+            AuthenticationCodeFlowHandler.SIGN_IN_FAILURE_ATTRIBUTE,
+            SignInFailure.PROVIDER_REFUSED);
   }
 
   @Test
@@ -1109,44 +1123,29 @@ class AuthenticationCodeFlowHandlerTest {
     assertDoesNotThrow(() -> handler.handleLogin(request, response));
   }
 
-  @Test
-  void handleLogin_mcpFlow_dropsPromptNone() throws Exception {
-    // prompt=none tells the IdP to fail rather than interact. An MCP client just opened a fresh
-    // browser context so the user can log in, so propagating it guarantees login_required and
-    // the MCP OAuth flow can never complete (#32671).
+  @ParameterizedTest
+  @ValueSource(strings = {MCP_CALLBACK, "/auth/callback"})
+  void handleLogin_configuredPromptNone_isNotSent(String redirectPath) throws Exception {
+    // Sent on every sign-in, prompt=none leaves a user without a provider session no way to log in:
+    // login_required lands on /signin and auto-redirect repeats the request. The browser's own
+    // one-off silent request is a different path, covered by the promptNoneRequest tests below.
     stubOidcConfigForLogin();
     stubProviderMetadataForLogin();
     when(request.getParameter(AuthenticationCodeFlowHandler.REDIRECT_URI_KEY))
-        .thenReturn(TEST_SERVER_URL + MCP_CALLBACK);
+        .thenReturn(TEST_SERVER_URL + redirectPath);
     AuthenticationCodeFlowHandler handler = createLoginHandler();
-    setField(handler, "promptType", "none");
+    setField(handler, "promptType", AuthenticationCodeFlowHandler.normalizePrompt("none"));
 
     handler.handleLogin(request, response);
 
-    assertFalse(capturedLoginRedirect().contains("prompt=none"));
-  }
-
-  @Test
-  void handleLogin_webFlow_keepsPromptNone() throws Exception {
-    // Silent auth stays available to the browser app, where the /signin fallback handles a
-    // login_required response.
-    stubOidcConfigForLogin();
-    stubProviderMetadataForLogin();
-    when(request.getParameter(AuthenticationCodeFlowHandler.REDIRECT_URI_KEY))
-        .thenReturn(TEST_SERVER_URL + "/auth/callback");
-    AuthenticationCodeFlowHandler handler = createLoginHandler();
-    setField(handler, "promptType", "none");
-
-    handler.handleLogin(request, response);
-
-    assertTrue(capturedLoginRedirect().contains("prompt=none"));
+    String location = capturedLoginRedirect();
+    assertFalse(location.contains("prompt="), location);
   }
 
   @Test
   void handleLogin_mcpFlow_keepsNonSilentPromptValues() throws Exception {
-    // prompt=login/consent are deliberate admin policy (force re-auth or re-consent). Only the
-    // silent-auth value is suppressed for MCP; suppressing all of them would silently bypass a
-    // compliance setting.
+    // prompt=login/consent are deliberate admin policy (force re-auth or re-consent), so MCP keeps
+    // them; dropping them would silently bypass a compliance setting.
     stubOidcConfigForLogin();
     stubProviderMetadataForLogin();
     when(request.getParameter(AuthenticationCodeFlowHandler.REDIRECT_URI_KEY))
@@ -1172,10 +1171,13 @@ class AuthenticationCodeFlowHandlerTest {
   }
 
   @Test
-  void normalizePrompt_treatsBlankAsUnset() {
+  void normalizePrompt_treatsBlankAndNoneAsUnset() {
     assertNull(AuthenticationCodeFlowHandler.normalizePrompt(null));
     assertNull(AuthenticationCodeFlowHandler.normalizePrompt(" "));
+    assertNull(AuthenticationCodeFlowHandler.normalizePrompt("none"));
+    assertNull(AuthenticationCodeFlowHandler.normalizePrompt(" NONE "));
     assertEquals("login", AuthenticationCodeFlowHandler.normalizePrompt("login"));
+    assertEquals("consent", AuthenticationCodeFlowHandler.normalizePrompt(" consent "));
   }
 
   @Test
@@ -1717,6 +1719,26 @@ class AuthenticationCodeFlowHandlerTest {
                 .withId(configured.getId())
                 .withDiscoveryUri("https://another-idp.test/.well-known/openid-configuration")));
     assertFalse(handler.servesClient(null));
+  }
+
+  /**
+   * A provider that cannot be reached fails a sign-in call within 5 s, not 30. Azure copies the
+   * configuration into its own, so each client type is checked.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"custom-oidc", "google", "azure"})
+  void buildOidcClient_usesFixedProviderTimeouts(String type) {
+    OidcConfiguration configuration =
+        AuthenticationCodeFlowHandler.buildOidcClient(
+                new OidcClientConfig()
+                    .withId("om-client")
+                    .withSecret("om-secret")
+                    .withType(type)
+                    .withDiscoveryUri("https://idp.test/disc"))
+            .getConfiguration();
+
+    assertEquals(5000, configuration.getConnectTimeout());
+    assertEquals(HttpConstants.DEFAULT_READ_TIMEOUT, configuration.getReadTimeout());
   }
 
   private static OidcClientConfig fileDiscoveredClient(Path directory) throws IOException {

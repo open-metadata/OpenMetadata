@@ -360,6 +360,7 @@ test.describe(
   'Change request review lifecycle',
   { tag: ['@workflow', '@Governance'] },
   () => {
+    // Stays in Playwright: needs the real Flowable engine end to end (workflow deploy, task creation and the approval decision across signed-in users)
     test('the glossary reviewer approves, rejects and the requester withdraws held edits', async ({
       page,
       dataConsumerPage,
@@ -425,6 +426,7 @@ test.describe(
     });
 
     // The assignee neither owns nor reviews the glossary; the workflow alone makes them its reviewer.
+    // Stays in Playwright: needs the real Flowable engine end to end (workflow deploy, task creation and the approval decision across signed-in users)
     test('a reviewer assigned by the workflow sees and approves the held edit', async ({
       page,
       dataStewardPage,
@@ -461,6 +463,7 @@ test.describe(
       }
     });
 
+    // Stays in Playwright: needs the real Flowable engine end to end (workflow deploy, task creation and the approval decision across signed-in users)
     test('edits the workflow does not gate publish at once', async ({
       page,
       dataConsumerPage,
@@ -516,6 +519,7 @@ test.describe(
       }
     });
 
+    // Stays in Playwright: needs the real Flowable engine end to end (workflow deploy, task creation and the approval decision across signed-in users)
     test('only the reviewers see every held edit; a requester sees their own', async ({
       page,
       dataConsumerPage,
@@ -576,6 +580,7 @@ test.describe(
     });
 
     // Both reviewers hold the DataConsumer role, whose TaskAuthorPolicy lets a task's reviewers resolve it.
+    // Stays in Playwright: needs the real Flowable engine end to end (workflow deploy, task creation and the approval decision across signed-in users)
     test('an edit that needs two approvals is published only after the second', async ({
       page,
       dataConsumerPage,
@@ -625,6 +630,7 @@ test.describe(
       }
     });
 
+    // Stays in Playwright: needs the real Flowable engine end to end (workflow deploy, task creation and the approval decision across signed-in users)
     test('accepting one of two competing edits supersedes the other', async ({
       page,
       dataConsumerPage,
@@ -689,6 +695,7 @@ test.describe(
       }
     });
 
+    // Stays in Playwright: needs the real Flowable engine end to end (workflow deploy, task creation and the approval decision across signed-in users)
     test('a bot writing the field supersedes the held edit', async ({
       page,
       dataConsumerPage,

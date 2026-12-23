@@ -218,6 +218,27 @@ class ContextMemoryIndexTest {
   }
 
   @Test
+  void aDeletedDocumentKeepsItsAnchorIdWithoutAnActiveReference() {
+    EntityReference page =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType(Entity.PAGE)
+            .withName("Deleted article")
+            .withDeleted(true);
+    ContextMemory memory = baseMemory().withPrimaryEntity(page);
+
+    Map<String, Object> doc =
+        new ContextMemoryIndex(memory).buildSearchIndexDocInternal(new HashMap<>());
+
+    assertEquals(page.getId().toString(), doc.get(ContextMemoryIndex.FIELD_ANCHOR_ID));
+    EntityReference anchor = (EntityReference) doc.get("primaryEntity");
+    assertEquals(page.getId(), anchor.getId());
+    assertEquals(Entity.PAGE, anchor.getType());
+    assertTrue(anchor.getDeleted());
+    assertNull(anchor.getName());
+  }
+
+  @Test
   void buildSearchIndexDoc_aMemoryNeverCountedIndexesNoOutcomes() {
     ContextMemory memory = baseMemory().withUsageCount(37);
     Map<String, Object> doc =

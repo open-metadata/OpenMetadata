@@ -109,13 +109,14 @@ const GlobalSettingPage = () => {
           <Grid
             className="layout-row layout-grid setting-items-container"
             style={{ ...getLayoutGutter(20, 20) }}>
-            {settingItems.map((setting) => (
+            {settingItems.map((setting, index) => (
               <Grid.Item
                 className="layout-column tw:col-span-24 tw:min-[576px]:col-span-24 tw:min-[768px]:col-span-12 tw:min-[992px]:col-span-8"
                 key={setting?.key}>
                 <SettingItemCard
                   className="global-setting-card"
                   data={setting}
+                  index={index}
                   onClick={handleSettingItemClick}
                 />
               </Grid.Item>

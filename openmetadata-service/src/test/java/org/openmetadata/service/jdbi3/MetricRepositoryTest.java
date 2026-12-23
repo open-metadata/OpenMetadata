@@ -24,9 +24,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -52,6 +54,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
@@ -1289,6 +1292,76 @@ class MetricRepositoryTest {
           VectorDocBuilder.computeFingerprintForEntity(written),
           VectorDocBuilder.computeFingerprintForEntity(reindexed));
     }
+  }
+
+  @Test
+  void metricIdsWithLinkedAssetsStopReadingAMetricAtItsFirstLiveAsset() {
+    UUID deletedFirstPage = UUID.randomUUID();
+    UUID onlyDeleted = UUID.randomUUID();
+    UUID liveFirst = UUID.randomUUID();
+    UUID liveAsset = UUID.randomUUID();
+    int pageSize = MetricRepository.LINKED_ASSET_PAGE_SIZE;
+    List<EntityDataDAOs.MetricLinkedAsset> firstPage = new ArrayList<>();
+    for (int index = 0; index < pageSize; index++) {
+      firstPage.add(link(deletedFirstPage, UUID.randomUUID()));
+      firstPage.add(link(liveFirst, index == 0 ? liveAsset : UUID.randomUUID()));
+    }
+    firstPage.add(link(onlyDeleted, UUID.randomUUID()));
+    EntityRelationshipRepository relationships = mock(EntityRelationshipRepository.class);
+    when(relationships.getEntityReferences(anyList(), eq(NON_DELETED)))
+        .thenAnswer(
+            invocation ->
+                invocation.<List<CollectionDAO.EntityRelationshipRecord>>getArgument(0).stream()
+                    .filter(record -> record.getId().equals(liveAsset))
+                    .map(record -> new EntityReference().withId(record.getId()))
+                    .toList());
+    try (RepositoryFixture fixture = repositoryFixture();
+        MockedStatic<Entity> entity = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entity.when(Entity::getEntityRelationshipRepository).thenReturn(relationships);
+      when(fixture.metricDAO().findLinkedAssetsPage(anyList(), anyInt(), eq(0), eq(pageSize)))
+          .thenReturn(firstPage);
+      when(fixture
+              .metricDAO()
+              .findLinkedAssetsPage(
+                  eq(List.of(deletedFirstPage.toString())), anyInt(), eq(pageSize), eq(pageSize)))
+          .thenReturn(List.of(link(deletedFirstPage, liveAsset)));
+
+      Set<UUID> linked =
+          fixture
+              .repository()
+              .getMetricIdsWithLinkedAssets(List.of(deletedFirstPage, onlyDeleted, liveFirst));
+
+      assertEquals(Set.of(deletedFirstPage, liveFirst), linked);
+      verify(fixture.metricDAO(), times(2))
+          .findLinkedAssetsPage(anyList(), anyInt(), anyInt(), anyInt());
+    }
+  }
+
+  @Test
+  void metricIdsWithLinkedAssetsStopsAfterTheRoundCapAndCountsTheMetricAsLinked() {
+    UUID manyDeleted = UUID.randomUUID();
+    EntityRelationshipRepository relationships = mock(EntityRelationshipRepository.class);
+    when(relationships.getEntityReferences(anyList(), eq(NON_DELETED))).thenReturn(List.of());
+    try (RepositoryFixture fixture = repositoryFixture();
+        MockedStatic<Entity> entity = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entity.when(Entity::getEntityRelationshipRepository).thenReturn(relationships);
+      when(fixture.metricDAO().findLinkedAssetsPage(anyList(), anyInt(), anyInt(), anyInt()))
+          .thenAnswer(
+              invocation ->
+                  IntStream.range(0, MetricRepository.LINKED_ASSET_PAGE_SIZE)
+                      .mapToObj(index -> link(manyDeleted, UUID.randomUUID()))
+                      .toList());
+
+      Set<UUID> linked = fixture.repository().getMetricIdsWithLinkedAssets(List.of(manyDeleted));
+
+      assertEquals(Set.of(manyDeleted), linked);
+      verify(fixture.metricDAO(), times(MetricRepository.MAX_LINKED_ASSET_PAGES))
+          .findLinkedAssetsPage(anyList(), anyInt(), anyInt(), anyInt());
+    }
+  }
+
+  private static EntityDataDAOs.MetricLinkedAsset link(UUID metricId, UUID assetId) {
+    return new EntityDataDAOs.MetricLinkedAsset(metricId, assetId, Entity.DASHBOARD);
   }
 
   private RepositoryFixture repositoryFixture() {

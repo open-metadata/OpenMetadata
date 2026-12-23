@@ -17,6 +17,7 @@ import {
   UIEventHandler,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -27,6 +28,7 @@ import {
   SOCKET_EVENTS,
 } from '../../../constants/constants';
 import { useWebSocketConnector } from '../../../context/WebSocketProvider/WebSocketProvider';
+import { EntityFields } from '../../../enums/AdvancedSearch.enum';
 import { AssetsOfEntity } from '../../../enums/Assets.enum';
 import { EntityType, TabSpecificField } from '../../../enums/entity.enum';
 import { SearchIndex } from '../../../enums/search.enum';
@@ -118,6 +120,25 @@ const assetsFilterFor = (type: AssetsOfEntity) =>
     ? PORT_ASSETS_FILTER
     : undefined;
 
+// `name.keyword` is lowercased in most indices but not all; `case_insensitive`
+// makes the match behave the same for every asset type.
+const exactNameFilterFor = (name: string): QueryFilterInterface => ({
+  query: {
+    bool: {
+      must: [
+        {
+          term: {
+            [EntityFields.NAME_KEYWORD]: {
+              value: name,
+              case_insensitive: true,
+            },
+          },
+        },
+      ],
+    },
+  },
+});
+
 export const useAssetSelectionState = ({
   entityFqn,
   onCancel,
@@ -130,6 +151,7 @@ export const useAssetSelectionState = ({
 }: UseAssetSelectionStateProps) => {
   const { t } = useTranslation();
   const [search, setSearch] = useState('');
+  const [isExactName, setIsExactName] = useState(false);
   const [items, setItems] = useState<SearchedDataProps['data']>([]);
   const [failedStatus, setFailedStatus] = useState<BulkOperationResult>();
   const [dryRunWarnings, setDryRunWarnings] = useState<BulkResponse[]>();
@@ -156,6 +178,8 @@ export const useAssetSelectionState = ({
   const [totalCount, setTotalCount] = useState(0);
 
   const [isSaveLoading, setIsSaveLoading] = useState<boolean>(false);
+  // True only while a successful save waits for search to index it.
+  const [isRefreshPending, setIsRefreshPending] = useState(false);
   const [assetJobResponse, setAssetJobResponse] = useState<CSVExportResponse>();
   // Mirrors the in-flight job id for the socket listener, which would otherwise
   // close over a stale `assetJobResponse`.
@@ -170,8 +194,35 @@ export const useAssetSelectionState = ({
   const [quickFilterQuery, setQuickFilterQuery] =
     useState<QueryFilterInterface>();
   const [filters, setFilters] = useState<ExploreQuickFilterField[]>([]);
+  const latestFetchIdRef = useRef(0);
+  // The wait for search to index a save; cleared on unmount so a closed page
+  // does not refetch its assets.
+  const saveDelayRef = useRef<ReturnType<typeof setTimeout>>();
+  // A save can answer after the picker closed; its page callbacks must not run.
+  const isUnmountedRef = useRef(false);
 
   const { socket } = useWebSocketConnector();
+
+  const exactName = isExactName ? search.trim() : '';
+  // The relevance query can miss names with query syntax in them, so the filter
+  // alone decides which names match.
+  const searchText = exactName ? '' : search;
+
+  // The quick filters count options against this too, so they offer only types the list can show.
+  const assetsFilter = useMemo(
+    () => getCombinedQueryFilterObject(queryFilter, assetsFilterFor(type)),
+    [queryFilter, type]
+  );
+
+  const combinedQueryFilter = useMemo(
+    () =>
+      getCombinedQueryFilterObject(
+        assetsFilter,
+        quickFilterQuery,
+        exactName ? exactNameFilterFor(exactName) : undefined
+      ),
+    [assetsFilter, quickFilterQuery, exactName]
+  );
 
   const fetchEntities = useCallback(
     async ({
@@ -185,6 +236,9 @@ export const useAssetSelectionState = ({
       index?: SearchIndex;
       updatedQueryFilter?: Record<string, unknown>;
     }) => {
+      const fetchId = ++latestFetchIdRef.current;
+      const isLatestFetch = () => fetchId === latestFetchIdRef.current;
+
       try {
         setIsLoading(true);
         const searchFn = useQueryPost ? searchQueryPost : searchQuery;
@@ -196,13 +250,29 @@ export const useAssetSelectionState = ({
           queryFilter: updatedQueryFilter,
           includeDeleted: false,
         });
+        // A slow loose search must not replace the exact results that followed it.
+        if (!isLatestFetch()) {
+          return;
+        }
         const hits = res.hits.hits as SearchedDataProps['data'];
         setTotalCount(res.hits.total.value ?? 0);
         setItems(page === 1 ? hits : (prevItems) => [...prevItems, ...hits]);
         setPageNumber(page);
         setAggregations(getAggregations(res?.aggregations));
+      } catch (err) {
+        if (isLatestFetch()) {
+          // The listed assets answer an earlier search, so they must not stay
+          // selectable as if they matched this one.
+          if (page === 1) {
+            setItems([]);
+            setTotalCount(0);
+          }
+          showErrorToast(err as AxiosError);
+        }
       } finally {
-        setIsLoading(false);
+        if (isLatestFetch()) {
+          setIsLoading(false);
+        }
       }
     },
     [activeFilter, useQueryPost]
@@ -253,6 +323,15 @@ export const useAssetSelectionState = ({
   }, [type, entityFqn]);
 
   useEffect(() => {
+    isUnmountedRef.current = false;
+
+    return () => {
+      isUnmountedRef.current = true;
+      clearTimeout(saveDelayRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
     const dropdownItems = getAssetsPageQuickFilters(type);
 
     setFilters(
@@ -265,22 +344,21 @@ export const useAssetSelectionState = ({
 
   useEffect(() => {
     if (open) {
-      const combinedQueryFilter = getCombinedQueryFilterObject(
-        queryFilter as unknown as QueryFilterInterface,
-        quickFilterQuery as QueryFilterInterface,
-        assetsFilterFor(type)
-      );
       fetchEntities({
         index: activeFilter,
-        searchText: search,
+        searchText,
         updatedQueryFilter: combinedQueryFilter,
       });
     }
-  }, [open, activeFilter, search, type, quickFilterQuery, queryFilter]);
+  }, [open, activeFilter, searchText, combinedQueryFilter]);
 
   useEffect(() => {
     if (open) {
       fetchCurrentEntity().catch((err) => showErrorToast(err as AxiosError));
+    } else {
+      // A drawer stays mounted while closed, so a selection left from the last
+      // save or cancel would be sent again with the next one.
+      setSelectedItems(undefined);
     }
   }, [open, fetchCurrentEntity]);
 
@@ -339,14 +417,17 @@ export const useAssetSelectionState = ({
 
   const processSaveResponse = useCallback(
     async (res: unknown) => {
+      if (isUnmountedRef.current) {
+        return;
+      }
       if (isUndefined((res as CSVExportResponse).jobId)) {
         if ((res as BulkOperationResult).status === Status.Success) {
+          setIsRefreshPending(true);
           await new Promise((resolve) => {
-            setTimeout(() => {
-              resolve('');
-              onSave?.();
-            }, ES_UPDATE_DELAY);
+            saveDelayRef.current = setTimeout(resolve, ES_UPDATE_DELAY);
           });
+          setIsRefreshPending(false);
+          onSave?.();
           onCancel?.();
         } else {
           setFailedStatus(res as BulkOperationResult);
@@ -519,18 +600,12 @@ export const useAssetSelectionState = ({
         remainingScrollHeight < SCROLL_BOTTOM_THRESHOLD_PX &&
         items.length < totalCount
       ) {
-        const combinedQueryFilter = getCombinedQueryFilterObject(
-          queryFilter as unknown as QueryFilterInterface,
-          quickFilterQuery as QueryFilterInterface,
-          assetsFilterFor(type)
-        );
-
         if (isLoading) {
           return;
         }
 
         fetchEntities({
-          searchText: search,
+          searchText,
           page: pageNumber + 1,
           index: activeFilter,
           updatedQueryFilter: combinedQueryFilter,
@@ -540,16 +615,21 @@ export const useAssetSelectionState = ({
     [
       pageNumber,
       activeFilter,
-      search,
+      searchText,
       totalCount,
       items,
-      quickFilterQuery,
-      queryFilter,
+      combinedQueryFilter,
       isLoading,
       fetchEntities,
-      type,
     ]
   );
+
+  // Items picked from the other mode's results are no longer listed, so keeping
+  // them selected would save assets the user cannot see.
+  const onExactNameChange = useCallback((isSelected: boolean) => {
+    setIsExactName(isSelected);
+    setSelectedItems(undefined);
+  }, []);
 
   const onSelectAll = (selectAll: boolean) => {
     setSelectedItems((prevItems) => {
@@ -657,10 +737,13 @@ export const useAssetSelectionState = ({
   }, [socket, handleTerminalActivity]);
 
   return {
-    assetsFilter: assetsFilterFor(type),
+    assetsFilter,
+    activeFilter,
     activeEntity,
     search,
     setSearch,
+    isExactName,
+    onExactNameChange,
     items,
     failedStatus,
     dryRunWarnings,
@@ -668,6 +751,7 @@ export const useAssetSelectionState = ({
     selectedItems,
     isLoading,
     isSaveLoading,
+    isRefreshPending,
     assetJobResponse,
     aggregations,
     quickFilterQuery,

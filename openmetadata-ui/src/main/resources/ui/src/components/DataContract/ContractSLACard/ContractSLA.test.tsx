@@ -12,6 +12,8 @@
  */
 
 import { render, screen } from '@testing-library/react';
+import { createInstance } from 'i18next';
+import { useTranslation } from 'react-i18next';
 import {
   DataContract,
   MaxLatencyUnit,
@@ -22,6 +24,8 @@ import {
   DataContractResult,
   RefreshedAtSource,
 } from '../../../generated/entity/datacontract/dataContractResult';
+import germanTranslations from '../../../locale/languages/de-de.json';
+import englishTranslations from '../../../locale/languages/en-us.json';
 import { MOCK_DATA_CONTRACT } from '../../../mocks/DataContract.mock';
 import { mockTableData } from '../../../mocks/TableVersion.mock';
 import ContractSLA from './ContractSLA.component';
@@ -116,6 +120,41 @@ describe('ContractSLA Component', () => {
       )
     ).toBeInTheDocument();
     expect(screen.getByTestId('check-icon')).toBeInTheDocument();
+  });
+
+  it.each([
+    [1, '1 Minute'],
+    [15, '15 Minuten'],
+    [1000, '1.000 Minuten'],
+  ])('renders localized minute intervals of %s', async (interval, expected) => {
+    const i18n = createInstance();
+    await i18n.init({
+      lng: 'de-DE',
+      resources: { 'de-DE': { translation: germanTranslations } },
+    });
+    jest.mocked(useTranslation).mockReturnValueOnce({
+      ...useTranslation(),
+      i18n,
+      t: i18n.t,
+    });
+    render(
+      <ContractSLA
+        contract={{
+          ...MOCK_DATA_CONTRACT,
+          sla: {
+            refreshFrequency: { interval, unit: RefreshFrequencyUnit.Minute },
+          },
+        }}
+      />
+    );
+
+    expect(
+      screen.getByText(
+        `message.freshness-sla-description - ${i18n.t(
+          'label.freshness'
+        )}: ${expected}`
+      )
+    ).toBeInTheDocument();
   });
 
   it('should render SLA card with availability time', () => {
@@ -392,6 +431,68 @@ describe('ContractSLA Component', () => {
     expect(slaDescriptions[3]).toHaveTextContent(
       'message.retention-sla-description'
     );
+  });
+
+  describe('compared with a previous version', () => {
+    const getEnglishI18n = async () => {
+      const i18n = createInstance();
+      await i18n.init({
+        lng: 'en-US',
+        resources: { 'en-US': { translation: englishTranslations } },
+      });
+
+      return i18n;
+    };
+
+    it('marks a changed value inside its emphasis and keeps the label bold', async () => {
+      const i18n = await getEnglishI18n();
+      jest
+        .mocked(useTranslation)
+        .mockReturnValueOnce({ ...useTranslation(), i18n, t: i18n.t });
+      render(
+        <ContractSLA
+          contract={{
+            ...MOCK_DATA_CONTRACT,
+            sla: { availabilityTime: '08:00' },
+          }}
+          previousSla={{ availabilityTime: '09:00' }}
+        />
+      );
+
+      const added = screen.getByTestId('diff-added');
+
+      expect(added).toHaveTextContent('08:00');
+      expect(added.closest('.tw\\:font-bold')).not.toBeNull();
+      expect(screen.getByTestId('diff-removed')).toHaveTextContent('09:00');
+      expect(screen.getByText('Completeness')).toHaveClass('tw:font-bold');
+    });
+
+    it('strikes through an SLA line the new version removed', async () => {
+      const i18n = await getEnglishI18n();
+      jest
+        .mocked(useTranslation)
+        .mockReturnValueOnce({ ...useTranslation(), i18n, t: i18n.t });
+      render(
+        <ContractSLA
+          contract={{
+            ...MOCK_DATA_CONTRACT,
+            sla: { availabilityTime: '08:00' },
+          }}
+          previousSla={{
+            availabilityTime: '08:00',
+            maxLatency: { value: 4, unit: MaxLatencyUnit.Hour },
+          }}
+        />
+      );
+
+      const removed = screen.getByTestId('diff-removed');
+
+      expect(removed).toHaveClass('tw:line-through');
+      expect(removed).toHaveTextContent(
+        'Latency: Query response must be under 4 hour'
+      );
+      expect(screen.queryByTestId('diff-added')).not.toBeInTheDocument();
+    });
   });
 
   describe('Edge Cases', () => {

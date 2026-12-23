@@ -22,6 +22,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SelectItemType } from '../select/select';
 import { Autocomplete } from './autocomplete';
 
+// The test env registers no i18n backend, so resolve the empty-state key to its
+// en-us text; every other key falls through as the raw key.
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: { entity?: string }) =>
+      key === 'label.no-entity-found' ? `No ${options?.entity} found` : key,
+  }),
+}));
+
 const OPTIONS: SelectItemType[] = [
   { id: 'pii', label: 'PII' },
   { id: 'tier1', label: 'Tier 1' },
@@ -672,5 +681,115 @@ describe('Autocomplete – searching the +N view', () => {
     await userEvent.click(await screen.findByRole('option', { name: 'Tag C' }));
 
     expect(onItemCleared).toHaveBeenCalledWith('c');
+  });
+});
+
+describe('Autocomplete – creatable tag field without a dropdown', () => {
+  const renderTagField = () =>
+    render(
+      <>
+        <Autocomplete
+          allowsCreation
+          hideDropdown
+          multiple
+          aria-label="Identities"
+          items={[]}
+          selectedItems={[]}
+          onCreateItem={vi.fn()}>
+          {(item) => (
+            <Autocomplete.Item id={item.id}>{item.label}</Autocomplete.Item>
+          )}
+        </Autocomplete>
+        <input aria-label="Next field" />
+      </>
+    );
+
+  // An open combobox aria-hides the rest of the page even with no listbox to
+  // show. If that open lands after focus has moved on, nothing closes it and
+  // the next field stays hidden from assistive tech and role queries.
+  it('never opens, so the rest of the page stays exposed', async () => {
+    const user = userEvent.setup();
+    renderTagField();
+    const input = screen.getByRole('combobox', { name: 'Identities' });
+
+    await user.click(input);
+    await user.type(input, 'test_1{Enter}');
+    await user.keyboard('{ArrowDown}');
+
+    expect(input).toHaveAttribute('aria-expanded', 'false');
+    expect(
+      screen.getByRole('textbox', { name: 'Next field' })
+    ).toBeInTheDocument();
+
+    await user.tab();
+
+    expect(input).toHaveAttribute('aria-expanded', 'false');
+    expect(
+      screen.getByRole('textbox', { name: 'Next field' })
+    ).toBeInTheDocument();
+  });
+
+  it('shows loading instead of the empty state while isLoading', async () => {
+    render(
+      <Autocomplete
+        isLoading
+        emptyState={<div>Nothing here</div>}
+        items={[]}
+        placeholder="Select"
+        selectedItems={[]}>
+        {(item) => (
+          <Autocomplete.Item id={item.id} key={item.id}>
+            {item.label}
+          </Autocomplete.Item>
+        )}
+      </Autocomplete>
+    );
+
+    await userEvent.click(screen.getByRole('combobox'));
+
+    expect(await screen.findByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('Nothing here')).not.toBeInTheDocument();
+  });
+
+  it('hides earlier results while a new search is loading', async () => {
+    render(
+      <Autocomplete
+        isLoading
+        filterOption={() => true}
+        items={[{ id: 'alice', label: 'Alice' }]}
+        placeholder="Select"
+        selectedItems={[]}>
+        {(item) => (
+          <Autocomplete.Item id={item.id} key={item.id}>
+            {item.label}
+          </Autocomplete.Item>
+        )}
+      </Autocomplete>
+    );
+
+    await userEvent.click(screen.getByRole('combobox'));
+
+    expect(await screen.findByRole('status')).toBeInTheDocument();
+    expect(screen.queryByText('Alice')).not.toBeInTheDocument();
+  });
+
+  it('names the entity in the default empty state', async () => {
+    render(
+      <Autocomplete
+        entityLabel="Owners"
+        items={[]}
+        placeholder="Select"
+        selectedItems={[]}>
+        {(item) => (
+          <Autocomplete.Item id={item.id} key={item.id}>
+            {item.label}
+          </Autocomplete.Item>
+        )}
+      </Autocomplete>
+    );
+
+    await userEvent.click(screen.getByRole('combobox'));
+
+    expect(await screen.findByText('No Owners found')).toBeInTheDocument();
   });
 });

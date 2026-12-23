@@ -1,7 +1,9 @@
 package org.openmetadata.service.rdf;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -16,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.jena.datatypes.xsd.XSDDatatype;
+import org.apache.jena.rdf.model.Literal;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.ModelFactory;
 import org.apache.jena.rdf.model.Property;
@@ -33,10 +36,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.TableConstraint;
+import org.openmetadata.service.rdf.translator.JsonLdTranslator;
 import org.openmetadata.service.rdf.translator.RdfPropertyMapper;
+import org.openmetadata.service.rdf.translator.ReferenceScope;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -183,7 +190,7 @@ class RdfPropertyMapperTest {
       ObjectNode lifeCycle = objectMapper.createObjectNode();
 
       ObjectNode created = objectMapper.createObjectNode();
-      created.put("timestamp", "2024-01-15T10:30:00Z");
+      created.put("timestamp", 1705314600000L);
       ObjectNode createdBy = objectMapper.createObjectNode();
       createdBy.put("id", UUID.randomUUID().toString());
       createdBy.put("type", "user");
@@ -192,7 +199,7 @@ class RdfPropertyMapperTest {
       lifeCycle.set("created", created);
 
       ObjectNode updated = objectMapper.createObjectNode();
-      updated.put("timestamp", "2024-01-20T14:00:00Z");
+      updated.put("timestamp", 1705759200000L);
       lifeCycle.set("updated", updated);
 
       java.lang.reflect.Method method =
@@ -226,6 +233,44 @@ class RdfPropertyMapperTest {
       Property timestampProp = model.createProperty(OM_NS, "accessTimestamp");
       assertTrue(
           model.contains(createdDetails, timestampProp), "AccessDetails should have timestamp");
+
+      // The source sends epoch millis; the graph must hold a dateTime SPARQL can compare.
+      Resource updatedDetails =
+          model
+              .listObjectsOfProperty(
+                  lifeCycleResource, model.createProperty(OM_NS, "lifecycleUpdated"))
+              .next()
+              .asResource();
+      Literal updatedAt = updatedDetails.getRequiredProperty(timestampProp).getLiteral();
+      assertEquals(XSDDatatype.XSDdateTime, updatedAt.getDatatype());
+      assertTrue(XSDDatatype.XSDdateTime.isValid(updatedAt.getLexicalForm()));
+      assertEquals("2024-01-20T14:00:00Z", updatedAt.getLexicalForm());
+    }
+
+    @Test
+    @DisplayName(
+        "Each entity gets its own lifecycle node, even when ids differ only in leading digits")
+    void testLifeCycleNodeIsPerEntity() throws Exception {
+      Resource first =
+          model.createResource(BASE_URI + "entity/table/0b0b0b0b-0000-4000-8000-000000000001");
+      Resource second =
+          model.createResource(BASE_URI + "entity/table/1b0b0b0b-0000-4000-8000-000000000001");
+      ObjectNode lifeCycle = objectMapper.createObjectNode();
+      lifeCycle.set("updated", objectMapper.createObjectNode().put("timestamp", 1705759200000L));
+
+      for (Resource entity : List.of(first, second)) {
+        invokePrivate(
+            "addLifeCycle",
+            new Class[] {JsonNode.class, Resource.class, Model.class},
+            lifeCycle,
+            entity,
+            model);
+      }
+
+      Property hasLifeCycle = model.createProperty(OM_NS, "hasLifeCycle");
+      assertNotEquals(
+          first.getRequiredProperty(hasLifeCycle).getObject(),
+          second.getRequiredProperty(hasLifeCycle).getObject());
     }
   }
 
@@ -489,6 +534,32 @@ class RdfPropertyMapperTest {
     }
 
     @Test
+    @DisplayName("NOT_NULL_UNIQUE column should retain RDF uniqueness and non-nullability")
+    void testNotNullUniqueColumnExportsBothRdfFacts() throws Exception {
+      ObjectNode column = objectMapper.createObjectNode();
+      column.put("name", "code");
+      column.put("dataType", "VARCHAR");
+      column.put("fullyQualifiedName", "service.db.schema.items.code");
+      column.put("constraint", "NOT_NULL_UNIQUE");
+      ArrayNode columns = objectMapper.createArrayNode().add(column);
+
+      invokePrivate(
+          "emitColumns",
+          new Class[] {JsonNode.class, Resource.class, Model.class},
+          columns,
+          entityResource,
+          model);
+
+      Resource columnResource =
+          model.createResource(RdfUtils.columnUri(BASE_URI, "service.db.schema.items.code"));
+      Property isUnique = model.createProperty(OM_NS, "isUnique");
+      Property isNullable = model.createProperty(OM_NS, "isNullable");
+      assertTrue(model.getRequiredProperty(columnResource, isUnique).getBoolean());
+      assertFalse(model.getRequiredProperty(columnResource, isNullable).getBoolean());
+      assertFalse(model.contains(columnResource, model.createProperty(OM_NS, "isPrimaryKey")));
+    }
+
+    @Test
     @DisplayName("Nested struct/map columns should link via om:hasChildColumn")
     void testNestedChildColumns() throws Exception {
       ArrayNode columns = objectMapper.createArrayNode();
@@ -599,7 +670,6 @@ class RdfPropertyMapperTest {
     @Test
     @DisplayName("FOREIGN_KEY table constraint emits om:references and TableConstraint resource")
     void testForeignKeyTableConstraint() throws Exception {
-      ArrayNode constraints = objectMapper.createArrayNode();
       ObjectNode fk = objectMapper.createObjectNode();
       fk.put("constraintType", "FOREIGN_KEY");
       fk.put("relationshipType", "MANY_TO_ONE");
@@ -609,15 +679,8 @@ class RdfPropertyMapperTest {
       ArrayNode referred = objectMapper.createArrayNode();
       referred.add("service.db.s.customers.id");
       fk.set("referredColumns", referred);
-      constraints.add(fk);
 
-      invokePrivate(
-          "emitTableConstraints",
-          new Class[] {JsonNode.class, String.class, Resource.class, Model.class},
-          constraints,
-          "service.db.s.orders",
-          entityResource,
-          model);
+      projectTableConstraint(fk, "service.db.s.orders");
 
       Resource customerIdCol =
           model.createResource(RdfUtils.columnUri(BASE_URI, "service.db.s.orders.customer_id"));
@@ -664,7 +727,6 @@ class RdfPropertyMapperTest {
     })
     void testKeyUniquenessAppliesToTheWholeConstraint(
         String type, int columnCount, String firstColumn) throws Exception {
-      ArrayNode constraints = objectMapper.createArrayNode();
       ObjectNode pk = objectMapper.createObjectNode();
       pk.put("constraintType", type);
       ArrayNode cols = objectMapper.createArrayNode();
@@ -673,15 +735,8 @@ class RdfPropertyMapperTest {
         cols.add("user_id");
       }
       pk.set("columns", cols);
-      constraints.add(pk);
 
-      invokePrivate(
-          "emitTableConstraints",
-          new Class[] {JsonNode.class, String.class, Resource.class, Model.class},
-          constraints,
-          "service.db.s.users",
-          entityResource,
-          model);
+      projectTableConstraint(pk, "service.db.s.users");
 
       Resource constraint =
           model
@@ -716,6 +771,22 @@ class RdfPropertyMapperTest {
       }
     }
 
+    private void projectTableConstraint(final ObjectNode constraint, final String tableFqn) {
+      EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("table", "table");
+      final Table table =
+          new Table()
+              .withId(UUID.randomUUID())
+              .withName("table")
+              .withFullyQualifiedName(tableFqn)
+              .withTableConstraints(
+                  List.of(objectMapper.convertValue(constraint, TableConstraint.class)));
+      final JsonLdTranslator translator =
+          new JsonLdTranslator(
+              objectMapper, BASE_URI, (type, fqns) -> Map.of(), ReferenceScope.ALL);
+      model.add(translator.toRdf(table));
+      entityResource = model.createResource(BASE_URI + "entity/table/" + table.getId());
+    }
+
     private ObjectNode columnNode(String name, String dataType, String fqn, String constraint) {
       ObjectNode col = objectMapper.createObjectNode();
       col.put("name", name);
@@ -728,8 +799,8 @@ class RdfPropertyMapperTest {
     }
 
     @Test
-    @DisplayName("Column.profile is emitted as DQV measurements rather than a JSON literal")
-    void testColumnProfileEmittedAsDqv() throws Exception {
+    @DisplayName("Column.profile is emitted as facts on the column rather than a JSON literal")
+    void testColumnProfileEmittedAsColumnFacts() throws Exception {
       ArrayNode columns = objectMapper.createArrayNode();
       ObjectNode col = objectMapper.createObjectNode();
       col.put("name", "email");
@@ -753,36 +824,32 @@ class RdfPropertyMapperTest {
 
       Resource emailColumn =
           model.createResource(RdfUtils.columnUri(BASE_URI, "service.db.s.users.email"));
-      Property hasMeasurement =
-          model.createProperty("http://www.w3.org/ns/dqv#", "hasQualityMeasurement");
-      java.util.List<Resource> measurements =
-          model.listObjectsOfProperty(emailColumn, hasMeasurement).toList().stream()
-              .map(node -> node.asResource())
-              .toList();
       assertEquals(
-          4,
-          measurements.size(),
-          "Expected 4 numeric profile metrics (valuesCount, nullCount, nullProportion, uniqueCount)");
-
-      Property isMeasurementOf =
-          model.createProperty("http://www.w3.org/ns/dqv#", "isMeasurementOf");
-      Property dqvValue = model.createProperty("http://www.w3.org/ns/dqv#", "value");
-      java.util.Map<String, Double> byMetric = new java.util.HashMap<>();
-      for (Resource m : measurements) {
-        Resource metric = model.getProperty(m, isMeasurementOf).getObject().asResource();
-        double v = model.getProperty(m, dqvValue).getDouble();
-        byMetric.put(metric.getURI(), v);
-      }
-      assertEquals(1000.0, byMetric.get(OM_NS + "ValuesCountMetric"), 0.0);
-      assertEquals(12.0, byMetric.get(OM_NS + "NullCountMetric"), 0.0);
-      assertEquals(0.012, byMetric.get(OM_NS + "NullProportionMetric"), 1e-9);
-      assertEquals(985.0, byMetric.get(OM_NS + "UniqueCountMetric"), 0.0);
-
-      // Each measurement should also be tied back to the column via dqv:computedOn.
-      Property computedOn = model.createProperty("http://www.w3.org/ns/dqv#", "computedOn");
-      for (Resource m : measurements) {
-        assertTrue(model.contains(m, computedOn, emailColumn));
-      }
+          1000L,
+          model
+              .getProperty(emailColumn, model.createProperty(OM_NS, "profileValuesCount"))
+              .getLong());
+      assertEquals(
+          12L,
+          model
+              .getProperty(emailColumn, model.createProperty(OM_NS, "profileNullCount"))
+              .getLong());
+      assertEquals(
+          0.012,
+          model
+              .getProperty(emailColumn, model.createProperty(OM_NS, "profileNullProportion"))
+              .getDouble(),
+          1e-9);
+      assertEquals(
+          985L,
+          model
+              .getProperty(emailColumn, model.createProperty(OM_NS, "profileUniqueCount"))
+              .getLong());
+      assertTrue(model.contains(emailColumn, model.createProperty(OM_NS, "profiledAt")));
+      assertFalse(
+          model.contains(
+              emailColumn,
+              model.createProperty("http://www.w3.org/ns/dqv#", "hasQualityMeasurement")));
     }
 
     @Test
@@ -1064,7 +1131,11 @@ class RdfPropertyMapperTest {
           model);
 
       Property tagProperty = model.createProperty(OM_NS, "hasTag");
-      Resource tagResource = model.createResource(BASE_URI + "tag/Glossary/PII");
+      // Synthetic tag IRIs are URL-encoded on the way out (URLEncoder on the FQN with dots
+      // turned into slashes) so characters the entity schema allows in tag names (spaces,
+      // { } | ^ \) cannot produce an IRI that violates RFC 3986. "Glossary/PII" percent-encodes
+      // to "Glossary%2FPII".
+      Resource tagResource = model.createResource(BASE_URI + "tag/Glossary%2FPII");
       assertTrue(model.contains(entityResource, tagProperty, tagResource));
       assertTrue(
           model.contains(tagResource, model.createProperty(OM_NS, "tagFQN"), "Glossary.PII"));
@@ -1092,6 +1163,74 @@ class RdfPropertyMapperTest {
               .listObjectsOfProperty(entityResource, model.createProperty(OM_NS, "reviewer"))
               .toList()
               .size());
+    }
+
+    @Test
+    @DisplayName("Synthetic tag IRI is URL-encoded so FQNs with spaces are RFC 3986 compliant")
+    void testResolveTagResourceUrlEncodesFqnWithSpaces() throws Exception {
+      // Tag names may contain spaces (the entityName schema permits them); the synthetic
+      // fallback must percent-encode the resulting path so RDFEntityDiffService.toRdfStatement
+      // does not 400 the whole diff response when it calls URI.create on the statement IRI.
+      ObjectNode tagLabel = objectMapper.createObjectNode();
+      tagLabel.put("tagFQN", "Classification.Personal Data");
+      tagLabel.put("name", "Personal Data");
+      tagLabel.put("source", "Classification");
+      tagLabel.put("labelType", "Manual");
+      tagLabel.put("state", "Confirmed");
+
+      invokePrivate(
+          "processFieldMapping",
+          new Class[] {String.class, JsonNode.class, Object.class, Resource.class, Model.class},
+          "tags",
+          tagLabel,
+          Map.of("@id", "om:hasTag", "@type", "@id"),
+          entityResource,
+          model);
+
+      Property tagProperty = model.createProperty(OM_NS, "hasTag");
+      Resource actualTagResource = model.getProperty(entityResource, tagProperty).getResource();
+      String tagUri = actualTagResource.getURI();
+      // URLEncoder.encode("Classification/Personal Data", UTF_8)
+      // -> "Classification%2FPersonal+Data": slash -> %2F, space -> +.
+      assertEquals(BASE_URI + "tag/Classification%2FPersonal+Data", tagUri);
+      // The emitted IRI must be a valid URI so the RDF diff endpoint does not 400.
+      assertDoesNotThrow(() -> URI.create(tagUri), "synthetic tag IRI must be RFC 3986 compliant");
+    }
+
+    @Test
+    @DisplayName(
+        "Synthetic tag IRI percent-encodes every RFC 3986 unsafe character a tag name allows")
+    void testResolveTagResourceUrlEncodesHostileFqnCharacters() throws Exception {
+      // Schema-allowed characters ({ } | ^ \) are rejected by URI.create in a path; the
+      // fallback encoder must percent-encode them all rather than emit an invalid IRI.
+      ObjectNode tagLabel = objectMapper.createObjectNode();
+      tagLabel.put("tagFQN", "Classification.Sensitive{High}|Meta^Data\\Slash");
+      tagLabel.put("name", "Sensitive{High}|Meta^Data\\Slash");
+      tagLabel.put("source", "Classification");
+      tagLabel.put("labelType", "Manual");
+      tagLabel.put("state", "Confirmed");
+
+      invokePrivate(
+          "processFieldMapping",
+          new Class[] {String.class, JsonNode.class, Object.class, Resource.class, Model.class},
+          "tags",
+          tagLabel,
+          Map.of("@id", "om:hasTag", "@type", "@id"),
+          entityResource,
+          model);
+
+      Property tagProperty = model.createProperty(OM_NS, "hasTag");
+      String tagUri = model.getProperty(entityResource, tagProperty).getResource().getURI();
+      // The exact percent-encoded form is not asserted byte-for-byte; what matters is that
+      // no unsafe character survives un-encoded, and that the result is a valid URI for
+      // RdfEntityDiffService.toRdfStatement's URI.create call.
+      assertFalse(tagUri.contains(" "), "space must be percent-encoded");
+      assertFalse(tagUri.contains("{"), "'{' must be percent-encoded");
+      assertFalse(tagUri.contains("}"), "'}' must be percent-encoded");
+      assertFalse(tagUri.contains("|"), "'|' must be percent-encoded");
+      assertFalse(tagUri.contains("^"), "'^' must be percent-encoded");
+      assertFalse(tagUri.contains("\\"), "'\\' must be percent-encoded");
+      assertDoesNotThrow(() -> URI.create(tagUri), "synthetic tag IRI must be RFC 3986 compliant");
     }
 
     @Test
@@ -1320,8 +1459,7 @@ class RdfPropertyMapperTest {
           "votes is ignored by the structured-property dispatch");
 
       ObjectNode lifeCycle = objectMapper.createObjectNode();
-      lifeCycle.set(
-          "created", objectMapper.createObjectNode().put("timestamp", "2024-01-15T10:30:00Z"));
+      lifeCycle.set("created", objectMapper.createObjectNode().put("timestamp", 1705314600000L));
       invokePrivate(
           "addStructuredProperty",
           new Class[] {String.class, JsonNode.class, Resource.class, Model.class},
@@ -1373,8 +1511,8 @@ class RdfPropertyMapperTest {
       upstreamEdge.put("fromEntity", upstreamId.toString());
       ObjectNode details = objectMapper.createObjectNode();
       details.put("description", "Nightly ETL");
-      details.put("createdAt", "2024-01-10T10:00:00Z");
-      details.put("updatedAt", "2024-01-11T10:00:00Z");
+      details.put("createdAt", 1704880800000L);
+      details.put("updatedAt", 1704967200000L);
       details.put("createdBy", "etl-user");
       details.put("updatedBy", "data-eng");
       details.set("pipeline", entityReferenceNode("pipeline", pipelineId.toString(), "etl", null));
@@ -1427,8 +1565,15 @@ class RdfPropertyMapperTest {
       assertTrue(
           model.contains(
               detailsResource, model.createProperty(PROV_NS, "wasGeneratedBy"), pipelineResource));
-      assertTrue(model.contains(detailsResource, model.createProperty(DCT_NS, "created")));
-      assertTrue(model.contains(detailsResource, model.createProperty(DCT_NS, "modified")));
+      Literal created =
+          detailsResource.getRequiredProperty(model.createProperty(DCT_NS, "created")).getLiteral();
+      Literal modified =
+          detailsResource
+              .getRequiredProperty(model.createProperty(DCT_NS, "modified"))
+              .getLiteral();
+      assertEquals(XSDDatatype.XSDdateTime, created.getDatatype());
+      assertEquals("2024-01-10T10:00:00Z", created.getLexicalForm());
+      assertEquals("2024-01-11T10:00:00Z", modified.getLexicalForm());
       assertTrue(
           model.contains(
               detailsResource, model.createProperty(OM_NS, "lineageCreatedBy"), "etl-user"));
@@ -1444,7 +1589,7 @@ class RdfPropertyMapperTest {
       UUID userId = UUID.randomUUID();
       UUID processId = UUID.randomUUID();
       ObjectNode accessDetails = objectMapper.createObjectNode();
-      accessDetails.put("timestamp", "2024-01-15T10:30:00Z");
+      accessDetails.put("timestamp", 1705314600000L);
       accessDetails.set("accessedBy", objectMapper.createObjectNode().put("id", userId.toString()));
       accessDetails.set(
           "accessedByAProcess", objectMapper.createObjectNode().put("id", processId.toString()));
@@ -1886,6 +2031,63 @@ class RdfPropertyMapperTest {
 
     public void setConnection(Map<String, Object> connection) {
       this.connection = connection;
+    }
+  }
+
+  @Nested
+  @DisplayName("Epoch-millis entity times are projected as valid dates")
+  class EntityTimeTests {
+    private Model project(EntityInterface<?> entity) {
+      return new JsonLdTranslator(
+              objectMapper, BASE_URI, (type, fqns) -> Map.of(), ReferenceScope.ALL)
+          .toRdf(entity);
+    }
+
+    @Test
+    @DisplayName("updatedAt is one valid dct:modified date")
+    void updatedAtIsOneValidModifiedDate() {
+      EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("table", "table");
+      Table table =
+          new Table()
+              .withId(UUID.randomUUID())
+              .withName("orders")
+              .withFullyQualifiedName("service.db.schema.orders")
+              .withUpdatedAt(1705759200000L);
+
+      Model projection = project(table);
+
+      assertEquals(
+          List.of("2024-01-20T14:00:00Z"),
+          projection
+              .listObjectsOfProperty(
+                  projection.createResource(BASE_URI + "entity/table/" + table.getId()),
+                  projection.createProperty(DCT_NS, "modified"))
+              .mapWith(time -> time.asLiteral().getLexicalForm())
+              .toList());
+    }
+
+    @Test
+    @DisplayName("queryDate is a valid om:queryExecutedAt date")
+    void queryDateIsAValidExecutionDate() {
+      EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("query", "query");
+      Query query =
+          new Query()
+              .withId(UUID.randomUUID())
+              .withName("daily_orders")
+              .withFullyQualifiedName("service.daily_orders")
+              .withQuery("SELECT 1")
+              .withQueryDate(1705759200000L);
+
+      Model projection = project(query);
+      Literal executedAt =
+          projection
+              .getRequiredProperty(
+                  projection.createResource(BASE_URI + "entity/query/" + query.getId()),
+                  projection.createProperty(OM_NS, "queryExecutedAt"))
+              .getLiteral();
+
+      assertEquals(XSDDatatype.XSDdateTime, executedAt.getDatatype());
+      assertEquals("2024-01-20T14:00:00Z", executedAt.getLexicalForm());
     }
   }
 

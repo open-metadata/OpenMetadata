@@ -59,12 +59,17 @@ import { EntityType } from '../../enums/entity.enum';
 import { DataProduct } from '../../generated/entity/domains/dataProduct';
 import { Paging } from '../../generated/type/paging';
 import { UsePagingInterface } from '../../hooks/paging/usePaging';
+import { useNameSort } from '../../hooks/useNameSort';
 import { ServicePageData } from '../../interface/platform/service.interface';
 import { ServicesType } from '../../interface/service.interface';
 import { searchQuery } from '../../rest/searchAPI';
 import { buildSchemaQueryFilter } from '../../utils/DatabaseSchemaDetailsUtils';
 import { getBulkEditButton } from '../../utils/EntityBulkEdit/EntityBulkEditUtils';
 import { getEntityBulkEditPath } from '../../utils/EntityPureUtils';
+import {
+  DISPLAY_NAME_SORT_FIELD,
+  toPageableTotal,
+} from '../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
 import { DEFAULT_ENTITY_PERMISSION } from '../../utils/PermissionsUtils';
 import {
@@ -179,6 +184,19 @@ function ServiceMainTabContent({
     return searchData.schema as string | undefined;
   }, [location.search]);
 
+  const resetToFirstPage = useCallback(
+    () =>
+      pagingInfo.handlePageChange(INITIAL_PAGING_VALUE, {
+        cursorType: null,
+        cursorValue: undefined,
+      }),
+    [pagingInfo.handlePageChange]
+  );
+
+  // ServiceDetailsPage fetches the REST page in this order; a keyword search sorts its hits by it.
+  const { nameSort, nameColumnSortOrder, handleNameSortChange } =
+    useNameSort(resetToFirstPage);
+
   const handleDescriptionUpdate = useCallback(async (updatedHTML: string) => {
     try {
       await onDescriptionUpdate(updatedHTML);
@@ -243,19 +261,38 @@ function ServiceMainTabContent({
     ).canEditDisplayName;
   }, [permissions, serviceCategory, isVersionPage]);
 
+  // Mirrors ServiceDetailsPage.fetchDatabases: that fetch only requests the
+  // `usageSummary` field when `permissions.database.canViewUsage` is true, so
+  // the column must be hidden for users without that permission — otherwise
+  // every row's usage cell renders fabricated text ("0th pctile") from the
+  // `?? 0` coercion on the omitted field. The flag here gates the column in
+  // `getServiceMainTabColumns` exactly the way DatabaseSchemaTable already
+  // gates its own Usage column on `viewUsagePermission`.
+  const viewUsagePermission = useMemo(
+    () =>
+      getDerivedPermissionFlags(
+        permissions.database ?? DEFAULT_ENTITY_PERMISSION
+      ).canViewUsage,
+    [permissions.database]
+  );
+
   const tableColumn: ColumnsType<ServicePageData> = useMemo(
     () =>
       getServiceMainTabColumns(
         serviceCategory,
         editDisplayNamePermission,
         handleDisplayNameUpdate,
-        searchValue
+        searchValue,
+        viewUsagePermission,
+        nameColumnSortOrder
       ),
     [
       serviceCategory,
       handleDisplayNameUpdate,
       editDisplayNamePermission,
       searchValue,
+      viewUsagePermission,
+      nameColumnSortOrder,
     ]
   );
 
@@ -284,9 +321,11 @@ function ServiceMainTabContent({
           ),
           includeDeleted: showDeleted,
           trackTotalHits: true,
+          sortField: nameSort ? DISPLAY_NAME_SORT_FIELD : undefined,
+          sortOrder: nameSort,
         });
         const items = res.hits.hits.map((h) => h._source as ServicePageData);
-        const total = res.hits.total.value;
+        const total = toPageableTotal(res.hits.total.value);
         setPageData(items);
         pagingInfo.handlePagingChange({ total });
       } catch (error) {
@@ -301,6 +340,7 @@ function ServiceMainTabContent({
       pagingInfo.handlePagingChange,
       serviceDetails.fullyQualifiedName,
       showDeleted,
+      nameSort,
     ]
   );
 
@@ -389,7 +429,7 @@ function ServiceMainTabContent({
     if (searchValue) {
       searchService(searchValue, currentPage);
     }
-  }, [searchValue, currentPage, showDeleted]);
+  }, [searchValue, nameSort, currentPage, showDeleted]);
 
   return (
     <Box
@@ -505,6 +545,7 @@ function ServiceMainTabContent({
                       searchProps={searchProps}
                       size="small"
                       staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
+                      onChange={handleNameSortChange}
                     />
                   </Box>
                 </Grid.Item>

@@ -28,6 +28,7 @@ from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.models.ometa_lineage import OMetaFQNLineageRequest, OMetaLineageRequest
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
+from metadata.ingestion.source.dashboard.powerbi.client import RefreshHistoryRead
 from metadata.ingestion.source.dashboard.powerbi.metadata import PowerbiSource
 from metadata.ingestion.source.dashboard.powerbi.metrics import (
     build_metric_request,
@@ -139,7 +140,9 @@ def make_source():
     @patch("metadata.ingestion.source.dashboard.dashboard_service.DashboardServiceSource.test_connection")
     @patch("metadata.ingestion.source.dashboard.dashboard_service.create_connection")
     def build(create_connection, test_connection, **source_config):
-        create_connection.return_value.client = False
+        create_connection.return_value.client.api_client.fetch_dataset_last_successful_refresh.return_value = (
+            RefreshHistoryRead()
+        )
         test_connection.return_value = False
         config = copy.deepcopy(CONFIG)
         config["source"]["sourceConfig"]["config"].update(source_config)
@@ -351,3 +354,24 @@ def test_dax_references_ignore_strings_and_comments_and_unescape_names():
     expression = "/* [Ignored] */ 'Bob''s Table'[A]]B] + T[Col] + [Measure] & \"[Literal]\" // [Comment]"
 
     assert list(dax_references(expression)) == [("Bob's Table", "A]B"), ("T", "Col"), (None, "Measure")]
+
+
+def test_hidden_table_measures_emit_no_metrics_when_include_hidden_fields_disabled(make_source):
+    """A visible measure on a hidden table leaves the data model with its table, so it gets no Metric."""
+    calcs = PowerBiTable(
+        name="Calcs",
+        isHidden=True,
+        columns=[PowerBiColumns(name="Key", dataType="Int64")],
+        measures=[PowerBiMeasures(name="Calc Total", expression="SUM(Calcs[Key])")],
+    )
+    dataset = Dataset(id="ds-hidden-table", name="Hidden Table Model", tables=[FACT_SALES, calcs])
+    calc_metric = powerbi_metric_name(SERVICE, dataset.id, "Calc Total")
+
+    hiding = make_source()
+    with patch.object(hiding.service_connection, "includeHiddenFields", False):
+        _, outputs = _run_workspace(hiding, [dataset])
+    assert calc_metric not in {metric.name.root for metric in _metrics(outputs)}
+    assert _metrics(outputs)
+
+    _, outputs = _run_workspace(make_source(), [dataset])
+    assert calc_metric in {metric.name.root for metric in _metrics(outputs)}

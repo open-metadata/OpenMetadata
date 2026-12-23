@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -28,9 +29,8 @@ import org.openmetadata.sdk.network.HttpMethod;
 /**
  * Members of a team hold the team's {@code defaultRoles} as inherited roles and are governed by the
  * team's policies, so adding a user to a team that is not open to everyone grants privileges the
- * same way naming a role does. {@code PATCH /v1/users/{id}} has always required an administrator for
- * it; these tests pin the same rule onto {@code POST /v1/users} and {@code PUT /v1/users}, which
- * carry the membership in the request body instead of a JSON patch.
+ * same way naming a role does, and leaving one sheds them the way dropping a role does. These tests
+ * pin that rule onto {@code POST /v1/users}, {@code PUT /v1/users} and {@code PATCH /v1/users/{id}}.
  *
  * <p>The negative controls matter as much as the rejections: the guard is delta-based, so joinable
  * teams, unchanged membership and administrators all have to keep working.
@@ -175,6 +175,76 @@ public class UserTeamAssignmentPrivilegeIT {
   }
 
   @Test
+  void test_selfUpdate_cannotLeaveClosedTeam(TestNamespace ns) throws Exception {
+    // Swapping the closed team for an open one leaves it as surely as removing it outright.
+    Team closedTeam = createTeam(ns, "leaveclosed", false, dataStewardRoleId());
+    Team openTeam = createTeam(ns, "leaveswap", true, null);
+    Joiner joiner = createJoiner(ns, "leaver", closedTeam.getId());
+
+    OpenMetadataException byPut =
+        assertThrows(OpenMetadataException.class, () -> joiner.putTeams(List.of(openTeam.getId())));
+    assertEquals(403, byPut.getStatusCode(), "Leaving a closed team by PUT: " + byPut.getMessage());
+    OpenMetadataException byPatch =
+        assertThrows(OpenMetadataException.class, () -> joiner.patchTeams(List.of(openTeam)));
+    assertEquals(
+        403, byPatch.getStatusCode(), "Leaving a closed team by PATCH: " + byPatch.getMessage());
+
+    User stored = fetchMembership(joiner.user());
+    assertTrue(teamIds(stored).contains(closedTeam.getId()), "The user must stay in the team");
+    assertFalse(teamIds(stored).contains(openTeam.getId()), "The swap must not half-apply");
+    assertTrue(
+        roleNames(stored).contains(DATA_STEWARD), "The team's default role must stay in force");
+  }
+
+  @Test
+  void test_selfUpdate_canLeaveOpenTeam(TestNamespace ns) {
+    Team firstTeam = createTeam(ns, "leaveopen1", true, null);
+    Team secondTeam = createTeam(ns, "leaveopen2", true, null);
+    Joiner joiner = createJoiner(ns, "openleaver", firstTeam.getId());
+
+    joiner.putTeams(List.of(secondTeam.getId()));
+    List<UUID> afterPut = teamIds(fetchMembership(joiner.user()));
+    assertFalse(afterPut.contains(firstTeam.getId()), "Leaving an open team by PUT stays allowed");
+    assertTrue(afterPut.contains(secondTeam.getId()));
+
+    joiner
+        .client()
+        .getHttpClient()
+        .executeForString(HttpMethod.PATCH, usersPath(joiner.user()), removeFirstTeam());
+    assertFalse(
+        teamIds(fetchMembership(joiner.user())).contains(secondTeam.getId()),
+        "Leaving an open team by PATCH stays allowed");
+  }
+
+  @Test
+  void test_adminRemoval_fromClosedTeam_stillWorks(TestNamespace ns) {
+    Team closedTeam = createTeam(ns, "adminrm", false, null);
+    Team otherClosedTeam = createTeam(ns, "adminrm2", false, null);
+    OpenMetadataClient admin = SdkClients.adminClient();
+
+    Joiner patched = createJoiner(ns, "adminrmpatch", closedTeam.getId());
+    admin
+        .getHttpClient()
+        .executeForString(HttpMethod.PATCH, usersPath(patched.user()), removeFirstTeam());
+    assertFalse(
+        teamIds(fetchMembership(patched.user())).contains(closedTeam.getId()),
+        "An admin must still be able to remove a user from a closed team by PATCH");
+
+    Joiner moved = createJoiner(ns, "adminrmput", closedTeam.getId());
+    admin
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/users",
+            body(moved.user().getName(), moved.user().getEmail(), otherClosedTeam.getId()));
+    List<UUID> afterPut = teamIds(fetchMembership(moved.user()));
+    assertFalse(
+        afterPut.contains(closedTeam.getId()),
+        "An admin must still be able to move a user out of a closed team by PUT");
+    assertTrue(afterPut.contains(otherClosedTeam.getId()));
+  }
+
+  @Test
   void test_selfUpdate_cannotReachAdminThroughRolesOrBots(TestNamespace ns) throws Exception {
     // The whole escalation walk in one place: neither the direct role grant nor the bot create is
     // available to an ordinary user, so there is no path from here to an administrator token.
@@ -223,6 +293,15 @@ public class UserTeamAssignmentPrivilegeIT {
 
     void putRoles(List<String> roleIds) {
       put("\"roles\":" + jsonIds(roleIds));
+    }
+
+    void patchTeams(List<Team> teams) {
+      ArrayNode references = MAPPER.createArrayNode();
+      teams.forEach(
+          team -> references.addObject().put("id", team.getId().toString()).put("type", "team"));
+      ArrayNode patch = MAPPER.createArrayNode();
+      patch.addObject().put("op", "replace").put("path", "/teams").set("value", references);
+      client.getHttpClient().executeForString(HttpMethod.PATCH, usersPath(user), patch);
     }
 
     private void put(String privilegedField) {
@@ -290,6 +369,17 @@ public class UserTeamAssignmentPrivilegeIT {
 
   private String body(String name, String email, UUID teamId) {
     return "{\"name\":\"" + name + "\",\"email\":\"" + email + "\",\"teams\":[\"" + teamId + "\"]}";
+  }
+
+  private static String usersPath(User user) {
+    return "/v1/users/" + user.getId();
+  }
+
+  /** Removes the user's only team, so the index is unambiguous. */
+  private static ArrayNode removeFirstTeam() {
+    ArrayNode patch = MAPPER.createArrayNode();
+    patch.addObject().put("op", "remove").put("path", "/teams/0");
+    return patch;
   }
 
   private User fetchMembership(User user) {

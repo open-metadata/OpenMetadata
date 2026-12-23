@@ -67,17 +67,21 @@ class ODCSCrossVersionRoundTripTest {
   void everyPublishedSourceCanExportToEveryPublishedTarget(
       String sourceVersion, String targetVersion) {
     DataContract nativeContract = fixture();
-    ObjectNode source = (ObjectNode) exporter.export(nativeContract, sourceVersion).requireValid();
+    ObjectNode source =
+        (ObjectNode)
+            exporter.export(nativeContract, sourceVersion, ODCSExportContext.EMPTY).requireValid();
     enrichLegacyMetadata(source, sourceVersion);
     JsonNode original = source.deepCopy();
     DataContract imported = read(source, nativeContract.getEntity());
     imported.getSchema().getFirst().setDescription("Native column edit");
-    JsonNode exported = exporter.export(imported, targetVersion).requireValid();
+    JsonNode exported =
+        exporter.export(imported, targetVersion, ODCSExportContext.EMPTY).requireValid();
     assertEquals(targetVersion, exported.path("apiVersion").asText());
     DataContract reimported = read(exported, nativeContract.getEntity());
     assertEquals(ColumnDataType.BIGINT, reimported.getSchema().getFirst().getDataType());
     assertEquals("Native column edit", reimported.getSchema().getFirst().getDescription());
-    JsonNode returned = exporter.export(reimported, sourceVersion).requireValid();
+    JsonNode returned =
+        exporter.export(reimported, sourceVersion, ODCSExportContext.EMPTY).requireValid();
     if (sourceVersion.startsWith("v2")) {
       assertEquals(original.path("datasetName"), returned.path("datasetName"));
       assertEquals(original.path("type"), returned.path("type"));
@@ -98,17 +102,23 @@ class ODCSCrossVersionRoundTripTest {
   void editedAndDeletedProjectedDescriptionsDoNotRestoreTheOldArray(String nativeDescription) {
     DataContract nativeContract = fixture();
     nativeContract.getEntity().setDescription(nativeDescription);
-    ObjectNode source = (ObjectNode) exporter.export(nativeContract, "v2.2.1").requireValid();
+    ObjectNode source =
+        (ObjectNode)
+            exporter.export(nativeContract, "v2.2.1", ODCSExportContext.EMPTY).requireValid();
     enrichLegacyMetadata(source, "v2.2.1");
     JsonNode converted =
-        exporter.export(read(source, nativeContract.getEntity()), "v3.1.0").requireValid();
+        exporter
+            .export(read(source, nativeContract.getEntity()), "v3.1.0", ODCSExportContext.EMPTY)
+            .requireValid();
     for (boolean delete : List.of(false, true)) {
       ObjectNode edited = converted.deepCopy();
       ObjectNode table = (ObjectNode) edited.at("/schema/0");
       if (delete) table.remove("description");
       else table.put("description", "Edited description");
       JsonNode returned =
-          exporter.export(read(edited, nativeContract.getEntity()), "v2.2.1").requireValid();
+          exporter
+              .export(read(edited, nativeContract.getEntity()), "v2.2.1", ODCSExportContext.EMPTY)
+              .requireValid();
       String expected = delete ? nativeContract.getEntity().getDescription() : "Edited description";
       assertEquals(JSON.createArrayNode().add(expected), returned.at("/dataset/0/description"));
     }
@@ -122,17 +132,22 @@ class ODCSCrossVersionRoundTripTest {
                 List.of(
                     new Column().withName("id").withDataType(ColumnDataType.BIGINT),
                     new Column().withName("other").withDataType(ColumnDataType.VARCHAR)));
-    ObjectNode source = (ObjectNode) exporter.export(nativeContract, "v2.2.2").requireValid();
+    ObjectNode source =
+        (ObjectNode)
+            exporter.export(nativeContract, "v2.2.2", ODCSExportContext.EMPTY).requireValid();
     enrichLegacyMetadata(source, "v2.2.2");
     DataContract imported = read(source, nativeContract.getEntity());
     imported.setSchema(List.of(imported.getSchema().get(1), imported.getSchema().getFirst()));
-    JsonNode converted = exporter.export(imported, "v3.1.0").requireValid();
+    JsonNode converted =
+        exporter.export(imported, "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     JsonNode returned =
-        exporter.export(read(converted, nativeContract.getEntity()), "v2.2.2").requireValid();
+        exporter
+            .export(read(converted, nativeContract.getEntity()), "v2.2.2", ODCSExportContext.EMPTY)
+            .requireValid();
     assertEquals("id", returned.at("/dataset/0/columns/1/column").asText());
     assertEquals(true, returned.at("/dataset/0/columns/1/futureColumnMetadata/flag").asBoolean());
     imported.setSchema(List.of(imported.getSchema().getFirst()));
-    JsonNode deleted = exporter.export(imported, "v3.1.0").requireValid();
+    JsonNode deleted = exporter.export(imported, "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     assertEquals(1, deleted.at("/schema/0/properties").size());
     assertEquals("other", deleted.at("/schema/0/properties/0/name").asText());
   }
@@ -140,7 +155,9 @@ class ODCSCrossVersionRoundTripTest {
   @Test
   void annotationCannotOverrideNativeIdentityOrIntroduceExecutableRootRules() {
     DataContract nativeContract = fixture();
-    ObjectNode source = (ObjectNode) exporter.export(nativeContract, "v3.1.0").requireValid();
+    ObjectNode source =
+        (ObjectNode)
+            exporter.export(nativeContract, "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     ObjectNode fields =
         source
             .withArray("customProperties")
@@ -158,7 +175,7 @@ class ODCSCrossVersionRoundTripTest {
         .put("metric", "rowCount")
         .put("mustBe", 0);
     DataContract imported = read(source, nativeContract.getEntity());
-    JsonNode exported = exporter.export(imported, "v2.2.2").requireValid();
+    JsonNode exported = exporter.export(imported, "v2.2.2", ODCSExportContext.EMPTY).requireValid();
     assertEquals(nativeContract.getId().toString(), exported.path("uuid").asText());
     assertTrue(!exported.has("quality"));
     assertEquals(nativeContract.getName(), imported.getName());
@@ -167,7 +184,9 @@ class ODCSCrossVersionRoundTripTest {
   @Test
   void sameNamedUserPropertyIsPreservedWithoutBeingInterpretedAsAnAnnotation() {
     DataContract nativeContract = fixture();
-    ObjectNode source = (ObjectNode) exporter.export(nativeContract, "v2.2.1").requireValid();
+    ObjectNode source =
+        (ObjectNode)
+            exporter.export(nativeContract, "v2.2.1", ODCSExportContext.EMPTY).requireValid();
     source
         .withArray("customProperties")
         .addObject()
@@ -175,13 +194,15 @@ class ODCSCrossVersionRoundTripTest {
         .put("value", "ordinary user metadata");
     enrichLegacyMetadata(source, "v2.2.1");
     JsonNode exported =
-        exporter.export(read(source, nativeContract.getEntity()), "v3.1.0").requireValid();
+        exporter
+            .export(read(source, nativeContract.getEntity()), "v3.1.0", ODCSExportContext.EMPTY)
+            .requireValid();
     assertEquals("ordinary user metadata", exported.at("/customProperties/0/value").asText());
     assertEquals(2, exported.path("customProperties").size());
     assertEquals(
         source.path("datasetName"),
         exporter
-            .export(read(exported, nativeContract.getEntity()), "v2.2.1")
+            .export(read(exported, nativeContract.getEntity()), "v2.2.1", ODCSExportContext.EMPTY)
             .requireValid()
             .path("datasetName"));
   }
@@ -189,12 +210,14 @@ class ODCSCrossVersionRoundTripTest {
   @Test
   void malformedSavedCustomPropertiesReportValidationErrorsInsteadOfCrashing() {
     DataContract nativeContract = fixture();
-    ObjectNode source = (ObjectNode) exporter.export(nativeContract, "v3.1.0").requireValid();
+    ObjectNode source =
+        (ObjectNode)
+            exporter.export(nativeContract, "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     source.put("futureField", "preserved").put("customProperties", "invalid shape");
     nativeContract.setOdcsPreservedFields(
         ODCSPreservedFields.capture(
             source, ODCSExportService.nativeDocument(nativeContract, List.of()), "customers"));
-    assertTrue(!exporter.export(nativeContract, "v3.1.0").valid());
+    assertTrue(!exporter.export(nativeContract, "v3.1.0", ODCSExportContext.EMPTY).valid());
   }
 
   private static void enrichLegacyMetadata(ObjectNode source, String version) {
@@ -215,7 +238,7 @@ class ODCSCrossVersionRoundTripTest {
   void acceptedRootRulesTheTargetCannotExpressStillExport(String version)
       throws JsonProcessingException {
     DataContract imported = read(JSON.readTree(UNREPRESENTABLE_ROOT_RULES), fixture().getEntity());
-    ODCSExportService.Result result = exporter.export(imported, version);
+    ODCSExportService.Result result = exporter.export(imported, version, ODCSExportContext.EMPTY);
     assertTrue(result.valid(), String.join("; ", result.issues()));
   }
 
@@ -224,7 +247,10 @@ class ODCSCrossVersionRoundTripTest {
       throws JsonProcessingException {
     EntityReference entity = fixture().getEntity();
     DataContract imported = read(JSON.readTree(UNREPRESENTABLE_ROOT_RULES), entity);
-    JsonNode exported = exporter.export(imported, ODCSExportService.DEFAULT_VERSION).requireValid();
+    JsonNode exported =
+        exporter
+            .export(imported, ODCSExportService.DEFAULT_VERSION, ODCSExportContext.EMPTY)
+            .requireValid();
     assertTrue(exported.toString().contains("odcsRule"), exported.toString());
     assertEquals(
         Set.copyOf(imported.getOdcsQualityRules()),

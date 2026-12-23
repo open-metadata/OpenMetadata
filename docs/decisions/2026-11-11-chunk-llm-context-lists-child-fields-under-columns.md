@@ -2,9 +2,11 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-11 (initial) · v2 2026-11-12 (Elasticsearch topics refresh on the
-  next reindex, not only when edited)
+  next reindex, not only when edited) · v3 2026-11-20 (Elasticsearch embeds every chunk) · v4 2026-12-09 (table columns are
+  flattened like topic fields)
 - **Deciders:** Search and AI context maintainers
-- **Guard:** `VectorDocBuilderTopicFieldsTest` (topic format, chunk boundary) and
+- **Guard:** `VectorDocBuilderTopicFieldsTest` (topic format, chunk boundary),
+  `VectorDocBuilderNestedColumnsTest` (nested table columns, flat tables unchanged) and
   `VectorDocBuilderTest` (`tableChunkText_isByteIdenticalToTheFormatBeforeTopicFields`,
   `wideTableChunks_areByteIdenticalToTheFormatBeforeTopicFields`)
 - **Related:** open-metadata/OpenMetadata#37523, open-metadata/OpenMetadata#37522
@@ -32,6 +34,7 @@ entry format are a contract with that repository.
   is the bare name when its description is null, blank or `"null"`.
   - Nested fields are flattened depth-first as dotted paths (`payload.ratio`).
   - Table columns keep their existing format, byte for byte, and are still not flattened.
+    No longer true; see the v4 amendment.
 - **Embedding labels.** In `textToEmbed`, the list is introduced by `Fields include` for topics and
   `Columns include` for tables. Both labels are two words, the same as the context side's
   `description:` and `columns:`, so the two bodies chunk alike.
@@ -64,3 +67,24 @@ v2 (2026-11-12): a reindex reuses a stored embedding only when its fingerprint m
 `updatedAt` no longer decides (ADR:2026-11-11-reindex-reuses-an-embedding-only-when-its-fingerprint-matches).
 On Elasticsearch, the next Search Indexing run for `topic` re-embeds every topic with schema
 fields, one paid call each, without waiting for an edit. Elasticsearch still embeds chunk 0 only.
+No longer true; see v3.
+
+v3 (2026-11-20): Elasticsearch has the chunk index and embeds every chunk
+(ADR:2026-11-20-elasticsearch-and-opensearch-share-one-vector-index-service). Upgrading is the
+same on both engines. Run Search Indexing for `topic`.
+
+v4 (2026-12-09): a table's nested columns (`Column.children`) are flattened depth-first as dotted
+paths from the top-level column (`shipping_address`, `shipping_address.type`,
+`shipping_address.provider`), in the same `name (description)` format and with the same
+null/blank/`"null"` description rule as topic schema fields. Before this, a column that only
+appears nested was in no chunk, so search could not reach the table through it and Ask Collate's
+chunk text never showed it. Both `columns:` (context) and `Columns include` (embedding) carry the
+flattened list.
+
+- Tables without nested columns keep their text and fingerprint byte for byte; the two
+  byte-identical tests guard that.
+- Tables with nested columns get a new fingerprint, and the next Search Indexing run re-embeds
+  them once, one paid embedding call per chunk.
+- `CHUNK_DOC_VERSION` is not bumped: it covers denormalized fields, not body text, and the
+  fingerprint drives the refresh.
+- Flattened columns are still not capped.

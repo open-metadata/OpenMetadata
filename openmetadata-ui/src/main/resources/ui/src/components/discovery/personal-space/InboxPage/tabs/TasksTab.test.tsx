@@ -14,7 +14,10 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
-import type { Task } from '../../../../../generated/entity/tasks/task';
+import {
+  Task,
+  TaskType as TaskEntityType,
+} from '../../../../../generated/entity/tasks/task';
 import type { User } from '../../../../../generated/entity/teams/user';
 import { MY_TASKS_QUERY_KEY } from '../../../../../hooks/useMyTasks';
 import { INBOX_OPEN_TASK_COUNT_QUERY_KEY } from '../../inbox.constants';
@@ -282,6 +285,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
     Badge: ({ children }: { children?: ReactNode }) => (
       <span data-testid="count-badge">{children}</span>
     ),
+    Divider: () => <hr />,
     Skeleton: () => <div data-testid="skeleton" />,
     Typography: ({ children }: { children?: ReactNode }) => (
       <span>{children}</span>
@@ -626,17 +630,6 @@ describe('TasksTab', () => {
     expect(mockListVisibleTasks.mock.calls[0][0]).not.toHaveProperty('endTs');
   });
 
-  it('lists all entity tasks (listTasks) when scoped to an entity', () => {
-    renderTab({ aboutEntity: 'svc.db.schema.table.tc' });
-
-    capturedFetchPage(undefined);
-
-    expect(mockListTasks).toHaveBeenCalledWith(
-      expect.objectContaining({ aboutEntity: 'svc.db.schema.table.tc' })
-    );
-    expect(mockListVisibleTasks).not.toHaveBeenCalled();
-  });
-
   it('merges a custom className with the base card classes on the root', () => {
     renderTab({ className: 'tw:-mx-4' });
 
@@ -863,7 +856,7 @@ describe('TasksTab', () => {
     // A reassigned task can leave the current user's visible set, so the list
     // must re-sync with the server rather than being patched client-side.
     expect(mockInvalidateQueries).toHaveBeenCalledWith({
-      queryKey: ['inbox-task-list', 'me'],
+      queryKey: ['inbox-task-list'],
       refetchType: 'active',
     });
     expect(mockSetTotal).not.toHaveBeenCalled();
@@ -900,7 +893,7 @@ describe('TasksTab', () => {
     // The other status lists may now hold or miss this task; they re-read on
     // their next visit while the showing list keeps its in-place edit.
     expect(mockInvalidateQueries).toHaveBeenCalledWith({
-      queryKey: ['inbox-task-list', 'me'],
+      queryKey: ['inbox-task-list'],
       refetchType: 'none',
     });
   });
@@ -1234,6 +1227,58 @@ describe('TasksTab', () => {
       );
       expect(screen.getByTestId('toolbar')).toHaveAttribute('data-status', '');
     });
+  });
+
+  // The glossary Review tab: an entity's tasks, never the viewer's own Inbox.
+  describe('scoped to an entity', () => {
+    const ABOUT = 'svc.db.schema.table.tc';
+
+    it('lists every task about the entity, keyed on it', async () => {
+      renderTab({ aboutEntity: ABOUT });
+
+      await capturedFetchPage(undefined);
+
+      expect(capturedQueryKey[1]).toBe(`entity:${ABOUT}`);
+      expect(mockListTasks).toHaveBeenCalledWith(
+        expect.objectContaining({ aboutEntity: ABOUT, statusGroup: 'open' })
+      );
+      expect(mockListVisibleTasks).not.toHaveBeenCalled();
+    });
+
+    it('keeps the entity scope when a user is also given', async () => {
+      renderTab({
+        aboutEntity: ABOUT,
+        user: { id: 'u1', name: 'alice' } as unknown as User,
+      });
+
+      await capturedFetchPage(undefined);
+
+      expect(capturedQueryKey[1]).toBe(`entity:${ABOUT}`);
+      expect(mockListTasks).toHaveBeenCalledTimes(1);
+      expect(mockListTasks).toHaveBeenCalledWith(
+        expect.objectContaining({ aboutEntity: ABOUT })
+      );
+      expect(mockListTasks).not.toHaveBeenCalledWith(
+        expect.objectContaining({ createdById: 'u1' })
+      );
+      expect(mockListVisibleTasks).not.toHaveBeenCalled();
+    });
+  });
+
+  // A feature's own queue, e.g. Collate's Context Health tasks.
+  it('lists every task of one type, keyed on it', async () => {
+    renderTab({ taskType: TaskEntityType.ContextHealthFix });
+
+    await capturedFetchPage(undefined);
+
+    expect(capturedQueryKey[1]).toBe('taskType:ContextHealthFix');
+    expect(mockListTasks).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: TaskEntityType.ContextHealthFix,
+        statusGroup: 'open',
+      })
+    );
+    expect(mockListVisibleTasks).not.toHaveBeenCalled();
   });
 
   describe('scoped to a user', () => {

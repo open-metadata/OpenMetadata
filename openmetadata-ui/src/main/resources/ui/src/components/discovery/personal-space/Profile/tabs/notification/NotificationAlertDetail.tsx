@@ -66,6 +66,7 @@ import {
   showErrorToast,
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
+import AlertPendingEvents from '../../../../../Alerts/AlertPendingEvents/AlertPendingEvents';
 import DeleteEntityPopover from '../../../../../common/DeleteWidget/DeleteEntityPopover';
 import Loader from '../../../../../common/Loader/Loader';
 import RichTextEditor from '../../../../../common/RichTextEditor/RichTextEditor';
@@ -194,10 +195,7 @@ const DiagnosticStatsSummary: FC<{
           {`${t('label.pending-entity', { entity: t('label.event-plural') })}:`}
         </Typography>
         <Typography size="text-sm" weight="medium">
-          {formatEventCount(
-            eventsRecord.pendingEventsCount,
-            eventsRecord.countsAreLowerBound
-          )}
+          <AlertPendingEvents counts={eventsRecord} />
         </Typography>
       </Box>
       <Box align="center" direction="row" gap={1}>
@@ -528,27 +526,31 @@ const NotificationAlertDetail: FC<NotificationAlertDetailProps> = ({
       {/* Owners + event-stats summary row. shrink-0: Card is overflow-hidden, so as a flex
           item it would otherwise collapse to fit a tall tab panel instead of the panel scrolling. */}
       <Card className="tw:mb-2 tw:shrink-0" size="sm" variant="muted">
-        <Card.Content className="tw:flex tw:flex-row tw:items-center tw:flex-wrap tw:gap-6">
-          <Box align="center" direction="row" gap={2}>
-            <Typography className="tw:text-tertiary tw:shrink-0" size="text-sm">
-              {`${t('label.owner-plural')}:`}
-            </Typography>
-            <Owner
-              hasPermission={editOwnersPermission}
-              owners={alert?.owners ?? []}
-              selectorContent={
-                <UserTeamSelectableList
-                  hasPermission={editOwnersPermission}
-                  multiple={{ user: true, team: false }}
-                  owner={alert?.owners}
-                  onUpdate={handleOwnerUpdate}
-                />
-              }
-            />
+        <Card.Content>
+          <Box align="center" gap={6} wrap="wrap">
+            <Box align="center" direction="row" gap={2}>
+              <Typography
+                className="tw:text-tertiary tw:shrink-0"
+                size="text-sm">
+                {`${t('label.owner-plural')}:`}
+              </Typography>
+              <Owner
+                hasPermission={editOwnersPermission}
+                owners={alert?.owners ?? []}
+                selectorContent={
+                  <UserTeamSelectableList
+                    hasPermission={editOwnersPermission}
+                    multiple={{ user: true, team: false }}
+                    owner={alert?.owners}
+                    onUpdate={handleOwnerUpdate}
+                  />
+                }
+              />
+            </Box>
+            {eventsRecord && (
+              <DiagnosticStatsSummary eventsRecord={eventsRecord} />
+            )}
           </Box>
-          {eventsRecord && (
-            <DiagnosticStatsSummary eventsRecord={eventsRecord} />
-          )}
         </Card.Content>
       </Card>
 

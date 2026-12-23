@@ -14,7 +14,6 @@
 package org.openmetadata.service.jobs;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
@@ -27,13 +26,11 @@ import static org.mockito.Mockito.when;
 import java.lang.reflect.Method;
 import java.sql.ResultSet;
 import java.util.Optional;
-import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.service.context.center.MemoryGlossaryDerivationJobHandler;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
+import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
 
 class JobDAOTest {
   private static final String ONTOLOGY_BULK_FILTER = "'ONTOLOGY_BULK'";
@@ -41,10 +38,10 @@ class JobDAOTest {
   private static final String STALENESS_FILTER = "updatedAt < :staleBefore";
 
   @Test
-  void pendingJobQueriesReserveWorkerCapacityForBothMemoryJobTypes() throws NoSuchMethodException {
+  void pendingJobQueriesReserveWorkerCapacityForLongRunningJobTypes() throws NoSuchMethodException {
     final ConnectionAwareSqlQuery[] queries =
         JobDAO.class
-            .getMethod("fetchPendingJobInternal", boolean.class)
+            .getMethod("fetchPendingJobInternal", boolean.class, boolean.class)
             .getAnnotationsByType(ConnectionAwareSqlQuery.class);
 
     assertEquals(2, queries.length);
@@ -52,6 +49,11 @@ class JobDAOTest {
       assertTrue(query.value().contains(":includeMemoryJobs = true OR jobType NOT IN"));
       assertTrue(query.value().contains("'CONTEXT_MEMORY_EXTRACTION'"));
       assertTrue(query.value().contains("'MEMORY_GLOSSARY_DERIVATION'"));
+      assertTrue(
+          query
+              .value()
+              .contains(
+                  ":includeResultScopeJobs = true OR jobType <> 'TEST_RESULT_SCOPE_REFRESH'"));
     }
   }
 
@@ -90,26 +92,30 @@ class JobDAOTest {
   void staleWorkerRecoveryIsHeartbeatScopedAndIncludesOntologyJobs() throws NoSuchMethodException {
     final Method method =
         JobDAO.class.getMethod("markStaleRunningJobsFailed", long.class, long.class);
-    final SqlUpdate update = method.getAnnotation(SqlUpdate.class);
+    final ConnectionAwareSqlUpdate[] updates =
+        method.getAnnotationsByType(ConnectionAwareSqlUpdate.class);
 
-    assertNotNull(update);
-    assertTrue(update.value().contains(ONTOLOGY_BULK_FILTER));
-    assertTrue(update.value().contains(RUNNING_FILTER));
-    assertTrue(update.value().contains(STALENESS_FILTER));
+    assertEquals(2, updates.length);
+    for (ConnectionAwareSqlUpdate update : updates) {
+      assertTrue(update.value().contains(ONTOLOGY_BULK_FILTER));
+      assertTrue(update.value().contains(RUNNING_FILTER));
+      assertTrue(update.value().contains(STALENESS_FILTER));
+    }
     assertEquals(2, method.getParameterCount());
   }
 
   @Test
   void staleWorkerRecoveryReapsMemoryDerivationJobs() throws NoSuchMethodException {
-    final SqlUpdate update =
+    final ConnectionAwareSqlUpdate[] updates =
         JobDAO.class
             .getMethod("markStaleRunningJobsFailed", long.class, long.class)
-            .getAnnotation(SqlUpdate.class);
+            .getAnnotationsByType(ConnectionAwareSqlUpdate.class);
 
-    assertTrue(
-        update
-            .value()
-            .contains("'" + BackgroundJob.JobType.MEMORY_GLOSSARY_DERIVATION.name() + "'"));
+    assertEquals(2, updates.length);
+    for (ConnectionAwareSqlUpdate update : updates) {
+      assertTrue(
+          update.value().contains("'" + BackgroundJobTypes.MEMORY_GLOSSARY_DERIVATION + "'"));
+    }
   }
 
   @Test
@@ -141,7 +147,7 @@ class JobDAOTest {
     JobDAO jobDao = mock(JobDAO.class, CALLS_REAL_METHODS);
     when(jobDao.lockMemoryForGlossaryQueue("memory-id")).thenReturn("memory-id");
     when(jobDao.insertJobInternal(
-            BackgroundJob.JobType.MEMORY_GLOSSARY_DERIVATION.name(),
+            BackgroundJobTypes.MEMORY_GLOSSARY_DERIVATION,
             JobDAO.MEMORY_GLOSSARY_DERIVATION_HANDLER,
             "{}",
             "admin",
@@ -180,7 +186,7 @@ class JobDAOTest {
 
     verify(jobDao, never())
         .insertJobInternal(
-            BackgroundJob.JobType.CONTEXT_MEMORY_EXTRACTION.name(),
+            BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION,
             "ContextMemoryExtractionJobHandler",
             "{\"jobKey\":\"page:page-id\"}",
             "admin",
@@ -197,7 +203,7 @@ class JobDAOTest {
 
     verify(jobDao)
         .insertJobInternal(
-            BackgroundJob.JobType.CONTEXT_MEMORY_EXTRACTION.name(),
+            BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION,
             "ContextMemoryExtractionJobHandler",
             "{\"jobKey\":\"page:page-id\"}",
             "admin",
@@ -215,7 +221,7 @@ class JobDAOTest {
 
     verify(jobDao)
         .insertJobInternal(
-            BackgroundJob.JobType.CONTEXT_MEMORY_EXTRACTION.name(),
+            BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION,
             "ContextMemoryExtractionJobHandler",
             "{\"jobKey\":\"page:page-id\"}",
             "admin",
@@ -245,7 +251,7 @@ class JobDAOTest {
     verify(jobDao, times(2)).countInFlightMemoryJobs("contextFile:file-id:content-id", true);
     verify(jobDao)
         .insertJobInternal(
-            BackgroundJob.JobType.CONTEXT_MEMORY_EXTRACTION.name(),
+            BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION,
             "ContextMemoryExtractionJobHandler",
             "{}",
             "admin",
@@ -262,34 +268,25 @@ class JobDAOTest {
     verify(jobDao).countInFlightMemoryJobs("contextFile:file-id:content-id", false);
     verify(jobDao)
         .insertJobInternal(
-            BackgroundJob.JobType.CONTEXT_MEMORY_EXTRACTION.name(),
+            BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION,
             "ContextMemoryExtractionJobHandler",
             "{}",
             "admin",
             null);
   }
 
-  @ParameterizedTest
-  @ValueSource(
-      strings = {
-        "ADMIN_OPS_REINDEX",
-        "ADMIN_OPS_DEPLOY_PIPELINES",
-        "ADMIN_OPS_SSO_CONFIG",
-        "ADMIN_OPS_AUTHORIZER_CONFIG",
-        "ADMIN_OPS_LIMITS_CONFIG",
-        "ADMIN_OPS_APP_CONFIG"
-      })
-  void workerReadsAQueuedAdminOpsJob(String storedJobType) throws Exception {
+  @Test
+  void workerReadsAJobTypeOpenMetadataDoesNotDefine() throws Exception {
     ResultSet row = mock(ResultSet.class);
     when(row.getLong("id")).thenReturn(7L);
-    when(row.getString("jobType")).thenReturn(storedJobType);
-    when(row.getString("methodName")).thenReturn("AdminOpsJobHandler");
+    when(row.getString("jobType")).thenReturn("DOWNSTREAM_REINDEX");
+    when(row.getString("methodName")).thenReturn("DownstreamReindexHandler");
     when(row.getString("jobArgs")).thenReturn("{}");
     when(row.getString("status")).thenReturn("PENDING");
 
     BackgroundJob job = new JobDAO.BackgroundJobMapper().map(row, null);
 
-    assertEquals(storedJobType, job.getJobType().value());
+    assertEquals("DOWNSTREAM_REINDEX", job.getJobType());
     assertEquals(BackgroundJob.Status.PENDING, job.getStatus());
   }
 }

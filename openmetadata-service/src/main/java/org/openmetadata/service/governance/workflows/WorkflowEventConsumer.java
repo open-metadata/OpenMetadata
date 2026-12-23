@@ -1,6 +1,7 @@
 package org.openmetadata.service.governance.workflows;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.service.governance.workflows.Workflow.CHANGED_BY_BOT_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
 import static org.openmetadata.service.governance.workflows.Workflow.RECOGNIZER_FEEDBACK;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_ID_VARIABLE;
@@ -20,6 +21,7 @@ import java.util.Set;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.Pair;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.entity.teams.User;
@@ -38,9 +40,13 @@ import org.openmetadata.service.alerting.channel.Destination;
 import org.openmetadata.service.events.consumer.EventPublisherException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowTriggerFilters;
+import org.openmetadata.service.governance.workflows.inheritance.InheritedChangeFanOut;
+import org.openmetadata.service.governance.workflows.inheritance.ParentChange;
 import org.openmetadata.service.jdbi3.RecognizerFeedbackRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
+import org.openmetadata.service.tasks.DerivedAssigneeRefreshJob;
 import org.openmetadata.service.util.Registry;
 
 @Slf4j
@@ -109,6 +115,7 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
           Entity.DATA_CONTRACT,
           Entity.PAGE,
           Entity.AI_APPLICATION,
+          Entity.AI_SKILL,
           Entity.LLM_MODEL,
           Entity.MCP_SERVER,
           Entity.PROMPT_TEMPLATE,
@@ -147,8 +154,10 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
       return;
     }
 
-    if (isBotChange(event.getUserName(), event.getImpersonatedBy())
-        && !isAutomationProposal(event)) {
+    Author author = authorOf(event);
+    handleParentChange(event, author);
+
+    if (author == Author.OTHER_BOT) {
       LOG.debug(
           "Skipping bot change by {} for entity {} of type: {}",
           event.getUserName(),
@@ -168,7 +177,7 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
 
     Map<String, Object> variables;
     try {
-      variables = handler.apply(event);
+      variables = withChangedByBot(handler.apply(event), author, event);
 
       if (variables != null && !variables.isEmpty()) {
         LOG.info("WorkflowEventConsumer - Triggering with signal: {}", signal);
@@ -194,14 +203,142 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
   }
 
   /**
-   * Bot changes are excluded from governance workflows: any change whose updatedBy user is a bot,
-   * and workflow automation, which writes as the acting user with governance-bot as impersonator. A
-   * bot impersonating a user records that user as updatedBy, so the change is the user's.
+   * A change the entities under this one see - owners, reviewers, inherited fields or a move - by
+   * anyone, a bot included: open tasks whose assignees were derived from it are derived again, and
+   * the workflows that start on inherited changes are started for the entities that inherit it.
+   * A failure is logged and never holds back the workflows this event starts.
+   * ADR:2026-12-09-derived-task-assignees-follow-the-entity
+   */
+  private static void handleParentChange(ChangeEvent event, Author author) {
+    try {
+      ParentChange.of(event, parentChangeAuthor(event, author))
+          .ifPresent(
+              change -> {
+                refreshDerivedAssignees(change);
+                startInheritedChangeWorkflows(change, event.getTimestamp());
+              });
+    } catch (RuntimeException e) {
+      // Isolation boundary: reading what the children see must not fail the event, which would
+      // hold back every workflow trigger behind it.
+      LOG.error(
+          "Could not read the change {} {} makes for the entities under it",
+          event.getEntityType(),
+          event.getEntityFullyQualifiedName(),
+          e);
+    }
+  }
+
+  /**
+   * Who made a change for the entities under the changed one. Whether a bot starts workflows there
+   * depends on the types below, not the changed entity's: a bot no workflow on the changed type
+   * lists may still be listed by a workflow on a type that inherits from it, and each type's
+   * workflows check their own list. Workflow automation starts none.
+   */
+  static ParentChange.Author parentChangeAuthor(ChangeEvent event, Author author) {
+    final boolean automation = isWorkflowAutomation(event.getUserName(), event.getImpersonatedBy());
+    final boolean bot = author == Author.TRIGGERING_BOT || author == Author.OTHER_BOT;
+    return new ParentChange.Author(
+        !(bot && automation), bot && !automation ? event.getUserName() : null);
+  }
+
+  // Each listener is isolated from the other and from the event: a failed refresh still starts the
+  // children's workflows, and neither fails the event. Both run as background jobs, so a parent
+  // with
+  // many open tasks under it never holds up the workflows of later events.
+  private static void refreshDerivedAssignees(ParentChange change) {
+    if (change.changesAssigneeSources()) {
+      try {
+        DerivedAssigneeRefreshJob.enqueue(change);
+      } catch (RuntimeException e) {
+        LOG.error(
+            "Could not refresh the task assignees derived from {} {}",
+            change.entityType(),
+            change.entityFqn(),
+            e);
+      }
+    }
+  }
+
+  private static void startInheritedChangeWorkflows(ParentChange change, Long changedAt) {
+    try {
+      InheritedChangeFanOut.startFor(change, changedAt);
+    } catch (RuntimeException e) {
+      LOG.error(
+          "Could not start the workflows of the entities under {} {}",
+          change.entityType(),
+          change.entityFqn(),
+          e);
+    }
+  }
+
+  /** Who made a change, as far as deciding which workflows it reaches. */
+  enum Author {
+    PERSON,
+    // A bot's create of an entity an automation provides; its workflows review it as a person's.
+    AUTOMATION_PROPOSAL,
+    // A bot some workflow on the entity type lists in triggeringBots; only those workflows run.
+    TRIGGERING_BOT,
+    // Any other bot, and workflow automation itself; no workflow runs.
+    OTHER_BOT
+  }
+
+  static Author authorOf(ChangeEvent event) {
+    Author author = Author.PERSON;
+    if (isBotChange(event.getUserName(), event.getImpersonatedBy())) {
+      author = botAuthorOf(event);
+    }
+    return author;
+  }
+
+  private static Author botAuthorOf(ChangeEvent event) {
+    Author author = Author.OTHER_BOT;
+    if (isAutomationProposal(event)) {
+      author = Author.AUTOMATION_PROPOSAL;
+    } else if (!isWorkflowAutomation(event.getUserName(), event.getImpersonatedBy())
+        && GovernanceApprovalRegistry.isTriggeringBotOf(
+            event.getEntityType(), event.getUserName())) {
+      author = Author.TRIGGERING_BOT;
+    }
+    return author;
+  }
+
+  /** A write made by a workflow itself: governance-bot, or a user impersonated by it. */
+  public static boolean isWorkflowAutomation(String userName, String impersonatedBy) {
+    return GOVERNANCE_BOT.equals(userName) || GOVERNANCE_BOT.equals(impersonatedBy);
+  }
+
+  // Tells each workflow's trigger filter which bot made the change, so a workflow whose
+  // triggeringBots list does not contain it skips the run.
+  private static Map<String, Object> withChangedByBot(
+      Map<String, Object> variables, Author author, ChangeEvent event) {
+    Map<String, Object> result = variables;
+    if (author == Author.TRIGGERING_BOT && variables != null && !variables.isEmpty()) {
+      result = new HashMap<>(variables);
+      result.put(
+          getNamespacedVariableName(GLOBAL_NAMESPACE, CHANGED_BY_BOT_VARIABLE),
+          event.getUserName());
+    }
+    return result;
+  }
+
+  /**
+   * A bot change: any change whose updatedBy user is a bot, and workflow automation, which writes as
+   * the acting user with governance-bot as impersonator. It starts only the workflows that list the
+   * bot in {@code triggeringBots}, and workflow automation starts none. A bot impersonating a user
+   * records that user as updatedBy, so the change is the user's.
    */
   public static boolean isBotChange(String userName, String impersonatedBy) {
-    boolean botChange = GOVERNANCE_BOT.equals(userName) || GOVERNANCE_BOT.equals(impersonatedBy);
+    return isBotChange(userName, impersonatedBy, Include.NON_DELETED);
+  }
+
+  public static boolean isHistoricalBotChange(String userName, String impersonatedBy) {
+    return isBotChange(userName, impersonatedBy, Include.ALL);
+  }
+
+  private static boolean isBotChange(String userName, String impersonatedBy, Include include) {
+    boolean botChange = isWorkflowAutomation(userName, impersonatedBy);
     if (!botChange && userName != null) {
-      User actor = Entity.findByNameOrNull(Entity.USER, userName, Include.NON_DELETED);
+      User actor = Entity.findByNameOrNull(Entity.USER, userName, include);
       botChange = actor != null && Boolean.TRUE.equals(actor.getIsBot());
     }
     return botChange;
@@ -226,6 +363,29 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
         : JsonUtils.readOrConvertValue(event.getEntity(), JsonNode.class)
             .path(PROVIDER_FIELD)
             .asText(null);
+  }
+
+  /**
+   * The variables a run of an entity's workflow starts with when no change event starts it, such as
+   * the lifecycle carrying on after an approved status request moved the entity.
+   */
+  public static Map<String, Object> runVariables(
+      String entityType, EntityInterface<?> entity, String updatedBy) {
+    Map<String, Object> variables = new HashMap<>();
+    variables.put(
+        getNamespacedVariableName(GLOBAL_NAMESPACE, RELATED_ENTITY_VARIABLE),
+        new MessageParser.EntityLink(entityType, entity.getFullyQualifiedName()).getLinkString());
+    variables.put(
+        getNamespacedVariableName(GLOBAL_NAMESPACE, RELATED_ENTITY_ID_VARIABLE),
+        entity.getId().toString());
+    variables.put(getNamespacedVariableName(GLOBAL_NAMESPACE, UPDATED_BY_VARIABLE), updatedBy);
+    variables.put(
+        getNamespacedVariableName(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE),
+        entity.getVersion());
+    variables.put(
+        getNamespacedVariableName(GLOBAL_NAMESPACE, TRIGGERING_EVENT_TYPE_VARIABLE),
+        EventType.ENTITY_UPDATED.value());
+    return variables;
   }
 
   public static Map<String, Object> defaultHandler(ChangeEvent event) {
@@ -271,6 +431,7 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
             getNamespacedVariableName(GLOBAL_NAMESPACE, UPDATED_BY_VARIABLE), event.getUserName());
       }
 
+      AIAssetApprovalWorkflow.recordEventStatus(event, variables);
       if (event.getCurrentVersion() != null) {
         variables.put(
             getNamespacedVariableName(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE),

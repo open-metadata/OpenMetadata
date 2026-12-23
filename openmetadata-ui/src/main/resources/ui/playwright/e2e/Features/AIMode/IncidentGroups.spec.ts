@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { expect, test } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { performAdminLogin } from '../../../utils/admin';
 import { toastNotification } from '../../../utils/common';
 import {
@@ -61,187 +62,252 @@ test.describe('AI mode Incident Manager — grouped incidents', () => {
     await afterAction();
   });
 
-  test('groups the incidents by test case type', async ({ page }) => {
-    const groups = await openGroups(page, seed, {});
+  test(
+    'groups the incidents by test case type',
+    migratedTo.split(
+      'src/test/browser/data-quality/incident-manager/IncidentGroups.browser.test.tsx',
+      'IncidentGroupsIT#testGroupByTestDefinitionCounts'
+    ),
+    async ({ page }) => {
+      const groups = await openGroups(page, seed, {});
 
-    await expect(groups).toBeVisible({ timeout: GROUPS_TIMEOUT });
-    await expect(page.getByTestId('incident-groups-count')).toHaveText(
-      '2 groups'
-    );
-    await expect(
-      groups.getByRole('rowheader', { name: ROW_COUNT_TYPE })
-    ).toBeVisible();
-    await expect(
-      groups.getByRole('rowheader', { name: COLUMN_COUNT_TYPE })
-    ).toBeVisible();
-  });
+      await expect(groups).toBeVisible({ timeout: GROUPS_TIMEOUT });
+      await expect(page.getByTestId('incident-groups-count')).toHaveText(
+        '2 groups'
+      );
+      await expect(
+        groups.getByRole('rowheader', { name: ROW_COUNT_TYPE })
+      ).toBeVisible();
+      await expect(
+        groups.getByRole('rowheader', { name: COLUMN_COUNT_TYPE })
+      ).toBeVisible();
+    }
+  );
 
-  test('hides the groups a status filter rules out', async ({ page }) => {
-    await openGroups(page, seed, { status: 'New' });
+  test(
+    'shows the open incident count rising',
+    migratedTo.split(
+      'src/test/browser/data-quality/incident-manager/IncidentGroups.browser.test.tsx',
+      'IncidentGroupsIT#testOpenCountTrendIncludesResolvedHistoryAndExistingBaseline'
+    ),
+    async ({ page }) => {
+      const groups = await openGroups(page, seed, { groupBy: 'table' });
 
-    // Filtered down to nothing, which offers to clear the filters.
-    await expect(page.getByTestId('incident-groups-no-match')).toBeVisible({
-      timeout: GROUPS_TIMEOUT,
-    });
-  });
+      await expect(
+        groups.getByRole('img', {
+          name: /^Open incidents: 0 on .+, 2 on .+\.$/,
+        })
+      ).toBeVisible();
+      await expect(groups.getByTestId('incident-trend-direction')).toHaveText(
+        'Rising'
+      );
+      await expect(page.getByTestId('incident-groups-rising-count')).toHaveText(
+        'Rising groups: 1'
+      );
+    }
+  );
 
-  test('previews a table group in the drawer and drills into it', async ({
-    page,
-  }) => {
-    const groups = await openGroups(page, seed, { groupBy: 'table' });
-    const tableGroup = groups.getByRole('rowheader', {
-      name: seed.table.entity.displayName,
-    });
+  test(
+    'hides the groups a status filter rules out',
+    migratedTo.split(
+      'src/test/browser/data-quality/incident-manager/IncidentGroups.browser.test.tsx',
+      'IncidentGroupsIT#testStatusFilterNarrows'
+    ),
+    async ({ page }) => {
+      await openGroups(page, seed, { status: 'New' });
 
-    await expect(tableGroup).toBeVisible({ timeout: GROUPS_TIMEOUT });
-    await expect(page.getByTestId('incident-groups-count')).toHaveText(
-      '1 group'
-    );
+      // Filtered down to nothing, which offers to clear the filters.
+      await expect(page.getByTestId('incident-groups-no-match')).toBeVisible({
+        timeout: GROUPS_TIMEOUT,
+      });
+    }
+  );
 
-    await tableGroup.click();
+  test(
+    'previews a table group in the drawer and drills into it',
+    migratedTo.browser(
+      'src/test/browser/data-quality/incident-manager/IncidentGroups.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const groups = await openGroups(page, seed, { groupBy: 'table' });
+      const tableGroup = groups.getByRole('rowheader', {
+        name: seed.table.entity.displayName,
+      });
 
-    const drawer = page.getByRole('dialog', { name: 'Incident group' });
+      await expect(tableGroup).toBeVisible({ timeout: GROUPS_TIMEOUT });
+      await expect(page.getByTestId('incident-groups-count')).toHaveText(
+        '1 group'
+      );
 
-    await expect(drawer.getByTestId('incident-group-drawer-name')).toHaveText(
-      seed.table.entity.displayName
-    );
-    // The drawer counts and lists the same incidents the group row counts.
-    await expect(drawer.getByTestId('incident-group-stat-count')).toHaveText(
-      '2'
-    );
-    await expect(drawer.getByTestId(/^incident-row-/)).toHaveCount(2);
+      await tableGroup.click();
 
-    await drawer.getByTestId('incident-group-view-all').click();
+      const drawer = page.getByRole('dialog', { name: 'Incident group' });
 
-    await expect(drawer).toBeHidden();
-    await expect(page.getByTestId('incident-group-detail-heading')).toHaveText(
-      seed.table.entity.displayName
-    );
-    await expect(page.getByTestId(/^incident-row-/)).toHaveCount(2);
+      await expect(drawer.getByTestId('incident-group-drawer-name')).toHaveText(
+        seed.table.entity.displayName
+      );
+      // The drawer counts and lists the same incidents the group row counts.
+      await expect(drawer.getByTestId('incident-group-stat-count')).toHaveText(
+        '2'
+      );
+      await expect(drawer.getByTestId(/^incident-row-/)).toHaveCount(2);
 
-    await page.getByTestId('incident-group-back').click();
+      await drawer.getByTestId('incident-group-view-all').click();
 
-    await expect(tableGroup).toBeVisible();
-  });
+      await expect(drawer).toBeHidden();
+      await expect(
+        page.getByTestId('incident-group-detail-heading')
+      ).toHaveText(seed.table.entity.displayName);
+      await expect(page.getByTestId(/^incident-row-/)).toHaveCount(2);
+
+      await page.getByTestId('incident-group-back').click();
+
+      await expect(tableGroup).toBeVisible();
+    }
+  );
 
   // The seed gives the row count incident Severity 4; the column count one
   // has none.
-  test('narrows the groups to the severities picked', async ({ page }) => {
-    const groups = await openGroups(page, seed, {
-      groupBy: 'testDefinition',
-      severity: 'Severity4',
-    });
+  test(
+    'narrows the groups to the severities picked',
+    migratedTo.split(
+      'src/test/browser/data-quality/incident-manager/IncidentGroups.browser.test.tsx',
+      'IncidentGroupsIT#testSeverityFilterNarrowsGroups'
+    ),
+    async ({ page }) => {
+      const groups = await openGroups(page, seed, {
+        groupBy: 'testDefinition',
+        severity: 'Severity4',
+      });
 
-    await expect(
-      groups.getByRole('rowheader', { name: ROW_COUNT_TYPE })
-    ).toBeVisible({ timeout: GROUPS_TIMEOUT });
-    await expect(
-      groups.getByRole('rowheader', { name: COLUMN_COUNT_TYPE })
-    ).toBeHidden();
-    await expect(page.getByTestId('incident-groups-count')).toHaveText(
-      '1 group'
-    );
+      await expect(
+        groups.getByRole('rowheader', { name: ROW_COUNT_TYPE })
+      ).toBeVisible({ timeout: GROUPS_TIMEOUT });
+      await expect(
+        groups.getByRole('rowheader', { name: COLUMN_COUNT_TYPE })
+      ).toBeHidden();
+      await expect(page.getByTestId('incident-groups-count')).toHaveText(
+        '1 group'
+      );
 
-    await openGroups(page, seed, {
-      groupBy: 'testDefinition',
-      severity: 'Severity1',
-    });
+      await openGroups(page, seed, {
+        groupBy: 'testDefinition',
+        severity: 'Severity1',
+      });
 
-    await expect(page.getByTestId('incident-groups-no-match')).toBeVisible({
-      timeout: GROUPS_TIMEOUT,
-    });
-  });
+      await expect(page.getByTestId('incident-groups-no-match')).toBeVisible({
+        timeout: GROUPS_TIMEOUT,
+      });
+    }
+  );
 
-  test('keeps the drill-down in the URL across a reload and Back', async ({
-    page,
-  }) => {
-    const groups = await openGroups(page, seed, { groupBy: 'table' });
-    const tableGroup = groups.getByRole('row', {
-      name: seed.table.entity.displayName,
-    });
+  test(
+    'keeps the drill-down in the URL across a reload and Back',
+    migratedTo.split(
+      'src/test/browser/data-quality/incident-manager/IncidentGroups.browser.test.tsx',
+      'IncidentGroupsIT#testGroupKeyReturnsThatGroupAlone'
+    ),
+    async ({ page }) => {
+      const groups = await openGroups(page, seed, { groupBy: 'table' });
+      const tableGroup = groups.getByRole('row', {
+        name: seed.table.entity.displayName,
+      });
 
-    await expect(tableGroup).toBeVisible({ timeout: GROUPS_TIMEOUT });
+      await expect(tableGroup).toBeVisible({ timeout: GROUPS_TIMEOUT });
 
-    await tableGroup
-      .getByRole('button', { name: `View ${seed.table.entity.displayName}` })
-      .click();
+      await tableGroup
+        .getByRole('button', { name: `View ${seed.table.entity.displayName}` })
+        .click();
 
-    await expect(page).toHaveURL(/[?&]group=/);
-    // The chevron's press stays with it: the row does not also preview.
-    await expect(
-      page.getByRole('dialog', { name: 'Incident group' })
-    ).toBeHidden();
+      await expect(page).toHaveURL(/[?&]group=/);
+      // The chevron's press stays with it: the row does not also preview.
+      await expect(
+        page.getByRole('dialog', { name: 'Incident group' })
+      ).toBeHidden();
 
-    await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.reload({ waitUntil: 'domcontentloaded' });
 
-    await expect(page.getByTestId('incident-group-detail-heading')).toHaveText(
-      seed.table.entity.displayName,
-      { timeout: GROUPS_TIMEOUT }
-    );
-    await expect(page.getByTestId(/^incident-row-/)).toHaveCount(2);
+      await expect(
+        page.getByTestId('incident-group-detail-heading')
+      ).toHaveText(seed.table.entity.displayName, { timeout: GROUPS_TIMEOUT });
+      await expect(page.getByTestId(/^incident-row-/)).toHaveCount(2);
 
-    await page.goBack();
+      await page.goBack();
 
-    await expect(tableGroup).toBeVisible({ timeout: GROUPS_TIMEOUT });
-    await expect(page).not.toHaveURL(/[?&]group=/);
-  });
+      await expect(tableGroup).toBeVisible({ timeout: GROUPS_TIMEOUT });
+      await expect(page).not.toHaveURL(/[?&]group=/);
+    }
+  );
 
-  test('keeps the sort in the URL across a reload', async ({ page }) => {
-    const groups = await openGroups(page, seed, {});
-    const severityHeader = groups.getByRole('columnheader', {
-      name: 'Severity',
-    });
+  test(
+    'keeps the sort in the URL across a reload',
+    migratedTo.split(
+      'src/test/browser/data-quality/incident-manager/IncidentGroups.browser.test.tsx',
+      'IncidentGroupsIT#testSortBySeverityPutsTheMostSevereFirst'
+    ),
+    async ({ page }) => {
+      const groups = await openGroups(page, seed, {});
+      const severityHeader = groups.getByRole('columnheader', {
+        name: 'Severity',
+      });
 
-    await expect(severityHeader).toBeVisible({ timeout: GROUPS_TIMEOUT });
+      await expect(severityHeader).toBeVisible({ timeout: GROUPS_TIMEOUT });
 
-    await clickAndWaitFor(
-      page,
-      severityHeader,
-      /\/incidentGroups\?.*sortField=severity/
-    );
+      await clickAndWaitFor(
+        page,
+        severityHeader,
+        /\/incidentGroups\?.*sortField=severity/
+      );
 
-    await expect(page).toHaveURL(/sortField=severity&sortType=desc/);
+      await expect(page).toHaveURL(/sortField=severity&sortType=desc/);
 
-    await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.reload({ waitUntil: 'domcontentloaded' });
 
-    await expect(severityHeader).toHaveAttribute('aria-sort', 'descending', {
-      timeout: GROUPS_TIMEOUT,
-    });
-    await expect(page).toHaveURL(/sortField=severity&sortType=desc/);
-  });
+      await expect(severityHeader).toHaveAttribute('aria-sort', 'descending', {
+        timeout: GROUPS_TIMEOUT,
+      });
+      await expect(page).toHaveURL(/sortField=severity&sortType=desc/);
+    }
+  );
 
-  test('previews a row pressed while another group is selected', async ({
-    page,
-  }) => {
-    const groups = await openGroups(page, seed, { groupBy: 'testDefinition' });
-    const rowCountGroup = groups.getByRole('row', { name: ROW_COUNT_TYPE });
-    const columnCountGroup = groups.getByRole('row', {
-      name: COLUMN_COUNT_TYPE,
-    });
+  test(
+    'previews a row pressed while another group is selected',
+    migratedTo.browser(
+      'src/test/browser/data-quality/incident-manager/IncidentGroups.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const groups = await openGroups(page, seed, {
+        groupBy: 'testDefinition',
+      });
+      const rowCountGroup = groups.getByRole('row', { name: ROW_COUNT_TYPE });
+      const columnCountGroup = groups.getByRole('row', {
+        name: COLUMN_COUNT_TYPE,
+      });
 
-    await expect(rowCountGroup).toBeVisible({ timeout: GROUPS_TIMEOUT });
+      await expect(rowCountGroup).toBeVisible({ timeout: GROUPS_TIMEOUT });
 
-    await selectGroup(rowCountGroup);
+      await selectGroup(rowCountGroup);
 
-    await expect(page.getByTestId('incident-groups-selected-count')).toHaveText(
-      '1 group selected'
-    );
-    // The checkbox's press stays with it: the row does not also preview.
-    await expect(
-      page.getByRole('dialog', { name: 'Incident group' })
-    ).toBeHidden();
+      await expect(
+        page.getByTestId('incident-groups-selected-count')
+      ).toHaveText('1 group selected');
+      // The checkbox's press stays with it: the row does not also preview.
+      await expect(
+        page.getByRole('dialog', { name: 'Incident group' })
+      ).toBeHidden();
 
-    await columnCountGroup.getByRole('rowheader').click();
+      await columnCountGroup.getByRole('rowheader').click();
 
-    await expect(
-      page
-        .getByRole('dialog', { name: 'Incident group' })
-        .getByTestId('incident-group-drawer-name')
-    ).toHaveText(COLUMN_COUNT_TYPE);
-    await expect(page.getByTestId('incident-groups-selected-count')).toHaveText(
-      '1 group selected'
-    );
-  });
+      await expect(
+        page
+          .getByRole('dialog', { name: 'Incident group' })
+          .getByTestId('incident-group-drawer-name')
+      ).toHaveText(COLUMN_COUNT_TYPE);
+      await expect(
+        page.getByTestId('incident-groups-selected-count')
+      ).toHaveText('1 group selected');
+    }
+  );
 });
 
 /**
@@ -370,7 +436,7 @@ test.describe('AI mode Incident Manager — changing grouped incidents', () => {
     await afterAction();
   });
 
-  test('leaves assigned incidents as they are when acknowledging', async ({
+  test('returns assigned incidents to Ack and clears their assignee', async ({
     page,
     browser,
   }) => {
@@ -386,18 +452,18 @@ test.describe('AI mode Incident Manager — changing grouped incidents', () => {
     await page.getByTestId('incident-groups-status-Ack').click();
     await confirmBulkChange(page);
 
-    // The workflow has no way back from Assigned to Ack, so nothing is sent.
-    await toastNotification(
-      page,
-      'No incident in the selected groups can take that change'
-    );
+    // ADR:2026-11-17-returning-incidents-to-triage-clears-assignees
+    await toastNotification(page, 'Incidents updated: 2');
 
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     for (const testCaseFqn of seed.testCaseFqns) {
       const incident = await getLatestIncident(apiContext, testCaseFqn);
 
-      expect(incident?.testCaseResolutionStatusType).toBe('Assigned');
+      expect(incident?.testCaseResolutionStatusType).toBe('Ack');
+      expect(
+        incident?.testCaseResolutionStatusDetails?.assignee
+      ).toBeUndefined();
     }
 
     await afterAction();

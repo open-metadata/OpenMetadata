@@ -13,6 +13,7 @@
 import { Autocomplete, SelectItemType } from '@openmetadata/ui-core-components';
 import { castArray, isString } from 'lodash';
 import { FC, Key, useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { EntityType } from '../../../enums/entity.enum';
 import { SearchIndex } from '../../../enums/search.enum';
 import ProfilePicture from '../../common/ProfilePicture/ProfilePicture';
@@ -57,6 +58,7 @@ const DataAssetAsyncSelectList: FC<DataAssetAsyncSelectListProps> = ({
   queryFilter,
   popoverClassName,
 }) => {
+  const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const [selected, setSelected] = useState<DataAssetOption[]>([]);
 
@@ -179,6 +181,7 @@ const DataAssetAsyncSelectList: FC<DataAssetAsyncSelectListProps> = ({
 
   return (
     <Autocomplete
+      aria-label={placeholder ?? t('label.data-asset-plural')}
       // eslint-disable-next-line jsx-a11y/no-autofocus -- focus the async select when the list mounts
       autoFocus={autoFocus}
       data-testid="asset-select-list"

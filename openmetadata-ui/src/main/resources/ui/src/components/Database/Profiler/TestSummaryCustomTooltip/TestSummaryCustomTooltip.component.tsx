@@ -37,7 +37,6 @@ import {
   formatDateTime,
 } from '../../../../utils/date-time/DateTimeUtils';
 import { formatNumberWithComma } from '../../../../utils/NumberUtils';
-import './test-summary-custom-tooltip.less';
 
 const OMITTED_TOOLTIP_PAYLOAD_KEYS = [
   'name',
@@ -155,7 +154,9 @@ const TestSummaryCustomTooltip = (props: TestSummaryCustomTooltipProps) => {
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}>
       <Card.Content>
-        <Box className="test-summary-tooltip-container" direction="col">
+        <Box
+          className="test-summary-tooltip-container tw:max-h-45 tw:overflow-auto tw:pr-4"
+          direction="col">
           <Typography size="text-xs" weight="medium">
             {formattedDateTime}
           </Typography>
@@ -188,7 +189,7 @@ const TestSummaryCustomTooltip = (props: TestSummaryCustomTooltipProps) => {
                   size="text-sm"
                   weight="medium">
                   <Link
-                    className="tooltip-incident-link font-medium cursor-pointer"
+                    className="tooltip-incident-link tw:cursor-pointer tw:font-medium tw:text-link tw:hover:text-link-hover"
                     to={incidentPath}>
                     {`#${incidentDisplayId}`}
                   </Link>

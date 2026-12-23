@@ -20,32 +20,74 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.service.rdf.federation.SparqlFederationGuard;
 import org.openmetadata.service.rdf.federation.SparqlFederationGuard.FederationDisallowedException;
+import org.openmetadata.service.rdf.storage.RdfStorageInterface;
+import org.openmetadata.service.rdf.translator.JsonLdTranslator;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class RdfSparqlServiceTest {
+  private static final AccessScope TEST_SCOPE =
+      AccessScope.system(AccessScope.SystemReason.UNIT_TEST);
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void unfilteredReadsPreserveTheCallerAtStorage(boolean admin) throws Exception {
+    var config =
+        new RdfConfiguration()
+            .withEnabled(true)
+            .withStorageType(RdfConfiguration.StorageType.FUSEKI)
+            .withMaterializedInferenceEnabled(true);
+    var storage = mock(RdfStorageInterface.class);
+    var repository = new RdfRepository(config, storage, mock(JsonLdTranslator.class));
+    var scope =
+        AccessScope.forUser(
+            new SubjectContext(new User().withName("rdf-reader").withIsAdmin(admin), null));
+    String query = "SELECT ?value WHERE { VALUES ?value { 1 } }";
+    var enforced =
+        admin
+            ? new PolicyEnforcement.Surface[] {PolicyEnforcement.Surface.KNOWLEDGE_GRAPH}
+            : new PolicyEnforcement.Surface[0];
+    try (var settings = PolicyEnforcementStubs.storing(enforced)) {
+      service(repository).query(query, "json", "none", scope);
+      service(repository).selectJsonWithoutInference(query, scope);
+      service(repository).query(query, "json", "custom", scope);
+    }
+    verify(storage, times(3))
+        .executeSparqlQuery(anyString(), eq("application/sparql-results+json"), eq(scope));
+  }
 
   @Test
   void executesAReadQueryWithTypedWireMetadata() {
     RdfRepository repository = mock(RdfRepository.class);
     String query = "SELECT * WHERE { ?subject ?predicate ?object }";
-    when(repository.executeAssertedSparqlQuery(anyString(), eq("text/csv")))
+    when(repository.executeAssertedSparqlQuery(anyString(), eq("text/csv"), eq(TEST_SCOPE)))
         .thenReturn("subject\n");
 
-    RdfSparqlService.QueryResult result = service(repository).query(query, "csv", "none");
+    RdfSparqlService.QueryResult result =
+        service(repository).query(query, "csv", "none", TEST_SCOPE);
 
     assertEquals("subject\n", result.body());
     assertEquals("csv", result.format());
     assertEquals("text/csv", result.mediaType());
     ArgumentCaptor<String> queryCaptor = ArgumentCaptor.forClass(String.class);
-    verify(repository).executeAssertedSparqlQuery(queryCaptor.capture(), eq("text/csv"));
+    verify(repository)
+        .executeAssertedSparqlQuery(queryCaptor.capture(), eq("text/csv"), eq(TEST_SCOPE));
     assertTrue(queryCaptor.getValue().contains("LIMIT"));
     assertTrue(queryCaptor.getValue().contains("1000"));
   }
@@ -55,10 +97,11 @@ class RdfSparqlServiceTest {
     RdfRepository repository = mock(RdfRepository.class);
     String query = "SELECT * WHERE { ?subject ?predicate ?object }";
     when(repository.executeSparqlQueryWithInferenceResult(
-            anyString(), eq("application/sparql-results+json"), eq("rdfs")))
+            anyString(), eq("application/sparql-results+json"), eq("rdfs"), eq(TEST_SCOPE)))
         .thenReturn(new RdfRepository.InferenceQueryResult("{}", "limited inference"));
 
-    RdfSparqlService.QueryResult result = service(repository).query(query, "json", "rdfs");
+    RdfSparqlService.QueryResult result =
+        service(repository).query(query, "json", "rdfs", TEST_SCOPE);
 
     assertEquals("limited inference", result.warning());
   }
@@ -69,13 +112,16 @@ class RdfSparqlServiceTest {
 
     assertThrows(
         IllegalArgumentException.class,
-        () -> service(repository).query("not sparql", "json", "none"));
+        () -> service(repository).query("not sparql", "json", "none", TEST_SCOPE));
     assertThrows(
         IllegalArgumentException.class,
         () ->
             service(repository)
                 .query(
-                    "INSERT DATA { <urn:subject> <urn:predicate> <urn:object> }", "json", "none"));
+                    "INSERT DATA { <urn:subject> <urn:predicate> <urn:object> }",
+                    "json",
+                    "none",
+                    TEST_SCOPE));
   }
 
   @Test
@@ -162,18 +208,25 @@ class RdfSparqlServiceTest {
     RdfRepository repository = mock(RdfRepository.class);
     String graphQuery =
         "CONSTRUCT { ?subject ?predicate ?object } WHERE { ?subject ?predicate ?object }";
-    when(repository.executeAssertedSparqlQuery(anyString(), eq("text/turtle"))).thenReturn("");
+    when(repository.executeAssertedSparqlQuery(anyString(), eq("text/turtle"), eq(TEST_SCOPE)))
+        .thenReturn("");
 
-    RdfSparqlService.QueryResult result = service(repository).query(graphQuery, null, null);
+    RdfSparqlService.QueryResult result =
+        service(repository).query(graphQuery, null, null, TEST_SCOPE);
 
     assertEquals("turtle", result.format());
     assertThrows(
-        IllegalArgumentException.class, () -> service(repository).query(graphQuery, "csv", "none"));
+        IllegalArgumentException.class,
+        () -> service(repository).query(graphQuery, "csv", "none", TEST_SCOPE));
     assertThrows(
         IllegalArgumentException.class,
         () ->
             service(repository)
-                .query("SELECT * WHERE { ?subject ?predicate ?object }", "json", "invalid"));
+                .query(
+                    "SELECT * WHERE { ?subject ?predicate ?object }",
+                    "json",
+                    "invalid",
+                    TEST_SCOPE));
   }
 
   @Test
@@ -183,19 +236,23 @@ class RdfSparqlServiceTest {
 
     assertThrows(
         IllegalArgumentException.class,
-        () -> service(repository).query(oversizedQuery, "json", "none"));
+        () -> service(repository).query(oversizedQuery, "json", "none", TEST_SCOPE));
     assertThrows(
         IllegalArgumentException.class,
         () ->
             service(repository)
                 .query(
-                    "SELECT * WHERE { ?subject ?predicate ?object } LIMIT 10001", "json", "none"));
+                    "SELECT * WHERE { ?subject ?predicate ?object } LIMIT 10001",
+                    "json",
+                    "none",
+                    TEST_SCOPE));
   }
 
   @Test
   void rejectsOversizedSerializedResults() {
     RdfRepository repository = mock(RdfRepository.class);
-    when(repository.executeAssertedSparqlQuery(anyString(), eq("application/sparql-results+json")))
+    when(repository.executeAssertedSparqlQuery(
+            anyString(), eq("application/sparql-results+json"), eq(TEST_SCOPE)))
         .thenReturn("x".repeat(SparqlQueryLimits.MAX_OUTPUT_BYTES + 1));
 
     IllegalStateException exception =
@@ -203,7 +260,11 @@ class RdfSparqlServiceTest {
             IllegalStateException.class,
             () ->
                 service(repository)
-                    .query("SELECT * WHERE { ?subject ?predicate ?object }", "json", "none"));
+                    .query(
+                        "SELECT * WHERE { ?subject ?predicate ?object }",
+                        "json",
+                        "none",
+                        TEST_SCOPE));
 
     assertTrue(exception.getMessage().contains("maximum response size"));
   }

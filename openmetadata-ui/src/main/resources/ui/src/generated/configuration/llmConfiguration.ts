@@ -89,6 +89,10 @@ export interface AWSBaseConfig {
      */
     assumeRoleArn?: string;
     /**
+     * External ID required by the target IAM role trust policy. Requires assumeRoleArn.
+     */
+    assumeRoleExternalId?: string;
+    /**
      * Session name for assumed role.
      */
     assumeRoleSessionName?: string;
@@ -152,6 +156,12 @@ export interface EmbeddingsGoogle {
 }
 
 export interface EmbeddingsOpenai {
+    /**
+     * Azure OpenAI deployment for embeddings. Setting it requires
+     * llmConfiguration.openai.endpoint. When unset, uses the deploymentName from
+     * llmConfiguration.openai.
+     */
+    deploymentName?:     string;
     embeddingDimension?: number;
     embeddingModelId?:   string;
 }
@@ -173,6 +183,15 @@ export interface LlmConfigurationGoogle {
     modelId?:        string;
     temperature?:    number;
     timeoutSeconds?: number;
+    /**
+     * Google Cloud location for Vertex AI embedding requests.
+     */
+    vertexLocation?: string;
+    /**
+     * Google Cloud project for Vertex AI embedding requests. When set, Google embeddings use
+     * Vertex AI with Application Default Credentials; chat continues to use the Gemini API.
+     */
+    vertexProject?: string;
 }
 
 export interface LlmConfigurationOpenai {

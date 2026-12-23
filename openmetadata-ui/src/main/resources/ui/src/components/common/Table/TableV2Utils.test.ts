@@ -13,6 +13,7 @@
 import type { ColumnType } from './Table.interface';
 import {
   getColumnStickyStyle,
+  getSelectedKeysSet,
   getStickyBodyCellClass,
   resolveCellValue,
 } from './TableV2Utils';
@@ -64,5 +65,24 @@ describe('sticky column background', () => {
     expect(
       getColumnStickyStyle('right', 2, 'var(--om-color-bg-secondary)')
     ).toMatchObject({ background: 'var(--om-color-bg-secondary)' });
+  });
+});
+
+describe('getSelectedKeysSet', () => {
+  it('stays controlled with an empty set while the passed selectedRowKeys is still undefined', () => {
+    expect(getSelectedKeysSet({ selectedRowKeys: undefined })).toEqual(
+      new Set()
+    );
+  });
+
+  it('stringifies the selected row keys', () => {
+    expect(getSelectedKeysSet({ selectedRowKeys: ['a', 1] })).toEqual(
+      new Set(['a', '1'])
+    );
+  });
+
+  it('leaves selection uncontrolled when the caller passes no selectedRowKeys key or no rowSelection', () => {
+    expect(getSelectedKeysSet({})).toBeUndefined();
+    expect(getSelectedKeysSet(undefined)).toBeUndefined();
   });
 });

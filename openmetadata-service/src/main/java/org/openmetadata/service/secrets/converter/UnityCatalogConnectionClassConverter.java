@@ -35,7 +35,7 @@ public class UnityCatalogConnectionClassConverter extends ClassConverter {
     UnityCatalogConnection unityCatalogConnection =
         (UnityCatalogConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(unityCatalogConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
+    tryToConvert("authType", unityCatalogConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
         .ifPresent(unityCatalogConnection::setAuthType);
 
     return unityCatalogConnection;

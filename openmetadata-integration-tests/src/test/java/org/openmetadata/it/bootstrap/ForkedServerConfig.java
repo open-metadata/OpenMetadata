@@ -59,15 +59,45 @@ final class ForkedServerConfig {
       Ports ports,
       Map<String, String> credentialVerification)
       throws IOException {
+    return render(baseYaml, suite, ports, credentialVerification, null);
+  }
+
+  /**
+   * As above, with the node's own Fernet key list, comma separated and primary first, in place of
+   * the suite's key; {@code null} keeps the suite's key.
+   */
+  static String render(
+      Path baseYaml,
+      OpenMetadataApplicationConfig suite,
+      Ports ports,
+      Map<String, String> credentialVerification,
+      String fernetKey)
+      throws IOException {
     ObjectNode root = (ObjectNode) YAML.readTree(baseYaml.toFile());
     setPorts(root, ports);
     setDatabase(root, suite);
-    setSharedKeys(root, suite);
+    setSharedKeys(root, suite, fernetKey);
     setBackingServices(root, suite);
     ObjectNode verification = (ObjectNode) JSON.valueToTree(suite.getCredentialVerification());
     credentialVerification.forEach(verification::put);
     root.set("credentialVerification", verification);
+    logToConsoleOnly(root);
     return YAML.writeValueAsString(root);
+  }
+
+  /**
+   * ForkedJvm sends a forked process's console to its own log file, so the node logs everything
+   * there and leaves the suite server's log files to the suite server.
+   */
+  private static void logToConsoleOnly(ObjectNode root) {
+    ArrayNode consoles = YAML.createArrayNode();
+    for (JsonNode appender : root.path("logging").path("appenders")) {
+      if ("console".equals(appender.path("type").asText())) {
+        consoles.add(((ObjectNode) appender).without("threshold"));
+      }
+    }
+    ((ObjectNode) root.path("logging")).set("appenders", consoles);
+    ((ObjectNode) root.path("server")).remove("requestLog");
   }
 
   private static void setPorts(ObjectNode root, Ports ports) {
@@ -91,7 +121,8 @@ final class ForkedServerConfig {
     database.put("initialSize", POOL_MIN);
   }
 
-  private static void setSharedKeys(ObjectNode root, OpenMetadataApplicationConfig suite) {
+  private static void setSharedKeys(
+      ObjectNode root, OpenMetadataApplicationConfig suite, String fernetKey) {
     ObjectNode jwt = (ObjectNode) root.path("jwtTokenConfiguration");
     var jwtConfig = suite.getJwtTokenConfiguration();
     jwt.put("rsapublicKeyFilePath", absolute(jwtConfig.getRsapublicKeyFilePath()));
@@ -99,7 +130,9 @@ final class ForkedServerConfig {
     jwt.put("jwtissuer", jwtConfig.getJwtissuer());
     jwt.put("keyId", jwtConfig.getKeyId());
     ((ObjectNode) root.path("fernetConfiguration"))
-        .put("fernetKey", suite.getFernetConfiguration().getFernetKey());
+        .put(
+            "fernetKey",
+            fernetKey != null ? fernetKey : suite.getFernetConfiguration().getFernetKey());
   }
 
   private static void setBackingServices(ObjectNode root, OpenMetadataApplicationConfig suite) {

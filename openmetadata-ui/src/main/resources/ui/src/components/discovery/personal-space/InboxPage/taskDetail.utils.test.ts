@@ -66,6 +66,16 @@ describe('getTaskTypeBadge', () => {
     });
   });
 
+  it('gives a Context Health fix its own chip', () => {
+    expect(
+      getTaskTypeBadge(buildTask({ type: TaskType.ContextHealthFix }), t)
+    ).toEqual({
+      label: 'label.context-health-fix',
+      color: 'success',
+      icon: 'description',
+    });
+  });
+
   it('falls back to a neutral chip for an unmapped type', () => {
     expect(
       getTaskTypeBadge(buildTask({ type: 'SomethingNew' as TaskType }), t)
@@ -214,6 +224,22 @@ describe('getTaskDetailDescriptor', () => {
         },
       })
     );
+  });
+
+  it('marks a test failure comment as an error callout', () => {
+    const descriptor = getTaskDetailDescriptor(
+      buildTask({
+        type: TaskType.TestCaseResolution,
+        payload: { failureReason: 'Nulls in order_id.' },
+      } as unknown as Partial<Task>),
+      t
+    );
+
+    expect(descriptor.callout).toEqual({
+      label: 'label.failure-comment',
+      text: 'Nulls in order_id.',
+      tone: 'error',
+    });
   });
 
   it('says "No owner" when nobody holds the asset', () => {
@@ -658,6 +684,7 @@ describe('deriveTaskAboutEntity', () => {
     expect(about).toMatchObject({
       columnCount: 3,
       piiColumnCount: 1,
+      isPii: true,
       downstreamCount: 12,
     });
   });
@@ -674,6 +701,25 @@ describe('deriveTaskAboutEntity', () => {
         ],
       } as unknown as EntityUnion).piiColumnCount
     ).toBe(1);
+  });
+
+  // Entity-level PII.Sensitive masks every column's sample data, so the whole
+  // table counts as PII even when no column carries the tag itself.
+  it('treats every column as PII when the entity is tagged PII.Sensitive', () => {
+    expect(
+      deriveTaskAboutEntity({
+        tags: [{ tagFQN: 'PII.Sensitive' }],
+        columns: [{}, { tags: [{ tagFQN: 'Tier.Tier1' }] }],
+      } as unknown as EntityUnion)
+    ).toMatchObject({ columnCount: 2, piiColumnCount: 2, isPii: true });
+  });
+
+  it('flags an entity-level PII.Sensitive asset that has no columns', () => {
+    expect(
+      deriveTaskAboutEntity({
+        tags: [{ tagFQN: 'PII.Sensitive' }],
+      } as unknown as EntityUnion)
+    ).toMatchObject({ piiColumnCount: undefined, isPii: true });
   });
 
   it('reads the weekly usage count for the queries tile', () => {
@@ -700,6 +746,7 @@ describe('deriveTaskAboutEntity', () => {
       tier: undefined,
       columnCount: undefined,
       piiColumnCount: undefined,
+      isPii: false,
       downstreamCount: undefined,
       weeklyQueryCount: undefined,
       ownerCount: undefined,
@@ -948,5 +995,96 @@ describe('getFieldPathLabel', () => {
       kind: 'text',
       text: 'label.column-plural › status › label.description',
     });
+  });
+});
+
+describe('getTaskDetailDescriptor for an approval request', () => {
+  const approvalTask = (payload: Record<string, unknown>) =>
+    buildTask({
+      type: TaskType.RequestApproval,
+      category: TaskCategory.Approval,
+      description: 'Approval required for Loan Agreement',
+      payload,
+    } as unknown as Partial<Task>);
+
+  // Before this, the inbox showed an approval's context and nothing it changes.
+  it('lists each proposed field as a change beside the context', () => {
+    const descriptor = getTaskDetailDescriptor(
+      approvalTask({
+        proposedChanges: {
+          description: {
+            removed: ['Old **text**'],
+            added: ['<p>Old <strong>text</strong>. Test change</p>'],
+          },
+          'extension.reviewNotes': {
+            removed: ['<p>Reviewed by <strong>finance</strong></p>'],
+            added: ['<p>Reviewed by the lead</p>'],
+          },
+          displayName: { removed: ['Orders'], added: ['# of Orders'] },
+          owners: { removed: ['Data Team'], added: ['Data Platform'] },
+        },
+      }),
+      t
+    );
+
+    expect(descriptor.proposedChanges).toEqual([
+      expect.objectContaining({
+        label: 'label.description',
+        before: ['Old **text**'],
+        after: ['<p>Old <strong>text</strong>. Test change</p>'],
+        isText: true,
+      }),
+      expect.objectContaining({
+        before: ['<p>Reviewed by <strong>finance</strong></p>'],
+        after: ['<p>Reviewed by the lead</p>'],
+        isText: true,
+      }),
+      expect.objectContaining({
+        before: ['Orders'],
+        after: ['# of Orders'],
+        isText: false,
+      }),
+      expect.objectContaining({
+        before: ['Data Team'],
+        after: ['Data Platform'],
+        isText: false,
+      }),
+    ]);
+    expect(descriptor.callout).toEqual({
+      label: 'label.context',
+      text: 'Approval required for Loan Agreement',
+    });
+  });
+
+  // A text card shows one value a side, so several values read as chips, each as its text.
+  it('lists a field with several rich values as chips of readable text', () => {
+    const [change] =
+      getTaskDetailDescriptor(
+        approvalTask({
+          proposedChanges: {
+            'extension.notes': {
+              removed: [],
+              added: [
+                '<p>Reviewed by <strong>finance</strong></p>',
+                '# of Orders',
+              ],
+            },
+          },
+        }),
+        t
+      ).proposedChanges ?? [];
+
+    expect(change).toMatchObject({
+      before: [],
+      after: ['Reviewed by finance', '# of Orders'],
+      isText: false,
+    });
+  });
+
+  // A lifecycle or change-request approval carries no field edits.
+  it('lists no changes when the approval proposes none', () => {
+    expect(
+      getTaskDetailDescriptor(approvalTask({}), t).proposedChanges
+    ).toEqual([]);
   });
 });

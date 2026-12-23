@@ -38,6 +38,7 @@ import static org.openmetadata.service.migration.utils.v210.OntologyConceptBindi
 import static org.openmetadata.service.migration.utils.v210.OntologyMigration.migrateRelationshipTypes;
 import static org.openmetadata.service.migration.utils.v210.SearchAggregationFieldRepair.repairFieldNamesAggregations;
 import static org.openmetadata.service.migration.utils.v210.SearchTermBoostRepair.repairTermBoostSettings;
+import static org.openmetadata.service.migration.utils.v210.ServiceLineagePipelineHopRepairMigration.repairPipelineServiceHopRefcounts;
 
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
@@ -62,6 +63,7 @@ import org.openmetadata.service.migration.utils.v210.MicroStrategyChartRename;
 import org.openmetadata.service.migration.utils.v210.MigrationUtil;
 import org.openmetadata.service.migration.utils.v210.ODCSCustomPropertiesMigration;
 import org.openmetadata.service.migration.utils.v210.OntologyRolesMigration;
+import org.openmetadata.service.migration.utils.v210.ServiceLineagePipelineHopRepairMigration;
 import org.openmetadata.service.migration.utils.v210.TaskFieldPathMigration;
 import org.openmetadata.service.migration.utils.v210.UnsupportedNotificationTemplates;
 import org.openmetadata.service.migration.utils.v210.WebhookSecretsMigration;
@@ -75,9 +77,17 @@ public class Migration extends MigrationProcessImpl {
   public void runDataMigration() {
     // First, so no later step loads an entity still typed DeltaLake:
     // ADR:2026-10-13-a-removed-connector-is-retired-in-the-first-data-migration-step
-    retireDeltaLakeServices(handle, POSTGRES, getPipelineServiceClient());
+    retireDeltaLakeServices(handle, POSTGRES, this::getPipelineServiceClient);
     ODCSCustomPropertiesMigration.migrate(handle, POSTGRES);
-    ConversationMigration.migrate(handle, POSTGRES);
+    // The cutover re-reads the archived legacy thread snapshot and re-inserts every legacy
+    // thread/reply/mention with INSERT ... ON CONFLICT DO NOTHING. That guards against duplicates
+    // but not against deletions a user made through the V2 API after the first run, so the cutover
+    // runs at most once per database.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        ConversationMigration.STEP_NAME,
+        () -> ConversationMigration.migrate(handle, POSTGRES));
     ConversationReferenceMigration.migrate(handle, POSTGRES);
     refreshConversationNotificationTemplates();
     addCreateConversationRuleToDataConsumerPolicy(collectionDAO);
@@ -149,6 +159,17 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         LineageEdgePipelineCleanupMigration.STEP_NAME,
         () -> clearNonPipelineEdgePipelines(handle, POSTGRES));
+    // The v1126/v1131 backfill wrote pipeline-service hop rows with a hard-coded assetEdges=1
+    // instead of the count of contributing child edges, so the first delete of any one contributor
+    // removed the hop while the other children still needed it. The v2.0.3 repair skipped
+    // pipeline-service pairs, so already-upgraded instances keep the wrong count. Recompute it
+    // from the child edges themselves (a fixed point). DB-agnostic, so it also runs on MySQL.
+    // Idempotent.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        ServiceLineagePipelineHopRepairMigration.STEP_NAME,
+        () -> repairPipelineServiceHopRefcounts(collectionDAO));
     runOnce(
         migrationDAO,
         getVersion(),

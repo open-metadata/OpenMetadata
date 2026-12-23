@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-/* eslint-disable max-len */
 import { IncidentTimeMetricsType } from '../enums/DataQuality.enum';
 import { EntityType } from '../enums/entity.enum';
 import { TestCaseType } from '../enums/TestSuite.enum';
@@ -27,6 +26,7 @@ import {
   fetchCountOfIncidentStatusTypeByDays,
   fetchEntityCoveredWithDQ,
   fetchIncidentTimeMetrics,
+  fetchTestCaseResultByTestSuiteId,
   fetchTestCaseStatusMetricsByDays,
   fetchTestCaseSummary,
   fetchTestCaseSummaryByDimension,
@@ -34,6 +34,7 @@ import {
   fetchTotalEntityCount,
 } from './dataQualityDashboardAPI';
 import { batchedDataQualityReport } from './dataQualityReportBatcher';
+import { getDataQualityReport } from './testAPI';
 jest.mock('./testAPI', () => ({
   getDataQualityReport: jest.fn(),
 }));
@@ -52,6 +53,55 @@ jest.mock('../utils/DataQuality/DataQualityPureUtils', () => ({
 }));
 
 describe('dataQualityDashboardAPI', () => {
+  describe('fetchTestCaseResultByTestSuiteId', () => {
+    it('should request more than the default entity buckets and include tests without results', async () => {
+      await fetchTestCaseResultByTestSuiteId('suite-id');
+
+      expect(getDataQualityReport).toHaveBeenLastCalledWith({
+        index: 'testCase',
+        q: JSON.stringify({
+          query: {
+            bool: {
+              must: [
+                {
+                  bool: {
+                    should: [
+                      {
+                        nested: {
+                          path: 'testSuites',
+                          query: { term: { 'testSuites.id': 'suite-id' } },
+                        },
+                      },
+                      { term: { 'testSuite.id': 'suite-id' } },
+                    ],
+                  },
+                },
+                { term: { deleted: false } },
+              ],
+            },
+          },
+        }),
+        aggregationQuery:
+          'bucketName=entityLinks:aggType=terms:field=entityFQN&size=10000,bucketName=status_counts:aggType=terms:field=testCaseResult.testCaseStatus&missing=notrun',
+      });
+    });
+
+    it('should preserve the optional result status filter', async () => {
+      await fetchTestCaseResultByTestSuiteId(
+        'suite-id',
+        TestCaseStatus.Success
+      );
+
+      const params = (getDataQualityReport as jest.Mock).mock.calls.slice(
+        -1
+      )[0][0];
+
+      expect(JSON.parse(params.q).query.bool.must).toContainEqual({
+        term: { 'testCaseResult.testCaseStatus': TestCaseStatus.Success },
+      });
+    });
+  });
+
   describe('fetchTotalEntityCount', () => {
     it('should exclude column-only test case filters from the table count query', async () => {
       const filters = {

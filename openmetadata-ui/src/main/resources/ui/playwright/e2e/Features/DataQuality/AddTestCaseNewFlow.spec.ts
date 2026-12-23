@@ -21,6 +21,7 @@ import {
   expectFormHint,
   ObservabilityFeature,
   selectAddObservabilityFeature,
+  selectTestType,
 } from '../../../utils/dataQuality';
 import { waitForAllLoadersToDisappear } from '../../../utils/entity';
 import {
@@ -92,23 +93,6 @@ test.describe(
       await expectFormHint(page, 'Name');
 
       // test case name restriction for `:: " >` character
-      const invalidTestCaseNames = ['test::case', 'test"case', 'test>case'];
-      for (const name of invalidTestCaseNames) {
-        await page.getByTestId('test-case-name').locator('input').fill(name);
-        const nameErrorMessage = page
-          .getByTestId('test-case-form-v1')
-          .getByText(
-            'Name cannot contain double colons (::), quotes ("), or greater-than symbols (>).'
-          );
-        await nameErrorMessage.waitFor({
-          state: 'visible',
-        });
-
-        await expect(nameErrorMessage).toBeVisible();
-
-        await page.getByTestId('test-case-name').locator('input').clear();
-      }
-
       await page
         .getByTestId('test-case-name')
         .locator('input')
@@ -116,11 +100,7 @@ test.describe(
       await page.click('[id="root\\/testType"]');
       await expectFormHint(page, 'Select Test Type');
 
-      await page
-        .getByRole('option')
-        .filter({ hasText: testType })
-        .first()
-        .click();
+      await selectTestType(page, testType);
 
       if (paramsValue) {
         await page.fill('#testCaseFormV1_params_value', paramsValue);

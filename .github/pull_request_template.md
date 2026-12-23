@@ -48,6 +48,14 @@ N/A — small change. <!-- Or fill in the design above -->
 #
 ### Tests:
 
+#### Which test layer and why
+<!--
+For each new or moved check, name its layer: Jest (pure logic, hooks, leaf components), browser test
+(`*.browser.test.tsx`: a page with its real children, network mocked), Java IT (what the API does) or
+Playwright (a journey across features against a real server). A new Playwright test says what it
+catches that no cheaper layer could. See `.claude/rules/frontend-browser-tests.md`.
+-->
+
 #### Use cases covered
 <!--
 List the user-visible scenarios this PR exercises. Example:
@@ -59,15 +67,25 @@ List the user-visible scenarios this PR exercises. Example:
 <!--
 - [ ] I added unit tests for the new/changed logic.
 - Files added/updated:
-- Coverage on changed classes (run `mvn jacoco:report` for backend, `yarn test:coverage` for UI,
-  `make unit_ingestion` for ingestion). Target is 90% line coverage on changed classes.
-- Coverage %: <e.g., 92% on EntityRepository.java>
+- Java: `make java_affected_run` lists the changed lines and branches no test ran (JaCoCo, unit
+  tests and ITs merged). Answer each in the test plan; there is no percentage target (E9).
+- UI and ingestion: coverage on changed files (`yarn test:coverage`, `make unit_ingestion`).
 -->
+
+#### Test plan
+
+<!-- Written by the test-plan skill. One row per behaviour the PR adds or changes. -->
+
+| Behaviour | Existing test | New test | Kind | Package | Why this kind | What it adds | Cost |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+
+Tests deleted because a new test makes them redundant:
 
 #### Backend integration tests
 <!--
 - [ ] I added integration tests in `openmetadata-integration-tests/` for new/changed API endpoints.
 - [ ] Not applicable (no backend API changes).
+- [ ] New or changed ITs own their data and run concurrently: no new `@Isolated`, serial tag or GLOBAL lock, or the class Javadoc and this PR name the server-wide state it tests.
 - Files added/updated:
 
 PR checks run only the Java unit tests; the integration tests run in the merge queue and JavaUIIT /
@@ -99,7 +117,7 @@ and post `target/java-tests/local-pr-results-details.md` as a PR comment.
 - [ ] Not applicable (no UI changes).
 - Files added/updated:
 
-PR checks do not run Playwright; the merge queue runs the full suite. Before requesting review, run
+PR checks do not run Playwright; the merge queue runs only the specs the plan selects. Before requesting review, run
 the specs impacted by this PR locally (selected from `.github/playwright/impact-map.json`):
 
   make playwright_affected                            # list the impacted specs + the command
@@ -138,7 +156,7 @@ Standalone fixes, refactors, styling, localization, docs, tests and backend-only
 #
 ### Checklist:
 <!-- add an x in [] if done, don't mark items that you didn't do !-->
-- [x] I have read the [**CONTRIBUTING**](https://docs.open-metadata.org/developers/contribute) document.
+- [x] I have read [**CONTRIBUTING.md**](https://github.com/open-metadata/OpenMetadata/blob/main/CONTRIBUTING.md) (the pre-review gate) and the [contributor docs](https://docs.open-metadata.org/developers/contribute).
 - [ ] My PR title is `Fixes <issue-number>: <short explanation>`
 - [ ] My PR is linked to a GitHub issue via `Fixes #<issue-number>` above.
 - [ ] I have commented on my code, particularly in hard-to-understand areas.

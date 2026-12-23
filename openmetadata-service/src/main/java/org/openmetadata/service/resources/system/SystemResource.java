@@ -11,6 +11,7 @@ import static org.openmetadata.schema.settings.SettingsType.MCP_CONFIGURATION;
 import static org.openmetadata.schema.settings.SettingsType.SEARCH_SETTINGS;
 import static org.openmetadata.schema.settings.SettingsType.SPARQL_QUERY_SETTINGS;
 
+import com.codahale.metrics.health.HealthCheck;
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Hidden;
 import io.swagger.v3.oas.annotations.Operation;
@@ -104,12 +105,14 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
+import org.openmetadata.service.OpenMetadataServerHealthCheck;
 import org.openmetadata.service.apps.bundles.mcp.McpToolRegistry;
 import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.cache.CacheConfig;
 import org.openmetadata.service.cache.CacheMetrics;
 import org.openmetadata.service.cache.CacheProvider;
 import org.openmetadata.service.config.source.LocalSettingsRefresher;
+import org.openmetadata.service.config.source.PatchedPaths;
 import org.openmetadata.service.config.source.SettingsSecrets;
 import org.openmetadata.service.config.source.SettingsSourceService;
 import org.openmetadata.service.exception.AuthenticationException;
@@ -128,6 +131,7 @@ import org.openmetadata.service.ontology.LegacyRelationshipTypeMapper;
 import org.openmetadata.service.ontology.LegacyRelationshipTypeSynchronizer;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.settings.SettingsCache;
+import org.openmetadata.service.resources.settings.SettingsHooks;
 import org.openmetadata.service.rules.LogicOps;
 import org.openmetadata.service.search.fitness.SearchClusterFitnessAnalyzer;
 import org.openmetadata.service.search.fitness.SearchClusterFitnessReport;
@@ -182,6 +186,8 @@ public class SystemResource {
   private OpenMetadataApplicationConfig applicationConfig;
   private SearchSettings defaultSearchSettingsCache = new SearchSettings();
   private final SearchSettingsHandler searchSettingsHandler = new SearchSettingsHandler();
+  private final OpenMetadataServerHealthCheck serverHealthCheck =
+      new OpenMetadataServerHealthCheck();
 
   public SystemResource(Authorizer authorizer) {
     this.systemRepository = Entity.getSystemRepository();
@@ -833,27 +839,6 @@ public class SystemResource {
       SearchSettings mergedSettings =
           searchSettingsHandler.mergeSearchSettings(defaultSearchSettings, incomingSearchSettings);
       settingName.setConfigValue(mergedSettings);
-
-      if (mergedSettings.getGlobalSettings() != null
-          && mergedSettings.getGlobalSettings().getKeywordWeight() != null
-          && mergedSettings.getGlobalSettings().getSemanticWeight() != null) {
-        try {
-          Entity.getSearchRepository()
-              .updateHybridSearchPipeline(
-                  mergedSettings.getGlobalSettings().getKeywordWeight(),
-                  mergedSettings.getGlobalSettings().getSemanticWeight());
-        } catch (Exception e) {
-          // Refreshing the named pipeline is a cluster-scoped write, so it fails outright on a
-          // deployment whose search role is confined to its own <clusterAlias>* prefix. Failing
-          // the whole settings save on that made search settings unsaveable there. The weights
-          // being saved here are the ones hybrid search reads per query, so they take effect
-          // regardless of whether the stored pipeline could be refreshed.
-          LOG.warn(
-              "Saved search settings but could not refresh the named hybrid search pipeline; "
-                  + "the new weights still apply to hybrid queries",
-              e);
-        }
-      }
     }
 
     LegacyRelationshipTypeUpdate relationshipTypeUpdate = null;
@@ -874,8 +859,10 @@ public class SystemResource {
       validateSparqlQuerySettings(querySettings);
       settingName.setConfigValue(querySettings);
     }
+    SettingsHooks.validate(settingName);
     Response response = systemRepository.createOrUpdate(settingName);
     SettingsCache.invalidateSettings(settingName.getConfigType().value());
+    SettingsHooks.afterSave(settingName);
     synchronizeRelationshipTypes(
         relationshipTypeUpdate, uriInfo, securityContext, response.getStatusInfo().getFamily());
 
@@ -1129,7 +1116,9 @@ public class SystemResource {
       operationId = "validateDeployment",
       summary = "Validate the OpenMetadata deployment",
       description =
-          "Check connectivity against your database, elasticsearch/opensearch, migrations,...",
+          "Check connectivity against your database, elasticsearch/opensearch, migrations,..."
+              + " With Semantic Search on OpenSearch, the check also adds missing embedding"
+              + " field mappings to entity indexes.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -1152,8 +1141,9 @@ public class SystemResource {
       operationId = "healthCheck",
       summary = "Health check endpoint",
       description =
-          "Pure process-aliveness probe — returns 200 OK as long as the JVM can run this"
-              + " handler and Jetty can serve a response. Intentionally does NOT probe the"
+          "Liveness probe — returns 200 OK as long as the JVM can run this handler and Jetty"
+              + " can serve a response, except that it returns 503 once a search client I/O"
+              + " thread has died, which only a restart repairs. Intentionally does NOT probe the"
               + " database, search backend, cache, or any other downstream system. Coupling"
               + " the liveness probe to downstream latency creates restart loops: a slow"
               + " (but otherwise healthy) database trips the probe, kubelet kills the pod,"
@@ -1164,9 +1154,17 @@ public class SystemResource {
               + " HikariCP pool stats from the metrics endpoint.\n\n"
               + "For production, prefer the admin-port `/healthcheck` over this endpoint —"
               + " admin runs on its own thread pool insulated from API saturation.",
-      responses = {@ApiResponse(responseCode = "200", description = "Service is healthy")})
+      responses = {
+        @ApiResponse(responseCode = "200", description = "Service is healthy"),
+        @ApiResponse(
+            responseCode = "503",
+            description = "Search client I/O thread died; restart the server")
+      })
   public Response healthCheck() {
-    return Response.ok("OK").build();
+    final HealthCheck.Result result = serverHealthCheck.execute();
+    return result.isHealthy()
+        ? Response.ok("OK").build()
+        : Response.status(Response.Status.SERVICE_UNAVAILABLE).entity(result.getMessage()).build();
   }
 
   @GET
@@ -1235,7 +1233,7 @@ public class SystemResource {
       // Refresh publicKeyUrls from discovery for OIDC confidential clients before saving
       systemRepository.syncPublicKeyUrlsFromDiscovery(authConfig);
 
-      storeAndApply(securityConfig, stored, previous);
+      storeAndApply(securityConfig, stored, previous, PatchedPaths.NONE);
 
       return Response.ok(getSecurityConfig(securityContext)).build();
     } catch (PreconditionFailedException e) {
@@ -1274,35 +1272,41 @@ public class SystemResource {
    * switches the security system to it. One this server cannot apply, such as a directory that
    * refuses the bind or a keystore it cannot read, is put back to {@code previous} and refused
    * with the reason, so no server runs it, now or at its next start
-   * (ADR:2026-11-12-a-security-configuration-save-applies-in-full-or-is-refused).
+   * (ADR:2026-11-12-a-security-configuration-save-applies-in-full-or-is-refused). Over stored rows,
+   * only the fields that change and those {@code paths} sets are written, and those it removes are
+   * left out.
    */
   private void storeAndApply(
       SecurityConfiguration updated,
       StoredSecurityConfiguration stored,
-      SecurityConfiguration previous) {
+      SecurityConfiguration previous,
+      PatchedPaths paths) {
     StoredSecurityConfiguration written =
         stored == null
             ? systemRepository.storeSecurityConfiguration(updated)
-            : systemRepository.updateSecurityConfigurationIfCurrent(updated, stored);
+            : systemRepository.updateSecurityConfigurationIfCurrent(updated, stored, paths);
     SettingsCache.invalidateSettings(AUTHENTICATION_CONFIGURATION.toString());
     SettingsCache.invalidateSettings(AUTHORIZER_CONFIGURATION.toString());
     try {
       SecurityConfigurationManager.getInstance().reloadSecuritySystem();
     } catch (AuthenticationException notApplied) {
-      throw refusalOf(written, previous, ExceptionUtils.getRootCauseMessage(notApplied));
+      throw refusalOf(written, stored, previous, ExceptionUtils.getRootCauseMessage(notApplied));
     }
   }
 
   /**
-   * Puts {@code previous} back over {@code written}, a save this server could not apply, but only
-   * while the rows still hold it, and answers for what is left: 400 when it was put back, 412 when
-   * another save replaced it meanwhile and was kept, 500 when putting it back failed and the
-   * refused configuration may still be stored.
+   * Undoes {@code written}, a save this server could not apply, but only while the rows still hold
+   * it, and answers for what is left: 400 when it was undone, 412 when another save replaced it
+   * meanwhile and was kept, 500 when undoing it failed and the refused configuration may still be
+   * stored.
    */
   private WebApplicationException refusalOf(
-      StoredSecurityConfiguration written, SecurityConfiguration previous, String reason) {
+      final StoredSecurityConfiguration written,
+      final StoredSecurityConfiguration stored,
+      final SecurityConfiguration previous,
+      final String reason) {
     try {
-      systemRepository.updateSecurityConfigurationIfCurrent(previous, written);
+      putBack(written, stored, previous);
     } catch (PreconditionFailedException savedMeanwhile) {
       LOG.warn(
           "Kept a security configuration saved while one that could not be applied ({}) was in"
@@ -1330,6 +1334,22 @@ public class SystemResource {
     }
     return new BadRequestException(
         "The security configuration could not be applied, so it was not saved: " + reason);
+  }
+
+  /**
+   * Puts the rows {@code written} replaced back as they were read. When a row was missing there
+   * were none to put back, so the configuration this server runs, {@code previous}, is stored as
+   * any other write is.
+   */
+  private void putBack(
+      final StoredSecurityConfiguration written,
+      final StoredSecurityConfiguration stored,
+      final SecurityConfiguration previous) {
+    if (stored == null) {
+      systemRepository.updateSecurityConfigurationIfCurrent(previous, written);
+    } else {
+      systemRepository.restoreSecurityConfigurationIfCurrent(stored, written);
+    }
   }
 
   /**
@@ -1415,7 +1435,7 @@ public class SystemResource {
 
         return Response.status(Response.Status.BAD_REQUEST).entity(validationResponse).build();
       }
-      storeAndApply(updatedConfig, stored, currentConfig);
+      storeAndApply(updatedConfig, stored, currentConfig, PatchedPaths.of(filteredPatch));
       return Response.noContent().build();
     } catch (PreconditionFailedException e) {
       // Another server, the CLI or an administration job changed the configuration since it was

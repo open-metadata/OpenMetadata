@@ -12,6 +12,7 @@
  */
 
 import { expect } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import {
   createNewPage,
   getDefaultAdminAPIContext,
@@ -355,124 +356,129 @@ test.describe('Context Center - Folder Delete: file absent from search and archi
     await redirectToHomePage(page);
   });
 
-  test('file in deleted folder is absent from search and not added to archive', async ({
-    browser,
-    page,
-  }) => {
-    test.slow();
+  test(
+    'file in deleted folder is absent from search and not added to archive',
+    migratedTo.javaIT(
+      'ContextFileIT#testSoftDeletingAFolderArchivesItsFilesAndDropsThemFromSearch'
+    ),
+    async ({ browser, page }) => {
+      test.slow();
 
-    // ── 1. Navigate to documents page ───────────────────────────────────────
+      // ── 1. Navigate to documents page ───────────────────────────────────────
 
-    await test.step('navigate to documents page and verify folder in sidebar', async () => {
-      await navigateToDocuments(page);
-      const folderRow = await revealFolderRow(page, folderName);
-      await expect(folderRow).toBeVisible();
-    });
+      await test.step('navigate to documents page and verify folder in sidebar', async () => {
+        await navigateToDocuments(page);
+        const folderRow = await revealFolderRow(page, folderName);
+        await expect(folderRow).toBeVisible();
+      });
 
-    // ── 2. Upload document to folder via UI ──────────────────────────────────
+      // ── 2. Upload document to folder via UI ──────────────────────────────────
 
-    await test.step('upload document into folder via UI', async () => {
-      await selectFolderInSidebar(page, folderName);
-      await openUploadModal(page);
-      documentId = await uploadFileViaModal(
-        page,
-        documentFileName,
-        'folder delete archive test content'
-      );
-    });
-
-    // ── 3. File is visible in the documents list ─────────────────────────────
-
-    await test.step('uploaded file is visible with correct folder label', async () => {
-      const docRow = getDocumentRowByName(page, documentFileName);
-      await expect(docRow).toBeVisible();
-      await expect(docRow.getByTestId('document-folder-name')).toContainText(
-        folderName
-      );
-    });
-
-    // ── 4. Soft-delete the folder via API ────────────────────────────────────
-
-    await test.step('soft-delete the folder via UI', async () => {
-      const folderId = folder.id;
-      const folderRow = await revealFolderRow(
-        page,
-        folder?.displayName || folder.name
-      );
-      await folderRow.hover(); // reveals the hidden delete button
-
-      const deleteFolderBtn = page.getByTestId(`delete-folder-btn-${folderId}`);
-      await deleteFolderBtn.scrollIntoViewIfNeeded();
-      await expect(deleteFolderBtn).toBeVisible();
-      await deleteFolderBtn.click();
-
-      await expect(page.getByTestId('modal-header')).toBeVisible();
-
-      const folderDeleteResPromise = page.waitForResponse(
-        (res) =>
-          res
-            .url()
-            .includes(`/api/v1/contextCenter/drive/folders/${folderId}`) &&
-          res.request().method() === 'DELETE'
-      );
-      await page.getByTestId('confirm-button').click();
-      const folderDeleteRes = await folderDeleteResPromise;
-      expect(folderDeleteRes.status()).toBe(200);
-      await expect(page.getByTestId('document-row-skeleton')).toHaveCount(0);
-    });
-
-    // ── 5. File is absent from documents search ──────────────────────────────
-
-    await test.step('file is no longer visible in documents search after folder delete', async () => {
-      const { apiContext, afterAction } = await getDefaultAdminAPIContext(
-        browser
-      );
-      await waitForDocumentAbsentFromSearch(apiContext, documentFileName);
-      await afterAction();
-
-      const searchInput = getDocumentSearchInput(page);
-
-      const searchResPromise = page.waitForResponse((response) => {
-        const url = new URL(response.url());
-        return (
-          response.request().method() === 'GET' &&
-          url.pathname === '/api/v1/search/query' &&
-          url.searchParams.get('index') === 'contextFile' &&
-          Boolean(url.searchParams.get('q')?.includes(documentFileName))
+      await test.step('upload document into folder via UI', async () => {
+        await selectFolderInSidebar(page, folderName);
+        await openUploadModal(page);
+        documentId = await uploadFileViaModal(
+          page,
+          documentFileName,
+          'folder delete archive test content'
         );
       });
-      await searchInput.fill('');
-      await searchInput.fill(documentFileName);
-      expect((await searchResPromise).status()).toBe(200);
-      await expect(getDocumentRowByName(page, documentFileName)).toBeHidden();
-    });
 
-    // ── 6. Archive page UI — file row is absent ───────────────────────────────
+      // ── 3. File is visible in the documents list ─────────────────────────────
 
-    await test.step('file should be visibile in the archive page', async () => {
-      const { apiContext, afterAction } = await getDefaultAdminAPIContext(
-        browser
-      );
-      try {
-        await waitForDocumentInArchive(apiContext, documentId);
-      } finally {
-        await afterAction();
-      }
-      await navigateToArchive(page);
-      const archiveRow = page.getByTestId(`archive-row-${documentId}`);
-      if (!(await archiveRow.isVisible())) {
-        await scrollUntilResponse(
-          page,
-          page.getByTestId('archive-view'),
-          archiveRow,
-          (res) =>
-            res.url().includes('/api/v1/contextCenter/drive/files') &&
-            res.url().includes('after=') &&
-            res.request().method() === 'GET'
+      await test.step('uploaded file is visible with correct folder label', async () => {
+        const docRow = getDocumentRowByName(page, documentFileName);
+        await expect(docRow).toBeVisible();
+        await expect(docRow.getByTestId('document-folder-name')).toContainText(
+          folderName
         );
-      }
-    });
-  });
+      });
+
+      // ── 4. Soft-delete the folder via API ────────────────────────────────────
+
+      await test.step('soft-delete the folder via UI', async () => {
+        const folderId = folder.id;
+        const folderRow = await revealFolderRow(
+          page,
+          folder?.displayName || folder.name
+        );
+        await folderRow.hover(); // reveals the hidden delete button
+
+        const deleteFolderBtn = page.getByTestId(
+          `delete-folder-btn-${folderId}`
+        );
+        await deleteFolderBtn.scrollIntoViewIfNeeded();
+        await expect(deleteFolderBtn).toBeVisible();
+        await deleteFolderBtn.click();
+
+        await expect(page.getByTestId('modal-header')).toBeVisible();
+
+        const folderDeleteResPromise = page.waitForResponse(
+          (res) =>
+            res
+              .url()
+              .includes(`/api/v1/contextCenter/drive/folders/${folderId}`) &&
+            res.request().method() === 'DELETE'
+        );
+        await page.getByTestId('confirm-button').click();
+        const folderDeleteRes = await folderDeleteResPromise;
+        expect(folderDeleteRes.status()).toBe(200);
+        await expect(page.getByTestId('document-row-skeleton')).toHaveCount(0);
+      });
+
+      // ── 5. File is absent from documents search ──────────────────────────────
+
+      await test.step('file is no longer visible in documents search after folder delete', async () => {
+        const { apiContext, afterAction } = await getDefaultAdminAPIContext(
+          browser
+        );
+        await waitForDocumentAbsentFromSearch(apiContext, documentFileName);
+        await afterAction();
+
+        const searchInput = getDocumentSearchInput(page);
+
+        const searchResPromise = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return (
+            response.request().method() === 'GET' &&
+            url.pathname === '/api/v1/search/query' &&
+            url.searchParams.get('index') === 'contextFile' &&
+            Boolean(url.searchParams.get('q')?.includes(documentFileName))
+          );
+        });
+        await searchInput.fill('');
+        await searchInput.fill(documentFileName);
+        expect((await searchResPromise).status()).toBe(200);
+        await expect(getDocumentRowByName(page, documentFileName)).toBeHidden();
+      });
+
+      // ── 6. Archive page UI — file row is absent ───────────────────────────────
+
+      await test.step('file should be visibile in the archive page', async () => {
+        const { apiContext, afterAction } = await getDefaultAdminAPIContext(
+          browser
+        );
+        try {
+          await waitForDocumentInArchive(apiContext, documentId);
+        } finally {
+          await afterAction();
+        }
+        await navigateToArchive(page);
+        const archiveRow = page.getByTestId(`archive-row-${documentId}`);
+        if (!(await archiveRow.isVisible())) {
+          await scrollUntilResponse(
+            page,
+            page.getByTestId('archive-view'),
+            archiveRow,
+            (res) =>
+              res.url().includes('/api/v1/contextCenter/drive/files') &&
+              res.url().includes('after=') &&
+              res.request().method() === 'GET'
+          );
+        }
+      });
+    }
+  );
 });
 
 // ─── Suite: Archive lazy-loading (infinite scroll) ──────────────────────────
@@ -497,59 +503,63 @@ test.describe('Context Center - Archive Page Lazy Loading', () => {
     await redirectToHomePage(page);
   });
 
-  test('archive page lazy-loads more rows on scroll within its own scroll container', async ({
-    page,
-  }) => {
-    test.slow();
+  test(
+    'archive page lazy-loads more rows on scroll within its own scroll container',
+    migratedTo.browser(
+      'src/pages/ContextCenterPage/ContextCenterArchivePage/ContextCenterArchivePage.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      test.slow();
 
-    const archiveView = page.getByTestId('archive-view');
+      const archiveView = page.getByTestId('archive-view');
 
-    await test.step('navigate to archive and wait for the initial page of results', async () => {
-      const listResPromise = page.waitForResponse(
-        (res) =>
-          res.url().includes('/api/v1/contextCenter/drive/files') &&
-          res.url().includes('include=deleted') &&
-          res.request().method() === 'GET'
-      );
-      await navigateToArchive(page);
-      const listRes = await listResPromise;
-      expect(listRes.status()).toBe(200);
+      await test.step('navigate to archive and wait for the initial page of results', async () => {
+        const listResPromise = page.waitForResponse(
+          (res) =>
+            res.url().includes('/api/v1/contextCenter/drive/files') &&
+            res.url().includes('include=deleted') &&
+            res.request().method() === 'GET'
+        );
+        await navigateToArchive(page);
+        const listRes = await listResPromise;
+        expect(listRes.status()).toBe(200);
 
-      const body = await listRes.json();
-      expect(body.data.length).toBeLessThanOrEqual(ARCHIVE_PAGE_SIZE);
-      expect(body.paging.after).toBeTruthy();
-    });
-
-    await expect(archiveView).toBeVisible();
-
-    const getRowCount = () =>
-      archiveView.locator('[data-testid^="archive-row-"]').count();
-
-    const initialRowCount = await getRowCount();
-    expect(initialRowCount).toBeLessThanOrEqual(ARCHIVE_PAGE_SIZE);
-
-    await test.step('scrolling to the bottom of the archive list fetches more rows (after= request) and appends them', async () => {
-      const moreResPromise = page.waitForResponse(
-        (res) =>
-          res.url().includes('/api/v1/contextCenter/drive/files') &&
-          res.url().includes('after=') &&
-          res.request().method() === 'GET'
-      );
-
-      await archiveView.evaluate((element) => {
-        element.scrollTop = element.scrollHeight;
-        element.dispatchEvent(new Event('scroll', { bubbles: true }));
+        const body = await listRes.json();
+        expect(body.data.length).toBeLessThanOrEqual(ARCHIVE_PAGE_SIZE);
+        expect(body.paging.after).toBeTruthy();
       });
 
-      const moreRes = await moreResPromise;
-      expect(moreRes.status()).toBe(200);
+      await expect(archiveView).toBeVisible();
 
-      await expect
-        .poll(() => getRowCount(), {
-          message: 'row count did not grow after scrolling to load more',
-          timeout: 15000,
-        })
-        .toBeGreaterThan(initialRowCount);
-    });
-  });
+      const getRowCount = () =>
+        archiveView.locator('[data-testid^="archive-row-"]').count();
+
+      const initialRowCount = await getRowCount();
+      expect(initialRowCount).toBeLessThanOrEqual(ARCHIVE_PAGE_SIZE);
+
+      await test.step('scrolling to the bottom of the archive list fetches more rows (after= request) and appends them', async () => {
+        const moreResPromise = page.waitForResponse(
+          (res) =>
+            res.url().includes('/api/v1/contextCenter/drive/files') &&
+            res.url().includes('after=') &&
+            res.request().method() === 'GET'
+        );
+
+        await archiveView.evaluate((element) => {
+          element.scrollTop = element.scrollHeight;
+          element.dispatchEvent(new Event('scroll', { bubbles: true }));
+        });
+
+        const moreRes = await moreResPromise;
+        expect(moreRes.status()).toBe(200);
+
+        await expect
+          .poll(() => getRowCount(), {
+            message: 'row count did not grow after scrolling to load more',
+            timeout: 15000,
+          })
+          .toBeGreaterThan(initialRowCount);
+      });
+    }
+  );
 });

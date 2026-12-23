@@ -20,9 +20,11 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -60,6 +62,8 @@ import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.UpdateByQueryOutcome;
 import org.openmetadata.service.search.UpdateByQueryReconciler;
 import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
+import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 import os.org.opensearch.client.json.JsonData;
 import os.org.opensearch.client.opensearch.OpenSearchAsyncClient;
@@ -91,6 +95,7 @@ import os.org.opensearch.client.opensearch.core.UpdateRequest;
 import os.org.opensearch.client.opensearch.core.bulk.BulkOperation;
 import os.org.opensearch.client.opensearch.core.search.Hit;
 import os.org.opensearch.client.opensearch.tasks.GetTasksResponse;
+import os.org.opensearch.client.opensearch.tasks.TaskResponse;
 
 /**
  * OpenSearch implementation of entity management operations.
@@ -107,18 +112,29 @@ public class OpenSearchEntityManager implements EntityManagementClient {
   private final OpenSearchAsyncClient asyncClient;
   private final boolean isAsyncClientAvailable;
   private final ObjectMapper objectMapper = new ObjectMapper();
+  private final RBACConditionEvaluator rbacConditionEvaluator;
 
   // Cap on how long a realtime bulk write blocks the (post-commit, request-thread) caller so a
   // stalled search backend can't hold the thread indefinitely; the async result is still handled.
   private static final long BULK_AWAIT_TIMEOUT_SECONDS = 30;
-  private static final int MAX_SCRIPT_DELETE_ATTEMPTS = 3;
+  private static final int MAX_DELETE_ATTEMPTS = 3;
 
   public OpenSearchEntityManager(OpenSearchClient client) {
+    this(client, null);
+  }
+
+  /**
+   * {@code rbacConditionEvaluator} renders a caller's policies into the reads that take an
+   * {@link AccessScope}; without one, a caller whose policies Search enforces reads nothing.
+   */
+  public OpenSearchEntityManager(
+      OpenSearchClient client, RBACConditionEvaluator rbacConditionEvaluator) {
     this.client = client;
     this.isClientAvailable = client != null;
     this.asyncClient =
         this.isClientAvailable ? new OpenSearchAsyncClient(client._transport()) : null;
     this.isAsyncClientAvailable = this.asyncClient != null;
+    this.rbacConditionEvaluator = rbacConditionEvaluator;
   }
 
   @Override
@@ -266,34 +282,22 @@ public class OpenSearchEntityManager implements EntityManagementClient {
       return;
     }
 
-    // Build the query using the new OpenSearch client API
-    BoolQuery.Builder boolQueryBuilder = new BoolQuery.Builder();
+    deleteWithRetry(buildDeleteByFieldsRequest(indexNames, fieldAndValue));
+  }
 
+  /**
+   * A reindex can rewrite matched child docs between the scroll and the delete; with the default
+   * conflicts=abort the whole cleanup failed with 409, so the request proceeds past conflicts and
+   * {@link #deleteWithRetry} retries them.
+   */
+  DeleteByQueryRequest buildDeleteByFieldsRequest(
+      List<String> indexNames, List<Pair<String, String>> fieldAndValue) {
+    BoolQuery.Builder boolQueryBuilder = new BoolQuery.Builder();
     for (Pair<String, String> p : fieldAndValue) {
       boolQueryBuilder.must(
           Query.of(q -> q.term(t -> t.field(p.getKey()).value(FieldValue.of(p.getValue())))));
     }
-
-    // Execute delete by query using the new client
-    DeleteByQueryResponse response =
-        client.deleteByQuery(
-            d ->
-                d.index(indexNames)
-                    .query(q -> q.bool(boolQueryBuilder.build()))
-                    .refresh(Refresh.True));
-
-    LOG.info(
-        "DeleteByQuery response from OS - Deleted: {}, Failures: {}",
-        response.deleted(),
-        response.failures().size());
-
-    if (!response.failures().isEmpty()) {
-      String failureDetails =
-          response.failures().stream()
-              .map(BulkByScrollFailure::toString)
-              .collect(Collectors.joining("; "));
-      LOG.error("DeleteByQuery encountered failures: {}", failureDetails);
-    }
+    return deleteRequest(indexNames, Query.of(q -> q.bool(boolQueryBuilder.build())));
   }
 
   @Override
@@ -303,31 +307,12 @@ public class OpenSearchEntityManager implements EntityManagementClient {
       return;
     }
 
-    // Build prefix query using the new OpenSearch client API
-    DeleteByQueryResponse response =
-        client.deleteByQuery(
-            d ->
-                d.index(indexName)
-                    .query(
-                        q ->
-                            q.prefix(
-                                p ->
-                                    p.field("fullyQualifiedName.keyword")
-                                        .value(fqnPrefix.toLowerCase())))
-                    .refresh(Refresh.True));
-
-    LOG.info(
-        "DeleteByQuery by FQN prefix response from OS - Deleted: {}, Failures: {}",
-        response.deleted(),
-        response.failures().size());
-
-    if (!response.failures().isEmpty()) {
-      String failureDetails =
-          response.failures().stream()
-              .map(BulkByScrollFailure::toString)
-              .collect(Collectors.joining("; "));
-      LOG.error("DeleteByQuery by FQN prefix encountered failures: {}", failureDetails);
-    }
+    Query prefixQuery =
+        Query.of(
+            q ->
+                q.prefix(
+                    p -> p.field("fullyQualifiedName.keyword").value(fqnPrefix.toLowerCase())));
+    deleteWithRetry(deleteRequest(List.of(indexName), prefixQuery));
   }
 
   @Override
@@ -338,35 +323,46 @@ public class OpenSearchEntityManager implements EntityManagementClient {
       return;
     }
 
-    DeleteByQueryRequest request = buildDeleteByScriptRequest(indexName, scriptTxt, params);
-    for (int attempt = 1; attempt <= MAX_SCRIPT_DELETE_ATTEMPTS; attempt++) {
+    deleteWithRetry(buildDeleteByScriptRequest(indexName, scriptTxt, params));
+  }
+
+  private static DeleteByQueryRequest deleteRequest(List<String> indexNames, Query query) {
+    return DeleteByQueryRequest.of(
+        d ->
+            d.index(indexNames)
+                .query(query)
+                // A staged index in the targets can be dropped just before this runs.
+                .ignoreUnavailable(true)
+                .conflicts(Conflicts.Proceed)
+                .refresh(Refresh.True));
+  }
+
+  /**
+   * Runs a delete-by-query that proceeds past version conflicts and retries them against a
+   * refreshed index, so a document rewritten since the last refresh is still deleted
+   * (ADR:2026-11-19-a-synchronous-delete-by-query-retries-version-conflicts).
+   */
+  private void deleteWithRetry(DeleteByQueryRequest request) throws IOException {
+    for (int attempt = 1; attempt <= MAX_DELETE_ATTEMPTS; attempt++) {
       if (attempt > 1) {
-        client.indices().refresh(r -> r.index(request.index()));
+        client.indices().refresh(r -> r.index(request.index()).ignoreUnavailable(true));
       }
       DeleteByQueryResponse response = client.deleteByQuery(request);
       LOG.info(
-          "DeleteByQuery by script response from OS - Attempt: {}, Deleted: {}, Version conflicts: {}, Failures: {}",
+          "DeleteByQuery response from OS on {} - Attempt: {}, Deleted: {}, Version conflicts: {}, Failures: {}",
+          request.index(),
           attempt,
           response.deleted(),
           response.versionConflicts(),
           response.failures().size());
-      if (!response.failures().isEmpty() || Boolean.TRUE.equals(response.timedOut())) {
-        LOG.error(
-            "DeleteByQuery script on {} failed: {}, timed out: {}",
-            indexName,
-            response.failures(),
-            response.timedOut());
+      if (SearchUtils.isFinalDeleteAttempt(
+          request.index(),
+          response.failures(),
+          Boolean.TRUE.equals(response.timedOut()),
+          zeroIfNull(response.versionConflicts()),
+          attempt,
+          MAX_DELETE_ATTEMPTS)) {
         break;
-      }
-      if (zeroIfNull(response.versionConflicts()) == 0) {
-        break;
-      }
-      if (attempt == MAX_SCRIPT_DELETE_ATTEMPTS) {
-        LOG.warn(
-            "DeleteByQuery script on {} left {} version conflict(s) after {} attempts",
-            indexName,
-            response.versionConflicts(),
-            attempt);
       }
     }
   }
@@ -403,25 +399,27 @@ public class OpenSearchEntityManager implements EntityManagementClient {
       return;
     }
 
-    client.update(
-        u ->
-            u.index(indexName)
-                .id(docId)
-                .refresh(Refresh.True)
-                .retryOnConflict(3)
-                .script(
-                    s ->
-                        s.inline(
-                            inline ->
-                                inline
-                                    .lang(
-                                        l ->
-                                            l.builtin(
-                                                os.org.opensearch.client.opensearch._types
-                                                    .BuiltinScriptLanguage.Painless))
-                                    .source(scriptTxt)
-                                    .params(Map.of()))),
-        Map.class);
+    SearchRetryUtil.executeWithRetry(
+        () ->
+            client.update(
+                u ->
+                    u.index(indexName)
+                        .id(docId)
+                        .refresh(Refresh.True)
+                        .retryOnConflict(3)
+                        .script(
+                            s ->
+                                s.inline(
+                                    inline ->
+                                        inline
+                                            .lang(
+                                                l ->
+                                                    l.builtin(
+                                                        os.org.opensearch.client.opensearch._types
+                                                            .BuiltinScriptLanguage.Painless))
+                                            .source(scriptTxt)
+                                            .params(Map.of()))),
+                Map.class));
     LOG.info(
         "Successfully soft deleted/restored entity in OpenSearch for index: {}, docId: {}",
         indexName,
@@ -493,16 +491,10 @@ public class OpenSearchEntityManager implements EntityManagementClient {
             indexName,
             docId);
       } else {
-        SearchIndexRetryQueue.enqueue(
-            docId, null, SearchIndexRetryQueue.failureReason("updateEntity", e));
-        LOG.error(
-            "Failed to update entity in OpenSearch for index: {}, docId: {}", indexName, docId, e);
+        SearchUtils.queueFailedUpdate("OpenSearch", indexName, docId, e);
       }
     } catch (IOException e) {
-      SearchIndexRetryQueue.enqueue(
-          docId, null, SearchIndexRetryQueue.failureReason("updateEntity", e));
-      LOG.error(
-          "Failed to update entity in OpenSearch for index: {}, docId: {}", indexName, docId, e);
+      SearchUtils.queueFailedUpdate("OpenSearch", indexName, docId, e);
     }
   }
 
@@ -586,8 +578,9 @@ public class OpenSearchEntityManager implements EntityManagementClient {
     return childUpdateStatusOf(client.tasks().get(g -> g.taskId(taskId)));
   }
 
-  // A task that ran to the end can still have failed: the engine reports a refused scroll as the
-  // task's error, and per-document failures in its response.
+  // A task that ran to the end can still have left children behind: the engine reports a refused
+  // scroll as the task's error, and per-document failures, a timeout, the documents it skipped on
+  // version conflicts and a cancellation in its response.
   static ChildUpdateStatus childUpdateStatusOf(GetTasksResponse task) {
     ChildUpdateStatus status = ChildUpdateStatus.running();
     if (task.completed()) {
@@ -596,17 +589,37 @@ public class OpenSearchEntityManager implements EntityManagementClient {
         failures.add(describe(task.error()));
       }
       if (task.response() != null) {
-        task.response().failures().forEach(failure -> failures.add(failure.toString()));
-        if (task.response().timedOut()) {
-          failures.add("timed out");
-        }
+        failures.addAll(incompleteResponseReasons(task.response()));
       }
       status =
           failures.isEmpty()
               ? ChildUpdateStatus.succeeded()
-              : new ChildUpdateStatus(true, String.join("; ", failures));
+              : ChildUpdateStatus.failedWith(String.join("; ", failures), errorTypes(task.error()));
     }
     return status;
+  }
+
+  private static List<String> incompleteResponseReasons(TaskResponse response) {
+    List<String> reasons = new ArrayList<>();
+    response.failures().forEach(failure -> reasons.add(failure.toString()));
+    if (response.timedOut()) {
+      reasons.add("timed out");
+    }
+    if (response.versionConflicts() > 0) {
+      reasons.add(ChildUpdateStatus.skippedOnVersionConflicts(response.versionConflicts()));
+    }
+    if (response.canceled() != null) {
+      reasons.add(ChildUpdateStatus.cancelled(response.canceled()));
+    }
+    return reasons;
+  }
+
+  private static Set<String> errorTypes(ErrorCause error) {
+    Set<String> types = new HashSet<>();
+    for (ErrorCause cause = error; cause != null; cause = cause.causedBy()) {
+      types.add(cause.type());
+    }
+    return types;
   }
 
   // The engine wraps the reason a task stopped, e.g. too_many_scroll_contexts_exception, inside a
@@ -649,6 +662,9 @@ public class OpenSearchEntityManager implements EntityManagementClient {
         u ->
             u.index(indexNames)
                 .query(exactFieldQuery(fieldAndValue))
+                // A staged index in the targets can be dropped just before this runs; skip it
+                // rather than fail the update for the live indexes.
+                .ignoreUnavailable(true)
                 .conflicts(Conflicts.Proceed)
                 .waitForCompletion(false)
                 .slices(s -> s.calculation(SlicesCalculation.Auto))
@@ -676,18 +692,24 @@ public class OpenSearchEntityManager implements EntityManagementClient {
       Pair<String, Map<String, Object>> updates)
       throws IOException {
     if (!isClientAvailable) {
-      LOG.error("OpenSearch client is not available. Cannot update children for indices.");
-      return;
+      throw new IOException(
+          "OpenSearch client is not available. Cannot update children for indices.");
     }
 
+    final Query query = anyOfFieldQuery(field, values);
+    final List<String> indices = indicesHoldingMatches(indexNames, query);
+    if (indices.isEmpty()) {
+      LOG.debug("No documents match {} in {}; nothing to update", values, indexNames);
+      return;
+    }
     Map<String, JsonData> params =
         convertToJsonDataMap(updates.getValue() == null ? Map.of() : updates.getValue());
 
     UpdateByQueryRequest request =
         UpdateByQueryRequest.of(
             u ->
-                u.index(indexNames)
-                    .query(anyOfFieldQuery(field, values))
+                u.index(indices)
+                    .query(query)
                     .conflicts(Conflicts.Proceed)
                     .script(
                         s ->
@@ -703,9 +725,9 @@ public class OpenSearchEntityManager implements EntityManagementClient {
                                         .params(params)))
                     .refresh(Refresh.True));
 
-    runReconciled("updateChildren", request, true);
+    runReconciled("updateChildren", request, true).requireComplete();
 
-    LOG.info("Successfully updated children in OpenSearch for indices: {}", indexNames);
+    LOG.info("Successfully updated children in OpenSearch for indices: {}", indices);
   }
 
   /**
@@ -751,9 +773,12 @@ public class OpenSearchEntityManager implements EntityManagementClient {
     List<FieldValue> fieldValues = values.stream().map(FieldValue::of).toList();
     List<Query> matches = new ArrayList<>(nestedTermsQueries(nestedPaths, field, values));
     for (String path : objectPaths) {
-      matches.add(
-          Query.of(
-              q -> q.terms(t -> t.field(path + "." + field).terms(tv -> tv.value(fieldValues)))));
+      // A copy no mapping declares, such as a subdomain's parent, is mapped dynamically as text,
+      // which splits an id into tokens; its keyword sub-field holds the whole id.
+      for (String idField : List.of(path + "." + field, path + "." + field + ".keyword")) {
+        matches.add(
+            Query.of(q -> q.terms(t -> t.field(idField).terms(tv -> tv.value(fieldValues)))));
+      }
     }
     updateAnyMatchInBackground(indexNames, matches, updates);
   }
@@ -923,8 +948,26 @@ public class OpenSearchEntityManager implements EntityManagementClient {
   public void updateByFqnPrefix(
       String indexName, String oldParentFQN, String newParentFQN, String prefixFieldCondition) {
     try {
+      // The entity itself or one under it: a bare prefix also matches a sibling whose name merely
+      // starts with the same text ("svc.raw" would match "svc.rawdata").
       Query prefixQuery =
-          Query.of(q -> q.prefix(p -> p.field(prefixFieldCondition).value(oldParentFQN)));
+          Query.of(
+              q ->
+                  q.bool(
+                      b ->
+                          b.should(
+                                  s ->
+                                      s.term(
+                                          t ->
+                                              t.field(prefixFieldCondition)
+                                                  .value(FieldValue.of(oldParentFQN))))
+                              .should(
+                                  s ->
+                                      s.prefix(
+                                          p ->
+                                              p.field(prefixFieldCondition)
+                                                  .value(oldParentFQN + Entity.SEPARATOR)))
+                              .minimumShouldMatch("1")));
 
       Map<String, JsonData> params =
           Map.of(
@@ -950,7 +993,10 @@ public class OpenSearchEntityManager implements EntityManagementClient {
                                           .params(params)))
                       .refresh(Refresh.True));
 
-      runReconciled("updateByFqnPrefix", request, !newParentFQN.contains(oldParentFQN));
+      runReconciled(
+          "updateByFqnPrefix",
+          request,
+          UpdateByQueryReconciler.prefixRenameIsReplaySafe(oldParentFQN, newParentFQN));
 
       LOG.info("Successfully propagated FQN updates for parent FQN: {}", oldParentFQN);
 
@@ -1044,22 +1090,7 @@ public class OpenSearchEntityManager implements EntityManagementClient {
                       return builder;
                     }));
 
-    // Execute delete-by-query with refresh
-    DeleteByQueryResponse response =
-        client.deleteByQuery(d -> d.index(index).query(query).refresh(Refresh.True));
-
-    LOG.info(
-        "DeleteByQuery response from OS - Deleted: {}, Failures: {}",
-        response.deleted(),
-        response.failures().size());
-
-    if (!response.failures().isEmpty()) {
-      String failureDetails =
-          response.failures().stream()
-              .map(BulkByScrollFailure::toString)
-              .collect(Collectors.joining("; "));
-      LOG.error("DeleteByQuery encountered failures: {}", failureDetails);
-    }
+    deleteWithRetry(deleteRequest(List.of(index), query));
   }
 
   @Override
@@ -1098,22 +1129,7 @@ public class OpenSearchEntityManager implements EntityManagementClient {
     // Combine both queries with a bool query
     Query combinedQuery = Query.of(q -> q.bool(b -> b.must(rangeQuery).must(termQuery)));
 
-    // Execute delete-by-query with refresh
-    DeleteByQueryResponse response =
-        client.deleteByQuery(d -> d.index(index).query(combinedQuery).refresh(Refresh.True));
-
-    LOG.info(
-        "DeleteByRangeAndTerm response from OS - Deleted: {}, Failures: {}",
-        response.deleted(),
-        response.failures().size());
-
-    if (!response.failures().isEmpty()) {
-      String failureDetails =
-          response.failures().stream()
-              .map(BulkByScrollFailure::toString)
-              .collect(Collectors.joining("; "));
-      LOG.error("DeleteByRangeAndTerm encountered failures: {}", failureDetails);
-    }
+    deleteWithRetry(deleteRequest(List.of(index), combinedQuery));
   }
 
   @Override
@@ -1232,28 +1248,33 @@ public class OpenSearchEntityManager implements EntityManagementClient {
   // global alias that is one per shard of every index, so a busy node exhausts its open scroll
   // contexts and the engine retries for about a minute before failing with 429 (#37466). A size-0
   // search opens none, so it picks the indices to rewrite.
-  private List<String> indicesHoldingMatches(String indexOrAlias, Query query) throws IOException {
+  private List<String> indicesHoldingMatches(final List<String> indexNames, final Query query)
+      throws IOException {
     SearchResponse<JsonData> response =
         client.search(
             s ->
-                s.index(indexOrAlias)
+                s.index(indexNames)
+                    .ignoreUnavailable(true)
                     .size(0)
                     .query(query)
                     .aggregations(
                         MATCHING_INDICES,
                         a -> a.terms(t -> t.field("_index").size(MAX_MATCHING_INDICES))),
             JsonData.class);
+    if (Boolean.TRUE.equals(response.timedOut())) {
+      throw new IOException("Search for matching indices timed out in " + indexNames);
+    }
     // A shard the search could not reach may hold a match, so the rename goes to the retry queue.
     if (response.shards().failed() > 0) {
       throw new IOException(
           "Search for the indices tagged in '%s' failed on %s shards"
-              .formatted(indexOrAlias, response.shards().failed()));
+              .formatted(indexNames, response.shards().failed()));
     }
     final List<String> indices =
         response.aggregations().get(MATCHING_INDICES).sterms().buckets().array().stream()
             .map(StringTermsBucket::key)
             .toList();
-    return indices.size() < MAX_MATCHING_INDICES ? indices : List.of(indexOrAlias);
+    return indices.size() < MAX_MATCHING_INDICES ? indices : List.copyOf(indexNames);
   }
 
   @Override
@@ -1270,7 +1291,7 @@ public class OpenSearchEntityManager implements EntityManagementClient {
 
       List<String> indices =
           indicesHoldingMatches(
-              Entity.getSearchRepository().getIndexOrAliasName(indexName), prefixQuery);
+              List.of(Entity.getSearchRepository().getIndexOrAliasName(indexName)), prefixQuery);
       if (indices.isEmpty()) {
         LOG.info("No search documents are tagged under {}; nothing to rewrite", oldFqnPrefix);
         return;
@@ -1746,18 +1767,20 @@ public class OpenSearchEntityManager implements EntityManagementClient {
     BulkResponse response = client.bulk(b -> b.operations(operations).refresh(Refresh.True));
 
     if (response.errors()) {
-      LOG.error(
-          "Bulk reindex encountered errors. Total: {}, Failed: {}",
-          entities.size(),
-          response.items().stream().filter(item -> item.error() != null).count());
-
-      response.items().stream()
-          .filter(item -> item.error() != null)
-          .forEach(
-              item -> LOG.error("Reindex failed for ID {}: {}", item.id(), item.error().reason()));
+      SearchUtils.reportReindexFailures(entities, bulkItemFailures(response));
     } else {
       LOG.info("Successfully reindexed {} entities in OpenSearch", entities.size());
     }
+  }
+
+  static List<SearchUtils.BulkItemFailure> bulkItemFailures(BulkResponse response) {
+    return response.items().stream()
+        .filter(item -> item.error() != null)
+        .map(
+            item ->
+                new SearchUtils.BulkItemFailure(
+                    item.id(), item.status(), item.error().type(), item.error().reason()))
+        .toList();
   }
 
   private void upsertDocument(String indexName, String docId, String doc, String operation)
@@ -1794,7 +1817,8 @@ public class OpenSearchEntityManager implements EntityManagementClient {
       int limit,
       int from,
       int size,
-      boolean deleted)
+      boolean deleted,
+      AccessScope scope)
       throws IOException {
     SearchSchemaEntityRelationshipResult result = new SearchSchemaEntityRelationshipResult();
     result.setData(
@@ -1808,7 +1832,15 @@ public class OpenSearchEntityManager implements EntityManagementClient {
         Entity.getSearchRepository().getIndexOrAliasName(SearchClient.TABLE_SEARCH_INDEX);
     SearchResponse<JsonData> searchResponse =
         OsUtils.searchEntitiesWithLimitOffset(
-            client, tableIndex, finalQueryFilter, offset, limit, deleted);
+            client,
+            tableIndex,
+            finalQueryFilter,
+            offset,
+            limit,
+            deleted,
+            query ->
+                OpenSearchRbacQueries.withAccessPolicies(
+                    query, scope.subjectOrNull(), rbacConditionEvaluator));
     int total = 0;
     if (searchResponse == null
         || searchResponse.hits() == null

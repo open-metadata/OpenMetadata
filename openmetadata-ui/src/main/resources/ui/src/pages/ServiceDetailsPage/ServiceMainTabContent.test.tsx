@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { ComponentProps, ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import ResizablePanels from '../../components/common/ResizablePanels/ResizablePanels';
@@ -18,8 +18,10 @@ import Table from '../../components/common/Table/TableV2';
 import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
 import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
 import { EntityType } from '../../enums/entity.enum';
+import { SearchIndex } from '../../enums/search.enum';
 import { UsePagingInterface } from '../../hooks/paging/usePaging';
 import { ServicesType } from '../../interface/service.interface';
+import { searchQuery } from '../../rest/searchAPI';
 import { getServiceMainTabColumns } from '../../utils/ServiceMainTabContentUtils';
 import {
   getEntityTypeFromServiceCategory,
@@ -47,9 +49,27 @@ jest.mock('../../utils/ServicePureUtils', () => ({
   getSearchIndexForService: jest.fn().mockReturnValue(undefined),
 }));
 
-jest.mock('../../utils/ServiceMainTabContentUtils', () => ({
-  callServicePatchAPI: jest.fn(),
-  getServiceMainTabColumns: jest.fn().mockReturnValue([]),
+jest.mock('../../utils/ServiceMainTabContentUtils', () => {
+  const actual = jest.requireActual('../../utils/ServiceMainTabContentUtils');
+
+  return {
+    callServicePatchAPI: jest.fn(),
+    // Delegate to the real implementation so the rendered table actually
+    // contains the columns (and the Usage column appears/disappears with
+    // `viewUsagePermission`) instead of an empty array. Still a `jest.fn`
+    // so the wiring tests can assert `toHaveBeenCalledWith`.
+    getServiceMainTabColumns: jest.fn(actual.getServiceMainTabColumns),
+  };
+});
+
+jest.mock('../../utils/TableColumn.util', () => ({
+  certificationTableObject: jest.fn().mockReturnValue([]),
+  dataProductTableObject: jest.fn().mockReturnValue([]),
+  descriptionTableObject: jest.fn().mockReturnValue([]),
+  domainTableObject: jest.fn().mockReturnValue([]),
+  ownerTableObject: jest.fn().mockReturnValue([]),
+  tagTableObject: jest.fn().mockReturnValue([]),
+  tierTableObject: jest.fn().mockReturnValue([]),
 }));
 
 jest.mock('../../utils/TablePureUtils', () => ({
@@ -59,10 +79,6 @@ jest.mock('../../utils/TablePureUtils', () => ({
 
 jest.mock('../../utils/TagsPureUtils', () => ({
   createTagObject: jest.fn().mockReturnValue([]),
-}));
-
-jest.mock('../../utils/DatabaseSchemaDetailsUtils', () => ({
-  buildSchemaQueryFilter: jest.fn().mockReturnValue({}),
 }));
 
 jest.mock('../../utils/ToastUtils', () => ({
@@ -96,9 +112,24 @@ jest.mock('../../components/common/Table/TableV2', () =>
   jest
     .fn()
     .mockImplementation(
-      ({ extraTableFilters }: { extraTableFilters?: ReactNode }) => (
-        <div data-testid="service-table">{extraTableFilters}</div>
-      )
+      ({
+        columns,
+        extraTableFilters,
+      }: {
+        columns?: unknown;
+        extraTableFilters?: ReactNode;
+      }) => {
+        const cols = columns as Array<{ title?: ReactNode }> | undefined;
+
+        return (
+          <div data-testid="service-table">
+            {cols?.map((c) => (
+              <span key={String(c.title)}>{c.title}</span>
+            ))}
+            {extraTableFilters}
+          </div>
+        );
+      }
     )
 );
 
@@ -222,6 +253,7 @@ describe('ServiceMainTabContent permission wiring', () => {
     (usePermissionProvider as jest.Mock).mockReturnValue({
       permissions: {
         databaseService: FULL_PERMISSION,
+        database: FULL_PERMISSION,
       },
     });
     (getEntityTypeFromServiceCategory as jest.Mock).mockReturnValue(
@@ -297,7 +329,9 @@ describe('ServiceMainTabContent permission wiring', () => {
       'databaseServices',
       true,
       expect.any(Function),
-      undefined
+      undefined,
+      true,
+      null
     );
   });
 
@@ -311,6 +345,7 @@ describe('ServiceMainTabContent permission wiring', () => {
           ...FULL_PERMISSION,
           EditDisplayName: false,
         },
+        database: FULL_PERMISSION,
       },
     });
 
@@ -320,8 +355,52 @@ describe('ServiceMainTabContent permission wiring', () => {
       'databaseServices',
       false,
       expect.any(Function),
-      undefined
+      undefined,
+      true,
+      null
     );
+  });
+
+  it('renders the Usage column when the database resource grants ViewUsage', () => {
+    // Visible-outcome check (not mock-wiring): the real `getServiceMainTabColumns`
+    // produces the Usage column only when `viewUsagePermission` is true, which
+    // `ServiceMainTabContent` derives from `permissions.database.canViewUsage`.
+    // With a full database permission the column header must appear in the
+    // rendered table.
+    renderComponent({ servicePermission: FULL_PERMISSION });
+
+    expect(screen.getByText('label.usage')).toBeInTheDocument();
+  });
+
+  it('hides the Usage column when the database resource denies ViewUsage', () => {
+    // Without ViewUsage the API omits `usageSummary`, so the column must not
+    // render at all — otherwise every row reads the fabricated "0th pctile"
+    // the `?? 0` coercion produced (the bug this PR fixes).
+    (usePermissionProvider as jest.Mock).mockReturnValue({
+      permissions: {
+        databaseService: FULL_PERMISSION,
+        database: { ...FULL_PERMISSION, ViewUsage: false },
+      },
+    });
+
+    renderComponent({ servicePermission: FULL_PERMISSION });
+
+    expect(screen.queryByText('label.usage')).not.toBeInTheDocument();
+  });
+
+  it('hides the Usage column when both ViewUsage and ViewAll are absent on the database resource', () => {
+    // No ViewUsage key and no ViewAll key → getPrioritizedViewPermission
+    // falls through to an undefined ViewAll → Boolean(undefined) → false.
+    (usePermissionProvider as jest.Mock).mockReturnValue({
+      permissions: {
+        databaseService: FULL_PERMISSION,
+        database: { EditAll: true } as OperationPermission,
+      },
+    });
+
+    renderComponent({ servicePermission: FULL_PERMISSION });
+
+    expect(screen.queryByText('label.usage')).not.toBeInTheDocument();
   });
 
   describe('card framing', () => {
@@ -365,6 +444,86 @@ describe('ServiceMainTabContent permission wiring', () => {
       });
 
       expect(lastProps().hideSecondPanel).toBe(true);
+    });
+  });
+
+  describe('Name column sort', () => {
+    const renderAt = (url: string) =>
+      render(
+        <MemoryRouter initialEntries={[url]}>
+          <ServiceMainTabContent
+            {...defaultProps}
+            servicePermission={FULL_PERMISSION}
+          />
+        </MemoryRouter>
+      );
+
+    beforeEach(() => {
+      (getSearchIndexForService as jest.Mock).mockReturnValue(
+        SearchIndex.DATABASE
+      );
+      (searchQuery as jest.Mock).mockResolvedValue({
+        hits: { hits: [], total: { value: 0 } },
+      });
+    });
+
+    // The component reads the search term from the browser URL, the sort from the router.
+    const renderWithKeyword = (url: string) => {
+      window.history.pushState({}, '', '/service?schema=events');
+      renderAt(url);
+    };
+
+    afterEach(() => {
+      window.history.pushState({}, '', '/');
+    });
+
+    it('leaves a sorted page without a keyword to the REST list the service page fetches', () => {
+      renderAt('/service?nameSort=desc');
+
+      expect(searchQuery).not.toHaveBeenCalled();
+      expect(getServiceMainTabColumns).toHaveBeenLastCalledWith(
+        'databaseServices',
+        true,
+        expect.any(Function),
+        undefined,
+        true,
+        'descend'
+      );
+    });
+
+    it('orders keyword-search hits by the label shown', async () => {
+      renderWithKeyword('/service?nameSort=desc&schema=events');
+
+      await waitFor(() =>
+        expect(searchQuery).toHaveBeenCalledWith(
+          expect.objectContaining({
+            pageNumber: 1,
+            searchIndex: SearchIndex.DATABASE,
+            sortField: 'displayName.keyword',
+            sortOrder: 'desc',
+          })
+        )
+      );
+    });
+
+    it('offers only the pages the search window can serve', async () => {
+      (searchQuery as jest.Mock).mockResolvedValue({
+        hits: { hits: [], total: { value: 25000 } },
+      });
+
+      renderWithKeyword('/service?schema=events');
+
+      await waitFor(() =>
+        expect(mockPagingInfo.handlePagingChange).toHaveBeenCalledWith({
+          total: 10000,
+        })
+      );
+    });
+
+    it('keeps the REST page when the Name column is not sorted', () => {
+      renderAt('/service');
+
+      expect(searchQuery).not.toHaveBeenCalled();
     });
   });
 });

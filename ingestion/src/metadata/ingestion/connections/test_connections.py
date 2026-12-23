@@ -48,6 +48,9 @@ from metadata.utils.timeout import timeout
 
 logger = cli_logger()
 
+# ADR:2026-12-16-test-connection-exception-carries-the-step-error
+MAX_TEST_CONNECTION_ERROR_LENGTH = 1000
+
 
 class SourceConnectionException(Exception):  # noqa: N818
     """
@@ -231,7 +234,11 @@ def raise_test_connection_exception(result: TestConnectionResult) -> None:
     """Raise if needed an exception for the test connection"""
     for step in result.steps:
         if not step.passed and step.mandatory:
-            raise SourceConnectionException(f"Failed to run the test connection step: {step.name}")
+            # The step's error goes in the message so a failed run records why, not only
+            # which step. Collate's pipeline failure classifier reads this text.
+            # ADR:2026-12-16-test-connection-exception-carries-the-step-error
+            cause = f": {step.errorLog[:MAX_TEST_CONNECTION_ERROR_LENGTH]}" if step.errorLog else ""
+            raise SourceConnectionException(f"Failed to run the test connection step: {step.name}{cause}")
         if not step.passed:
             logger.warning(f"You might be missing metadata in: {step.name} due to {step.message}")
 
@@ -300,6 +307,8 @@ def test_connection_db_common(
     automation_workflow: AutomationWorkflow | None = None,
     queries: dict = None,  # noqa: RUF013
     timeout_seconds: int | None = THREE_MIN,
+    *,
+    additional_checks: dict[str, Callable[[], object]] | None = None,
 ) -> TestConnectionResult:
     """
     Test connection. This can be executed either as part
@@ -322,7 +331,7 @@ def test_connection_db_common(
 
     queries = queries or {}
 
-    test_fn = {
+    test_fn: dict[str, Callable[[], object]] = {
         "CheckAccess": partial(test_connection_engine_step, engine),
         "GetSchemas": partial(execute_inspector_func, engine, "get_schema_names"),
         "GetTables": partial(execute_inspector_func, engine, "get_table_names"),
@@ -331,6 +340,9 @@ def test_connection_db_common(
 
     for key, query in queries.items():
         test_fn[key] = partial(test_query, statement=query, engine=engine)
+
+    if additional_checks:
+        test_fn.update(additional_checks)
 
     result = test_connection_steps(
         metadata=metadata,

@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import test, {
+import {
   APIRequestContext,
   expect,
   Locator,
@@ -22,8 +22,6 @@ import { get, isEmpty, isUndefined } from 'lodash';
 import { ACTION_TIMEOUT } from '../constant/common';
 import { LONG_DESCRIPTION_END_TEXT } from '../constant/domain';
 import { SidebarItem } from '../constant/sidebar';
-import { PolicyClass } from '../support/access-control/PoliciesClass';
-import { RolesClass } from '../support/access-control/RolesClass';
 import { DataProduct } from '../support/domain/DataProduct';
 import { Domain } from '../support/domain/Domain';
 import { SubDomain } from '../support/domain/SubDomain';
@@ -36,8 +34,6 @@ import { MessagingServiceClass } from '../support/entity/service/MessagingServic
 import { TableClass } from '../support/entity/TableClass';
 import { TopicClass } from '../support/entity/TopicClass';
 import { TagClass } from '../support/tag/TagClass';
-import { TeamClass } from '../support/team/TeamClass';
-import { UserClass } from '../support/user/UserClass';
 import {
   closeFirstPopupAlert,
   fillDescriptionBox,
@@ -45,9 +41,7 @@ import {
   INVALID_NAMES,
   NAME_MAX_LENGTH_VALIDATION_ERROR,
   NAME_VALIDATION_ERROR,
-  redirectToHomePage,
   selectOptionWithRetry,
-  uuid,
 } from './common';
 import {
   addOwner,
@@ -482,35 +476,6 @@ export const selectSubDomain = async (
   await page.getByTestId(subDomain.name).click();
 };
 
-export const selectDataProductFromTab = async (
-  page: Page,
-  dataProduct: DataProduct['data']
-) => {
-  const dpRes = page.waitForResponse((response) => {
-    const url = response.url();
-
-    return (
-      url.includes('/api/v1/search/query') && url.includes('index=dataProduct')
-    );
-  });
-  await page
-    .locator('.domain-details-page-tabs')
-    .getByText('Data Products')
-    .click();
-
-  await dpRes;
-
-  await waitForAllLoadersToDisappear(page);
-
-  await Promise.all([
-    page
-      .getByTestId(`explore-card-${dataProduct.name}`)
-      .getByTestId('entity-link')
-      .click(),
-    page.waitForResponse('/api/v1/dataProducts/name/*'),
-  ]);
-};
-
 export const selectDataProduct = async (
   page: Page,
   dataProduct: DataProduct['data']
@@ -597,27 +562,6 @@ export const goToAssetsTab = async (
   ]);
 
   await waitForAllLoadersToDisappear(page);
-};
-
-export const verifyAssetsInDomain = async (
-  page: Page,
-  domain: Domain['data'],
-  tables: TableClass[],
-  expectedVisible: boolean
-) => {
-  await goToAssetsTab(page, domain);
-
-  for (const table of tables) {
-    const tableFqn = table.entityResponseData.fullyQualifiedName;
-    const tableCard = page.locator(
-      `[data-testid="table-data-card_${tableFqn}"]`
-    );
-    if (expectedVisible) {
-      await expect(tableCard).toBeVisible({ timeout: 10000 });
-    } else {
-      await expect(tableCard).not.toBeVisible({ timeout: 5000 });
-    }
-  }
 };
 
 /**
@@ -818,7 +762,6 @@ export const verifyDomain = async (
     domain.domainType
   );
 
-  // Check breadcrumbs
   if (!isDomain && parentDomain) {
     await expect(
       page.getByRole('link', { name: parentDomain.fullyQualifiedName })
@@ -1225,92 +1168,6 @@ export const createDataProductFromListPage = async (
   await saveRes;
 };
 
-export const verifyDataProductAssetsAfterDelete = async (
-  page: Page,
-  {
-    domain,
-    dataProduct1,
-    dataProduct2,
-    assets,
-    subDomain,
-  }: {
-    domain: Domain;
-    dataProduct1: DataProduct;
-    dataProduct2: DataProduct;
-    assets: EntityClass[];
-    subDomain?: SubDomain;
-  }
-) => {
-  const { apiContext } = await getApiContext(page);
-  const newDataProduct1 = new DataProduct([domain], 'PW_DataProduct_Sales');
-
-  await test.step('Add assets to DataProduct Sales', async () => {
-    await redirectToHomePage(page);
-
-    if (subDomain) {
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await selectSubDomain(page, domain.data, subDomain.data);
-      await selectDataProductFromTab(page, dataProduct1.data);
-    } else {
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await selectDataProduct(page, dataProduct1.data);
-    }
-    await addAssetsToDataProduct(
-      page,
-      dataProduct1.responseData.fullyQualifiedName ?? '',
-      assets.slice(0, 2)
-    );
-  });
-
-  await test.step('Add assets to DataProduct Finance', async () => {
-    await redirectToHomePage(page);
-
-    if (subDomain) {
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await selectSubDomain(page, domain.data, subDomain.data);
-      await selectDataProductFromTab(page, dataProduct2.data);
-    } else {
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await selectDataProduct(page, dataProduct2.data);
-    }
-    await addAssetsToDataProduct(
-      page,
-      dataProduct2.responseData.fullyQualifiedName ?? '',
-      [assets[2]]
-    );
-  });
-
-  await test.step('Remove Data Product Sales and Create the same again', async () => {
-    // Remove sales data product
-    await dataProduct1.delete(apiContext);
-
-    // Create sales data product again
-    await redirectToHomePage(page);
-    await sidebarClick(page, SidebarItem.DOMAIN);
-    if (subDomain) {
-      await selectSubDomain(page, domain.data, subDomain.data);
-    } else {
-      await selectDomain(page, domain.data);
-    }
-
-    await createDataProduct(page, newDataProduct1.data);
-  });
-
-  await test.step('Verify assets are not present in the newly created data product', async () => {
-    await redirectToHomePage(page);
-
-    if (subDomain) {
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await selectSubDomain(page, domain.data, subDomain.data);
-      await selectDataProductFromTab(page, newDataProduct1.data);
-    } else {
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await selectDataProduct(page, newDataProduct1.data);
-    }
-    await checkAssetsCount(page, 0);
-  });
-};
-
 export const addTagsAndGlossaryToDomain = async (
   page: Page,
   {
@@ -1332,7 +1189,6 @@ export const addTagsAndGlossaryToDomain = async (
       .includes(`/api/v1/${isDomain ? 'domains' : 'dataProducts'}/`) &&
     response.request().method() === 'PATCH';
 
-  // Add classification tag via ClassificationTagPicker
   const tagsContainer = '[data-testid="tags-container"]';
   const trigger = page.locator(`${tagsContainer} [data-testid="add-tag"]`);
 
@@ -1385,26 +1241,6 @@ export const clearPersistedDomain = async (apiContext: APIRequestContext) => {
   );
 };
 
-/** Saves `domainId` as the caller's navbar selection (User.defaultDomain) through the API. */
-export const setPersistedDomain = async (
-  apiContext: APIRequestContext,
-  domainId: string
-) => {
-  const me = await (await apiContext.get('/api/v1/users/loggedInUser')).json();
-  const res = await apiContext.patch(`/api/v1/users/${me.id}`, {
-    data: [
-      {
-        op: 'add',
-        path: '/defaultDomain',
-        value: { id: domainId, type: 'domain' },
-      },
-    ],
-    headers: { 'Content-Type': 'application/json-patch+json' },
-  });
-
-  expect(res.ok(), `saving defaultDomain returned ${res.status()}`).toBe(true);
-};
-
 /**
  * Runs a navbar domain pick and waits for it to settle: the pick is saved on the user, then the
  * page reloads. Interacting before the reload races it (e.g. a second pick lands first).
@@ -1441,739 +1277,6 @@ export const clearDomainFromNavbar = async (page: Page) => {
     await page.getByTestId('domain-dropdown').click();
     await page.getByTestId('tree-node-All Domains').click();
   });
-};
-
-/**
- * Verifies if the active domain is set to All Domains (DEFAULT_DOMAIN_VALUE)
- */
-export const verifyActiveDomainIsDefault = async (page: Page) => {
-  await expect(page.getByTestId('domain-dropdown')).toContainText(
-    'All Domains'
-  );
-};
-
-/**
- * Sets up a complete environment for domain ownership testing
- * Creates user, policy, role, domain, data product and assigns ownership
- * Returns all created objects and a cleanup function
- */
-export const setupDomainOwnershipTest = async (
-  apiContext: APIRequestContext
-) => {
-  // Create all necessary resources
-  const dataConsumerUser = new UserClass();
-  const id = uuid();
-  const domainForTest = new Domain({
-    name: `PW_Domain_Owner_Rule_Testing-${id}`,
-    displayName: `PW_Domain_Owner_Rule_Testing-${id}`,
-    description: 'playwright domain description',
-    domainType: 'Aggregate',
-    fullyQualifiedName: `PW_Domain_Owner_Rule_Testing-${id}`,
-  });
-  const dataProductForTest = new DataProduct(
-    [domainForTest],
-    `PW_DataProduct_Owner_Rule-${id}`
-  );
-
-  await dataConsumerUser.create(apiContext);
-  await domainForTest.create(apiContext);
-
-  // Setup permissions
-  const dataConsumerPolicy = new PolicyClass();
-  const dataConsumerRole = new RolesClass();
-
-  // Create domain access policy
-  const domainRule = [
-    {
-      name: 'DomainRule',
-      description: '',
-      resources: ['dataProduct', 'domain'],
-      operations: ['All'],
-      effect: 'allow',
-      condition: 'isOwner()',
-    },
-  ];
-
-  await dataConsumerPolicy.create(apiContext, domainRule);
-  await dataConsumerRole.create(apiContext, [
-    dataConsumerPolicy.responseData.name,
-  ]);
-
-  await dataProductForTest.create(apiContext);
-
-  // Create team for the user
-  const dataConsumerTeam = new TeamClass({
-    name: `PW_data_consumer_team-${id}`,
-    displayName: `PW Data Consumer Team ${id}`,
-    description: 'playwright data consumer team description',
-    teamType: 'Group',
-    users: [dataConsumerUser.responseData.id ?? ''],
-    defaultRoles: [dataConsumerRole.responseData.id ?? ''],
-  });
-
-  await dataConsumerTeam.create(apiContext);
-
-  // Set domain ownership
-  await domainForTest.patch({
-    apiContext,
-    patchData: [
-      {
-        op: 'add',
-        path: '/owners/0',
-        value: {
-          id: dataConsumerUser.responseData.id,
-          type: 'user',
-        },
-      },
-    ],
-  });
-
-  // Return cleanup function and all created resources
-  const cleanup = async (apiContext1: APIRequestContext) => {
-    await dataProductForTest.delete(apiContext1);
-    await domainForTest.delete(apiContext1);
-    await dataConsumerUser.delete(apiContext1);
-    await dataConsumerTeam.delete(apiContext1);
-    await dataConsumerPolicy.delete(apiContext1);
-    await dataConsumerRole.delete(apiContext1);
-  };
-
-  return {
-    dataConsumerUser,
-    domainForTest,
-    dataProductForTest,
-    dataConsumerTeam,
-    dataConsumerPolicy,
-    dataConsumerRole,
-    cleanup,
-  };
-};
-
-/**
- * Sets up a complete environment for testing hasDomain() rule condition
- * Creates user, domain, subdomain, assets, policy with hasDomain(), role, and team
- * Returns all created objects and a cleanup function
- */
-export const setupDomainHasDomainTest = async (
-  apiContext: APIRequestContext
-) => {
-  const id = uuid();
-
-  // Create test user
-  const testUser = new UserClass();
-  await testUser.create(apiContext);
-  const mainDomain = new Domain();
-  await mainDomain.create(apiContext);
-  const subDomain = new SubDomain(mainDomain);
-  await subDomain.create(apiContext);
-
-  // Create assets for domain and subdomain
-  const domainTable = new TableClass();
-  const subDomainTable = new TableClass();
-  await domainTable.create(apiContext);
-  await subDomainTable.create(apiContext);
-
-  // Create policy with hasDomain() rule
-  const domainPolicy = new PolicyClass();
-  const domainRule = [
-    {
-      name: 'HasDomainRule',
-      description: '',
-      resources: ['All'],
-      operations: ['All'],
-      effect: 'allow',
-      condition: 'hasDomain()',
-    },
-  ];
-  await domainPolicy.create(apiContext, domainRule);
-
-  // Create role with the policy
-  const domainRole = new RolesClass();
-  await domainRole.create(apiContext, [domainPolicy.responseData.name]);
-
-  // Create team with the user and assign the role
-  const domainTeam = new TeamClass({
-    name: `PW_Team_HasDomain_${id}`,
-    displayName: `PW Team HasDomain ${id}`,
-    description: 'Team for hasDomain() rule testing',
-    teamType: 'Group',
-    users: [testUser.responseData.id ?? ''],
-    defaultRoles: [domainRole.responseData.id ?? ''],
-  });
-  await domainTeam.create(apiContext);
-
-  // Add user to domain
-  await testUser.patch({
-    apiContext,
-    patchData: [
-      {
-        op: 'add',
-        path: '/domains/0',
-        value: {
-          id: mainDomain.responseData.id,
-          type: 'domain',
-        },
-      },
-    ],
-  });
-
-  // Assign assets to domain and subdomain
-  await domainTable.patch({
-    apiContext,
-    patchData: [
-      {
-        op: 'add',
-        path: '/domains',
-        value: [
-          {
-            id: mainDomain.responseData.id,
-            type: 'domain',
-          },
-        ],
-      },
-    ],
-  });
-
-  await subDomainTable.patch({
-    apiContext,
-    patchData: [
-      {
-        op: 'add',
-        path: '/domains',
-        value: [
-          {
-            id: subDomain.responseData.id,
-            type: 'domain',
-          },
-        ],
-      },
-    ],
-  });
-
-  // Cleanup function
-  const cleanup = async (cleanupContext: APIRequestContext) => {
-    await domainTable.delete(cleanupContext);
-    await subDomainTable.delete(cleanupContext);
-    await subDomain.delete(cleanupContext);
-    await mainDomain.delete(cleanupContext);
-    await domainTeam.delete(cleanupContext);
-    await domainRole.delete(cleanupContext);
-    await domainPolicy.delete(cleanupContext);
-    await testUser.delete(cleanupContext);
-  };
-
-  return {
-    testUser,
-    mainDomain,
-    subDomain,
-    domainTable,
-    subDomainTable,
-    domainPolicy,
-    domainRole,
-    domainTeam,
-    cleanup,
-  };
-};
-
-export const setupNoDomainRule = async (apiContext: APIRequestContext) => {
-  const id = uuid();
-
-  // Create test user
-  const testUser = new UserClass();
-  await testUser.create(apiContext);
-  const mainDomain = new Domain();
-  await mainDomain.create(apiContext);
-
-  // Create assets for domain
-  const domainTable = new TableClass();
-  const noDomainTable = new TableClass();
-  await domainTable.create(apiContext);
-  await noDomainTable.create(apiContext);
-
-  // Create policy with hasDomain() rule
-  const domainPolicy = new PolicyClass();
-  const domainRule = [
-    {
-      name: 'NoDomainRule',
-      description: '',
-      resources: ['All'],
-      operations: ['ViewAll'],
-      effect: 'deny',
-      condition: 'noDomain()',
-    },
-  ];
-  await domainPolicy.create(apiContext, domainRule);
-
-  // Create role with the policy
-  const domainRole = new RolesClass();
-  await domainRole.create(apiContext, [domainPolicy.responseData.name]);
-
-  // Create team with the user and assign the role
-  const domainTeam = new TeamClass({
-    name: `PW_Team_NoDomain_${id}`,
-    displayName: `PW Team NoDomain ${id}`,
-    description: 'Team for noDomain() rule testing',
-    teamType: 'Group',
-    users: [testUser.responseData.id ?? ''],
-    defaultRoles: [domainRole.responseData.id ?? ''],
-  });
-  await domainTeam.create(apiContext);
-
-  // Add user to domain
-  await testUser.patch({
-    apiContext,
-    patchData: [
-      {
-        op: 'add',
-        path: '/domains/0',
-        value: {
-          id: mainDomain.responseData.id,
-          type: 'domain',
-        },
-      },
-    ],
-  });
-
-  // Assign assets to domain and subdomain
-  await domainTable.patch({
-    apiContext,
-    patchData: [
-      {
-        op: 'add',
-        path: '/domains',
-        value: [
-          {
-            id: mainDomain.responseData.id,
-            type: 'domain',
-          },
-        ],
-      },
-    ],
-  });
-
-  // Cleanup function
-  const cleanup = async (cleanupContext: APIRequestContext) => {
-    await domainTable.delete(cleanupContext);
-    await noDomainTable.delete(cleanupContext);
-    await mainDomain.delete(cleanupContext);
-    await domainTeam.delete(cleanupContext);
-    await domainRole.delete(cleanupContext);
-    await domainPolicy.delete(cleanupContext);
-    await testUser.delete(cleanupContext);
-  };
-
-  return {
-    testUser,
-    mainDomain,
-    domainTable,
-    noDomainTable,
-    domainPolicy,
-    domainRole,
-    domainTeam,
-    cleanup,
-  };
-};
-
-/**
- * Creates a data product under a subdomain via direct API call.
- * Use this when you need to create a data product that belongs to a subdomain
- * rather than a parent domain.
- */
-export const createDataProductForSubDomain = async (
-  apiContext: APIRequestContext,
-  subDomain: SubDomain
-) => {
-  const id = uuid();
-  const response = await apiContext.post('/api/v1/dataProducts', {
-    data: {
-      name: `PW%dataProduct.${id}`,
-      displayName: `PW SubDomain Data Product ${id}`,
-      description: 'playwright subdomain data product description',
-      domains: [subDomain.responseData.fullyQualifiedName],
-    },
-  });
-
-  if (!response.ok()) {
-    throw new Error(
-      `Failed to create data product for subdomain: ${response.status()} ${await response.text()}`
-    );
-  }
-
-  const responseData = await response.json();
-
-  return {
-    ...responseData,
-    async delete(deleteContext: APIRequestContext) {
-      await deleteContext.delete(
-        `/api/v1/dataProducts/name/${encodeURIComponent(
-          responseData.fullyQualifiedName
-        )}`
-      );
-    },
-  };
-};
-
-/**
- * Verifies the data products count displayed in the Data Products tab.
- * Clicks on the Data Products tab and checks if the count matches the expected value.
- * If apiContext and domainFqn are provided, polls the search API first to wait for
- * index convergence (e.g. after domain rename).
- */
-export const verifyDataProductsCount = async (
-  page: Page,
-  expectedCount: number,
-  options?: { apiContext: APIRequestContext; domainFqn: string }
-) => {
-  if (options) {
-    const { apiContext, domainFqn } = options;
-    const queryFilter = JSON.stringify({
-      query: {
-        bool: {
-          must: [
-            {
-              bool: {
-                should: [
-                  { term: { 'domains.fullyQualifiedName': domainFqn } },
-                  {
-                    prefix: {
-                      'domains.fullyQualifiedName': `${domainFqn}.`,
-                    },
-                  },
-                ],
-              },
-            },
-          ],
-        },
-      },
-    });
-    const searchUrl = `/api/v1/search/query?q=&index=data_product_search_index&from=0&size=0&deleted=false&query_filter=${encodeURIComponent(
-      queryFilter
-    )}`;
-
-    await expect
-      .poll(
-        async () => {
-          const response = await apiContext.get(searchUrl);
-
-          if (!response.ok()) {
-            return -1;
-          }
-
-          const data = await response.json();
-
-          return data.hits?.total?.value ?? 0;
-        },
-        {
-          message: `Wait for data product search index to show ${expectedCount} results for domain "${domainFqn}"`,
-          timeout: 120_000,
-          intervals: [2_000, 3_000, 5_000],
-        }
-      )
-      .toEqual(expectedCount);
-  }
-
-  await page.getByTestId('data_products').click();
-  await waitForAllLoadersToDisappear(page);
-
-  const dataProductCountElement = page
-    .getByTestId('data_products')
-    .getByTestId('count');
-
-  await expect(dataProductCountElement).toHaveText(String(expectedCount));
-};
-
-/**
- * Navigates to a subdomain from the current domain/subdomain page.
- * Clicks on the Sub Domains tab and then clicks on the specified subdomain.
- */
-export const navigateToSubDomain = async (
-  page: Page,
-  subDomainData: { name: string }
-) => {
-  await page.getByTestId('subdomains').getByText('Sub Domains').click();
-  await waitForAllLoadersToDisappear(page);
-
-  await Promise.all([
-    page.getByTestId(subDomainData.name).click(),
-    page.waitForResponse('/api/v1/domains/name/*'),
-  ]);
-};
-
-/**
- * Navigates to the Input/Output Ports tab on a data product page.
- */
-export const navigateToPortsTab = async (page: Page) => {
-  await waitForAllLoadersToDisappear(page);
-
-  const portsTab = page.getByTestId('input_output_ports');
-  await portsTab.waitFor({ state: 'visible' });
-
-  // Already on the ports tab: clicking the active tab is a no-op that fires no
-  // /portsView request — waiting on that response would hang until the test
-  // timeout. The selected tab exposes `aria-selected` via its `role="tab"`.
-  const isActive = await page
-    .getByRole('tab', { selected: true })
-    .getByTestId('input_output_ports')
-    .isVisible();
-
-  if (isActive) {
-    await waitForAllLoadersToDisappear(page);
-
-    return;
-  }
-
-  const portsViewResponse = page.waitForResponse((response) =>
-    response.url().includes('/portsView')
-  );
-  await portsTab.click();
-  await portsViewResponse;
-  await waitForAllLoadersToDisappear(page);
-};
-
-/**
- * Waits for a port row to appear in the ports list, reloading if it does not.
- *
- * The ports endpoint sources its rows and its total from two separate queries
- * and drops records whose entity cannot be resolved without adjusting the
- * total, so it can answer with no rows next to a non-zero total. The list
- * fetches only on mount, so that empty result is held until the component
- * remounts — waiting alone can never recover, but a reload can.
- */
-export const waitForPortRow = async (page: Page, portId: string) => {
-  const portRow = page.getByTestId(`port-actions-${portId}`);
-
-  await expect
-    .poll(
-      async () => {
-        if (await portRow.isVisible()) {
-          return true;
-        }
-
-        await page.reload({ waitUntil: 'domcontentloaded' });
-        await waitForAllLoadersToDisappear(page);
-
-        if (!(await page.getByTestId('input-output-ports-tab').isVisible())) {
-          await navigateToPortsTab(page);
-        }
-
-        return portRow.isVisible();
-      },
-      { timeout: 60_000, intervals: [2_000, 5_000, 10_000] }
-    )
-    .toBe(true);
-};
-
-/**
- * Expands the lineage section in the InputOutputPortsTab.
- * No-op when the section is already expanded.
- */
-export const expandLineageSection = async (page: Page) => {
-  const header = page.getByTestId('toggle-lineage-collapse');
-  await header.waitFor({ state: 'visible' });
-
-  // The header is a toggle, so clicking it while the section is already
-  // expanded collapses it — and no /portsView request follows, which left the
-  // response wait below hanging until the test timeout.
-  const alreadyExpanded =
-    (await header.getAttribute('aria-expanded')) === 'true';
-
-  if (!alreadyExpanded) {
-    // Match only the lineage fetch. The port-count probe hits the same
-    // /portsView endpoint but always carries pagination params, so matching on
-    // '/portsView' alone can resolve against the counts response while the
-    // lineage request is still in flight.
-    const lineageResponse = page.waitForResponse(
-      (response) =>
-        response.url().includes('/portsView') &&
-        !response.url().includes('inputLimit=')
-    );
-
-    await header.click();
-    await lineageResponse;
-  }
-
-  await waitForAllLoadersToDisappear(page);
-
-  // Settle on the rendered end state. A loader count alone can pass vacuously
-  // when React has not yet mounted the loader, letting callers act on a panel
-  // that is still loading.
-  await page
-    .getByTestId('ports-lineage-view')
-    .or(page.locator('.ports-lineage-view-empty'))
-    .first()
-    .waitFor({ state: 'visible' });
-};
-
-/**
- * Expands the lineage section and waits for the populated lineage graph to
- * render, reloading if it does not.
- *
- * `PortsLineageView` decides between the graph and the empty placeholder from
- * the lineage /portsView response's port arrays, and it builds nodes only on
- * mount. That endpoint sources rows and total from two separate queries and
- * drops records whose entity cannot be resolved without adjusting the total,
- * so it can answer with empty port arrays next to a non-zero total. When it
- * does, the component paints the empty placeholder (`.ports-lineage-view-empty`,
- * which has no `toggle-fullscreen-btn`) and holds it until the component
- * remounts — so waiting alone can never recover, but a reload can. Use this in
- * tests that assert on or interact with the graph itself.
- */
-export const waitForLineageGraph = async (page: Page) => {
-  const lineageView = page.getByTestId('ports-lineage-view');
-
-  await expect
-    .poll(
-      async () => {
-        await expandLineageSection(page);
-
-        if (await lineageView.isVisible()) {
-          return true;
-        }
-
-        await page.reload({ waitUntil: 'domcontentloaded' });
-        await waitForAllLoadersToDisappear(page);
-
-        if (!(await page.getByTestId('input-output-ports-tab').isVisible())) {
-          await navigateToPortsTab(page);
-        }
-
-        return false;
-      },
-      { timeout: 60_000, intervals: [2_000, 5_000, 10_000] }
-    )
-    .toBe(true);
-};
-
-/**
- * Verifies the port counts displayed in the InputOutputPortsTab.
- */
-export const verifyPortCounts = async (
-  page: Page,
-  expectedInputCount: number,
-  expectedOutputCount: number
-) => {
-  const portsTab = page.getByTestId('input-output-ports-tab');
-  const inputPortCount = portsTab.getByTestId('input-port-count');
-  const outputPortCount = portsTab.getByTestId('output-port-count');
-
-  await expect
-    .poll(
-      async () => {
-        await waitForAllLoadersToDisappear(page);
-        const [inputCountText, outputCountText] = await Promise.all([
-          inputPortCount.textContent(),
-          outputPortCount.textContent(),
-        ]);
-
-        return {
-          hasInputCount:
-            inputCountText?.includes(`(${expectedInputCount})`) ?? false,
-          hasOutputCount:
-            outputCountText?.includes(`(${expectedOutputCount})`) ?? false,
-        };
-      },
-      {
-        timeout: ACTION_TIMEOUT,
-      }
-    )
-    .toEqual({
-      hasInputCount: true,
-      hasOutputCount: true,
-    });
-};
-
-// The modal runs an unfiltered search as it opens. Waiting on any search can
-// resolve on that one, and the typed search then re-renders the cards under the
-// checkbox click, which lands on a card's service link instead.
-const isPortAssetSearch = (query: string) => (res: Response) =>
-  res.request().method() === 'GET' &&
-  new URL(res.url()).pathname.endsWith('/api/v1/search/query') &&
-  new URL(res.url()).searchParams.get('q') === query;
-
-/**
- * Adds an input port to a data product via UI.
- */
-export const addInputPortToDataProduct = async (
-  page: Page,
-  asset: EntityClass
-) => {
-  const name = get(asset, 'entityResponseData.name');
-  const fqn = get(asset, 'entityResponseData.fullyQualifiedName');
-  const displayName =
-    get(asset, 'entityResponseData.displayName') ?? name ?? '';
-
-  await expect(page.getByTestId('add-input-port-button')).toBeEnabled({
-    timeout: 10000,
-  });
-
-  await page.getByTestId('add-input-port-button').click();
-
-  await page.getByTestId('asset-selection-modal').waitFor({
-    state: 'visible',
-  });
-
-  const searchBar = page
-    .getByTestId('asset-selection-modal')
-    .getByTestId('searchbar');
-
-  const searchRes = page.waitForResponse(isPortAssetSearch(displayName));
-  await searchBar.fill(displayName);
-  await searchRes;
-
-  await page
-    .locator(`[data-testid="table-data-card_${fqn}"]`)
-    .getByTestId('asset-checkbox')
-    .click();
-
-  const addRes = page.waitForResponse(
-    (res) =>
-      res.url().includes('/inputPorts/add') && res.request().method() === 'PUT'
-  );
-  await page.getByTestId('save-btn').click();
-  await addRes;
-};
-
-/**
- * Adds an output port to a data product via UI.
- */
-export const addOutputPortToDataProduct = async (
-  page: Page,
-  asset: EntityClass
-) => {
-  const name = get(asset, 'entityResponseData.name');
-  const fqn = get(asset, 'entityResponseData.fullyQualifiedName');
-  const displayName =
-    get(asset, 'entityResponseData.displayName') ?? name ?? '';
-
-  await expect(page.getByTestId('add-output-port-button')).toBeEnabled({
-    timeout: 10000,
-  });
-
-  await page.getByTestId('add-output-port-button').click();
-
-  await page.getByTestId('asset-selection-modal').waitFor({
-    state: 'visible',
-  });
-
-  const searchBar = page
-    .getByTestId('asset-selection-modal')
-    .getByTestId('searchbar');
-
-  const searchRes = page.waitForResponse(isPortAssetSearch(displayName));
-  await searchBar.fill(displayName);
-  await searchRes;
-
-  await page
-    .locator(`[data-testid="table-data-card_${fqn}"]`)
-    .getByTestId('asset-checkbox')
-    .click();
-
-  const addRes = page.waitForResponse(
-    (res) =>
-      res.url().includes('/outputPorts/add') && res.request().method() === 'PUT'
-  );
-  await page.getByTestId('save-btn').click();
-  await addRes;
 };
 
 /**
@@ -2466,44 +1569,6 @@ export const verifyEndOfDescriptionReachable = async (
   await expect(lateContent).toBeInViewport();
 };
 
-export const openDataProductDrawer = async (page: Page, domain: Domain) => {
-  await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-  await page.getByTestId('add-entity-button').click();
-  await expect(page.getByTestId('form-heading')).toContainText(
-    'Add Data Product'
-  );
-
-  await page.getByTestId('name').locator('input').fill(`test-dp-${Date.now()}`);
-
-  const descriptionEditor = page
-    .locator('.add-domain-form-description')
-    .locator('[contenteditable="true"]');
-  await descriptionEditor.waitFor({ state: 'visible', timeout: 10000 });
-  await descriptionEditor.click();
-  await page.keyboard.type('Test data product description');
-
-  const domainContainer = page.getByTestId('domain-select');
-  await domainContainer.scrollIntoViewIfNeeded();
-  await domainContainer.waitFor({ state: 'visible' });
-  const domainInput = domainContainer.getByRole('combobox');
-  await domainInput.click();
-
-  const searchDomain = page.waitForResponse(
-    /\/api\/v1\/search\/query\?q=.*index=domain.*/
-  );
-  await domainInput.fill(domain.data.displayName);
-  await searchDomain;
-
-  const domainOption = page.getByText(domain.data.displayName);
-  await domainOption.waitFor({ state: 'visible', timeout: 5000 });
-  await domainOption.click();
-
-  // Wait for the DomainSelectableList Popover overlay to close before returning.
-  await page
-    .locator('.domain-select-popover')
-    .waitFor({ state: 'hidden', timeout: 5000 });
-};
-
 const parseRequestBody = (postData: string | null | undefined) => {
   if (!postData) {
     return {};
@@ -2586,4 +1651,42 @@ export const addAssetToDomainViaApi = async (
   }
 
   return response.json();
+};
+
+export const openDataProductDrawer = async (page: Page, domain: Domain) => {
+  await sidebarClick(page, SidebarItem.DATA_PRODUCT);
+  await page.getByTestId('add-entity-button').click();
+  await expect(page.getByTestId('form-heading')).toContainText(
+    'Add Data Product'
+  );
+
+  await page.getByTestId('name').locator('input').fill(`test-dp-${Date.now()}`);
+
+  const descriptionEditor = page
+    .locator('.add-domain-form-description')
+    .locator('[contenteditable="true"]');
+  await descriptionEditor.waitFor({ state: 'visible', timeout: 10000 });
+  await descriptionEditor.click();
+  await page.keyboard.type('Test data product description');
+
+  const domainContainer = page.getByTestId('domain-select');
+  await domainContainer.scrollIntoViewIfNeeded();
+  await domainContainer.waitFor({ state: 'visible' });
+  const domainInput = domainContainer.getByRole('combobox');
+  await domainInput.click();
+
+  const searchDomain = page.waitForResponse(
+    /\/api\/v1\/search\/query\?q=.*index=domain.*/
+  );
+  await domainInput.fill(domain.data.displayName);
+  await searchDomain;
+
+  const domainOption = page.getByText(domain.data.displayName);
+  await domainOption.waitFor({ state: 'visible', timeout: 5000 });
+  await domainOption.click();
+
+  // Wait for the DomainSelectableList Popover overlay to close before returning.
+  await page
+    .locator('.domain-select-popover')
+    .waitFor({ state: 'hidden', timeout: 5000 });
 };

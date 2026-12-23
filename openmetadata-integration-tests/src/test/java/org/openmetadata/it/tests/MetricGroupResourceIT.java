@@ -1376,11 +1376,7 @@ public class MetricGroupResourceIT {
 
   private static void assertForbidden(Runnable request) {
     OpenMetadataException exception = assertThrows(OpenMetadataException.class, request::run);
-    int statusCode = exception.getStatusCode();
-    if (statusCode < 0 && exception.getCause() instanceof OpenMetadataException cause) {
-      statusCode = cause.getStatusCode();
-    }
-    assertEquals(Response.Status.FORBIDDEN.getStatusCode(), statusCode);
+    assertEquals(Response.Status.FORBIDDEN.getStatusCode(), exception.getStatusCode());
   }
 
   private static void assertSubtreeGroup(Metric root, Metric child, MetricGroup group) {

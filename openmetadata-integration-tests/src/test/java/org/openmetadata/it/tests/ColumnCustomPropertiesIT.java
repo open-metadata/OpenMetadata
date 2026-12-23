@@ -17,6 +17,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
+import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -24,14 +26,20 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.BulkApi;
+import org.openmetadata.it.util.CustomPropertyValueContract;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.UriTestUtils;
 import org.openmetadata.schema.api.data.CreateDashboardDataModel;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.data.UpdateColumn;
@@ -61,7 +69,10 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.TypeRegistry;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.ReferenceRow;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.slf4j.Logger;
@@ -87,6 +98,7 @@ public class ColumnCustomPropertiesIT {
   private static final Logger LOG = LoggerFactory.getLogger(ColumnCustomPropertiesIT.class);
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
   private static final String TABLE_COLUMN = "tableColumn";
+  private static final String TABLES = "table_entity";
   private static final String DASHBOARD_DATA_MODEL_COLUMN = "dashboardDataModelColumn";
   private static final String DEEP_EXTENSION_VALUE = "deep-inline-value";
 
@@ -1132,6 +1144,60 @@ public class ColumnCustomPropertiesIT {
     }
   }
 
+  /**
+   * All 16 property types through the columns API: define on {@code tableColumn}, set, replace and
+   * clear the value with {@code PUT /v1/columns/name/{fqn}}, then delete the definition.
+   */
+  @Test
+  void test_tableColumn_allPropertyTypes_crudViaColumnsApi(final TestNamespace ns) {
+    final Table table = createTestTable(ns);
+    final String columnPath =
+        "/v1/columns/name/"
+            + UriTestUtils.encodeURIComponent(table.getColumns().getFirst().getFullyQualifiedName())
+            + "?entityType=table";
+    final SharedEntities shared = SharedEntities.get();
+    CustomPropertyValueContract.exercise(
+        SdkClients.adminClient(),
+        TABLE_COLUMN,
+        "cp" + ns.uniqueShortId(),
+        CustomPropertyValueContract.variants(shared.USER1_REF, shared.USER2_REF),
+        new ColumnExtensionTarget(columnPath));
+  }
+
+  /** Reads a column's extension and writes it whole with the columns API, as the UI does. */
+  private record ColumnExtensionTarget(String columnPath)
+      implements CustomPropertyValueContract.ValueTarget {
+    @Override
+    public JsonNode extension() {
+      final String json =
+          SdkClients.adminClient()
+              .getHttpClient()
+              .executeForString(HttpMethod.GET, columnPath + "&fields=extension", null);
+      return JsonUtils.readTree(json).path("extension");
+    }
+
+    @Override
+    public void setValue(final String propertyName, final Object value) {
+      write(
+          CustomPropertyValueContract.withChange(
+              extension(), extension -> extension.put(propertyName, value)));
+    }
+
+    @Override
+    public void removeValue(final String propertyName) {
+      write(
+          CustomPropertyValueContract.withChange(
+              extension(), extension -> extension.remove(propertyName)));
+    }
+
+    private void write(final Map<String, Object> extension) {
+      SdkClients.adminClient()
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.PUT, columnPath, new UpdateColumn().withExtension(extension));
+    }
+  }
+
   @Test
   void test_tableColumn_clearCustomProperties(TestNamespace ns) throws Exception {
     String propName = ns.prefix("clearProp");
@@ -1610,6 +1676,54 @@ public class ColumnCustomPropertiesIT {
     }
   }
 
+  /**
+   * Checks the stored rows straight after the removal: re-adding the column in the same session is
+   * consolidated against the version that still had it, which would hide a leftover row.
+   */
+  @Test
+  void test_tableColumn_removedStructColumnDropsNestedValues(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String refProp = addTeamReferenceProperty(client, TABLE_COLUMN, ns, ENTITY_REFERENCE_LIST_TYPE);
+    String textProp = ns.prefix("label");
+    addCustomPropertyToColumnType(client, TABLE_COLUMN, textProp, STRING_TYPE, null);
+    try {
+      Team team = createTeam(client, ns.prefix("held"));
+      Column leaf =
+          new Column()
+              .withName("leaf")
+              .withDataType(ColumnDataType.VARCHAR)
+              .withDataLength(32)
+              .withExtension(Map.of(refProp, List.of(teamRef(team)), textProp, "pii"));
+      DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+      DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+      Table table =
+          Tables.create()
+              .name(ns.prefix("droppedStructTable"))
+              .inSchema(schema.getFullyQualifiedName())
+              .withColumns(
+                  List.of(
+                      new Column().withName("id").withDataType(ColumnDataType.INT),
+                      structColumn("outer", leaf)))
+              .execute();
+      String leafKey = FullyQualifiedName.buildHash(table.getFullyQualifiedName() + ".outer.leaf");
+      assertNotNull(
+          Entity.getCollectionDAO().entityExtensionDAO().getExtension(table.getId(), leafKey));
+      assertEquals(1, referenceRowsTo(team.getId()).size());
+
+      Table current = tableWith(client, table, "columns");
+      current.setColumns(
+          current.getColumns().stream().filter(c -> !"outer".equals(c.getName())).toList());
+      client.tables().update(table.getId().toString(), current);
+
+      assertNull(
+          Entity.getCollectionDAO().entityExtensionDAO().getExtension(table.getId(), leafKey));
+      assertTrue(referenceRowsTo(team.getId()).isEmpty());
+    } finally {
+      removeColumnTypeProperty(client, TABLE_COLUMN, refProp);
+      removeColumnTypeProperty(client, TABLE_COLUMN, textProp);
+    }
+  }
+
   @Test
   void test_dataModelColumn_referenceList_hardDeletedTargetIsRemoved(TestNamespace ns)
       throws Exception {
@@ -1687,12 +1801,11 @@ public class ColumnCustomPropertiesIT {
 
   /**
    * Column values stored the pre-2.1 way, in the column's entity_extension row and the inline copy,
-   * move to their rows on upgrade; a reference to a target that is already gone is dropped.
+   * move to their rows on upgrade; a reference to a target that is already gone is dropped. The
+   * step runs on a scratch copy of the table's row with the legacy value; the rows it writes go
+   * back to the server, which serves them.
    */
   @Test
-  @ResourceLock(
-      value = SharedResourceLocks.CUSTOM_PROPERTY_REFERENCE_MIGRATION,
-      mode = ResourceAccessMode.READ_WRITE)
   void test_tableColumn_migrationMovesLegacyValueAndDropsDeadTarget(TestNamespace ns)
       throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -1702,24 +1815,34 @@ public class ColumnCustomPropertiesIT {
       Team first = createTeam(client, ns.prefix("first"));
       Team second = createTeam(client, ns.prefix("second"));
       Table table = createTestTable(ns);
-      writeLegacyValue(
-          table, "id", Map.of(propName, List.of(teamRef(first), teamRef(second))), true);
       client.teams().delete(first.getId().toString(), HARD_DELETE);
 
-      TypeResourceIT.runReferenceMigration();
+      ScratchDatabase.withDatabase(
+          handle -> {
+            CollectionDAO scratch = migrationTables(handle, table, propName);
+            writeLegacyValue(
+                scratch,
+                table,
+                "id",
+                Map.of(propName, List.of(teamRef(first), teamRef(second))),
+                true);
 
-      assertEquals(
-          List.of(second.getId().toString()),
-          columnReferenceIds(tableWith(client, table, "columns,extension"), "id", propName));
-      assertTrue(inlineReferenceIds(table, "id", propName).isEmpty());
-      assertNull(
-          Entity.getCollectionDAO()
-              .entityExtensionDAO()
-              .getExtension(
-                  table.getId(),
-                  FullyQualifiedName.buildHash(table.getFullyQualifiedName() + ".id")));
-      assertNoReferencesTo(first.getId());
-      assertEquals(1, referenceRowsTo(second.getId()).size());
+            TypeResourceIT.runReferenceMigration(handle);
+
+            assertTrue(inlineReferenceIds(scratch, table, "id", propName).isEmpty());
+            assertNull(
+                scratch
+                    .entityExtensionDAO()
+                    .getExtension(
+                        table.getId(),
+                        FullyQualifiedName.buildHash(table.getFullyQualifiedName() + ".id")));
+            assertTrue(referenceRowsTo(scratch, first.getId()).isEmpty());
+            assertEquals(1, referenceRowsTo(scratch, second.getId()).size());
+            writeBack(scratch, table);
+            assertEquals(
+                List.of(second.getId().toString()),
+                columnReferenceIds(tableWith(client, table, "columns,extension"), "id", propName));
+          });
     } finally {
       removeColumnTypeProperty(client, TABLE_COLUMN, propName);
     }
@@ -1727,9 +1850,6 @@ public class ColumnCustomPropertiesIT {
 
   /** A property the migration cannot convert stays in place without holding back the others. */
   @Test
-  @ResourceLock(
-      value = SharedResourceLocks.CUSTOM_PROPERTY_REFERENCE_MIGRATION,
-      mode = ResourceAccessMode.READ_WRITE)
   void test_tableColumn_migrationMovesConvertiblePropertiesNextToAnUnknownOne(TestNamespace ns)
       throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -1745,17 +1865,26 @@ public class ColumnCustomPropertiesIT {
       Table table = createTestTable(ns);
       Map<String, Object> unknown =
           Map.of("id", UUID.randomUUID().toString(), "type", "noSuchEntityType");
-      writeLegacyValue(
-          table, "id", Map.of(movedProp, List.of(teamRef(team)), keptProp, List.of(unknown)), true);
 
-      TypeResourceIT.runReferenceMigration();
+      ScratchDatabase.withDatabase(
+          handle -> {
+            CollectionDAO scratch = migrationTables(handle, table, movedProp, keptProp);
+            writeLegacyValue(
+                scratch,
+                table,
+                "id",
+                Map.of(movedProp, List.of(teamRef(team)), keptProp, List.of(unknown)),
+                true);
 
-      assertEquals(1, referenceRowsTo(team.getId()).size());
-      Table stored = Entity.getCollectionDAO().tableDAO().findEntityById(table.getId());
-      JsonNode inline =
-          JsonUtils.valueToTree(columnNamed(stored.getColumns(), "id").getExtension());
-      assertTrue(inline.has(keptProp), "the unconvertible property stays in place");
-      assertFalse(inline.has(movedProp), "the convertible property moved");
+            TypeResourceIT.runReferenceMigration(handle);
+
+            assertEquals(1, referenceRowsTo(scratch, team.getId()).size());
+            Table stored = scratch.tableDAO().findEntityById(table.getId());
+            JsonNode inline =
+                JsonUtils.valueToTree(columnNamed(stored.getColumns(), "id").getExtension());
+            assertTrue(inline.has(keptProp), "the unconvertible property stays in place");
+            assertFalse(inline.has(movedProp), "the convertible property moved");
+          });
     } finally {
       removeColumnTypeProperty(client, TABLE_COLUMN, movedProp);
       removeColumnTypeProperty(client, TABLE_COLUMN, keptProp);
@@ -1764,9 +1893,6 @@ public class ColumnCustomPropertiesIT {
 
   /** Column values stored by name only get their ids completed when the migration moves them. */
   @Test
-  @ResourceLock(
-      value = SharedResourceLocks.CUSTOM_PROPERTY_REFERENCE_MIGRATION,
-      mode = ResourceAccessMode.READ_WRITE)
   void test_tableColumn_migrationCompletesNameOnlyValues(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     String propName =
@@ -1775,19 +1901,29 @@ public class ColumnCustomPropertiesIT {
       Team first = createTeam(client, ns.prefix("first"));
       Team second = createTeam(client, ns.prefix("second"));
       Table table = createTestTable(ns);
-      writeLegacyValue(
-          table, "id", Map.of(propName, List.of(nameOnly(first), nameOnly(second))), true);
 
-      TypeResourceIT.runReferenceMigration();
+      ScratchDatabase.withDatabase(
+          handle -> {
+            CollectionDAO scratch = migrationTables(handle, table, propName);
+            writeLegacyValue(
+                scratch,
+                table,
+                "id",
+                Map.of(propName, List.of(nameOnly(first), nameOnly(second))),
+                true);
 
-      assertEquals(
-          List.of(first.getId().toString(), second.getId().toString()),
-          columnReferenceIds(tableWith(client, table, "columns,extension"), "id", propName));
-      assertTrue(inlineReferenceIds(table, "id", propName).isEmpty());
-      assertEquals(1, referenceRowsTo(first.getId()).size());
+            TypeResourceIT.runReferenceMigration(handle);
 
-      TypeResourceIT.runReferenceMigration();
-      assertEquals(1, referenceRowsTo(first.getId()).size());
+            assertTrue(inlineReferenceIds(scratch, table, "id", propName).isEmpty());
+            assertEquals(1, referenceRowsTo(scratch, first.getId()).size());
+            writeBack(scratch, table);
+            assertEquals(
+                List.of(first.getId().toString(), second.getId().toString()),
+                columnReferenceIds(tableWith(client, table, "columns,extension"), "id", propName));
+
+            TypeResourceIT.runReferenceMigration(handle);
+            assertEquals(1, referenceRowsTo(scratch, first.getId()).size());
+          });
     } finally {
       removeColumnTypeProperty(client, TABLE_COLUMN, propName);
     }
@@ -2215,34 +2351,66 @@ public class ColumnCustomPropertiesIT {
   }
 
   /**
+   * The step's tables on a scratch database: the definitions of the given column properties and a
+   * copy of {@code table}'s row, with no reference rows.
+   */
+  private static CollectionDAO migrationTables(Handle handle, Table table, String... properties) {
+    CollectionDAO scratch =
+        TypeResourceIT.referenceMigrationTables(
+            handle,
+            Stream.of(properties)
+                .map(property -> TypeRegistry.getCustomPropertyFQN(TABLE_COLUMN, property))
+                .toArray(String[]::new));
+    ScratchTables.create(handle, TABLES);
+    ScratchTables.copyRows(handle, TABLES, "id", List.of(table.getId().toString()));
+    return scratch;
+  }
+
+  // R2a interim: the server serves the migrated column only once its row and references are
+  // written back. Every value these tests write back moves, so no side row is left to copy.
+  private static void writeBack(CollectionDAO scratch, Table table) {
+    String holder = table.getId().toString();
+    String json = scratch.tableDAO().findById(TABLES, table.getId(), "");
+    List<ReferenceRow> rows = scratch.customPropertyReferenceDAO().findColumnLevel(List.of(holder));
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle -> {
+              CollectionDAO server = handle.attach(CollectionDAO.class);
+              server.tableDAO().update(table.getId(), table.getFullyQualifiedName(), json);
+              server.customPropertyReferenceDAO().deleteByHolders(List.of(holder));
+              server.customPropertyReferenceDAO().insertMany(rows);
+            });
+    EntityRepository.invalidateCacheForEntity(
+        Entity.TABLE, table.getId(), table.getFullyQualifiedName());
+  }
+
+  /**
    * Stores a column value the pre-2.1 way: inline in the table row and, when {@code sideRow}, in the
-   * column's entity_extension row, with no reference rows.
+   * column's entity_extension row.
    */
   private static void writeLegacyValue(
-      Table table, String columnName, Map<String, Object> extension, boolean sideRow) {
+      CollectionDAO dao,
+      Table table,
+      String columnName,
+      Map<String, Object> extension,
+      boolean sideRow) {
     String columnFqn = table.getFullyQualifiedName() + "." + columnName;
-    Entity.getCollectionDAO()
-        .customPropertyReferenceDAO()
-        .deleteByHolders(List.of(table.getId().toString()));
     if (sideRow) {
-      Entity.getCollectionDAO()
-          .entityExtensionDAO()
+      dao.entityExtensionDAO()
           .insert(
               table.getId(),
               FullyQualifiedName.buildHash(columnFqn),
               TableRepository.COLUMN_EXTENSION_JSON_SCHEMA,
               JsonUtils.pojoToJson(extension));
     }
-    String json = Entity.getCollectionDAO().tableDAO().findById("table_entity", table.getId(), "");
+    String json = dao.tableDAO().findById(TABLES, table.getId(), "");
     ObjectNode row = (ObjectNode) JsonUtils.readTree(json);
     for (JsonNode column : row.get("columns")) {
       if (columnName.equals(column.path("name").asText())) {
         ((ObjectNode) column).set("extension", JsonUtils.valueToTree(extension));
       }
     }
-    Entity.getCollectionDAO()
-        .tableDAO()
-        .update(table.getId(), table.getFullyQualifiedName(), row.toString());
+    dao.tableDAO().update(table.getId(), table.getFullyQualifiedName(), row.toString());
   }
 
   private Table createTableWithColumnReferences(
@@ -2334,8 +2502,9 @@ public class ColumnCustomPropertiesIT {
   }
 
   /** The copy inside the table's own JSON row, which reads without the extension field serve. */
-  private static List<String> inlineReferenceIds(Table table, String columnName, String propName) {
-    Table stored = Entity.getCollectionDAO().tableDAO().findEntityById(table.getId());
+  private static List<String> inlineReferenceIds(
+      CollectionDAO dao, Table table, String columnName, String propName) {
+    Table stored = dao.tableDAO().findEntityById(table.getId());
     return referenceIdsOf(columnNamed(stored.getColumns(), columnName), propName);
   }
 
@@ -2344,9 +2513,11 @@ public class ColumnCustomPropertiesIT {
   }
 
   private static List<ReferenceRow> referenceRowsTo(UUID target) {
-    return Entity.getCollectionDAO()
-        .customPropertyReferenceDAO()
-        .findByTargets(List.of(target.toString()));
+    return referenceRowsTo(Entity.getCollectionDAO(), target);
+  }
+
+  private static List<ReferenceRow> referenceRowsTo(CollectionDAO dao, UUID target) {
+    return dao.customPropertyReferenceDAO().findByTargets(List.of(target.toString()));
   }
 
   private Column updateColumn(

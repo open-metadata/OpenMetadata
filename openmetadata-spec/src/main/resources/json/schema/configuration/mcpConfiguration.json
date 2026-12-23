@@ -27,12 +27,12 @@
       "default": "/api/v1/mcp"
     },
     "originValidationEnabled": {
-      "description": "Enable or disable origin validation for requests",
+      "description": "Deprecated and ignored. Every MCP request that carries an Origin header is checked against allowedOrigins and the server's own origin.",
       "type": "boolean",
       "default": false
     },
     "originHeaderUri": {
-      "description": "Expected origin header URI for validation",
+      "description": "Deprecated and ignored. Add the origin to allowedOrigins instead.",
       "type": "string",
       "default": "http://localhost"
     },
@@ -41,7 +41,8 @@
       "type": "string"
     },
     "allowedOrigins": {
-      "description": "List of allowed origins for CORS on OAuth endpoints. Use specific origins for production security. Wildcard (*) is NOT recommended.",
+      "description": "Browser origins allowed to call the MCP server, matched exactly (for example https://app.example.com). They get CORS headers, and a request to /mcp from any other origin is refused with 403. The server's own origin is always allowed, and an entry of * lets any origin through that check. Requests without an Origin header, from desktop and server-side clients, are not affected.",
+      "$comment": "ADR:2026-12-15-mcp-refuses-requests-from-unlisted-origins",
       "type": "array",
       "items": {
         "type": "string"
@@ -53,14 +54,21 @@
       ]
     },
     "connectTimeout": {
-      "description": "HTTP connection timeout in milliseconds for SSO provider metadata fetching. Default: 30000ms (30 seconds)",
-      "type": "integer",
-      "default": 30000
+      "description": "[DEPRECATED: ignored, to be removed in a later release] Calls to the SSO identity provider use fixed timeouts: 5000 ms to connect and 5000 ms to read.",
+      "$comment": "No default, so a 2.2 save does not write it back; kept so a row a 2.1 server writes during a rolling upgrade still loads. ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts",
+      "type": "integer"
     },
     "readTimeout": {
-      "description": "HTTP read timeout in milliseconds for SSO provider metadata fetching. Default: 30000ms (30 seconds)",
+      "description": "[DEPRECATED: ignored, to be removed in a later release] Calls to the SSO identity provider use fixed timeouts: 5000 ms to connect and 5000 ms to read.",
+      "$comment": "No default, so a 2.2 save does not write it back; kept so a row a 2.1 server writes during a rolling upgrade still loads. ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts",
+      "type": "integer"
+    },
+    "toolCallsPerMinute": {
+      "description": "Most MCP tool calls one user can make in a minute on one server. A call over the limit gets a tool error that says when to retry. Set 0 for no limit. Each server counts its own calls. A change applies right away, on each server as it reloads the setting.",
+      "$comment": "ADR:2026-12-15-mcp-limits-tool-calls-per-user",
       "type": "integer",
-      "default": 30000
+      "minimum": 0,
+      "default": 120
     },
     "maxResponseChars": {
       "description": "Largest MCP tool response, in characters. Tools return fewer items to stay under it, so it bounds how much of the MCP client's context one call can use. A saved change applies right away on the server that handled the save; other servers in a cluster pick it up on restart.",
@@ -82,6 +90,21 @@
       },
       "uniqueItems": true,
       "default": []
+    },
+    "offeredTools": {
+      "description": "Allowlist of MCP tool names this server offers. An empty list offers every registered tool. Disabled tools and read-only mode still apply. Distributions may define additional values.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true,
+      "default": []
+    },
+    "extensions": {
+      "description": "Distribution-specific MCP settings ignored by OpenMetadata.",
+      "type": "object",
+      "existingJavaType": "java.util.Map<java.lang.String, java.lang.Object>",
+      "additionalProperties": true
     },
     "dynamicClientRegistrationEnabled": {
       "description": "Allow anonymous OAuth client registration. Disabling it stops new registrations but preserves existing clients and grants.",

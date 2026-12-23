@@ -35,12 +35,14 @@ public final class RelationshipTypeResolver {
     this.relationshipTypeDAO = relationshipTypeDAO;
   }
 
+  /** By name, quoted as a type's FQN is, so a name holding a dot is one segment, not two. */
   public RelationshipType require(final String name) {
+    final String fqn = FullyQualifiedName.quoteName(name);
     final RelationshipType relationshipType;
     try {
-      relationshipType = named(relationshipTypeDAO.findEntityByName(name, Include.NON_DELETED));
+      relationshipType = named(relationshipTypeDAO.findEntityByName(fqn, Include.NON_DELETED));
     } catch (EntityNotFoundException exception) {
-      throw unavailable(name, () -> relationshipTypeDAO.findEntityByName(name, Include.ALL));
+      throw unavailable(name, () -> relationshipTypeDAO.findEntityByName(fqn, Include.ALL));
     }
     return relationshipType;
   }

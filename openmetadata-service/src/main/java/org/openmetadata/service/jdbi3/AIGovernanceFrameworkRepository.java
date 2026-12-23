@@ -28,8 +28,11 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.resources.ai.AIGovernanceAssetReader;
 import org.openmetadata.service.resources.ai.AIGovernanceFrameworkResource;
+import org.openmetadata.service.resources.ai.ComplianceFrameworkResolver;
 import org.openmetadata.service.resources.ai.FrameworkCoverageComputer;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 
@@ -76,7 +79,8 @@ public class AIGovernanceFrameworkRepository extends EntityRepository<AIGovernan
     // Relationships stored as part of the JSON
   }
 
-  public FrameworkCoverageResponse getCoverage(UriInfo uriInfo, AIGovernanceFramework framework) {
+  public FrameworkCoverageResponse getCoverage(
+      UriInfo uriInfo, AIGovernanceFramework framework, final AIGovernanceAssetReader reader) {
     AIFrameworkControlRepository controlRepo = controlRepository();
     ListFilter filter = new ListFilter(Include.NON_DELETED);
     List<AIFrameworkControl> allControls = listControls(uriInfo, controlRepo, "", filter);
@@ -89,7 +93,7 @@ public class AIGovernanceFrameworkRepository extends EntityRepository<AIGovernan
       }
     }
 
-    return FrameworkCoverageComputer.compute(framework, controls);
+    return FrameworkCoverageComputer.compute(framework, controls, reader);
   }
 
   public ForkAIGovernanceFrameworkResponse fork(
@@ -109,7 +113,7 @@ public class AIGovernanceFrameworkRepository extends EntityRepository<AIGovernan
       control.setFramework(created.getEntityReference());
       control.setUpdatedAt(now);
       control.setUpdatedBy(user);
-      controlRepo.create(uriInfo, control, user, null);
+      controlRepo.create(uriInfo, control, user, ImpersonationContext.getImpersonatedBy());
       copiedControls.add(
           new CopiedAIFrameworkControl().withCode(control.getCode()).withName(control.getName()));
     }
@@ -141,6 +145,11 @@ public class AIGovernanceFrameworkRepository extends EntityRepository<AIGovernan
     copy.setForkedFrom(source.getEntityReference());
     copy.setEnabled(false);
     copy.setAssessmentCadence(source.getAssessmentCadence());
+    // Inherit the source's resolved compliance enum so the fork's records are attributed to it (a
+    // fork named <source>_fork could otherwise never match the closed enum stored on compliance
+    // records). Resolving (rather than copying the raw field) also backfills frameworks seeded
+    // before the field existed, whose name resolves via the built-in seed alias map.
+    copy.setComplianceFramework(ComplianceFrameworkResolver.resolve(source));
     copy.setAutoApply(source.getAutoApply());
     copy.setUpdatedAt(System.currentTimeMillis());
     copy.setUpdatedBy(user);
@@ -215,6 +224,13 @@ public class AIGovernanceFrameworkRepository extends EntityRepository<AIGovernan
                   "assessmentCadence",
                   original.getAssessmentCadence(),
                   updated.getAssessmentCadence()));
+      compareAndUpdate(
+          "complianceFramework",
+          () ->
+              recordChange(
+                  "complianceFramework",
+                  original.getComplianceFramework(),
+                  updated.getComplianceFramework()));
       compareAndUpdate(
           "autoApply",
           () -> recordChange("autoApply", original.getAutoApply(), updated.getAutoApply(), true));

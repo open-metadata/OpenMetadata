@@ -78,6 +78,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.SuggestionPayload;
 import org.openmetadata.schema.type.TaskAvailableTransition;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskComment;
@@ -93,7 +94,9 @@ import org.openmetadata.service.context.review.MemoryConflictResolution;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.governance.approval.ChangeRequestReview;
 import org.openmetadata.service.governance.approval.ChangeRequestVisibility;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.OntologyApprovalWorkflow;
+import org.openmetadata.service.governance.workflows.StatusUpdateTasks;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -115,6 +118,7 @@ import org.openmetadata.service.security.policyevaluator.ResourceContextInterfac
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.security.policyevaluator.TaskResourceContext;
 import org.openmetadata.service.tasks.IncidentWorkflowStages;
+import org.openmetadata.service.tasks.TableConstraintSuggestion;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -267,6 +271,9 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
                   "Comma-separated entity UUIDs; matches those entities exactly, excluding descendants")
           @QueryParam("aboutEntityIds")
           String aboutEntityIds,
+      @Parameter(description = "Filter by the FQN of the workflow definition bound to the task")
+          @QueryParam("workflowDefinitionName")
+          String workflowDefinitionName,
       @Parameter(description = "Filter by parent service FQN of the entity the task is about")
           @QueryParam("aboutService")
           String aboutService,
@@ -278,6 +285,12 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
       @Parameter(description = "Filter by user FQN who was mentioned in task comments")
           @QueryParam("mentionedUser")
           String mentionedUser,
+      @Parameter(
+              description =
+                  "Comma-separated suggestion types, for example Description,Tag; matches Suggestion tasks"
+                      + " whose payload carries one of them")
+          @QueryParam("suggestionType")
+          String suggestionType,
       @Parameter(description = TASK_SEARCH_DESCRIPTION) @QueryParam("q") String q,
       @Parameter(description = "Limit the number results", schema = @Schema(type = "integer"))
           @DefaultValue("10")
@@ -295,6 +308,15 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
       @Parameter(description = "Filter by tasks created on or before this timestamp (epoch millis)")
           @QueryParam("endTs")
           Long endTs,
+      @Parameter(
+              description =
+                  "Filter by tasks last updated on or after this timestamp (epoch millis)")
+          @QueryParam("updatedSince")
+          Long updatedSince,
+      @Parameter(
+              description = "Timestamp to sort by: createdAt or updatedAt (defaults to createdAt)")
+          @QueryParam("sortBy")
+          String sortBy,
       @Parameter(
               description = TASK_SORT_ORDER_DESCRIPTION,
               schema =
@@ -315,6 +337,9 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
       filter.addQueryParam("taskStatus", status.value());
     }
     applyTaskTimeRange(filter, startTs, endTs);
+    if (updatedSince != null) {
+      filter.addQueryParam("taskUpdatedSince", updatedSince.toString());
+    }
     if (category != null) {
       filter.addQueryParam("category", category.value());
     }
@@ -346,6 +371,9 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
               .map(UUID::toString)
               .collect(Collectors.joining(",")));
     }
+    if (workflowDefinitionName != null) {
+      filter.addQueryParam("taskWorkflowDefinitionName", workflowDefinitionName);
+    }
     if (aboutService != null) {
       filter.addQueryParam("aboutService", aboutService);
     }
@@ -358,9 +386,14 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     if (mentionedUser != null) {
       filter.addQueryParam("mentionedUser", mentionedUser);
     }
+    if (suggestionType != null) {
+      validateCsvAgainstEnum(
+          "suggestionType", suggestionType, SuggestionPayload.SuggestionType.class);
+      filter.addQueryParam("suggestionType", suggestionType);
+    }
     applyTaskSearch(filter, q);
 
-    TaskListOrder.fromParam(sortOrder).applyTo(filter);
+    TaskListOrder.fromParam(sortOrder).applyTo(filter, sortBy);
     return withoutUnreadableValues(
         securityContext,
         aboutVisibility.retainViewable(
@@ -985,7 +1018,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
           @DefaultValue("non-deleted")
           Include include) {
     Task task = getInternal(uriInfo, securityContext, id, fieldsParam, include);
-    authorizeViewOnAboutEntity(securityContext, aboutOf(id));
+    task = aboutVisibility.readableTask(securityContext, task, aboutOf(id));
     ChangeRequestVisibility.withoutUnreadableValues(authorizer, securityContext, List.of(task));
     return task;
   }
@@ -1019,7 +1052,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
           @DefaultValue("non-deleted")
           Include include) {
     Task task = getByNameInternal(uriInfo, securityContext, taskId, fieldsParam, include);
-    authorizeViewOnAboutEntity(securityContext, aboutOf(task.getId()));
+    task = aboutVisibility.readableTask(securityContext, task, aboutOf(task.getId()));
     ChangeRequestVisibility.withoutUnreadableValues(authorizer, securityContext, List.of(task));
     return task;
   }
@@ -1116,7 +1149,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     Task task = getTask(create, securityContext.getUserPrincipal().getName());
     enforceDomainOnlyPolicyForTask(securityContext, task);
     authorizeCreateTaskOnAboutEntity(securityContext, task);
-    return create(uriInfo, securityContext, task);
+    return StatusUpdateTasks.raising(task, () -> create(uriInfo, securityContext, task));
   }
 
   @PUT
@@ -1148,7 +1181,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     Task task = getTask(create, securityContext.getUserPrincipal().getName());
     enforceDomainOnlyPolicyForTask(securityContext, task);
     authorizeCreateTaskOnAboutEntity(securityContext, task);
-    return createOrUpdate(uriInfo, securityContext, task);
+    return StatusUpdateTasks.raising(task, () -> createOrUpdate(uriInfo, securityContext, task));
   }
 
   /**
@@ -1206,11 +1239,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     return type != null && APPROVAL_TASK_TYPES.contains(type);
   }
 
-  /**
-   * The entity a task is about, read whatever fields the request asked for: a task discloses its
-   * target, so every read of it needs what reading the target needs, its creator and assignees
-   * included (ADR:2026-11-03-read-handlers-authorize-like-the-entity-reads-they-mirror).
-   */
+  /** Authorization needs the recorded target even when the response omits the about field. */
   private EntityReference aboutOf(UUID taskId) {
     return repository
         .get(null, taskId, repository.getFields(TaskRepository.FIELD_ABOUT), Include.ALL, false)
@@ -1416,8 +1445,17 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     rejectStatusChangeToWorkflowDecision(original, patched);
     rejectAvailableTransitionsEditByNonAdmin(original, patched, callerIsAdmin);
     rejectPayloadOrAboutEditAfterOpen(original, patched);
+    StatusUpdateTasks.requireUneditedRequest(original, patched, callerIsAdmin);
     rejectServerOpenedTaskEdit(original, patched);
     rejectWorkflowBindingEdits(original, patched);
+    rejectUndeclaredConstraintKeys(original, patched);
+  }
+
+  /** A table constraint suggestion's payload holds only the keys the suggestion payload declares. */
+  private static void rejectUndeclaredConstraintKeys(Task original, Task patched) {
+    if (!Objects.equals(original.getPayload(), patched.getPayload())) {
+      TableConstraintSuggestion.requireDeclaredKeys(patched);
+    }
   }
 
   /** The type and category of a task decide which resolve rules apply to it. */
@@ -1649,7 +1687,15 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
             comment,
             userName,
             ChangeRequestReview.of(resolveTask));
-    return Response.ok(resolvedTask).build();
+    final boolean restrictedRegistryTarget =
+        task.getAbout() != null
+            && AIAssetApprovalWorkflow.ASSET_TYPES.contains(task.getAbout().getType())
+            && !viewPermissionFilter.canView(securityContext, task.getAbout());
+    return Response.ok(
+            restrictedRegistryTarget
+                ? TaskAboutVisibility.reviewSummary(resolvedTask)
+                : resolvedTask)
+        .build();
   }
 
   /**
@@ -1911,6 +1957,8 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
       limits.invalidateCache(entityType);
     }
     addHref(uriInfo, response.entity());
+    ChangeRequestVisibility.withoutUnreadableValues(
+        authorizer, securityContext, List.of(response.entity()));
     return response.toResponse();
   }
 
@@ -2101,6 +2149,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
         requireEditableThroughApi(task);
         repository.checkPermissionsForOwnerOnlyAction(
             authorizer, securityContext, task, "reassignTask");
+        StatusUpdateTasks.requireReassignableBy(task, isAdmin(securityContext));
         List<EntityReference> newAssignees =
             params.getAssignees().stream().map(this::resolveUserOrTeam).toList();
         task.setAssignees(newAssignees);
@@ -2141,13 +2190,14 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
 
   /**
    * Per-token validation for a comma-separated enum query param. Surfaces a 400 if any token
-   * isn't a recognized {@link Enum} value, so callers see a clear error instead of an opaque
+   * isn't a recognized {@link Enum} value in the form the API takes (the enum's {@code toString()},
+   * which is the schema value for generated enums), so callers see a clear error instead of an opaque
    * empty result set or a downstream SQL surprise.
    */
   private <E extends Enum<E>> void validateCsvAgainstEnum(
       String paramName, String csv, Class<E> enumClass) {
     Set<String> allowed =
-        Arrays.stream(enumClass.getEnumConstants()).map(Enum::name).collect(Collectors.toSet());
+        Arrays.stream(enumClass.getEnumConstants()).map(Enum::toString).collect(Collectors.toSet());
     Arrays.stream(csv.split(","))
         .map(String::trim)
         .filter(s -> !s.isEmpty())
@@ -2433,6 +2483,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
 
     if (create.getAbout() != null) {
       EntityLink link = EntityLink.parse(create.getAbout());
+      EntityUtil.rejectColumnInTableFqn(link, Include.NON_DELETED);
       task.setAbout(
           Entity.getEntityReferenceByName(
               link.getEntityType(), link.getEntityFQN(), Include.NON_DELETED));

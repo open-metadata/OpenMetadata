@@ -120,8 +120,6 @@ jest.mock('@openmetadata/ui-core-components', () => {
         'data-testid'?: string;
         onClick?: () => void;
       }) => (
-        /* eslint-disable-next-line jsx-a11y/no-static-element-interactions,
-           jsx-a11y/click-events-have-key-events -- test double for the core Box */
         <div className={className} data-testid={testId} onClick={onClick}>
           {children}
         </div>
@@ -317,7 +315,7 @@ describe('DocumentsView', () => {
     expect(screen.getByText('500.0 KB')).toBeInTheDocument();
   });
 
-  it('renders uploadedBy and uploadedAt when provided', () => {
+  it('renders uploadedBy when provided', () => {
     renderWithQueryClient(
       <DocumentsView
         data={mockFiles}
@@ -330,6 +328,19 @@ describe('DocumentsView', () => {
       'alice'
     );
     expect(screen.getByTestId('user-popover-card')).toHaveTextContent('alice');
+  });
+
+  it('does not show the updated time in a row', () => {
+    renderWithQueryClient(
+      <DocumentsView
+        data={[mockFiles[0]]}
+        isLoading={false}
+        totalFileCount={1}
+      />
+    );
+
+    expect(screen.getByTestId('document-updated-by')).toBeInTheDocument();
+    expect(screen.queryByTestId('document-updated-at')).not.toBeInTheDocument();
   });
 
   it('does not open the preview when the updated-by user is clicked', () => {

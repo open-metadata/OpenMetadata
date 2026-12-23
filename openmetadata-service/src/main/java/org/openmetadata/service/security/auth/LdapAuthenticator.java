@@ -120,6 +120,7 @@ public class LdapAuthenticator implements AuthenticatorHandler {
   }
 
   static LDAPConnectionPool createLookupConnectionPool(LdapConfiguration ldapConfiguration) {
+    warnWhenAnyCertificateIsTrusted(ldapConfiguration);
     try {
       LDAPConnectionPool connectionPool =
           new LDAPConnectionPool(
@@ -131,6 +132,18 @@ public class LdapAuthenticator implements AuthenticatorHandler {
     } catch (LDAPException | GeneralSecurityException e) {
       LOG.error("[LDAP] Issue in creating a LookUp Connection", e);
       throw new IllegalStateException(LDAP_ERR_MSG, e);
+    }
+  }
+
+  private static void warnWhenAnyCertificateIsTrusted(LdapConfiguration ldapConfiguration) {
+    boolean trustsAnyCertificate =
+        Boolean.TRUE.equals(ldapConfiguration.getSslEnabled())
+            && ldapConfiguration.getTruststoreConfigType()
+                == LdapConfiguration.TruststoreConfigType.TRUST_ALL;
+    if (trustsAnyCertificate) {
+      LOG.warn(
+          "[LDAP] The TrustAll trust store accepts any directory certificate. Use it for"
+              + " development only; choose JVMDefault or CustomTrustStore in production.");
     }
   }
 
@@ -344,7 +357,7 @@ public class LdapAuthenticator implements AuthenticatorHandler {
     }
 
     throw new CustomExceptionMessage(
-        INTERNAL_SERVER_ERROR, INVALID_USER_OR_PASSWORD, INVALID_EMAIL_PASSWORD);
+        UNAUTHORIZED, INVALID_USER_OR_PASSWORD, INVALID_EMAIL_PASSWORD);
   }
 
   private record LdapUserInfo(String userDn, String email, String displayName) {}
@@ -414,8 +427,11 @@ public class LdapAuthenticator implements AuthenticatorHandler {
         throw new CustomExceptionMessage(
             INTERNAL_SERVER_ERROR, MULTIPLE_EMAIL_ENTRIES, MULTIPLE_EMAIL_ENTRIES);
       } else {
+        // An unknown user must get the same answer as a wrong password, lockout included, or the
+        // response tells a caller which accounts exist. No notice is sent: there is no user.
+        LoginAttemptCache.getInstance().recordFailedUnknownLogin(email);
         throw new CustomExceptionMessage(
-            INTERNAL_SERVER_ERROR, INVALID_USER_OR_PASSWORD, INVALID_EMAIL_PASSWORD);
+            UNAUTHORIZED, INVALID_USER_OR_PASSWORD, INVALID_EMAIL_PASSWORD);
       }
     } catch (LDAPException ex) {
       ResultCode resultCode = ex.getResultCode();

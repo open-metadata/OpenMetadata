@@ -17,9 +17,9 @@ import {
   Article,
   Building01,
   Classification,
-  Column,
   Compass03,
   ContextCenter,
+  CpuChip01,
   DataContract,
   DataObservability,
   DataProduct,
@@ -31,6 +31,7 @@ import {
   Home02,
   IncidentManager02,
   Insights,
+  LayersThree01,
   LogOut01,
   Marketplace,
   Memories,
@@ -43,19 +44,7 @@ import {
 import { LeftSidebarItem } from '../components/MyData/LeftSidebar/LeftSidebar.interface';
 import { SidebarItem } from '../enums/sidebar.enum';
 import { DataInsightTabs } from '../interface/data-insight.interface';
-import { createIconWithStroke, OntologyStudioIcon } from '../utils/IconUtils';
 import { ENTITY_PATH, PLACEHOLDER_ROUTE_TAB, ROUTES } from './constants';
-
-type UntitledIconType = React.ComponentType<{
-  size?: number;
-  strokeWidth?: number;
-  style?: React.CSSProperties;
-}>;
-
-const DataProductIcon = createIconWithStroke(
-  DataProduct as UntitledIconType,
-  1.2
-);
 
 export const SIDEBAR_NESTED_KEYS = {
   [ROUTES.ONTOLOGY_EXPLORER]: ROUTES.ONTOLOGY_EXPLORER,
@@ -169,10 +158,17 @@ export const SIDEBAR_LIST: Array<LeftSidebarItem> = [
         key: ROUTES.DATA_PRODUCT,
         title: 'label.data-product-plural',
         redirect_url: ROUTES.DATA_PRODUCT,
-        icon: DataProductIcon,
+        icon: DataProduct,
         dataTestId: `app-bar-item-${SidebarItem.DATA_PRODUCT}`,
       },
     ],
+  },
+  {
+    key: ROUTES.AI_REGISTRY,
+    title: 'label.ai-registry',
+    redirect_url: ROUTES.AI_REGISTRY,
+    icon: CpuChip01,
+    dataTestId: `app-bar-item-${SidebarItem.AI_REGISTRY}`,
   },
   {
     key: 'governance',
@@ -191,7 +187,7 @@ export const SIDEBAR_LIST: Array<LeftSidebarItem> = [
         key: ROUTES.ONTOLOGY_EXPLORER,
         title: 'label.ontology-explorer',
         redirect_url: ROUTES.ONTOLOGY_EXPLORER,
-        icon: OntologyStudioIcon,
+        icon: LayersThree01,
         dataTestId: `app-bar-item-${SidebarItem.ONTOLOGY_EXPLORER}`,
       },
       {
@@ -207,13 +203,6 @@ export const SIDEBAR_LIST: Array<LeftSidebarItem> = [
         redirect_url: ROUTES.METRICS,
         icon: Metric,
         dataTestId: `app-bar-item-${SidebarItem.METRICS}`,
-      },
-      {
-        key: ROUTES.COLUMN_BULK_OPERATIONS,
-        title: 'label.column-bulk-operations',
-        redirect_url: ROUTES.COLUMN_BULK_OPERATIONS,
-        icon: Column,
-        dataTestId: `app-bar-item-${SidebarItem.COLUMN_BULK_OPERATIONS}`,
       },
       {
         key: ROUTES.WORKFLOWS,

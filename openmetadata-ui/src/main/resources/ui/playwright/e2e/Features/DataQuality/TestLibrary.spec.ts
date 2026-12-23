@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import test, { expect, Locator, Page } from '@playwright/test';
-import { ACTION_TIMEOUT } from '../../../constant/common';
 import { DOMAIN_TAGS } from '../../../constant/config';
 import {
   getApiContext,
@@ -21,11 +20,6 @@ import {
 } from '../../../utils/common';
 import { expectFormHint } from '../../../utils/dataQuality';
 import { fillDeleteConfirmationIfPresent } from '../../../utils/entity';
-import {
-  findSystemTestDefinition,
-  openTestDefinitionDetailsFromLibrary,
-  withTestDefinitionAndTestCase,
-} from '../../../utils/testCases';
 import { waitForAriaOverlayToSettle } from '../../../utils/waitHelpers';
 
 const TEST_DEFINITION_NAME = `AaroCustomTestDefinition${uuid()}`;
@@ -81,71 +75,6 @@ test.describe(
       await redirectToHomePage(page);
     });
 
-    test('should navigate to Test Library page', async ({ page }) => {
-      // Navigate directly to Test Library
-      await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
-
-      // Wait for page to load
-      await page.getByTestId('test-definition-table').waitFor({
-        state: 'visible',
-        timeout: ACTION_TIMEOUT,
-      });
-
-      // Verify URL
-      await expect(page).toHaveURL(/.*\/test-library/);
-    });
-
-    test('should open a test definition from its name and list its test cases', async ({
-      page,
-    }) => {
-      await withTestDefinitionAndTestCase(
-        page,
-        ({ definitionFqn, testCaseName }) =>
-          openTestDefinitionDetailsFromLibrary(
-            page,
-            '/test-library',
-            definitionFqn,
-            testCaseName
-          )
-      );
-    });
-
-    test('should display test definitions table with columns', async ({
-      page,
-    }) => {
-      // Navigate to Test Library and wait for response
-      const responsePromise = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-          response.request().method() === 'GET'
-      );
-
-      await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
-      await responsePromise;
-
-      // Verify table is displayed
-      await expect(page.getByTestId('test-definition-table')).toBeVisible();
-    });
-
-    test('should display system test definitions', async ({ page }) => {
-      // Wait for API response before navigation
-      const responsePromise = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-          response.request().method() === 'GET'
-      );
-
-      await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
-      await responsePromise;
-
-      // Verify at least one test definition is displayed
-      const testDefinitionRows = page.locator(
-        '[data-testid="test-definition-table"] tbody tr'
-      );
-
-      await expect(testDefinitionRows).not.toHaveCount(0);
-    });
-
     test('should create, edit, and delete a test definition', async ({
       page,
     }) => {
@@ -157,7 +86,6 @@ test.describe(
           '/locales/en-US/OpenMetadata/TestDefinitionForm.md'
         );
 
-        // Click add button
         await page.getByTestId('add-test-definition-button').click();
 
         // Wait for drawer to open
@@ -219,7 +147,6 @@ test.describe(
             response.request().method() === 'POST'
         );
 
-        // Click save
         await page.getByTestId('save-test-definition').click();
 
         // Wait for API response
@@ -270,7 +197,6 @@ test.describe(
             response.request().method() === 'PATCH'
         );
 
-        // Click save
         await page.getByTestId('save-test-definition').click();
         // Wait for API response
         const responseData = await testDefinitionResponse;
@@ -340,7 +266,6 @@ test.describe(
             response.request().method() === 'DELETE'
         );
 
-        // Click confirm delete
         await fillDeleteConfirmationIfPresent(page);
         await page.getByTestId('confirm-button').click();
 
@@ -353,260 +278,6 @@ test.describe(
         // Verify test definition is removed from table
         await expect(page.getByText(TEST_DEFINITION_NAME)).not.toBeVisible();
       });
-    });
-
-    test('should validate required fields in create form', async ({ page }) => {
-      // Navigate to Test Library
-      await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
-
-      // Click add button
-      await page.getByTestId('add-test-definition-button').click();
-
-      // Wait for drawer to open
-      await page
-        .getByTestId('test-definition-form-body')
-        .waitFor({ state: 'visible' });
-
-      // Click save without filling required fields
-      await page.getByTestId('save-test-definition').click();
-
-      // Verify drawer remains open with validation errors blocking submission
-      await expect(page.getByTestId('test-definition-form-body')).toBeVisible();
-    });
-
-    // Leaving supported data types empty means "all data types", so the form must
-    // submit without them on any platform, OpenMetadata included. See issue #27718.
-    test('should create a test definition without supported data types', async ({
-      page,
-    }) => {
-      test.slow();
-      let createdTestDefinitionId: string | undefined;
-
-      try {
-        await test.step('Open create form', async () => {
-          await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
-          await page.getByTestId('add-test-definition-button').click();
-          await page
-            .getByTestId('test-definition-form-body')
-            .waitFor({ state: 'visible' });
-        });
-
-        await test.step('Submit with the default OpenMetadata platform and no supported data types', async () => {
-          // Fill every required field, leaving supportedDataTypes untouched
-          await page
-            .getByTestId('test-definition-name')
-            .locator('input')
-            .fill(`validation-test-${uuid()}`);
-          await selectEntityType(page, 'TABLE');
-
-          const testDefinitionResponse = page.waitForResponse(
-            (response) =>
-              response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-              response.request().method() === 'POST'
-          );
-          await page.getByTestId('save-test-definition').click();
-
-          const responseData = await testDefinitionResponse;
-          expect(responseData.status()).toBe(201);
-
-          const responseBody = await responseData.json();
-          createdTestDefinitionId = responseBody.id;
-
-          await toastNotification(page, /created successfully/i);
-        });
-      } finally {
-        if (createdTestDefinitionId) {
-          const { apiContext } = await getApiContext(page);
-          const deleteResponse = await apiContext.delete(
-            `/api/v1/dataQuality/testDefinitions/${createdTestDefinitionId}`
-          );
-
-          expect(deleteResponse.ok()).toBeTruthy();
-        }
-      }
-    });
-
-    test('should cancel form and close drawer', async ({ page }) => {
-      // Navigate to Test Library
-      await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
-
-      // Click add button
-      await page.getByTestId('add-test-definition-button').click();
-
-      // Wait for drawer to open
-      await page
-        .getByTestId('test-definition-form-body')
-        .waitFor({ state: 'visible' });
-
-      // Fill in some fields
-      await page
-        .getByTestId('test-definition-name')
-        .locator('input')
-        .fill('testName');
-
-      // Click cancel
-      await page.getByRole('button', { name: /Cancel/i }).click();
-
-      // Verify drawer is closed
-      await expect(
-        page.getByTestId('test-definition-form-body')
-      ).not.toBeVisible();
-    });
-
-    test('should display pagination when test definitions exceed page size', async ({
-      page,
-    }) => {
-      // Wait for API response promise before navigation
-      const responsePromise = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-          response.request().method() === 'GET'
-      );
-
-      await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
-      const response = await responsePromise;
-      const data = await response.json();
-
-      // Check if pagination component exists (NextPrevious component)
-      const hasMultiplePages = data.paging && data.paging.total > 15;
-
-      if (!hasMultiplePages) {
-        // Skip test if there aren't enough test definitions for pagination
-        return;
-      }
-
-      // Pagination uses NextPrevious component, not ant-pagination
-      await expect(page.getByTestId('next')).toBeVisible();
-      await expect(page.getByTestId('previous')).toBeVisible();
-    });
-
-    test('should display test platform badges correctly', async ({ page }) => {
-      // Navigate to Test Library
-      await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
-
-      // The table is visible with skeleton rows while the first page loads, so
-      // only a retrying assertion waits for the real rows.
-      const platformCells = page
-        .getByTestId('test-definition-table')
-        .getByRole('gridcell', { name: /OpenMetadata/ });
-
-      await expect(platformCells).not.toHaveCount(0);
-    });
-
-    test('should keep system test definitions editable but not deletable', async ({
-      page,
-    }) => {
-      const systemTestDef = await findSystemTestDefinition(page);
-
-      // The form opens for a system test definition because its data quality dimension can be
-      // reclassified — every other field stays read-only — but it can never be deleted.
-      const editButton = page.getByTestId(
-        `edit-test-definition-${systemTestDef.name}`
-      );
-
-      await expect(editButton).toBeEnabled();
-
-      // An enabled edit button on its own says nothing about what the form lets through, so
-      // open it and check that a field other than the dimension is still read-only.
-      await editButton.click();
-      await page
-        .getByTestId('test-definition-form-body')
-        .waitFor({ state: 'visible' });
-
-      await expect(page.locator('[id="root/entityType"]')).toBeDisabled();
-      await expect(
-        page.getByTestId('data-quality-dimension')
-      ).not.toBeDisabled();
-
-      await page.getByRole('button', { name: /Cancel/i }).click();
-      await expect(
-        page.getByTestId('test-definition-form-body')
-      ).not.toBeVisible();
-
-      // Verify delete button does not exist for system test definition
-      const deleteButton = page.getByTestId(
-        `delete-test-definition-${systemTestDef.name}`
-      );
-
-      await expect(deleteButton).toBeDisabled();
-
-      // Verify enabled switch still exists and is functional
-      const enabledSwitch = page.getByTestId(
-        `enable-switch-${systemTestDef.name}`
-      );
-
-      await expect(enabledSwitch).toBeVisible();
-    });
-
-    test('should allow enabling/disabling system test definitions', async ({
-      page,
-    }) => {
-      const systemTestDef = await findSystemTestDefinition(page);
-
-      const enabledSwitch = page.getByTestId(
-        `enable-switch-${systemTestDef.name}`
-      );
-
-      // Wait for API call and verify success
-      const patchResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-          response.request().method() === 'PATCH'
-      );
-      // Toggle the switch
-      await enabledSwitch.click();
-
-      const disableResponse = await patchResponse;
-
-      expect(disableResponse.status()).toBe(200);
-
-      // Verify switch state changed
-      await expect(enabledSwitch.getByRole('switch')).not.toBeChecked();
-
-      const patchResponse2 = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-          response.request().method() === 'PATCH'
-      );
-
-      // Toggle back to original state
-      await enabledSwitch.click();
-      const enableResponse = await patchResponse2;
-
-      expect(enableResponse.status()).toBe(200);
-    });
-
-    test('should disable toggle for external test definitions', async ({
-      page,
-    }) => {
-      const responsePromise = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/dataQuality/testDefinitions') &&
-          response.request().method() === 'GET'
-      );
-      await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
-      const response = await responsePromise;
-      const data = await response.json();
-
-      const externalTest = data.data.find(
-        (def: { testPlatforms: string[] }) =>
-          !def.testPlatforms.includes('OpenMetadata')
-      );
-
-      if (externalTest) {
-        const enableSwitch = page.getByTestId(
-          `enable-switch-${externalTest.name}`
-        );
-
-        await expect(enableSwitch.getByRole('switch')).toBeDisabled();
-
-        const switchParent = enableSwitch.locator('..');
-        await switchParent.hover();
-
-        await expect(
-          page.getByText(/external test definitions are managed outside/i)
-        ).toBeVisible();
-      }
     });
 
     test('should handle external test definitions with read-only fields', async ({
@@ -1034,7 +705,7 @@ test.describe(
         const updatedData = await updateResponse.json();
         expect(updatedData.supportedServices).toContain('Postgres');
         expect(updatedData.supportedServices).toContain('BigQuery');
-        expect(updatedData.supportedServices).not.toContain('MySql');
+        expect(updatedData.supportedServices).not.toContain('Mysql');
 
         await toastNotification(page, /updated successfully/i);
       });

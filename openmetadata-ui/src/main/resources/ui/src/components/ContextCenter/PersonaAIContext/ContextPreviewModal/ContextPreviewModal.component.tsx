@@ -43,7 +43,6 @@ import { showErrorToast } from '../../../../utils/ToastUtils';
 import CopyButton from '../../../common/CopyButton/CopyButton';
 import Loader from '../../../common/Loader/Loader';
 import RichTextEditorPreviewNew from '../../../common/RichTextEditor/RichTextEditorPreviewNew';
-import './context-preview-modal.less';
 
 interface ContextPreviewModalProps {
   open: boolean;
@@ -77,7 +76,7 @@ const getHeadingStateClass = (isActive: boolean, isNested: boolean) => {
 
 const getHeadingClassName = (isActive: boolean, isNested: boolean) => {
   const sizeClass = isNested
-    ? 'persona-context-toc-mono tw:ml-5.5 tw:w-[calc(100%-1.375rem)] tw:truncate tw:px-2 tw:py-0.75 tw:text-[12px]'
+    ? 'persona-context-toc-mono tw:font-mono tw:ml-5.5 tw:w-[calc(100%-1.375rem)] tw:truncate tw:px-2 tw:py-0.75 tw:text-[12px]'
     : 'tw:w-full tw:truncate tw:px-2.5 tw:py-1.75 tw:text-[13px]';
 
   return [

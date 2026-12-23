@@ -13,12 +13,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.LLMServiceTestFactory;
 import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.EntityInterface;
@@ -55,10 +56,23 @@ import org.openmetadata.service.apps.bundles.insights.utils.TimestampUtils;
 import org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.DataAssetsWorkflow;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 
+/**
+ * New AI asset snapshots join the existing Data Insights snapshots. The test recreates the shared AI
+ * snapshot streams and rewrites the day's table snapshots; its counts are filtered to its own
+ * fixtures.
+ *
+ * <p>Serial, pending de-isolation: its Tier-tagged AI applications give the shared AI application
+ * search index a dynamic text mapping for {@code classificationTags}, which its mapping file does
+ * not declare, and from then on every search over the {@code all} alias fails that index's shard.
+ */
 @ExtendWith(TestNamespaceExtension.class)
-@Isolated("Recreates AI asset snapshot streams and runs the Data Insights workflow")
+@Tag(TestLane.SERIAL)
 class DataInsightAiAssetCoverageIT {
+  private static final AccessScope CHART_SCOPE = AccessScope.system(SystemReason.UNIT_TEST);
+
   private static final List<String> AI_TYPES =
       List.of(Entity.LLM_MODEL, Entity.MCP_SERVER, Entity.AI_APPLICATION);
   private static final Set<String> FIXTURE_TYPES =
@@ -276,12 +290,16 @@ class DataInsightAiAssetCoverageIT {
         new LineChart()
             .withxAxisField(axis)
             .withMetrics(List.of(new LineChartMetric().withFormula(formula).withFilter(filter)));
-    return search.buildDIChart(
-        new DataInsightCustomChart()
-            .withName("ai_asset_counts")
-            .withChartDetails(JsonUtils.getMap(details)),
-        day,
-        TimestampUtils.getEndOfDayTimestamp(day));
+    return repository
+        .getSearchGateway()
+        .buildDIChart(
+            new DataInsightCustomChart()
+                .withName("ai_asset_counts")
+                .withChartDetails(JsonUtils.getMap(details)),
+            day,
+            TimestampUtils.getEndOfDayTimestamp(day),
+            false,
+            CHART_SCOPE);
   }
 
   private void assertSnapshotFields(EntityInterface<?> asset, long day) throws IOException {

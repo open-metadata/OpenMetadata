@@ -61,13 +61,13 @@ export const TABLE2_KEY_COLUMNS = 'table2.keyColumns';
 export const KEY_COLUMNS = 'keyColumns';
 export const USE_COLUMNS = 'useColumns';
 
-const NUMERIC_DATA_TYPES = [
+const NUMERIC_DATA_TYPES = new Set([
   TestDataType.Number,
   TestDataType.Int,
   TestDataType.Decimal,
   TestDataType.Double,
   TestDataType.Float,
-];
+]);
 
 const paramFieldName = (name: string): string =>
   `params.${sanitizeParamName(name)}`;
@@ -403,7 +403,7 @@ const TableDiffFields: React.FC<TableDiffFieldsProps> = ({
       };
     }
 
-    if (data.dataType && NUMERIC_DATA_TYPES.includes(data.dataType)) {
+    if (data.dataType && NUMERIC_DATA_TYPES.has(data.dataType)) {
       return { ...baseField, type: FieldTypes.NUMBER };
     }
 

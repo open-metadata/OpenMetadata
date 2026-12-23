@@ -24,10 +24,15 @@ from metadata.ingestion.source import sqa_types
 
 
 def create_sqlalchemy_type(name: str):
+    # Reflection passes typmod arguments to dialect type constructors, e.g.
+    # GEOMETRY("Point", "4326") for geometry(Point,4326) during
+    # MetaData.reflect(). These placeholder types carry no state, so accept
+    # and ignore whatever the dialect hands over.
     sqlalchemy_type = type(
         name,
         (TypeEngine,),
         {
+            "__init__": lambda self, *args, **kwargs: None,
             "__repr__": lambda self: f"{name}()",
         },
     )
@@ -41,6 +46,9 @@ NUMERIC_TYPES_SUPPORTING_PRECISION = {
     "FLOAT",
     "DECIMAL",
 }
+
+# Fixed-point types whose scale defaults to 0 when only a precision is declared, e.g. NUMERIC(19)
+EXACT_NUMERIC_TYPES = {"NUMBER", "NUMERIC", "DECIMAL"}
 
 
 class ColumnTypeParser:
@@ -93,6 +101,7 @@ class ColumnTypeParser:
         "BOOL": "BOOLEAN",
         "BOOLEAN": "BOOLEAN",
         "BPCHAR": "CHAR",
+        "BYTE": "BINARY",
         "BYTEINT": "BYTEINT",
         "BYTES": "BYTES",
         "CHAR": "CHAR",
@@ -182,14 +191,16 @@ class ColumnTypeParser:
         "TIME WITHOUT TIME ZONE": "TIME",
         "TIMESTAMP": "TIMESTAMP",
         "TIMESTAMPTZ": "TIMESTAMP",
+        "TIMESTAMPZ": "TIMESTAMPZ",
         "TIMESTAMP_NTZ": "TIMESTAMP",
         "TIMESTAMP_LTZ": "TIMESTAMP",
         "TIMESTAMP_TZ": "TIMESTAMP",
-        "TIMETZ": "TIMESTAMP",
+        "TIMETZ": "TIME",
         "TINYINT": "TINYINT",
         "UNION": "UNION",
         "UROWID": "VARCHAR",
         "VARBINARY": "VARBINARY",
+        "VARBYTE": "VARBINARY",
         "VARCHAR": "VARCHAR",
         "VARIANT": "JSON",
         "JSON": "JSON",
@@ -314,17 +325,6 @@ class ColumnTypeParser:
     _COMPLEX_TYPE = re.compile("^(struct|map|array|uniontype)")
 
     _FIXED_DECIMAL = re.compile(r"(decimal|numeric)(\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\))?")
-
-    try:
-        # pylint: disable=import-outside-toplevel
-        from teradatasqlalchemy import BYTE, VARBYTE
-
-        _COLUMN_TYPE_MAPPING[BYTE] = "BINARY"
-        _SOURCE_TYPE_TO_OM_TYPE["BYTE"] = "BINARY"
-        _COLUMN_TYPE_MAPPING[VARBYTE] = "VARBINARY"
-        _SOURCE_TYPE_TO_OM_TYPE["VARBYTE"] = "VARBINARY"
-    except ImportError:
-        pass
 
     @staticmethod
     def get_column_type(column_type: Any) -> str:
@@ -498,7 +498,7 @@ class ColumnTypeParser:
         return parts
 
     @staticmethod
-    def check_col_precision(datatype: str, col_raw_type: object) -> tuple[str, str] | None:
+    def check_col_precision(datatype: str, col_raw_type: object) -> tuple[str, ...] | None:
         """
         Method retuerns the precision details of column if available
         """

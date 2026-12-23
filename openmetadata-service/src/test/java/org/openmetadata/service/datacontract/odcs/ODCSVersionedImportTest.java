@@ -62,13 +62,14 @@ class ODCSVersionedImportTest {
   @MethodSource("unchangedLibraryNames")
   void libraryNamesThatAlreadyMatchPublishedMetricsBecomeNativeMetrics(
       String version, String metric) {
-    ObjectNode source = (ObjectNode) exporter.export(contract(), version).requireValid();
+    ObjectNode source =
+        (ObjectNode) exporter.export(contract(), version, ODCSExportContext.EMPTY).requireValid();
     ((ObjectNode) source.at("/schema/0/properties/0/quality/0")).put("rule", metric);
     DataContract imported = read(source, contract().getEntity());
     assertEquals(
         ODCSQualityRule.OdcsQualityMetric.fromValue(metric),
         imported.getOdcsQualityRules().getFirst().getMetric());
-    JsonNode exported = exporter.export(imported, "v3.1.0").requireValid();
+    JsonNode exported = exporter.export(imported, "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     assertEquals(metric, exported.at("/schema/0/properties/0/quality/0/metric").asText());
   }
 
@@ -76,7 +77,8 @@ class ODCSVersionedImportTest {
   @ValueSource(strings = {"v3.1.0", "v3.0.2", "v3.0.1", "v3.0.0", "v2.2.2", "v2.2.1"})
   void nativeExportImportsWithTheSameColumnsStatusAndQuality(String version) {
     DataContract nativeContract = contract();
-    JsonNode document = exporter.export(nativeContract, version).requireValid();
+    JsonNode document =
+        exporter.export(nativeContract, version, ODCSExportContext.EMPTY).requireValid();
     DataContract imported = read(document, nativeContract.getEntity());
     assertEquals(EntityStatus.DRAFT, imported.getEntityStatus());
     assertEquals(3, imported.getSchema().size());
@@ -85,13 +87,14 @@ class ODCSVersionedImportTest {
     assertEquals("literal.dot", imported.getSchema().get(2).getName());
     assertEquals("external-check-id", imported.getOdcsQualityRules().getFirst().getId());
     assertEquals(0.0, imported.getOdcsQualityRules().getFirst().getMustBe());
-    assertTrue(exporter.export(imported, version).valid());
+    assertTrue(exporter.export(imported, version, ODCSExportContext.EMPTY).valid());
     assertEquals(version, imported.getOdcsPreservedFields().path("sourceVersion").asText());
   }
 
   @Test
   void missingDeclaredVersionIsRejectedRatherThanDefaulted() {
-    ObjectNode document = (ObjectNode) exporter.export(contract(), "v3.1.0").requireValid();
+    ObjectNode document =
+        (ObjectNode) exporter.export(contract(), "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     document.remove("apiVersion");
     assertThrows(IllegalArgumentException.class, () -> read(document, contract().getEntity()));
   }
@@ -112,7 +115,9 @@ class ODCSVersionedImportTest {
                                 new Column()
                                     .withName("sku.code")
                                     .withDataType(ColumnDataType.VARCHAR)))));
-    ObjectNode source = (ObjectNode) exporter.export(nativeContract, version).requireValid();
+    ObjectNode source =
+        (ObjectNode)
+            exporter.export(nativeContract, version, ODCSExportContext.EMPTY).requireValid();
     var columns = (ArrayNode) source.at("/dataset/0/columns");
     JsonNode parent = columns.remove(0);
     columns.add(parent);
@@ -123,7 +128,7 @@ class ODCSVersionedImportTest {
     Column child = imported.getSchema().getFirst().getChildren().getFirst();
     assertEquals("sku.code", child.getName());
     assertEquals(ColumnConstraint.NOT_NULL, child.getConstraint());
-    assertTrue(exporter.export(imported, version).valid());
+    assertTrue(exporter.export(imported, version, ODCSExportContext.EMPTY).valid());
   }
 
   static Stream<Arguments> legacyNestedArrayOrders() {
@@ -164,7 +169,8 @@ class ODCSVersionedImportTest {
                         .withDataType(ColumnDataType.ARRAY)
                         .withArrayDataType(ColumnDataType.STRUCT)
                         .withChildren(List.of(nested))));
-    ObjectNode source = (ObjectNode) exporter.export(fixture, version).requireValid();
+    ObjectNode source =
+        (ObjectNode) exporter.export(fixture, version, ODCSExportContext.EMPTY).requireValid();
     ArrayNode columns = (ArrayNode) source.at("/dataset/0/columns");
     if (itemMetadata) {
       for (int index : List.of(0, 1)) {
@@ -184,7 +190,7 @@ class ODCSVersionedImportTest {
     assertNestedArrayTypes(imported);
     assertEquals(before, source);
     for (String target : ODCSProfiles.supportedVersions()) {
-      JsonNode exported = exporter.export(imported, target).requireValid();
+      JsonNode exported = exporter.export(imported, target, ODCSExportContext.EMPTY).requireValid();
       assertNestedArrayTypes(read(exported, fixture.getEntity()));
       if (itemMetadata) {
         assertTrue(exported.toString().contains("array-item-0"));
@@ -211,7 +217,10 @@ class ODCSVersionedImportTest {
   void externalLegacyQualityCodeAndUnknownMetadataSurviveWithoutBecomingANativeCheck(
       String version) {
     ObjectNode source =
-        (ObjectNode) exporter.export(contract().withOdcsQualityRules(null), version).requireValid();
+        (ObjectNode)
+            exporter
+                .export(contract().withOdcsQualityRules(null), version, ODCSExportContext.EMPTY)
+                .requireValid();
     ObjectNode table = (ObjectNode) source.at("/dataset/0");
     table
         .withArray("quality")
@@ -225,7 +234,10 @@ class ODCSVersionedImportTest {
     DataContract imported = read(source, contract().getEntity());
     assertEquals("soda", imported.getOdcsQualityRules().getFirst().getEngine());
     JsonNode roundTrip =
-        exporter.export(imported, version).requireValid().at("/dataset/0/quality/0");
+        exporter
+            .export(imported, version, ODCSExportContext.EMPTY)
+            .requireValid()
+            .at("/dataset/0/quality/0");
     assertEquals("checks for customers: []", roundTrip.path("code").asText());
     assertEquals(3, roundTrip.at("/vendorOptions/retry").asInt());
     assertTrue(
@@ -251,7 +263,9 @@ class ODCSVersionedImportTest {
       throws Exception {
     ObjectNode source =
         (ObjectNode)
-            exporter.export(contract().withOdcsQualityRules(null), "v3.1.0").requireValid();
+            exporter
+                .export(contract().withOdcsQualityRules(null), "v3.1.0", ODCSExportContext.EMPTY)
+                .requireValid();
     ObjectNode rule =
         ((ObjectNode) source.at("/schema/0/properties/0"))
             .withArray("quality")
@@ -269,14 +283,15 @@ class ODCSVersionedImportTest {
     assertEquals(
         JSON.readTree(assertion),
         exporter
-            .export(imported, "v3.1.0")
+            .export(imported, "v3.1.0", ODCSExportContext.EMPTY)
             .requireValid()
             .at("/schema/0/properties/0/quality/0/mustBe"));
   }
 
   @Test
   void invalidProfileAndVersionDiagnosticsDoNotMutateTheCallerDocument() {
-    ObjectNode source = (ObjectNode) exporter.export(contract(), "v3.1.0").requireValid();
+    ObjectNode source =
+        (ObjectNode) exporter.export(contract(), "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     ((ObjectNode) source.at("/schema/0/properties/0")).put("logicalType", "not-a-type");
     JsonNode before = source.deepCopy();
     String invalid =
@@ -296,7 +311,8 @@ class ODCSVersionedImportTest {
 
   @Test
   void selectingAnObjectDoesNotImportTheQualityRulesOfAnotherObject() {
-    ObjectNode source = (ObjectNode) exporter.export(contract(), "v3.1.0").requireValid();
+    ObjectNode source =
+        (ObjectNode) exporter.export(contract(), "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     ObjectNode other = source.at("/schema/0").deepCopy();
     other.put("name", "other_table");
     ((ObjectNode) other.at("/properties/0/quality/0")).put("name", "other_check");
@@ -327,22 +343,32 @@ class ODCSVersionedImportTest {
   @ValueSource(strings = {"v3.1.0", "v3.0.2", "v3.0.1", "v3.0.0", "v2.2.2", "v2.2.1"})
   void nativeArrayTypeEditsAndDeletionDoNotRestoreTheImportedItemType(String version) {
     DataContract imported =
-        read(exporter.export(contract(), version).requireValid(), contract().getEntity());
+        read(
+            exporter.export(contract(), version, ODCSExportContext.EMPTY).requireValid(),
+            contract().getEntity());
     imported.getSchema().get(1).setArrayDataType(ColumnDataType.BOOLEAN);
     String path =
         version.startsWith("v2") ? "/dataset/0/columns/1/items" : "/schema/0/properties/1/items";
-    JsonNode edited = exporter.export(imported, version).requireValid().at(path);
+    JsonNode edited =
+        exporter.export(imported, version, ODCSExportContext.EMPTY).requireValid().at(path);
     assertEquals("boolean", edited.path("logicalType").asText());
     assertEquals("BOOLEAN", edited.path("physicalType").asText());
     imported.getSchema().get(1).setArrayDataType(null);
-    assertTrue(exporter.export(imported, version).requireValid().at(path).isMissingNode());
+    assertTrue(
+        exporter
+            .export(imported, version, ODCSExportContext.EMPTY)
+            .requireValid()
+            .at(path)
+            .isMissingNode());
   }
 
   @Test
   void editingANativelyPreservedAssertionSupersedesItsOldWireRepresentation() throws Exception {
     ObjectNode source =
         (ObjectNode)
-            exporter.export(contract().withOdcsQualityRules(null), "v3.1.0").requireValid();
+            exporter
+                .export(contract().withOdcsQualityRules(null), "v3.1.0", ODCSExportContext.EMPTY)
+                .requireValid();
     ((ObjectNode) source.at("/schema/0/properties/0"))
         .withArray("quality")
         .addObject()
@@ -353,7 +379,10 @@ class ODCSVersionedImportTest {
     DataContract imported = read(source, contract().getEntity());
     imported.getOdcsQualityRules().getFirst().setImplementation("native edit");
     JsonNode edited =
-        exporter.export(imported, "v3.1.0").requireValid().at("/schema/0/properties/0/quality/0");
+        exporter
+            .export(imported, "v3.1.0", ODCSExportContext.EMPTY)
+            .requireValid()
+            .at("/schema/0/properties/0/quality/0");
     assertEquals("custom", edited.path("type").asText());
     assertEquals("native edit", edited.path("implementation").asText());
     assertTrue(edited.path("mustBe").isMissingNode());
@@ -376,7 +405,9 @@ class ODCSVersionedImportTest {
   void legacyRootQualityCannotInventAColumnToSatisfyItsReference() {
     ObjectNode source =
         (ObjectNode)
-            exporter.export(contract().withOdcsQualityRules(null), "v3.1.0").requireValid();
+            exporter
+                .export(contract().withOdcsQualityRules(null), "v3.1.0", ODCSExportContext.EMPTY)
+                .requireValid();
     source
         .withArray("quality")
         .addObject()
@@ -396,10 +427,12 @@ class ODCSVersionedImportTest {
   void sparseNativeDocumentsAreAcceptedWithoutInventingColumnsOrRules(String version) {
     DataContract fixture = contract().withSchema(List.of()).withOdcsQualityRules(null);
     DataContract imported =
-        read(exporter.export(fixture, version).requireValid(), fixture.getEntity());
+        read(
+            exporter.export(fixture, version, ODCSExportContext.EMPTY).requireValid(),
+            fixture.getEntity());
     assertTrue(imported.getSchema() == null || imported.getSchema().isEmpty());
     assertTrue(imported.getOdcsQualityRules() == null || imported.getOdcsQualityRules().isEmpty());
-    assertTrue(exporter.export(imported, version).valid());
+    assertTrue(exporter.export(imported, version, ODCSExportContext.EMPTY).valid());
   }
 
   @Test
@@ -407,7 +440,9 @@ class ODCSVersionedImportTest {
     for (String field : List.of("unexpectedField", "type", "mustBeGreaterThan", "dimension")) {
       ObjectNode source =
           (ObjectNode)
-              exporter.export(contract().withOdcsQualityRules(null), "v3.1.0").requireValid();
+              exporter
+                  .export(contract().withOdcsQualityRules(null), "v3.1.0", ODCSExportContext.EMPTY)
+                  .requireValid();
       ObjectNode rule =
           ((ObjectNode) source.at("/schema/0"))
               .withArray("quality")
@@ -423,7 +458,8 @@ class ODCSVersionedImportTest {
 
   @Test
   void legacyDescriptionArraysArePreservedAsArraysRatherThanJoinedInStorage() {
-    ObjectNode source = (ObjectNode) exporter.export(contract(), "v2.2.1").requireValid();
+    ObjectNode source =
+        (ObjectNode) exporter.export(contract(), "v2.2.1", ODCSExportContext.EMPTY).requireValid();
     ((ObjectNode) source.at("/dataset/0"))
         .putArray("description")
         .add("First paragraph")
@@ -431,7 +467,10 @@ class ODCSVersionedImportTest {
     DataContract imported = read(source, contract().getEntity());
     assertEquals(
         source.at("/dataset/0/description"),
-        exporter.export(imported, "v2.2.1").requireValid().at("/dataset/0/description"));
+        exporter
+            .export(imported, "v2.2.1", ODCSExportContext.EMPTY)
+            .requireValid()
+            .at("/dataset/0/description"));
   }
 
   @ParameterizedTest
@@ -446,7 +485,9 @@ class ODCSVersionedImportTest {
   void legacyCompatibilityCannotLaunderMalformedRulePayloads(String fields) throws Exception {
     ObjectNode source =
         (ObjectNode)
-            exporter.export(contract().withOdcsQualityRules(null), "v3.1.0").requireValid();
+            exporter
+                .export(contract().withOdcsQualityRules(null), "v3.1.0", ODCSExportContext.EMPTY)
+                .requireValid();
     ObjectNode rule =
         ((ObjectNode) source.at("/schema/0"))
             .withArray("quality")
@@ -458,7 +499,8 @@ class ODCSVersionedImportTest {
 
   @Test
   void oldSharedPojoDefaultsAreNormalizedOnlyWhenTheyMatchTheDeclaredDefaults() {
-    ObjectNode source = (ObjectNode) exporter.export(contract(), "v3.1.0").requireValid();
+    ObjectNode source =
+        (ObjectNode) exporter.export(contract(), "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     ObjectNode table = (ObjectNode) source.at("/schema/0");
     table.put("primaryKeyPosition", -1).put("partitionKeyPosition", -1).put("required", false);
     assertEquals(3, read(source, contract().getEntity()).getSchema().size());
@@ -481,13 +523,18 @@ class ODCSVersionedImportTest {
                         .withArguments(new ODCSQualityRuleArguments().withPattern("^[0-9]+$"))
                         .withMustBe(0.0)));
     DataContract imported =
-        read(exporter.export(fixture, version).requireValid(), fixture.getEntity());
+        read(
+            exporter.export(fixture, version, ODCSExportContext.EMPTY).requireValid(),
+            fixture.getEntity());
     ODCSQualityRule rule = imported.getOdcsQualityRules().getFirst();
     assertEquals(ODCSQualityRule.Type.LIBRARY, rule.getType());
     rule.getArguments().setPattern("^[A-Z]+$");
     rule.setMustBe(7.0);
     JsonNode edited =
-        exporter.export(imported, "v3.1.0").requireValid().at("/schema/0/properties/0/quality/0");
+        exporter
+            .export(imported, "v3.1.0", ODCSExportContext.EMPTY)
+            .requireValid()
+            .at("/schema/0/properties/0/quality/0");
     assertEquals("library", edited.path("type").asText());
     assertEquals("^[A-Z]+$", edited.at("/arguments/pattern").asText());
     assertEquals(7, edited.path("mustBe").asInt());
@@ -496,7 +543,8 @@ class ODCSVersionedImportTest {
 
   @Test
   void v31CustomPropertiesNamedOdcsIdAreNotReinterpretedAsRuleIdentity() {
-    ObjectNode source = (ObjectNode) exporter.export(contract(), "v3.1.0").requireValid();
+    ObjectNode source =
+        (ObjectNode) exporter.export(contract(), "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     ObjectNode rule = (ObjectNode) source.at("/schema/0/properties/0/quality/0");
     rule.remove("id");
     rule.withArray("customProperties")
@@ -508,7 +556,7 @@ class ODCSVersionedImportTest {
     assertEquals(
         "user-owned",
         exporter
-            .export(imported, "v3.1.0")
+            .export(imported, "v3.1.0", ODCSExportContext.EMPTY)
             .requireValid()
             .at("/schema/0/properties/0/quality/0/customProperties/0/value")
             .asText());
@@ -517,7 +565,8 @@ class ODCSVersionedImportTest {
   @ParameterizedTest
   @ValueSource(strings = {"v3.0.2", "v3.0.1", "v3.0.0"})
   void legacyIdentityIsDecodedOnceWithoutRemovingAnEarlierUserProperty(String version) {
-    ObjectNode source = (ObjectNode) exporter.export(contract(), version).requireValid();
+    ObjectNode source =
+        (ObjectNode) exporter.export(contract(), version, ODCSExportContext.EMPTY).requireValid();
     ObjectNode rule = (ObjectNode) source.at("/schema/0/properties/0/quality/0");
     ((ArrayNode) rule.path("customProperties"))
         .insertObject(0)
@@ -529,7 +578,7 @@ class ODCSVersionedImportTest {
     assertEquals(
         "user-owned",
         exporter
-            .export(imported, "v3.1.0")
+            .export(imported, "v3.1.0", ODCSExportContext.EMPTY)
             .requireValid()
             .at("/schema/0/properties/0/quality/0/customProperties/0/value")
             .asText());
@@ -546,7 +595,8 @@ class ODCSVersionedImportTest {
                     new Column().withName("text").withDataType(ColumnDataType.TEXT),
                     new Column().withName("bytes").withDataType(ColumnDataType.BINARY),
                     new Column().withName("value").withDataType(ColumnDataType.DOUBLE)));
-    ObjectNode source = (ObjectNode) exporter.export(fixture, "v3.1.0").requireValid();
+    ObjectNode source =
+        (ObjectNode) exporter.export(fixture, "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     ArrayNode columns = (ArrayNode) source.at("/schema/0/properties");
     List<String> aliases = List.of("long", "text", "bytes", "double");
     for (int index = 0; index < aliases.size(); index++) {
@@ -571,7 +621,7 @@ class ODCSVersionedImportTest {
             ColumnDataType.DOUBLE),
         imported.getSchema().stream().map(Column::getDataType).toList());
     assertEquals(20, imported.getSchema().get(1).getDataLength());
-    assertTrue(exporter.export(imported, "v3.1.0").valid());
+    assertTrue(exporter.export(imported, "v3.1.0", ODCSExportContext.EMPTY).valid());
   }
 
   @Test
@@ -579,7 +629,10 @@ class ODCSVersionedImportTest {
     ObjectNode source =
         (ObjectNode)
             exporter
-                .export(contract().withSchema(List.of()).withOdcsQualityRules(null), "v3.1.0")
+                .export(
+                    contract().withSchema(List.of()).withOdcsQualityRules(null),
+                    "v3.1.0",
+                    ODCSExportContext.EMPTY)
                 .requireValid();
     source
         .withArray("quality")
@@ -602,7 +655,7 @@ class ODCSVersionedImportTest {
             imported.getOdcsQualityRules(), new ODCSTableTarget("customers", List.of("id")));
     assertTrue(outcomes.getFirst() instanceof ODCSRuleOutcome.UnsupportedOutcome);
     assertTrue(outcomes.getLast() instanceof ODCSRuleOutcome.TestCaseOutcome);
-    assertTrue(exporter.export(imported, "v3.1.0").valid());
+    assertTrue(exporter.export(imported, "v3.1.0", ODCSExportContext.EMPTY).valid());
   }
 
   @Test
@@ -620,7 +673,8 @@ class ODCSVersionedImportTest {
                                 new Column()
                                     .withName("sku.code")
                                     .withDataType(ColumnDataType.VARCHAR)))));
-    ObjectNode source = (ObjectNode) exporter.export(fixture, "v3.1.0").requireValid();
+    ObjectNode source =
+        (ObjectNode) exporter.export(fixture, "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     source
         .withArray("quality")
         .addObject()
@@ -634,7 +688,7 @@ class ODCSVersionedImportTest {
     assertEquals(
         1,
         exporter
-            .export(imported, "v3.1.0")
+            .export(imported, "v3.1.0", ODCSExportContext.EMPTY)
             .requireValid()
             .at("/schema/0/properties/0/items/properties/0/quality")
             .size());
@@ -642,7 +696,8 @@ class ODCSVersionedImportTest {
 
   @Test
   void malformedRootQualityProducesAnActionableImportError() {
-    ObjectNode source = (ObjectNode) exporter.export(contract(), "v3.1.0").requireValid();
+    ObjectNode source =
+        (ObjectNode) exporter.export(contract(), "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     source.withArray("quality").add("not a rule");
     String error =
         assertThrows(IllegalArgumentException.class, () -> read(source, contract().getEntity()))
@@ -666,9 +721,11 @@ class ODCSVersionedImportTest {
                         .withMustBeLessOrEqualTo(5.0)
                         .withUnit("rows")));
     DataContract imported =
-        read(exporter.export(fixture, version).requireValid(), fixture.getEntity());
+        read(
+            exporter.export(fixture, version, ODCSExportContext.EMPTY).requireValid(),
+            fixture.getEntity());
     imported.getOdcsQualityRules().getFirst().setUnit("percent");
-    JsonNode edited = exporter.export(imported, "v3.1.0").requireValid();
+    JsonNode edited = exporter.export(imported, "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     assertEquals("library", edited.at("/schema/0/properties/0/quality/0/type").asText());
     assertEquals("percent", edited.at("/schema/0/properties/0/quality/0/unit").asText());
     assertEquals(
@@ -696,7 +753,8 @@ class ODCSVersionedImportTest {
                                 new ODCSCustomProperty()
                                     .withProperty("detail")
                                     .withValue("old")))));
-    JsonNode source = exporter.export(fixture, sourceVersion).requireValid();
+    JsonNode source =
+        exporter.export(fixture, sourceVersion, ODCSExportContext.EMPTY).requireValid();
     DataContract edited = read(source, fixture.getEntity());
     ODCSQualityRule rule = edited.getOdcsQualityRules().getFirst();
     rule.setName("renamed_check");
@@ -709,7 +767,9 @@ class ODCSVersionedImportTest {
     deleted.getOdcsQualityRules().getFirst().setCustomProperties(null);
     for (String targetVersion : ODCSProfiles.supportedVersions()) {
       ODCSQualityRule restored =
-          read(exporter.export(edited, targetVersion).requireValid(), fixture.getEntity())
+          read(
+                  exporter.export(edited, targetVersion, ODCSExportContext.EMPTY).requireValid(),
+                  fixture.getEntity())
               .getOdcsQualityRules()
               .getFirst();
       assertEquals("renamed_check", restored.getName(), targetVersion);
@@ -719,7 +779,9 @@ class ODCSVersionedImportTest {
           JSON.valueToTree(restored.getCustomProperties().getFirst().getValue()).asText(),
           targetVersion);
       ODCSQualityRule removed =
-          read(exporter.export(deleted, targetVersion).requireValid(), fixture.getEntity())
+          read(
+                  exporter.export(deleted, targetVersion, ODCSExportContext.EMPTY).requireValid(),
+                  fixture.getEntity())
               .getOdcsQualityRules()
               .getFirst();
       assertEquals(null, removed.getId(), targetVersion);
@@ -732,7 +794,8 @@ class ODCSVersionedImportTest {
 
   @Test
   void selectedObjectDoesNotIncludeRulesFromAnObjectDifferingOnlyByCase() {
-    ObjectNode source = (ObjectNode) exporter.export(contract(), "v3.1.0").requireValid();
+    ObjectNode source =
+        (ObjectNode) exporter.export(contract(), "v3.1.0", ODCSExportContext.EMPTY).requireValid();
     ObjectNode other = source.at("/schema/0").deepCopy();
     other.put("name", "CUSTOMERS");
     ((ObjectNode) other.at("/properties/0/quality/0")).put("name", "other_check");
@@ -750,7 +813,10 @@ class ODCSVersionedImportTest {
     ObjectNode source =
         (ObjectNode)
             exporter
-                .export(contract().withSchema(List.of()).withOdcsQualityRules(null), "v3.1.0")
+                .export(
+                    contract().withSchema(List.of()).withOdcsQualityRules(null),
+                    "v3.1.0",
+                    ODCSExportContext.EMPTY)
                 .requireValid();
     ObjectNode rule =
         source

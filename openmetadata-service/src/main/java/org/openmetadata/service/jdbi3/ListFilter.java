@@ -30,6 +30,7 @@ import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.TestCaseResolutionStatusRepository.IncidentDateField;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
+import org.openmetadata.service.security.listaccess.CallerScope;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -43,17 +44,22 @@ public class ListFilter extends Filter<ListFilter> {
   public static final String NULL_PARAM = "null";
   public static final String QUERY_RUNNER_REQUESTER_ID = "queryRunnerRequesterId";
   public static final String KEEPS_SYSTEM_PROVIDED = "domainKeepsSystemProvided";
+  public static final String SORT_BY_DISPLAY_NAME = "displayName";
+  public static final String SORT_ORDER_ASC = "asc";
+  public static final String SORT_ORDER_DESC = "desc";
 
   // Sort metadata is kept off the queryParams map on purpose: ListCountCache hashes queryParams, so
   // holding these as fields keeps the sorted and unsorted listings on a single count-cache entry.
   private String sortField;
   private String sortOrder;
   private String entityTableName;
+  private CallerScope accessScope = CallerScope.allRows();
 
   private static final String TASK_STATUS_GROUP_OPEN = "open";
   private static final String TASK_STATUS_GROUP_ACTIVE = "active";
   private static final String TASK_STATUS_GROUP_CLOSED = "closed";
   private static final String ONTOLOGY_AXIOM_TABLE = "ontology_axiom_entity";
+  private static final String ONTOLOGY_SHAPE_TABLE = "ontology_shape_entity";
   private static final String ONTOLOGY_CHANGE_SET_TABLE = "ontology_change_set_entity";
   private static final String ONTOLOGY_CONCEPT_TABLE = "ontology_concept_entity";
   private static final String ONTOLOGY_PROPERTY_TABLE = "ontology_property_entity";
@@ -96,6 +102,40 @@ public class ListFilter extends Filter<ListFilter> {
     this.sortField = sortField;
     this.sortOrder = sortOrder;
     return this;
+  }
+
+  /** Whether the listing pages on the label shown: the display name, or the name when blank. */
+  public boolean isDisplayNameSort() {
+    return SORT_BY_DISPLAY_NAME.equals(sortField);
+  }
+
+  public boolean isDescending() {
+    return SORT_ORDER_DESC.equalsIgnoreCase(sortOrder);
+  }
+
+  /**
+   * Limits the rows to those the caller may read
+   * (ADR:2026-11-13-a-listing-filters-its-rows-in-sql-compiled-from-the-callers-policies).
+   */
+  public ListFilter withAccessScope(CallerScope accessScope) {
+    this.accessScope = accessScope;
+    return this;
+  }
+
+  /** Whether the rows depend on who lists them, beyond the query parameters. */
+  public boolean isScopedToCaller() {
+    return accessScope.filtersRows();
+  }
+
+  /**
+   * A copy without the query parameter {@code name}, for a query that applies it itself. The copy
+   * keeps the access scope, which a filter rebuilt from the parameters alone would drop.
+   */
+  public ListFilter copyWithoutQueryParam(String name) {
+    ListFilter copy = new ListFilter(include).withAccessScope(accessScope);
+    queryParams.forEach(copy::addQueryParam);
+    copy.removeQueryParam(name);
+    return copy;
   }
 
   public String getCondition(String tableName) {
@@ -146,6 +186,7 @@ public class ListFilter extends Filter<ListFilter> {
     conditions.add(getAssignee());
     conditions.add(getTaskReviewerOrAssigneeCondition());
     conditions.add(getTaskOntologyReviewCondition(tableName));
+    conditions.add(getTaskSuggestionTypeCondition(tableName));
     conditions.add(getCreatedByCondition());
     conditions.add(getUpdatedByCondition(tableName));
     conditions.add(getAboutEntityCondition());
@@ -171,11 +212,13 @@ public class ListFilter extends Filter<ListFilter> {
     conditions.add(getTaskFormTypeCondition(tableName));
     conditions.add(getTaskFormCategoryCondition(tableName));
     conditions.add(getTaskTypeCondition(tableName));
+    conditions.add(getTaskWorkflowDefinitionCondition(tableName));
     conditions.add(getTaskPriorityCondition(tableName));
     conditions.add(getTaskApproverCondition());
     conditions.add(getTaskAboutServiceCondition());
     conditions.add(getTaskAccessTypeCondition());
     conditions.add(getTaskCreatedAtRangeCondition(tableName));
+    conditions.add(getTaskUpdatedSinceCondition(tableName));
     conditions.add(getTaskSearchCondition());
     conditions.add(getEntityStatusCondition(tableName));
     conditions.add(getServerIdCondition());
@@ -190,6 +233,7 @@ public class ListFilter extends Filter<ListFilter> {
     conditions.add(getOntologyChangeSetStateCondition(tableName));
     conditions.add(getMemorySourcedChangeSetCondition(tableName));
     conditions.add(getChangeSetOntologyCondition(tableName));
+    conditions.add(getAccessScopeCondition(tableName));
     String condition = addCondition(conditions);
     return condition.isEmpty() ? "WHERE TRUE" : "WHERE " + condition;
   }
@@ -199,6 +243,7 @@ public class ListFilter extends Filter<ListFilter> {
     if (!nullOrEmpty(ontologyId)
         && (tableMatches(tableName, ONTOLOGY_CONCEPT_TABLE)
             || tableMatches(tableName, ONTOLOGY_AXIOM_TABLE)
+            || tableMatches(tableName, ONTOLOGY_SHAPE_TABLE)
             || tableMatches(tableName, ONTOLOGY_PROPERTY_TABLE)
             || tableMatches(tableName, ONTOLOGY_RELEASE_TABLE))) {
       queryParams.put("ontologyIdParam", ontologyId);
@@ -401,22 +446,24 @@ public class ListFilter extends Filter<ListFilter> {
     String assigneeIds = queryParams.get("assigneeIds");
     if (assigneeIds != null) {
       return String.format(
-          "(id IN (SELECT entity_relationship.toId FROM entity_relationship "
+          "(id IN (SELECT %s FROM entity_relationship "
               + "WHERE entity_relationship.fromEntity IN ('user', 'team') "
               + "AND entity_relationship.fromId IN (%s) "
               + "AND entity_relationship.relation = %d))",
-          assigneeIds, Relationship.ASSIGNED_TO.ordinal());
+          taskIdOperand("entity_relationship.toId"),
+          assigneeIds,
+          Relationship.ASSIGNED_TO.ordinal());
     }
 
     String assigneeId = queryParams.get("assigneeId");
     if (assigneeId != null) {
       queryParams.put("assigneeIdParam", assigneeId);
       return String.format(
-          "(id IN (SELECT entity_relationship.toId FROM entity_relationship "
+          "(id IN (SELECT %s FROM entity_relationship "
               + "WHERE entity_relationship.fromEntity IN ('user', 'team') "
               + "AND entity_relationship.fromId = :assigneeIdParam "
               + "AND entity_relationship.relation = %d))",
-          Relationship.ASSIGNED_TO.ordinal());
+          taskIdOperand("entity_relationship.toId"), Relationship.ASSIGNED_TO.ordinal());
     }
 
     String assigneeFqn = queryParams.get("assignee");
@@ -431,18 +478,20 @@ public class ListFilter extends Filter<ListFilter> {
             .collect(Collectors.joining(","));
     String inCondition = buildIndexedBindParams("assigneeFqnHash", hashCsv);
     return String.format(
-        "(id IN (SELECT er.toId FROM entity_relationship er "
+        "(id IN (SELECT %s FROM entity_relationship er "
             + "INNER JOIN user_entity u ON er.fromId = u.id "
             + "WHERE er.fromEntity = 'user' "
             + "AND u.nameHash IN (%s) "
             + "AND er.relation = %d) "
-            + "OR id IN (SELECT er.toId FROM entity_relationship er "
+            + "OR id IN (SELECT %s FROM entity_relationship er "
             + "INNER JOIN team_entity t ON er.fromId = t.id "
             + "WHERE er.fromEntity = 'team' "
             + "AND t.nameHash IN (%s) "
             + "AND er.relation = %d))",
+        taskIdOperand("er.toId"),
         inCondition,
         Relationship.ASSIGNED_TO.ordinal(),
+        taskIdOperand("er.toId"),
         inCondition,
         Relationship.ASSIGNED_TO.ordinal());
   }
@@ -458,14 +507,31 @@ public class ListFilter extends Filter<ListFilter> {
       return "";
     }
     return String.format(
-        "(id IN (SELECT entity_relationship.toId FROM entity_relationship "
+        "(id IN (SELECT %s FROM entity_relationship "
             + "WHERE entity_relationship.fromEntity IN ('user', 'team') "
             + "AND entity_relationship.fromId IN (%s) "
             + "AND entity_relationship.toEntity = 'task' "
             + "AND entity_relationship.relation IN (%d, %d)))",
+        taskIdOperand("entity_relationship.toId"),
         buildIndexedBindParams("reviewerOrAssigneeId", ids),
         Relationship.ASSIGNED_TO.ordinal(),
         Relationship.REVIEWS.ordinal());
+  }
+
+  private String getTaskSuggestionTypeCondition(String tableName) {
+    String suggestionTypes = queryParams.get("suggestionType");
+    return nullOrEmpty(suggestionTypes)
+        ? ""
+        : suggestionTypeInCondition(tableName, suggestionTypes);
+  }
+
+  private String suggestionTypeInCondition(String tableName, String suggestionTypes) {
+    String json = qualifyColumn(tableName, "json");
+    String inCondition = buildIndexedBindParams("suggestionType", suggestionTypes);
+    return Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())
+        ? String.format(
+            "JSON_UNQUOTE(JSON_EXTRACT(%s, '$.payload.suggestionType')) IN (%s)", json, inCondition)
+        : String.format("%s->'payload'->>'suggestionType' IN (%s)", json, inCondition);
   }
 
   private String getTaskOntologyReviewCondition(String tableName) {
@@ -512,9 +578,10 @@ public class ListFilter extends Filter<ListFilter> {
     return nullOrEmpty(ids)
         ? ""
         : String.format(
-            "%s IN (SELECT toId FROM entity_relationship WHERE toEntity = '%s' "
+            "%s IN (SELECT %s FROM entity_relationship WHERE toEntity = '%s' "
                 + "AND relation = %d AND deleted = FALSE AND fromId IN (%s))",
             qualifyColumn(tableName, "id"),
+            taskIdOperand("toId"),
             Entity.TASK,
             Relationship.MENTIONED_IN.ordinal(),
             buildIndexedBindParams("aboutEntityId", ids));
@@ -524,9 +591,12 @@ public class ListFilter extends Filter<ListFilter> {
     return nullOrEmpty(queryParams.get("aboutEntityType"))
         ? ""
         : String.format(
-            "%s IN (SELECT toId FROM entity_relationship WHERE fromEntity = :aboutEntityType "
+            "%s IN (SELECT %s FROM entity_relationship WHERE fromEntity = :aboutEntityType "
                 + "AND toEntity = '%s' AND relation = %d AND deleted = FALSE)",
-            qualifyColumn(tableName, "id"), Entity.TASK, Relationship.MENTIONED_IN.ordinal());
+            qualifyColumn(tableName, "id"),
+            taskIdOperand("toId"),
+            Entity.TASK,
+            Relationship.MENTIONED_IN.ordinal());
   }
 
   /**
@@ -547,11 +617,11 @@ public class ListFilter extends Filter<ListFilter> {
     // as three FQN segments and match nothing.
     queryParams.put("mentionedUserHash", hashUserName(mentionedUser));
     return String.format(
-        "(id IN (SELECT fr.toFQN FROM field_relationship fr "
+        "(id IN (SELECT %s FROM field_relationship fr "
             + "WHERE fr.fromFQNHash = :mentionedUserHash "
             + "AND fr.toType = '%s' "
             + "AND fr.relation = %d))",
-        Entity.TASK, Relationship.MENTIONED_IN.ordinal());
+        taskIdOperand("fr.toFQN"), Entity.TASK, Relationship.MENTIONED_IN.ordinal());
   }
 
   /**
@@ -578,12 +648,12 @@ public class ListFilter extends Filter<ListFilter> {
             .collect(Collectors.joining(","));
     String inCondition = buildIndexedBindParams("createdByFqnHash", hashCsv);
     return String.format(
-        "(id IN (SELECT er.toId FROM entity_relationship er "
+        "(id IN (SELECT %s FROM entity_relationship er "
             + "INNER JOIN user_entity u ON er.fromId = u.id "
             + "WHERE er.fromEntity = 'user' "
             + "AND u.nameHash IN (%s) "
             + "AND er.relation = %d))",
-        inCondition, Relationship.CREATED.ordinal());
+        taskIdOperand("er.toId"), inCondition, Relationship.CREATED.ordinal());
   }
 
   /**
@@ -663,9 +733,8 @@ public class ListFilter extends Filter<ListFilter> {
    * announcements cross their start and end times — with no write to invalidate a cached count.
    *
    * <p>{@link org.openmetadata.service.cache.ListCountCache} hashes only {@code queryParams}, so
-   * such a count would be computed once and reused indefinitely; its TTL is refreshed by any write
-   * to the same entity type, and its invalidation hooks only fire on create/delete/restore. These
-   * filters therefore have to skip the cache rather than populate it.
+   * a time window can change while a cached count is still live. These filters therefore bypass
+   * the count cache.
    */
   public boolean isTimeDependent() {
     return queryParams.containsKey("announcementStatus") || queryParams.containsKey("active");
@@ -1115,6 +1184,11 @@ public class ListFilter extends Filter<ListFilter> {
         : IncidentDateField.fromValue(dateField).value();
   }
 
+  /** Every override of {@link #getCondition(String)} must add this, or it lists unreadable rows. */
+  protected final String getAccessScopeCondition(String tableName) {
+    return accessScope.sqlCondition(tableName != null ? tableName : entityTableName);
+  }
+
   public String getIncludeCondition(String tableName) {
     String columnName = tableName == null ? "deleted" : tableName + ".deleted";
     // Exhaustive on purpose: ALL must stay a named "" and not a siloed fall-through that a
@@ -1375,14 +1449,17 @@ public class ListFilter extends Filter<ListFilter> {
     }
 
     return String.format(
-        "(id IN (SELECT taskRel.toId FROM entity_relationship taskRel "
+        "(id IN (SELECT %s FROM entity_relationship taskRel "
             + "INNER JOIN entity_relationship ownerRel ON ownerRel.toId = taskRel.fromId "
             + "WHERE taskRel.toEntity = 'task' "
             + "AND taskRel.relation = %d "
             + "AND ownerRel.fromEntity IN ('user','team') "
             + "AND ownerRel.relation = %d "
             + "AND ownerRel.fromId IN (%s)))",
-        Relationship.MENTIONED_IN.ordinal(), Relationship.OWNS.ordinal(), ownedByIds);
+        taskIdOperand("taskRel.toId"),
+        Relationship.MENTIONED_IN.ordinal(),
+        Relationship.OWNS.ordinal(),
+        ownedByIds);
   }
 
   /**
@@ -1404,24 +1481,29 @@ public class ListFilter extends Filter<ListFilter> {
     if (visibleAssigneeIds != null) {
       conditions.add(
           String.format(
-              "id IN (SELECT entity_relationship.toId FROM entity_relationship "
+              "id IN (SELECT %s FROM entity_relationship "
                   + "WHERE entity_relationship.fromEntity IN ('user', 'team') "
                   + "AND entity_relationship.fromId IN (%s) "
                   + "AND entity_relationship.relation = %d)",
-              visibleAssigneeIds, Relationship.ASSIGNED_TO.ordinal()));
+              taskIdOperand("entity_relationship.toId"),
+              visibleAssigneeIds,
+              Relationship.ASSIGNED_TO.ordinal()));
     }
 
     if (visibleOwnedByIds != null) {
       conditions.add(
           String.format(
-              "id IN (SELECT taskRel.toId FROM entity_relationship taskRel "
+              "id IN (SELECT %s FROM entity_relationship taskRel "
                   + "INNER JOIN entity_relationship ownerRel ON ownerRel.toId = taskRel.fromId "
                   + "WHERE taskRel.toEntity = 'task' "
                   + "AND taskRel.relation = %d "
                   + "AND ownerRel.fromEntity IN ('user','team') "
                   + "AND ownerRel.relation = %d "
                   + "AND ownerRel.fromId IN (%s))",
-              Relationship.MENTIONED_IN.ordinal(), Relationship.OWNS.ordinal(), visibleOwnedByIds));
+              taskIdOperand("taskRel.toId"),
+              Relationship.MENTIONED_IN.ordinal(),
+              Relationship.OWNS.ordinal(),
+              visibleOwnedByIds));
     }
 
     return "(" + String.join(" OR ", conditions) + ")";
@@ -1483,8 +1565,8 @@ public class ListFilter extends Filter<ListFilter> {
     String inCondition = buildIndexedBindParams(bindPrefix, hashCsv);
     String fqnHashColumn = nullOrEmpty(tableName) ? "fqnHash" : (tableName + ".fqnHash");
     return String.format(
-        "(EXISTS (SELECT 1 FROM tag_usage tu WHERE tu.targetFQNHash = %s AND tu.source = %d AND tu.tagFQNHash IN (%s)))",
-        fqnHashColumn, source.ordinal(), inCondition);
+        "(EXISTS (SELECT 1 FROM tag_usage tu WHERE tu.targetFQNHash = %s AND tu.source = %d AND tu.tagFQNHash IN (%s) AND tu.%s))",
+        fqnHashColumn, source.ordinal(), inCondition, CollectionDAO.TagUsageDAO.NOT_PENDING);
   }
 
   public String getApiCollectionCondition(String apiEndpoint) {
@@ -1997,6 +2079,15 @@ public class ListFilter extends Filter<ListFilter> {
     return String.join(" AND ", clauses);
   }
 
+  private String getTaskUpdatedSinceCondition(String tableName) {
+    String since = queryParams.get("taskUpdatedSince");
+    if (nullOrEmpty(since)) {
+      return "";
+    }
+    String column = tableName == null ? "updatedAt" : tableName + ".updatedAt";
+    return "%s >= %d".formatted(column, Long.parseLong(since));
+  }
+
   private String getTaskApproverCondition() {
     String approvedById = queryParams.get("approverId");
     if (!nullOrEmpty(approvedById)) {
@@ -2103,6 +2194,32 @@ public class ListFilter extends Filter<ListFilter> {
           String.format("(aboutFqnHash = :%s OR aboutFqnHash LIKE :%s)", hashKey, prefixKey));
     }
     return clauses.size() == 1 ? clauses.get(0) : "(" + String.join(" OR ", clauses) + ")";
+  }
+
+  // task_entity.id uses the MySQL 8 collation, while relationship IDs can inherit
+  // the database default from an earlier release. Keep the indexed task ID bare.
+  private static String taskIdOperand(String expression) {
+    return Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())
+        ? "CONVERT(" + expression + " USING utf8mb4) COLLATE utf8mb4_0900_ai_ci"
+        : expression;
+  }
+
+  private String getTaskWorkflowDefinitionCondition(String tableName) {
+    final String fqn = queryParams.get("taskWorkflowDefinitionName");
+    String condition = "";
+    if (fqn != null) {
+      queryParams.put("taskWorkflowDefinitionHash", FullyQualifiedName.buildHash(fqn));
+      final String json = qualifyColumn(tableName, "json");
+      final String workflowId =
+          Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())
+              ? "JSON_UNQUOTE(JSON_EXTRACT(%s, '$.workflowDefinitionId')) COLLATE utf8mb4_bin"
+                  .formatted(json)
+              : json + "->>'workflowDefinitionId'";
+      condition =
+          workflowId
+              + " = (SELECT id FROM workflow_definition_entity WHERE fqnHash = :taskWorkflowDefinitionHash)";
+    }
+    return condition;
   }
 
   private String getTaskTypeCondition(String tableName) {

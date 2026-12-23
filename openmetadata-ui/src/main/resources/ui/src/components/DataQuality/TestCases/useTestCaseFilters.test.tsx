@@ -16,7 +16,6 @@ import {
   TEST_CASE_FILTERS,
   TEST_CASE_FILTERS_LABELS,
 } from '../../../constants/profiler.constant';
-import { TestCaseStatus } from '../../../generated/tests/testCase';
 import { FetchedOption } from './useTestCaseFilterOptions';
 import {
   useTestCaseFilters,
@@ -88,7 +87,6 @@ describe('useTestCaseFilters', () => {
     expect(typeof result.current.setSelectedFilter).toBe('function');
     expect(typeof result.current.handleMenuClick).toBe('function');
     expect(typeof result.current.handleSearchParam).toBe('function');
-    expect(typeof result.current.handleFilterChange).toBe('function');
     expect(Array.isArray(result.current.filterMenu)).toBe(true);
     expect(Array.isArray(result.current.filters)).toBe(true);
     expect(typeof result.current.hasActiveFilters).toBe('boolean');
@@ -140,22 +138,6 @@ describe('useTestCaseFilters', () => {
     });
   });
 
-  it('should reset the page back to the first one when any other filter changes while paginated', () => {
-    mockLocation.search = '?currentPage=3&pageSize=15';
-
-    const { result } = renderFilters();
-
-    act(() => {
-      result.current.handleFilterChange({
-        testCaseStatus: TestCaseStatus.Failed,
-      });
-    });
-
-    expect(mockNavigate).toHaveBeenCalledWith({
-      search: expect.stringContaining('currentPage=1'),
-    });
-  });
-
   it('should keep the current page when adding a filter that has no value yet', () => {
     mockLocation.search = '?currentPage=3&pageSize=15';
 
@@ -167,20 +149,6 @@ describe('useTestCaseFilters', () => {
 
     expect(mockNavigate).toHaveBeenCalledWith({
       search: expect.stringContaining('currentPage=3'),
-    });
-  });
-
-  it('should route a single changed value through handleSearchParam on handleFilterChange', () => {
-    const { result } = renderFilters();
-
-    act(() => {
-      result.current.handleFilterChange({
-        testCaseStatus: TestCaseStatus.Failed,
-      });
-    });
-
-    expect(mockNavigate).toHaveBeenCalledWith({
-      search: expect.stringContaining('testCaseStatus=Failed'),
     });
   });
 

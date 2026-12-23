@@ -7,6 +7,7 @@ import static org.openmetadata.schema.type.EventType.ENTITY_DELETED;
 import static org.openmetadata.schema.type.EventType.ENTITY_UPDATED;
 import static org.openmetadata.service.apps.bundles.insights.DataInsightsApp.getDataStreamName;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -25,6 +26,7 @@ import jakarta.json.JsonPatch;
 import jakarta.json.JsonString;
 import jakarta.json.JsonValue;
 import jakarta.validation.ConstraintViolationException;
+import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -63,6 +65,7 @@ import org.openmetadata.schema.api.security.ClientType;
 import org.openmetadata.schema.attachments.Asset;
 import org.openmetadata.schema.auth.LdapConfiguration;
 import org.openmetadata.schema.configuration.AssetCertificationSettings;
+import org.openmetadata.schema.configuration.ContextHealthSettings;
 import org.openmetadata.schema.configuration.ExecutorConfiguration;
 import org.openmetadata.schema.configuration.GlossarySettings;
 import org.openmetadata.schema.configuration.GlossaryTermRelationSettings;
@@ -72,6 +75,7 @@ import org.openmetadata.schema.configuration.LLMEmbeddingsConfig;
 import org.openmetadata.schema.configuration.LLMGoogleConfig;
 import org.openmetadata.schema.configuration.LLMOpenAIConfig;
 import org.openmetadata.schema.configuration.LLMProvider;
+import org.openmetadata.schema.configuration.RbacPreferences;
 import org.openmetadata.schema.configuration.SecurityConfiguration;
 import org.openmetadata.schema.configuration.WorkflowSettings;
 import org.openmetadata.schema.email.SmtpSettings;
@@ -81,6 +85,7 @@ import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.security.client.OidcClientConfig;
 import org.openmetadata.schema.security.credentials.AWSBaseConfig;
 import org.openmetadata.schema.security.scim.ScimConfiguration;
+import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.schema.service.configuration.slackApp.SlackAppConfiguration;
 import org.openmetadata.schema.services.connections.metadata.AuthProvider;
 import org.openmetadata.schema.settings.Settings;
@@ -107,10 +112,13 @@ import org.openmetadata.service.config.ObjectStorageConfiguration;
 import org.openmetadata.service.config.source.ConfigSources;
 import org.openmetadata.service.config.source.DeploymentSettingPreparer;
 import org.openmetadata.service.config.source.DualSourceSetting;
+import org.openmetadata.service.config.source.PatchedPaths;
+import org.openmetadata.service.config.source.SchemaDefaults;
 import org.openmetadata.service.config.source.SettingsChangeAnnouncer;
 import org.openmetadata.service.config.source.SettingsChangeWatcher;
 import org.openmetadata.service.config.source.SettingsSecrets;
 import org.openmetadata.service.config.source.SettingsWriteGuard;
+import org.openmetadata.service.config.source.StoredSettingChanges;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CustomExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -118,6 +126,7 @@ import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.exception.SettingsManagedByEnvironmentException;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.jdbi3.SystemTokenDAOs.StoredSettingJson;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO.SecuritySettingsUpdate;
 import org.openmetadata.service.llm.LLMClientHolder;
@@ -125,12 +134,17 @@ import org.openmetadata.service.logstorage.LogStorageFactory;
 import org.openmetadata.service.logstorage.LogStorageInterface;
 import org.openmetadata.service.migration.MigrationValidationClient;
 import org.openmetadata.service.monitoring.ServicesStatusJobHandler;
+import org.openmetadata.service.rdf.KnowledgeGraphAccess;
+import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
+import org.openmetadata.service.resources.settings.SettingsHooks;
 import org.openmetadata.service.search.IndexMappingVersionTracker;
 import org.openmetadata.service.search.IndexMappingVersionTracker.MappingDriftState;
 import org.openmetadata.service.search.SearchHealthStatus;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
+import org.openmetadata.service.search.vector.client.OpenAIEmbeddingClient;
+import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.openmetadata.service.security.AuthenticationCodeFlowHandler;
 import org.openmetadata.service.security.Authorizer;
@@ -150,12 +164,16 @@ import org.openmetadata.service.security.auth.validator.CustomOidcValidator;
 import org.openmetadata.service.security.auth.validator.GoogleAuthValidator;
 import org.openmetadata.service.security.auth.validator.OidcDiscoveryValidator;
 import org.openmetadata.service.security.auth.validator.OktaAuthValidator;
+import org.openmetadata.service.security.auth.validator.SamlIdpCertificateGate;
 import org.openmetadata.service.security.auth.validator.SamlValidator;
+import org.openmetadata.service.security.jwt.JWTTokenGenerator;
+import org.openmetadata.service.security.jwt.JwtSigningKey;
 import org.openmetadata.service.seeding.EssentialSeedReport;
 import org.openmetadata.service.seeding.EssentialSeeds;
 import org.openmetadata.service.seeding.EssentialSeedsStatus;
 import org.openmetadata.service.seeding.RequiredSeedRows;
 import org.openmetadata.service.seeding.RequiredSeedRows.SeedTable;
+import org.openmetadata.service.util.DomainLineageRecovery;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.GlossaryTermRelationSettingsUtil;
 import org.openmetadata.service.util.LdapUtil;
@@ -168,6 +186,8 @@ import org.openmetadata.service.util.ValidationErrorBuilder.FieldPaths;
 @Repository
 public class SystemRepository implements DeploymentSettingPreparer {
   private static final String FAILED_TO_UPDATE_SETTINGS = "Failed to Update Settings {}";
+  private static final String AUTHENTICATION_ROOT = "/authenticationConfiguration";
+  private static final String AUTHORIZER_ROOT = "/authorizerConfiguration";
   private static final String GLOSSARY_TERM_RELATION_SETTINGS_CHANGED =
       "Glossary term relation settings changed while the JSON Patch was being applied";
   private static final String INVALID_GLOSSARY_TERM_RELATION_SETTINGS_PATCH =
@@ -177,11 +197,20 @@ public class SystemRepository implements DeploymentSettingPreparer {
   private static final String REINDEX_STATUS_VALIDATION_KEY = "Search Reindex Status";
   private static final String SYSTEM_BOTS_VALIDATION_KEY = "System Bots";
   private static final String LLM_PROVIDER_VALIDATION_KEY = "LLM Provider";
+  private static final String DOMAIN_LINEAGE_VALIDATION_KEY = "Domain Lineage";
+  private static final String DOMAIN_LINEAGE_DESCRIPTION =
+      "Domain lineage edges count the lineage between the assets of each pair of domains";
+  static final String KNOWLEDGE_GRAPH_POLICY_FILTER_VALIDATION_KEY =
+      "Knowledge Graph Policy Filter";
   private static final String LLM_PROVIDER_DESCRIPTION =
       "LLM Provider is used to power Context Center memory extraction and Ontology AI";
   private static final Set<String> SYSTEM_BOT_TYPES = Set.of(Entity.BOT, Entity.USER);
   private static final String UNUSABLE_TOKEN_LINE = "Token not usable: bot %s (%s)";
   private static final String LDAP_VALIDATION_KEY = "LDAP";
+  private static final String ENCRYPTION_KEY_VALIDATION_KEY = "Encryption Key";
+  private static final String SIGNING_KEY_VALIDATION_KEY = "Signing Key";
+  private static final String OWN_ENCRYPTION_KEY_MESSAGE =
+      "Stored secrets are encrypted with a Fernet key of this deployment's own.";
   private static final String PUBLIC_KEY_URLS_PATH = "/publicKeyUrls";
   private static final String PATCH_OPERATION = "op";
   private static final String PATCH_PATH = "path";
@@ -211,6 +240,12 @@ public class SystemRepository implements DeploymentSettingPreparer {
     JWT_TOKEN("Validate that the ingestion-bot JWT token can be properly decoded."),
     MIGRATION("Validate that all the necessary migrations have been properly executed."),
     LDAP("Validate that the login LDAP directory is reachable and accepts the lookup account."),
+    ENCRYPTION_KEY(
+        "Validate that stored secrets are encrypted with a key of this deployment's own, not the"
+            + " default shipped with OpenMetadata."),
+    SIGNING_KEY(
+        "Validate that JWT tokens are signed with a key of this deployment's own, not the default"
+            + " shipped with OpenMetadata."),
     SEARCH_REINDEX(
         "Validate that every deployed search index was built from the current index mapping "
             + "(i.e. no reindex is pending)."),
@@ -248,18 +283,31 @@ public class SystemRepository implements DeploymentSettingPreparer {
     return dao.getAggregatedServicesCount(filter.getCondition());
   }
 
+  /** Lists every stored setting that can be read; one unreadable row does not hide the others. */
   public ResultList<Settings> listAllConfigs() {
-    List<Settings> settingsList = null;
+    List<Settings> settingsList = new ArrayList<>();
+    for (StoredSettingJson row : dao.getAllConfigJson()) {
+      Settings settings = readableSettings(row.configType(), row.json());
+      if (settings != null) {
+        settingsList.add(settings);
+      }
+    }
+    return new ResultList<>(settingsList, null, null, settingsList.size());
+  }
+
+  /** The stored setting, or null when it is not stored or no longer matches its schema. */
+  private static Settings readableSettings(final String configType, final String json) {
+    Settings settings = null;
     try {
-      settingsList = dao.getAllConfig();
-    } catch (Exception ex) {
-      LOG.error("Error while trying fetch all Settings {}", ex.getMessage());
+      settings =
+          json == null
+              ? null
+              : CollectionDAO.SettingsRowMapper.getSettings(
+                  SettingsType.fromValue(configType), json);
+    } catch (JsonParsingException | IllegalArgumentException ex) {
+      LOG.error("Skipping stored setting {} that does not match its schema", configType, ex);
     }
-    int count = 0;
-    if (settingsList != null) {
-      count = settingsList.size();
-    }
-    return new ResultList<>(settingsList, null, null, count);
+    return settings;
   }
 
   public Settings getConfigWithKey(String key) {
@@ -364,6 +412,16 @@ public class SystemRepository implements DeploymentSettingPreparer {
    */
   public StoredSecurityConfiguration updateSecurityConfigurationIfCurrent(
       SecurityConfiguration updated, StoredSecurityConfiguration stored) {
+    return updateSecurityConfigurationIfCurrent(updated, stored, PatchedPaths.NONE);
+  }
+
+  /**
+   * Like {@link #updateSecurityConfigurationIfCurrent(SecurityConfiguration,
+   * StoredSecurityConfiguration)}, storing only the fields that change and those {@code paths}
+   * sets, and leaving out those it removes; the pointers are into the security configuration.
+   */
+  public StoredSecurityConfiguration updateSecurityConfigurationIfCurrent(
+      SecurityConfiguration updated, StoredSecurityConfiguration stored, PatchedPaths paths) {
     Settings authentication =
         new Settings()
             .withConfigType(SettingsType.AUTHENTICATION_CONFIGURATION)
@@ -375,13 +433,38 @@ public class SystemRepository implements DeploymentSettingPreparer {
     assertDeploymentFieldsUnchanged(authentication);
     assertDeploymentFieldsUnchanged(authorizer);
     SecuritySettingsUpdate authenticationUpdate =
-        securityUpdate(authentication, stored.authenticationJson());
-    SecuritySettingsUpdate authorizerUpdate = securityUpdate(authorizer, stored.authorizerJson());
+        securityUpdate(
+            authentication, stored.authenticationJson(), paths.under(AUTHENTICATION_ROOT));
+    SecuritySettingsUpdate authorizerUpdate =
+        securityUpdate(authorizer, stored.authorizerJson(), paths.under(AUTHORIZER_ROOT));
     dao.updateSecuritySettingsIfCurrent(authenticationUpdate, authorizerUpdate);
     settingUpdated(SettingsType.AUTHENTICATION_CONFIGURATION);
     settingUpdated(SettingsType.AUTHORIZER_CONFIGURATION);
     return new StoredSecurityConfiguration(
         updated, authenticationUpdate.updatedJson(), authorizerUpdate.updatedJson());
+  }
+
+  /**
+   * Puts back {@code restored}, the rows a save read before it wrote {@code written}, while both
+   * rows still hold what that save wrote; a 412 when another save replaced them meanwhile. The rows
+   * go back as they were read, without the write step: they passed it when they were stored, and
+   * checking them again against the save being undone would refuse what was accepted, such as an
+   * IdP certificate that has expired since.
+   * ADR:2026-11-12-a-security-configuration-save-applies-in-full-or-is-refused
+   */
+  public void restoreSecurityConfigurationIfCurrent(
+      final StoredSecurityConfiguration restored, final StoredSecurityConfiguration written) {
+    dao.updateSecuritySettingsIfCurrent(
+        new SecuritySettingsUpdate(
+            SettingsType.AUTHENTICATION_CONFIGURATION.value(),
+            written.authenticationJson(),
+            restored.authenticationJson()),
+        new SecuritySettingsUpdate(
+            SettingsType.AUTHORIZER_CONFIGURATION.value(),
+            written.authorizerJson(),
+            restored.authorizerJson()));
+    settingUpdated(SettingsType.AUTHENTICATION_CONFIGURATION);
+    settingUpdated(SettingsType.AUTHORIZER_CONFIGURATION);
   }
 
   /**
@@ -401,8 +484,10 @@ public class SystemRepository implements DeploymentSettingPreparer {
             .withConfigValue(configuration.getAuthorizerConfiguration());
     assertDeploymentFieldsUnchanged(authentication);
     assertDeploymentFieldsUnchanged(authorizer);
-    String authenticationJson = prepareSettingForUpdate(authentication);
-    String authorizerJson = prepareSettingForUpdate(authorizer);
+    final String authenticationJson =
+        prepareSettingForUpdate(authentication, storedValueOf(authentication.getConfigType()));
+    final String authorizerJson =
+        prepareSettingForUpdate(authorizer, storedValueOf(authorizer.getConfigType()));
     dao.insertSettings(SettingsType.AUTHENTICATION_CONFIGURATION.value(), authenticationJson);
     dao.insertSettings(SettingsType.AUTHORIZER_CONFIGURATION.value(), authorizerJson);
     settingUpdated(SettingsType.AUTHENTICATION_CONFIGURATION);
@@ -410,9 +495,40 @@ public class SystemRepository implements DeploymentSettingPreparer {
     return new StoredSecurityConfiguration(configuration, authenticationJson, authorizerJson);
   }
 
-  private SecuritySettingsUpdate securityUpdate(Settings setting, String expectedJson) {
+  /**
+   * The update of one security row: the stored JSON changed only where the save changes a value or
+   * sets one explicitly, so a schema default the generated class fills in is not written back and
+   * the deployment's value keeps applying to a field the row leaves out
+   * (ADR:2026-12-17-a-security-save-stores-only-what-the-admin-changed).
+   */
+  private SecuritySettingsUpdate securityUpdate(
+      Settings setting, String expectedJson, PatchedPaths paths) {
+    final SettingsType type = setting.getConfigType();
+    final JsonNode written =
+        JsonUtils.readTree(prepareSettingForUpdate(setting, valueOf(type, expectedJson)));
+    final JsonNode stored = JsonUtils.readTree(expectedJson);
     return new SecuritySettingsUpdate(
-        setting.getConfigType().value(), expectedJson, prepareSettingForUpdate(setting));
+        type.value(),
+        expectedJson,
+        JsonUtils.pojoToJson(
+            StoredSettingChanges.of(stored, asRead(type, stored, written), written, paths)));
+  }
+
+  /**
+   * A stored security row as the server reads it, the defaults of its class filled in, also inside
+   * the objects {@code written} adds.
+   */
+  private JsonNode asRead(final SettingsType type, final JsonNode stored, final JsonNode written) {
+    final Object value;
+    if (type == SettingsType.AUTHENTICATION_CONFIGURATION) {
+      AuthenticationConfiguration authentication =
+          SchemaDefaults.filledIn(stored, written, AuthenticationConfiguration.class);
+      ensureLdapConfigDefaultValues(authentication.getLdapConfiguration());
+      value = authentication;
+    } else {
+      value = SchemaDefaults.filledIn(stored, written, AuthorizerConfiguration.class);
+    }
+    return JsonUtils.valueToTree(value);
   }
 
   /**
@@ -520,23 +636,21 @@ public class SystemRepository implements DeploymentSettingPreparer {
     return null;
   }
 
+  /**
+   * Stores {@code setting} and answers 201 or 200. A write that fails is thrown, as a 400 when the
+   * value is refused and a 500 otherwise, never answered with a response a caller such as an
+   * administration command could ignore and report as stored.
+   * ADR:2026-11-23-a-settings-write-that-fails-is-thrown
+   */
   @Transaction
-  public Response createOrUpdate(Settings setting) {
+  public Response createOrUpdate(final Settings setting) {
     OpenMetadataBaseUrlValidator.validate(setting);
-    Settings oldValue = dao.getConfigWithKey(setting.getConfigType().toString());
-    preserveEmailSettings(setting, oldValue);
-
-    try {
-      updateSetting(setting);
-    } catch (BadRequestException | SettingsManagedByEnvironmentException ex) {
-      // Callers such as administration jobs only notice a rejection that is thrown.
-      throw ex;
-    } catch (Exception ex) {
-      LOG.error(FAILED_TO_UPDATE_SETTINGS, ex.getMessage());
-      return Response.status(500, INTERNAL_SERVER_ERROR_WITH_REASON + ex.getMessage()).build();
-    }
+    final SettingsType type = setting.getConfigType();
+    final String storedJson = dao.getConfigJsonWithKey(type.value());
+    preserveEmailSettings(setting, readableSettings(type.value(), storedJson));
+    updateSetting(setting, valueOf(type, storedJson));
     prepareFetchedSettings(setting);
-    if (oldValue == null) {
+    if (storedJson == null) {
       return (new RestUtil.PutResponse<>(Response.Status.CREATED, setting, ENTITY_CREATED))
           .toResponse();
     } else {
@@ -548,7 +662,9 @@ public class SystemRepository implements DeploymentSettingPreparer {
     OpenMetadataBaseUrlValidator.validate(setting);
     try {
       updateSetting(setting);
-    } catch (BadRequestException | SettingsManagedByEnvironmentException ex) {
+    } catch (BadRequestException
+        | SettingsManagedByEnvironmentException
+        | WebApplicationException ex) {
       // Callers such as administration jobs only notice a rejection that is thrown.
       throw ex;
     } catch (Exception ex) {
@@ -590,7 +706,9 @@ public class SystemRepository implements DeploymentSettingPreparer {
     original.setConfigValue(updatedConfigValue);
     preserveEmailSettings(original, stored);
     OpenMetadataBaseUrlValidator.validate(original);
+    SettingsHooks.validate(original);
     updateSettingIfCurrent(original, expectedJson);
+    SettingsHooks.afterSave(original);
     prepareFetchedSettings(original);
     return (new RestUtil.PutResponse<>(Response.Status.OK, original, ENTITY_UPDATED)).toResponse();
   }
@@ -619,7 +737,9 @@ public class SystemRepository implements DeploymentSettingPreparer {
     final JsonValue patched = applyItemPatch(expectedJson, item.rebase(itemPatch));
     item.assertItemKept(patched);
     final Settings updated = readPatchedSettings(type, patched.toString());
+    SettingsHooks.validate(updated);
     replaceSettingIfCurrent(updated, expectedJson);
+    SettingsHooks.afterSave(updated);
     prepareFetchedSettings(updated);
     return (new RestUtil.PutResponse<>(Response.Status.OK, updated, ENTITY_UPDATED)).toResponse();
   }
@@ -687,6 +807,10 @@ public class SystemRepository implements DeploymentSettingPreparer {
     GlossaryTermRelationSettingsUtil.validateSystemDefinedRelationTypesPreserved(current, updated);
     GlossaryTermRelationSettingsUtil.normalize(updated);
     GlossaryTermRelationSettingsUtil.validateUniqueNames(updated);
+    SettingsHooks.validate(
+        new Settings()
+            .withConfigType(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS)
+            .withConfigValue(updated));
     String updatedJson = JsonUtils.pojoToJson(updated);
     int updatedRows = dao.updateGlossaryTermRelationSettingsIfCurrent(expectedJson, updatedJson);
     if (updatedRows == 0) {
@@ -698,11 +822,17 @@ public class SystemRepository implements DeploymentSettingPreparer {
         new Settings()
             .withConfigType(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS)
             .withConfigValue(updated);
+    SettingsHooks.afterSave(response);
     return (new RestUtil.PutResponse<>(Response.Status.OK, response, ENTITY_UPDATED)).toResponse();
   }
 
   private void postUpdate(SettingsType settingsType) {
-    SettingsChangeWatcher.acknowledgeLocalWrite(settingsType);
+    // MCP is not acknowledged: the generic settings API saves it without reloading it, so this
+    // server's watcher applies it like every other server's, retrying and reporting a failed
+    // reload. /system/mcp/config reloads it itself, which leaves the watcher nothing to do.
+    if (settingsType != SettingsType.MCP_CONFIGURATION) {
+      SettingsChangeWatcher.acknowledgeLocalWrite(settingsType);
+    }
     refreshLocalState(settingsType);
     // Rebuilding indexes changes shared state, so only the server that wrote the setting does it.
     if (settingsType == SettingsType.SEARCH_SETTINGS && Entity.getSearchRepository() != null) {
@@ -723,13 +853,23 @@ public class SystemRepository implements DeploymentSettingPreparer {
     }
   }
 
-  public void updateSetting(Settings setting) {
+  /**
+   * Stores {@code setting} whatever the row holds.
+   *
+   * @return warnings for the administrator about the stored value; empty when there are none
+   */
+  public List<String> updateSetting(Settings setting) {
+    return updateSetting(setting, storedValueOf(setting.getConfigType()));
+  }
+
+  private List<String> updateSetting(final Settings setting, final JsonNode stored) {
     assertDeploymentFieldsUnchanged(setting);
+    final String updatedJson;
     try {
-      String updatedJson = prepareSettingForUpdate(setting);
+      updatedJson = prepareSettingForUpdate(setting, stored);
       dao.insertSettings(setting.getConfigType().toString(), updatedJson);
       settingUpdated(setting.getConfigType());
-    } catch (BadRequestException ex) {
+    } catch (BadRequestException | WebApplicationException ex) {
       throw ex;
     } catch (Exception ex) {
       LOG.error("Failing in Updating Setting.", ex);
@@ -738,12 +878,15 @@ public class SystemRepository implements DeploymentSettingPreparer {
           "FAILED_TO_UPDATE_SLACK_OR_EMAIL",
           ex.getMessage());
     }
+    return warningsAfterWrite(setting.getConfigType(), stored, updatedJson);
   }
 
-  private void updateSettingIfCurrent(Settings setting, String expectedJson) {
+  private List<String> updateSettingIfCurrent(Settings setting, String expectedJson) {
     assertDeploymentFieldsUnchanged(setting);
+    final JsonNode stored = valueOf(setting.getConfigType(), expectedJson);
+    final String updatedJson;
     try {
-      String updatedJson = prepareSettingForUpdate(setting);
+      updatedJson = prepareSettingForUpdate(setting, stored);
       int updated =
           dao.updateSettingsIfCurrent(
               setting.getConfigType().toString(), expectedJson, updatedJson);
@@ -753,7 +896,8 @@ public class SystemRepository implements DeploymentSettingPreparer {
                 + " changed since it was read; read it again and retry");
       }
       settingUpdated(setting.getConfigType());
-    } catch (BadRequestException | PreconditionFailedException ex) {
+    } catch (BadRequestException | WebApplicationException ex) {
+      // A refused value, such as an unusable IdP certificate, or a 412 from a concurrent write.
       throw ex;
     } catch (Exception ex) {
       LOG.error("Failing in Updating Setting.", ex);
@@ -762,22 +906,32 @@ public class SystemRepository implements DeploymentSettingPreparer {
           "FAILED_TO_UPDATE_SLACK_OR_EMAIL",
           ex.getMessage());
     }
+    return warningsAfterWrite(setting.getConfigType(), stored, updatedJson);
   }
 
   /**
    * Replaces a setting only while it still holds {@code expectedJson}, the stored JSON the caller
    * read: a write made in between fails with a 412 instead of being overwritten. Write failures are
    * thrown too, so a caller never reports a value that was not stored.
+   *
+   * @return warnings for the administrator about the stored value; empty when there are none
    */
-  public void replaceSettingIfCurrent(Settings setting, String expectedJson) {
+  public List<String> replaceSettingIfCurrent(Settings setting, String expectedJson) {
     Settings stored =
         CollectionDAO.SettingsRowMapper.getSettings(setting.getConfigType(), expectedJson);
     preserveEmailSettings(setting, stored);
     OpenMetadataBaseUrlValidator.validate(setting);
-    updateSettingIfCurrent(setting, expectedJson);
+    return updateSettingIfCurrent(setting, expectedJson);
   }
 
-  private String prepareSettingForUpdate(Settings setting) {
+  /**
+   * Every write of a setting's value passes here before it reaches the database, whichever way it
+   * came in: an API save, an administration command, a seed or a reconciled deployment value. The
+   * checks of a setting type that compare with what is stored get {@code stored}, the value this
+   * write replaces with its secrets decrypted, or null when there is none.
+   * ADR:2026-11-20-the-stored-saml-idp-certificate-is-standard-pem
+   */
+  private String prepareSettingForUpdate(final Settings setting, final JsonNode stored) {
     if (setting.getConfigType() == SettingsType.EMAIL_CONFIGURATION) {
       SmtpSettings emailConfig =
           JsonUtils.convertValue(setting.getConfigValue(), SmtpSettings.class);
@@ -805,6 +959,12 @@ public class SystemRepository implements DeploymentSettingPreparer {
       JsonUtils.validateJsonSchema(setting.getConfigValue(), UiThemePreference.class);
     } else if (setting.getConfigType() == SettingsType.SEARCH_SETTINGS) {
       JsonUtils.validateJsonSchema(setting.getConfigValue(), SearchSettings.class);
+    } else if (setting.getConfigType() == SettingsType.CONTEXT_HEALTH_SETTINGS) {
+      try {
+        JsonUtils.validateJsonSchema(setting.getConfigValue(), ContextHealthSettings.class);
+      } catch (ConstraintViolationException | IllegalArgumentException ex) {
+        throw new BadRequestException(ex.getMessage(), ex);
+      }
     } else if (setting.getConfigType() == SettingsType.GLOSSARY_SETTINGS) {
       try {
         JsonUtils.validateJsonSchema(setting.getConfigValue(), GlossarySettings.class);
@@ -822,6 +982,11 @@ public class SystemRepository implements DeploymentSettingPreparer {
       AuthenticationConfiguration authConfig =
           JsonUtils.convertValue(setting.getConfigValue(), AuthenticationConfiguration.class);
       rejectInvalidTokenValidity(authConfig);
+      SamlIdpCertificateGate.requireUsable(
+          authConfig,
+          stored == null
+              ? null
+              : JsonUtils.convertValue(stored, AuthenticationConfiguration.class));
       setting.setConfigValue(authConfig);
     } else if (setting.getConfigType() == SettingsType.AUTHORIZER_CONFIGURATION) {
       AuthorizerConfiguration authorizerConfig =
@@ -829,7 +994,57 @@ public class SystemRepository implements DeploymentSettingPreparer {
       JsonUtils.validateJsonSchema(authorizerConfig, AuthorizerConfiguration.class);
       setting.setConfigValue(authorizerConfig);
     }
-    return storageJsonOf(setting);
+    return readableStorageJsonOf(setting);
+  }
+
+  /**
+   * What the administrator should know about a value just stored, such as Knowledge Graph
+   * enforcement switched on against a store that cannot apply it yet. Also logged, for the write
+   * paths that do not return it.
+   */
+  private static List<String> warningsAfterWrite(
+      final SettingsType type, final JsonNode stored, final String updatedJson) {
+    return type == SettingsType.RBAC_PREFERENCES
+        ? KnowledgeGraphAccess.enablementWarnings(
+            RdfRepository.getInstanceOrNull(),
+            JsonUtils.convertValue(stored, RbacPreferences.class),
+            JsonUtils.readValue(updatedJson, RbacPreferences.class))
+        : List.of();
+  }
+
+  /**
+   * Refuses a value the settings reads cannot map back to its type, such as an unknown enum value:
+   * once stored, it would hide the setting from every read and fail every later write.
+   * ADR:2026-12-15-a-setting-is-stored-only-if-its-read-maps-it
+   */
+  private static String readableStorageJsonOf(final Settings setting) {
+    final String json = storageJsonOf(setting);
+    try {
+      CollectionDAO.SettingsRowMapper.getSettings(setting.getConfigType(), json);
+    } catch (JsonParsingException | IllegalArgumentException ex) {
+      throw new BadRequestException(
+          String.format(
+              "Invalid %s: %s",
+              setting.getConfigType().value(),
+              ex.getCause() instanceof JsonProcessingException cause
+                  ? cause.getOriginalMessage()
+                  : ex.getMessage()),
+          ex);
+    }
+    return json;
+  }
+
+  /** The stored value of a setting, with its secrets decrypted; null when it is not stored. */
+  private JsonNode storedValueOf(final SettingsType type) {
+    return valueOf(type, dao.getConfigJsonWithKey(type.value()));
+  }
+
+  private static JsonNode valueOf(final SettingsType type, final String storedJson) {
+    return storedJson == null ? null : decryptedValue(type, JsonUtils.readTree(storedJson));
+  }
+
+  private static JsonNode decryptedValue(final SettingsType type, final JsonNode value) {
+    return value.isObject() ? SettingsSecrets.decrypted(type, value) : value;
   }
 
   /** Authentication secrets are stored Fernet-encrypted; the caller keeps the clear values. */
@@ -863,19 +1078,20 @@ public class SystemRepository implements DeploymentSettingPreparer {
    * setting, without calling the identity provider, and returns the JSON to store.
    */
   @Override
-  public String prepareReconciled(SettingsType type, JsonNode value) {
+  public String prepareReconciled(
+      final SettingsType type, final JsonNode value, final JsonNode stored) {
     Settings setting = settingsOf(type, value);
     OpenMetadataBaseUrlValidator.validate(setting);
     if (setting.getConfigValue() instanceof AuthenticationConfiguration authConfig) {
       ActiveProviderValidator.validate(authConfig, authConfig);
     }
-    return prepareSettingForUpdate(setting);
+    return prepareSettingForUpdate(setting, stored);
   }
 
   /** Applies the checks a first start always ran on a seeded value; returns the JSON to store. */
   @Override
   public String prepareSeed(SettingsType type, JsonNode value) {
-    return prepareSettingForUpdate(settingsOf(type, value));
+    return prepareSettingForUpdate(settingsOf(type, value), null);
   }
 
   private static Settings settingsOf(SettingsType type, JsonNode value) {
@@ -1094,13 +1310,50 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
     validation.setAdditionalProperty(
         "Object Storage", getObjectStorageValidation(applicationConfig));
+    addEncryptionKeyValidation(validation);
+    addSigningKeyValidation(validation);
     validation.setAdditionalProperty(REINDEX_STATUS_VALIDATION_KEY, getReindexStatusValidation());
     validation.setAdditionalProperty(
         SYSTEM_BOTS_VALIDATION_KEY, getSystemBotsValidation(applicationConfig, jwtFilter));
+    validation.setAdditionalProperty(DOMAIN_LINEAGE_VALIDATION_KEY, getDomainLineageValidation());
+    addKnowledgeGraphPolicyFilterValidation(validation, RdfRepository.getInstanceOrNull());
 
     addExtraValidations(applicationConfig, validation);
 
     return validation;
+  }
+
+  /**
+   * Fails while a domain write left domain lineage rollups for the rebuild, or the domain view has
+   * not been reindexed since the rebuild, with the commands that clear it.
+   */
+  static StepValidation getDomainLineageValidation() {
+    StepValidation validation = new StepValidation().withDescription(DOMAIN_LINEAGE_DESCRIPTION);
+    try {
+      DomainLineageRecovery.State state = DomainLineageRecovery.read();
+      validation
+          .withPassed(state.status() == DomainLineageRecovery.Status.HEALTHY)
+          .withMessage(DomainLineageRecovery.describe(state));
+    } catch (RuntimeException e) {
+      LOG.warn("Could not read the domain lineage rebuild state", e);
+      validation
+          .withPassed(false)
+          .withMessage("Could not read the domain lineage rebuild state: " + e.getMessage());
+    }
+    return validation;
+  }
+
+  /**
+   * Shown only when RDF is enabled, so deployments without the Knowledge Graph get no card. Probes
+   * the serving store again, so Refresh on the Health page shows the current state.
+   */
+  static void addKnowledgeGraphPolicyFilterValidation(
+      ValidationResponse validation, RdfRepository repository) {
+    if (repository != null && repository.isEnabled()) {
+      validation.setAdditionalProperty(
+          KNOWLEDGE_GRAPH_POLICY_FILTER_VALIDATION_KEY,
+          KnowledgeGraphAccess.policyFilterValidation(repository));
+    }
   }
 
   /** Shown only when LLM is enabled, so deployments without LLM features get no failing card. */
@@ -1265,6 +1518,29 @@ public class SystemRepository implements DeploymentSettingPreparer {
   public void addExtraValidations(
       OpenMetadataApplicationConfig applicationConfig, ValidationResponse validation) {}
 
+  @VisibleForTesting
+  static void addEncryptionKeyValidation(ValidationResponse validation) {
+    StepValidation step =
+        new StepValidation().withDescription(ValidationStepDescription.ENCRYPTION_KEY.key);
+    validation.setAdditionalProperty(
+        ENCRYPTION_KEY_VALIDATION_KEY,
+        Fernet.getInstance()
+            .getKeyWarning()
+            .map(warning -> step.withPassed(false).withMessage(warning))
+            .orElseGet(() -> step.withPassed(true).withMessage(OWN_ENCRYPTION_KEY_MESSAGE)));
+  }
+
+  @VisibleForTesting
+  static void addSigningKeyValidation(ValidationResponse validation) {
+    JwtSigningKey.KeyHealth health = JWTTokenGenerator.getInstance().getKeyHealth();
+    StepValidation step =
+        new StepValidation()
+            .withDescription(ValidationStepDescription.SIGNING_KEY.key)
+            .withPassed(health.passed())
+            .withMessage(health.message());
+    validation.setAdditionalProperty(SIGNING_KEY_VALIDATION_KEY, step);
+  }
+
   /** Only an LDAP login depends on the directory, so only then does the status report on it. */
   @VisibleForTesting
   static void addLdapValidation(
@@ -1281,116 +1557,59 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
   @VisibleForTesting
   StepValidation getEmbeddingsValidation(OpenMetadataApplicationConfig applicationConfig) {
-    StepValidation embeddingsValidation = new StepValidation();
     String description = "Embeddings are used to allow Semantic Search";
     SearchRepository searchRepository = Entity.getSearchRepository();
-
     String configMessage = getEmbeddingConfigurationMessage();
-
     if (searchRepository.getVectorIndexService() == null) {
-      return retryInitAndReportError(
-          searchRepository, embeddingsValidation, description, configMessage);
+      searchRepository.initializeVectorSearchService();
     }
-
-    try {
-      StepValidation embeddingResult =
-          validateEmbeddingGeneration(
-              searchRepository.getEmbeddingClient(),
-              embeddingsValidation,
-              description,
-              configMessage);
-
-      if (Boolean.FALSE.equals(embeddingResult.getPassed())) {
-        return embeddingResult;
-      }
-
-      return validateHybridSearchPipeline(
-          searchRepository, embeddingResult, description, configMessage);
-    } catch (Exception e) {
-      LOG.error("Error during embedding generation validation", e);
-      return embeddingsValidation
-          .withDescription(description)
-          .withMessage("Embedding generation failed: " + e.getMessage() + ". " + configMessage)
-          .withPassed(false);
+    StepValidation result;
+    if (searchRepository.getVectorIndexService() == null) {
+      result = embeddingInitializationFailed(searchRepository, description, configMessage);
+    } else {
+      result = validateInitializedEmbeddings(searchRepository, description, configMessage);
     }
+    return result;
   }
 
-  private StepValidation retryInitAndReportError(
-      SearchRepository searchRepository,
-      StepValidation embeddingsValidation,
-      String description,
-      String configMessage) {
-    searchRepository.initializeVectorSearchService();
-
-    if (searchRepository.getVectorIndexService() != null) {
+  private StepValidation validateInitializedEmbeddings(
+      SearchRepository searchRepository, String description, String configMessage) {
+    StepValidation result = new StepValidation().withDescription(description);
+    Optional<String> mappingError = searchRepository.reconcileEmbeddingMappings();
+    if (mappingError.isPresent()) {
+      result.withMessage(mappingError.get()).withPassed(false);
+    } else {
       try {
-        StepValidation embeddingResult =
+        result =
             validateEmbeddingGeneration(
-                searchRepository.getEmbeddingClient(),
-                embeddingsValidation,
-                description,
-                configMessage);
-        if (Boolean.FALSE.equals(embeddingResult.getPassed())) {
-          return embeddingResult;
-        }
-        return validateHybridSearchPipeline(
-            searchRepository, embeddingResult, description, configMessage);
-      } catch (Exception e) {
-        LOG.error("Error during embedding generation validation after retry", e);
-        return embeddingsValidation
-            .withDescription(description)
-            .withMessage("Embedding generation failed: " + e.getMessage() + ". " + configMessage)
+                searchRepository.getEmbeddingClient(), result, description, configMessage);
+      } catch (RuntimeException failure) {
+        LOG.error("Error during embedding generation validation", failure);
+        result
+            .withMessage(
+                "Embedding generation failed: " + failure.getMessage() + ". " + configMessage)
             .withPassed(false);
       }
     }
-
-    String initError = searchRepository.getVectorServiceInitError();
-    String errorSuffix = initError != null ? " Error: " + initError + "." : "";
-    if (searchRepository.getEmbeddingClient() == null) {
-      return embeddingsValidation
-          .withDescription(description)
-          .withMessage(
-              "Embedding client could not be initialized."
-                  + errorSuffix
-                  + " Check the embedding provider configuration. "
-                  + configMessage)
-          .withPassed(false);
-    }
-
-    return embeddingsValidation
-        .withDescription(description)
-        .withMessage(
-            "Vector search service could not be initialized. "
-                + "The embedding client is configured but the OpenSearch vector service failed to start."
-                + errorSuffix
-                + " "
-                + configMessage)
-        .withPassed(false);
+    return result;
   }
 
-  private StepValidation validateHybridSearchPipeline(
-      SearchRepository searchRepository,
-      StepValidation embeddingsValidation,
-      String description,
-      String configMessage) {
-    Optional<String> pipelineError = searchRepository.checkHybridSearchPipeline();
-    if (pipelineError.isPresent()) {
-      return embeddingsValidation
-          .withDescription(description)
-          .withMessage(
-              "Embeddings are working but the hybrid search pipeline check failed: "
-                  + pipelineError.get()
-                  + " "
-                  + configMessage)
-          .withPassed(false);
-    }
-
-    return embeddingsValidation
+  private static StepValidation embeddingInitializationFailed(
+      SearchRepository searchRepository, String description, String configMessage) {
+    String initError = searchRepository.getVectorServiceInitError();
+    String errorSuffix = initError != null ? " Error: " + initError + "." : "";
+    String message =
+        searchRepository.getEmbeddingClient() == null
+            ? "Embedding client could not be initialized."
+                + errorSuffix
+                + " Check the embedding provider configuration."
+            : "Vector search service could not be initialized. "
+                + "The embedding client is configured but the vector service failed to start."
+                + errorSuffix;
+    return new StepValidation()
         .withDescription(description)
-        .withMessage(
-            String.format(
-                "Embeddings and hybrid search pipeline are working correctly. %s", configMessage))
-        .withPassed(true);
+        .withMessage(message + " " + configMessage)
+        .withPassed(false);
   }
 
   private StepValidation validateEmbeddingGeneration(
@@ -1433,9 +1652,14 @@ public class SystemRepository implements DeploymentSettingPreparer {
           .withPassed(false);
     }
 
+    String outcome =
+        Entity.getSearchRepository().getSearchType()
+                == ElasticSearchConfiguration.SearchType.OPENSEARCH
+            ? "Embedding generation succeeded. Historical vector coverage was not checked."
+            : "Embeddings are working correctly.";
     return embeddingsValidation
         .withDescription(description)
-        .withMessage(String.format("Embeddings are working correctly. %s", configMessage))
+        .withMessage(String.format("%s %s", outcome, configMessage))
         .withPassed(true);
   }
 
@@ -1498,21 +1722,25 @@ public class SystemRepository implements DeploymentSettingPreparer {
     String message = "OpenAI provider selected but openai configuration block is missing";
     if (embeddings.getOpenai() != null) {
       LLMOpenAIConfig openaiCreds = llmConfig.getOpenai();
-      String openaiEndpoint =
-          openaiCreds == null || nullOrEmpty(openaiCreds.getEndpoint())
-              ? "api.openai.com"
-              : openaiCreds.getEndpoint();
-      String deploymentInfo =
-          openaiCreds == null || nullOrEmpty(openaiCreds.getDeploymentName())
-              ? ""
-              : String.format(", deploymentName: %s", openaiCreds.getDeploymentName());
-      message =
-          String.format(
-              "OpenAI configuration: endpoint: %s, embeddingModelId: %s, embeddingDimension: %s%s",
-              openaiEndpoint,
-              embeddings.getOpenai().getEmbeddingModelId(),
-              embeddings.getOpenai().getEmbeddingDimension(),
-              deploymentInfo);
+      try {
+        String deploymentName =
+            OpenAIEmbeddingClient.azureDeploymentName(openaiCreds, embeddings.getOpenai());
+        String openaiEndpoint =
+            openaiCreds == null || nullOrEmpty(openaiCreds.getEndpoint())
+                ? "api.openai.com"
+                : openaiCreds.getEndpoint();
+        String deploymentInfo =
+            deploymentName == null ? "" : String.format(", deploymentName: %s", deploymentName);
+        message =
+            String.format(
+                "OpenAI configuration: endpoint: %s, embeddingModelId: %s, embeddingDimension: %s%s",
+                openaiEndpoint,
+                embeddings.getOpenai().getEmbeddingModelId(),
+                embeddings.getOpenai().getEmbeddingDimension(),
+                deploymentInfo);
+      } catch (IllegalArgumentException invalidConfiguration) {
+        message = invalidConfiguration.getMessage();
+      }
     }
     return message;
   }
@@ -1521,15 +1749,24 @@ public class SystemRepository implements DeploymentSettingPreparer {
       LLMConfiguration llmConfig, LLMEmbeddingsConfig embeddings) {
     String message = "Google provider selected but google configuration block is missing";
     if (embeddings.getGoogle() != null) {
-      LLMGoogleConfig googleCreds = llmConfig.getGoogle();
-      String googleEndpoint =
-          googleCreds == null || nullOrEmpty(googleCreds.getEndpoint())
-              ? "generativelanguage.googleapis.com"
-              : googleCreds.getEndpoint();
+      LLMGoogleConfig google = llmConfig.getGoogle();
+      String destination;
+      if (VertexAIEmbeddingClient.isVertexConfigured(google)) {
+        destination =
+            String.format(
+                "Vertex AI project: %s, location: %s (Application Default Credentials)",
+                google.getVertexProject(), google.getVertexLocation());
+      } else {
+        String endpoint =
+            google == null || nullOrEmpty(google.getEndpoint())
+                ? "generativelanguage.googleapis.com"
+                : google.getEndpoint();
+        destination = "endpoint: " + endpoint;
+      }
       message =
           String.format(
-              "Google configuration: endpoint: %s, embeddingModelId: %s, embeddingDimension: %s",
-              googleEndpoint,
+              "Google configuration: %s, embeddingModelId: %s, embeddingDimension: %s",
+              destination,
               embeddings.getGoogle().getEmbeddingModelId(),
               embeddings.getGoogle().getEmbeddingDimension());
     }
@@ -1678,7 +1915,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
   List<String> findOrphanIndexes(SearchRepository searchRepository) {
     List<String> orphans = new ArrayList<>();
     try {
-      OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner();
+      OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner(Entity.getCollectionDAO());
       for (OrphanedIndexCleaner.OrphanedIndex orphan :
           cleaner.findOrphanedRebuildIndices(searchRepository.getSearchClient())) {
         orphans.add(orphan.indexName());
@@ -2024,7 +2261,10 @@ public class SystemRepository implements DeploymentSettingPreparer {
     FieldError error = null;
     if (provider == AuthProvider.SAML && authConfig.getSamlConfiguration() != null) {
       error = SamlValidator.validateSecurityConfiguration(authConfig.getSamlConfiguration());
-    } else if (provider != null && authConfig.getClientType() == ClientType.CONFIDENTIAL) {
+    } else if (SecurityConfigurationManager.isOidcProvider(provider)
+        && authConfig.getClientType() == ClientType.CONFIDENTIAL) {
+      // Only an OIDC provider uses the OIDC block: one left over from an earlier setup is not
+      // shown on the LDAP or Basic page, so it must not block their saves.
       error =
           AuthenticationCodeFlowHandler.unusableClientAuthentication(
                   authConfig.getOidcConfiguration())

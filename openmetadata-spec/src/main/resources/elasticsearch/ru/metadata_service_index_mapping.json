@@ -368,6 +368,9 @@
       "deleted": {
         "type": "boolean"
       },
+      "followers": {
+        "type": "keyword"
+      },
       "href": {
         "type": "text"
       },

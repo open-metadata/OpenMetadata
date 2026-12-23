@@ -24,6 +24,7 @@ import {
 } from '../../../../../constants/Services.constant';
 import { ServiceCategory } from '../../../../../enums/service.enum';
 import { DatabaseServiceType } from '../../../../../generated/entity/services/databaseService';
+import { MetadataServiceType } from '../../../../../generated/entity/services/metadataService';
 import serviceUtilClassBase from '../../../../../utils/ServiceUtilClassBase';
 import SelectServiceType from './SelectServiceType';
 import { SelectServiceTypeProps } from './Steps.interface';
@@ -193,5 +194,19 @@ describe('Test SelectServiceType component', () => {
     expect(
       screen.getByTestId(DatabaseServiceType.Clickzetta)
     ).toHaveTextContent('label.beta');
+  });
+
+  it('classifies Purview as beta in the rendered metadata selection', () => {
+    render(
+      <SelectServiceType
+        {...mockSelectServiceTypeProps}
+        serviceCategory={ServiceCategory.METADATA_SERVICES}
+      />
+    );
+
+    expect(BETA_SERVICES).toContain(MetadataServiceType.Purview);
+    expect(screen.getByTestId(MetadataServiceType.Purview)).toHaveTextContent(
+      'label.beta'
+    );
   });
 });

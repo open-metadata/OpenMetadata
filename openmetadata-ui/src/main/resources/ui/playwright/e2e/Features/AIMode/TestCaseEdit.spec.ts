@@ -11,8 +11,10 @@
  *  limitations under the License.
  */
 import { expect, Page, Response, test } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { getApiContext, uuid } from '../../../utils/common';
+import { selectTestType } from '../../../utils/dataQuality';
 import { waitForAllLoadersToDisappear } from '../../../utils/entity';
 import { enableAiAppMode, redirectToAiModeHomePage } from '../../Utils/appMode';
 
@@ -99,56 +101,30 @@ test.describe('AI Observability - test case edit drawer', () => {
     await enableAiAppMode(page);
   });
 
-  test('edit drawer prefills the column-level test case', async ({ page }) => {
-    await openEditDrawer(page, columnTestCaseFqn);
+  test(
+    'edit drawer prefills the column-level test case',
+    migratedTo.browser(
+      'src/test/browser/data-quality/test-case-form/TestCaseForm.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await openEditDrawer(page, columnTestCaseFqn);
 
-    // REGRESSION GUARD: the column select must display the prefilled column,
-    // not a blank placeholder, even though its options load asynchronously.
-    const columnSelectTrigger = page
-      .getByTestId('selectedColumn')
-      .getByRole('button');
-    await expect(columnSelectTrigger).toContainText(columnName);
+      // REGRESSION GUARD: the column select must display the prefilled column,
+      // not a blank placeholder, even though its options load asynchronously.
+      const columnSelectTrigger = page
+        .getByTestId('selectedColumn')
+        .getByRole('button');
+      await expect(columnSelectTrigger).toContainText(columnName);
 
-    // Parameters must render and carry their saved values.
-    await expect(
-      page.locator('#testCaseFormV1_params_minValueForMaxInCol')
-    ).toHaveValue('50');
-    await expect(
-      page.locator('#testCaseFormV1_params_maxValueForMaxInCol')
-    ).toHaveValue('100');
-  });
-
-  test('keeps the prefilled column visible while table columns are still loading', async ({
-    page,
-  }) => {
-    await page.goto(
-      `/observability/test-case/${encodeURIComponent(
-        columnTestCaseFqn
-      )}/test-case-results`,
-      { waitUntil: 'domcontentloaded' }
-    );
-    await waitForAllLoadersToDisappear(page);
-
-    // Hold the table-details fetch open so the column-options list stays empty
-    // for the whole assertion window. The column select must still show the
-    // prefilled value because the form folds the selected value into its
-    // options; without that it would render the placeholder until this
-    // 30s-delayed response arrives, well past the 10s assertion timeout.
-    await page.route('**/api/v1/tables/name/**', async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 30000));
-      await route.continue();
-    });
-
-    await page.getByTestId('manage-button').click();
-    await page.getByTestId('profiler-setting-button').click();
-
-    const columnSelectTrigger = page
-      .getByTestId('selectedColumn')
-      .getByRole('button');
-    await expect(columnSelectTrigger).toContainText(columnName, {
-      timeout: 10000,
-    });
-  });
+      // Parameters must render and carry their saved values.
+      await expect(
+        page.locator('#testCaseFormV1_params_minValueForMaxInCol')
+      ).toHaveValue('50');
+      await expect(
+        page.locator('#testCaseFormV1_params_maxValueForMaxInCol')
+      ).toHaveValue('100');
+    }
+  );
 
   test('saves an edited parameter (edit round-trip)', async ({ page }) => {
     await openEditDrawer(page, editTestCaseFqn);
@@ -174,37 +150,42 @@ test.describe('AI Observability - test case edit drawer', () => {
     expect(savedMax?.value).toBe('200');
   });
 
-  test('renders parameters immediately while the test-definition list loads', async ({
-    page,
-  }) => {
-    await page.goto(
-      `/observability/test-case/${encodeURIComponent(
-        columnTestCaseFqn
-      )}/test-case-results`,
-      { waitUntil: 'domcontentloaded' }
-    );
-    await waitForAllLoadersToDisappear(page);
+  test(
+    'renders parameters immediately while the test-definition list loads',
+    migratedTo.browser(
+      'src/test/browser/data-quality/test-case-form/TestCaseForm.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await page.goto(
+        `/observability/test-case/${encodeURIComponent(
+          columnTestCaseFqn
+        )}/test-case-results`,
+        { waitUntil: 'domcontentloaded' }
+      );
+      await waitForAllLoadersToDisappear(page);
 
-    // Delay only the test-definition LIST (used for the type dropdown); the
-    // targeted getTestDefinitionById the drawer uses for edit stays fast. With
-    // the flicker fix the parameter section renders from that resolved
-    // definition; without it, params stay unmounted until this 30s-delayed list
-    // resolves, well past the 10s assertion.
-    await page.route(
-      (url) => /\/api\/v1\/dataQuality\/testDefinitions\?/.test(url.toString()),
-      async (route) => {
-        await new Promise((resolve) => setTimeout(resolve, 30000));
-        await route.continue();
-      }
-    );
+      // Delay only the test-definition LIST (used for the type dropdown); the
+      // targeted getTestDefinitionById the drawer uses for edit stays fast. With
+      // the flicker fix the parameter section renders from that resolved
+      // definition; without it, params stay unmounted until this 30s-delayed list
+      // resolves, well past the 10s assertion.
+      await page.route(
+        (url) =>
+          /\/api\/v1\/dataQuality\/testDefinitions\?/.test(url.toString()),
+        async (route) => {
+          await new Promise((resolve) => setTimeout(resolve, 30000));
+          await route.continue();
+        }
+      );
 
-    await page.getByTestId('manage-button').click();
-    await page.getByTestId('profiler-setting-button').click();
+      await page.getByTestId('manage-button').click();
+      await page.getByTestId('profiler-setting-button').click();
 
-    await expect(
-      page.locator('#testCaseFormV1_params_maxValueForMaxInCol')
-    ).toHaveValue('100', { timeout: 10000 });
-  });
+      await expect(
+        page.locator('#testCaseFormV1_params_maxValueForMaxInCol')
+      ).toHaveValue('100', { timeout: 10000 });
+    }
+  );
 
   test('creates a table-level test case from the data-quality page', async ({
     page,
@@ -237,15 +218,7 @@ test.describe('AI Observability - test case edit drawer', () => {
       .locator('input')
       .fill(testCaseName);
 
-    // Searchable test-type dropdown: type to filter, then pick the option.
-    await page.click('[id="root\\/testType"]');
-    await page.fill('[id="root\\/testType"]', 'Table Row Count To Be Between');
-    // eslint-disable-next-line om-playwright/no-positional-locator -- already narrowed by name; .first() guards against sibling definitions sharing this prefix
-    await page
-      .getByRole('option')
-      .filter({ hasText: 'Table Row Count To Be Between' })
-      .first()
-      .click();
+    await selectTestType(page, 'Table Row Count To Be Between');
 
     await page.fill('#testCaseFormV1_params_minValue', '5');
     await page.fill('#testCaseFormV1_params_maxValue', '50');

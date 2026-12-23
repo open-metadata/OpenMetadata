@@ -102,10 +102,14 @@ export interface ListTasksParams {
   createdById?: string;
   aboutEntity?: string;
   aboutEntityIds?: string;
+  workflowDefinitionName?: string;
   aboutService?: string;
   approver?: string;
   approverId?: string;
   mentionedUser?: string;
+  /** Inclusive lower bound on the last update time, in epoch milliseconds. */
+  updatedSince?: number;
+  sortBy?: 'createdAt' | 'updatedAt';
   /** Free-text search across the task name, request reason and about-entity. */
   q?: string;
   limit?: number;
@@ -114,7 +118,7 @@ export interface ListTasksParams {
   startTs?: number;
   endTs?: number;
   include?: Include;
-  /** Creation-time order; the server defaults to newest first. */
+  /** The server defaults to newest first. */
   sortOrder?: SORT_ORDER;
 }
 
@@ -141,9 +145,13 @@ export interface ListDataAccessRequestsParams {
 /**
  * Get a list of tasks with optional filters.
  */
-export const listTasks = async (params?: ListTasksParams) => {
+export const listTasks = async (
+  params?: ListTasksParams,
+  signal?: AbortSignal
+) => {
   const response = await APIClient.get<PagingResponse<Task[]>>(BASE_URL, {
     params,
+    signal,
   });
 
   return response.data;

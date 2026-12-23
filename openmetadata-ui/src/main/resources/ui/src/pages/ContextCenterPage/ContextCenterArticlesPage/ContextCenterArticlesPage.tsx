@@ -67,6 +67,7 @@ import { SearchIndex } from '../../../enums/search.enum';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useIsAiMode } from '../../../hooks/useAppMode';
+import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../../hooks/useFqn';
 import {
   ContentChangeState,
@@ -128,6 +129,13 @@ const ContextCenterArticlesPage = () => {
     DEFAULT_ENTITY_PERMISSION
   );
   const [isPermissionsLoading, setIsPermissionsLoading] = useState(true);
+  // Resource-level permission leaves isOwner()-style conditions unresolved, so the open
+  // article's header must use the entity-level one (shares the detail body's cached query).
+  const { permissions: articlePermissions } = useEntityPermissions(
+    ResourceEntity.KNOWLEDGE_PAGE,
+    fqn,
+    { enabled: Boolean(fqn) && !version }
+  );
   const [page, setPage] = useState<KnowledgeCenterPageProps>({
     data: undefined,
     rightPanel: null,
@@ -349,7 +357,7 @@ const ContextCenterArticlesPage = () => {
           fetchKnowledgePageHierarchy={handleFetchKnowledgePageHierarchy}
           isRightPanelOpen={isRightPanelOpen}
           knowledgePage={page.data}
-          permissions={permissions}
+          permissions={articlePermissions}
           tabs={page.tabs}
           onFollowChange={
             page.handlers?.onFollowChange ?? (async () => undefined)
@@ -637,11 +645,20 @@ const ContextCenterArticlesPage = () => {
     </ReflexContainer>
   );
 
+  const hasVersionTimeline = Boolean(version);
+
   return (
     <div
-      className={`tw:flex tw:flex-col tw:w-full tw:h-full ${contextCenterClassBase.getPageContainerClassName(
-        isAiMode
-      )}`}
+      className={classNames(
+        'tw:flex tw:flex-col tw:h-full',
+        contextCenterClassBase.getPageContainerClassName(isAiMode),
+        // The version history is fixed to the viewport edge; `version-data` narrows the page
+        // to keep it clear (it loses to `tw:w-full`, so the two are exclusive).
+        {
+          'version-data': hasVersionTimeline,
+          'tw:w-full': !hasVersionTimeline,
+        }
+      )}
       data-testid="context-center-articles-page">
       <PageLayout
         className={pageLayoutClassNames.root}

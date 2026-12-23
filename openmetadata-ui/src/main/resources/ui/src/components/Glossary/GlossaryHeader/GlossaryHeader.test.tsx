@@ -10,14 +10,13 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { EntityType } from '../../../enums/entity.enum';
 import { Glossary } from '../../../generated/entity/data/glossary';
 import {
   EntityStatus,
   GlossaryTerm,
-  ProviderType,
 } from '../../../generated/entity/data/glossaryTerm';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { QueryVoteType } from '../../../interface/entity/vote.interface';
@@ -26,8 +25,7 @@ import {
   MOCK_GLOSSARY,
 } from '../../../mocks/Glossary.mock';
 import { mockUserData } from '../../../mocks/MyDataPage.mock';
-import { Task } from '../../../rest/tasksAPI';
-import { GlossaryProposal } from '../../../utils/GlossaryReview/GlossaryReview.types';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import GlossaryHeader from './GlossaryHeader.component';
 
@@ -71,29 +69,6 @@ jest.mock('react-router-dom', () => ({
       {children}
     </a>
   ),
-}));
-
-const mockDerivation = {
-  entity: { id: 'term-id', type: 'glossaryTerm' },
-  memory: {
-    id: 'memory-id',
-    type: 'contextMemory',
-    name: 'churn',
-    displayName: 'Churn memory',
-  },
-  evidence: {
-    agent: 'Glossary Agent',
-    confidence: 0.92,
-    reasons: ['Defines a recurring customer metric'],
-  },
-};
-
-const mockDecide = jest.fn();
-const mockLoadedProposal: { current?: GlossaryProposal } = {};
-
-jest.mock('../../../hooks/governance/glossary/useGlossaryProposals', () => ({
-  useDecideProposal: jest.fn(() => mockDecide),
-  useGlossaryProposal: jest.fn(() => mockLoadedProposal.current),
 }));
 
 jest.mock(
@@ -222,7 +197,7 @@ jest.mock('../../Customization/GenericProvider/GenericContext', () => ({
 
 describe('GlossaryHeader component', () => {
   it('should render name of Glossary', () => {
-    render(
+    renderWithQueryClient(
       <GlossaryHeader
         updateVote={mockOnUpdateVote}
         onAddGlossaryTerm={mockOnDelete}
@@ -249,7 +224,7 @@ describe('GlossaryHeader component', () => {
       };
       mockIsAiMode.mockReturnValue(isAiMode);
 
-      render(
+      renderWithQueryClient(
         <GlossaryHeader
           updateVote={mockOnUpdateVote}
           onAddGlossaryTerm={mockOnDelete}
@@ -277,7 +252,7 @@ describe('GlossaryHeader component', () => {
     (isAiMode) => {
       mockIsAiMode.mockReturnValue(isAiMode);
 
-      render(
+      renderWithQueryClient(
         <GlossaryHeader
           updateVote={mockOnUpdateVote}
           onAddGlossaryTerm={mockOnDelete}
@@ -294,7 +269,7 @@ describe('GlossaryHeader component', () => {
   );
 
   it('should render export, import and import ontology dropdown menu items for glossary', async () => {
-    render(
+    renderWithQueryClient(
       <GlossaryHeader
         updateVote={mockOnUpdateVote}
         onAddGlossaryTerm={mockOnDelete}
@@ -319,7 +294,7 @@ describe('GlossaryHeader component', () => {
   it('should not render import and export dropdown menu items if no permission', async () => {
     mockGlossaryTermPermission.All = false;
     mockGlossaryTermPermission[Operation.EditAll] = false;
-    render(
+    renderWithQueryClient(
       <GlossaryHeader
         updateVote={mockOnUpdateVote}
         onAddGlossaryTerm={mockOnDelete}
@@ -342,7 +317,7 @@ describe('GlossaryHeader component', () => {
     mockGlossaryTermPermission.All = false;
     mockGlossaryTermPermission[Operation.EditAll] = false;
 
-    render(
+    renderWithQueryClient(
       <GlossaryHeader
         updateVote={mockOnUpdateVote}
         onAddGlossaryTerm={mockOnDelete}
@@ -368,7 +343,7 @@ describe('GlossaryHeader component', () => {
     mockContext.permissions = { ...DEFAULT_ENTITY_PERMISSION, EditAll: true };
     mockGlossaryTermPermission.All = true;
     mockGlossaryTermPermission[Operation.EditAll] = true;
-    render(
+    renderWithQueryClient(
       <GlossaryHeader
         updateVote={mockOnUpdateVote}
         onAddGlossaryTerm={mockOnDelete}
@@ -389,7 +364,7 @@ describe('GlossaryHeader component', () => {
   });
 
   it('should not render ChangeParentHierarchy component when it is close', () => {
-    render(
+    renderWithQueryClient(
       <GlossaryHeader
         updateVote={mockOnUpdateVote}
         onAddGlossaryTerm={mockOnDelete}
@@ -403,7 +378,7 @@ describe('GlossaryHeader component', () => {
   });
 
   it('should render ChangeParentHierarchy component after clicking dropdown menu item', async () => {
-    render(
+    renderWithQueryClient(
       <GlossaryHeader
         updateVote={mockOnUpdateVote}
         onAddGlossaryTerm={mockOnDelete}
@@ -429,7 +404,7 @@ describe('GlossaryHeader component', () => {
   });
 
   it('should not render ChangeParentHierarchy component after onCancel call', async () => {
-    render(
+    renderWithQueryClient(
       <GlossaryHeader
         updateVote={mockOnUpdateVote}
         onAddGlossaryTerm={mockOnDelete}
@@ -470,7 +445,7 @@ describe('GlossaryHeader component', () => {
       mockContext.type = EntityType.GLOSSARY;
       mockContext.permissions = { ...DEFAULT_ENTITY_PERMISSION, EditAll: true };
 
-      render(
+      renderWithQueryClient(
         <GlossaryHeader
           updateVote={mockOnUpdateVote}
           onAddGlossaryTerm={mockOnDelete}
@@ -499,7 +474,7 @@ describe('GlossaryHeader component', () => {
         EditAll: false,
       };
 
-      render(
+      renderWithQueryClient(
         <GlossaryHeader
           updateVote={mockOnUpdateVote}
           onAddGlossaryTerm={mockOnDelete}
@@ -536,7 +511,7 @@ describe('GlossaryHeader component', () => {
       mockGlossaryTermPermission.All = false;
       mockGlossaryTermPermission[Operation.EditAll] = false;
 
-      render(
+      renderWithQueryClient(
         <GlossaryHeader
           updateVote={mockOnUpdateVote}
           onAddGlossaryTerm={mockOnDelete}
@@ -562,7 +537,7 @@ describe('GlossaryHeader component', () => {
       mockGlossaryTermPermission.All = false;
       mockGlossaryTermPermission[Operation.EditAll] = false;
 
-      render(
+      renderWithQueryClient(
         <GlossaryHeader
           updateVote={mockOnUpdateVote}
           onAddGlossaryTerm={mockOnDelete}
@@ -577,6 +552,46 @@ describe('GlossaryHeader component', () => {
       expect(screen.getByText('label.rename')).toBeInTheDocument();
     });
   });
+
+  it.each([
+    [EntityType.GLOSSARY_TERM, false, Operation.CreateProperty, true],
+    [EntityType.GLOSSARY_TERM, true, Operation.CreateProperty, false],
+    [EntityType.GLOSSARY_TERM, false, Operation.EditPropertyValues, false],
+  ])(
+    'offers Add > Property on a %s only with CreateProperty and not deleted (deleted: %s, granted: %s)',
+    async (type, deleted, granted, offered) => {
+      const originalData = mockContext.data;
+      mockContext.type = type;
+      mockContext.permissions = {
+        ...DEFAULT_ENTITY_PERMISSION,
+        Create: true,
+        [granted]: true,
+      };
+      mockContext.data = {
+        ...originalData,
+        deleted,
+        entityStatus: EntityStatus.Approved,
+      } as GlossaryTerm;
+
+      renderWithQueryClient(
+        <GlossaryHeader
+          updateVote={mockOnUpdateVote}
+          onAddGlossaryTerm={mockOnDelete}
+          onDelete={mockOnDelete}
+        />
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('glossary-term-add-button-menu'));
+      });
+
+      expect(screen.queryByText('label.property') !== null).toBe(offered);
+
+      mockContext.data = originalData;
+      mockContext.permissions = DEFAULT_ENTITY_PERMISSION;
+      mockContext.type = EntityType.GLOSSARY;
+    }
+  );
 
   describe('CSV import entry', () => {
     beforeEach(() => {
@@ -604,7 +619,7 @@ describe('GlossaryHeader component', () => {
           EditAll: true,
         };
 
-        render(
+        renderWithQueryClient(
           <GlossaryHeader
             updateVote={mockOnUpdateVote}
             onAddGlossaryTerm={mockOnDelete}
@@ -631,7 +646,7 @@ describe('GlossaryHeader component', () => {
         EditDisplayName: true,
       };
 
-      render(
+      renderWithQueryClient(
         <GlossaryHeader
           updateVote={mockOnUpdateVote}
           onAddGlossaryTerm={mockOnDelete}
@@ -645,139 +660,6 @@ describe('GlossaryHeader component', () => {
 
       expect(screen.getByText('label.rename')).toBeInTheDocument();
       expect(screen.queryByText('label.import')).not.toBeInTheDocument();
-    });
-  });
-
-  describe('AI-generated drafts', () => {
-    const aiDraft = {
-      id: 'term-id',
-      name: 'churn',
-      displayName: 'Churn',
-      description: 'Customers who cancel every subscription.',
-      glossary: { id: 'glossary-id', type: EntityType.GLOSSARY },
-      provider: ProviderType.Automation,
-      entityStatus: EntityStatus.Draft,
-      updatedAt: Date.now(),
-    } as GlossaryTerm;
-
-    const inReview = { ...aiDraft, entityStatus: EntityStatus.InReview };
-    const approvalRequest = {
-      id: 'task-id',
-      about: { fullyQualifiedName: 'Customers.churn', type: 'glossaryTerm' },
-      assignees: [{ id: mockUserData.id, name: 'admin', type: 'user' }],
-    } as unknown as Task;
-
-    beforeEach(() => {
-      mockContext.type = EntityType.GLOSSARY_TERM;
-      mockContext.permissions = { ...DEFAULT_ENTITY_PERMISSION, EditAll: true };
-      mockContext.onUpdate = jest.fn().mockResolvedValue(undefined);
-      mockDecide.mockReset().mockResolvedValue(true);
-      mockLoadedProposal.current = undefined;
-    });
-
-    it('approves an AI proposal through its approval request from its card', async () => {
-      const onProposalDecided = jest.fn();
-      mockContext.data = inReview;
-      mockLoadedProposal.current = {
-        approvalTask: approvalRequest,
-        derivation: mockDerivation,
-        source: 'ai',
-        term: { ...inReview, fullyQualifiedName: 'Customers.churn' },
-      };
-
-      render(
-        <GlossaryHeader
-          updateVote={mockOnUpdateVote}
-          onAddGlossaryTerm={mockOnDelete}
-          onDelete={mockOnDelete}
-          onProposalDecided={onProposalDecided}
-        />
-      );
-
-      expect(screen.getByTestId('ai-generated-term-card')).toBeInTheDocument();
-      expect(screen.getByText('92%')).toBeInTheDocument();
-      expect(
-        screen.getByText('Defines a recurring customer metric')
-      ).toBeInTheDocument();
-      expect(screen.getByTestId('proposal-source-memory')).toHaveAttribute(
-        'href',
-        expect.stringContaining('memory=churn')
-      );
-
-      await act(async () => {
-        fireEvent.click(screen.getByTestId('approve-proposal'));
-      });
-
-      expect(mockDecide).toHaveBeenCalledWith(
-        mockLoadedProposal.current,
-        EntityStatus.Approved,
-        undefined
-      );
-      expect(mockContext.onUpdate).not.toHaveBeenCalled();
-      expect(onProposalDecided).toHaveBeenCalled();
-    });
-
-    it('waits for the approval request before anyone decides an AI draft', () => {
-      mockContext.data = aiDraft;
-      mockLoadedProposal.current = { source: 'ai', term: aiDraft };
-
-      render(
-        <GlossaryHeader
-          updateVote={mockOnUpdateVote}
-          onAddGlossaryTerm={mockOnDelete}
-          onDelete={mockOnDelete}
-        />
-      );
-
-      expect(screen.getByTestId('ai-generated-term-card')).toBeInTheDocument();
-      expect(screen.queryByTestId('approve-proposal')).not.toBeInTheDocument();
-      expect(
-        screen.getByText('message.waiting-for-approval-request')
-      ).toBeInTheDocument();
-    });
-
-    it('shows no card until the proposal and its approval request load', () => {
-      mockContext.data = aiDraft;
-
-      render(
-        <GlossaryHeader
-          updateVote={mockOnUpdateVote}
-          onAddGlossaryTerm={mockOnDelete}
-          onDelete={mockOnDelete}
-        />
-      );
-
-      expect(
-        screen.queryByTestId('ai-generated-term-card')
-      ).not.toBeInTheDocument();
-    });
-
-    it('shows no card once the term is approved or a person-made draft', () => {
-      mockContext.data = { ...aiDraft, entityStatus: EntityStatus.Approved };
-      const { rerender } = render(
-        <GlossaryHeader
-          updateVote={mockOnUpdateVote}
-          onAddGlossaryTerm={mockOnDelete}
-          onDelete={mockOnDelete}
-        />
-      );
-
-      expect(
-        screen.queryByTestId('ai-generated-term-card')
-      ).not.toBeInTheDocument();
-
-      mockContext.data = { ...aiDraft, provider: ProviderType.User };
-      rerender(
-        <GlossaryHeader
-          updateVote={mockOnUpdateVote}
-          onAddGlossaryTerm={mockOnDelete}
-          onDelete={mockOnDelete}
-        />
-      );
-
-      expect(
-        screen.queryByTestId('ai-generated-term-card')
-      ).not.toBeInTheDocument();
     });
   });
 });

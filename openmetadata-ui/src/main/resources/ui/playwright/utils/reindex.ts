@@ -24,6 +24,10 @@ import { APIRequestContext, expect } from '@playwright/test';
  *
  * `POST /v1/search/reindexEntities` is async — it answers 202 and runs on the executor — so the
  * caller has to wait for the doc to reappear or the next assertion races the rebuild.
+ *
+ * Known limit: the API reports no completion signal and the doc carries no version, so a poll that
+ * runs before the queued delete sees the old doc and returns early. That can let a broken rebuild
+ * pass, never fail a good one. ReindexFieldSetSearchDocIT asserts the rebuilt document itself.
  */
 
 const REINDEX_SETTLE_TIMEOUT = 60_000;

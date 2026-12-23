@@ -1,6 +1,14 @@
 package org.openmetadata.mcp.tools;
 
+import static org.openmetadata.service.secrets.masker.PasswordEntityMasker.PASSWORD_MASK;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.TextNode;
+import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -26,13 +34,19 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.alerting.channel.DestinationSecrets;
 import org.openmetadata.service.alerting.channel.ProfileWebhookSecrets;
+import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.jdbi3.ServiceEntityRepository;
+import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.masker.EntityMasker;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.secrets.masker.McpServerMasker;
 import org.openmetadata.service.secrets.masker.WorkflowDefinitionMasker;
+import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ServiceConnectionAccess;
+import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 
 public final class McpResponseUtils {
+  private static final String FERNET_TOKEN_START = "gAAAAA";
   private static final Set<String> NOISE_FIELDS =
       Set.of(
           "version",
@@ -44,11 +58,45 @@ public final class McpResponseUtils {
           "votes",
           "sourceHash");
 
+  // Wide fields a patch can change as a whole: adding one column records "columns", adding one
+  // custom property records "extension". The compact patch reply names them in "changed" but
+  // never echoes their value.
+  private static final Set<String> BULK_FIELDS =
+      Set.of(
+          "columns",
+          "extension",
+          "schema",
+          "storedProcedureCode",
+          "queryUsedIn",
+          "tableConstraints",
+          "joins",
+          "schemaDefinition",
+          "viewDefinition",
+          "dataModel",
+          "tasks",
+          "features",
+          "mlFeatures",
+          "children",
+          "charts",
+          "dataModels",
+          "sampleData",
+          "tableProfilerConfig",
+          "customMetrics",
+          "fields",
+          "messageSchema",
+          "requestSchema",
+          "responseSchema");
+
+  private static final List<String> IDENTITY_FIELDS = List.of("id", "name", "fullyQualifiedName");
+
   private static final String CREATED = "created";
   private static final String VERSION_KEY = "version";
+  private static final String UPDATED_AT_KEY = "updatedAt";
+  private static final String ENTITY_TYPE_KEY = "entityType";
   private static final String CHANGED_KEY = "changed";
   private static final String UPDATED = "updated";
   private static final String OPERATION_KEY = "_operation";
+  private static final String CONNECTION_KEY = "connection";
   private static final String DELETED_KEY = "deleted";
   private static final String PENDING_APPROVAL = "pendingApproval";
   private static final String CHANGE_REQUEST_ID_KEY = "changeRequestId";
@@ -63,7 +111,8 @@ public final class McpResponseUtils {
    * is dropped rather than masked: the masker does not type every authentication mechanism, and no
    * agent task needs any user's credentials. A metric group's member list is dropped too, as REST
    * drops it: members are listed only through {@code /v1/metricGroups/{id}/metrics}, which leaves
-   * out the metrics the caller cannot view. Every other entity type is returned as is.
+   * out the metrics the caller cannot view. Every other entity type has its encrypted values and
+   * secret references masked ({@link #withStoredSecretsMasked}).
    *
    * <p>The mask applies to every caller, bots included: REST hands a bot the decrypted value, and no
    * agent task needs it. REST decrypts before masking; masking the stored value gives the same
@@ -86,8 +135,78 @@ public final class McpResponseUtils {
       case Workflow workflow -> masker.maskWorkflow(JsonUtils.deepCopy(workflow, Workflow.class));
       case EventSubscription subscription -> maskWebhookSecrets(subscription);
       case ServiceEntityInterface service -> maskConnection(service, masker);
-      default -> entity;
+      default -> withStoredSecretsMasked(entity);
     };
+  }
+
+  /**
+   * An entity type with no masker here, such as one a distribution adds, can still hold secrets the
+   * way the server stores them: encrypted, or as a secrets manager reference. Neither is meant for
+   * any caller, so each such value is served as the mask. The entity is rebuilt only when one is
+   * found. ADR:2026-10-20-mcp-responses-mask-stored-credentials (v3)
+   */
+  static EntityInterface<?> withStoredSecretsMasked(EntityInterface<?> entity) {
+    final JsonNode tree = JsonUtils.valueToTree(entity);
+    return maskStoredSecrets(tree) ? JsonUtils.treeToValue(tree, entity.getClass()) : entity;
+  }
+
+  private static boolean maskStoredSecrets(JsonNode node) {
+    boolean masked = false;
+    if (node instanceof ObjectNode object) {
+      for (Map.Entry<String, JsonNode> field : object.properties()) {
+        masked |= maskSlot(field.getValue(), field::setValue);
+      }
+    } else if (node instanceof ArrayNode array) {
+      for (int index = 0; index < array.size(); index++) {
+        final int slot = index;
+        masked |= maskSlot(array.get(slot), value -> array.set(slot, value));
+      }
+    }
+    return masked;
+  }
+
+  private static boolean maskSlot(JsonNode value, Consumer<JsonNode> replace) {
+    final boolean secret = isStoredSecret(value);
+    if (secret) {
+      replace.accept(TextNode.valueOf(PASSWORD_MASK));
+    }
+    return secret || maskStoredSecrets(value);
+  }
+
+  // The shapes the server stores, so text that merely starts with the same word stays: a Fernet
+  // token always begins with its version byte and a zero timestamp prefix, and a secret reference
+  // holds no whitespace.
+  private static boolean isStoredSecret(JsonNode value) {
+    final String text = value.isTextual() ? value.textValue() : "";
+    return text.startsWith(Fernet.FERNET_PREFIX + FERNET_TOKEN_START)
+        || (text.startsWith(SecretsManager.SECRET_FIELD_PREFIX)
+            && text.chars().noneMatch(Character::isWhitespace));
+  }
+
+  /**
+   * Hides a service connection before masking, so a legacy config cannot prevent a viewer from
+   * reading ordinary service details. Test suites have only a placeholder connection.
+   * ADR:2026-10-26-service-connection-visibility-follows-edit-permission
+   */
+  public static EntityInterface<?> maskSecretsForCaller(
+      final EntityInterface<?> entity,
+      final Authorizer authorizer,
+      final SecurityContext securityContext,
+      final ResourceContextInterface resourceContext) {
+    final EntityInterface<?> result;
+    if (entity instanceof ServiceEntityInterface service
+        && service.getConnection() != null
+        && Entity.getEntityRepository(Entity.getEntityTypeFromObject(entity))
+            instanceof ServiceEntityRepository<?, ?>
+        && !ServiceConnectionAccess.canEditConnection(
+            authorizer, securityContext, resourceContext)) {
+      final Map<String, Object> visible = JsonUtils.getMap(service);
+      visible.remove(CONNECTION_KEY);
+      result = JsonUtils.convertValue(visible, entity.getClass());
+    } else {
+      result = maskSecrets(entity);
+    }
+    return result;
   }
 
   private static EntityInterface<?> maskConnection(
@@ -135,21 +254,44 @@ public final class McpResponseUtils {
   }
 
   /**
-   * {@link #compact} plus the two things only an update can answer: the new version, and which
-   * fields actually changed.
+   * A confirmation of the patch rather than the patched entity: identity, the new version, which
+   * fields changed, and the new value of each changed top-level field. Values are read from the
+   * masked entity, so secret masks and visibility redaction still hold. A nested change ({@code
+   * columns.x.tags}) or a bulk field is reported by name only; {@code get_entity_details} reads the
+   * full entity.
    *
-   * <p>{@link #compact} strips {@code changeDescription} because it is noise on a create - nothing
-   * changed, the entity is new. On a patch it is the confirmation the caller wrote for. Only the
-   * field names are kept: the full object carries old and new values for every field, far more than
-   * "did my change land" needs.
+   * <p>A held write or a no-op returns the stored entity, whose change description belongs to the
+   * previous version, so {@code ENTITY_NO_CHANGE} reports no changed fields.
+   * ADR:2026-11-17-mcp-patch-entity-returns-compact-confirmation
    */
-  public static Map<String, Object> compactPatch(EntityInterface<?> entity, EventType changeType) {
-    Map<String, Object> doc = compact(entity, changeType);
-    doc.put(VERSION_KEY, entity.getVersion());
-    List<String> changed = changedFields(entity.getChangeDescription());
+  public static Map<String, Object> compactPatch(
+      final EntityInterface<?> entity, final String entityType, final EventType changeType) {
+    final Map<String, Object> masked = JsonUtils.getMap(maskSecrets(entity));
+    final Map<String, Object> doc = confirmation(entity, entityType, masked);
+    final List<String> changed =
+        EventType.ENTITY_NO_CHANGE.equals(changeType)
+            ? List.of()
+            : changedFields(entity.getChangeDescription());
     if (!changed.isEmpty()) {
       doc.put(CHANGED_KEY, changed);
+      changed.stream()
+          .filter(name -> !name.contains(".") && !BULK_FIELDS.contains(name))
+          .forEach(name -> putIfPresent(doc, name, masked.get(name)));
     }
+    return doc;
+  }
+
+  private static Map<String, Object> confirmation(
+      final EntityInterface<?> entity, final String entityType, final Map<String, Object> masked) {
+    final Map<String, Object> doc = new LinkedHashMap<>();
+    IDENTITY_FIELDS.forEach(key -> putIfPresent(doc, key, masked.get(key)));
+    doc.put(ENTITY_TYPE_KEY, entityType);
+    doc.put(VERSION_KEY, entity.getVersion());
+    putIfPresent(doc, UPDATED_AT_KEY, entity.getUpdatedAt());
+    if (Boolean.TRUE.equals(masked.get(DELETED_KEY))) {
+      doc.put(DELETED_KEY, Boolean.TRUE);
+    }
+    doc.put(OPERATION_KEY, UPDATED);
     return doc;
   }
 
@@ -181,6 +323,13 @@ public final class McpResponseUtils {
   private static void collectNames(List<FieldChange> changes, Set<String> names) {
     if (changes != null) {
       changes.stream().map(FieldChange::getName).filter(Objects::nonNull).forEach(names::add);
+    }
+  }
+
+  private static void putIfPresent(
+      final Map<String, Object> doc, final String key, final Object value) {
+    if (value != null) {
+      doc.put(key, value);
     }
   }
 }

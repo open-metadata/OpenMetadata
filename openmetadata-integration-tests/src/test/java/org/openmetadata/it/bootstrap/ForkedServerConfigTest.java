@@ -13,8 +13,11 @@
 package org.openmetadata.it.bootstrap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ch.qos.logback.classic.spi.ILoggingEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dropwizard.configuration.EnvironmentVariableSubstitutor;
 import io.dropwizard.configuration.FileConfigurationSourceProvider;
@@ -24,10 +27,16 @@ import io.dropwizard.core.server.DefaultServerFactory;
 import io.dropwizard.jackson.Jackson;
 import io.dropwizard.jersey.validation.Validators;
 import io.dropwizard.jetty.HttpConnectorFactory;
+import io.dropwizard.logging.common.AppenderFactory;
+import io.dropwizard.logging.common.ConsoleAppenderFactory;
+import io.dropwizard.logging.common.DefaultLoggingFactory;
+import io.dropwizard.logging.common.FileAppenderFactory;
+import io.dropwizard.request.logging.LogbackAccessRequestLogFactory;
 import io.dropwizard.testing.ResourceHelpers;
 import io.dropwizard.util.Duration;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -107,9 +116,57 @@ class ForkedServerConfigTest {
     assertEquals(Duration.seconds(9), forked.getCredentialVerification().maxStaleness());
   }
 
+  @Test
+  void aNodeFernetKeyListReplacesTheSuitesKeyAndLeavesTheRestAlone(@TempDir Path dir)
+      throws Exception {
+    OpenMetadataApplicationConfig forked =
+        render(dir, Map.of(), "primaryKeyForTheNode0123456789ab,olderKeyForTheNode0123456789abcd");
+
+    assertEquals(
+        "primaryKeyForTheNode0123456789ab,olderKeyForTheNode0123456789abcd",
+        forked.getFernetConfiguration().getFernetKey());
+    assertEquals("suite-key-id", forked.getJwtTokenConfiguration().getKeyId());
+    assertEquals("suite-secret", forked.getDataSourceFactory().getPassword());
+  }
+
+  @Test
+  void aForkedServerLogsEverythingToItsOwnConsoleAndNoSharedFile(@TempDir Path dir)
+      throws Exception {
+    OpenMetadataApplicationConfig forked = render(dir, Map.of());
+
+    List<AppenderFactory<ILoggingEvent>> appenders =
+        ((DefaultLoggingFactory) forked.getLoggingFactory()).getAppenders();
+    assertEquals(1, appenders.size());
+    ConsoleAppenderFactory<?> console =
+        assertInstanceOf(ConsoleAppenderFactory.class, appenders.get(0));
+    assertEquals("TRACE", console.getThreshold());
+    LogbackAccessRequestLogFactory requestLog =
+        assertInstanceOf(
+            LogbackAccessRequestLogFactory.class,
+            ((DefaultServerFactory) forked.getServerFactory()).getRequestLogFactory());
+    assertTrue(requestLog.getAppenders().stream().noneMatch(FileAppenderFactory.class::isInstance));
+  }
+
+  @Test
+  void aNodesSettingsKeepTheirFernetKeysWhenAnotherOverrideIsAdded() {
+    ForkedServerNode.Settings settings =
+        ForkedServerNode.Settings.DEFAULT
+            .withFernetKey("first,second")
+            .withCredentialVerification("sweepInterval", "1s");
+
+    assertEquals("first,second", settings.fernetKey());
+    assertEquals(Map.of("sweepInterval", "1s"), settings.credentialVerification());
+    assertNull(ForkedServerNode.Settings.DEFAULT.fernetKey());
+  }
+
   private static OpenMetadataApplicationConfig render(Path dir, Map<String, String> overrides)
       throws Exception {
-    String yaml = ForkedServerConfig.render(Path.of(BASE), suite, PORTS, overrides);
+    return render(dir, overrides, null);
+  }
+
+  private static OpenMetadataApplicationConfig render(
+      Path dir, Map<String, String> overrides, String fernetKey) throws Exception {
+    String yaml = ForkedServerConfig.render(Path.of(BASE), suite, PORTS, overrides, fernetKey);
     return load(Files.writeString(dir.resolve("forked.yaml"), yaml));
   }
 

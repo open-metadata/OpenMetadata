@@ -178,6 +178,7 @@ export const rawSearchQuery = <
         fetch_source: fetchSource,
         include_source_fields: req.fetchSource ? req.includeFields : undefined,
         exclude_source_fields: req.excludeSourceFields,
+        include_aggregations: req.includeAggregations,
       },
       paramsSerializer: {
         indexes: null,
@@ -313,11 +314,12 @@ export const searchEntityTypeCounts = async (
   request: Pick<
     SearchRequest<SearchIndex[]>,
     'query' | 'searchIndex' | 'queryFilter' | 'postFilter' | 'includeDeleted'
-  > & { includeTopHit?: boolean }
+  > & { includeTopHit?: boolean; signal?: AbortSignal }
 ) => {
   const response = await APIClient.get<SearchResponse<SearchIndex>>(
     '/search/entityTypeCounts',
     {
+      signal: request.signal,
       params: {
         q: request.query,
         index: request.searchIndex?.join(','),

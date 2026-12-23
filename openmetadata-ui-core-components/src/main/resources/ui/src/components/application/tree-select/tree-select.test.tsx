@@ -134,6 +134,64 @@ describe('TreeSelect', () => {
     expect(await screen.findByTestId('tree-select-empty')).toBeInTheDocument();
   });
 
+  it('shows loading, not the empty state, while a typed search waits for its debounce', async () => {
+    const fetchData = vi.fn().mockResolvedValue({ nodes: [] });
+    render(
+      <TreeSelect
+        isOpen
+        searchable
+        data-testid="picker"
+        debounceMs={10_000}
+        fetchData={fetchData}
+        renderTrigger={() => <span>trigger</span>}
+      />
+    );
+
+    expect(await screen.findByTestId('tree-select-empty')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId('picker-search'), {
+      target: { value: 'fin' },
+    });
+
+    expect(screen.queryByTestId('tree-select-empty')).not.toBeInTheDocument();
+    expect(screen.getByText('label.loading')).toBeInTheDocument();
+  });
+
+  it('shows a node description under its label and its title on hover', async () => {
+    render(
+      <TreeSelect
+        isOpen
+        fetchData={vi.fn().mockResolvedValue({
+          nodes: [
+            {
+              id: 'SecurityLevel.Confidential',
+              label: 'Confidential',
+              value: 'SecurityLevel.Confidential',
+              description: 'SecurityLevel',
+              title: 'SecurityLevel.Confidential',
+              isLeaf: true,
+            },
+            { id: 'b', label: 'Node B', value: 'b', isLeaf: true },
+          ],
+        })}
+        renderTrigger={() => <span>trigger</span>}
+      />
+    );
+
+    expect(await screen.findByText('SecurityLevel')).toBeInTheDocument();
+    expect(screen.getAllByTestId('tree-select-node-description')).toHaveLength(
+      1
+    );
+    expect(
+      document.querySelectorAll('[data-testid^="tree-node-"]')
+    ).toHaveLength(2);
+    expect(screen.getByText('Confidential')).toHaveAttribute(
+      'title',
+      'SecurityLevel.Confidential'
+    );
+    expect(screen.getByText('Node B')).toHaveAttribute('title', 'Node B');
+  });
+
   it('fetches the root when the picker first opens', async () => {
     const fetchData = fetchNodes();
     const { rerender } = renderCustomTrigger(fetchData, false);
@@ -216,6 +274,53 @@ describe('TreeSelect', () => {
       'data-selected',
       'false'
     );
+  });
+
+  it('keeps a staged pick when the parent re-renders with an equal value', async () => {
+    const fetchData = vi.fn().mockResolvedValue({
+      nodes: [{ id: 'a', label: 'Node A', value: 'a', isLeaf: true }],
+    });
+    const onChange = vi.fn();
+    // An entity refetch rebuilds the parent's array: same ids, new identity.
+    const renderPicker = () => (
+      <TreeSelect
+        isOpen
+        multiple
+        commitMode="staged"
+        fetchData={fetchData}
+        renderTrigger={() => <span>trigger</span>}
+        value={[]}
+        onChange={onChange}
+      />
+    );
+    const { rerender } = render(renderPicker());
+
+    fireEvent.click(await screen.findByText('Node A'));
+    rerender(renderPicker());
+    fireEvent.click(screen.getByTestId('update-btn'));
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(emittedAt(onChange, 0).map((node) => node.id)).toEqual(['a']);
+  });
+
+  it("shows a selected node's new label when the parent renames it", async () => {
+    const fetchData = vi.fn().mockResolvedValue({ nodes: [] });
+    const renderPicker = (label: string) => (
+      <TreeSelect
+        multiple
+        fetchData={fetchData}
+        value={[{ id: 'a', label, value: 'a' }]}
+        onChange={vi.fn()}
+      />
+    );
+    const { rerender } = render(renderPicker('Old name'));
+
+    expect(await screen.findByText('Old name')).toBeInTheDocument();
+
+    rerender(renderPicker('New name'));
+
+    expect(await screen.findByText('New name')).toBeInTheDocument();
+    expect(screen.queryByText('Old name')).not.toBeInTheDocument();
   });
 
   it('opens the dropdown below the trigger by default', async () => {
@@ -908,6 +1013,153 @@ describe('TreeSelect disabled nodes', () => {
       }
     }
   );
+
+  // A display-only locked radio sibling is the picker's seed for an inherited/
+  // derived label: `disabled` keeps the chip and row locked, while `displayOnly`
+  // opts the selection out of the group lock so a sibling pick overrides it,
+  // mirroring the backend's DERIVED-stripping mutual-exclusivity check.
+  it.each(['staged', 'immediate'] as const)(
+    'lets a sibling pick override a display-only locked radio sibling (%s)',
+    async (commitMode) => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      const inheritedEmail: TreeSelectNode = {
+        ...PII_EMAIL,
+        disabled: true,
+        displayOnly: true,
+      };
+      render(
+        <TreeSelect
+          isOpen
+          multiple
+          commitMode={commitMode}
+          defaultExpandedKeys={['PII']}
+          fetchData={vi.fn().mockResolvedValue({
+            nodes: [
+              {
+                id: 'PII',
+                label: 'PII',
+                value: 'PII',
+                children: [{ ...PII_EMAIL, disabled: true }, PII_SSN],
+              },
+            ],
+          })}
+          renderTrigger={() => <span>trigger</span>}
+          value={[inheritedEmail]}
+          onChange={onChange}
+        />
+      );
+      await screen.findByTestId('tree-node-PII.SSN');
+      rowOf(PII_SSN.id).focus();
+      await user.keyboard('{Enter}');
+
+      expect(screen.getByTestId('tree-node-PII.SSN')).toHaveAttribute(
+        'data-selected',
+        'true'
+      );
+      // The inherited display-only sibling stays ticked next to the user's
+      // pick: the backend strips DERIVED labels before enforcing exclusivity,
+      // so the draft must not show a removal Apply would never persist.
+      expect(screen.getByTestId('tree-node-PII.Email')).toHaveAttribute(
+        'data-selected',
+        'true'
+      );
+      if (commitMode === 'staged') {
+        fireEvent.click(screen.getByTestId('update-btn'));
+      }
+      expect(emittedIds(onChange, onChange.mock.calls.length - 1)).toEqual([
+        PII_EMAIL.id,
+        PII_SSN.id,
+      ]);
+    }
+  );
+
+  // Search/pagination state: the inherited term is not in the fetched tree, so
+  // the lock can only be seen through the seeded selection's `parentId` and
+  // `disabled` — both copied verbatim from `value` by the picker.
+  it('lets a sibling pick override a display-only locked radio sibling whose branch is unfetched', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const inheritedEmail: TreeSelectNode = {
+      ...PII_EMAIL,
+      disabled: true,
+      displayOnly: true,
+    };
+    render(
+      <TreeSelect
+        isOpen
+        multiple
+        defaultExpandedKeys={['PII']}
+        fetchData={vi.fn().mockResolvedValue({
+          nodes: [
+            {
+              id: 'PII',
+              label: 'PII',
+              value: 'PII',
+              children: [PII_SSN],
+            },
+          ],
+        })}
+        renderTrigger={() => <span>trigger</span>}
+        value={[inheritedEmail]}
+        onChange={onChange}
+      />
+    );
+    await screen.findByTestId('tree-node-PII.SSN');
+    rowOf(PII_SSN.id).focus();
+    await user.keyboard('{Enter}');
+
+    expect(screen.getByTestId('tree-node-PII.SSN')).toHaveAttribute(
+      'data-selected',
+      'true'
+    );
+    // The unfetched inherited sibling stays in the selection alongside the pick.
+    expect(emittedIds(onChange, 0)).toEqual([PII_EMAIL.id, PII_SSN.id]);
+  });
+
+  // A locked selection that is not display-only (e.g. a permission-blocked term
+  // the consumer seeded as `disabled` in `value`) still freezes its radio group.
+  it('keeps a non-display-only locked radio sibling from value blocking a sibling pick', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const lockedEmail: TreeSelectNode = {
+      ...PII_EMAIL,
+      disabled: true,
+    };
+    render(
+      <TreeSelect
+        isOpen
+        multiple
+        defaultExpandedKeys={['PII']}
+        fetchData={vi.fn().mockResolvedValue({
+          nodes: [
+            {
+              id: 'PII',
+              label: 'PII',
+              value: 'PII',
+              children: [PII_EMAIL, PII_SSN],
+            },
+          ],
+        })}
+        renderTrigger={() => <span>trigger</span>}
+        value={[lockedEmail]}
+        onChange={onChange}
+      />
+    );
+    await screen.findByTestId('tree-node-PII.SSN');
+    rowOf(PII_SSN.id).focus();
+    await user.keyboard('{Enter}');
+
+    expect(screen.getByTestId('tree-node-PII.Email')).toHaveAttribute(
+      'data-selected',
+      'true'
+    );
+    expect(screen.getByTestId('tree-node-PII.SSN')).toHaveAttribute(
+      'data-selected',
+      'false'
+    );
+    expect(onChange).not.toHaveBeenCalled();
+  });
 
   it('ignores Enter on a disabled row, ticked or not', async () => {
     const user = userEvent.setup();

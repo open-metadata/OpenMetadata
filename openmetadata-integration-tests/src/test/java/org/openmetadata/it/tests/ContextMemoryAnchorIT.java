@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -189,7 +190,8 @@ public class ContextMemoryAnchorIT {
             .index("context_memory_search_index")
             .execute()
             .contains(unanchored.getId().toString()));
-    assertFalse(
+    // A memory-only search checks each match's anchor, so a reader of the anchor finds it (#36435).
+    assertTrue(
         readerClient
             .search()
             .query(query)
@@ -200,8 +202,9 @@ public class ContextMemoryAnchorIT {
 
   /**
    * A search that pins the anchor it asks about returns that anchor's memories to its readers,
-   * exactly as REST does (ADR:2026-10-09-search-admits-memories-of-pinned-anchors). Free text that
-   * pins nothing keeps the conservative rule above.
+   * exactly as REST does (ADR:2026-10-09-search-admits-memories-of-pinned-anchors). A search of the
+   * memory index alone does so without the pin, as the Context Center listing does; a search over
+   * several indexes still needs it (ADR:2026-11-12-context-center-authorizes-memory-anchors-before-paging).
    */
   @Test
   void aSearchPinnedToAnAnchor_agreesWithRestOnItsMemories(TestNamespace ns) {
@@ -211,12 +214,14 @@ public class ContextMemoryAnchorIT {
         adminMemories()
             .create(
                 entityMemory(ns, "pinned-shown")
+                    .withDisplayName(query)
                     .withQuestion(query)
                     .withPrimaryEntity(ref(Entity.TABLE, anchor.getId())));
     ContextMemory privateOne =
         adminMemories()
             .create(
                 privateMemory(ns, "pinned-private")
+                    .withDisplayName(query)
                     .withQuestion(query)
                     .withPrimaryEntity(ref(Entity.TABLE, anchor.getId())));
     User reader = createUser(ns, null, null);
@@ -240,9 +245,31 @@ public class ContextMemoryAnchorIT {
     assertTrue(searchHits(clientOf(blocked), query, pinned).isEmpty());
     assertEquals(1, countedHits(clientOf(reader), query, pinned), "counts agree with the hits");
     assertEquals(0, countedHits(clientOf(blocked), query, pinned));
+    // A search of the memory index alone checks its matches' anchors, as the Context Center
+    // listing does, so free text without a pin finds them too (#36435).
+    assertEquals(
+        Set.of(shown.getId()),
+        searchHits(clientOf(reader), query, null),
+        "a memory-only search admits the anchored memories its reader may read, unpinned");
+    assertTrue(searchHits(clientOf(blocked), query, null).isEmpty());
+    assertEquals(1, countedHits(clientOf(reader), query, null), "counts agree with the hits");
+    assertEquals(
+        1,
+        countedHits(clientOf(reader), Entity.CONTEXT_MEMORY, query, null),
+        "the entity type names the same memory-only search");
+    assertEquals(0, countedHits(clientOf(blocked), query, null));
+    // "all" searches the asset types' configured fields, which exclude a memory's question, so the
+    // display name carries the query there. Fuzzy matching also admits other entities, so count
+    // the memories only.
     assertTrue(
-        searchHits(clientOf(reader), query, null).isEmpty(),
-        "free text that pins no anchor keeps anchored memories owner-only");
+        searchHits(SdkClients.adminClient(), "all", query, null).contains(shown.getId()),
+        "the query matches the memory on \"all\"");
+    assertFalse(
+        searchHits(clientOf(reader), "all", query, null).contains(shown.getId()),
+        "a search over several indexes keeps the pinned-anchor rule");
+    assertEquals(0, countedMemories(clientOf(reader), "all", query, null));
+    assertTrue(searchHits(clientOf(reader), "all", query, pinned).contains(shown.getId()));
+    assertEquals(1, countedMemories(clientOf(reader), "all", query, pinned));
   }
 
   /** A file anchor is read by the file's own sharing too, in a pinned search as in REST. */
@@ -511,21 +538,56 @@ public class ContextMemoryAnchorIT {
 
   /** The documents {@code /v1/search/entityTypeCounts} counts for {@code client}. */
   private static long countedHits(OpenMetadataClient client, String query, String queryFilter) {
+    return countedHits(client, "context_memory_search_index", query, queryFilter);
+  }
+
+  /** The documents {@code /v1/search/entityTypeCounts} on {@code index} counts for {@code client}. */
+  private static long countedHits(
+      OpenMetadataClient client, String index, String query, String queryFilter) {
     String response =
         client
             .search()
             .entityTypeCounts()
             .query(query)
-            .index("context_memory_search_index")
+            .index(index)
             .queryFilter(queryFilter)
             .execute();
     return JsonUtils.readTree(response).path("hits").path("total").path("value").asLong();
   }
 
+  /** The context memories {@code /v1/search/entityTypeCounts} on {@code index} counts. */
+  private static long countedMemories(
+      OpenMetadataClient client, String index, String query, String queryFilter) {
+    String response =
+        client
+            .search()
+            .entityTypeCounts()
+            .query(query)
+            .index(index)
+            .queryFilter(queryFilter)
+            .execute();
+    JsonNode aggregations = JsonUtils.readTree(response).path("aggregations");
+    JsonNode entityTypes =
+        aggregations.has("entityType")
+            ? aggregations.path("entityType")
+            : aggregations.path("sterms#entityType");
+    for (JsonNode bucket : entityTypes.path("buckets")) {
+      if (Entity.CONTEXT_MEMORY.equals(bucket.path("key").asText())) {
+        return bucket.path("doc_count").asLong();
+      }
+    }
+    return 0;
+  }
+
   /** The memory ids {@code /v1/search/query} returns to {@code client}. */
   private static Set<UUID> searchHits(OpenMetadataClient client, String query, String queryFilter) {
-    SearchAPI.SearchBuilder search =
-        client.search().query(query).index("context_memory_search_index").size(100);
+    return searchHits(client, "context_memory_search_index", query, queryFilter);
+  }
+
+  /** The ids {@code /v1/search/query} on {@code index} returns to {@code client}. */
+  private static Set<UUID> searchHits(
+      OpenMetadataClient client, String index, String query, String queryFilter) {
+    SearchAPI.SearchBuilder search = client.search().query(query).index(index).size(100);
     if (queryFilter != null) {
       search.queryFilter(queryFilter);
     }

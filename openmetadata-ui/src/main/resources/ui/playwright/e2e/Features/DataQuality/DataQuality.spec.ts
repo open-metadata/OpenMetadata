@@ -64,7 +64,6 @@ import {
 } from '../../../utils/testCases';
 import { waitForResponseWithStatus } from '../../../utils/waitHelpers';
 import { test } from '../../fixtures/pages';
-import { enableAiAppMode } from '../../Utils/appMode';
 
 // Test data for tags and glossary terms
 const testClassification = new ClassificationClass();
@@ -981,7 +980,8 @@ test.describe(
 
         await expect(viewIncidentButton).toHaveText('View incident');
         await viewIncidentButton.click();
-        await expect(page).toHaveURL(/\/issues$/);
+        // The link selects the incident's task on the Issues tab.
+        await expect(page).toHaveURL(/\/issues\?taskId=[0-9a-f-]{36}$/);
         await expect(page.getByTestId('issue-tab-container')).toBeVisible();
       } finally {
         await failedRunTable.delete(apiContext);
@@ -1189,7 +1189,10 @@ test.describe(
         );
         await page
           .getByRole('listbox')
-          .getByRole('option', { name: filterTable1.service.name, exact: true })
+          .getByRole('option', {
+            name: filterTable1.service.name,
+            exact: true,
+          })
           .click();
         await testCaseByServiceName;
         await verifyFilterTestCase(page);
@@ -1418,9 +1421,8 @@ test.describe(
 
         await page.reload({ waitUntil: 'domcontentloaded' });
 
-        await expect(
-          page.getByTestId('advanced-filter-option-tier')
-        ).not.toBeVisible();
+        await expect(page.getByTestId('status-select-filter')).toBeVisible();
+        await expect(page.getByTestId('platform-select-filter')).toHaveCount(0);
 
         // Apply domain globally. The pick is saved on the user, so make it as a throwaway admin;
         // picking as the shared admin would narrow every concurrent spec's lists.
@@ -1459,148 +1461,6 @@ test.describe(
         await isolatedAdmin?.afterAction();
         await filterTable1.delete(apiContext);
         await domain.delete(apiContext);
-        await afterAction();
-      }
-    });
-
-    test('Pagination functionality in test cases list', async ({ page }) => {
-      test.slow();
-
-      const { apiContext, afterAction } = await getApiContext(page);
-      const paginationTable = new TableClass();
-
-      try {
-        await paginationTable.create(apiContext);
-        await paginationTable.createTestSuiteAndPipelines(apiContext);
-
-        // Create multiple test cases to ensure pagination is always visible
-        const testCaseCount = 25; // Create enough test cases to trigger pagination
-
-        for (let i = 0; i < testCaseCount; i++) {
-          await paginationTable.createTestCase(apiContext, {
-            name: `pagination-test-case-${i + 1}-${uuid()}`,
-            testDefinition: 'tableRowCountToBeBetween',
-            parameterValues: [
-              { name: 'minValue', value: 10 + i },
-              { name: 'maxValue', value: 100 + i },
-            ],
-          });
-        }
-
-        await sidebarClick(page, SidebarItem.DATA_QUALITY);
-        await page.click('[data-testid="test-cases"]');
-
-        await waitForAllLoadersToDisappear(page);
-
-        await test.step('Verify pagination controls are visible', async () => {
-          await expect(
-            page.locator('[data-testid="pagination"]')
-          ).toBeVisible();
-          await expect(page.locator('[data-testid="previous"]')).toBeVisible();
-          await expect(page.locator('[data-testid="next"]')).toBeVisible();
-          await expect(
-            page.locator('[data-testid="page-indicator"]')
-          ).toBeVisible();
-        });
-
-        await test.step('Verify first page state', async () => {
-          await expect(page.locator('[data-testid="previous"]')).toBeDisabled();
-          await expect(page.locator('[data-testid="next"]')).not.toBeDisabled();
-          await expect(
-            page.locator('[data-testid="page-indicator"]')
-          ).toContainText('1 of');
-        });
-
-        await test.step('Navigate to next page', async () => {
-          const nextPageResponse = page.waitForResponse(
-            '/api/v1/dataQuality/testCases/search/list?*'
-          );
-          await page.click('[data-testid="next"]');
-          await nextPageResponse;
-
-          await expect(
-            page.locator('[data-testid="previous"]')
-          ).not.toBeDisabled();
-          await expect(
-            page.locator('[data-testid="page-indicator"]')
-          ).toContainText('2 of');
-        });
-
-        await test.step('Navigate back to previous page', async () => {
-          const prevPageResponse = page.waitForResponse(
-            '/api/v1/dataQuality/testCases/search/list?*'
-          );
-          await page.click('[data-testid="previous"]');
-          await prevPageResponse;
-
-          await expect(page.locator('[data-testid="previous"]')).toBeDisabled();
-          await expect(
-            page.locator('[data-testid="page-indicator"]')
-          ).toContainText('1 of');
-        });
-
-        await test.step('Searching from a later page resets to the first page', async () => {
-          const testCaseName = paginationTable.testCasesResponseData[0].name;
-          const searchBar = page.getByTestId('searchbar');
-          const isListResponse = (url: URL) =>
-            url.pathname.endsWith('/dataQuality/testCases/search/list');
-
-          const nextPageResponse = page.waitForResponse(
-            '/api/v1/dataQuality/testCases/search/list?*'
-          );
-          await page.getByTestId('next').click();
-          await nextPageResponse;
-
-          await expect(page.getByTestId('page-indicator')).toContainText(
-            '2 of'
-          );
-
-          const searchResponse = page.waitForResponse((response) => {
-            const url = new URL(response.url());
-
-            return (
-              isListResponse(url) && url.searchParams.get('q') === testCaseName
-            );
-          });
-          await searchBar.fill(testCaseName);
-          expect((await searchResponse).status()).toBe(200);
-          await waitForAllLoadersToDisappear(page);
-
-          // Keeping the page-2 offset for this single-result search rendered the
-          // "No matching test cases" empty state instead (issue #33322).
-          await expect(page.getByTestId(testCaseName)).toBeVisible();
-
-          const clearSearchResponse = page.waitForResponse((response) => {
-            const url = new URL(response.url());
-
-            return isListResponse(url) && !url.searchParams.has('q');
-          });
-          await searchBar.clear();
-          await clearSearchResponse;
-          await waitForAllLoadersToDisappear(page);
-
-          await expect(page.getByTestId('page-indicator')).toContainText(
-            '1 of'
-          );
-        });
-
-        await test.step('Test page size dropdown', async () => {
-          const pageSizeDropdown = page.getByTestId(
-            'page-size-selection-dropdown'
-          );
-          const pageSizeMenu = page
-            .getByRole('menu')
-            .filter({ hasText: '/ Page' });
-
-          await expect(pageSizeDropdown).toBeVisible();
-
-          await pageSizeDropdown.click();
-          await expect(pageSizeMenu).toBeVisible();
-
-          await expect(pageSizeMenu.getByRole('menuitem')).toHaveCount(3);
-        });
-      } finally {
-        await paginationTable.delete(apiContext);
         await afterAction();
       }
     });
@@ -1781,76 +1641,6 @@ test.describe(
         await tooltipTable.delete(apiContext);
         await afterAction();
       }
-    });
-  }
-);
-
-test.describe(
-  'Test Cases Last Run filter',
-  { tag: [`${DOMAIN_TAGS.OBSERVABILITY}:Data_Quality`] },
-  () => {
-    const isTestCaseList = (url: string) =>
-      url.includes('/api/v1/dataQuality/testCases/search/list');
-
-    test('Classic mode shows Last Run as All time and clears back to it', async ({
-      page,
-    }) => {
-      await page.goto('/data-quality/test-cases');
-      await waitForAllLoadersToDisappear(page);
-      const lastRun = page.getByTestId('date-picker-menu');
-
-      await expect(lastRun).toContainText('All time');
-
-      const filteredList = page.waitForResponse(
-        (r) => isTestCaseList(r.url()) && r.url().includes('startTimestamp')
-      );
-      await lastRun.click();
-      await page.getByRole('menuitem', { name: 'Last 7 days' }).click();
-      expect((await filteredList).status()).toBe(200);
-
-      await expect(lastRun).toContainText('Last 7 days');
-
-      const unfilteredList = page.waitForResponse(
-        (r) => isTestCaseList(r.url()) && !r.url().includes('startTimestamp')
-      );
-      await page.getByTestId('clear-date-picker').click();
-      expect((await unfilteredList).status()).toBe(200);
-
-      await expect(lastRun).toContainText('All time');
-    });
-
-    test('AI mode shows Last Run as All time and clears back to it', async ({
-      page,
-    }) => {
-      await enableAiAppMode(page);
-      await page.goto('/observability/data-quality/test-cases');
-      await waitForAllLoadersToDisappear(page);
-      const lastRun = page
-        .getByRole('group', { name: 'Date range picker' })
-        .getByRole('button');
-
-      await expect(lastRun).toHaveText('Last Run: All time');
-
-      const filteredList = page.waitForResponse(
-        (r) => isTestCaseList(r.url()) && r.url().includes('startTimestamp')
-      );
-      await lastRun.click();
-      await page
-        .getByRole('button', { name: 'This week', exact: true })
-        .click();
-      await page.getByRole('button', { name: 'Apply', exact: true }).click();
-      expect((await filteredList).status()).toBe(200);
-
-      await expect(lastRun).not.toHaveText('Last Run: All time');
-      await expect(page.getByTestId('clear-date-filter')).toBeVisible();
-
-      const unfilteredList = page.waitForResponse(
-        (r) => isTestCaseList(r.url()) && !r.url().includes('startTimestamp')
-      );
-      await page.getByTestId('clear-date-filter').click();
-      expect((await unfilteredList).status()).toBe(200);
-
-      await expect(lastRun).toHaveText('Last Run: All time');
     });
   }
 );

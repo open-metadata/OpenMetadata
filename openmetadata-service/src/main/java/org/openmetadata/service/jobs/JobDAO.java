@@ -22,6 +22,7 @@ import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
+import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.jdbi.BindJson;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,24 +31,31 @@ public interface JobDAO {
 
   Logger LOG = LoggerFactory.getLogger(JobDAO.class);
 
-  default long insertJob(
-      BackgroundJob.JobType jobType, JobHandler handler, String jobArgs, String createdBy) {
+  // An uploaded CSV (`csv` for CSV imports, `request.csv` for ontology bulk jobs) is read only by
+  // the worker running the job, so job reads leave it out and a job that ends drops it
+  // (ADR:2026-12-10-a-background-job-keeps-its-uploaded-csv-only-while-it-runs).
+  String MYSQL_JOB_ARGS_WITHOUT_CSV = "JSON_REMOVE(jobArgs, '$.csv', '$.request.csv')";
+  // Postgres raises on `-` / `#-` for non-object JSON, so other shapes pass through unchanged.
+  String POSTGRES_JOB_ARGS_WITHOUT_CSV =
+      "(CASE WHEN jsonb_typeof(jobArgs) <> 'object' THEN jobArgs "
+          + "WHEN jsonb_typeof(jobArgs -> 'request') = 'object' THEN (jobArgs - 'csv') #- '{request,csv}' "
+          + "ELSE jobArgs - 'csv' END)";
+
+  default long insertJob(String jobType, JobHandler handler, String jobArgs, String createdBy) {
     return insertJob(jobType, handler, jobArgs, createdBy, null);
   }
 
   default long insertJob(
-      BackgroundJob.JobType jobType,
-      JobHandler handler,
-      String jobArgs,
-      String createdBy,
-      Long runAt) {
+      String jobType, JobHandler handler, String jobArgs, String createdBy, Long runAt) {
     try {
       JsonUtils.readTree(jobArgs);
     } catch (Exception e) {
       throw new IllegalArgumentException("jobArgs must be a valid JSON string");
     }
-    return insertJobInternal(
-        jobType.name(), handler.getClass().getSimpleName(), jobArgs, createdBy, runAt);
+    final long jobId =
+        insertJobInternal(jobType, handler.getClass().getSimpleName(), jobArgs, createdBy, runAt);
+    PostCommitActionQueue.runOrDefer(GenericBackgroundWorker::notifyJobEnqueued);
+    return jobId;
   }
 
   @ConnectionAwareSqlUpdate(
@@ -78,7 +86,7 @@ public interface JobDAO {
     Long pendingId = findPendingMemoryJobId(jobKey);
     if (pendingId == null || reschedulePendingMemoryJob(pendingId, runAt, updatedAt) == 0) {
       insertJobInternal(
-          BackgroundJob.JobType.CONTEXT_MEMORY_EXTRACTION.name(),
+          BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION,
           "ContextMemoryExtractionJobHandler",
           jobArgs,
           createdBy,
@@ -114,7 +122,7 @@ public interface JobDAO {
       return;
     }
     insertJobInternal(
-        BackgroundJob.JobType.CONTEXT_MEMORY_EXTRACTION.name(),
+        BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION,
         "ContextMemoryExtractionJobHandler",
         jobArgs,
         createdBy,
@@ -164,7 +172,6 @@ public interface JobDAO {
       @Bind("memoryId") String memoryId, @Bind("includeRunning") boolean includeRunning);
 
   String MEMORY_GLOSSARY_DERIVATION_HANDLER = "MemoryGlossaryDerivationJobHandler";
-  String MEMORY_GLOSSARY_DERIVATION_JOB_TYPE = "MEMORY_GLOSSARY_DERIVATION";
   int MEMORY_GLOSSARY_BATCH_LIMIT = 20;
   // A batch only grows while its start is still this far away, so no worker can have read it yet.
   long MEMORY_GLOSSARY_BATCH_APPEND_MARGIN_MS = 5_000L;
@@ -182,7 +189,7 @@ public interface JobDAO {
     }
     return Optional.of(
         insertJobInternal(
-            MEMORY_GLOSSARY_DERIVATION_JOB_TYPE,
+            BackgroundJobTypes.MEMORY_GLOSSARY_DERIVATION,
             MEMORY_GLOSSARY_DERIVATION_HANDLER,
             jobArgs,
             createdBy,
@@ -206,7 +213,7 @@ public interface JobDAO {
     }
     return Optional.of(
         insertJobInternal(
-            MEMORY_GLOSSARY_DERIVATION_JOB_TYPE,
+            BackgroundJobTypes.MEMORY_GLOSSARY_DERIVATION,
             MEMORY_GLOSSARY_DERIVATION_HANDLER,
             jobArgs,
             createdBy,
@@ -306,7 +313,12 @@ public interface JobDAO {
 
   default Optional<BackgroundJob> fetchPendingJob(boolean includeMemoryJobs)
       throws BackgroundJobException {
-    return Optional.ofNullable(fetchPendingJobInternal(includeMemoryJobs));
+    return fetchPendingJob(includeMemoryJobs, true);
+  }
+
+  default Optional<BackgroundJob> fetchPendingJob(
+      boolean includeMemoryJobs, boolean includeResultScopeJobs) throws BackgroundJobException {
+    return Optional.ofNullable(fetchPendingJobInternal(includeMemoryJobs, includeResultScopeJobs));
   }
 
   @ConnectionAwareSqlQuery(
@@ -316,6 +328,7 @@ public interface JobDAO {
               + " WHERE status = 'PENDING'"
               + " AND (:includeMemoryJobs = true OR jobType NOT IN "
               + "('CONTEXT_MEMORY_EXTRACTION', 'MEMORY_GLOSSARY_DERIVATION'))"
+              + " AND (:includeResultScopeJobs = true OR jobType <> 'TEST_RESULT_SCOPE_REFRESH')"
               + " AND COALESCE(runAt, 0) <= UNIX_TIMESTAMP(NOW(3)) * 1000"
               + " ORDER BY createdAt LIMIT 1",
       connectionType = MYSQL)
@@ -326,11 +339,14 @@ public interface JobDAO {
               + " WHERE status = 'PENDING'"
               + " AND (:includeMemoryJobs = true OR jobType NOT IN "
               + "('CONTEXT_MEMORY_EXTRACTION', 'MEMORY_GLOSSARY_DERIVATION'))"
+              + " AND (:includeResultScopeJobs = true OR jobType <> 'TEST_RESULT_SCOPE_REFRESH')"
               + " AND COALESCE(runAt, 0) <= EXTRACT(EPOCH FROM NOW()) * 1000"
               + " ORDER BY createdAt LIMIT 1",
       connectionType = POSTGRES)
   @RegisterRowMapper(BackgroundJobMapper.class)
-  BackgroundJob fetchPendingJobInternal(@Bind("includeMemoryJobs") boolean includeMemoryJobs)
+  BackgroundJob fetchPendingJobInternal(
+      @Bind("includeMemoryJobs") boolean includeMemoryJobs,
+      @Bind("includeResultScopeJobs") boolean includeResultScopeJobs)
       throws StatementException;
 
   @ConnectionAwareSqlUpdate(
@@ -373,26 +389,50 @@ public interface JobDAO {
     return Optional.ofNullable(getJob(id));
   }
 
-  // The list intentionally omits `result`: a completed export stores the whole
-  // CSV there, so selecting it would make every jobs-tray refresh transfer the
-  // concatenation of all recent exports. Clients download a single job's result
-  // via GET /csvAsyncJobs/{jobId}/result.
-  @SqlQuery(
-      "SELECT id, jobType, methodName, jobArgs, status, createdAt, updatedAt, createdBy, runAt, "
-          + "progress, total, NULL AS result, error, message, cancelRequested, completedAt "
-          + "FROM background_jobs WHERE createdBy = :createdBy "
-          + "AND jobType IN ('CSV_IMPORT', 'CSV_EXPORT') ORDER BY createdAt DESC LIMIT :limit")
+  // The list omits `result` (a completed export stores the whole CSV there) and the
+  // uploaded CSV in `jobArgs`, so a jobs-tray refresh loads neither for any recent job.
+  // Clients download a single job's result via GET /csvAsyncJobs/{jobId}/result.
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, jobType, methodName, "
+              + MYSQL_JOB_ARGS_WITHOUT_CSV
+              + " AS jobArgs, status, createdAt, updatedAt, createdBy, runAt, "
+              + "progress, total, NULL AS result, error, message, cancelRequested, completedAt "
+              + "FROM background_jobs WHERE createdBy = :createdBy "
+              + "AND jobType IN ('CSV_IMPORT', 'CSV_EXPORT') ORDER BY createdAt DESC LIMIT :limit",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, jobType, methodName, "
+              + POSTGRES_JOB_ARGS_WITHOUT_CSV
+              + " AS jobArgs, status, createdAt, updatedAt, createdBy, runAt, "
+              + "progress, total, NULL AS result, error, message, cancelRequested, completedAt "
+              + "FROM background_jobs WHERE createdBy = :createdBy "
+              + "AND jobType IN ('CSV_IMPORT', 'CSV_EXPORT') ORDER BY createdAt DESC LIMIT :limit",
+      connectionType = POSTGRES)
   @RegisterRowMapper(BackgroundJobMapper.class)
   List<BackgroundJob> listCsvJobsByUser(
       @Bind("createdBy") String createdBy, @Bind("limit") int limit);
 
-  // Omits `result` for the same reason the list query does: a completed export
-  // stores the whole CSV there, and this is the endpoint clients poll for status.
-  // Downloads read the payload through findCsvJobResultById.
-  @SqlQuery(
-      "SELECT id, jobType, methodName, jobArgs, status, createdAt, updatedAt, createdBy, runAt, "
-          + "progress, total, NULL AS result, error, message, cancelRequested, completedAt "
-          + "FROM background_jobs WHERE id = :id AND jobType IN ('CSV_IMPORT', 'CSV_EXPORT')")
+  // Omits the result and the uploaded CSV for the same reason the list query does: this is
+  // the endpoint clients poll for status. Downloads read the payload through
+  // findCsvJobResultById.
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, jobType, methodName, "
+              + MYSQL_JOB_ARGS_WITHOUT_CSV
+              + " AS jobArgs, status, createdAt, updatedAt, createdBy, runAt, "
+              + "progress, total, NULL AS result, error, message, cancelRequested, completedAt "
+              + "FROM background_jobs WHERE id = :id AND jobType IN ('CSV_IMPORT', 'CSV_EXPORT')",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, jobType, methodName, "
+              + POSTGRES_JOB_ARGS_WITHOUT_CSV
+              + " AS jobArgs, status, createdAt, updatedAt, createdBy, runAt, "
+              + "progress, total, NULL AS result, error, message, cancelRequested, completedAt "
+              + "FROM background_jobs WHERE id = :id AND jobType IN ('CSV_IMPORT', 'CSV_EXPORT')",
+      connectionType = POSTGRES)
   @RegisterRowMapper(BackgroundJobMapper.class)
   BackgroundJob findCsvJobById(@Bind("id") long id);
 
@@ -401,7 +441,9 @@ public interface JobDAO {
   // other glossaries cannot push this glossary's active jobs out of the page.
   @ConnectionAwareSqlQuery(
       value =
-          "SELECT id, jobType, methodName, jobArgs, status, createdAt, updatedAt, createdBy, runAt, "
+          "SELECT id, jobType, methodName, "
+              + MYSQL_JOB_ARGS_WITHOUT_CSV
+              + " AS jobArgs, status, createdAt, updatedAt, createdBy, runAt, "
               + "progress, total, NULL AS result, error, message, cancelRequested, completedAt "
               + "FROM background_jobs WHERE createdBy = :createdBy "
               + "AND jobType = 'ONTOLOGY_BULK' "
@@ -411,7 +453,9 @@ public interface JobDAO {
       connectionType = MYSQL)
   @ConnectionAwareSqlQuery(
       value =
-          "SELECT id, jobType, methodName, jobArgs, status, createdAt, updatedAt, createdBy, runAt, "
+          "SELECT id, jobType, methodName, "
+              + POSTGRES_JOB_ARGS_WITHOUT_CSV
+              + " AS jobArgs, status, createdAt, updatedAt, createdBy, runAt, "
               + "progress, total, NULL AS result, error, message, cancelRequested, completedAt "
               + "FROM background_jobs WHERE createdBy = :createdBy "
               + "AND jobType = 'ONTOLOGY_BULK' "
@@ -424,10 +468,22 @@ public interface JobDAO {
       @Bind("glossaryId") String glossaryId,
       @Bind("limit") int limit);
 
-  @SqlQuery(
-      "SELECT id, jobType, methodName, jobArgs, status, createdAt, updatedAt, createdBy, runAt, "
-          + "progress, total, result, error, message, cancelRequested, completedAt "
-          + "FROM background_jobs WHERE id = :id AND jobType = 'ONTOLOGY_BULK'")
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, jobType, methodName, "
+              + MYSQL_JOB_ARGS_WITHOUT_CSV
+              + " AS jobArgs, status, createdAt, updatedAt, createdBy, runAt, "
+              + "progress, total, result, error, message, cancelRequested, completedAt "
+              + "FROM background_jobs WHERE id = :id AND jobType = 'ONTOLOGY_BULK'",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, jobType, methodName, "
+              + POSTGRES_JOB_ARGS_WITHOUT_CSV
+              + " AS jobArgs, status, createdAt, updatedAt, createdBy, runAt, "
+              + "progress, total, result, error, message, cancelRequested, completedAt "
+              + "FROM background_jobs WHERE id = :id AND jobType = 'ONTOLOGY_BULK'",
+      connectionType = POSTGRES)
   @RegisterRowMapper(BackgroundJobMapper.class)
   BackgroundJob findOntologyBulkJobById(@Bind("id") long id);
 
@@ -453,6 +509,79 @@ public interface JobDAO {
       connectionType = POSTGRES)
   Long findActiveOntologyPackInstallJobId(@Bind("ontologyId") String ontologyId);
 
+  /** A CSV job to insert, with the hash of its creator's user row. */
+  record CsvJobInsert(
+      String jobType,
+      String methodName,
+      String jobArgs,
+      String createdBy,
+      String createdByNameHash,
+      int total,
+      String message) {}
+
+  /** The most CSV jobs one user may have queued or running, and the most queued overall. */
+  record CsvJobLimits(List<String> jobTypes, int activePerUser, int queued) {}
+
+  enum CsvJobRefusal {
+    USER_LIMIT,
+    QUEUE_LIMIT
+  }
+
+  /** The inserted job id, or the limit that refused it. */
+  record CsvJobEnqueue(long jobId, CsvJobRefusal refusal) {}
+
+  // Two submissions from one user (another tab, another server) both count "under the limit" and
+  // both insert unless they queue on a row they share. The user's row is that row. The queue limit
+  // is not serialized across users, so concurrent users can pass it by one job each.
+  @Transaction
+  default CsvJobEnqueue enqueueCsvJob(final CsvJobInsert job, final CsvJobLimits limits) {
+    return enqueueCsvJobWithRunAt(job, limits, null);
+  }
+
+  @Transaction
+  default CsvJobEnqueue enqueueCsvJob(
+      final CsvJobInsert job, final CsvJobLimits limits, final Long runAt) {
+    return enqueueCsvJobWithRunAt(job, limits, runAt);
+  }
+
+  private CsvJobEnqueue enqueueCsvJobWithRunAt(
+      final CsvJobInsert job, final CsvJobLimits limits, final Long runAt) {
+    lockUserForCsvJob(job.createdByNameHash());
+    final CsvJobEnqueue enqueued;
+    if (countActiveCsvJobsByUser(job.createdBy(), limits.jobTypes()) >= limits.activePerUser()) {
+      enqueued = new CsvJobEnqueue(0, CsvJobRefusal.USER_LIMIT);
+    } else if (countQueuedCsvJobs(limits.jobTypes()) >= limits.queued()) {
+      enqueued = new CsvJobEnqueue(0, CsvJobRefusal.QUEUE_LIMIT);
+    } else {
+      enqueued =
+          new CsvJobEnqueue(
+              insertTrackedJobInternal(
+                  job.jobType(),
+                  job.methodName(),
+                  job.jobArgs(),
+                  job.createdBy(),
+                  runAt,
+                  0,
+                  job.total(),
+                  job.message()),
+              null);
+    }
+    return enqueued;
+  }
+
+  @SqlQuery("SELECT id FROM user_entity WHERE nameHash = :nameHash FOR UPDATE")
+  String lockUserForCsvJob(@Bind("nameHash") String nameHash);
+
+  @SqlQuery(
+      "SELECT COUNT(*) FROM background_jobs WHERE createdBy = :createdBy "
+          + "AND jobType IN (<jobTypes>) AND status IN ('PENDING', 'RUNNING')")
+  int countActiveCsvJobsByUser(
+      @Bind("createdBy") String createdBy, @BindList("jobTypes") List<String> jobTypes);
+
+  @SqlQuery(
+      "SELECT COUNT(*) FROM background_jobs WHERE jobType IN (<jobTypes>) AND status = 'PENDING'")
+  int countQueuedCsvJobs(@BindList("jobTypes") List<String> jobTypes);
+
   /** The job that was already active for the ontology, or the id of the one this call inserted. */
   record OntologyPackInstallEnqueue(long jobId, boolean inserted) {}
 
@@ -470,7 +599,7 @@ public interface JobDAO {
     }
     return new OntologyPackInstallEnqueue(
         insertTrackedJobInternal(
-            BackgroundJob.JobType.ONTOLOGY_PACK_INSTALL.name(),
+            BackgroundJobTypes.ONTOLOGY_PACK_INSTALL,
             methodName,
             jobArgs,
             createdBy,
@@ -524,10 +653,22 @@ public interface JobDAO {
       @Bind("message") String message,
       @Bind("updatedAt") long updatedAt);
 
-  @SqlUpdate(
-      "UPDATE background_jobs SET status = :status, result = :result, error = NULL, message = :message, "
-          + "progress = :progress, total = :total, updatedAt = :updatedAt, completedAt = :completedAt "
-          + "WHERE id = :id")
+  @ConnectionAwareSqlUpdate(
+      value =
+          "UPDATE background_jobs SET status = :status, result = :result, error = NULL, message = :message, "
+              + "progress = :progress, total = :total, updatedAt = :updatedAt, completedAt = :completedAt, "
+              + "jobArgs = "
+              + MYSQL_JOB_ARGS_WITHOUT_CSV
+              + " WHERE id = :id",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlUpdate(
+      value =
+          "UPDATE background_jobs SET status = :status, result = :result, error = NULL, message = :message, "
+              + "progress = :progress, total = :total, updatedAt = :updatedAt, completedAt = :completedAt, "
+              + "jobArgs = "
+              + POSTGRES_JOB_ARGS_WITHOUT_CSV
+              + " WHERE id = :id",
+      connectionType = POSTGRES)
   void completeJob(
       @Bind("id") long id,
       @Bind("status") String status,
@@ -538,9 +679,20 @@ public interface JobDAO {
       @Bind("updatedAt") long updatedAt,
       @Bind("completedAt") long completedAt);
 
-  @SqlUpdate(
-      "UPDATE background_jobs SET status = :status, error = :error, message = :message, "
-          + "updatedAt = :updatedAt, completedAt = :completedAt WHERE id = :id")
+  @ConnectionAwareSqlUpdate(
+      value =
+          "UPDATE background_jobs SET status = :status, error = :error, message = :message, "
+              + "updatedAt = :updatedAt, completedAt = :completedAt, jobArgs = "
+              + MYSQL_JOB_ARGS_WITHOUT_CSV
+              + " WHERE id = :id",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlUpdate(
+      value =
+          "UPDATE background_jobs SET status = :status, error = :error, message = :message, "
+              + "updatedAt = :updatedAt, completedAt = :completedAt, jobArgs = "
+              + POSTGRES_JOB_ARGS_WITHOUT_CSV
+              + " WHERE id = :id",
+      connectionType = POSTGRES)
   void failJob(
       @Bind("id") long id,
       @Bind("status") String status,
@@ -555,17 +707,60 @@ public interface JobDAO {
   int requestCancel(
       @Bind("id") long id, @Bind("message") String message, @Bind("updatedAt") long updatedAt);
 
+  // A job no worker has claimed yet is cancelled outright, so it stops counting against the job
+  // limits at once. A worker claims only PENDING rows, so this cannot race a claim.
+  @ConnectionAwareSqlUpdate(
+      value =
+          "UPDATE background_jobs SET status = 'CANCELLED', cancelRequested = true, message = :message, "
+              + "updatedAt = :updatedAt, completedAt = :updatedAt, jobArgs = "
+              + MYSQL_JOB_ARGS_WITHOUT_CSV
+              + " WHERE id = :id AND status = 'PENDING'",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlUpdate(
+      value =
+          "UPDATE background_jobs SET status = 'CANCELLED', cancelRequested = true, message = :message, "
+              + "updatedAt = :updatedAt, completedAt = :updatedAt, jobArgs = "
+              + POSTGRES_JOB_ARGS_WITHOUT_CSV
+              + " WHERE id = :id AND status = 'PENDING'",
+      connectionType = POSTGRES)
+  int cancelPendingJob(
+      @Bind("id") long id, @Bind("message") String message, @Bind("updatedAt") long updatedAt);
+
   @SqlQuery("SELECT cancelRequested FROM background_jobs WHERE id = :id")
   Boolean isCancelRequested(@Bind("id") long id);
 
+  // Inherited-change jobs a lost or stopped server left RUNNING are safe to replay. Dropping the
+  // job instead would leave a change half applied.
+  @SqlUpdate(
+      "UPDATE background_jobs SET status = 'PENDING', runAt = :updatedAt, updatedAt = :updatedAt "
+          + "WHERE jobType IN ('INHERITED_CHANGE_FAN_OUT', 'DERIVED_ASSIGNEE_REFRESH', "
+          + "'TEST_RESULT_SCOPE_REFRESH') "
+          + "AND status = 'RUNNING' AND updatedAt < :staleBefore")
+  int requeueStaleInheritedChangeJobs(
+      @Bind("updatedAt") long updatedAt, @Bind("staleBefore") long staleBefore);
+
   // Workers heartbeat updatedAt, so the cutoff prevents a rolling deployment from failing jobs
   // owned by another server. Only job types managed by GenericBackgroundWorker belong here.
-  @SqlUpdate(
-      "UPDATE background_jobs SET status = 'FAILED', error = 'Job stopped responding and was marked failed.', "
-          + "message = 'Job stopped responding and was marked failed.', updatedAt = :updatedAt, completedAt = :updatedAt "
-          + "WHERE jobType IN ('CSV_IMPORT', 'CSV_EXPORT', 'AUDIT_EXPORT', 'ONTOLOGY_BULK', "
-          + "'ONTOLOGY_PACK_INSTALL', 'MEMORY_GLOSSARY_DERIVATION') "
-          + "AND status = 'RUNNING' AND updatedAt < :staleBefore")
+  @ConnectionAwareSqlUpdate(
+      value =
+          "UPDATE background_jobs SET status = 'FAILED', error = 'Job stopped responding and was marked failed.', "
+              + "message = 'Job stopped responding and was marked failed.', updatedAt = :updatedAt, completedAt = :updatedAt, "
+              + "jobArgs = "
+              + MYSQL_JOB_ARGS_WITHOUT_CSV
+              + " WHERE jobType IN ('CSV_IMPORT', 'CSV_EXPORT', 'AUDIT_EXPORT', 'ONTOLOGY_BULK', "
+              + "'ONTOLOGY_PACK_INSTALL', 'MEMORY_GLOSSARY_DERIVATION') "
+              + "AND status = 'RUNNING' AND updatedAt < :staleBefore",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlUpdate(
+      value =
+          "UPDATE background_jobs SET status = 'FAILED', error = 'Job stopped responding and was marked failed.', "
+              + "message = 'Job stopped responding and was marked failed.', updatedAt = :updatedAt, completedAt = :updatedAt, "
+              + "jobArgs = "
+              + POSTGRES_JOB_ARGS_WITHOUT_CSV
+              + " WHERE jobType IN ('CSV_IMPORT', 'CSV_EXPORT', 'AUDIT_EXPORT', 'ONTOLOGY_BULK', "
+              + "'ONTOLOGY_PACK_INSTALL', 'MEMORY_GLOSSARY_DERIVATION') "
+              + "AND status = 'RUNNING' AND updatedAt < :staleBefore",
+      connectionType = POSTGRES)
   int markStaleRunningJobsFailed(
       @Bind("updatedAt") long updatedAt, @Bind("staleBefore") long staleBefore);
 
@@ -677,7 +872,7 @@ public interface JobDAO {
       try {
         BackgroundJob job = new BackgroundJob();
         job.setId(jobId);
-        job.setJobType(BackgroundJob.JobType.fromValue(rs.getString("jobType")));
+        job.setJobType(rs.getString("jobType"));
         job.setMethodName(rs.getString("methodName"));
 
         String jobArgsJson = rs.getString("jobArgs");

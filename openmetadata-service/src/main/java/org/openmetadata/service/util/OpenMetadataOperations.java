@@ -25,21 +25,21 @@ import io.dropwizard.db.DataSourceFactory;
 import io.dropwizard.jackson.Jackson;
 import io.dropwizard.jersey.validation.Validators;
 import jakarta.validation.Validator;
+import jakarta.ws.rs.BadRequestException;
+import java.io.Console;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
-import java.math.BigInteger;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.security.interfaces.RSAPublicKey;
+import java.security.PublicKey;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -55,6 +55,7 @@ import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
+import org.jdbi.v3.core.JdbiException;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.configuration.OpenMetadataBaseUrlConfiguration;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
@@ -98,6 +99,7 @@ import org.openmetadata.service.apps.bundles.searchIndex.SearchIndexEntityTypes;
 import org.openmetadata.service.apps.bundles.searchIndex.SlackWebApiClient;
 import org.openmetadata.service.apps.scheduler.AppScheduler;
 import org.openmetadata.service.cache.CacheConfig;
+import org.openmetadata.service.clients.llm.LlmConfigHolder;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
 import org.openmetadata.service.config.source.ConfigSources;
 import org.openmetadata.service.config.source.ConfigTemplateKind;
@@ -106,8 +108,11 @@ import org.openmetadata.service.config.source.RawConfigCapture;
 import org.openmetadata.service.config.source.SettingsSourceService;
 import org.openmetadata.service.events.AuditExcludeFilterFactory;
 import org.openmetadata.service.events.AuditOnlyFilterFactory;
+import org.openmetadata.service.exception.CustomExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.fernet.Fernet;
+import org.openmetadata.service.fernet.KeyRing;
+import org.openmetadata.service.fernet.rotation.FernetKeyRotation;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.AppMarketPlaceRepository;
 import org.openmetadata.service.jdbi3.AppRepository;
@@ -124,6 +129,7 @@ import org.openmetadata.service.jdbi3.RoleRepository;
 import org.openmetadata.service.jdbi3.SystemRepository;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
 import org.openmetadata.service.jdbi3.TeamRepository;
+import org.openmetadata.service.jdbi3.TokenRepository;
 import org.openmetadata.service.jdbi3.TypeRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
@@ -131,6 +137,7 @@ import org.openmetadata.service.logging.SwitchableAccessLayoutFactory;
 import org.openmetadata.service.logging.SwitchableEventLayoutFactory;
 import org.openmetadata.service.migration.MigrationValidationClient;
 import org.openmetadata.service.migration.api.MigrationWorkflow;
+import org.openmetadata.service.migration.utils.v212.DomainLineageRebuild;
 import org.openmetadata.service.resources.CollectionRegistry;
 import org.openmetadata.service.resources.apps.AppMapper;
 import org.openmetadata.service.resources.apps.AppMarketPlaceMapper;
@@ -140,17 +147,25 @@ import org.openmetadata.service.search.IndexMappingVersionTracker;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchRepositoryFactory;
+import org.openmetadata.service.search.TimeSeriesIndexRebuild;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.fitness.FitnessVerdict;
 import org.openmetadata.service.search.fitness.SearchClusterFitnessAnalyzer;
 import org.openmetadata.service.search.fitness.SearchClusterFitnessReport;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
+import org.openmetadata.service.search.vector.VectorIndexService;
+import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
+import org.openmetadata.service.secrets.SecretNamespace;
+import org.openmetadata.service.secrets.SecretPathMigration;
+import org.openmetadata.service.secrets.SecretPathMigrationReport;
 import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.secrets.SecretsManagerUpdateService;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
 import org.openmetadata.service.security.jwt.BotTokenRegenerator;
 import org.openmetadata.service.security.jwt.JWTTokenGenerator;
+import org.openmetadata.service.security.jwt.JwtSigningKey;
+import org.openmetadata.service.security.jwt.PersonalAccessTokenRegenerator;
 import org.openmetadata.service.security.session.JdbcSessionStore;
 import org.openmetadata.service.security.session.SessionService;
 import org.openmetadata.service.seeding.SeedDataGate;
@@ -168,7 +183,9 @@ import org.openmetadata.service.util.jdbi.DatabaseAuthenticationProviderFactory;
 import org.openmetadata.service.util.jdbi.JdbiUtils;
 import org.slf4j.LoggerFactory;
 import picocli.CommandLine;
+import picocli.CommandLine.ArgGroup;
 import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
 
 @Slf4j
@@ -184,12 +201,19 @@ public class OpenMetadataOperations implements Callable<Integer> {
   private static final String CATALOG_VERSION_RESOURCE = "/catalog/VERSION";
   private static final String UNKNOWN_VERSION = "unknown";
   private static final String DEFAULT_VERSION = "1.8.0-SNAPSHOT";
+  // Exit code of `rebuild-domain-lineage --status` while a rebuild or a domain reindex is due.
+  private static final int DOMAIN_LINEAGE_REPAIR_DUE = 2;
+  private static final long NOT_A_DOMAIN_LINEAGE_REINDEX = -1;
   private static final Duration DEPLOY_CONNECT_TIMEOUT = Duration.ofSeconds(30);
   private static final Duration MIN_DEPLOY_CHUNK_TIMEOUT = Duration.ofMinutes(2);
+  private static final String STATUS_DEPLOYED = "DEPLOYED";
   private static final String STATUS_FAILED = "FAILED";
+  private static final String STATUS_UNKNOWN = "UNKNOWN";
+  private static final String STATUS_NO_RESPONSE = "NO_RESPONSE";
   private static final String STATUS_SKIPPED_DELETED_SERVICE = "SKIPPED - service is soft-deleted";
   private static final int STATUS_COLUMN_INDEX = 3;
   private static final int EXIT_KEY_MISMATCH = 2;
+  private static final int EXIT_REFUSED = 2;
   private static final int DEFAULT_CHUNK_SIZE = 20;
   private static final int DEFAULT_SECONDS_PER_PIPELINE = 30;
 
@@ -218,7 +242,8 @@ public class OpenMetadataOperations implements Callable<Integer> {
             + "'drop-create', 'changelog', 'migrate', 'migrate-secrets', 'reindex', 'reembed', 'reindex-rdf', 'reindexdi', 'deploy-pipelines', "
             + "'dbServiceCleanup', 'relationshipCleanup', 'tagUsageCleanup', 'drop-indexes', 'remove-security-config', 'create-indexes', "
             + "'setOpenMetadataUrl', 'configureEmailSettings', 'get-security-config', 'update-security-config', 'install-app', 'delete-app', 'create-user', 'reset-password', "
-            + "'syncAlertOffset', 'analyze-tables', 'db-tune', 'search-fitness', 'cleanup-flowable-history', 'regenerate-bot-tokens'");
+            + "'syncAlertOffset', 'analyze-tables', 'db-tune', 'search-fitness', 'cleanup-flowable-history', 'regenerate-bot-tokens', "
+            + "'rotate-fernet-key', 'migrate-secret-paths'");
     LOG.info(
         "Use 'reindex --auto-tune' for automatic performance optimization based on cluster capabilities");
     LOG.info(
@@ -229,9 +254,19 @@ public class OpenMetadataOperations implements Callable<Integer> {
         "Use 'cleanup-flowable-history --delete --runtime-batch-size=1000 --history-batch-size=1000' for Flowable cleanup with custom options");
     LOG.info(
         "Use 'regenerate-bot-tokens --expiry <value>' to regenerate the JWT tokens of all bots "
-            + "except revoked ones; add --skip-current to leave the tokens the configured key "
-            + "already signs unchanged. "
+            + "except revoked ones; add --include-user-tokens to also regenerate active user "
+            + "Personal Access Tokens (preserving their expiry), and --skip-current to leave "
+            + "tokens the configured key already signs unchanged. "
             + "Expiry values: OneHour, One (1 day), Seven (7 days), Thirty, Sixty, Ninety, Unlimited (default)");
+    LOG.info(
+        "Use 'rotate-fernet-key' to see which stored values still need an older Fernet key; add "
+            + "--apply to re-encrypt them with the primary key (--yes skips the prompt, "
+            + "--every-table also reads the large tables that cannot hold a secret)");
+    LOG.info(
+        "Use 'migrate-secret-paths --from-cluster <old>' after changing the cluster name or the "
+            + "secrets manager prefix to see which secrets still sit at their old ids; add --apply "
+            + "to copy them to the current ids, and --delete-old in a later run to remove the "
+            + "old copies");
     return 0;
   }
 
@@ -821,39 +856,68 @@ public class OpenMetadataOperations implements Callable<Integer> {
 
       LOG.info("Updating security configuration in database...");
 
-      if (securityConfig.getAuthenticationConfiguration() != null) {
-        Settings authenticationSettings =
-            new Settings()
-                .withConfigType(SettingsType.AUTHENTICATION_CONFIGURATION)
-                .withConfigValue(securityConfig.getAuthenticationConfiguration());
-        Entity.getSystemRepository().createOrUpdate(authenticationSettings);
-        LOG.info("Authentication configuration updated.");
+      final int exitCode =
+          updateSecurityConfiguration(Entity.getSystemRepository(), securityConfig);
+      if (exitCode == 0) {
+        LOG.info("Security configuration successfully updated in the database.");
+        LOG.warn("");
+        LOG.warn("========================================================================");
+        LOG.warn("IMPORTANT: You MUST restart the OpenMetadata service now!");
+        LOG.warn("========================================================================");
+        LOG.warn(
+            "The new security configuration will NOT take effect until the service is restarted.");
+        LOG.warn("Run: 'systemctl restart openmetadata' (or equivalent for your deployment)");
+        LOG.warn("========================================================================");
       }
-
-      if (securityConfig.getAuthorizerConfiguration() != null) {
-        Settings authorizerSettings =
-            new Settings()
-                .withConfigType(SettingsType.AUTHORIZER_CONFIGURATION)
-                .withConfigValue(securityConfig.getAuthorizerConfiguration());
-        Entity.getSystemRepository().createOrUpdate(authorizerSettings);
-        LOG.info("Authorization configuration updated.");
-      }
-
-      LOG.info("Security configuration successfully updated in the database.");
-      LOG.warn("");
-      LOG.warn("========================================================================");
-      LOG.warn("IMPORTANT: You MUST restart the OpenMetadata service now!");
-      LOG.warn("========================================================================");
-      LOG.warn(
-          "The new security configuration will NOT take effect until the service is restarted.");
-      LOG.warn("Run: 'systemctl restart openmetadata' (or equivalent for your deployment)");
-      LOG.warn("========================================================================");
-
-      return 0;
+      return exitCode;
     } catch (Exception e) {
       LOG.error("Failed to update security configuration due to: ", e);
       LOG.error("Please verify that the YAML file is valid and contains all required fields.");
       return 1;
+    }
+  }
+
+  /**
+   * Stores the security settings of a configuration file and answers the command's exit code: 0
+   * when every setting was stored, 1 when a write was refused or failed. The writes stop at the one
+   * that failed, so a setting logged as updated before it stays stored and none after it is written.
+   */
+  static int updateSecurityConfiguration(
+      final SystemRepository repository, final SecurityConfiguration securityConfig) {
+    int exitCode = 0;
+    try {
+      storeSecurityConfiguration(repository, securityConfig);
+    } catch (BadRequestException | CustomExceptionMessage notStored) {
+      LOG.error(
+          "The security configuration was not updated: {}. Only a setting logged as updated above"
+              + " was stored.",
+          notStored.getMessage());
+      exitCode = 1;
+    }
+    return exitCode;
+  }
+
+  /**
+   * Stores the authentication and authorizer configuration of a security configuration file, the
+   * authentication first: a value the settings repository refuses or fails to write, such as a SAML
+   * IdP certificate a save would refuse, stops it before the authorizer is written.
+   */
+  private static void storeSecurityConfiguration(
+      final SystemRepository repository, final SecurityConfiguration securityConfig) {
+    final AuthenticationConfiguration authConfig = securityConfig.getAuthenticationConfiguration();
+    if (authConfig != null) {
+      repository.createOrUpdate(
+          new Settings()
+              .withConfigType(SettingsType.AUTHENTICATION_CONFIGURATION)
+              .withConfigValue(authConfig));
+      LOG.info("Authentication configuration updated.");
+    }
+    if (securityConfig.getAuthorizerConfiguration() != null) {
+      repository.createOrUpdate(
+          new Settings()
+              .withConfigType(SettingsType.AUTHORIZER_CONFIGURATION)
+              .withConfigValue(securityConfig.getAuthorizerConfiguration()));
+      LOG.info("Authorization configuration updated.");
     }
   }
 
@@ -1330,6 +1394,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
       WorkflowHandler.initialize(config, true);
       LOG.info("Update Search Indexes.");
       searchRepository.updateIndexes();
+      TimeSeriesIndexRebuild.rebuildAccessIndicesOnUpgrade(searchRepository, collectionDAO);
       LOG.info("Update Index Templates.");
       searchRepository.createOrUpdateIndexTemplates();
       detachOrphanedIndexes();
@@ -1586,6 +1651,64 @@ public class OpenMetadataOperations implements Callable<Integer> {
     }
   }
 
+  @Command(
+      name = "rebuild-domain-lineage",
+      description =
+          "Recounts every domain lineage edge from the asset lineage it stands for, as the 2.1.2"
+              + " migration does. It overwrites the counts, so pause lineage and domain writes"
+              + " (ingestion, the lineage API, domain and data product edits, CSV imports) or stop"
+              + " the server while it runs; it scans all of entity_relationship, so its run time"
+              + " grows with that table. Then run `reindex --force --entities=domain,dataProduct`:"
+              + " without --force, a reindex skips mappings it finds unchanged and the domain view"
+              + " keeps the old counts. With --status it changes nothing and reports whether a"
+              + " rebuild or a reindex is due: exit code 0 when neither is, 2 when one is.")
+  public Integer rebuildDomainLineage(
+      @Option(
+              names = {"--status"},
+              defaultValue = "false",
+              description = "Only report whether a rebuild or a domain reindex is due.")
+          boolean statusOnly) {
+    try {
+      parseConfig();
+      return statusOnly ? reportDomainLineageStatus() : rebuildAndRecordDomainLineage();
+    } catch (Exception e) {
+      LOG.error("Failed to rebuild domain lineage due to ", e);
+      return 1;
+    }
+  }
+
+  // The rebuild records the drift version it started from, so a domain write that leaves rollups
+  // stale while it scans still reads as due afterwards.
+  private int rebuildAndRecordDomainLineage() {
+    long driftAtStart = DomainLineageRecovery.read().driftVersion();
+    Map<DomainLineageRebuild.Change, Long> changes = DomainLineageRebuild.rebuild(collectionDAO);
+    DomainLineageRecovery.markRebuilt(driftAtStart);
+    printToAsciiTable(
+        List.of("Change", "Domain pairs"),
+        changes.entrySet().stream()
+            .map(change -> List.of(change.getKey().name(), String.valueOf(change.getValue())))
+            .toList(),
+        "No domain lineage edge exists or is due.");
+    LOG.info(DomainLineageRecovery.describe(DomainLineageRecovery.read()));
+    return 0;
+  }
+
+  private int reportDomainLineageStatus() {
+    DomainLineageRecovery.State state = DomainLineageRecovery.read();
+    printToAsciiTable(
+        List.of("Status", "Drift", "Rebuilt", "Reindexed", "Last drift reason"),
+        List.of(
+            List.of(
+                state.status().name(),
+                String.valueOf(state.driftVersion()),
+                String.valueOf(state.rebuiltVersion()),
+                String.valueOf(state.reindexedVersion()),
+                String.valueOf(state.lastReason()))),
+        "No domain lineage state is stored.");
+    LOG.info(DomainLineageRecovery.describe(state));
+    return state.status() == DomainLineageRecovery.Status.HEALTHY ? 0 : DOMAIN_LINEAGE_REPAIR_DUE;
+  }
+
   @Command(name = "reindex", description = "Re Indexes data into search engine from command line.")
   public Integer reIndex(
       @Option(
@@ -1689,7 +1812,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
       ApplicationHandler.initialize(config);
       TypeRepository typeRepository = (TypeRepository) Entity.getEntityRepository(Entity.TYPE);
       TypeRegistry.instance().initialize(typeRepository);
-      AppScheduler.initialize(config, collectionDAO, searchRepository);
+      AppScheduler.initializeLocal(config, collectionDAO, searchRepository);
       AppScheduler.getInstance().start();
 
       // Prepare search repository for reindexing (e.g., initialize vector services)
@@ -1702,26 +1825,57 @@ public class OpenMetadataOperations implements Callable<Integer> {
         cleanEntityStr = entityStr.substring(1, entityStr.length() - 1);
       }
       Set<String> entities = new HashSet<>(Arrays.asList(cleanEntityStr.split(",")));
-      return executeSearchReindexApp(
-          appName,
-          entities,
-          batchSize,
-          payloadSize,
-          producerThreads,
-          consumerThreads,
-          queueSize,
-          backOff,
-          maxBackOff,
-          maxRequests,
-          retries,
-          autoTune,
-          force,
-          slackBotToken,
-          slackChannel);
+      long rebuiltAtStart = domainLineageRebuiltVersion(force, entities);
+      int result =
+          executeSearchReindexApp(
+              appName,
+              entities,
+              batchSize,
+              payloadSize,
+              producerThreads,
+              consumerThreads,
+              queueSize,
+              backOff,
+              maxBackOff,
+              maxRequests,
+              retries,
+              autoTune,
+              force,
+              slackBotToken,
+              slackChannel);
+      if (result == 0 && rebuiltAtStart != NOT_A_DOMAIN_LINEAGE_REINDEX) {
+        DomainLineageRecovery.markReindexed(rebuiltAtStart);
+      }
+      return result;
     } catch (Exception e) {
       LOG.error("Failed to reindex due to ", e);
       return 1;
     }
+  }
+
+  /**
+   * The rebuilt version a forced reindex of the domain documents starts from, which it records once
+   * it succeeds, so it clears only the rebuilds that finished before it began.
+   */
+  private long domainLineageRebuiltVersion(boolean force, Set<String> entities) {
+    long rebuilt = NOT_A_DOMAIN_LINEAGE_REINDEX;
+    if (force && DomainLineageRecovery.reindexCoversDomainLineage(entities)) {
+      rebuilt = readDomainLineageRebuiltVersion();
+    }
+    return rebuilt;
+  }
+
+  // The reindex does not depend on the rebuild state, so a state it cannot read, as before the
+  // 2.1.2
+  // migration created it, only leaves the reindex unrecorded.
+  private long readDomainLineageRebuiltVersion() {
+    long rebuilt = NOT_A_DOMAIN_LINEAGE_REINDEX;
+    try {
+      rebuilt = DomainLineageRecovery.read().rebuiltVersion();
+    } catch (JdbiException e) {
+      LOG.warn("Could not read the domain lineage rebuild state; this reindex is not recorded", e);
+    }
+    return rebuilt;
   }
 
   @Command(
@@ -1749,159 +1903,178 @@ public class OpenMetadataOperations implements Callable<Integer> {
               defaultValue = "300",
               description = "Queue size for buffering embedding tasks.")
           int queueSize) {
-    int finalProducerThreads =
-        producerThreads <= 0
-            ? Math.max(1, Runtime.getRuntime().availableProcessors())
-            : producerThreads;
-    int finalConsumerThreads =
-        consumerThreads <= 0
-            ? Math.max(1, Runtime.getRuntime().availableProcessors())
-            : consumerThreads;
+    int finalProducerThreads = threadsOrProcessorCount(producerThreads);
+    int finalConsumerThreads = threadsOrProcessorCount(consumerThreads);
     int finalQueueSize = Math.max(1, queueSize);
-    java.util.concurrent.BlockingQueue<ReembedTask> taskQueue =
-        new java.util.concurrent.LinkedBlockingQueue<>(finalQueueSize);
-    java.util.concurrent.atomic.AtomicBoolean producersDone =
-        new java.util.concurrent.atomic.AtomicBoolean(false);
-    java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>
-        processedCounts = new java.util.concurrent.ConcurrentHashMap<>();
-    java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>
-        failedCounts = new java.util.concurrent.ConcurrentHashMap<>();
-    java.util.concurrent.ExecutorService producerExecutor =
-        java.util.concurrent.Executors.newFixedThreadPool(
-            finalProducerThreads, Thread.ofPlatform().name("reembed-producer-", 0).factory());
-    java.util.concurrent.ExecutorService consumerExecutor =
-        java.util.concurrent.Executors.newFixedThreadPool(
-            finalConsumerThreads, Thread.ofPlatform().name("reembed-consumer-", 0).factory());
+    ReembedRun run =
+        new ReembedRun(
+            new java.util.concurrent.LinkedBlockingQueue<>(finalQueueSize),
+            new java.util.concurrent.atomic.AtomicBoolean(false),
+            new java.util.concurrent.ConcurrentHashMap<>(),
+            new java.util.concurrent.ConcurrentHashMap<>(),
+            java.util.concurrent.Executors.newFixedThreadPool(
+                finalProducerThreads, Thread.ofPlatform().name("reembed-producer-", 0).factory()),
+            java.util.concurrent.Executors.newFixedThreadPool(
+                finalConsumerThreads, Thread.ofPlatform().name("reembed-consumer-", 0).factory()));
+    int exitCode = 1;
     try {
-      if (!OpenMetadataApplicationConfigHolder.isInitialized()) {
-        parseConfig();
-      }
-      CollectionRegistry.initialize();
-      var omConfig = OpenMetadataApplicationConfigHolder.getInstance();
-      ApplicationHandler.initialize(omConfig);
-      SeedDataGate.getInstance().forceSeedData();
-      CollectionRegistry.getInstance()
-          .loadSeedData(Entity.getJdbi(), omConfig, null, null, null, true);
-      TypeRepository typeRepository = (TypeRepository) Entity.getEntityRepository(Entity.TYPE);
-      TypeRegistry.instance().initialize(typeRepository);
-
-      SearchRepository repo = Entity.getSearchRepository();
-      if (repo == null) {
-        LOG.error("Search repository is not initialized; cannot run re-embedding");
-        return 1;
-      }
-
-      repo.prepareForReindex();
-      org.openmetadata.service.search.vector.OpenSearchVectorService vecService =
-          org.openmetadata.service.search.vector.OpenSearchVectorService.getInstance();
-      if (vecService == null || vecService.getEmbeddingClient() == null) {
-        LOG.warn("Vector embeddings are disabled or not initialized. Skipping re-embedding.");
-        return 1;
-      }
-
-      java.util.concurrent.ConcurrentHashMap<String, Integer> entityTotals =
-          new java.util.concurrent.ConcurrentHashMap<>();
-      int totalBatches = calculateReembedTotalBatches(batchSize, entityTotals);
-      java.util.concurrent.CountDownLatch producerLatch =
-          new java.util.concurrent.CountDownLatch(totalBatches);
-
-      LOG.info(
-          "Re-embedding with producers: {}, consumers: {}, queue size: {}, batch size: {}",
-          finalProducerThreads,
-          finalConsumerThreads,
-          finalQueueSize,
-          batchSize);
-
-      java.util.concurrent.CountDownLatch consumerLatch =
-          startReembedConsumers(
-              finalConsumerThreads,
-              consumerExecutor,
-              taskQueue,
-              producersDone,
-              vecService,
-              processedCounts,
-              failedCounts);
-
-      for (String entityType :
-          org.openmetadata.service.search.vector.utils.AvailableEntityTypes.LIST) {
-        int totalRecords = entityTotals.getOrDefault(entityType, 0);
-        int batches = calculateReembedNumberOfBatches(totalRecords, batchSize);
-        if (batches == 0) {
-          LOG.info("No entities found for type {}, skipping", entityType);
-          continue;
-        }
-
-        org.openmetadata.service.workflows.searchIndex.PaginatedEntitiesSource source =
-            new org.openmetadata.service.workflows.searchIndex.PaginatedEntitiesSource(
-                entityType, batchSize, List.of("*"));
-
+      initializeReembedRuntime();
+      VectorIndexService vecService = prepareReembedVectorService();
+      if (vecService != null) {
         LOG.info(
-            "Scheduling re-embedding for entity type {} with {} records ({} batches)",
-            entityType,
-            totalRecords,
-            batches);
-
-        for (int i = 0; i < batches; i++) {
-          int offset = i * batchSize;
-          producerExecutor.submit(
-              () -> {
-                try {
-                  org.openmetadata.schema.utils.ResultList<? extends EntityInterface<?>> batch =
-                      source.readWithCursor(RestUtil.encodeCursor(String.valueOf(offset)));
-                  if (batch != null && batch.getData() != null && !batch.getData().isEmpty()) {
-                    taskQueue.put(new ReembedTask(entityType, batch));
-                  }
-                  if (batch != null && batch.getErrors() != null && !batch.getErrors().isEmpty()) {
-                    failedCounts
-                        .computeIfAbsent(
-                            entityType, key -> new java.util.concurrent.atomic.AtomicInteger(0))
-                        .addAndGet(batch.getErrors().size());
-                  }
-                } catch (Exception e) {
-                  LOG.warn(
-                      "Failed to read batch for entity type {} at offset {}",
-                      entityType,
-                      offset,
-                      e);
-                } finally {
-                  producerLatch.countDown();
-                }
-              });
-        }
+            "Re-embedding with producers: {}, consumers: {}, queue size: {}, batch size: {}",
+            finalProducerThreads,
+            finalConsumerThreads,
+            finalQueueSize,
+            batchSize);
+        reembedAllTypes(vecService, run, batchSize, finalConsumerThreads);
+        LOG.info("Re-embedding completed successfully");
+        exitCode = 0;
       }
-
-      awaitReembedProducers(producerLatch, producerExecutor);
-      producersDone.set(true);
-      signalReembedConsumersToStop(finalConsumerThreads, taskQueue);
-      consumerLatch.await();
-
-      for (String entityType :
-          org.openmetadata.service.search.vector.utils.AvailableEntityTypes.LIST) {
-        int processed =
-            processedCounts
-                .getOrDefault(entityType, new java.util.concurrent.atomic.AtomicInteger(0))
-                .get();
-        int failed =
-            failedCounts
-                .getOrDefault(entityType, new java.util.concurrent.atomic.AtomicInteger(0))
-                .get();
-        LOG.info(
-            "Finished re-embedding {} entities for type {} (failed reads: {})",
-            processed,
-            entityType,
-            failed);
-      }
-
-      LOG.info("Re-embedding completed successfully");
-      return 0;
     } catch (Exception e) {
       LOG.error("Failed to run full re-embedding", e);
-      return 1;
     } finally {
-      shutdownReembedExecutor(producerExecutor, "reembed-producer");
-      shutdownReembedExecutor(consumerExecutor, "reembed-consumer");
+      shutdownReembedExecutor(run.producerExecutor(), "reembed-producer");
+      shutdownReembedExecutor(run.consumerExecutor(), "reembed-consumer");
+    }
+    return exitCode;
+  }
+
+  private static int threadsOrProcessorCount(int threads) {
+    return threads <= 0 ? Math.max(1, Runtime.getRuntime().availableProcessors()) : threads;
+  }
+
+  private void initializeReembedRuntime() throws Exception {
+    if (!OpenMetadataApplicationConfigHolder.isInitialized()) {
+      parseConfig();
+    }
+    CollectionRegistry.initialize();
+    var omConfig = OpenMetadataApplicationConfigHolder.getInstance();
+    ApplicationHandler.initialize(omConfig);
+    SeedDataGate.getInstance().forceSeedData();
+    CollectionRegistry.getInstance()
+        .loadSeedData(Entity.getJdbi(), omConfig, null, null, null, true);
+    TypeRepository typeRepository = (TypeRepository) Entity.getEntityRepository(Entity.TYPE);
+    TypeRegistry.instance().initialize(typeRepository);
+  }
+
+  /** The engine's vector service ready to re-embed, or null when re-embedding cannot run. */
+  private static VectorIndexService prepareReembedVectorService() {
+    SearchRepository repo = Entity.getSearchRepository();
+    VectorIndexService vecService = null;
+    if (repo == null) {
+      LOG.error("Search repository is not initialized; cannot run re-embedding");
+    } else {
+      repo.prepareForReindex();
+      vecService = repo.getVectorIndexService();
+      if (vecService == null || vecService.getEmbeddingClient() == null) {
+        LOG.warn("Vector embeddings are disabled or not initialized. Skipping re-embedding.");
+        vecService = null;
+      }
+    }
+    return vecService;
+  }
+
+  private void reembedAllTypes(
+      VectorIndexService vecService, ReembedRun run, int batchSize, int consumerThreads)
+      throws InterruptedException {
+    Map<String, Integer> entityTotals = new java.util.concurrent.ConcurrentHashMap<>();
+    int totalBatches = calculateReembedTotalBatches(batchSize, entityTotals);
+    java.util.concurrent.CountDownLatch producerLatch =
+        new java.util.concurrent.CountDownLatch(totalBatches);
+    java.util.concurrent.CountDownLatch consumerLatch =
+        startReembedConsumers(
+            consumerThreads,
+            run.consumerExecutor(),
+            run.taskQueue(),
+            run.producersDone(),
+            vecService,
+            run.processedCounts(),
+            run.failedCounts());
+    for (String entityType : EmbeddedEntityTypes.ALL) {
+      if (isReembedableEntityType(entityType)) {
+        // Ontology term embeddings are rebuilt only via the release-aware reindex path, which
+        // publishes terms through the gated writer that keeps drafts out of search. See
+        // calculateReembedTotalBatches, which also excludes term types, and the ADR 2026-11-23.
+        scheduleReembedBatches(
+            entityType, entityTotals.getOrDefault(entityType, 0), batchSize, run, producerLatch);
+      }
+    }
+    awaitReembedProducers(producerLatch, run.producerExecutor());
+    run.producersDone().set(true);
+    signalReembedConsumersToStop(consumerThreads, run.taskQueue());
+    consumerLatch.await();
+    logReembedSummary(run);
+  }
+
+  private void scheduleReembedBatches(
+      String entityType,
+      int totalRecords,
+      int batchSize,
+      ReembedRun run,
+      java.util.concurrent.CountDownLatch producerLatch) {
+    int batches = calculateReembedNumberOfBatches(totalRecords, batchSize);
+    if (batches == 0) {
+      LOG.info("No entities found for type {}, skipping", entityType);
+    } else {
+      org.openmetadata.service.workflows.searchIndex.PaginatedEntitiesSource source =
+          new org.openmetadata.service.workflows.searchIndex.PaginatedEntitiesSource(
+              entityType, batchSize, List.of("*"));
+      LOG.info(
+          "Scheduling re-embedding for entity type {} with {} records ({} batches)",
+          entityType,
+          totalRecords,
+          batches);
+      for (int i = 0; i < batches; i++) {
+        int offset = i * batchSize;
+        run.producerExecutor()
+            .submit(() -> produceReembedBatch(source, entityType, offset, run, producerLatch));
+      }
     }
   }
+
+  private static void produceReembedBatch(
+      org.openmetadata.service.workflows.searchIndex.PaginatedEntitiesSource source,
+      String entityType,
+      int offset,
+      ReembedRun run,
+      java.util.concurrent.CountDownLatch producerLatch) {
+    try {
+      org.openmetadata.schema.utils.ResultList<? extends EntityInterface<?>> batch =
+          source.readWithCursor(RestUtil.encodeCursor(String.valueOf(offset)));
+      if (batch != null && batch.getData() != null && !batch.getData().isEmpty()) {
+        run.taskQueue().put(new ReembedTask(entityType, batch));
+      }
+      if (batch != null && batch.getErrors() != null && !batch.getErrors().isEmpty()) {
+        run.failedCounts()
+            .computeIfAbsent(entityType, key -> new AtomicInteger(0))
+            .addAndGet(batch.getErrors().size());
+      }
+    } catch (Exception e) {
+      LOG.warn("Failed to read batch for entity type {} at offset {}", entityType, offset, e);
+    } finally {
+      producerLatch.countDown();
+    }
+  }
+
+  private static void logReembedSummary(ReembedRun run) {
+    for (String entityType : EmbeddedEntityTypes.ALL) {
+      LOG.info(
+          "Finished re-embedding {} entities for type {} (failed reads: {})",
+          run.processedCounts().getOrDefault(entityType, new AtomicInteger(0)).get(),
+          entityType,
+          run.failedCounts().getOrDefault(entityType, new AtomicInteger(0)).get());
+    }
+  }
+
+  /** The state a re-embedding run shares between its producers and consumers. */
+  private record ReembedRun(
+      java.util.concurrent.BlockingQueue<ReembedTask> taskQueue,
+      java.util.concurrent.atomic.AtomicBoolean producersDone,
+      Map<String, AtomicInteger> processedCounts,
+      Map<String, AtomicInteger> failedCounts,
+      java.util.concurrent.ExecutorService producerExecutor,
+      java.util.concurrent.ExecutorService consumerExecutor) {}
 
   private record ReembedTask(
       String entityType,
@@ -1912,7 +2085,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
       java.util.concurrent.ExecutorService consumerExecutor,
       java.util.concurrent.BlockingQueue<ReembedTask> taskQueue,
       java.util.concurrent.atomic.AtomicBoolean producersDone,
-      org.openmetadata.service.search.vector.OpenSearchVectorService vecService,
+      VectorIndexService vecService,
       Map<String, java.util.concurrent.atomic.AtomicInteger> processedCounts,
       Map<String, java.util.concurrent.atomic.AtomicInteger> failedCounts) {
     java.util.concurrent.CountDownLatch consumerLatch =
@@ -1936,7 +2109,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
       int consumerId,
       java.util.concurrent.BlockingQueue<ReembedTask> taskQueue,
       java.util.concurrent.atomic.AtomicBoolean producersDone,
-      org.openmetadata.service.search.vector.OpenSearchVectorService vecService,
+      VectorIndexService vecService,
       Map<String, java.util.concurrent.atomic.AtomicInteger> processedCounts,
       Map<String, java.util.concurrent.atomic.AtomicInteger> failedCounts) {
     LOG.debug("Consumer {} started", consumerId);
@@ -2029,8 +2202,16 @@ public class OpenMetadataOperations implements Callable<Integer> {
 
   private int calculateReembedTotalBatches(int batchSize, Map<String, Integer> entityTotals) {
     int totalBatches = 0;
-    for (String entityType :
-        org.openmetadata.service.search.vector.utils.AvailableEntityTypes.LIST) {
+    for (String entityType : EmbeddedEntityTypes.ALL) {
+      if (!isReembedableEntityType(entityType)) {
+        // Ontology term embeddings are rebuilt only via the release-aware reindex path, which
+        // publishes terms through the gated writer that keeps drafts out of search (see ADR
+        // 2026-11-23). The reembed CLI embeds raw working rows, so it must skip term types.
+        LOG.info(
+            "Skipping ontology term type {} in re-embed; rebuild its embeddings via reindex",
+            entityType);
+        continue;
+      }
       try {
         int totalRecords = Entity.getEntityRepository(entityType).getDao().listTotalCount();
         entityTotals.put(entityType, totalRecords);
@@ -2041,6 +2222,17 @@ public class OpenMetadataOperations implements Callable<Integer> {
       }
     }
     return totalBatches;
+  }
+
+  /**
+   * Whether the {@code reembed} CLI may embed an entity type from its raw working row. Ontology
+   * terms are excluded: their embeddings are rebuilt only via the release-aware reindex path,
+   * which publishes terms through the gated writer that keeps drafts out of search (ADR
+   * 2026-11-23). The 2-arg {@code updateEntityEmbeddings} overload refuses terms defensively as
+   * well, so a term that reached {@code reembed} would be skipped at write time regardless.
+   */
+  static boolean isReembedableEntityType(String entityType) {
+    return !org.openmetadata.service.search.OntologyTermSearch.isTerm(entityType);
   }
 
   private int calculateReembedNumberOfBatches(int totalRecords, int batchSize) {
@@ -2154,10 +2346,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
       LOG.info("  - Request compression benefits (JSON payloads will be gzip compressed)");
     }
 
-    // Trigger Application. Clear any on-demand job left behind by a previous run that died
-    // before completing so this run is not rejected with "Job is already running".
     long currentTime = System.currentTimeMillis();
-    AppScheduler.getInstance().deleteOnDemandJob(app);
     AppScheduler.getInstance()
         .triggerOnDemandApplication(app, JsonUtils.getMap(config), ADMIN_USER_NAME);
 
@@ -2331,7 +2520,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
       SeedDataGate.getInstance().forceSeedData();
       CollectionRegistry.getInstance().loadSeedData(jdbi, config, null, null, null, true);
       ApplicationHandler.initialize(config);
-      AppScheduler.initialize(config, collectionDAO, searchRepository);
+      AppScheduler.initializeLocal(config, collectionDAO, searchRepository);
       AppScheduler.getInstance().start();
       return executeDataInsightsReindexApp(
           batchSize, recreateIndexes, getBackfillConfiguration(startDate, endDate));
@@ -2367,10 +2556,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
             .withRecreateDataAssetsIndex(recreateIndexes)
             .withBackfillConfiguration(backfillConfiguration);
 
-    // Trigger Application. Clear any on-demand job left behind by a previous run that died
-    // before completing so this run is not rejected with "Job is already running".
     long currentTime = System.currentTimeMillis();
-    AppScheduler.getInstance().deleteOnDemandJob(app);
     AppScheduler.getInstance()
         .triggerOnDemandApplication(app, JsonUtils.getMap(config), ADMIN_USER_NAME);
     return waitAndReturnReindexingAppStatus(app, currentTime);
@@ -3034,6 +3220,201 @@ public class OpenMetadataOperations implements Callable<Integer> {
     }
   }
 
+  @Command(
+      name = "rotate-fernet-key",
+      description =
+          "Re-encrypts the stored Fernet tokens with the primary key of FERNET_KEY, so that an "
+              + "older key can be removed from the servers. Without --apply the command only reads "
+              + "and reports. It leaves out the large tables that cannot hold a secret unless "
+              + "--every-table is given, and only a run of every table vouches that an older key "
+              + "can go. Exit codes: 0 every value read opens with the primary key, 1 the command "
+              + "failed, 2 refused before reading or writing (no key, --apply with one key or with "
+              + "the default key, not confirmed, Redis unreachable), 3 not safe to remove an older "
+              + "key, 4 only values that no configured key opens.")
+  public Integer rotateFernetKey(
+      @Option(
+              names = {"--apply"},
+              defaultValue = "false",
+              description =
+                  "Re-encrypt the stored values. Without this flag the command only reports.")
+          boolean apply,
+      @Option(
+              names = {"--yes", "-y"},
+              defaultValue = "false",
+              description = "Skip the interactive confirmation when applying.")
+          boolean skipPrompt,
+      @Option(
+              names = {"--every-table"},
+              defaultValue = "false",
+              description =
+                  "Also read the large tables that cannot hold a secret, such as data assets and "
+                      + "change events, and every entity version. Run it once to confirm before an "
+                      + "older key leaves the servers.")
+          boolean everyTable) {
+    try {
+      OpenMetadataApplicationConfig appConfig = loadApplicationConfig();
+      KeyRing keys = FernetKeyRotation.parseKeys(appConfig.getFernetConfiguration());
+      FernetKeyRotation.Options options =
+          FernetKeyRotation.Options.of(
+              apply, everyTable, () -> skipPrompt || confirmRotation(keys));
+      DataSourceFactory dataSourceFactory = appConfig.getDataSourceFactory();
+      if (dataSourceFactory == null) {
+        LOG.error("No database in config file");
+        return 1;
+      }
+      String driverClass = dataSourceFactory.getDriverClass();
+      ConnectionType dialect = ConnectionType.from(driverClass);
+      if (dialect == null) {
+        LOG.error("rotate-fernet-key does not support driver class '{}'", driverClass);
+        return 1;
+      }
+      FernetKeyRotation.Report report =
+          FernetKeyRotation.run(
+              options,
+              keys,
+              () -> openRotationJdbi(dataSourceFactory),
+              dialect,
+              appConfig.getCacheConfig());
+      report.print(System.out, OpenMetadataOperations::printToAsciiTable);
+      return report.exitCode();
+    } catch (FernetKeyRotation.Refused refused) {
+      System.err.println("Nothing was changed. " + refused.getMessage());
+      return EXIT_KEY_MISMATCH;
+    } catch (Exception e) {
+      LOG.error("Failed to rotate the Fernet key", e);
+      return 1;
+    }
+  }
+
+  private static boolean confirmRotation(KeyRing keys) {
+    return confirmOnConsole(
+        String.format(
+            "Every OpenMetadata server must already list key %s first. "
+                + "Re-encrypt every stored value with it?",
+            keys.fingerprints().getFirst()));
+  }
+
+  // A run without a console (automation, a pipe) cannot confirm; it passes --yes instead.
+  private static boolean confirmOnConsole(String question) {
+    Console console = System.console();
+    boolean confirmed = false;
+    if (console == null) {
+      LOG.info("There is no console to confirm on; pass --yes to apply without a prompt.");
+    } else {
+      String answer = console.readLine("%s [y/N] ", question);
+      confirmed =
+          answer != null
+              && (answer.trim().equalsIgnoreCase("y") || answer.trim().equalsIgnoreCase("yes"));
+    }
+    return confirmed;
+  }
+
+  /** Options of {@code migrate-secret-paths}. */
+  public static final class SecretPathOptions {
+    @Option(
+        names = {"--from-cluster"},
+        required = true,
+        description = "The cluster name the secrets were written under.")
+    String fromCluster;
+
+    @ArgGroup(exclusive = true)
+    OldPrefix oldPrefix;
+
+    @Option(
+        names = {"--apply"},
+        defaultValue = "false",
+        description = "Move the secrets. Without this flag the command only reports.")
+    boolean apply;
+
+    @Option(
+        names = {"--yes", "-y"},
+        defaultValue = "false",
+        description = "Skip the interactive confirmation when applying.")
+    boolean skipPrompt;
+
+    @Option(
+        names = {"--delete-old"},
+        defaultValue = "false",
+        description =
+            "Also delete the old copies an earlier run moved, once nothing in this database "
+                + "refers to them. Needs --apply.")
+    boolean deleteOld;
+
+    static final class OldPrefix {
+      @Option(
+          names = {"--from-prefix"},
+          description =
+              "The secrets manager prefix the secrets were written under. Defaults to the "
+                  + "current prefix.")
+      String prefix;
+
+      @Option(
+          names = {"--from-no-prefix"},
+          description = "The secrets were written without a secrets manager prefix.")
+      boolean none;
+    }
+
+    SecretNamespace from(String currentPrefix) {
+      String prefix;
+      if (oldPrefix == null) {
+        prefix = currentPrefix;
+      } else {
+        prefix = oldPrefix.none ? null : oldPrefix.prefix;
+      }
+      return new SecretNamespace(prefix, fromCluster);
+    }
+
+    SecretPathMigration.Options toMigrationOptions(String currentPrefix) {
+      SecretNamespace from = from(currentPrefix);
+      return new SecretPathMigration.Options(
+          from,
+          apply ? SecretPathMigration.Mode.APPLY : SecretPathMigration.Mode.REPORT,
+          deleteOld,
+          () -> skipPrompt || confirmOnConsole(confirmationQuestion(from, deleteOld)));
+    }
+
+    private static String confirmationQuestion(SecretNamespace from, boolean deleteOld) {
+      String deletion =
+          deleteOld
+              ? " Old copies an earlier run moved are deleted once nothing in this database "
+                  + "refers to them; no other deployment may still use them."
+              : "";
+      return String.format(
+          "Every OpenMetadata server must be stopped or already use the new settings. Copy the "
+              + "secrets written under prefix [%s] and cluster [%s] to the current ids?%s",
+          from.prefix(), from.clusterName(), deletion);
+    }
+  }
+
+  @Command(
+      name = "migrate-secret-paths",
+      description =
+          "After the secrets manager prefix or the cluster name changed, copies the secrets this "
+              + "deployment wrote under the old ones to the ids the current settings build, and "
+              + "updates the references to them. Old copies stay until a later run with "
+              + "--delete-old. Without --apply the command only reports. Stop the servers, run "
+              + "it, start them, then run deploy-pipelines. Exit codes: 0 nothing is left under "
+              + "the old ids, 1 the command failed, 2 refused before reading or writing, 3 work "
+              + "is left (see the report).")
+  public Integer migrateSecretPaths(@Mixin SecretPathOptions options) {
+    int exitCode;
+    try {
+      parseConfig();
+      SecretPathMigrationReport report =
+          SecretPathMigration.forDeployment(config)
+              .run(options.toMigrationOptions(secretsManager.namespace().prefix()));
+      report.print(System.out, OpenMetadataOperations::printToAsciiTable);
+      exitCode = report.exitCode();
+    } catch (SecretPathMigration.Refused refused) {
+      System.err.println("Nothing was changed. " + refused.getMessage());
+      exitCode = EXIT_REFUSED;
+    } catch (Exception e) {
+      LOG.error("Failed to migrate secret paths", e);
+      exitCode = 1;
+    }
+    return exitCode;
+  }
+
   /**
    * Writes bot tokens straight to the database because after a signing-key change the stored
    * ingestion-bot token no longer authenticates against the server. The server's JWKS is checked
@@ -3042,18 +3423,20 @@ public class OpenMetadataOperations implements Callable<Integer> {
   @Command(
       name = "regenerate-bot-tokens",
       description =
-          "Regenerates the JWT tokens of all bot users, then redeploys the deployed ingestion "
-              + "pipelines. Use this after rotating JWT signing keys, after changing the cluster "
-              + "name, or to replace leaked tokens. Revoked tokens stay revoked. With "
-              + "--skip-current, tokens the configured key already signs are left unchanged. Exit "
-              + "codes: 0 done, 1 a bot or pipeline failed, 2 the JWKS of the server at "
-              + "metadataApiEndpoint does not list the configured key or could not be read.")
+          "Regenerates the JWT tokens of all bot users (and optionally user Personal Access Tokens"
+              + " with --include-user-tokens), then redeploys the deployed ingestion pipelines."
+              + " Use this after rotating JWT signing keys (including RSA to ML-DSA migrations),"
+              + " after changing the cluster name, or to replace leaked tokens. Revoked tokens stay"
+              + " revoked. With --skip-current, tokens the configured key already signs are left"
+              + " unchanged. Exit codes: 0 done, 1 a bot, user token, or pipeline failed, 2 the"
+              + " JWKS of the server at metadataApiEndpoint does not list the configured key or"
+              + " could not be read.")
   public Integer regenerateBotTokens(
       @Option(
               names = {"--expiry"},
               description =
-                  "Token expiry for the tokens this run replaces (OneHour, One, Seven, Thirty, Sixty, Ninety, Unlimited). "
-                      + "Defaults to Unlimited.",
+                  "Token expiry for the bot tokens this run replaces (OneHour, One, Seven, Thirty, Sixty, Ninety, Unlimited). "
+                      + "Defaults to Unlimited. User Personal Access Tokens keep their original expiry.",
               defaultValue = "Unlimited")
           JWTTokenExpiry expiry,
       @Option(
@@ -3061,7 +3444,13 @@ public class OpenMetadataOperations implements Callable<Integer> {
               description =
                   "Leave the tokens the configured key already signs unchanged, so a re-run during "
                       + "a key rotation keeps the tokens an earlier run gave.")
-          boolean skipCurrent) {
+          boolean skipCurrent,
+      @Option(
+              names = {"--include-user-tokens"},
+              description =
+                  "Also regenerate active (non-expired) user Personal Access Tokens under the"
+                      + " configured signing key, preserving each token's original expiry.")
+          boolean includeUserTokens) {
     try {
       parseConfig();
       initializeCollectionRegistry();
@@ -3092,6 +3481,8 @@ public class OpenMetadataOperations implements Callable<Integer> {
       boolean botFailed =
           results.stream().anyMatch(r -> r.outcome() == BotTokenRegenerator.Outcome.FAILED);
 
+      boolean userTokenFailed = includeUserTokens && regenerateUserPersonalAccessTokens(scope);
+
       int pipelineExit = 0;
       if (Boolean.FALSE.equals(config.getPipelineServiceClientConfiguration().getEnabled())) {
         LOG.info("Pipeline service client is disabled, pipelines were not redeployed");
@@ -3099,11 +3490,29 @@ public class OpenMetadataOperations implements Callable<Integer> {
         pipelineExit =
             runPipelineDeployment(DEFAULT_CHUNK_SIZE, DEFAULT_SECONDS_PER_PIPELINE, true);
       }
-      return botFailed || pipelineExit != 0 ? 1 : 0;
+      return botFailed || userTokenFailed || pipelineExit != 0 ? 1 : 0;
     } catch (Exception e) {
       LOG.error("Failed to regenerate bot tokens due to ", e);
       return 1;
     }
+  }
+
+  private boolean regenerateUserPersonalAccessTokens(BotTokenRegenerator.Scope scope) {
+    TokenRepository tokenRepository =
+        Entity.getTokenRepository() != null ? Entity.getTokenRepository() : new TokenRepository();
+    UserRepository userRepository = (UserRepository) Entity.getEntityRepository(Entity.USER);
+    List<PersonalAccessTokenRegenerator.TokenResult> results =
+        new PersonalAccessTokenRegenerator(tokenRepository, userRepository).regenerateAll(scope);
+    List<List<String>> rows =
+        results.stream()
+            .map(r -> Arrays.asList(r.userName(), r.tokenName(), r.outcome().name(), r.detail()))
+            .toList();
+    printToAsciiTable(
+        Arrays.asList("User", "Token", "Outcome", "Details"),
+        rows,
+        "No user personal access tokens found");
+    return results.stream()
+        .anyMatch(r -> r.outcome() == PersonalAccessTokenRegenerator.Outcome.FAILED);
   }
 
   /** Returns why the servers' JWKS does not match the configured key, or null when it does. */
@@ -3127,7 +3536,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
       if (response.statusCode() != 200) {
         return "GET " + jwksUrl + " answered " + response.statusCode() + ".";
       }
-      if (!jwksListsKey(response.body(), generator.getKid(), generator.getPublicKey())) {
+      if (!jwksListsKey(response.body(), generator.getKid(), generator.getSigningPublicKey())) {
         return "The JWKS at "
             + jwksUrl
             + " does not list keyId '"
@@ -3144,20 +3553,16 @@ public class OpenMetadataOperations implements Callable<Integer> {
     }
   }
 
-  /** The JWKS encodes n and e as URL-safe base64 of BigInteger bytes, so compare the numbers. */
-  static boolean jwksListsKey(String jwksJson, String kid, RSAPublicKey key) {
+  /** Matches both RSA (n/e) and RFC 9964 AKP ML-DSA (alg/pub) JWKS entries. */
+  static boolean jwksListsKey(String jwksJson, String kid, PublicKey key) {
+    boolean matched = false;
     for (JsonNode jwk : JsonUtils.readTree(jwksJson).path("keys")) {
-      if (Objects.equals(kid, jwk.path("kid").asText())
-          && key.getModulus().equals(decodeJwkNumber(jwk.path("n").asText()))
-          && key.getPublicExponent().equals(decodeJwkNumber(jwk.path("e").asText()))) {
-        return true;
+      if (JwtSigningKey.jwksEntryMatches(jwk, kid, key)) {
+        matched = true;
+        break;
       }
     }
-    return false;
-  }
-
-  private static BigInteger decodeJwkNumber(String encoded) {
-    return new BigInteger(1, Base64.getUrlDecoder().decode(encoded));
+    return matched;
   }
 
   @Command(
@@ -3270,29 +3675,19 @@ public class OpenMetadataOperations implements Callable<Integer> {
       LOG.info("Completed bulk deployment of {} pipelines", totalPipelines);
     } catch (Exception e) {
       LOG.error("Failed to deploy pipelines via API", e);
-      // Mark all pipelines as failed
-      for (IngestionPipeline pipeline : pipelines) {
-        pipelineStatuses.add(
-            Arrays.asList(
-                pipeline.getName(),
-                pipeline.getPipelineType().value(),
-                pipeline.getService().getName(),
-                "FAILED - " + e.getMessage()));
-      }
+      recordChunkStatus(pipelines, pipelineStatuses, STATUS_FAILED + " - " + e.getMessage());
     }
   }
 
-  private void deployPipelineChunk(
-      DeployRequest deployRequest,
-      List<IngestionPipeline> pipelineChunk,
-      List<List<String>> pipelineStatuses) {
+  static void deployPipelineChunk(
+      final DeployRequest deployRequest,
+      final List<IngestionPipeline> pipelineChunk,
+      final List<List<String>> pipelineStatuses) {
     final String serverUrl = deployRequest.serverUrl();
     try {
-      // Collect pipeline IDs for this chunk
       List<UUID> pipelineIds =
           pipelineChunk.stream().map(IngestionPipeline::getId).collect(Collectors.toList());
 
-      // Make bulk deploy API call for this chunk
       String jsonBody = JsonUtils.pojoToJson(pipelineIds);
       String normalizedServerUrl =
           serverUrl != null && serverUrl.endsWith("/")
@@ -3313,32 +3708,16 @@ public class OpenMetadataOperations implements Callable<Integer> {
 
       if (response.statusCode() == 200) {
         LOG.debug("Chunk deployment completed successfully");
-        // Parse response and update status table for this chunk
         updatePipelineStatuses(pipelineChunk, response.body(), pipelineStatuses);
       } else {
         LOG.error(
             "Chunk deployment failed with status: {} - {}", response.statusCode(), response.body());
-        // Mark chunk pipelines as failed
-        for (IngestionPipeline pipeline : pipelineChunk) {
-          pipelineStatuses.add(
-              Arrays.asList(
-                  pipeline.getName(),
-                  pipeline.getPipelineType().value(),
-                  pipeline.getService().getName(),
-                  "FAILED - HTTP " + response.statusCode()));
-        }
+        recordChunkStatus(
+            pipelineChunk, pipelineStatuses, STATUS_FAILED + " - HTTP " + response.statusCode());
       }
     } catch (Exception e) {
       LOG.error("Failed to deploy pipeline chunk", e);
-      // Mark chunk pipelines as failed
-      for (IngestionPipeline pipeline : pipelineChunk) {
-        pipelineStatuses.add(
-            Arrays.asList(
-                pipeline.getName(),
-                pipeline.getPipelineType().value(),
-                pipeline.getService().getName(),
-                "FAILED - " + e));
-      }
+      recordChunkStatus(pipelineChunk, pipelineStatuses, STATUS_FAILED + " - " + e);
     }
   }
 
@@ -3371,12 +3750,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
         .get(true)
         .forEach(
             pipeline ->
-                pipelineStatuses.add(
-                    Arrays.asList(
-                        pipeline.getName(),
-                        pipeline.getPipelineType().value(),
-                        pipeline.getService().getName(),
-                        STATUS_SKIPPED_DELETED_SERVICE)));
+                pipelineStatuses.add(pipelineStatusRow(pipeline, STATUS_SKIPPED_DELETED_SERVICE)));
     return byServiceDeleted.get(false);
   }
 
@@ -3386,11 +3760,15 @@ public class OpenMetadataOperations implements Callable<Integer> {
   }
 
   static boolean hasDeployFailures(final List<List<String>> pipelineStatuses) {
-    return pipelineStatuses.stream()
-        .anyMatch(status -> status.get(STATUS_COLUMN_INDEX).startsWith(STATUS_FAILED));
+    return pipelineStatuses.stream().anyMatch(OpenMetadataOperations::isDeployFailure);
   }
 
-  private record DeployRequest(
+  private static boolean isDeployFailure(final List<String> row) {
+    final String status = row.get(STATUS_COLUMN_INDEX);
+    return !STATUS_DEPLOYED.equals(status) && !STATUS_SKIPPED_DELETED_SERVICE.equals(status);
+  }
+
+  record DeployRequest(
       HttpClient client, String jwtToken, String serverUrl, Duration chunkTimeout) {}
 
   private <T> List<List<T>> chunkList(List<T> list, int chunkSize) {
@@ -3452,19 +3830,40 @@ public class OpenMetadataOperations implements Callable<Integer> {
     return null;
   }
 
-  private void updatePipelineStatuses(
-      List<IngestionPipeline> pipelines, String responseBody, List<List<String>> pipelineStatuses) {
+  static void updatePipelineStatuses(
+      final List<IngestionPipeline> pipelines,
+      final String responseBody,
+      final List<List<String>> pipelineStatuses) {
     try {
-      // Parse the bulk deploy response to typed PipelineServiceClientResponse objects
-      List<PipelineServiceClientResponse> responses =
+      final List<PipelineServiceClientResponse> responses =
           JsonUtils.readValue(
               responseBody, new TypeReference<List<PipelineServiceClientResponse>>() {});
+      if (responses == null) {
+        recordChunkStatus(pipelines, pipelineStatuses, STATUS_FAILED);
+      } else {
+        logDeployResponses(pipelines, responses);
+        for (int i = 0; i < pipelines.size(); i++) {
+          final PipelineServiceClientResponse response =
+              i < responses.size() ? responses.get(i) : null;
+          pipelineStatuses.add(pipelineStatusRow(pipelines.get(i), formatDeployStatus(response)));
+        }
+      }
+    } catch (Exception e) {
+      LOG.warn("Failed to parse bulk deploy response, using default status", e);
+      recordChunkStatus(pipelines, pipelineStatuses, STATUS_FAILED);
+    }
+  }
 
-      // Log the parsed responses for debugging
-      LOG.info("Received {} deployment responses", responses.size());
-      for (int i = 0; i < responses.size(); i++) {
-        PipelineServiceClientResponse response = responses.get(i);
-        String pipelineName = i < pipelines.size() ? pipelines.get(i).getName() : "unknown";
+  private static void logDeployResponses(
+      final List<IngestionPipeline> pipelines,
+      final List<PipelineServiceClientResponse> responses) {
+    LOG.info("Received {} deployment responses", responses.size());
+    for (int i = 0; i < responses.size(); i++) {
+      final PipelineServiceClientResponse response = responses.get(i);
+      final String pipelineName = i < pipelines.size() ? pipelines.get(i).getName() : "unknown";
+      if (response == null) {
+        LOG.info("Pipeline {}: response=null", pipelineName);
+      } else {
         LOG.info(
             "Pipeline {}: code={}, platform={}, reason={}",
             pipelineName,
@@ -3472,50 +3871,46 @@ public class OpenMetadataOperations implements Callable<Integer> {
             response.getPlatform(),
             response.getReason() != null ? response.getReason() : "N/A");
       }
-
-      // Correlate responses with pipelines by position (assuming same order)
-      for (int i = 0; i < pipelines.size(); i++) {
-        IngestionPipeline pipeline = pipelines.get(i);
-        String status;
-
-        if (i < responses.size()) {
-          PipelineServiceClientResponse response = responses.get(i);
-          Integer code = response.getCode();
-          String reason = response.getReason();
-
-          if (code != null && (code == 200 || code == 201)) {
-            status = "DEPLOYED";
-          } else if (code != null) {
-            status = "FAILED - " + code + (reason != null ? ": " + reason : "");
-          } else {
-            status = "UNKNOWN";
-          }
-        } else {
-          status = "NO_RESPONSE";
-        }
-
-        pipelineStatuses.add(
-            Arrays.asList(
-                pipeline.getName(),
-                pipeline.getPipelineType().value(),
-                pipeline.getService().getName(),
-                status));
-      }
-    } catch (Exception e) {
-      LOG.warn("Failed to parse bulk deploy response, using default status", e);
-      // Fallback to showing all as failed in display
-      for (IngestionPipeline pipeline : pipelines) {
-        pipelineStatuses.add(
-            Arrays.asList(
-                pipeline.getName(),
-                pipeline.getPipelineType().value(),
-                pipeline.getService().getName(),
-                "FAILED"));
-      }
     }
   }
 
-  public void parseConfig() throws Exception {
+  private static String formatDeployStatus(final PipelineServiceClientResponse response) {
+    final String status;
+    if (response == null) {
+      status = STATUS_NO_RESPONSE;
+    } else {
+      final Integer code = response.getCode();
+      if (code == null) {
+        status = STATUS_UNKNOWN;
+      } else if (code == 200 || code == 201) {
+        status = STATUS_DEPLOYED;
+      } else {
+        final String reason = response.getReason();
+        status = STATUS_FAILED + " - " + code + (reason != null ? ": " + reason : "");
+      }
+    }
+    return status;
+  }
+
+  private static void recordChunkStatus(
+      final List<IngestionPipeline> pipelines,
+      final List<List<String>> pipelineStatuses,
+      final String status) {
+    for (IngestionPipeline pipeline : pipelines) {
+      pipelineStatuses.add(pipelineStatusRow(pipeline, status));
+    }
+  }
+
+  private static List<String> pipelineStatusRow(
+      final IngestionPipeline pipeline, final String status) {
+    return Arrays.asList(
+        pipeline.getName(),
+        pipeline.getPipelineType().value(),
+        pipeline.getService().getName(),
+        status);
+  }
+
+  private OpenMetadataApplicationConfig loadApplicationConfig() throws Exception {
     ObjectMapper objectMapper = Jackson.newObjectMapper();
     objectMapper.registerSubtypes(
         AuditExcludeFilterFactory.class,
@@ -3526,20 +3921,14 @@ public class OpenMetadataOperations implements Callable<Integer> {
     YamlConfigurationFactory<OpenMetadataApplicationConfig> factory =
         new YamlConfigurationFactory<>(
             OpenMetadataApplicationConfig.class, validator, objectMapper, "dw");
-    config =
-        factory.build(
-            new SubstitutingSourceProvider(
-                new RawConfigCapture(
-                    new FileConfigurationSourceProvider(), ConfigTemplateKind.SERVER),
-                new EnvironmentVariableSubstitutor(false, true)),
-            configFilePath);
-    IndexMappingLoader.init(config.getElasticSearchConfiguration());
-    Fernet.getInstance().setFernetKey(config);
-    DataSourceFactory dataSourceFactory = config.getDataSourceFactory();
-    if (dataSourceFactory == null) {
-      throw new IllegalArgumentException("No database in config file");
-    }
-    // Check for db auth providers.
+    return factory.build(
+        new SubstitutingSourceProvider(
+            new RawConfigCapture(new FileConfigurationSourceProvider(), ConfigTemplateKind.SERVER),
+            new EnvironmentVariableSubstitutor(false, true)),
+        configFilePath);
+  }
+
+  private static Jdbi openRotationJdbi(DataSourceFactory dataSourceFactory) {
     DatabaseAuthenticationProviderFactory.get(dataSourceFactory.getUrl())
         .ifPresent(
             databaseAuthenticationProvider -> {
@@ -3550,16 +3939,27 @@ public class OpenMetadataOperations implements Callable<Integer> {
                       dataSourceFactory.getPassword());
               dataSourceFactory.setPassword(token);
             });
+    return JdbiUtils.createAndSetupJDBI(dataSourceFactory);
+  }
 
+  public void parseConfig() throws Exception {
+    config = loadApplicationConfig();
+    IndexMappingLoader.init(config.getElasticSearchConfiguration());
+    Fernet.getInstance().setFernetKey(config);
+    LlmConfigHolder.initialize(config.getLlmConfiguration());
+    DataSourceFactory dataSourceFactory = config.getDataSourceFactory();
+    if (dataSourceFactory == null) {
+      throw new IllegalArgumentException("No database in config file");
+    }
     nativeSQLScriptRootPath = config.getMigrationConfiguration().getNativePath();
     extensionSQLScriptRootPath = config.getMigrationConfiguration().getExtensionPath();
 
-    jdbi = JdbiUtils.createAndSetupJDBI(dataSourceFactory);
+    jdbi = openRotationJdbi(dataSourceFactory);
 
     // Initialize the MigrationValidationClient, used in the Settings Repository
     MigrationValidationClient.initialize(jdbi.onDemand(MigrationDAO.class), config);
     // Init repos
-    collectionDAO = jdbi.onDemand(CollectionDAO.class);
+    collectionDAO = createCollectionDAO(jdbi);
     Entity.setJdbi(jdbi);
     Entity.setCollectionDAO(collectionDAO);
     Entity.setEntityRelationshipRepository(new EntityRelationshipRepository(collectionDAO));
@@ -3581,6 +3981,15 @@ public class OpenMetadataOperations implements Callable<Integer> {
     ConnectionType connType = ConnectionType.from(config.getDataSourceFactory().getDriverClass());
     DatasourceConfig.initialize(connType.label);
     OpenMetadataApplicationConfigHolder.initialize(config);
+  }
+
+  /**
+   * The DAO installed as {@code Entity}'s collection DAO. Distributions that extend {@link
+   * CollectionDAO} override this, as {@code OpenMetadataApplication.getDao} does for the server, so
+   * apps run by the CLI see the same DAO type they see in the server.
+   */
+  protected CollectionDAO createCollectionDAO(Jdbi jdbi) {
+    return jdbi.onDemand(CollectionDAO.class);
   }
 
   // This was before handled via flyway's clean command.

@@ -32,6 +32,9 @@ export interface ColumnFilterItem {
   text: React.ReactNode;
   value: React.Key | boolean;
   children?: ColumnFilterItem[];
+  // The text is already a translated display label: show it as is instead of
+  // prettifying it like a raw identifier (an FQN or an enum value).
+  isDisplayLabel?: boolean;
 }
 
 export interface FilterConfirmProps {

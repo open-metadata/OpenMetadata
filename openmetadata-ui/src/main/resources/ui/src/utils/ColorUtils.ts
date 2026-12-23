@@ -147,7 +147,7 @@ export const reduceColorOpacity = (hex: string, opacity: number): string => {
   hex = hex.replace(/^#/, ''); // Remove the "#" if it's there
   hex = hex.length === 3 ? hex.replace(/./g, '$&$&') : hex; // Expand short hex to full hex format
   const [red, green, blue] = [0, 2, 4].map((i) =>
-    parseInt(hex.slice(i, i + 2), 16)
+    Number.parseInt(hex.slice(i, i + 2), 16)
   ); // Parse hex values
 
   return `rgba(${red}, ${green}, ${blue}, ${opacity})`; // Create RGBA color
@@ -160,7 +160,7 @@ export const reduceColorOpacity = (hex: string, opacity: number): string => {
  * @returns {string} - RGBA color string
  */
 const hexToRgba = (hex: string, opacity: number): string => {
-  const bigint = parseInt(hex.replace('#', ''), 16);
+  const bigint = Number.parseInt(hex.replace('#', ''), 16);
   const r = (bigint >> 16) & 255;
   const g = (bigint >> 8) & 255;
   const b = bigint & 255;

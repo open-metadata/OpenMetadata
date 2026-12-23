@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useEffect, useState } from 'react';
 import { Conversation } from '../../../../generated/entity/feed/conversation';
 import FeedCardBodyNew from './FeedCardBodyNew';
@@ -20,6 +20,16 @@ const mockPreview = jest.fn();
 jest.mock('../../../common/RichTextEditor/RichTextEditorPreviewNew', () =>
   jest.fn().mockImplementation(() => mockPreview())
 );
+
+jest.mock('../../../common/CommentComposer/CommentComposer', () => ({
+  CommentEditForm: jest.fn(({ message, onSave }) => (
+    <button
+      data-testid="comment-edit-form"
+      onClick={() => onSave(`${message} (edited)`)}>
+      Save
+    </button>
+  )),
+}));
 
 jest.mock('../../../common/DeferredWidget/DeferredWidget.component', () =>
   jest.fn().mockImplementation(({ children }) => children)
@@ -84,4 +94,29 @@ describe('FeedCardBodyNew message preview', () => {
 
     expectPreviewShown(await screen.findByText('Late description'));
   });
+});
+
+describe('FeedCardBodyNew edit', () => {
+  it.each([
+    ['the Activity list', false],
+    ['an activity thread panel', true],
+  ])(
+    'edits a post in %s with the comment edit form',
+    async (_, isThreadPanel) => {
+      const onUpdate = jest.fn();
+      render(
+        <FeedCardBodyNew
+          isEditPost
+          feed={{ message: 'Description' } as Conversation}
+          isThreadPanel={isThreadPanel}
+          message="Description"
+          onUpdate={onUpdate}
+        />
+      );
+
+      fireEvent.click(await screen.findByTestId('comment-edit-form'));
+
+      expect(onUpdate).toHaveBeenCalledWith('Description (edited)');
+    }
+  );
 });

@@ -202,10 +202,32 @@ describe('agentsDataMapper', () => {
       expect(canRunAgent(agent, ALL_AGENT_PERMISSIONS)).toBe(true);
     });
 
+    it('should carry the pipeline timezone into the schedule timezone', () => {
+      const agent = mapPipelineToAgent({
+        ...basePipeline,
+        airflowConfig: { pipelineTimezone: 'Europe/Berlin' },
+      });
+
+      expect(agent.scheduleTimezone).toBe('Europe/Berlin');
+    });
+
+    it('should default the schedule timezone to UTC', () => {
+      expect(mapPipelineToAgent(basePipeline).scheduleTimezone).toBe('UTC');
+    });
+
     it('should leave enabled undefined when the pipeline does not define it', () => {
       const agent = mapPipelineToAgent(basePipeline);
 
       expect(agent.enabled).toBeUndefined();
+    });
+
+    it('should carry the deployed flag through', () => {
+      expect(
+        mapPipelineToAgent({ ...basePipeline, deployed: false }).deployed
+      ).toBe(false);
+      expect(
+        mapPipelineToAgent({ ...basePipeline, deployed: true }).deployed
+      ).toBe(true);
     });
 
     it('should aggregate progress for a running pipeline', () => {

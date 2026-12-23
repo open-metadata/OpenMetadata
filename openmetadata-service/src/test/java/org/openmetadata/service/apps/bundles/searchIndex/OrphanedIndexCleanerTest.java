@@ -4,10 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -16,9 +18,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.search.IndexMapping;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.search.IndexManagementClient.IndexStats;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
@@ -60,6 +64,89 @@ class OrphanedIndexCleanerTest {
     assertEquals(2, orphaned.size());
     assertTrue(orphaned.stream().anyMatch(index -> index.indexName().equals(oldOrphan)));
     assertTrue(orphaned.stream().anyMatch(index -> index.indexName().equals(invalidTimestamp)));
+  }
+
+  @Test
+  void aStagedIndexAnUnfinishedJobIsBuildingIsNotAnOrphanHoweverOld() {
+    long oldTimestamp = System.currentTimeMillis() - (31L * 60 * 1000);
+    String building = "table_search_index_rebuild_" + oldTimestamp;
+    String leftover = "user_search_index_rebuild_" + oldTimestamp;
+    when(searchClient.listIndicesByPrefix("")).thenReturn(Set.of(building, leftover));
+    when(searchClient.getAliases(leftover)).thenReturn(Set.of());
+    CollectionDAO collectionDAO =
+        daoWithUnfinishedJobs(jobRecord("RUNNING", "{\"table\":\"" + building + "\"}"));
+
+    OrphanedIndexCleaner.CleanupResult result =
+        new OrphanedIndexCleaner(collectionDAO).cleanupOrphanedIndices(searchClient);
+
+    assertEquals(List.of(leftover), result.deletedIndices());
+    verify(searchClient, never()).deleteIndex(building);
+  }
+
+  @Test
+  void noRebuildIndexIsDeletedWhileAJobHasNotRecordedItsStagedIndexes() {
+    long oldTimestamp = System.currentTimeMillis() - (31L * 60 * 1000);
+    when(searchClient.listIndicesByPrefix(""))
+        .thenReturn(Set.of("table_search_index_rebuild_" + oldTimestamp));
+    CollectionDAO collectionDAO = daoWithUnfinishedJobs(jobRecord("INITIALIZING", null));
+
+    OrphanedIndexCleaner.CleanupResult result =
+        new OrphanedIndexCleaner(collectionDAO).cleanupOrphanedIndices(searchClient);
+
+    assertEquals(0, result.found());
+    verify(searchClient, never()).deleteIndex(anyString());
+  }
+
+  @Test
+  void noRebuildIndexIsDeletedWhenUnfinishedJobsCannotBeRead() {
+    long oldTimestamp = System.currentTimeMillis() - (31L * 60 * 1000);
+    when(searchClient.listIndicesByPrefix(""))
+        .thenReturn(Set.of("table_search_index_rebuild_" + oldTimestamp));
+    CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    CollectionDAO.SearchIndexJobDAO jobDAO = mock(CollectionDAO.SearchIndexJobDAO.class);
+    when(collectionDAO.searchIndexJobDAO()).thenReturn(jobDAO);
+    when(jobDAO.findByStatuses(anyList())).thenThrow(new IllegalStateException("db down"));
+
+    OrphanedIndexCleaner.CleanupResult result =
+        new OrphanedIndexCleaner(collectionDAO).cleanupOrphanedIndices(searchClient);
+
+    assertEquals(0, result.found());
+    verify(searchClient, never()).deleteIndex(anyString());
+  }
+
+  private static CollectionDAO daoWithUnfinishedJobs(
+      CollectionDAO.SearchIndexJobDAO.SearchIndexJobRecord... jobs) {
+    CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    CollectionDAO.SearchIndexJobDAO jobDAO = mock(CollectionDAO.SearchIndexJobDAO.class);
+    when(collectionDAO.searchIndexJobDAO()).thenReturn(jobDAO);
+    when(jobDAO.findByStatuses(
+            List.of("INITIALIZING", "READY", "RUNNING", "PROMOTING", "STOPPING")))
+        .thenReturn(List.of(jobs));
+    return collectionDAO;
+  }
+
+  private static CollectionDAO.SearchIndexJobDAO.SearchIndexJobRecord jobRecord(
+      String status, String stagedIndexMapping) {
+    long now = System.currentTimeMillis();
+    return new CollectionDAO.SearchIndexJobDAO.SearchIndexJobRecord(
+        UUID.randomUUID().toString(),
+        status,
+        "{}",
+        null,
+        stagedIndexMapping,
+        10,
+        0,
+        0,
+        0,
+        "{}",
+        "admin",
+        now,
+        now,
+        null,
+        now,
+        null,
+        null,
+        1);
   }
 
   @Test

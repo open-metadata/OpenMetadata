@@ -25,6 +25,14 @@ jest.mock('../../../hooks/useAppMode', () => ({
   useIsAiMode: () => false,
 }));
 
+jest.mock('../../../context/PermissionProvider/PermissionProvider', () => ({
+  usePermissionProvider: () => ({ permissions: {} }),
+}));
+
+jest.mock('../../../hooks/useEntityPermissions/useEntityPermissions', () => ({
+  useEntityPermissions: () => ({ canEditAll: false, canDelete: false }),
+}));
+
 jest.mock('../../../rest/workflowDefinitionsAPI', () => ({
   getWorkflowDefinitionByFQN: jest.fn(),
 }));

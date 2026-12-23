@@ -138,18 +138,43 @@ async function eslintFix(code, filePath) {
   return result.output ?? code;
 }
 
-/** SVGO plugins shared by both pipelines. */
-const sharedPlugins = [
+/** SVGO plugins shared by both pipelines. IDs are prefixed with the icon
+ *  name: every icon minifies its ids to `a`, `b`, …, and `url(#a)` resolves
+ *  to the first `#a` in the document, so two icons on one page clip, mask or
+ *  fill through each other's definitions (or vanish). */
+const sharedPlugins = (iconBaseName) => [
   normalizeToGrid,
   {
     name: 'preset-default',
     params: { overrides: { removeViewBox: false } },
   },
   { name: 'cleanupIds', params: { minify: true, remove: true } },
+  {
+    name: 'prefixIds',
+    params: { prefix: iconBaseName, delim: '_', prefixClassNames: false },
+  },
   // Remove the root <svg>'s width/height — SVGR's svgProps re-injects them
   // dynamically as size props. Root-only by design, so inner shapes (e.g. a
   // <rect> that legitimately carries width/height as geometry) keep theirs.
   { name: 'removeDimensions' },
+  // Figma exports alpha masks as style="mask-type:alpha"; `style` is stripped
+  // below, which falls the mask back to luminance, so a dark mask shape hides
+  // the art it clips. Keep it as the equivalent presentation attribute.
+  {
+    name: 'keepMaskType',
+    fn: () => ({
+      element: {
+        enter: (node) => {
+          const match = /mask-type:\s*(alpha|luminance)/.exec(
+            node.attributes.style ?? ''
+          );
+          if (node.name === 'mask' && match) {
+            node.attributes['mask-type'] = match[1];
+          }
+        },
+      },
+    }),
+  },
   // Remove other layout/meta attributes that SVGR re-injects dynamically.
   // 'id' excluded — cleanupIds already prunes unreferenced ids safely.
   // 'stroke-width' excluded — preserves each icon's designed stroke weight.
@@ -170,11 +195,16 @@ const removeLinecapLinejoin = {
   params: { attrs: ['stroke-linecap', 'stroke-linejoin'] },
 };
 
+// Depth inside <mask> while SVGO walks an icon; enter/exit always pair, so it
+// is back to 0 after every file. Mask colors encode visibility, not theme
+// color (black cuts a shape out), so they must not become currentColor.
+let maskDepth = 0;
+
 /** SVGO config for regular icons — also replaces hardcoded hex colors with currentColor. */
-const svgoRegularConfig = {
+const svgoRegularConfig = (iconBaseName) => ({
   multipass: true,
   plugins: [
-    ...sharedPlugins,
+    ...sharedPlugins(iconBaseName),
     removeLinecapLinejoin,
     // Replace hardcoded hex colors so icons are fully themeable via the color prop.
     // fill="none", fill="white", and fill="url(...)" are preserved as-is.
@@ -182,7 +212,18 @@ const svgoRegularConfig = {
       name: 'replaceHardcodedColors',
       fn: () => ({
         element: {
+          exit: (node) => {
+            if (node.name === 'mask') {
+              maskDepth--;
+            }
+          },
           enter: (node) => {
+            if (node.name === 'mask') {
+              maskDepth++;
+            }
+            if (maskDepth > 0) {
+              return;
+            }
             const HEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
             // preset-default's convertColors already rewrote `white` to `#fff`
             // by the time this runs, so match the hex forms too — otherwise the
@@ -206,20 +247,12 @@ const svgoRegularConfig = {
       }),
     },
   ],
-};
+});
 
-/** SVGO config for custom icons — same as regular but skips color replacement.
- *  IDs are also prefixed with the icon name to prevent gradient/mask conflicts
- *  when multiple custom icons render on the same page. */
+/** SVGO config for custom icons — same as regular but skips color replacement. */
 const svgoCustomConfig = (iconBaseName) => ({
   multipass: true,
-  plugins: [
-    ...sharedPlugins,
-    {
-      name: 'prefixIds',
-      params: { prefix: iconBaseName, delim: '_' },
-    },
-  ],
+  plugins: sharedPlugins(iconBaseName),
 });
 
 /** SVGR config, parameterized by pipeline.
@@ -274,7 +307,7 @@ async function processFolder(dir, isCustom, generatedNames) {
     const rawSvg = readFileSync(inputPath, 'utf8');
 
     const { data: optimizedSvg } = optimize(rawSvg, {
-      ...(isCustom ? svgoCustomConfig(baseName) : svgoRegularConfig),
+      ...(isCustom ? svgoCustomConfig : svgoRegularConfig)(baseName),
       path: inputPath,
     });
 

@@ -50,7 +50,11 @@ export interface SubNavItem {
   railActiveIcon?: IconComponent;
   /** Override tooltip label shown in SubRail (collapsed) mode only */
   railLabelKey?: string;
-  /** A route the item navigates to. Omit for `intent`-only CTAs. */
+  /**
+   * A route the item navigates to. Omit for `intent`-only CTAs. It may carry
+   * a query (e.g. a filtered listing); the item is then active only while
+   * the current URL holds those same params.
+   */
   path?: string;
   /**
    * Extra route prefixes (besides `path`) that should also mark this item
@@ -104,6 +108,9 @@ export interface SubNavConfig {
   titleKey: string;
   /** Root route — a route whose pathname starts with this activates the sub-nav */
   rootPath: string;
+  /** Build a navigation target when sub-nav items change a filter on the current page. */
+  resolveHref?: (path: string, pathname: string, search: string) => string;
+
   sections: SubNavSection[];
 }
 

@@ -23,7 +23,6 @@ import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
-import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -115,6 +114,14 @@ public final class CatalogExceptionMessage {
 
   public static String entityNotFound(String entityType, UUID id) {
     return entityNotFound(entityType, id.toString());
+  }
+
+  public static String columnInTableEntityLink(String entityLink, String tableFqn, String column) {
+    return """
+        Invalid entityLink %s: a table FQN has four parts (service.database.schema.table), \
+        so '%s.%s' is not a table. To reference column '%s' of table '%s', use \
+        <#E::table::%s::columns::%s>"""
+        .formatted(entityLink, tableFqn, column, column, tableFqn, tableFqn, column);
   }
 
   public static String entityNameAlreadyExists(String entityType, String name) {
@@ -442,12 +449,6 @@ public final class CatalogExceptionMessage {
   public static String disabledTag(TagLabel tag) {
     return String.format(
         "Tag label %s is disabled and can't be assigned to a data asset.", tag.getTagFQN());
-  }
-
-  public static String glossaryTermNotApproved(String termFqn, EntityStatus status) {
-    return String.format(
-        "Glossary term %s is %s. Only Approved glossary terms can be applied to a data asset.",
-        termFqn, status.value());
   }
 
   public static String csvNotSupported(String entityType) {

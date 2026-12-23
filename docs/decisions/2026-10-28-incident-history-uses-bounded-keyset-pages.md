@@ -1,9 +1,9 @@
 # Incident state history uses bounded keyset pages when a limit is supplied
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-28 (initial)
+- **Revisions:** v1 2026-10-28 (initial); v2 2026-12-18 (authorize history before paging)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `IncidentHistorySqlTest`, `TestCaseResolutionStatusRepositoryTest`,
+- **Guard:** `IncidentHistorySqlIT`, `TestCaseResolutionStatusRepositoryTest`,
   `StaleIncidentStatusIT.historyLimitAndCursorKeepOlderEventsReachable`, and
   `ActivityFeedProvider.test.tsx`
 - **Related:** PR #36442
@@ -28,6 +28,8 @@ continuation mechanism so existing timeline events remain accessible.
 - A page returns at most `limit` resolvable events. Orphaned events whose parent test case cannot
   be resolved are skipped. For bounded responses, `paging.total` counts stored rows, including
   these orphans. For an unlimited response it retains the existing returned-event count.
+- These counts and cursors are available after the REST resource resolves the history's test case
+  and authorizes the caller. A history without a resolvable test case returns an empty page.
 - Continuation follows the last consumed stored row, preserving fetched but unconsumed events.
   One extra row determines continuation. A final page can be empty when its remaining stored
   events are all orphans; its continuation is then exhausted.

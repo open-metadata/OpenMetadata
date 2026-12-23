@@ -15,9 +15,14 @@ package org.openmetadata.service.clients.pipeline.k8s;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
+import com.google.gson.JsonParseException;
 import io.kubernetes.client.custom.Quantity;
+import io.kubernetes.client.openapi.JSON;
 import io.kubernetes.client.openapi.models.V1LocalObjectReference;
+import io.kubernetes.client.openapi.models.V1SeccompProfile;
 import io.kubernetes.client.openapi.models.V1Toleration;
+import io.kubernetes.client.openapi.models.V1Volume;
+import io.kubernetes.client.openapi.models.V1VolumeMount;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -29,6 +34,7 @@ import java.util.stream.Collectors;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exception.PipelineServiceClientException;
 
 @Slf4j
@@ -52,6 +58,7 @@ public class K8sPipelineClientConfig {
   private static final String RUN_AS_GROUP_KEY = "runAsGroup";
   private static final String FS_GROUP_KEY = "fsGroup";
   private static final String RUN_AS_NON_ROOT_KEY = "runAsNonRoot";
+  private static final String SECCOMP_KEY = "seccomp";
   private static final String EXTRA_ENV_VARS_KEY = "extraEnvVars";
   private static final String POD_ANNOTATIONS_KEY = "podAnnotations";
   private static final String POD_LABELS_KEY = "podLabels";
@@ -84,14 +91,38 @@ public class K8sPipelineClientConfig {
   private final Long runAsGroup;
   private final Long fsGroup;
   private final boolean runAsNonRoot;
+  private final V1SeccompProfile seccomp;
 
   // Extra configuration
   private final Map<String, String> extraEnvVars;
+  private final List<V1Volume> extraVolumes;
+  private final List<V1VolumeMount> extraVolumeMounts;
   private final Map<String, String> podAnnotations;
   private final Map<String, String> podLabels;
   private final List<V1Toleration> tolerations;
   private final int startingDeadlineSeconds;
   private final boolean skipInit;
+
+  private static <T> List<T> parsePodList(
+      final Map<String, Object> params, final String key, final Class<T[]> type) {
+    final Object value = params.get(key);
+    final boolean blank = value instanceof String text && text.isBlank();
+    List<T> result = List.of();
+    if (value != null && !blank) {
+      final String json = value instanceof String raw ? raw : JSON.serialize(value);
+      try {
+        final T[] entries = JSON.deserialize(json, type);
+        if (entries == null || Arrays.stream(entries).anyMatch(Objects::isNull)) {
+          throw new IllegalArgumentException(key + " must be an array of Kubernetes objects");
+        }
+        result = List.of(entries);
+      } catch (JsonParseException | IllegalArgumentException exception) {
+        throw new IllegalArgumentException(
+            "Invalid Kubernetes configuration for " + key, exception);
+      }
+    }
+    return result;
+  }
 
   public K8sPipelineClientConfig(Map<String, Object> params) {
     if (params == null) {
@@ -124,10 +155,13 @@ public class K8sPipelineClientConfig {
     this.runAsGroup = getLongParam(params, RUN_AS_GROUP_KEY, 1000L);
     this.fsGroup = getLongParam(params, FS_GROUP_KEY, 1000L);
     this.runAsNonRoot = Boolean.parseBoolean(getStringParam(params, RUN_AS_NON_ROOT_KEY, "true"));
+    this.seccomp = JsonUtils.convertValue(params.get(SECCOMP_KEY), V1SeccompProfile.class);
 
     // Extra configuration - parse as list like Argo does
     List<String> rawExtraEnvs = parseListSafely(params.get(EXTRA_ENV_VARS_KEY));
     this.extraEnvVars = getConfigMap(rawExtraEnvs, ":");
+    this.extraVolumes = parsePodList(params, "extraVolumes", V1Volume[].class);
+    this.extraVolumeMounts = parsePodList(params, "extraVolumeMounts", V1VolumeMount[].class);
     this.podAnnotations = parseKeyValuePairs(getStringParam(params, POD_ANNOTATIONS_KEY, ""));
     this.podLabels = parseKeyValuePairs(getStringParam(params, POD_LABELS_KEY, ""));
     this.tolerations = parseTolerations(params.get(TOLERATIONS_KEY));

@@ -35,10 +35,12 @@ NOT_REQUIRED = (
 RUN_URL = re.compile(r"^(.*/actions/runs/\d+)/job/\d+$")
 # These jobs report upstream outcomes rather than run tests, in Collate and OpenMetadata.
 SUMMARY_CHECKS = {
+    "backend-checks-status",
     "caip-playwright-summary",
     "integration-tests-mysql-elasticsearch",
     "integration-tests-postgres-elasticsearch-redis",
     "integration-tests-postgres-opensearch",
+    "integration-tests-postgres-opensearch-redis",
     "openmetadata-service-unit-tests-status",
     "playwright-summary",
     "py-run-tests",

@@ -177,28 +177,6 @@ class TestADLSPathAndStorageOptions:
         assert open_file.path == "gov-container/folder/data.csv"
 
     @patch("azure.identity.DefaultAzureCredential")
-    def test_return_azure_storage_options_default_credential_when_client_secret_none(self, mock_default_credential):
-        sentinel_cred = MagicMock(name="DefaultAzureCredentialInstance")
-        mock_default_credential.return_value = sentinel_cred
-
-        config = AzureConfig(
-            securityConfig=AzureCredentials(
-                accountName="miacct",
-                clientId="optional-managed-id-client",
-                clientSecret=None,
-            )
-        )
-        opts = return_azure_storage_options(config)
-
-        assert opts.keys() == {"credential"}
-        assert opts["credential"].sync_credential is sentinel_cred
-        mock_default_credential.assert_called_once_with()
-
-        fs = AzureBlobFileSystem(account_name="miacct", **opts)
-        assert fs.account_url == "https://miacct.blob.core.windows.net"
-        assert fs.credential is opts["credential"]
-
-    @patch("azure.identity.DefaultAzureCredential")
     def test_return_azure_storage_options_us_gov_default_credential(self, mock_default_credential):
         sentinel_cred = MagicMock(name="GovDefaultCredential")
         mock_default_credential.return_value = sentinel_cred
@@ -248,10 +226,6 @@ class TestADLSPathAndStorageOptions:
         )
         with pytest.raises(ValueError):
             return_azure_storage_options(config)
-
-    def test_return_azure_storage_options_missing_security_config_raises(self):
-        with pytest.raises(ValueError, match="Azure securityConfig is required"):
-            return_azure_storage_options(AzureConfig(securityConfig=None))
 
 
 class TestADLSFileReader:

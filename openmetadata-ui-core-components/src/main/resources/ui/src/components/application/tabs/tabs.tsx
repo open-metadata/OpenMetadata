@@ -1,17 +1,11 @@
 import type { BadgeColors, Sizes } from '@/components/base/badges/badge-types';
 import { Badge } from '@/components/base/badges/badges';
 import { Card } from '@/components/base/card/card';
+import { useOverflowEdges } from '@/hooks/use-overflow-edges';
 import { cx } from '@/utils/cx';
 import { borderAfter } from '@/utils/tailwindClasses';
 import type { ComponentPropsWithRef, ReactNode } from 'react';
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { createContext, useContext, useMemo } from 'react';
 import type {
   TabListProps as AriaTabListProps,
   TabProps as AriaTabProps,
@@ -27,56 +21,6 @@ import {
 } from 'react-aria-components';
 
 type Orientation = 'horizontal' | 'vertical';
-
-/**
- * Tracks which ends of a horizontally scrolling element hide content. The card
- * tab list scrolls with its scrollbar hidden, so an edge shadow is the only sign
- * that more tabs sit past it.
- */
-const useOverflowEdges = (enabled: boolean) => {
-  const ref = useRef<HTMLDivElement>(null);
-  const [edges, setEdges] = useState({ start: false, end: false });
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!enabled || !el || typeof ResizeObserver === 'undefined') {
-      return;
-    }
-    const update = () => {
-      const start = el.scrollLeft > 1;
-      const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
-      setEdges((prev) =>
-        prev.start === start && prev.end === end ? prev : { start, end }
-      );
-    };
-    // Observing the tabs too catches a count badge widening a tab.
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    Array.from(el.children).forEach((child) => observer.observe(child));
-    // Tabs added after mount can overflow the list without resizing it.
-    const childObserver = new MutationObserver((records) => {
-      records.forEach((record) =>
-        record.addedNodes.forEach((node) => {
-          if (node instanceof Element) {
-            observer.observe(node);
-          }
-        })
-      );
-      update();
-    });
-    childObserver.observe(el, { childList: true });
-    el.addEventListener('scroll', update, { passive: true });
-    update();
-
-    return () => {
-      observer.disconnect();
-      childObserver.disconnect();
-      el.removeEventListener('scroll', update);
-    };
-  }, [enabled]);
-
-  return { ref, edges };
-};
 
 /** `card` wraps a horizontal tab list in a Card, with an `actions` slot on the right. */
 type TabListVariant = 'default' | 'card';
@@ -149,6 +93,15 @@ const getTabStyles = ({
 });
 
 const sizes = {
+  // Compact controls inside a toolbar row or filter panel, e.g. an AND/OR switch.
+  xs: {
+    'button-brand': 'tw:text-xs tw:py-1 tw:px-2',
+    'button-gray': 'tw:text-xs tw:py-1 tw:px-2',
+    'button-border': 'tw:text-xs tw:py-1 tw:px-2',
+    'button-minimal': 'tw:text-xs tw:py-1 tw:px-2',
+    underline: 'tw:text-xs tw:px-1 tw:pb-2 tw:pt-0',
+    line: 'tw:text-xs tw:pl-2 tw:pr-2.5 tw:py-0.5',
+  },
   sm: {
     'button-brand': 'tw:text-sm tw:py-2 tw:px-3',
     'button-gray': 'tw:text-sm tw:py-2 tw:px-3',
@@ -170,6 +123,7 @@ const sizes = {
 // The badge sizing should be less than the tab size
 // according to the design system
 const badgeSizeMapping: Record<keyof typeof sizes, Sizes> = {
+  xs: 'xs',
   sm: 'xs',
   md: 'sm',
 };
@@ -179,13 +133,14 @@ const getHorizontalStyles = ({
   size,
   fullWidth,
 }: {
-  size?: 'sm' | 'md';
+  size?: keyof typeof sizes;
   fullWidth?: boolean;
 }) => ({
   'button-brand': 'tw:gap-1',
   'button-gray': 'tw:gap-1',
   'button-border': cx(
     'tw:gap-1 tw:rounded-[10px] tw:bg-secondary_alt tw:p-1 tw:outline-1 tw:-outline-offset-1 tw:outline-secondary',
+    size === 'xs' && 'tw:gap-0.5 tw:rounded-lg tw:p-0.5',
     size === 'md' && 'tw:rounded-xl tw:p-1.5'
   ),
   'button-minimal':
@@ -440,6 +395,22 @@ export const TabPanel = (props: ComponentPropsWithRef<typeof AriaTabPanel>) => {
   );
 };
 
+/**
+ * **What it is:** switches between views of the same page: `Tabs` > `Tabs.List` > `Tabs.Item`,
+ * and `Tabs.Panel`.
+ *
+ * **Use for** sections of one page or one object. **Don't use** for navigating between pages or for
+ * filters that combine (`FilterSelect`).
+ *
+ * **Types:** `underline` for page-level tabs (in AI mode, in the `PageHeader` footer);
+ * `button-border` for in-content view switches; `button-gray` vertical for settings side
+ * navigation.
+ *
+ * **In AI mode:** `size="sm"` always. Counts go in the item's `badge`.
+ *
+ * **Typography:** `size="sm"` 14/500. The selected tab currently renders 600 — a known gap, don't
+ * copy it into other components.
+ */
 export const Tabs = ({
   className,
   ...props

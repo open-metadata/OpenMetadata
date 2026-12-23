@@ -8,6 +8,10 @@ Two readers apply this file, and the bar is the same for both
   self-review of the branch diff against this file. A finding fixed there is one a maintainer never
   has to write.
 
+Before requesting review, authors work through [`CONTRIBUTING.md`](CONTRIBUTING.md) ("Before you
+request review"): green PR checks, the metadata check, and answered review-bot threads. With that
+first round handled, the maintainer's review can focus on what this file covers.
+
 The rules come from 30 days of review threads (2026-09-16 → 2026-10-16, 1,547 PRs): what
 maintainers asked for, and which gitar, Greptile and Copilot findings authors fixed and which they
 rejected. Findings that state a failure path and a fix were accepted 85–100% of the time; open
@@ -16,6 +20,27 @@ not restate what spotless, ESLint, Prettier, ruff or basedpyright already enforc
 
 ## How to review
 
+0. **Understand why the change exists, and whether it earns its cost.** Before judging any line:
+   - **Intent and evidence.** What problem does this solve, and for whom? Name where it came from:
+     a customer or production report, a filed bug, a failing or flaky test, an internal finding, or
+     a hypothetical ("this could happen if…"). How often does it happen? That sets how much
+     latency, query load, index size, migration risk and complexity the change may add. If the
+     current behavior was a deliberate earlier compromise, find its record in `docs/decisions/` or
+     the thread that decided it.
+   - **Question the evidence before the fix.** A failure can be the test's fault, not the system's:
+     a flaky spec, a fixture production never emits, a bug report that was really a config or
+     permission problem, or an expectation the API never promised. Confirm the result was actually
+     wrong on the PR head before accepting a fix for it.
+   - **A hypothetical fix earns its place.** Show the trigger is reachable — name the caller and the
+     input that reach it on a path that runs (this repo has closed PRs for "defensive" guards no
+     caller can trip). Even then, prefer the smallest guard over a new mode, abstraction or
+     redesign. When a hypothetical fix adds real latency, cost or complexity, recommend deferring it
+     and say what evidence would justify it.
+   - **Placement.** Who produces the inputs (ingestion, a UI form, Collate, a webhook), and who
+     consumes what changed (other REST callers, MCP tools, the search index, Collate, the UI that
+     renders it). Every consumer of a changed shape or behavior is affected whether or not its code
+     is in the diff. "Collate builds against OpenMetadata `main`" (below) is this rule across the
+     repo boundary.
 1. **Read the change, not just the hunk.** Read the net diff (`git diff origin/main...HEAD`, or the
    PR's file list) and every changed function in full. For a fix, also read every sibling with the
    same shape:
@@ -33,7 +58,26 @@ not restate what spotless, ESLint, Prettier, ruff or basedpyright already enforc
 3. **Hunt in this order:** logic defects (the list below), test gaps and tests that cannot fail,
    flaky tests, comments standing in for code, cross-layer and Collate gaps. Look at shape and
    style last.
-4. **Prove each finding before you write it:** the input or state that triggers it, the path
+4. **Judge the mechanism, not only the code.**
+   - **Question what the solution takes for granted.** Notice what the fix treats as given — a fact
+     it re-derives, a limit it works around, a cost it accepts. Often another layer already has that
+     fact (the server already stamps it, the schema already carries it, a shared helper already
+     resolves it) and could hand it over. Raise it only when dropping the assumption gives a clearly
+     simpler or more reliable path; otherwise stay with the author's approach.
+   - **Cause or symptom?** Does the change fix the class of problem, or the one input that was
+     reported? Try a sibling input of the same kind, and check whether `main` already fixed it.
+   - **Is it the simplest version that works?** Each new branch, abstraction, config knob, query or
+     model call earns its place against the evidence from step 0. Overengineering signs: an
+     interface or strategy with one caller, a mode nobody asked for, generality for inputs no caller
+     sends, a second round-trip where a deterministic check would do (see "Handle reachable cases",
+     "Delete what does nothing").
+5. **Weigh the trade-off explicitly.** Name the costs — user-visible latency, extra queries or
+   reindexing, migration risk, bundle size, a new config surface, complexity — with numbers where
+   you can, set them against the benefit and how often it happens (step 0), and name the alternative
+   the author did not take. When the trade-off is a product call, not a code call, raise it as a
+   question and point to "Decision records"; do not settle it in an inline thread. Record the
+   outcome in the summary's **Trade-off** line.
+6. **Prove each finding before you write it:** the input or state that triggers it, the path
    (`file:line`), and the wrong result. If you cannot write the trigger, drop the finding.
 
 ## What a finding is
@@ -58,9 +102,34 @@ Every finding carries three parts: the **trigger** (an input or state that occur
   missing or was removed.
 - **Zero findings is a valid review.** When you find nothing, say what you checked.
 
+## The review summary
+
+Every review states these three lines, whether it is a maintainer's review or the `pr-checklist`
+self-review. They answer "is the change worth it?", which the per-finding list does not.
+
+- **Placement** (step 0): who reaches the changed path, who consumes it, and what you could not
+  verify across layers or in Collate.
+- **Trade-off** (step 5), always present, in exactly one of these forms:
+  - `Trade-off: none` — the change adds no user-visible cost;
+  - `Trade-off: weighed by the author, holds because …` — you checked the stated reasoning against
+    the PR's own numbers and code;
+  - `Trade-off: weighed by the author, doesn't hold because …`;
+  - `Trade-off: not weighed → needs a human decision: <cost> vs <alternative>` — for a product call
+    the code cannot settle.
+
+  "Holds" means you verified it; when it holds, the trade-off is not raised again as a finding.
+- **Recommendation:** approve, request changes, or *needs a human decision*, with the one sentence
+  that decides it. "Needs a human decision" is for product and trade-off calls the code cannot
+  settle; anything you can look up, look up first.
+
 ## Logic defects reviewers keep finding here
 
 ### Authorization, masking and trust
+
+- **Every RDF read states whose access applies.** Pass the effective caller's `AccessScope`
+  through to storage, and carry the caller's impersonation context across worker handoffs. Use a
+  named system scope for approved internal reads. If any scoped read is refused, refuse the entire
+  operation.
 
 - **Every path applies the canonical check.** Any path that creates, links, reveals, counts or
   returns an entity calls the same authorization and masking predicate as the canonical REST
@@ -69,8 +138,30 @@ Every finding carries three parts: the **trigger** (an input or state that occur
   - MCP tools, change-event payloads and write responses (redact on create, PUT, PATCH, pin, delete);
   - deep-linked UI routes;
   - both halves of a paired operation (follower add **and** remove);
-  - totals: compute `total` after RBAC filtering, or it reveals how many hits were hidden;
+  - totals: compute `total` after RBAC filtering, or it reveals how many hits were hidden. That
+    includes counts a separate query computes, and the entity-count pages those counts describe are
+    cut from the same filtered set, so those pages and their counts agree. A paged search puts the
+    caller's search access in its query (`AccessScope.forUser`, which follows the Search
+    enforcement setting), so the offset, the page and the total count the same rows; a total cut page by page changes between pages and ends paging early;
   - background jobs: `ImpersonationContext` is a thread-local and is not copied into jobs.
+- **Authorizing where a walk starts authorizes only that asset.** Any read that returns an asset's
+  neighbours applies the shared view filter to every neighbour, edge and edge attachment (pipeline,
+  SQL, column mappings) for the effective caller. This covers lineage, impact and root-cause walks
+  and relationship graphs. A domain prune is not a view check. A path with no caller returns no
+  neighbours. Counts come from the filtered set.
+- **A returned document is decided by what it names, not only by whether it may be returned.** A
+  search hit, lineage node or other stored document can carry other assets inside it: an
+  `upstreamLineage` entry's upstream asset, an embedded pipeline or stored procedure, the column
+  mappings of an edge, and its SQL, which may be stored apart from the entry (`lineageSqlQueries`). When the caller's reads are filtered, each such reference the caller
+  may not view goes with everything that describes it. Decide them through the shared rule
+  (`UpstreamLineageEntries` via `SearchLineagePermissionFilter`), in one batch per response, not per
+  hit and not in a new copy of the rule
+  (ADR:2026-12-11-search-hits-name-only-the-lineage-the-caller-can-view).
+- **Inherited fields in derived records follow their canonical source.** When a search write
+  matches multiple levels of descendants, verify that each field still follows the closest
+  applicable source. Cover assignments, replacements and removals, including descendants behind
+  an intermediate override. Bound descendant lookups and search request payloads independently
+  of catalog size.
 - **Guards fail closed.** A guard rejects, or treats the caller as unprivileged, when its key input
   is absent:
   - an optional `type` parameter;
@@ -80,6 +171,23 @@ Every finding carries three parts: the **trigger** (an input or state that occur
 
   An empty Elasticsearch `bool` is `match_all`, so "no domains" must emit `match_none`. A Deny rule
   whose attribute is missing must not quietly stop applying.
+- **Turning enforcement on is never refused because the backend cannot apply it yet.** Refusing the
+  toggle leaves the surface unenforced for every caller, and a slow or unreachable backend must not
+  decide that either. Save the toggle, return a warning to the administrator (and log it), and let
+  the reads it governs fail closed until the backend can filter them. Errors those reads return to
+  ordinary callers say the feature is unavailable; the deployment detail (image, header, endpoint)
+  goes to the log, the system status (Health page) and the administrator's answer.
+- **A check with no entity cannot decide a rule that reads one.** An `authorize` on a type alone
+  sees no owners, domains or tags, so `isOwner()` is false there and `!isOwner()` denies. A search
+  or listing that checks each result on its own entity must not refuse up front on such a check: a
+  conditional allow admits the request and the per-result checks decide
+  (ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item).
+- **Vector reads check current Context Memory visibility.** Check the memory row before assembling
+  parent passages or filling a vector results page.
+- **A listing that drops rows after its query answers only from the rows it returns.** When rows
+  are dropped after the query, the page, `hasMore` and every cursor returned depend only on rows the
+  caller may read, from any starting cursor, and a total that counts other rows is left out
+  (ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item).
 - **The server stamps trust fields.** Provenance and server-owned fields (`sourceType`, `provider`,
   `triggeredBy`, detection timestamps) are set or clamped on the server, never taken from the
   client body. A server-owned task type guards every mutation: PATCH, `/close`, bulk cancel and
@@ -177,8 +285,8 @@ Run `python3 .github/scripts/check_pr_workflow_security.py` after workflow chang
 ### Failure handling
 
 - **A failure never becomes success, zero or empty.**
-  - Check returned statuses: `SystemRepository.createOrUpdate` returns a 500 `Response` instead of
-    throwing.
+  - Check returned statuses: `SystemRepository.createOrUpdate` returned a 500 `Response` instead
+    of throwing.
   - Validate the JSON shape instead of trusting `JsonNode.asLong()` defaults: a missing `hits.total`
     was reported as 0.
   - A failed or unknown read is not "nothing exists": `{}`, `set()` or `undefined` read downstream as
@@ -244,10 +352,8 @@ Run `python3 .github/scripts/check_pr_workflow_security.py` after workflow chang
   - Persisted workflow and job fields stay readable by the previous server version during a rolling
     upgrade.
 - **Background jobs.** A new `jobType` joins every list that enumerates its siblings: the
-  `markStaleRunningJobsFailed` reaper, the memory-job capacity check, `JobDAO` and Collate's own
-  copy of `backgroundJob.json` (a missing constant throws `NoSuchFieldError`, an `Error` that kills
-  the background-job poller). Long or LLM-bound job types get a per-type cap on
-  `GenericBackgroundWorker`.
+  `markStaleRunningJobsFailed` reaper, the memory-job capacity check and `JobDAO`. Long or LLM-bound
+  job types get a per-type cap on `GenericBackgroundWorker`.
 - **Bounded caches** (AGENTS.md), and the cap must not change behavior. If the cache is a working set
   read after it is filled (page cursors, per-schema remarks), a miss after eviction refetches
   instead of silently losing data. Bound the total retained items, not just the keys, and cache
@@ -265,6 +371,15 @@ Run `python3 .github/scripts/check_pr_workflow_security.py` after workflow chang
   - Nested `children` mapped `enabled: false` cannot be queried; select the holder documents by
     `_id`.
   - Compare ids case-insensitively: legacy documents may hold uppercase UUIDs.
+  - An update- or delete-by-query with `conflicts=proceed` whose outcome matters treats
+    `version_conflicts` and a cancelled task as incomplete, and retries or reports it: a skipped
+    document may have kept its old value. Treating only `failures` or a task error as a failure
+    leaves it stale.
+  - A retry of such a write is built from the source entity as it is when the retry is sent, not
+    from the value queued with the failure, and checks afterwards that the source did not change
+    meanwhile; otherwise it can write an older value over a newer one.
+  - Two update-by-queries over the same documents submitted together conflict with each other;
+    send one, or let a script leave a document it would not change as a `noop`.
 - **Field changes need an upgrade-window plan.**
   - Documents written before the upgrade must still deserialize until the reindex finishes
     (`SEARCH_FIELDS_EXCLUDE`).
@@ -288,6 +403,11 @@ Run `python3 .github/scripts/check_pr_workflow_security.py` after workflow chang
 repeatedly add the following.
 
 - **Java migrations** (`migration/utils/vNNN`):
+  - Carry their own logic: rows and SQL through the `Handle`, using only the classes
+    `MigrationArchitectureTest` allows, not `CollectionDAO`, repositories, `Entity` lookups or
+    generated classes, which keep changing after the step ships. An unavoidable call is a named
+    exception in that test.
+    ADR:2026-11-11-a-data-migration-carries-its-own-logic
   - Compute a fixed point that is safe to re-run, never a subtractive delta.
   - Guard on the current shape, so an admin-customized row is left alone.
   - Let unexpected failures propagate. A migration that logs and returns is recorded as applied in
@@ -295,11 +415,14 @@ repeatedly add the following.
   - Skip work already done. Data migrations re-run whenever `MigrationCodeFingerprint` changes.
   - Normalize legacy `null` values.
   - Rewrite the `entity_extension` `<entity>.version.*` snapshots as well as the live row.
-  - Remove the deployed pipelines of an entity type the migration removes.
+  - Remove the deployed pipelines of an entity type the migration removes. This needs the pipeline
+    service, so the step is a named exception.
+    ADR:2026-10-13-a-removed-connector-is-retired-in-the-first-data-migration-step
 - **SQL.**
   - Never edit a statement that already ran; statements are tracked by a hash of their text.
-    Appending a statement to the newest folder of the release in progress is fine:
-    `MigrationWorkflow` reprocesses it.
+    Appending a statement to the newest folder of the release in progress is fine while that
+    release has not shipped: `MigrationWorkflow` reprocesses it. A shipped folder never changes,
+    because a database that ran a later version of the same line never reads it again.
   - Size FQN-hash key columns like `entity_extension` (`VARCHAR(512)`).
   - Replace MySQL `INSERT IGNORE`, which turns truncation into a warning, with
     `ON DUPLICATE KEY UPDATE`.
@@ -333,7 +456,12 @@ row than on many: an `EXISTS` over `JSON_TABLE` in a MySQL `UPDATE` matched zero
   one cannot serve. The same for a copied component with a tweaked body (`FooV2`, `FooNew`): the fix
   is a prop/variant on the original, or a core-component extension. Name the existing component in
   the finding. A sanctioned migration's successor is done only when the old variant's importer count
-  is zero and the file is deleted.
+  is zero and the file is deleted. A copy that only swaps one API call or id is the same finding:
+  the fix is a callback prop on the original.
+- **No pass-through wrapper around a core component.** A local `FooHeader`/`FooToggle` that only
+  forwards props to `PageLayout.PageHeader`/`Toggle`/`ButtonGroup` is a finding: use the core
+  component at the call site. When core lacks a prop the call site needs, add it to core in
+  its own PR instead of composing a workaround.
 - **No new page scaffold.** New pages use the ui-core `PageLayout`
   (`PageLayoutV1` only when editing an existing legacy page) with `PageLayout.Header`/`.PageHeader` +
   `HeaderBreadcrumb` + ui-core `Tabs` (`.claude/rules/page-structure.md`). A new shell/header/tab
@@ -428,7 +556,7 @@ Before renaming or removing any of the following, search `openmetadata-collate` 
 - an enum constant in a schema Collate copies;
 - a dependency major.
 
-Then ship a companion Collate PR, or keep a deprecated overload or no-op. `maven-collate-ci` breaks
+Then ship a companion Collate PR, or keep a deprecated overload or no-op. `Collate CI` breaks
 whichever repo merges first, and Collate's strict `tsc` fails on the next submodule bump. Provider
 rules stay behind their SPI, not keyed on a Collate provider in OSS core. A method whose only
 callers are in Collate says so in one line, so nobody deletes it as unused.
@@ -439,26 +567,56 @@ These go red on the PR. Update them in the same change:
 
 - a new `Relationship` enum value → `EnumBackwardCompatibilityTest` (the ordinal is stored);
 - a new entity-schema field → its `om:` predicate in
-  `openmetadata-spec/src/main/resources/rdf/ontology/openmetadata.ttl` (`RdfOntologyContractTest`);
+  `openmetadata-spec/src/main/resources/rdf/ontology/openmetadata.ttl`
+  (`RdfOntologyContractTest`, `RdfOntologyDescriptionContractTest`);
 - a new v2xx data-migration step → the `mockStatic` list in `IngestionPipelineMigrationEntryPointTest`;
 - a changed Pydantic model or base-class annotation → basedpyright, where any new violation in any
   file fails.
 
 ## Tests
 
+### Tests in this PR
+
+Read the PR's Test plan first. Then fill this table in the review summary, one row per test the PR
+adds, changes or deletes:
+
+| Test | Kind | Package | Behaviour it proves | Verdict |
+
+Verdict is one of: keep; wrong kind (E2, `.claude/rules/java-tests.md`); wrong package (R8, I9,
+`.claude/rules/java-it.md`); duplicate of <test> (E5); cannot fail (E4); drop (name the rule); a
+changed behaviour with no test (E11).
+
+Severity:
+- 🔴 A changed behaviour with no test; a test that cannot fail; a test whose only assertion is a
+  mock call (E4).
+- 🔴 Production code changed only so a test can reach it (U5): a member widened to protected or
+  public, `@VisibleForTesting` on anything but a package-private member, or a member, parameter,
+  flag or branch that only tests use.
+- 🔴 An IT that changes or asserts on state it did not create (R3, R4; I1, I2), or a new serial
+  class whose subject is not server-wide or whose Javadoc does not say why (I5).
+- 🔴 A test of the wrong kind in the merge-queue lanes (a benchmark, a test that needs no server);
+  a lane or kind tag on a method; an IT taken out of the merge queue because it is slow (R1, I10).
+- 🔴 A new test that matches a playbook pattern P1 to P17 (`openmetadata-integration-tests/IT_PLAYBOOK.md`,
+  section 3), unless an interim rule allows its shape (E3, I5, I10, R2a, R2b, R2c).
+- 🟡 Over-testing (E1, E3, E5): name the test to drop or merge.
+- 🟡 Logic in a test or an unclear failure message (E8), including an unnamed wait (I7); large data
+  without a reason (E10); a parameterized case with no name for its case, or a one-case
+  `@ParameterizedTest` (E12).
+
 ### Which change needs which test
 
 | Change | The test that must exist |
 |---|---|
-| A new or changed endpoint, query param or payload | An IT in `openmetadata-integration-tests/` asserting the exact status and body, including the 403 path and paging |
+| A new or changed endpoint, query param or payload | An IT for each behaviour the change adds or alters, asserting the exact status and body. Create, get, patch, delete, list, paging, fields and 403 come from the conformance check (E3); until it exists, from `BaseEntityIT` |
 | A governance, authorization or write-path fix | A regression IT that fails before the fix (null PATCH, omitted PUT field, bulk, inherited fields) |
 | A security bypass, or a new read path that must mask | A REST and MCP regression for a reader who can view the entity but not the PII |
 | A workflow node or trigger change | An IT that runs the real Flowable process; unit tests cannot prove the call-activity output mapping |
-| A SQL migration, collation or index change | Testcontainers on MySQL **and** Postgres, with legacy rows, version snapshots and a no-op second run |
+| A SQL migration, collation or index change | An IT whose `@World` declares a starting schema, run on the MySQL and Postgres profiles, with legacy rows and a no-op second run. Until `@World` exists: an IT placed and laned as `.claude/rules/java-it.md` I9 and I10 say, on both profiles, with legacy rows and a no-op second run |
 | A search field, mapping or refresh change | An IT on a real engine, including documents written in the old shape |
 | A switch or mapping that gains a value | A case in the existing table-driven test |
-| A UI flow, or a fix to the classic page and its AI-mode twin | A Playwright spec for each surface, asserting the result rather than the request |
-| A component branch, hook or payload builder | Jest asserting the payload or the rendered outcome, not a mock call |
+| A page's behaviour, or a fix to the classic page and its AI-mode twin | A browser test (`*.browser.test.tsx`) for each surface, asserting what the user sees and the request the page sent |
+| A journey across features against a real server | A Playwright spec, asserting the result rather than the request |
+| A component branch, hook or payload builder | Jest asserting the payload or the rendered outcome, not a mock call. A new component file with a branch gets its own `X.test.tsx` |
 | A connector or DQ boundary | pytest at the boundary, plus a value just past it |
 | A bug fix | A test that fails on `main`. Say so in the PR |
 
@@ -493,12 +651,18 @@ Ask which assertion goes red if the fix is reverted. The shapes seen in this win
 
 - **Shared state.**
   - Mutating a shared `@BeforeAll` fixture that another method asserts on, in a concurrently run IT
-    class.
+    class (I11), or data one parameterized case shares with another (E12).
   - PATCHing the shared `admin` user's roles while other specs run.
   - Deleting fixtures you did not create (KPIs, tags).
   - Comparing counts against totals that other workers change.
-  - An IT that touches process-global state needs `@Isolated` or a shared `@ResourceLock`;
-    `@Execution(SAME_THREAD)` serializes only within the class.
+  - Changing, or asserting on, state the test did not create. An IT creates its own data under its
+    `TestNamespace` and filters every list, search, count and event check to that data. A new
+    `@Isolated`, GLOBAL `@ResourceLock` or `@Tag(TestLane.SERIAL)` makes the whole suite wait. It is
+    a 🔴 finding unless the class's subject is server-wide (`.claude/rules/java-it.md`, I5) and its
+    Javadoc names the shared state and why it cannot be scoped. A resource that a few
+    known classes share takes a named `@ResourceLock` from `SharedResourceLocks`, on every class
+    that writes it (READ_WRITE) or reads it (READ). `@Execution(SAME_THREAD)` serializes only
+    within the class.
 - **Construction and cleanup.** Create entities in `beforeAll`, not at module scope (a 409 on
   retry). Register cleanup before the fallible create, in a `finally`. A `beforeAll` runs once per
   worker group, not once per file.
@@ -510,6 +674,8 @@ Ask which assertion goes red if the fix is reverted. The shapes seen in this win
   - Never re-click a toggle inside a retry; check `aria-expanded` on the real trigger.
   - Sleeps in disguise (`awaitQuietly` on a latch nobody counts down) are still sleeps.
   - An exception inside `Awaitility.untilAsserted` aborts the poll on the first attempt.
+  - A Java wait without an alias, a literal timeout, or a `during(...)` window that does not prove
+    an absence (I7).
 - **Eventual consistency.** Wait for every fixture you assert on to be indexed, not just the last
   one. Filter polls by your own FQN instead of relying on default page limits. A refetch that
   races a 202 background delete reads stale data.
@@ -522,7 +688,8 @@ Ask which assertion goes red if the fix is reverted. The shapes seen in this win
 
 ### A green check must have run the change
 
-PR CI runs Java unit tests only. The ITs and Playwright run in the merge queue, so run them with
+PR CI runs Java unit tests, Jest and the browser tests it selects by impact. The ITs and Playwright
+run in the merge queue, so run them with
 `make java_affected_run` and `make playwright_affected_run`. Also check:
 
 - that `skip-pr-checks` did not skip the job, nor a fork or Dependabot origin (those PRs skip the jobs that
@@ -641,11 +808,10 @@ Anything below is enforced by CI, or authors rejected it repeatedly in this wind
 - **Java micro-style quoted from [`java.md`](.claude/rules/java.md) without a defect**: fully qualified names, `final` on
   locals, method or class length, utility classes not `final`, literals in test assertions. These
   had zero acceptances across 18 bot threads. Authors still follow `java.md` while writing; a
-  reviewer does not post a finding for it. `java.md` says to *prefer* one successful return:
-  flat validation guards and throws are fine, so "use one trailing return" is not a finding. Size
+  reviewer does not post a finding for it. The one exception is the return rule
+  (ADR:2026-11-20-a-method-returns-once): a new or changed production method with more than one
+  `return`, or a `return` that is not its last statement, is a 🟡 finding. Throws are fine. Size
   rules target production code, not tests or verbatim backports.
-- **`@Isolated` or `@Execution(SAME_THREAD)`** on an IT that touches process-global state. That is a
-  supported group (74 IT files use it), not a breach of the concurrent-IT rule.
 - **Icon imports**, except a net-new import of a glyph that `@openmetadata/ui-core-components/icons`
   already exports. Never flag service logos routed through `ServiceIconUtils.ts`.
 - **Backports byte-identical to `main`.** Review only whether the backport builds and behaves on the
@@ -658,6 +824,11 @@ Anything below is enforced by CI, or authors rejected it repeatedly in this wind
 - **i18n on Storybook stories**, loanwords, and non-user-facing identifiers.
 - **Speculation**: "worth confirming", "consider whether…" or "why X?" with no failure path; design
   intent the author already stated; product or information-architecture preferences.
+- **Trade-offs already settled** before this PR — in a record on the base branch, or a deliberate
+  house convention. Re-open one only with new evidence. A settlement that lives only in a PR thread
+  is not in the tree: raise it once as a "Decision records" omission instead. A record or PR
+  description this PR *adds* is the author's proposal, not a settlement: step 5 checks whether its
+  reasoning holds, and if it does, the trade-off is not raised.
 - **Review boilerplate**: no "Pull request overview", no per-file summary table, no reviewed-file
   count.
 

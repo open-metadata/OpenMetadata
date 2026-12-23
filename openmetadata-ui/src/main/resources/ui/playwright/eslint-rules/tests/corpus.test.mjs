@@ -44,8 +44,9 @@ test('the suppressions baseline matches its recorded state exactly', () => {
   // Known gap: counts are per file+rule, so swapping one violation for another
   // of the same rule in the same file stays invisible here.
   const EXPECTED = {
-    'om-playwright/justified-rule-disable': 10,
-    'om-playwright/no-blanket-test-slow': 1,
+    // Deleting the Governance tests migrated to browser tests that change nothing
+    // removes the Domains.spec.ts whitespace check's disable, 1 more.
+    'om-playwright/justified-rule-disable': 2,
     // The merged fixes target named elements in replyAnnouncement,
     // DomainFilterQueryFilter, ActivityFeed, and SearchExport; the core
     // Popover/Dropdown migration also removed a positional locator.
@@ -75,10 +76,27 @@ test('the suppressions baseline matches its recorded state exactly', () => {
     // DomainIsolationIT removes one more, and deleting the unused antd
     // reply-announcement helper removes two more. Moving Ontology Studio to
     // Collate drops the navigation spec's Studio sidebar check, one more.
-    'om-playwright/no-positional-locator': 529,
+    // The incident spec targets the resolution editor by its accessible name.
+    // Deleting the Pagination and DataProductDomainMigration tests migrated to
+    // browser tests and Java ITs removes ten more. Picking the test type
+    // through selectTestType in the DataContracts, AddTestCaseNewFlow,
+    // Dimensionality, TableLevelTests and TestSuiteMultiPipeline specs removes
+    // five more. The task workflow helper targets the transition comment by
+    // its accessible name, one more. Deleting the tests migrated to Java ITs only
+    // migrated to browser tests and Java ITs removes 1 more.
+    // Deleting the migrated Search, Explore, Permissions and SSO tests removes
+    // 6 more.
+    // Deleting the Glossary, Domain and Data Product tests migrated to browser tests and Java ITs (Waves 1, 1b, 2a, 2b) removes 39 more.
+    // Deleting the Persona and Workflow tests migrated to browser tests and Java ITs (Wave 2e) removes 18 more.
+    // Deleting the Task, Activity Feed and Announcement tests migrated to browser tests and Java ITs (Wave 2d) removes 24 more.
+    // Deleting the Tag, Classification, Data Contract, Policy and Custom Property tests migrated to browser tests and Java ITs (Wave 2c) removes 11 more.
+    // Deleting the Platform UI activity, lineage and settings tests migrated to browser tests and Java ITs removes 25 more.
+    // Deleting the Platform UI entity, column, logs and editor tests migrated to browser tests and Java ITs (round 2) removes 16 more.
+    // Bringing back the Policies write tests (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright) restores its 8.
+    'om-playwright/no-positional-locator': 292,
     'om-playwright/require-assertion-per-test': 1,
     'playwright/no-skipped-test': 1,
-    'playwright/no-wait-for-selector': 14,
+    'playwright/no-wait-for-selector': 9,
   };
 
   assert.deepStrictEqual(

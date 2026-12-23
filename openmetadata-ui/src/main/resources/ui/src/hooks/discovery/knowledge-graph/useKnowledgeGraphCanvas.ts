@@ -43,6 +43,7 @@ import {
   computeAppearance,
   configureParallelEdges,
   fitViewport,
+  focusNodeCard,
   focusPendingNode,
   getWorldRings,
   matchesSelection,
@@ -199,13 +200,7 @@ export const useKnowledgeGraphCanvas = (
       if (graph && drawn.current && !graph.destroyed) {
         void graph
           .focusElement(id, false)
-          .then(() => {
-            containerNodeRef.current
-              ?.querySelector<HTMLButtonElement>(
-                `[data-node-id="${CSS.escape(id)}"]`
-              )
-              ?.focus({ preventScroll: true });
-          })
+          .then(() => focusNodeCard(containerNodeRef.current, id))
           .catch(setErrorState);
       }
     },

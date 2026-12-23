@@ -81,6 +81,36 @@ public interface OntologyReleaseDAO extends EntityDAO<OntologyRelease> {
       @Bind("memberKind") String memberKind,
       @BindList("memberIds") List<String> memberIds);
 
+  /**
+   * The members among {@code memberIds} of the active release of a live ontology: the definitions
+   * its serving graph describes (ADR:2026-10-15-fuseki-holds-only-the-active-ontology-release).
+   */
+  @SqlQuery(
+      "SELECT m.* FROM ontology_release_member m "
+          + "JOIN ontology_state s ON s.activeReleaseId = m.releaseId "
+          + "JOIN ontology_entity o ON o.id = s.ontologyId "
+          + "WHERE m.memberKind = :memberKind AND m.memberId IN (<memberIds>) "
+          + "AND (o.deleted IS NULL OR o.deleted = FALSE)")
+  @RegisterRowMapper(MemberMapper.class)
+  List<OntologyReleaseMember> listActiveMembers(
+      @Bind("memberKind") String memberKind, @BindList("memberIds") List<String> memberIds);
+
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT m.* FROM ontology_release_member m JOIN ontology_release_entity r ON r.id = m.releaseId "
+              + "WHERE m.releaseId = :releaseId AND r.sealedAt IS NOT NULL AND m.memberKind = 'CONCEPT' "
+              + "AND JSON_UNQUOTE(JSON_EXTRACT(m.payload, '$.iri')) COLLATE utf8mb4_bin IN (<iris>)",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT m.* FROM ontology_release_member m JOIN ontology_release_entity r ON r.id = m.releaseId "
+              + "WHERE m.releaseId = :releaseId AND r.sealedAt IS NOT NULL AND m.memberKind = 'CONCEPT' "
+              + "AND m.payload::jsonb ->> 'iri' IN (<iris>)",
+      connectionType = POSTGRES)
+  @RegisterRowMapper(MemberMapper.class)
+  List<OntologyReleaseMember> listConceptsByIri(
+      @BindUUID("releaseId") UUID releaseId, @BindList("iris") List<String> iris);
+
   /** Versions of the non-deleted working definitions that {@code ownerColumn} ties to an ontology. */
   @ConnectionAwareSqlQuery(
       value =
@@ -150,6 +180,19 @@ public interface OntologyReleaseDAO extends EntityDAO<OntologyRelease> {
       "SELECT json FROM ontology_release_event WHERE releaseId = :releaseId "
           + "AND eventType = 'ACTIVATED' ORDER BY createdAt, id LIMIT 1")
   String findActivation(@BindUUID("releaseId") UUID releaseId);
+
+  /**
+   * Highest release revision of this ontology that has ever entered review. A withdrawn
+   * replacement still leaves its {@code REVIEW_REQUESTED} event, so an older reviewed release
+   * cannot be published afterward.
+   */
+  @SqlQuery(
+      "SELECT COALESCE(MAX(r.releaseRevision), 0) FROM ontology_release_entity r "
+          + "WHERE r.ontologyId = :ontologyId AND (r.deleted IS NULL OR r.deleted = false) "
+          + "AND r.id IN ("
+          + "SELECT releaseId FROM ontology_release_event "
+          + "WHERE ontologyId = :ontologyId AND eventType = 'REVIEW_REQUESTED')")
+  long latestReviewedRevision(@BindUUID("ontologyId") UUID ontologyId);
 
   @Override
   default String getTableName() {

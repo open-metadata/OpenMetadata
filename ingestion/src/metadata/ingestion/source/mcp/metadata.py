@@ -58,6 +58,7 @@ from metadata.ingestion.source.mcp.connection import McpConnectionManager
 from metadata.utils.filters import filter_by_server
 from metadata.utils.helpers import retry_with_docker_host
 from metadata.utils.logger import ingestion_logger
+from metadata.utils.service_connection import SERVER_PASSWORD_MASK
 
 if TYPE_CHECKING:
     from metadata.ingestion.connections.connection import BaseConnection
@@ -268,11 +269,13 @@ class McpSource(Source):
 
         server_type = infer_server_type(server.name)
 
+        # The server stores these masked and never uses them, so the values stay on this host.
+        # ADR:2026-12-15-an-mcp-servers-connection-is-stored-masked
         connection_config = ConnectionConfig(
             command=server.command,
-            args=server.args,
-            env=server.env,
-            url=server.url,
+            args=[SERVER_PASSWORD_MASK for _ in server.args] if server.args else server.args,
+            env=dict.fromkeys(server.env, SERVER_PASSWORD_MASK) if server.env else server.env,
+            url=SERVER_PASSWORD_MASK if server.url else server.url,
         )
 
         capabilities = None
@@ -291,9 +294,11 @@ class McpSource(Source):
                 serverVersion=server.server_info.get("version"),
             )
 
-        tools = self._convert_tools(server.tools) if server.tools else None
-        resources = self._convert_resources(server.resources) if server.resources else None
-        prompts = self._convert_prompts(server.prompts) if server.prompts else None
+        tools = self._convert_tools(server.tools) if server.tools or "tools" in server.listed else None
+        resources = (
+            self._convert_resources(server.resources) if server.resources or "resources" in server.listed else None
+        )
+        prompts = self._convert_prompts(server.prompts) if server.prompts or "prompts" in server.listed else None
 
         description = f"MCP server: {server.name}"
         if error:

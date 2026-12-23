@@ -7,11 +7,19 @@
   "javaType": "org.openmetadata.schema.api.security.jwt.JWTTokenConfiguration",
   "properties": {
     "rsapublicKeyFilePath": {
-      "description": "RSA Public Key File Path",
+      "description": "Public Key File Path (X.509 DER; supports RSA and ML-DSA keys)",
       "type": "string"
     },
     "rsaprivateKeyFilePath": {
-      "description": "RSA Private Key File Path",
+      "description": "Private Key File Path (PKCS#8 DER; supports RSA and ML-DSA keys)",
+      "type": "string"
+    },
+    "publicKeyFilePath": {
+      "description": "Algorithm-neutral alias for Public Key File Path (X.509 DER; supports RSA and ML-DSA keys). Takes precedence over rsapublicKeyFilePath when set.",
+      "type": "string"
+    },
+    "privateKeyFilePath": {
+      "description": "Algorithm-neutral alias for Private Key File Path (PKCS#8 DER; supports RSA and ML-DSA keys). Takes precedence over rsaprivateKeyFilePath when set.",
       "type": "string"
     },
     "jwtissuer": {

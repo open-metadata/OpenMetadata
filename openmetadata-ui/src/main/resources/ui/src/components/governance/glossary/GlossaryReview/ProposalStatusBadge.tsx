@@ -10,13 +10,18 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box } from '@openmetadata/ui-core-components';
-import classNames from 'classnames';
+import {
+  BadgeWithDot,
+  Box,
+  Typography,
+  UserBadge,
+} from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { MemoryDerivation } from '../../../../generated/entity/context/memoryDerivation';
 import { getShortRelativeTime } from '../../../../utils/date-time/DateTimeUtils';
 import { ProposalSource } from '../../../../utils/GlossaryReview/GlossaryReview.types';
 import { getConfidencePercent } from '../../../../utils/GlossaryReview/GlossaryReview.utils';
+import { Transi18next } from '../../../../utils/i18next/LocalUtil';
 
 export interface ProposalStatusBadgeProps {
   source: ProposalSource;
@@ -26,7 +31,7 @@ export interface ProposalStatusBadgeProps {
   derivation?: MemoryDerivation;
 }
 
-/** The status of a term awaiting review: who proposed it, and how sure an agent was. */
+/** The status of a term awaiting review: who proposed it, when, and how sure an agent was. */
 const ProposalStatusBadge = ({
   source,
   author,
@@ -36,33 +41,57 @@ const ProposalStatusBadge = ({
   const { t } = useTranslation();
   const isAi = source === 'ai';
   const confidence = getConfidencePercent(derivation);
-  const note = [
-    confidence === undefined
-      ? undefined
-      : t('label.percent-confidence', { percent: confidence }),
-    getShortRelativeTime(updatedAt),
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const relativeTime = getShortRelativeTime(updatedAt);
 
   return (
+    // One line: only the proposer's name shrinks (with an ellipsis) when the column runs short.
     <Box
-      align="start"
+      align="center"
+      className="tw:min-w-0"
       data-testid="proposal-status-badge"
-      direction="col"
-      gap={1}>
-      <span
-        className={classNames(
-          'tw:inline-flex tw:items-center tw:rounded-md tw:border tw:border-dashed tw:px-2 tw:py-0.5 tw:text-xs tw:font-medium',
-          isAi
-            ? 'tw:border-utility-purple-300 tw:bg-utility-purple-50 tw:text-utility-purple-700'
-            : 'tw:border-utility-warning-300 tw:bg-utility-warning-50 tw:text-utility-warning-700'
-        )}>
-        {isAi
-          ? t('label.proposed-by-ai')
-          : t('label.proposed-by-name', { name: author })}
-      </span>
-      {note && <span className="tw:text-xs tw:text-tertiary">{note}</span>}
+      gap={2}>
+      {/* One key carries the whole phrase so each locale orders status and proposer itself. */}
+      <Typography
+        className="tw:flex tw:min-w-0 tw:items-center tw:gap-2 tw:whitespace-nowrap"
+        color="secondary"
+        size="text-xs">
+        <Transi18next
+          i18nKey="label.proposed-by-proposer"
+          renderElement={[
+            <BadgeWithDot color="warning" key="status" size="sm" type="color">
+              {null}
+            </BadgeWithDot>,
+            // The whole cell already opens the workflow history on hover.
+            <UserBadge
+              className="tw:min-w-0"
+              data-testid={isAi ? 'proposer-agent' : 'proposer-person'}
+              interactive={false}
+              key="proposer"
+              name={
+                isAi
+                  ? derivation?.evidence?.agent || t('label.ai-agent')
+                  : author || t('label.unknown')
+              }
+              variant={isAi ? 'agent' : 'person'}
+            />,
+          ]}
+        />
+      </Typography>
+      {(confidence !== undefined || relativeTime) && (
+        <Typography
+          className="tw:shrink-0 tw:whitespace-nowrap"
+          color="secondary"
+          size="text-xs">
+          {[
+            confidence === undefined
+              ? undefined
+              : t('label.percent-confidence', { percent: confidence }),
+            relativeTime,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </Typography>
+      )}
     </Box>
   );
 };

@@ -14,6 +14,7 @@ import { DOMAIN_TAGS } from '../../../constant/config';
 import { DatabaseServiceClass } from '../../../support/entity/service/DatabaseServiceClass';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test } from '../../../support/fixtures/base';
+import { settleAll } from '../../../utils/apiResponse';
 import { clickCodeEditor } from '../../../utils/codeEditor';
 import {
   createNewPage,
@@ -84,6 +85,20 @@ test.describe(
       const { apiContext, afterAction } = await createNewPage(browser);
       await table.create(apiContext);
       await afterAction();
+    });
+
+    test.afterAll(async ({ browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      try {
+        // Only `Table Difference` creates table1 and table2.
+        await settleAll(
+          [table, table1, table2]
+            .filter((item) => item?.entityResponseData?.id)
+            .map((item) => item.delete(apiContext))
+        );
+      } finally {
+        await afterAction();
+      }
     });
 
     /**
@@ -589,20 +604,12 @@ test.describe(
           .locator('input')
           .fill(testCase.name);
 
-        await page.click('[id="root\\/testType"]');
-        await page.fill(
-          '[id="root\\/testType"]',
-          'Compare 2 tables for differences'
-        );
-
+        // The table2 param field mounts once the type is picked and loads its
+        // table list, so register the wait before the pick.
         const tableListSearchResponse = page.waitForResponse(
           `/api/v1/search/query?q=*index=table*`
         );
-        await page
-          .getByRole('option')
-          .filter({ hasText: 'Compare 2 tables for differences' })
-          .first()
-          .click();
+        await selectTestType(page, 'Compare 2 tables for differences');
         await tableListSearchResponse;
 
         const table2KeyColumnsInput = page.locator(
@@ -621,13 +628,12 @@ test.describe(
         await tableSearchResponse;
         await page.waitForLoadState('domcontentloaded');
 
-        const table2Option = page
-          .getByRole('option')
-          .filter({
-            hasText: table2.entityResponseData?.['fullyQualifiedName'] ?? '',
-          })
-
-          .first();
+        const table2Option = page.getByRole('option').filter({
+          has: page.getByText(
+            table2.entityResponseData?.['fullyQualifiedName'] ?? '',
+            { exact: true }
+          ),
+        });
 
         await expect(table2Option).toBeVisible();
 

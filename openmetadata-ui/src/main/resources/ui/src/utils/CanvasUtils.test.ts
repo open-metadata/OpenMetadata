@@ -400,6 +400,26 @@ describe('CanvasUtils', () => {
         expect(result?.targetX).toBe(500);
       });
 
+      it('ends a column edge inside one node on the right side of its target column', () => {
+        const edge = createMockEdge('edge1', 'node1', 'node1', true);
+        edge.sourceHandle = 'col1';
+        edge.targetHandle = 'col2';
+
+        const node = createNodeWithFlattenColumns('node1', 5);
+        node.position = { x: 100, y: 0 };
+
+        const result = getEdgeCoordinates(
+          edge,
+          node,
+          node,
+          new Map([['node1', ['col1', 'col2']]])
+        );
+
+        expect(result?.sourceX).toBe(500);
+        expect(result?.targetX).toBe(500);
+        expect(result?.targetY).toBeGreaterThan(result?.sourceY ?? 0);
+      });
+
       it('falls back to entity lineage when columnsInCurrentPages not provided', () => {
         const edge = createMockEdge('edge1', 'node1', 'node2', true);
         const sourceNode = createMockNode('node1', 5);
@@ -848,7 +868,6 @@ describe('CanvasUtils', () => {
       source: string,
       target: string,
       isColumnLineage = false
-      // eslint-disable-next-line sonarjs/no-identical-functions -- test helper; identical shape is coincidental
     ): Edge => ({
       id,
       source,
