@@ -35,34 +35,42 @@ const HEARTBEAT_MS = 50;
 // long.
 const MAX_MAIN_THREAD_GAP_MS = scaled(5_000);
 
-interface ElkWorkerRecord {
-  url: string;
-  answers: number;
-  failed: boolean;
-}
-
-const recordElkWorkers = () => {
-  const records: ElkWorkerRecord[] = [];
-  const NativeWorker = window.Worker;
-
-  class RecordingWorker extends NativeWorker {
-    constructor(url: string | URL, options?: WorkerOptions) {
-      super(url, options);
-      const record = { url: String(url), answers: 0, failed: false };
-      if (record.url.includes('ELKLayout.worker')) {
-        records.push(record);
+/**
+ * Counts the ELK layout requests sent to a real Web Worker and that worker's
+ * answers. Test files share one page, so the worker may already exist when a
+ * test starts; patching the prototype sees it either way. elkjs's in-thread
+ * fallback is not a Worker, so it never counts.
+ */
+const recordWorkerLayouts = () => {
+  const record = { sent: 0, answers: 0, failed: false };
+  const watched = new WeakSet<Worker>();
+  const postMessage = Worker.prototype.postMessage;
+  vi.spyOn(Worker.prototype, 'postMessage').mockImplementation(function (
+    this: Worker,
+    message: unknown,
+    ...rest: [StructuredSerializeOptions?]
+  ) {
+    const isLayout =
+      typeof message === 'object' &&
+      message !== null &&
+      'cmd' in message &&
+      message.cmd === 'layout';
+    if (isLayout) {
+      record.sent += 1;
+      if (!watched.has(this)) {
+        watched.add(this);
+        this.addEventListener('message', () => {
+          record.answers += 1;
+        });
+        this.addEventListener('error', () => {
+          record.failed = true;
+        });
       }
-      this.addEventListener('message', () => {
-        record.answers += 1;
-      });
-      this.addEventListener('error', () => {
-        record.failed = true;
-      });
     }
-  }
-  vi.stubGlobal('Worker', RecordingWorker);
+    postMessage.call(this, message, ...rest);
+  });
 
-  return records;
+  return record;
 };
 
 const tableRef = (fqn: string) => ({
@@ -138,14 +146,14 @@ let stopHeartbeat = () => undefined as void;
 
 afterEach(() => {
   stopHeartbeat();
-  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('Lineage graph layout under stress', () => {
   test(
     'runs ELK in a Web Worker',
     async () => {
-      const elkWorkers = recordElkWorkers();
+      const workerLayouts = recordWorkerLayouts();
       const upstream = lineageTable(1, 'worker_upstream');
       const downstream = lineageTable(2, 'worker_downstream');
       serveLineage({
@@ -163,11 +171,10 @@ describe('Lineage graph layout under stress', () => {
           .toBeVisible();
       }
 
-      // One worker for the page, which loaded and answered at least the
-      // algorithm registration and a layout.
-      expect(elkWorkers).toHaveLength(1);
-      expect(elkWorkers[0].failed).toBe(false);
-      expect(elkWorkers[0].answers).toBeGreaterThanOrEqual(2);
+      // The drawn layout came from the worker: it was asked and it answered.
+      expect(workerLayouts.sent).toBeGreaterThanOrEqual(1);
+      await expect.poll(() => workerLayouts.answers).toBeGreaterThanOrEqual(1);
+      expect(workerLayouts.failed).toBe(false);
     },
     scaled(120_000)
   );
