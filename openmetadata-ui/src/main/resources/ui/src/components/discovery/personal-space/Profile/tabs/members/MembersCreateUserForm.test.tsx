@@ -222,6 +222,22 @@ describe('MembersCreateUserForm', () => {
     }
   });
 
+  it('loads roles as a user form opens, but not for an admin, which has no roles field', async () => {
+    (searchRoles as jest.Mock).mockClear();
+    renderWithQueryClient(
+      <MembersCreateUserForm isAdmin onNavigate={jest.fn()} />
+    );
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+
+    expect(searchRoles).not.toHaveBeenCalled();
+
+    renderWithQueryClient(<MembersCreateUserForm onNavigate={jest.fn()} />);
+
+    await waitFor(() => expect(searchRoles).toHaveBeenCalledWith('', 50));
+  });
+
   it('searches roles on the server, showing loading instead of the previous roles', async () => {
     let answerSearch: () => void = () => undefined;
     (searchRoles as jest.Mock).mockImplementation((query: string) =>

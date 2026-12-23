@@ -145,7 +145,7 @@ const MembersCreateUserForm: React.FC<MembersCreateUserFormProps> = ({
   );
 
   const [teamItems, setTeamItems] = useState<SelectItemType[]>([]);
-  const rolePicker = useRoleSearch();
+  const rolePicker = useRoleSearch(!isAdmin);
   const roleItems = useMemo(
     () =>
       rolePicker.options.map((role) => ({

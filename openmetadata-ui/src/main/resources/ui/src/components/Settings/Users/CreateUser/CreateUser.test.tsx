@@ -117,6 +117,12 @@ const propsValue: CreateUserProps = {
 };
 
 describe('Test CreateUser component', () => {
+  beforeEach(() => {
+    (useLocation as jest.Mock).mockReturnValue({
+      state: { isAdminPage: false },
+    });
+  });
+
   it('CreateUser component should render properly', async () => {
     const { container } = renderWithQueryClient(<CreateUser {...propsValue} />);
 
@@ -210,6 +216,9 @@ describe('Test CreateUser component', () => {
   });
 
   it('should submit the user payload built from the form', async () => {
+    (useLocation as jest.Mock).mockReturnValue({
+      state: { isAdminPage: true },
+    });
     const onSave = jest.fn();
     const { container } = renderWithQueryClient(
       <CreateUser {...propsValue} onSave={onSave} />
@@ -269,6 +278,21 @@ describe('Test CreateUser component', () => {
     await waitFor(() =>
       expect(searchRoles).toHaveBeenCalledWith('', expect.anything())
     );
+  });
+
+  it('does not load roles for the bot or add-admin forms, which have no roles field', async () => {
+    (searchRoles as jest.Mock).mockClear();
+    const bot = renderWithQueryClient(<CreateUser {...propsValue} forceBot />);
+    (useLocation as jest.Mock).mockReturnValue({
+      state: { isAdminPage: true },
+    });
+    renderWithQueryClient(<CreateUser {...propsValue} />);
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+
+    expect(bot.container).toBeInTheDocument();
+    expect(searchRoles).not.toHaveBeenCalled();
   });
 
   it('searches roles on the server, showing loading instead of the previous roles', async () => {
