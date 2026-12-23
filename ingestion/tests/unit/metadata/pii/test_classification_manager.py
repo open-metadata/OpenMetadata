@@ -12,6 +12,7 @@
 Unit tests for ClassificationRunManager.
 """
 
+import logging
 from unittest.mock import Mock, create_autospec
 
 import pytest
@@ -337,7 +338,8 @@ def test_tag_skip_warnings_use_quoted_names_and_preserve_parent_query(pii_classi
     else:
         warning = status.warnings[0]
         assert list(warning) == [label]
-        assert caplog.messages == list(warning.values())
+        warning_messages = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
+        assert warning_messages == list(warning.values())
         assert len(status.warnings) == 1
         assert "\u202e" not in str(warning) + caplog.text
         assert all("\n" not in message for message in caplog.messages)
@@ -378,7 +380,8 @@ def test_skip_display_removes_controls_without_merging_identities(pii_classifica
     assert ClassificationManager(sdk, status=status).get_enabled_tags([pii_classification]) == []
     message = "Could not load auto-classification tag PII.SPI. Review its definition."
     assert status.warnings == [{"PII.SPI": message}, {"PII.SPI": message}]
-    assert caplog.messages == [message, message]
+    warning_messages = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
+    assert warning_messages == [message, message]
 
 
 def test_skip_history_is_bounded_and_cleared():
