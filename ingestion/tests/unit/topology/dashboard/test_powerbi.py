@@ -2193,10 +2193,8 @@ class PowerBIUnitTest(TestCase):
             (
                 "Orders = let\n"
                 '  Source = Sql.Database("srv", "dw"),\n'
-                "  Orders = Value.NativeQuery(Source, "
-                '"SELECT * FROM dbo.orders WHERE d >= '
-                " & Text.From(StartDate) & "
-                '")\n'
+                '  Orders = Value.NativeQuery(Source, "SELECT * FROM dbo.orders WHERE d >= "'
+                ' & Text.From(StartDate) & " AND 1=1")\n'
                 "in\n"
                 "  Orders;\r\n"
             ),
@@ -2207,6 +2205,71 @@ class PowerBIUnitTest(TestCase):
             assert result[0]["database"] == "dw"
             assert result[0]["schema"] == "dbo"
             assert result[0]["table"] == "orders"
+
+    def test_parse_sql_source_connector_call_in_text_literal_is_not_a_call(self):
+        # A connector call named inside a text literal is not a call:
+        # it must not skew the single-call fallback for a renamed
+        # source step away from the one real connector call.
+        block = (
+            "Orders = let\n"
+            '  Note = "PostgreSQL.Database(""pg"", ""archive"")",\n'
+            '  Source = Sql.Database("srv", "dw"),\n'
+            '  T = Renamed{[Schema = "dbo", Item = "orders"]}[Data]\n'
+            "in\n"
+            "  T;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result == [{"database": "dw", "schema": "dbo", "table": "orders"}]
+
+        # A Query field nested in a sub-record is not the connector's
+        # query either
+        block = (
+            "Orders = let\n"
+            '  Source = Sql.Database("srv", "dw", [Options = [Query = "SELECT * FROM archive.orders"], '
+            'Query = "SELECT * FROM dbo.orders"])\n'
+            "in\n"
+            "  Source;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        assert result[0]["database"] == "dw"
+        assert result[0]["schema"] == "dbo"
+        assert result[0]["table"] == "orders"
+
+    def test_parse_sql_source_result_expression_containing_in(self):
+        # An ``in`` in the result expression is not the let/in
+        # separator: the reachable step still wins over an unused one.
+        block = (
+            "Orders = let\n"
+            '  Old = PostgreSQL.Database("pg", "archive"),\n'
+            '  OldT = Old{[Schema = "public", Item = "orders"]}[Data],\n'
+            '  Source = Sql.Database("srv", "dw"),\n'
+            '  T = Source{[Schema = "dbo", Item = "orders"]}[Data]\n'
+            "in\n"
+            '  Table.SelectRows(T, each [status] in {"a"});\r\n'
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result == [{"database": "dw", "schema": "dbo", "table": "orders"}]
+
+    def test_parse_sql_source_postgresql_mixed_quoted_and_unquoted_dotted_schema(self):
+        # Quoting is judged per reference: "sales.eu" is one schema in
+        # the connector database, while unquoted sales.eu names the
+        # sales catalog and eu schema, in the same query.
+        block = (
+            "Orders = let\n"
+            '  Source = PostgreSQL.Database("pghost", "dw"),\n'
+            '  Orders = Value.NativeQuery(Source, "SELECT * FROM ""sales.eu"".orders '
+            'JOIN sales.eu.customers ON 1=1")\n'
+            "in\n"
+            "  Orders;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        by_table = {table["table"]: table for table in result}
+        assert by_table["orders"]["database"] == "dw"
+        assert by_table["orders"]["schema"] == "sales.eu"
+        assert by_table["customers"]["database"] == "sales"
+        assert by_table["customers"]["schema"] == "eu"
 
     def test_parse_sql_source_postgresql_three_part_name(self):
         # An unquoted catalog.schema.table resolves even when the

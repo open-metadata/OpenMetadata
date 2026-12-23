@@ -2324,22 +2324,52 @@ class PowerbiSource(DashboardServiceSource):
         return match.group(1).replace('""', '"') if match else None
 
     @classmethod
+    def _m_record_field_literal(cls, record: str, field: str, terminators: str) -> str | None:
+        """A record field's text literal, located outside any text literal.
+
+        The field name is matched on the literal-blanked record (offsets
+        preserved) so ``Query = "..."`` inside another field's text
+        cannot pose as the field; the value is read from the original.
+        """
+        blanked = cls._blank_m_text_literals(record)
+        # Only a field of this record counts, not one nested in a
+        # sub-record such as [Options = [Query = "..."], Query = "..."]
+        field_depth = 1 if record.lstrip().startswith("[") else 0
+        match = None
+        for candidate in re.finditer(rf'(?<![\w"]){field}\s*=\s*"', blanked):
+            depth = sum(1 if char in "([{" else -1 for char in blanked[: candidate.start()] if char in "()[]{}")
+            if depth == field_depth:
+                match = candidate
+                break
+        if not match:
+            return None
+        literal = re.match(r'"((?:[^"]|"")*)"', record[match.end() - 1 :], re.DOTALL)
+        if not literal:
+            return None
+        rest = blanked[match.end() - 1 + literal.end() :]
+        if not re.match(rf"\s*[{terminators}]", rest):
+            return None
+        return literal.group(1).replace('""', '"')
+
+    @classmethod
     def _m_record_text_field(cls, record: str, field: str) -> str | None:
         """A record field whose value is exactly one text literal, else None"""
-        match = re.search(rf'(?<![\w"]){field}\s*=\s*("(?:[^"]|"")*")\s*(?=[,\]])', record, re.DOTALL)
-        return cls._m_text_literal(match.group(1)) if match else None
+        return cls._m_record_field_literal(record, field, r",\]")
 
     @classmethod
     def _m_record_sql_field(cls, record: str, field: str) -> str | None:
         """A record SQL field, keeping its leading literal when concatenated"""
-        match = re.search(rf'(?<![\w"]){field}\s*=\s*("(?:[^"]|"")*")\s*(?=[,\]&])', record, re.DOTALL)
-        return cls._m_sql_literal(match.group(1)) if match else None
+        return cls._m_record_field_literal(record, field, r",\]&")
 
     @classmethod
     def _find_sql_connector_calls(cls, expression: str) -> list[dict]:
         """Every Sql/PostgreSQL/MySQL.Database call in an M expression, with its own arguments"""
         calls = []
-        for match in re.finditer(r"(?<![\w.])(Sql|PostgreSQL|MySQL|MySql)\.Database\(", expression):
+        # Match on the literal-blanked expression so a connector call
+        # inside a text literal is not registered as a real call;
+        # offsets are preserved, arguments are read from the original
+        blanked = cls._blank_m_text_literals(expression)
+        for match in re.finditer(r"(?<![\w.])(Sql|PostgreSQL|MySQL|MySql)\.Database\(", blanked):
             parsed = cls._m_call_arguments(expression, match.end() - 1)
             if not parsed:
                 continue
@@ -2390,12 +2420,24 @@ class PowerbiSource(DashboardServiceSource):
         """The expression with text-literal contents blanked, offsets preserved.
 
         Step scans then cannot register ``, total = x`` inside SQL text
-        as a step. Quoted step names (``#"Removed Columns"``) stay.
+        as a step, and connector scans cannot register a call inside a
+        text literal. Quoted step names (``#"Removed Columns"``) stay
+        whole: their closing quote must not open a text literal.
         """
         chars = list(expression)
         index = 0
         while index < len(expression):
-            if expression[index] == '"' and (index == 0 or expression[index - 1] != "#"):
+            if expression[index : index + 2] == '#"':
+                index += 2
+                while index < len(expression):
+                    if expression[index] == '"':
+                        if expression[index + 1 : index + 2] == '"':
+                            index += 2
+                            continue
+                        index += 1
+                        break
+                    index += 1
+            elif expression[index] == '"':
                 index += 1
                 while index < len(expression):
                     if expression[index] == '"':
@@ -2403,10 +2445,12 @@ class PowerbiSource(DashboardServiceSource):
                             chars[index] = chars[index + 1] = " "
                             index += 2
                             continue
+                        index += 1
                         break
                     chars[index] = " "
                     index += 1
-            index += 1
+            else:
+                index += 1
         return "".join(chars)
 
     @classmethod
@@ -2418,19 +2462,96 @@ class PowerbiSource(DashboardServiceSource):
             for match in step_pattern.finditer(expression)
         ]
 
+    @staticmethod
+    def _m_scan_text(expression: str) -> str:
+        """The blanked expression with quoted step-name contents blanked too.
+
+        A step named ``#"let"`` or ``#"a[b]"`` then cannot pose as a
+        keyword or skew bracket depth in let/in scans. Offsets preserved.
+        """
+        return re.sub(
+            r'#"(?:[^"]|"")*"',
+            lambda match: '#"' + " " * (len(match.group(0)) - 3) + '"',
+            expression,
+        )
+
+    @classmethod
+    def _m_let_separator(cls, expression: str) -> tuple[int, int, int] | None:
+        """The outer let/in separator as (start, end, bracket depth), or None.
+
+        The separator is the ``in`` that closes the first ``let`` at its
+        own bracket depth, counting nested lets at that depth. A later
+        ``in`` in the result expression (a nested let, or ``each [x] in
+        ...``) is not the separator: taking the last ``in`` truncated
+        the result and revived unused-step lineage.
+        """
+        scan = cls._m_scan_text(expression)
+        depth = 0
+        base_depth = None
+        let_count = 0
+        for match in re.finditer(r"\b(let|in)\b|[()\[\]{}]", scan):
+            token = match.group(0)
+            if token in "([{":
+                depth += 1
+            elif token in ")]}":
+                depth -= 1
+            elif token == "let":
+                if base_depth is None:
+                    base_depth = depth
+                if depth == base_depth:
+                    let_count += 1
+            elif base_depth is not None and depth == base_depth and let_count:
+                let_count -= 1
+                if let_count == 0:
+                    return match.start(), match.end(), base_depth
+        return None
+
+    @classmethod
+    def _m_outer_steps(
+        cls, expression: str, steps: list[tuple[str, int, int]]
+    ) -> tuple[list[tuple[str, int, int]], tuple[int, int, int] | None]:
+        """Steps assigned at the outer let level, and the let/in separator.
+
+        Steps inside a nested let or a record (``Item = ...``) belong to
+        the outer step whose value contains them, so reachability and
+        candidate ownership are judged on the outer steps only.
+        """
+        separator = cls._m_let_separator(expression)
+        if separator is None:
+            return steps, None
+        scan = cls._m_scan_text(expression)
+        outer = []
+        for name, start, value_start in steps:
+            if start >= separator[0]:
+                continue
+            depth = 0
+            let_count = 0
+            for match in re.finditer(r"\b(let|in)\b|[()\[\]{}]", scan[:start]):
+                token = match.group(0)
+                if token in "([{":
+                    depth += 1
+                elif token in ")]}":
+                    depth -= 1
+                elif token == "let" and depth == separator[2]:
+                    let_count += 1
+                elif token == "in" and depth == separator[2] and let_count:
+                    let_count -= 1
+            if depth == separator[2] and let_count == 1:
+                outer.append((name, start, value_start))
+        return outer, separator
+
     @classmethod
     def _m_reachable_steps(cls, expression: str, steps: list[tuple[str, int, int]]) -> set[str]:
         """Steps the expression's result reaches, so an unused step cannot claim the lineage"""
         reachable = set()
-        result_matches = list(re.finditer(r"\bin\b", expression))
-        if not result_matches:
+        outer, separator = cls._m_outer_steps(expression, steps)
+        if separator is None:
             return reachable
-        result_match = result_matches[-1]
         step_values = {}
-        for index, (name, _, value_start) in enumerate(steps):
-            value_end = steps[index + 1][1] if index + 1 < len(steps) else result_match.start()
+        for index, (name, _, value_start) in enumerate(outer):
+            value_end = outer[index + 1][1] if index + 1 < len(outer) else separator[0]
             step_values[name] = expression[value_start:value_end]
-        result_expression = expression[result_match.end() :]
+        result_expression = expression[separator[1] :]
         queue = [
             name
             for name in step_values
@@ -2467,7 +2588,11 @@ class PowerbiSource(DashboardServiceSource):
             return calls[0] if len(calls) == 1 else None
 
         candidates = [(0, call["start"], "sql", call, call["query"]) for call in calls if call["query"]]
-        for match in re.finditer(r"(?<![\w.])Value\.NativeQuery\(", expression):
+        # Scan the literal-blanked expression so a NativeQuery or
+        # navigation shape inside a text literal is not a candidate;
+        # offsets are preserved and values are read from the original
+        blanked = cls._blank_m_text_literals(expression)
+        for match in re.finditer(r"(?<![\w.])Value\.NativeQuery\(", blanked):
             parsed = cls._m_call_arguments(expression, match.end() - 1)
             if not parsed or len(parsed[0]) < 2:
                 continue
@@ -2485,15 +2610,17 @@ class PowerbiSource(DashboardServiceSource):
                 call = resolve_step(None)
             candidates.append((1, match.start(), "sql", call, sql))
         navigation_pattern = re.compile(r'(#"(?:[^"]|"")*"|[A-Za-z_]\w*)\s*\{?\s*(\[[^\]]*\])\s*\}?\s*\[Data\]')
-        for match in navigation_pattern.finditer(expression):
-            schema = cls._m_record_text_field(match.group(2), "Schema")
-            table = cls._m_record_text_field(match.group(2), "Item")
+        for match in navigation_pattern.finditer(blanked):
+            record = expression[match.start(2) : match.end(2)]
+            schema = cls._m_record_text_field(record, "Schema")
+            table = cls._m_record_text_field(record, "Item")
             if schema and table:
                 call = resolve_step(cls._m_step_name(match.group(1)))
                 candidates.append((2, match.start(), "catalog", call, (schema, table)))
-        for match in re.finditer(r"\)\s*\{?\s*(\[[^\]]*\])\s*\}?\s*\[Data\]", expression):
-            schema = cls._m_record_text_field(match.group(1), "Schema")
-            table = cls._m_record_text_field(match.group(1), "Item")
+        for match in re.finditer(r"\)\s*\{?\s*(\[[^\]]*\])\s*\}?\s*\[Data\]", blanked):
+            record = expression[match.start(1) : match.end(1)]
+            schema = cls._m_record_text_field(record, "Schema")
+            table = cls._m_record_text_field(record, "Item")
             call = next((c for c in calls if c["end"] == match.start() + 1), None)
             if schema and table and call:
                 candidates.append((2, match.start(), "catalog", call, (schema, table)))
@@ -2539,14 +2666,20 @@ class PowerbiSource(DashboardServiceSource):
                 alias = re.fullmatch(r'\s*(#"(?:[^"]|"")*"|[A-Za-z_]\w*)\s*,?\s*', blanked[value_start:value_end])
                 if alias and self._m_step_name(alias.group(1)) in step_calls:
                     step_calls[name] = step_calls[self._m_step_name(alias.group(1))]
-            reachable = self._m_reachable_steps(self._blank_m_text_literals(expression), steps)
+            reachable = self._m_reachable_steps(blanked, steps)
+            outer_steps, separator = self._m_outer_steps(blanked, steps)
 
-            def containing_step(position: int) -> str | None:
+            def candidate_reachable(position: int) -> bool:
+                # A candidate in the result expression itself is reached
+                # by construction; one inside a nested let belongs to
+                # the outer step whose value contains it
+                if separator is not None and position >= separator[1]:
+                    return True
                 owner = None
-                for name, start, _ in steps:
+                for name, start, _ in outer_steps:
                     if start <= position:
                         owner = name
-                return owner
+                return owner in reachable
 
             # Candidates in the order they were historically preferred:
             # inline query, native query, catalog navigation. A
@@ -2556,7 +2689,7 @@ class PowerbiSource(DashboardServiceSource):
                 return None
             candidates.sort(
                 key=lambda candidate: (
-                    containing_step(candidate[1]) not in reachable if reachable else False,
+                    not candidate_reachable(candidate[1]) if separator is not None else False,
                     candidate[0],
                     candidate[1],
                 )
@@ -2589,6 +2722,99 @@ class PowerbiSource(DashboardServiceSource):
             logger.debug(traceback.format_exc())
         return None
 
+    @staticmethod
+    def _sql_quote_end(sql: str, index: int) -> int:
+        """End offset of the single- or double-quoted token at ``index``"""
+        quote = sql[index]
+        # An E'...' string also escapes with backslashes
+        escape_string = (
+            quote == "'"
+            and index > 0
+            and sql[index - 1] in "eE"
+            and (index < 2 or not (sql[index - 2].isalnum() or sql[index - 2] == "_"))
+        )
+        end = index + 1
+        while end < len(sql):
+            if escape_string and sql[end] == "\\":
+                end += 2
+            elif sql[end] == quote:
+                if sql[end + 1 : end + 2] == quote:
+                    end += 2
+                else:
+                    return end + 1
+            else:
+                end += 1
+        return end
+
+    @classmethod
+    def _sql_quoted_token_end(cls, sql: str, index: int) -> int | None:
+        """End offset of the comment or quoted token at ``index``, or None.
+
+        Covers line and block comments, single-quoted strings (including
+        ``E'...'`` backslash escapes), dollar-quoted strings and
+        double-quoted identifiers, so scans never mistake their
+        contents for syntax.
+        """
+        if sql.startswith("--", index):
+            end = sql.find("\n", index)
+            return len(sql) if end == -1 else end
+        if sql.startswith("/*", index):
+            depth = 1
+            end = index + 2
+            while end < len(sql) and depth:
+                if sql.startswith("/*", end):
+                    depth += 1
+                    end += 2
+                elif sql.startswith("*/", end):
+                    depth -= 1
+                    end += 2
+                else:
+                    end += 1
+            return end
+        if sql[index] in "'\"":
+            return cls._sql_quote_end(sql, index)
+        if (
+            sql[index] == "$"
+            and (index == 0 or not (sql[index - 1].isalnum() or sql[index - 1] in "_$"))
+            and (match := re.match(r"\$[A-Za-z_][\w]*\$|\$\$", sql[index:]))
+        ):
+            tag = match.group(0)
+            end = sql.find(tag, index + len(tag))
+            return len(sql) if end == -1 else end + len(tag)
+        return None
+
+    @classmethod
+    def _protect_quoted_dotted_identifiers(cls, sql: str) -> tuple[str, str | None]:
+        """Hide dots inside quoted identifiers from the lineage parser.
+
+        The parser reports ``"sales.eu".orders`` and
+        ``sales.eu.customers`` with the same dotted schema string, so
+        quoting cannot be decided per table afterwards (a whole-query
+        substring search gives both references the same treatment).
+        Replacing the dot inside each quoted identifier, and only
+        there, keeps the two apart; the caller restores it in the
+        parsed names. String literals and comments are left alone.
+        """
+        placeholder = "__om_quoted_dot__"
+        while placeholder in sql:
+            placeholder += "_"
+        out = []
+        index = 0
+        changed = False
+        while index < len(sql):
+            end = cls._sql_quoted_token_end(sql, index)
+            if end is None:
+                out.append(sql[index])
+                index += 1
+                continue
+            token = sql[index:end]
+            if sql[index] == '"' and "." in token:
+                changed = True
+                token = token.replace(".", placeholder)
+            out.append(token)
+            index = end
+        return "".join(out), placeholder if changed else None
+
     def _extract_tables_from_sql(
         self,
         sql_query: str,
@@ -2615,9 +2841,17 @@ class PowerbiSource(DashboardServiceSource):
             if not cleaned_sql:
                 return None
 
+            # A quoted "sales.eu" schema is one schema; an unquoted
+            # sales.eu qualifier is catalog.schema. Protect the quoted
+            # dots so each reference is judged on its own quoting
+            parser_sql, quoted_dot = (
+                self._protect_quoted_dotted_identifiers(cleaned_sql)
+                if dialect == Dialect.POSTGRES
+                else (cleaned_sql, None)
+            )
             try:
                 parser = LineageParser(
-                    cleaned_sql,
+                    parser_sql,
                     dialect=dialect,
                     timeout_seconds=30,
                     parser_type=self.get_query_parser_type(),
@@ -2647,18 +2881,19 @@ class PowerbiSource(DashboardServiceSource):
                         if len(parts) == 2 and dialect == Dialect.TSQL:
                             database_name = parts[0] if parts[0] else database
                             schema_name = parts[1]
-                        elif len(parts) == 2 and dialect == Dialect.POSTGRES and f'"{schema_str}"' not in cleaned_sql:
-                            # catalog.schema.table: PostgreSQL folds
-                            # unquoted names and rejects cross-database
-                            # references, so an unquoted dotted
-                            # qualifier names the catalog and schema.
-                            # A quoted "sales.eu" is one schema and
-                            # stays whole below.
-                            if database is None:
-                                database_name = parts[0]
-                            schema_name = (
-                                parts[1] if database is None or parts[0].lower() == database.lower() else schema_str
+                        elif len(parts) == 2 and dialect == Dialect.POSTGRES:
+                            # catalog.schema.table: an unquoted dotted
+                            # qualifier names the catalog and schema,
+                            # even when the catalog is not the
+                            # connector's database. A quoted "sales.eu"
+                            # schema has its dot protected above and
+                            # stays whole.
+                            # Keep the connector's casing when the
+                            # catalog is the connector's database
+                            database_name = (
+                                database if database is not None and parts[0].lower() == database.lower() else parts[0]
                             )
+                            schema_name = parts[1]
                         elif len(parts) == 2 and dialect == Dialect.MYSQL:
                             schema_name = parts[1]
                         else:
@@ -2668,6 +2903,11 @@ class PowerbiSource(DashboardServiceSource):
 
                 if not schema_name or schema_name == "<default>":
                     schema_name = default_schema
+
+                if quoted_dot:
+                    table_name = table_name.replace(quoted_dot, ".") if table_name else table_name
+                    schema_name = schema_name.replace(quoted_dot, ".") if schema_name else schema_name
+                    database_name = database_name.replace(quoted_dot, ".") if database_name else database_name
 
                 if table_name:
                     table_info = {
