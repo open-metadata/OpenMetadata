@@ -79,30 +79,36 @@ export const REGISTRY_TYPE_STYLES = {
   aiApplication: {
     icon: CpuChip01,
     className: 'tw:bg-utility-brand-50 tw:text-utility-brand-600',
+    badgeColor: 'brand',
   },
   agent: {
     icon: Sparkle,
     className: 'tw:bg-utility-orange-50 tw:text-utility-orange-700',
+    badgeColor: 'orange',
   },
   llmModel: {
     icon: MlModel,
     className: TONES.purple,
+    badgeColor: 'purple',
   },
   mcpServer: {
     icon: Server01,
     className: 'tw:bg-utility-success-50 tw:text-utility-success-700',
+    badgeColor: 'success',
   },
   promptTemplate: {
     icon: MessageTextSquare01,
     className: TONES.purple,
+    badgeColor: 'purple',
   },
   aiSkill: {
     icon: Stars01,
     className: 'tw:bg-utility-pink-50 tw:text-utility-pink-700',
+    badgeColor: 'pink',
   },
 } satisfies Record<
   RegistryAssetType | 'agent',
-  { icon: typeof CpuChip01; className: string }
+  { icon: typeof CpuChip01; className: string; badgeColor: BadgeColors }
 >;
 
 export function getRegistryPresentation(

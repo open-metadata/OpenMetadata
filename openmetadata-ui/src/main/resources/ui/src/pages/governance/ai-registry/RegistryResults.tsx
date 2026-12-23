@@ -144,6 +144,7 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
       icon: Icon,
       className,
       labelKey,
+      badgeColor,
     } = getRegistryPresentation(row.entityType, row.applicationType);
     const label = t(labelKey);
     const styles = REGISTRY_TABLE_STYLES;
@@ -160,7 +161,7 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
         </span>
         <Box className="tw:min-w-0" direction="col">
           <Link
-            className={`tw:min-w-0 tw:truncate tw:font-semibold tw:text-primary tw:hover:text-brand-secondary ${styles.name}`}
+            className={`tw:min-w-0 tw:truncate tw:font-semibold tw:text-primary tw:no-underline! tw:hover:text-brand-secondary ${styles.name}`}
             title={getEntityName(row)}
             to={getAIRegistryDetailPath(
               row.entityType,
@@ -207,6 +208,7 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
     return {
       name,
       label,
+      badgeColor,
       domains,
       products,
       owner: <RegistryOwner avatarSize={24} owners={row.owners} />,
@@ -220,117 +222,113 @@ export default function RegistryResults({ rows, view }: RegistryResultsProps) {
   }
 
   return (
-    <Table
-      stickyHeader
-      aria-label={t('label.ai-registry')}
-      className={classNames(
-        'tw:border-separate tw:border-spacing-0 tw:normal-nums',
-        'tw:[&_td]:border-b tw:[&_td]:border-utility-gray-blue-100 tw:[&_td]:px-3.5 tw:[&_td]:py-3 tw:[&_td]:after:hidden tw:[&_tbody_tr]:h-[55px]',
-        'tw:[&_th]:h-[37px] tw:[&_th]:border-b tw:[&_th]:border-secondary tw:dark:[&_th]:border-primary tw:[&_th]:bg-surface tw:[&_th]:px-3.5 tw:[&_th]:uppercase',
-        'tw:[&_th_span]:text-[11.5px] tw:[&_th_span]:leading-3.5 tw:[&_th_span]:tracking-[0.04em]'
-      )}
-      containerClassName="tw:min-h-0 tw:overflow-auto"
-      size="sm">
-      <Table.Header bordered={false}>
-        <Table.Head isRowHeader id="asset" label={t('label.asset')} />
-        <Table.Head id="type" label={t('label.type')} />
-        <Table.Head id="owner" label={t('label.owner')} />
-        <Table.Head id="domain" label={t('label.domain')} />
-        <Table.Head id="products" label={t('label.data-product-plural')} />
-        <Table.Head id="status" label={t('label.status')} />
-        <Table.Head id="stage" label={t('label.stage')} />
-        <Table.Head id="usage" label={`${t('label.usage')} · ${week}`} />
-        <Table.Head id="pii" label={t('label.pii-uppercase')} />
-        <Table.Head id="registered" label={t('label.registered')} />
-        <Table.Head id="actions">
-          <span className="tw:sr-only">{t('label.action-plural')}</span>
-        </Table.Head>
-      </Table.Header>
-      <Table.Body>
-        {rows.map((row) => {
-          const { name, label, domains, products, owner } = assetParts(row);
-          const noPII = row.accessesPII === false ? t('label.no') : '—';
-          const path = getAIRegistryDetailPath(
-            row.entityType,
-            row.fullyQualifiedName
-          );
+    <div className="tw:m-4 tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:shadow-xs">
+      <Table
+        stickyHeader
+        aria-label={t('label.ai-registry')}
+        className="tw:normal-nums"
+        containerClassName="tw:min-h-0 tw:overflow-auto"
+        size="sm">
+        <Table.Header>
+          <Table.Head isRowHeader id="asset" label={t('label.asset')} />
+          <Table.Head id="type" label={t('label.type')} />
+          <Table.Head id="owner" label={t('label.owner')} />
+          <Table.Head id="domain" label={t('label.domain')} />
+          <Table.Head id="products" label={t('label.data-product-plural')} />
+          <Table.Head id="status" label={t('label.status')} />
+          <Table.Head id="stage" label={t('label.stage')} />
+          <Table.Head id="usage" label={`${t('label.usage')} · ${week}`} />
+          <Table.Head id="pii" label={t('label.pii-uppercase')} />
+          <Table.Head id="registered" label={t('label.registered')} />
+          <Table.Head id="actions">
+            <span className="tw:sr-only">{t('label.action-plural')}</span>
+          </Table.Head>
+        </Table.Header>
+        <Table.Body>
+          {rows.map((row) => {
+            const { name, label, badgeColor, domains, products, owner } =
+              assetParts(row);
+            const noPII = row.accessesPII === false ? t('label.no') : '—';
+            const path = getAIRegistryDetailPath(
+              row.entityType,
+              row.fullyQualifiedName
+            );
 
-          return (
-            <Table.Row
-              className={
-                row.status === 'In Review' ? 'tw:h-[67px]!' : undefined
-              }
-              id={row.id}
-              key={row.id}
-              onAction={() => navigate(path)}>
-              <Table.Cell className="tw:max-w-71.25 tw:min-w-68">
-                {name}
-              </Table.Cell>
-              <Table.Cell className="tw:min-w-35.75">
-                <Badge
-                  className={`tw:bg-utility-gray-100 ${REGISTRY_TABLE_PILL}`}
-                  color="gray"
-                  size="sm"
-                  type="pill-color">
-                  {label}
-                </Badge>
-              </Table.Cell>
-              <Table.Cell className="tw:min-w-34.5 tw:whitespace-nowrap">
-                {owner}
-              </Table.Cell>
-              <Table.Cell className="tw:min-w-44 tw:text-[12.5px] tw:font-medium tw:text-quaternary">
-                {domains}
-              </Table.Cell>
-              <Table.Cell className="tw:min-w-45.5 tw:text-[12.5px] tw:font-medium tw:text-quaternary">
-                {products}
-              </Table.Cell>
-              <Table.Cell className="tw:min-w-41.75">
-                <Box align="start" direction="col">
-                  {statusBadge(row.status)}
-                  {requestDetails(row)}
-                </Box>
-              </Table.Cell>
-              <Table.Cell>
-                {row.developmentStage ? (
+            return (
+              <Table.Row
+                className={row.status === 'In Review' ? 'tw:h-19!' : 'tw:h-16!'}
+                id={row.id}
+                key={row.id}
+                onAction={() => navigate(path)}>
+                <Table.Cell className="tw:max-w-71.25 tw:min-w-68">
+                  {name}
+                </Table.Cell>
+                <Table.Cell className="tw:min-w-35.75">
                   <Badge
-                    className="tw:px-2.25 tw:py-0.75 tw:text-[12.5px] tw:leading-[15px] tw:font-semibold"
-                    color={
-                      REGISTRY_STAGE_COLORS[row.developmentStage] ?? 'gray'
-                    }
+                    className="tw:px-2.25 tw:py-0.75 tw:text-[12.5px] tw:leading-[15px] tw:font-medium tw:whitespace-nowrap"
+                    color={badgeColor}
                     size="sm"
                     type="color">
-                    {row.developmentStage}
+                    {label}
                   </Badge>
-                ) : (
-                  '—'
-                )}
-              </Table.Cell>
-              <Table.Cell>
-                {row.weeklyUsage?.toLocaleString() ?? '—'}
-              </Table.Cell>
-              <Table.Cell>
-                {row.accessesPII ? (
-                  <BadgeWithDot
-                    className={REGISTRY_TABLE_PILL}
-                    color="warning"
-                    size="sm"
-                    type="pill-color">
-                    {t('label.pii-uppercase')}
-                  </BadgeWithDot>
-                ) : (
-                  noPII
-                )}
-              </Table.Cell>
-              <Table.Cell>
-                {row.registeredAt !== undefined
-                  ? formatDate(row.registeredAt)
-                  : '—'}
-              </Table.Cell>
-              <Table.Cell>{reviewLink(row)}</Table.Cell>
-            </Table.Row>
-          );
-        })}
-      </Table.Body>
-    </Table>
+                </Table.Cell>
+                <Table.Cell className="tw:min-w-34.5 tw:whitespace-nowrap">
+                  {owner}
+                </Table.Cell>
+                <Table.Cell className="tw:min-w-44 tw:text-[12.5px] tw:font-medium tw:text-quaternary">
+                  {domains}
+                </Table.Cell>
+                <Table.Cell className="tw:min-w-45.5 tw:text-[12.5px] tw:font-medium tw:text-quaternary">
+                  {products}
+                </Table.Cell>
+                <Table.Cell className="tw:min-w-41.75">
+                  <Box align="start" direction="col">
+                    {statusBadge(row.status)}
+                    {requestDetails(row)}
+                  </Box>
+                </Table.Cell>
+                <Table.Cell>
+                  {row.developmentStage ? (
+                    <Badge
+                      className="tw:px-2.25 tw:py-0.75 tw:text-[12.5px] tw:leading-[15px] tw:font-semibold"
+                      color={
+                        REGISTRY_STAGE_COLORS[row.developmentStage] ?? 'gray'
+                      }
+                      size="sm"
+                      type="color">
+                      {row.developmentStage}
+                    </Badge>
+                  ) : (
+                    '—'
+                  )}
+                </Table.Cell>
+                <Table.Cell>
+                  {row.weeklyUsage?.toLocaleString() ?? '—'}
+                </Table.Cell>
+                <Table.Cell>
+                  {row.accessesPII ? (
+                    <BadgeWithDot
+                      className={REGISTRY_TABLE_PILL}
+                      color="warning"
+                      size="sm"
+                      type="pill-color">
+                      {t('label.pii-uppercase')}
+                    </BadgeWithDot>
+                  ) : (
+                    noPII
+                  )}
+                </Table.Cell>
+                <Table.Cell>
+                  {row.registeredAt !== undefined
+                    ? formatDate(row.registeredAt)
+                    : '—'}
+                </Table.Cell>
+                <Table.Cell>{reviewLink(row)}</Table.Cell>
+              </Table.Row>
+            );
+          })}
+        </Table.Body>
+      </Table>
+    </div>
   );
 }
