@@ -61,7 +61,7 @@ from metadata.generated.schema.entity.services.connections.metadata.openMetadata
 )
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.database.bigquery.queries import BigQueryQueryResult
-from metadata.profiler.metrics.system.system import SystemMetricsWindow
+from metadata.profiler.metrics.system.system import DEFAULT_SYSTEM_METRICS_BATCH_SIZE, SystemMetricsWindow
 from metadata.utils.time_utils import (
     get_beginning_of_day_timestamp_mill,
     get_end_of_day_timestamp_mill,
@@ -89,8 +89,13 @@ TABLE_FILTER = {
 @pytest.mark.skipif(not os.getenv("E2E_BQ_SYSTEM_METRICS_TABLE"), reason="Requires a BigQuery table with recent DML")
 @pytest.mark.parametrize("days", [2, 30])
 def test_system_metrics_query_cost(days, monkeypatch, record_property):
-    """Use ADC and E2E_BQ_SYSTEM_METRICS_TABLE=project.dataset.table. Capture measurements with --junitxml."""
-    table = TableReference.from_string(os.environ["E2E_BQ_SYSTEM_METRICS_TABLE"])
+    """Set E2E_BQ_SYSTEM_METRICS_TABLE to comma-separated project.dataset.table names in one project."""
+    tables = [TableReference.from_string(name.strip()) for name in os.environ["E2E_BQ_SYSTEM_METRICS_TABLE"].split(",")]
+    assert 1 <= len(tables) <= DEFAULT_SYSTEM_METRICS_BATCH_SIZE
+    table = tables[0]
+    assert all(item.project == table.project for item in tables)
+    targets = tuple((item.dataset_id, item.table_id) for item in tables)
+    record_property("tables", len(targets))
     location = os.getenv("E2E_BQ_LOCATION", "US")
     project = os.getenv("E2E_BQ_PROJECT_ID", table.project)
     window = SystemMetricsWindow.for_run(datetime.now(timezone.utc), days)
@@ -108,14 +113,20 @@ def test_system_metrics_query_cost(days, monkeypatch, record_property):
         try:
             with Session(engine) as session:
                 started = perf_counter()
-                rows = BigQueryQueryResult.get_for_table(session, table, (project,), location, window.start, window.end)
+                rows = BigQueryQueryResult.get_for_tables(
+                    session, table.project, targets, (project,), location, window.start, window.end
+                )
                 count = sum(1 for _ in rows)
                 record_property("elapsed_seconds", perf_counter() - started)
                 record_property("profile_bins", count)
-                assert len(iterators) == 1, "Expected one BigQuery execution per table"
+                assert len(iterators) == 1, "Expected one BigQuery execution per batch"
                 bytes_processed = iterators[0].total_bytes_processed
                 assert bytes_processed is not None, "BigQuery did not report bytes processed"
                 record_property("bytes_processed", bytes_processed)
+                if iterators[0].job_id:
+                    job = client.get_job(iterators[0].job_id, location=location)
+                    record_property("bytes_billed", job.total_bytes_billed)
+                    record_property("slot_millis", job.slot_millis)
                 assert count > 0, "Select a table with recent successful DML in the configured project and region"
         finally:
             engine.dispose()

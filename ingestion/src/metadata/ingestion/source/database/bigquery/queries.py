@@ -25,7 +25,6 @@ from sqlalchemy import TIMESTAMP, String, bindparam, text
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-    from google.cloud.bigquery.table import TableReference
     from sqlalchemy.orm import Session
 
 BIGQUERY_STATEMENT = textwrap.dedent(
@@ -254,40 +253,53 @@ def _jobs_view(project: str, location: str) -> str:
 
 
 class BigQueryQueryResult(BaseModel):
+    dataset_id: str
+    table_id: str
+    conflict_job: str | None = None
     timestamp_ms: int
     operation: str
     rows_affected: int
 
     @classmethod
-    def get_for_table(
+    def get_for_tables(
         cls,
         session: Session,
-        destination: TableReference,
+        project: str,
+        targets: tuple[tuple[str, str], ...],
         job_projects: tuple[str, ...],
         location: str,
         window_start: datetime,
         window_end: datetime,
     ) -> Generator[BigQueryQueryResult, None, None]:
-        """Stream DML totals by millisecond and operation from a single regional query."""
+        """Stream one regional scan, binding exact dataset/table pairs in every project."""
         if not _LOCATION.fullmatch(location):
             raise ValueError(f"Invalid BigQuery jobs location: {location!r}")
+        if not targets:
+            raise ValueError("BigQuery system metrics require at least one destination")
 
+        filters = []
+        names = {"project_id": project}
+        for index, (dataset, table) in enumerate(targets):
+            suffix = f"_{index}" if index else ""
+            names[f"dataset_id{suffix}"] = dataset
+            names[f"table_id{suffix}"] = table
+            filters.append(
+                f"(destination_table.dataset_id = :dataset_id{suffix} AND destination_table.table_id = :table_id{suffix})"
+            )
         union = "\nUNION ALL\n".join(
-            JOBS.format(jobs_view=_jobs_view(project, location.lower())) for project in job_projects
+            JOBS.format(jobs_view=_jobs_view(job_project, location.lower()), destinations=" OR ".join(filters))
+            for job_project in job_projects
         )
-        sql = SYSTEM_METRICS.format(jobs=union, maximum=MAX_ROWS_AFFECTED)
+        # With positive effects only, an oversized input always makes its sum invalid.
+        sql = SYSTEM_METRICS.format(jobs=union, overflow=MAX_ROWS_AFFECTED + 1)
         statement = text(sql).bindparams(
-            bindparam("project_id", type_=String()),
-            bindparam("dataset_id", type_=String()),
-            bindparam("table_id", type_=String()),
+            *(bindparam(name, type_=String()) for name in names),
             bindparam("creation_lower_bound", type_=TIMESTAMP(timezone=True)),
             bindparam("window_start", type_=TIMESTAMP(timezone=True)),
             bindparam("window_end", type_=TIMESTAMP(timezone=True)),
         )
         parameters = {
-            "project_id": destination.project,
-            "dataset_id": destination.dataset_id,
-            "table_id": destination.table_id,
+            **names,
             # A query can wait up to 48 hours before its start_time becomes eligible.
             "creation_lower_bound": window_start - timedelta(hours=48),
             "window_start": window_start,
@@ -295,16 +307,13 @@ class BigQueryQueryResult(BaseModel):
         }
         with session.execute(statement, parameters) as rows:
             for row in rows.mappings():
-                result = cls.model_validate(row)
-                if result.rows_affected > MAX_ROWS_AFFECTED:
-                    raise ValueError(
-                        f"BigQuery {result.operation} row total {result.rows_affected} exceeds the rowsAffected range"
-                    )
-                yield result
+                yield cls.model_validate(row)
 
 
 JOBS = """
     SELECT
+        destination_table.dataset_id AS dataset_id,
+        destination_table.table_id AS table_id,
         project_id AS job_project,
         job_id,
         start_time,
@@ -319,42 +328,47 @@ JOBS = """
         AND start_time >= :window_start
         AND start_time < :window_end
         AND destination_table.project_id = :project_id
-        AND destination_table.dataset_id = :dataset_id
-        AND destination_table.table_id = :table_id
+        AND ({destinations})
         AND job_type = 'QUERY'
         AND state = 'DONE'
         AND error_result IS NULL
         AND statement_type IN ('INSERT', 'UPDATE', 'DELETE', 'MERGE')
 """
 
-# All JOBS views in a scan share one region. Compare full records before truncating
-# start_time or dropping nulls so even conflicts without positive effects fail.
+# MIN/MAX ignore nulls, so partial null counts also indicate conflicting copies.
+# A separate marker survives UNPIVOT even when all three effects are null.
 SYSTEM_METRICS = """
-    WITH distinct_jobs AS (
-        SELECT DISTINCT * FROM ({jobs})
-    ),
-    unique_jobs AS (
-        SELECT * FROM distinct_jobs
-        QUALIFY IF(
-            COUNT(*) OVER (PARTITION BY job_project, job_id) > 1,
-            ERROR(CONCAT('Conflicting records for BigQuery job ', job_project, ':', job_id)),
-            TRUE
-        )
+    WITH unique_jobs AS (
+        SELECT dataset_id, table_id, job_project, job_id,
+            MIN(start_time) AS started,
+            MAX(inserted_row_count) AS inserts,
+            MAX(updated_row_count) AS updates,
+            MAX(deleted_row_count) AS deletes,
+            IF(
+                MIN(start_time) <> MAX(start_time)
+                OR MIN(inserted_row_count) <> MAX(inserted_row_count)
+                OR MIN(updated_row_count) <> MAX(updated_row_count)
+                OR MIN(deleted_row_count) <> MAX(deleted_row_count)
+                OR COUNT(inserted_row_count) NOT IN (0, COUNT(*))
+                OR COUNT(updated_row_count) NOT IN (0, COUNT(*))
+                OR COUNT(deleted_row_count) NOT IN (0, COUNT(*)),
+                1, NULL
+            ) AS conflict_marker
+        FROM ({jobs})
+        GROUP BY dataset_id, table_id, job_project, job_id
     )
-    SELECT UNIX_MILLIS(start_time) AS timestamp_ms, operation, SUM(affected) AS rows_affected
+    SELECT dataset_id, table_id, UNIX_MILLIS(started) AS timestamp_ms, operation,
+        SUM(LEAST(affected, {overflow})) AS rows_affected,
+        MIN(IF(operation = 'CONFLICT', CONCAT(job_project, ':', job_id), NULL)) AS conflict_job
     FROM unique_jobs
-    UNPIVOT INCLUDE NULLS (
+    UNPIVOT (
         affected FOR operation IN (
-            inserted_row_count AS 'INSERT',
-            updated_row_count AS 'UPDATE',
-            deleted_row_count AS 'DELETE'
+            inserts AS 'INSERT',
+            updates AS 'UPDATE',
+            deletes AS 'DELETE',
+            conflict_marker AS 'CONFLICT'
         )
     )
-    WHERE IF(
-        affected > {maximum},
-        ERROR(CONCAT('BigQuery ', operation, ' row count ', CAST(affected AS STRING), ' is outside the rowsAffected range')),
-        affected > 0
-    )
-    GROUP BY timestamp_ms, operation
-    ORDER BY timestamp_ms, operation
+    WHERE affected > 0
+    GROUP BY dataset_id, table_id, timestamp_ms, operation
 """

@@ -1,7 +1,7 @@
 # BigQuery system metrics use explicit job projects and one UTC window
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-26 (initial) · v2 2026-12-18 (profiler settings and project count) · v3 2026-12-23 (SQL aggregation)
+- **Revisions:** v1 2026-11-26 (initial) · v2 2026-12-18 (profiler settings and project count) · v3 2026-12-23 (batched SQL aggregation)
 - **Deciders:** OpenMetadata contributors
 - **Guard:** BigQuery profiler SQL and system profile unit tests, `test_system_metrics_window.py`, `IngestionWorkflowForm.test.tsx`, and the two-project BigQuery CLI profile test
 - **Related:** [#37983](https://github.com/open-metadata/OpenMetadata/issues/37983), ADR:2026-11-03-bigquery-daily-shards-use-stable-logical-tables, ADR:2026-10-15-snowflake-system-metrics-scan-query-history-per-table-batch
@@ -32,4 +32,8 @@ The BigQuery project list has no application-level count limit. A pipeline can c
 
 ## Amendment — 2026-12-23
 
-For [#41600](https://github.com/open-metadata/OpenMetadata/issues/41600), one regional query per table combines all configured projects, deduplicates jobs, and sums positive effects by millisecond and operation. The worker reads pages of those totals, so there is no longer a job count limit within the configured window. This replaces the 50,000-job input cap. The worker still collects the complete output before publishing it. If a table produces more than 10,000 bins, the scan fails and the worker publishes no system profile for that table.
+For [#41600](https://github.com/open-metadata/OpenMetadata/issues/41600), the profiler uses its existing table batch window to share a regional query across up to 50 destinations in one project. The query binds exact dataset and table pairs and reads each configured jobs view once per batch. Standalone tables and physical names that do not match the registered batch use a single-table scan.
+
+Group copies of each destination's job by execution project and job ID before expanding DML operations. Compare timestamps at their original precision and distinguish null counts from zero. Keep a conflict marker even for jobs with no positive effects. Sum positive effects per destination, millisecond and operation.
+
+The worker reads aggregate pages without the previous 50,000-job input cap. It packs each result into 13 bytes and caches at most two batches. Each batch holds at most 6,500,000 bytes of row payload, plus buffer overhead. The worker sorts and builds profile objects for one requested table at a time. A conflict, integer overflow or more than 10,000 output bins discards only that table's history. A page failure invalidates the whole batch because any table's results could be incomplete.

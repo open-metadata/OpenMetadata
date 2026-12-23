@@ -18,7 +18,7 @@ from google.cloud.bigquery import Client, SchemaField
 from google.cloud.bigquery.dataset import DatasetReference
 from google.cloud.bigquery.table import RowIterator, TableReference
 from pydantic import ValidationError
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session
 
 from metadata.generated.schema.entity.data.table import DmlOperationType
@@ -27,7 +27,7 @@ from metadata.generated.schema.metadataIngestion.databaseServiceProfilerPipeline
 from metadata.ingestion.source.database.bigquery import queries
 from metadata.profiler.metrics.system.bigquery import system
 from metadata.profiler.metrics.system.bigquery.system import BigQuerySystemMetricsComputer
-from metadata.profiler.metrics.system.system import SystemMetricsWindow
+from metadata.profiler.metrics.system.system import TABLE_BATCH_WINDOW, SystemMetricsWindow
 from metadata.utils.time_utils import datetime_to_timestamp
 
 START = datetime(2026, 1, 2, 12, 0, tzinfo=timezone.utc)
@@ -47,7 +47,7 @@ def _job(job_id, *, project="billing-project", time=START, inserted=0, updated=0
     }
 
 
-def _computer(session):
+def _computer(session, destination=DESTINATION, batch=None):
     config = BigQueryConnection.model_validate(
         {
             "credentials": CREDENTIALS,
@@ -55,7 +55,7 @@ def _computer(session):
             "usageLocation": "EU",
         }
     )
-    return BigQuerySystemMetricsComputer(session, DESTINATION, config, WINDOW, ["extra-project"])
+    return BigQuerySystemMetricsComputer(session, destination, config, WINDOW, ["extra-project"], batch=batch)
 
 
 @pytest.fixture
@@ -72,12 +72,13 @@ def session(monkeypatch):
                 project_id VARCHAR, job_id VARCHAR, start_time TIMESTAMPTZ,
                 inserted BIGINT, updated BIGINT, deleted BIGINT
             );
+            CREATE TABLE destinations AS SELECT *, 'orders_dataset' AS dataset, 'orders' AS target FROM jobs;
             CREATE VIEW job_history AS SELECT *,
                 start_time AS creation_time, 'QUERY' AS job_type, 'DONE' AS state,
                 NULL AS error_result, 'MERGE' AS statement_type,
-                {'project_id': 'table-project', 'dataset_id': 'orders_dataset', 'table_id': 'orders'} AS destination_table,
+                {'project_id': 'table-project', 'dataset_id': dataset, 'table_id': target} AS destination_table,
                 {'inserted_row_count': inserted, 'updated_row_count': updated, 'deleted_row_count': deleted} AS dml_statistics
-            FROM jobs
+            FROM (SELECT *, 'orders_dataset' AS dataset, 'orders' AS target FROM jobs UNION ALL SELECT * FROM destinations)
         """)
         yield session
     engine.dispose()
@@ -164,8 +165,14 @@ def test_more_than_50000_jobs_collapse_to_one_result(session):
         text("INSERT INTO jobs SELECT 'billing-project', i, :time, 1, 0, 0 FROM range(60000) t(i)"), {"time": START}
     )
 
-    rows = queries.BigQueryQueryResult.get_for_table(
-        session, DESTINATION, ("billing-project",), "EU", WINDOW.start, WINDOW.end
+    rows = queries.BigQueryQueryResult.get_for_tables(
+        session,
+        DESTINATION.project,
+        ((DESTINATION.dataset_id, DESTINATION.table_id),),
+        ("billing-project",),
+        "EU",
+        WINDOW.start,
+        WINDOW.end,
     )
     assert [(row.timestamp_ms, row.operation, row.rows_affected) for row in rows] == [
         (datetime_to_timestamp(START, milliseconds=True), "INSERT", 60_000)
@@ -187,12 +194,17 @@ def paged_session():
         api_request=next_page,
         path="/offline/query",
         schema=[
+            SchemaField("dataset_id", "STRING"),
+            SchemaField("table_id", "STRING"),
             SchemaField("timestamp_ms", "INTEGER"),
             SchemaField("operation", "STRING"),
             SchemaField("rows_affected", "INTEGER"),
         ],
         total_rows=2,
-        first_page_response={"rows": [{"f": [{"v": "1000"}, {"v": "INSERT"}, {"v": "5"}]}], "pageToken": "next"},
+        first_page_response={
+            "rows": [{"f": [{"v": "orders_dataset"}, {"v": "orders"}, {"v": "1000"}, {"v": "INSERT"}, {"v": "5"}]}],
+            "pageToken": "next",
+        },
     )
     engine = create_engine(
         "bigquery://?user_supplied_client=true", connect_args={"client": client, "prefer_bqstorage_client": False}
@@ -204,9 +216,17 @@ def paged_session():
 
 def test_aggregates_are_read_lazily_from_one_query(paged_session):
     session, client, next_page = paged_session
-    next_page.return_value = {"rows": [{"f": [{"v": "2000"}, {"v": "UPDATE"}, {"v": "7"}]}]}
-    rows = queries.BigQueryQueryResult.get_for_table(
-        session, DESTINATION, ("billing-project", "extra-project"), "EU", WINDOW.start, WINDOW.end
+    next_page.return_value = {
+        "rows": [{"f": [{"v": "orders_dataset"}, {"v": "orders"}, {"v": "2000"}, {"v": "UPDATE"}, {"v": "7"}]}]
+    }
+    rows = queries.BigQueryQueryResult.get_for_tables(
+        session,
+        DESTINATION.project,
+        ((DESTINATION.dataset_id, DESTINATION.table_id),),
+        ("billing-project", "extra-project"),
+        "EU",
+        WINDOW.start,
+        WINDOW.end,
     )
     assert next(rows).rows_affected == 5
     next_page.assert_not_called()
@@ -215,14 +235,17 @@ def test_aggregates_are_read_lazily_from_one_query(paged_session):
     assert next_page.call_count == 1
 
 
-def test_failed_job_page_reports_scope_after_an_earlier_row(paged_session):
-    session, _, next_page = paged_session
+def test_failed_job_page_reports_scope_after_an_earlier_row(paged_session, batch):
+    session, client, next_page = paged_session
     next_page.side_effect = TimeoutError("job history read timed out")
     with pytest.raises(
         RuntimeError,
         match=r"table-project\.orders_dataset\.orders in EU across billing-project, extra-project.*timed out",
     ):
-        _computer(session).get_system_metrics()
+        _computer(session, DESTINATION, batch).get_system_metrics()
+    with pytest.raises(RuntimeError, match="timed out"):
+        _computer(session, OTHER, batch).get_system_metrics()
+    assert client.query_and_wait.call_count == 1
 
 
 def test_pipeline_accepts_bounded_history_without_enabling_system_by_default():
@@ -245,3 +268,73 @@ def test_pipeline_accepts_bounded_history_without_enabling_system_by_default():
 def test_pipeline_config_rejects_invalid_lookback_days(setting):
     with pytest.raises(ValidationError):
         DatabaseServiceProfilerPipeline.model_validate(setting)
+
+
+@pytest.fixture
+def batch():
+    tables = ["svc.table-project.orders_dataset.orders", "svc.table-project.other.orders"]
+    registered = TABLE_BATCH_WINDOW.register(tables)
+    try:
+        yield registered
+    finally:
+        TABLE_BATCH_WINDOW.discard(registered)
+
+
+OTHER = TableReference(DatasetReference("table-project", "other"), "orders")
+
+
+def test_one_scan_keeps_destinations_separate_and_excludes_unrequested_tables(session, batch):
+    session.execute(
+        text("""
+        INSERT INTO destinations VALUES
+        ('billing-project','a',:time,2,NULL,0,'orders_dataset','orders'),
+        ('billing-project','b',:time,7,NULL,0,'other','orders'),
+        ('billing-project','c',:time,99,NULL,0,'other','ignored')
+    """),
+        {"time": START},
+    )
+    statements = []
+    event.listen(
+        session.connection(),
+        "before_cursor_execute",
+        lambda conn, cursor, statement, *args: statements.append(statement),
+    )
+    assert [p.rowsAffected for p in _computer(session, OTHER, batch).get_system_metrics()] == [7]
+    assert [p.rowsAffected for p in _computer(session, DESTINATION, batch).get_system_metrics()] == [2]
+    assert len(statements) == 1
+
+
+def test_conflict_with_all_null_effects_does_not_poison_another_table(session, batch):
+    session.execute(
+        text("""
+        INSERT INTO destinations VALUES
+        ('billing-project','dup',:time,NULL,NULL,NULL,'orders_dataset','orders'),
+        ('billing-project','dup',:later,NULL,NULL,NULL,'orders_dataset','orders'),
+        ('billing-project','ok',:time,4,NULL,NULL,'other','orders')
+    """),
+        {"time": START, "later": START + timedelta(microseconds=1)},
+    )
+    with pytest.raises(RuntimeError, match="Conflicting records for BigQuery job billing-project:dup"):
+        _computer(session, DESTINATION, batch).get_system_metrics()
+    assert [p.rowsAffected for p in _computer(session, OTHER, batch).get_system_metrics()] == [4]
+
+
+def test_batch_discards_only_over_limit_table_and_expires_between_runs(session, batch):
+    session.execute(
+        text("""
+        INSERT INTO destinations
+        SELECT 'billing-project', i, :time + i * INTERVAL 1 MILLISECOND, 1, NULL, NULL, 'other', 'orders'
+        FROM range(10001) AS jobs(i)
+    """),
+        {"time": START},
+    )
+    assert _computer(session, DESTINATION, batch).get_system_metrics() == []
+    with pytest.raises(RuntimeError, match="More than 10,000"):
+        _computer(session, OTHER, batch).get_system_metrics()
+
+    session.execute(text("INSERT INTO jobs VALUES ('billing-project', 'new', :time, 2, NULL, NULL)"), {"time": START})
+    next_batch = TABLE_BATCH_WINDOW.register(batch.table_fqns)
+    try:
+        assert [p.rowsAffected for p in _computer(session, DESTINATION, next_batch).get_system_metrics()] == [2]
+    finally:
+        TABLE_BATCH_WINDOW.discard(next_batch)

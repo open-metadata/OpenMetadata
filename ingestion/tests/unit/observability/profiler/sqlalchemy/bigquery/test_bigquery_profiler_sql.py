@@ -38,6 +38,7 @@ from metadata.profiler.interface.sqlalchemy.profiler_interface import (
 from metadata.profiler.metrics.registry import Metrics
 from metadata.profiler.metrics.static.unique_count import UniqueCount
 from metadata.profiler.metrics.system.bigquery.system import BigQuerySystemMetricsComputer
+from metadata.profiler.metrics.system.system import TABLE_BATCH_WINDOW
 from metadata.profiler.source.database.bigquery.profiler_source import BigQueryProfilerSource
 
 TABLE_NAME = "users"
@@ -378,3 +379,33 @@ def test_system_metrics_skip_sharded_tables():
         == []
     )
     worker.execute.assert_not_called()
+
+
+def test_bigquery_workers_share_the_registered_batch_with_exact_bound_pairs():
+    interface = _system_metrics_interface("EU", {})
+    names = ["bigquery.table-project.table_dataset.orders", "bigquery.table-project.archive.sales"]
+    batch = TABLE_BATCH_WINDOW.register(names)
+    worker = Mock(spec=Session)
+    worker.execute.return_value = nullcontext(SimpleNamespace(mappings=list))
+    try:
+        for name in names:
+            _, _, dataset, table = name.split(".")
+            interface.table_entity.fullyQualifiedName = name
+            interface.table_entity.databaseSchema.name = dataset
+            assert (
+                BigQueryProfilerInterface._compute_system_metrics(
+                    interface, metrics=Metrics.system.value, runner=SimpleNamespace(table_name=table), session=worker
+                )
+                == []
+            )
+        assert worker.execute.call_count == 1
+        statement, parameters = worker.execute.call_args.args
+        sql = _compile(statement, literal_binds=False)
+        assert (
+            "destination_table.dataset_id = %(dataset_id_1:STRING)s AND destination_table.table_id = %(table_id_1:STRING)s"
+            in sql
+        )
+        assert (parameters["dataset_id"], parameters["table_id"]) == ("table_dataset", "orders")
+        assert (parameters["dataset_id_1"], parameters["table_id_1"]) == ("archive", "sales")
+    finally:
+        TABLE_BATCH_WINDOW.discard(batch)
