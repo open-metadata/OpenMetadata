@@ -17,6 +17,7 @@ Expand sqlalchemy types to map them to OpenMetadata DataType
 import traceback
 
 import chardet
+from sqlalchemy.engine import Dialect
 from sqlalchemy.sql.sqltypes import String, TypeDecorator
 
 from metadata.utils.logger import ingestion_logger
@@ -80,9 +81,9 @@ class HexByteString(TypeDecorator):
 
         return bytes_value.hex()
 
-    def process_literal_param(self, value, dialect):
+    def process_literal_param(self, value: bytes | bytearray | memoryview, dialect: Dialect | None) -> str:
         self.validate(value)
-        return value
+        return bytes(value).hex()
 
 
 class HexTextByteString(HexByteString):

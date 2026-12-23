@@ -17,6 +17,7 @@ CockroachDB/PostgreSQL DBAPI drivers for BYTES/BINARY columns.
 """
 
 import pytest
+from sqlalchemy import column
 
 from metadata.profiler.orm.types.custom_hex_byte_string import HexByteString
 
@@ -100,15 +101,15 @@ class TestValidateErrorCases:
 
 
 class TestProcessLiteralParam:
-    def test_process_literal_param_accepts_bytes(self, hex_byte_string):
-        value = b"test"
-        result = hex_byte_string.process_literal_param(value, dialect=None)
-        assert result == value
+    @pytest.mark.parametrize("bytes_type", [bytes, bytearray, memoryview])
+    @pytest.mark.parametrize(
+        "value, expected",
+        [(b"test", "74657374"), (b"\x00\xff'\\%", "00ff275c25"), (b"", "")],
+    )
+    def test_binary_literal_compiles(self, hex_byte_string, bytes_type, value, expected):
+        predicate = column("binary_value", hex_byte_string) == bytes_type(value)
 
-    def test_process_literal_param_accepts_memoryview(self, hex_byte_string):
-        mv = memoryview(b"test")
-        result = hex_byte_string.process_literal_param(mv, dialect=None)
-        assert result == mv
+        assert str(predicate.compile(compile_kwargs={"literal_binds": True})) == f"binary_value = '{expected}'"
 
     def test_process_literal_param_rejects_invalid_type(self, hex_byte_string):
         with pytest.raises(TypeError, match="bytes-like values"):
