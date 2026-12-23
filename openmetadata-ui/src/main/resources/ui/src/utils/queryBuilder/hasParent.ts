@@ -12,18 +12,12 @@
  */
 import type { SelectFieldSettings } from '@react-awesome-query-builder/ui';
 
-// Kept out of JSONLogicSearchClassBase: Collate's build swaps every *ClassBase import for its
-// override, so a named export there is missing in Collate unless the override re-exports it.
-
-// Custom op evaluated by the server's LogicOps: the element sits under a picked parent, each saved as its entity link.
 export const HAS_PARENT_OPERATOR = 'hasParent';
 
-// Where a field that offers "Has parent" lists its parents (Tags: classifications and glossaries).
 export interface ParentFieldSettings {
   parentAsyncFetch?: SelectFieldSettings['asyncFetch'];
 }
 
-// Spread into a field's `fieldSettings`, which RAQB types without room for the parent list.
 export const withParentFetch = (
   parentAsyncFetch: SelectFieldSettings['asyncFetch']
 ): ParentFieldSettings => ({ parentAsyncFetch });
