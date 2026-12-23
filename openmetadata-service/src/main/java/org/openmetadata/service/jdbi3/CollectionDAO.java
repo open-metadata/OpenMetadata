@@ -25,6 +25,7 @@ import org.jdbi.v3.sqlobject.transaction.Transactional;
 import org.openmetadata.schema.entity.governance.IntakeForm;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
+import org.openmetadata.service.lineage.sql.LineageTableDAOs;
 import org.openmetadata.service.util.jdbi.BindFQN;
 import org.openmetadata.service.util.jdbi.BindJson;
 
@@ -65,6 +66,7 @@ public interface CollectionDAO
         AiGovernanceDAOs,
         SearchReindexDAOs,
         RdfInfraDAOs,
+        LineageTableDAOs,
         Transactional<CollectionDAO> {
   @CreateSqlObject
   IndexMappingVersionDAO indexMappingVersionDAO();

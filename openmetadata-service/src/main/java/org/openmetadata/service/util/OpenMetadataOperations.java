@@ -138,6 +138,7 @@ import org.openmetadata.service.logging.SwitchableEventLayoutFactory;
 import org.openmetadata.service.migration.MigrationValidationClient;
 import org.openmetadata.service.migration.api.MigrationWorkflow;
 import org.openmetadata.service.migration.utils.v212.DomainLineageRebuild;
+import org.openmetadata.service.migration.utils.v220.lineage.LineageRowCopier;
 import org.openmetadata.service.resources.CollectionRegistry;
 import org.openmetadata.service.resources.apps.AppMapper;
 import org.openmetadata.service.resources.apps.AppMarketPlaceMapper;
@@ -243,7 +244,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
             + "'dbServiceCleanup', 'relationshipCleanup', 'tagUsageCleanup', 'drop-indexes', 'remove-security-config', 'create-indexes', "
             + "'setOpenMetadataUrl', 'configureEmailSettings', 'get-security-config', 'update-security-config', 'install-app', 'delete-app', 'create-user', 'reset-password', "
             + "'syncAlertOffset', 'analyze-tables', 'db-tune', 'search-fitness', 'cleanup-flowable-history', 'regenerate-bot-tokens', "
-            + "'rotate-fernet-key', 'migrate-secret-paths'");
+            + "'rotate-fernet-key', 'migrate-secret-paths', 'check-lineage'");
     LOG.info(
         "Use 'reindex --auto-tune' for automatic performance optimization based on cluster capabilities");
     LOG.info(
@@ -1707,6 +1708,33 @@ public class OpenMetadataOperations implements Callable<Integer> {
         "No domain lineage state is stored.");
     LOG.info(DomainLineageRecovery.describe(state));
     return state.status() == DomainLineageRecovery.Status.HEALTHY ? 0 : DOMAIN_LINEAGE_REPAIR_DUE;
+  }
+
+  @Command(
+      name = "check-lineage",
+      description =
+          "Compares the lineage tables with the stored lineage, and exits with 1 when they differ. "
+              + "Run it with --repair after a rolling upgrade to 2.2, once no older server is left, "
+              + "and after turning lineage.writeTables back on.")
+  public Integer checkLineage(
+      @Option(
+              names = {"--repair"},
+              defaultValue = "false",
+              description = "Make the lineage tables match the stored lineage")
+          boolean repair) {
+    try {
+      parseConfig();
+      final ConnectionType dialect =
+          ConnectionType.from(config.getDataSourceFactory().getDriverClass());
+      final LineageRowCopier.Mode mode =
+          repair ? LineageRowCopier.Mode.REPAIR : LineageRowCopier.Mode.REPORT;
+      final LineageRowCopier.Result result =
+          jdbi.withHandle(handle -> LineageRowCopier.run(handle, dialect, mode));
+      return repair || result.agreed() ? 0 : 1;
+    } catch (Exception e) {
+      LOG.error("Could not check the lineage tables", e);
+      return 1;
+    }
   }
 
   @Command(name = "reindex", description = "Re Indexes data into search engine from command line.")

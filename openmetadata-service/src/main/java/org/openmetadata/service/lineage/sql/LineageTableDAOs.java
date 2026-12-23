@@ -1,0 +1,381 @@
+package org.openmetadata.service.lineage.sql;
+
+import static org.openmetadata.service.jdbi3.locator.ConnectionType.MYSQL;
+import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
+
+import java.util.List;
+import org.jdbi.v3.sqlobject.CreateSqlObject;
+import org.jdbi.v3.sqlobject.config.RegisterConstructorMapper;
+import org.jdbi.v3.sqlobject.customizer.Bind;
+import org.jdbi.v3.sqlobject.customizer.BindList;
+import org.jdbi.v3.sqlobject.customizer.BindMethods;
+import org.jdbi.v3.sqlobject.customizer.BindMethodsList;
+import org.jdbi.v3.sqlobject.statement.SqlQuery;
+import org.jdbi.v3.sqlobject.statement.SqlUpdate;
+import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
+import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
+
+/**
+ * The SQL of the lineage tables. Each query names the index it uses.
+ *
+ * <p>Assets, columns and texts are shared by many edges, so two transactions can add the same one.
+ * The insert skips a row another added first, and {@code findAdded} then reads the committed row: on
+ * MySQL a plain read could still see the database as it was before the other transaction.
+ */
+public interface LineageTableDAOs {
+  @CreateSqlObject
+  NodeDAO lineageNodeDAO();
+
+  @CreateSqlObject
+  TextDAO lineageTextDAO();
+
+  @CreateSqlObject
+  ColumnDAO lineageColumnDAO();
+
+  @CreateSqlObject
+  EdgeDAO lineageEdgeDAO();
+
+  @CreateSqlObject
+  ChangeDAO lineageChangeDAO();
+
+  /** A shared row's key, and the natural key it was looked up by. */
+  record KeyRow(int rowKey, String naturalKey) {}
+
+  record NewNode(String entityId, String entityType) {}
+
+  record NewText(String textHash, String body) {}
+
+  record NewColumn(int nodeKey, String name, boolean wholeName, String nameHash, String sortName) {}
+
+  record ColumnRow(int columnKey, int nodeKey, String nameHash) {}
+
+  record EdgeRow(
+      long edgeKey,
+      int fromKey,
+      int toKey,
+      String pipelineId,
+      int source,
+      long createdAt,
+      long lastSeenAt,
+      String sqlText,
+      String description,
+      String tempTables,
+      String createdBy,
+      String updatedBy) {}
+
+  record EdgeKeys(long edgeKey, int fromKey, int toKey, int viaKey, int source) {}
+
+  record NewEdge(int fromKey, int toKey, int viaKey, int source, long createdAt, long lastSeenAt) {}
+
+  record DetailRow(
+      long edgeKey,
+      Integer sqlKey,
+      Integer descriptionKey,
+      String tempTables,
+      String createdBy,
+      String updatedBy) {}
+
+  record MappingRow(
+      int mappingNo,
+      String toName,
+      boolean toWhole,
+      String fromName,
+      boolean fromWhole,
+      String functionText) {}
+
+  record NewMapping(
+      long edgeKey, int toColumnKey, int mappingNo, int fromColumnKey, Integer functionKey) {}
+
+  @RegisterConstructorMapper(KeyRow.class)
+  interface NodeDAO {
+    // lineage_node_entity
+    @SqlQuery(
+        "SELECT node_key AS row_key, entity_id AS natural_key FROM lineage_node"
+            + " WHERE entity_id IN (<ids>)")
+    List<KeyRow> find(@BindList("ids") List<String> ids);
+
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT node_key AS row_key, entity_id AS natural_key FROM lineage_node"
+                + " WHERE entity_id IN (<ids>) FOR SHARE",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT node_key AS row_key, entity_id AS natural_key FROM lineage_node"
+                + " WHERE entity_id IN (<ids>)",
+        connectionType = POSTGRES)
+    List<KeyRow> findAdded(@BindList("ids") List<String> ids);
+
+    @ConnectionAwareSqlUpdate(
+        value = "INSERT IGNORE INTO lineage_node (entity_id, entity_type) VALUES <nodes>",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT INTO lineage_node (entity_id, entity_type) VALUES <nodes>"
+                + " ON CONFLICT DO NOTHING",
+        connectionType = POSTGRES)
+    void add(
+        @BindMethodsList(
+                value = "nodes",
+                methodNames = {"entityId", "entityType"})
+            List<NewNode> nodes);
+
+    @SqlUpdate("DELETE FROM lineage_node WHERE node_key IN (<keys>)")
+    void delete(@BindList("keys") List<Integer> keys);
+  }
+
+  @RegisterConstructorMapper(KeyRow.class)
+  interface TextDAO {
+    // lineage_text_hash
+    @SqlQuery(
+        "SELECT text_key AS row_key, text_hash AS natural_key FROM lineage_text"
+            + " WHERE text_hash IN (<hashes>)")
+    List<KeyRow> find(@BindList("hashes") List<String> hashes);
+
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT text_key AS row_key, text_hash AS natural_key FROM lineage_text"
+                + " WHERE text_hash IN (<hashes>) FOR SHARE",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT text_key AS row_key, text_hash AS natural_key FROM lineage_text"
+                + " WHERE text_hash IN (<hashes>)",
+        connectionType = POSTGRES)
+    List<KeyRow> findAdded(@BindList("hashes") List<String> hashes);
+
+    @ConnectionAwareSqlUpdate(
+        value = "INSERT IGNORE INTO lineage_text (text_hash, body) VALUES <texts>",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value = "INSERT INTO lineage_text (text_hash, body) VALUES <texts> ON CONFLICT DO NOTHING",
+        connectionType = POSTGRES)
+    void add(
+        @BindMethodsList(
+                value = "texts",
+                methodNames = {"textHash", "body"})
+            List<NewText> texts);
+  }
+
+  @RegisterConstructorMapper(ColumnRow.class)
+  interface ColumnDAO {
+    // lineage_column_name
+    @SqlQuery(
+        "SELECT column_key, node_key, name_hash FROM lineage_column"
+            + " WHERE node_key IN (<nodes>) AND name_hash IN (<hashes>)")
+    List<ColumnRow> find(
+        @BindList("nodes") List<Integer> nodes, @BindList("hashes") List<String> hashes);
+
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT column_key, node_key, name_hash FROM lineage_column"
+                + " WHERE node_key IN (<nodes>) AND name_hash IN (<hashes>) FOR SHARE",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT column_key, node_key, name_hash FROM lineage_column"
+                + " WHERE node_key IN (<nodes>) AND name_hash IN (<hashes>)",
+        connectionType = POSTGRES)
+    List<ColumnRow> findAdded(
+        @BindList("nodes") List<Integer> nodes, @BindList("hashes") List<String> hashes);
+
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT IGNORE INTO lineage_column (node_key, name, whole_name, name_hash, sort_name)"
+                + " VALUES <columns>",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT INTO lineage_column (node_key, name, whole_name, name_hash, sort_name)"
+                + " VALUES <columns> ON CONFLICT DO NOTHING",
+        connectionType = POSTGRES)
+    void add(
+        @BindMethodsList(
+                value = "columns",
+                methodNames = {"nodeKey", "name", "wholeName", "nameHash", "sortName"})
+            List<NewColumn> columns);
+
+    @SqlUpdate(
+        "UPDATE lineage_column SET name = :name, whole_name = :wholeName, name_hash = :nameHash,"
+            + " sort_name = :sortName WHERE column_key = :columnKey")
+    void rename(@Bind("columnKey") int columnKey, @BindMethods NewColumn column);
+
+    @SqlUpdate("DELETE FROM lineage_column WHERE column_key IN (<keys>)")
+    void delete(@BindList("keys") List<Integer> keys);
+
+    // lineage_column_name, by its first column
+    @SqlUpdate("DELETE FROM lineage_column WHERE node_key IN (<nodes>)")
+    void deleteOf(@BindList("nodes") List<Integer> nodes);
+  }
+
+  interface EdgeDAO {
+    // lineage_edge_fact, by (from_key, to_key); the rest by primary key
+    @SqlQuery(
+        """
+        SELECT e.edge_key, e.from_key, e.to_key, v.entity_id AS pipeline_id, e.source,
+               e.created_at, e.last_seen_at, q.body AS sql_text, n.body AS description,
+               d.temp_tables, d.created_by, d.updated_by
+        FROM lineage_edge e
+        LEFT JOIN lineage_node v ON v.node_key = e.via_key
+        LEFT JOIN lineage_edge_detail d ON d.edge_key = e.edge_key
+        LEFT JOIN lineage_text q ON q.text_key = d.sql_key
+        LEFT JOIN lineage_text n ON n.text_key = d.description_key
+        WHERE e.from_key = :fromKey AND e.to_key = :toKey
+        FOR UPDATE OF e
+        """)
+    @RegisterConstructorMapper(EdgeRow.class)
+    List<EdgeRow> lockBetween(@Bind("fromKey") int fromKey, @Bind("toKey") int toKey);
+
+    // lineage_edge_fact
+    @SqlQuery(
+        "SELECT edge_key FROM lineage_edge WHERE from_key = :fromKey AND to_key = :toKey"
+            + " AND via_key = :viaKey AND source = :source FOR UPDATE")
+    long lock(@BindMethods NewEdge edge);
+
+    // lineage_edge_fact for edges out, lineage_edge_upstream for edges in, lineage_edge_via
+    @SqlQuery(
+        "SELECT edge_key, from_key, to_key, via_key, source FROM lineage_edge"
+            + " WHERE from_key IN (<nodes>)"
+            + " UNION SELECT edge_key, from_key, to_key, via_key, source FROM lineage_edge"
+            + " WHERE to_key IN (<nodes>)")
+    @RegisterConstructorMapper(EdgeKeys.class)
+    List<EdgeKeys> endingAt(@BindList("nodes") List<Integer> nodes);
+
+    // lineage_edge_via
+    @SqlQuery(
+        "SELECT edge_key, from_key, to_key, via_key, source FROM lineage_edge"
+            + " WHERE via_key = :viaKey")
+    @RegisterConstructorMapper(EdgeKeys.class)
+    List<EdgeKeys> runBy(@Bind("viaKey") int viaKey);
+
+    /** The edges run by this pipeline that the same source also reported without one. */
+    // lineage_edge_via, then lineage_edge_fact
+    @SqlQuery(
+        "SELECT e.edge_key, e.from_key, e.to_key, e.via_key, e.source FROM lineage_edge e"
+            + " JOIN lineage_edge o ON o.from_key = e.from_key AND o.to_key = e.to_key"
+            + " AND o.via_key = 0 AND o.source = e.source WHERE e.via_key = :viaKey")
+    @RegisterConstructorMapper(EdgeKeys.class)
+    List<EdgeKeys> runByAndWithout(@Bind("viaKey") int viaKey);
+
+    // lineage_edge_upstream, lineage_edge_via
+    @SqlQuery(
+        "SELECT edge_key, from_key, to_key, via_key, source FROM lineage_edge"
+            + " WHERE to_key = :node AND source = :source"
+            + " UNION SELECT edge_key, from_key, to_key, via_key, source FROM lineage_edge"
+            + " WHERE via_key = :node AND source = :source")
+    @RegisterConstructorMapper(EdgeKeys.class)
+    List<EdgeKeys> reported(@Bind("node") int node, @Bind("source") int source);
+
+    // lineage_column_edge_up and lineage_column_edge_down
+    @SqlQuery(
+        "SELECT edge_key, from_key, to_key, via_key, source FROM lineage_edge WHERE edge_key IN ("
+            + "SELECT edge_key FROM lineage_column_edge WHERE to_column_key IN (<columns>)"
+            + " UNION SELECT edge_key FROM lineage_column_edge WHERE from_column_key IN (<columns>))")
+    @RegisterConstructorMapper(EdgeKeys.class)
+    List<EdgeKeys> mapping(@BindList("columns") List<Integer> columns);
+
+    @SqlQuery(
+        """
+        SELECT m.mapping_no, t.name AS to_name, t.whole_name AS to_whole, f.name AS from_name,
+               f.whole_name AS from_whole, x.body AS function_text
+        FROM lineage_column_edge m
+        JOIN lineage_column t ON t.column_key = m.to_column_key
+        JOIN lineage_column f ON f.column_key = m.from_column_key
+        LEFT JOIN lineage_text x ON x.text_key = m.function_key
+        WHERE m.edge_key = :edgeKey
+        """)
+    @RegisterConstructorMapper(MappingRow.class)
+    List<MappingRow> mappings(@Bind("edgeKey") long edgeKey);
+
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT IGNORE INTO lineage_edge (from_key, to_key, via_key, source, created_at,"
+                + " last_seen_at)"
+                + " VALUES (:fromKey, :toKey, :viaKey, :source, :createdAt, :lastSeenAt)",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT INTO lineage_edge (from_key, to_key, via_key, source, created_at, last_seen_at)"
+                + " VALUES (:fromKey, :toKey, :viaKey, :source, :createdAt, :lastSeenAt)"
+                + " ON CONFLICT DO NOTHING",
+        connectionType = POSTGRES)
+    void add(@BindMethods NewEdge edge);
+
+    @SqlUpdate(
+        "UPDATE lineage_edge SET created_at = :createdAt, last_seen_at = :lastSeenAt"
+            + " WHERE edge_key = :edgeKey")
+    void see(
+        @Bind("edgeKey") long edgeKey,
+        @Bind("createdAt") long createdAt,
+        @Bind("lastSeenAt") long lastSeenAt);
+
+    @SqlUpdate("UPDATE lineage_edge SET last_seen_at = :now WHERE edge_key IN (<edges>)")
+    void seeAll(@BindList("edges") List<Long> edges, @Bind("now") long now);
+
+    // lineage_edge_via
+    @SqlUpdate("UPDATE lineage_edge SET via_key = 0 WHERE via_key = :viaKey")
+    void leavePipeline(@Bind("viaKey") int viaKey);
+
+    @SqlUpdate(
+        "INSERT INTO lineage_edge_detail (edge_key, sql_key, description_key, temp_tables,"
+            + " created_by, updated_by) VALUES (:edgeKey, :sqlKey, :descriptionKey, :tempTables,"
+            + " :createdBy, :updatedBy)")
+    void addDetail(@BindMethods DetailRow detail);
+
+    @SqlUpdate(
+        "INSERT INTO lineage_column_edge (edge_key, to_column_key, mapping_no, from_column_key,"
+            + " function_key) VALUES <mappings>")
+    void addMappings(
+        @BindMethodsList(
+                value = "mappings",
+                methodNames = {
+                  "edgeKey",
+                  "toColumnKey",
+                  "mappingNo",
+                  "fromColumnKey",
+                  "functionKey"
+                })
+            List<NewMapping> mappings);
+
+    @SqlUpdate("DELETE FROM lineage_edge WHERE edge_key IN (<edges>)")
+    void delete(@BindList("edges") List<Long> edges);
+
+    @SqlUpdate("DELETE FROM lineage_edge_detail WHERE edge_key IN (<edges>)")
+    void deleteDetails(@BindList("edges") List<Long> edges);
+
+    // The primary key, by edge_key
+    @SqlUpdate("DELETE FROM lineage_column_edge WHERE edge_key IN (<edges>)")
+    void deleteMappings(@BindList("edges") List<Long> edges);
+
+    // lineage_column_edge_up
+    @SqlUpdate("DELETE FROM lineage_column_edge WHERE to_column_key IN (<columns>)")
+    void deleteMappingsInto(@BindList("columns") List<Integer> columns);
+
+    // lineage_column_edge_down
+    @SqlUpdate("DELETE FROM lineage_column_edge WHERE from_column_key IN (<columns>)")
+    void deleteMappingsFrom(@BindList("columns") List<Integer> columns);
+  }
+
+  interface ChangeDAO {
+    record NewChange(int nodeKey, long changedAt) {}
+
+    @SqlUpdate("INSERT INTO lineage_change (node_key, changed_at) VALUES <changes>")
+    void add(
+        @BindMethodsList(
+                value = "changes",
+                methodNames = {"nodeKey", "changedAt"})
+            List<NewChange> changes);
+
+    // lineage_change_time
+    @ConnectionAwareSqlUpdate(
+        value =
+            "DELETE FROM lineage_change WHERE changed_at < :before ORDER BY changed_at LIMIT :limit",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "DELETE FROM lineage_change WHERE change_id IN (SELECT change_id FROM lineage_change"
+                + " WHERE changed_at < :before ORDER BY changed_at LIMIT :limit)",
+        connectionType = POSTGRES)
+    void deleteBefore(@Bind("before") long before, @Bind("limit") int limit);
+  }
+}

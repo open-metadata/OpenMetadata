@@ -19,6 +19,7 @@ import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.lineage.LineageStores;
 import org.openmetadata.service.resources.databases.StoredProcedureResource;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
@@ -115,7 +116,17 @@ public class StoredProcedureRepository extends EntityRepository<StoredProcedure>
 
   @Override
   protected void entitySpecificCleanup(StoredProcedure storedProcedure) {
-    // When a pipeline is removed , the linege needs to be removed
+    // When a pipeline is removed, the lineage it reported goes with it
+    LineageStores.writeTables(
+        tables ->
+            tables.removeRows(
+                daoCollection
+                    .relationshipDAO()
+                    .findLineageBySourcePipeline(
+                        storedProcedure.getId(),
+                        entityType,
+                        LineageDetails.Source.QUERY_LINEAGE.value(),
+                        Relationship.UPSTREAM.ordinal())));
     daoCollection
         .relationshipDAO()
         .deleteLineageBySourcePipeline(

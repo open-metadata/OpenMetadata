@@ -48,6 +48,7 @@ import org.openmetadata.service.config.AsyncOperationsConfiguration;
 import org.openmetadata.service.config.BackgroundJobLimitsConfiguration;
 import org.openmetadata.service.config.BulkOperationConfiguration;
 import org.openmetadata.service.config.CacheConfiguration;
+import org.openmetadata.service.config.LineageConfiguration;
 import org.openmetadata.service.config.OMWebConfiguration;
 import org.openmetadata.service.config.ObjectStorageConfiguration;
 import org.openmetadata.service.config.QoSConfiguration;
@@ -287,6 +288,10 @@ public class OpenMetadataApplicationConfig extends Configuration {
     }
     return asyncOperationsConfiguration;
   }
+
+  @JsonProperty("lineage")
+  @Valid
+  private LineageConfiguration lineageConfiguration = new LineageConfiguration();
 
   @JsonProperty("cdn")
   private CdnConfiguration cdnConfiguration;

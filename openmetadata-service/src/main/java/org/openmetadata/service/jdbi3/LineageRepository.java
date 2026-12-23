@@ -97,6 +97,8 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.lineage.LineageEdgePipeline;
 import org.openmetadata.service.lineage.LineageGraphPruner;
+import org.openmetadata.service.lineage.LineageStores;
+import org.openmetadata.service.lineage.model.EdgeEnds;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
@@ -317,6 +319,8 @@ public class LineageRepository {
             to.getType(),
             Relationship.UPSTREAM.ordinal(),
             detailsJson);
+    LineageStores.writeTables(
+        tables -> tables.report(new EdgeEnds(from, to), lineageDetails, updatedBy));
     addLineageToSearch(from, to, lineageDetails);
 
     // Direct invalidation of cached lineage rooted at either endpoint of the new edge.
@@ -678,6 +682,9 @@ public class LineageRepository {
             to.getType(),
             Relationship.UPSTREAM.ordinal(),
             JsonUtils.pojoToJson(lineageDetails));
+    LineageStores.writeTables(
+        tables ->
+            tables.report(new EdgeEnds(from, to), lineageDetails, lineageDetails.getUpdatedBy()));
     addLineageToSearch(from, to, lineageDetails);
 
     // Add lineage to RDF
@@ -1553,6 +1560,11 @@ public class LineageRepository {
       dao.relationshipDAO()
           .deleteLineageBySource(toId, toEntity, source, Relationship.UPSTREAM.ordinal());
     }
+    LineageStores.writeTables(
+        tables -> {
+          tables.removeRows(relations);
+          tables.removeReported(toId, source);
+        });
     processDeletedRelations(relations, deletedBy);
   }
 
@@ -1770,8 +1782,11 @@ public class LineageRepository {
   // transaction the database already rolled back would commit a fragment of it.
   private int deleteLineageRelationship(
       UUID fromId, String fromEntity, UUID toId, String toEntity) {
-    return dao.relationshipDAO()
-        .delete(fromId, fromEntity, toId, toEntity, Relationship.UPSTREAM.ordinal());
+    final int deleted =
+        dao.relationshipDAO()
+            .delete(fromId, fromEntity, toId, toEntity, Relationship.UPSTREAM.ordinal());
+    LineageStores.writeTables(tables -> tables.remove(fromId, toId));
+    return deleted;
   }
 
   private void processDeletedRelations(
@@ -2083,6 +2098,8 @@ public class LineageRepository {
       String detailsJson = validateLineageDetails(from, to, updated);
       dao.relationshipDAO()
           .insert(fromId, toId, fromEntity, toEntity, Relationship.UPSTREAM.ordinal(), detailsJson);
+      LineageStores.writeTables(
+          tables -> tables.edit(new EdgeEnds(from, to), original, updated, updatedBy));
       addLineageToSearch(from, to, updated);
       return new RestUtil.PatchResponse<>(Response.Status.OK, updated, EventType.ENTITY_UPDATED)
           .toResponse();
@@ -2122,7 +2139,7 @@ public class LineageRepository {
 
   @Transaction
   public void updateColumnLineage(
-      UUID tableId, Map<String, String> renamed, List<String> deleted, String updatedBy) {
+      EntityReference asset, Map<String, String> renamed, List<String> deleted, String updatedBy) {
     if ((renamed == null || renamed.isEmpty()) && (deleted == null || deleted.isEmpty())) {
       return;
     }
@@ -2131,7 +2148,7 @@ public class LineageRepository {
     final Set<String> deletedFqns = new HashSet<>(Optional.ofNullable(deleted).orElse(List.of()));
 
     List<CollectionDAO.EntityRelationshipObject> lineageRows = new ArrayList<>();
-    List<String> tableIdList = List.of(tableId.toString());
+    List<String> tableIdList = List.of(asset.getId().toString());
 
     // Table is downstream
     lineageRows.addAll(
@@ -2168,6 +2185,8 @@ public class LineageRepository {
             ex);
       }
     }
+    LineageStores.writeTables(
+        tables -> tables.renameColumns(asset, fqnRenameMap, List.copyOf(deletedFqns)));
   }
 
   private boolean rewriteColumnMappings(

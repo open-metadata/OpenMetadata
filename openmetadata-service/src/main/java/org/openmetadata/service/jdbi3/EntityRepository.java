@@ -286,6 +286,7 @@ import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRec
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityVersionPair;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.ExtensionRecord;
 import org.openmetadata.service.jobs.JobDAO;
+import org.openmetadata.service.lineage.LineageStores;
 import org.openmetadata.service.lock.HierarchicalLockManager;
 import org.openmetadata.service.rdf.RdfTagUpdater;
 import org.openmetadata.service.rdf.RdfUpdater;
@@ -6830,6 +6831,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
     // Delete all the relationships to other entities
     daoCollection.relationshipDAO().deleteAll(id, entityType);
+    LineageStores.writeTables(tables -> tables.removeAssets(entityType, List.of(id)));
 
     // Delete all the extensions of entity
     daoCollection.entityExtensionDAO().deleteAll(id);
@@ -9927,6 +9929,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
     try (var ignored = phase("bulkHardDeleteRelationships")) {
       daoCollection.relationshipDAO().batchDeleteRelationships(entityIds, entityType);
+      LineageStores.writeTables(tables -> tables.removeAssets(entityType, entityIds));
     }
     try (var ignored = phase("bulkHardDeleteExtensions")) {
       daoCollection.entityExtensionDAO().deleteAllBatch(entityIdStrings);
@@ -14844,7 +14847,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       final LineageRepository lineageRepository = Entity.getLineageRepository();
       if (lineageRepository != null) {
         lineageRepository.updateColumnLineage(
-            updated.getId(), renamedColumnFqns, deletedColumnFqns, updated.getUpdatedBy());
+            updated.getEntityReference(),
+            renamedColumnFqns,
+            deletedColumnFqns,
+            updated.getUpdatedBy());
       }
       deferReactOperation(
           () ->

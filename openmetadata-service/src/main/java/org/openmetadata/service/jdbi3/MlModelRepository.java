@@ -56,6 +56,8 @@ import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.lineage.LineageStores;
+import org.openmetadata.service.lineage.model.EdgeEnds;
 import org.openmetadata.service.resources.mlmodels.MlModelResource;
 import org.openmetadata.service.util.EntityFieldPath;
 import org.openmetadata.service.util.EntityUtil;
@@ -495,6 +497,12 @@ public class MlModelRepository extends EntityRepository<MlModel> {
                                   targetEntity.getType(),
                                   MLMODEL,
                                   Relationship.UPSTREAM);
+                              LineageStores.writeTables(
+                                  tables ->
+                                      tables.report(
+                                          new EdgeEnds(targetEntity, mlModel.getEntityReference()),
+                                          null,
+                                          mlModel.getUpdatedBy()));
                             }
                           });
                 }
