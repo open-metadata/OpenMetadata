@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.UUID;
 import java.util.stream.Stream;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.Relationship;
@@ -25,6 +24,7 @@ import org.openmetadata.service.lineage.sql.LineageTableDAOs.EdgeDAO;
 import org.openmetadata.service.lineage.sql.LineageTableDAOs.EdgeKeys;
 import org.openmetadata.service.lineage.sql.LineageTableDAOs.NewColumn;
 import org.openmetadata.service.lineage.sql.LineageTableDAOs.ReportedEdge;
+import org.openmetadata.service.lineage.write.ReportedBatch;
 
 /**
  * Follows an asset or a column that is deleted or renamed, across every edge that names it. Each
@@ -67,10 +67,13 @@ public final class LineageRemovals {
    * Removes what {@code source} reported about edges into this asset, or run by it. An edge whose
    * row names the source was reported again while this waited for its lock, and stays.
    */
-  public Set<Integer> removeReported(final int node, final LineageSource source) {
+  public Set<Integer> removeReported(
+      final int node, final LineageSource source, final ReportedBatch batch) {
     final List<ReportedEdge> withdrawn =
         edges().lockReported(node, source.code()).stream()
-            .filter(edge -> !isStatedBy(edge, source))
+            .filter(edge -> !batch.keepsFact(edge.fromId(), edge.toId(), edge.pipelineId()))
+            .filter(
+                edge -> batch.keepsEdge(edge.fromId(), edge.toId()) || !isStatedBy(edge, source))
             .toList();
     facts.delete(withdrawn.stream().map(ReportedEdge::edgeKey).collect(toSet()));
     return withdrawn.stream()
@@ -82,10 +85,7 @@ public final class LineageRemovals {
     final EntityRelationshipObject row =
         Entity.getCollectionDAO()
             .relationshipDAO()
-            .getRecord(
-                UUID.fromString(edge.fromId()),
-                UUID.fromString(edge.toId()),
-                Relationship.UPSTREAM.ordinal());
+            .getRecord(edge.fromId(), edge.toId(), Relationship.UPSTREAM.ordinal());
     final LineageDetails details =
         row == null ? null : JsonUtils.readValue(row.getJson(), LineageDetails.class);
     final LineageDetails.Source stated = details == null ? null : details.getSource();

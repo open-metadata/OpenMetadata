@@ -29,17 +29,33 @@ public record FactDifference(Set<Long> removed, List<Change> changed, Optional<E
    */
   static FactDifference ofReport(final List<StoredFact> stored, final EdgeFact reported) {
     final LineageSource source = reported.key().source();
-    final List<StoredFact> replaced =
+    return replacing(
+        stored.stream()
+            .filter(held -> held.fact().key().source() == source || isUnnamed(held, source))
+            .toList(),
+        reported,
+        List.of());
+  }
+
+  /**
+   * A report that is one of several in a batch replaces only the fact it names: the same source may
+   * report the same pair through another pipeline in the next one. What the source no longer reports
+   * is removed by the scope of the batch.
+   */
+  static FactDifference ofBatchedReport(final List<StoredFact> stored, final EdgeFact reported) {
+    return replacing(
         stored.stream()
             .filter(
-                held -> {
-                  final LineageSource other = held.fact().key().source();
-                  final boolean unnamed =
-                      source.isConnector() && other == LineageSource.UNATTRIBUTED;
-                  return other == source || unnamed;
-                })
-            .toList();
-    return replacing(replaced, reported, List.of());
+                held ->
+                    held.fact().key().equals(reported.key())
+                        || isUnnamed(held, reported.key().source()))
+            .toList(),
+        reported,
+        List.of());
+  }
+
+  private static boolean isUnnamed(final StoredFact held, final LineageSource reporting) {
+    return reporting.isConnector() && held.fact().key().source() == LineageSource.UNATTRIBUTED;
   }
 
   /**

@@ -69,6 +69,16 @@ public final class LineageWriter {
     }
   }
 
+  /** As {@link #report}, for one of several edges reported together. */
+  public void reportInBatch(
+      final EdgeEnds ends, final LineageDetails details, final String author) {
+    if (!isRollup(details)) {
+      final Pair pair = facts.pair(ends);
+      final List<StoredFact> stored = facts.lock(pair);
+      store(pair, FactDifference.ofBatchedReport(stored, fact(ends, details, author)), details);
+    }
+  }
+
   /** {@code author} changed the edge they were shown from {@code before} to {@code after}. */
   public void edit(
       final EdgeEnds ends,
@@ -104,8 +114,11 @@ public final class LineageWriter {
     rows.forEach(row -> remove(UUID.fromString(row.getFromId()), UUID.fromString(row.getToId())));
   }
 
-  /** What {@code source} said about the edges into this asset, or run by it, is withdrawn. */
-  public void removeReported(final UUID assetId, final String source) {
+  /**
+   * What {@code source} said about the edges into this asset, or run by it, is withdrawn, except
+   * what is in {@code batch}.
+   */
+  public void removeReported(final UUID assetId, final String source, final ReportedBatch batch) {
     Arrays.stream(LineageDetails.Source.values())
         .filter(known -> known.value().equals(source))
         .filter(known -> known != LineageDetails.Source.CHILD_ASSETS)
@@ -115,7 +128,8 @@ public final class LineageWriter {
             stored ->
                 facts
                     .nodesOf(List.of(assetId))
-                    .forEach(node -> changeLog.record(removals.removeReported(node, stored))));
+                    .forEach(
+                        node -> changeLog.record(removals.removeReported(node, stored, batch))));
   }
 
   /** The assets are deleted for good, with their columns and every edge that ends at one of them. */

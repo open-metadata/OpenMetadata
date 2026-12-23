@@ -56,6 +56,7 @@ import java.io.IOException;
 import java.util.UUID;
 import java.util.function.Consumer;
 import org.openmetadata.schema.api.lineage.AddLineage;
+import org.openmetadata.schema.api.lineage.BulkLineageRequest;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.HydrateLineageRequest;
 import org.openmetadata.schema.api.lineage.HydrateLineageResponse;
@@ -74,6 +75,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.api.BulkOperationResult;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.csv.CsvAsyncJob;
 import org.openmetadata.service.csv.CsvAsyncJobArgs;
@@ -83,6 +85,7 @@ import org.openmetadata.service.jdbi3.LineageRepository;
 import org.openmetadata.service.lineage.LineageHydrator;
 import org.openmetadata.service.lineage.LineagePermissionFilter;
 import org.openmetadata.service.lineage.LineageSceneResolver;
+import org.openmetadata.service.lineage.write.BulkLineageWriter;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.lineage.LineageEdgeAccess.LineageEnd;
 import org.openmetadata.service.resources.lineage.LineageEdgeAccess.ResolvedEdge;
@@ -1221,6 +1224,42 @@ public class LineageResource {
     dao.addLineage(
         addLineage, securityContext.getUserPrincipal().getName(), pipelineCheck(securityContext));
     return Response.status(Status.OK).build();
+  }
+
+  @PUT
+  @Path("/bulk")
+  @Operation(
+      operationId = "addLineageEdges",
+      summary = "Add several lineage edges",
+      description =
+          "Add several lineage edges, each accepted or rejected on its own. With a replace scope, "
+              + "edges the source reported into the target before and leaves out here are removed; "
+              + "an edge that is rejected keeps what is stored for it.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "What was stored, and the rejected edges with the reason for each",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = BulkOperationResult.class))),
+        @ApiResponse(responseCode = "403", description = "The scope's target may not be edited"),
+        @ApiResponse(responseCode = "404", description = "The scope's target is not found")
+      })
+  public BulkOperationResult addLineageInBulk(
+      @Context final SecurityContext securityContext, @Valid final BulkLineageRequest batch) {
+    return new BulkLineageWriter(dao)
+        .write(
+            batch,
+            new BulkLineageWriter.Caller(
+                securityContext.getUserPrincipal().getName(),
+                edge ->
+                    LineageEdgeAccess.authorizeEdge(
+                        authorizer, securityContext, edge, MetadataOperation.EDIT_LINEAGE),
+                pipelineCheck(securityContext),
+                target ->
+                    authorizeLineageReference(
+                        securityContext, target.getType(), target.getId(), Include.ALL)));
   }
 
   @PUT

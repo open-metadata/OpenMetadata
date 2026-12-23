@@ -48,6 +48,16 @@ class FactDifferenceTest {
   }
 
   @Test
+  void aBatchedReport_keepsItsSourcesOtherPipeline() {
+    final StoredFact other = stored(1, runBy(UUID.randomUUID()));
+    final EdgeFact now = runBy(UUID.randomUUID());
+
+    assertEquals(
+        new FactDifference(Set.of(), List.of(), Optional.of(now)),
+        FactDifference.ofBatchedReport(List.of(other), now));
+  }
+
+  @Test
   void aConnector_alsoReplacesAFactNobodyNamedTheSourceOf_butNotAPersons() {
     final StoredFact bots = stored(1, fact(LineageSource.UNATTRIBUTED, "bot"));
     final StoredFact persons = stored(2, fact(LineageSource.MANUAL, "person"));

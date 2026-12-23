@@ -1,0 +1,42 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/bulkLineageRequest.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BulkLineageRequest",
+  "description": "Several lineage edges in one request. Each edge is accepted or rejected on its own.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.lineage.BulkLineageRequest",
+  "definitions": {
+    "replaceScope": {
+      "description": "States that this batch holds every edge the source knows of into the target, or run by it when the target is a pipeline. Whatever the source reported before and does not report here is removed. Leave the scope out when a lookup failed for the target, or when the source sees only part of the picture, as query logs do.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.api.lineage.LineageReplaceScope",
+      "properties": {
+        "target": {
+          "description": "The asset the edges lead into, or the pipeline that runs them, by id and type.",
+          "$ref": "../../type/entityReference.json"
+        },
+        "source": {
+          "description": "The source of every edge in the batch.",
+          "$ref": "../../type/entityLineage.json#/definitions/lineageDetails/properties/source"
+        }
+      },
+      "required": ["target", "source"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "edges": {
+      "description": "The edges to store. An edge names its ends and its pipeline by id and type.",
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "$ref": "../../type/entityLineage.json#/definitions/entitiesEdge"
+      }
+    },
+    "replaceScope": {
+      "$ref": "#/definitions/replaceScope"
+    }
+  },
+  "required": ["edges"],
+  "additionalProperties": false
+}

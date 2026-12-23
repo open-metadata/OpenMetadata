@@ -100,6 +100,8 @@ import org.openmetadata.service.lineage.LineageEdgePipeline;
 import org.openmetadata.service.lineage.LineageGraphPruner;
 import org.openmetadata.service.lineage.LineageStores;
 import org.openmetadata.service.lineage.model.EdgeEnds;
+import org.openmetadata.service.lineage.write.LineageWriter;
+import org.openmetadata.service.lineage.write.ReportedBatch;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
@@ -266,12 +268,36 @@ public class LineageRepository {
       AddLineage addLineage,
       String updatedBy,
       Consumer<EntityReference> authorizeNewlyLinkedPipeline) {
-    EntitiesEdge requested = addLineage.getEdge();
+    addLineage(addLineage, updatedBy, authorizeNewlyLinkedPipeline, LineageWriter::report);
+  }
+
+  /**
+   * Writes one edge of a batch. In the lineage tables it replaces only the fact it names; the batch
+   * says what else its source no longer reports ({@link #replaceLineageBySource}).
+   */
+  public void addLineageInBatch(
+      final AddLineage addLineage,
+      final String updatedBy,
+      final Consumer<EntityReference> authorizeNewlyLinkedPipeline) {
+    addLineage(addLineage, updatedBy, authorizeNewlyLinkedPipeline, LineageWriter::reportInBatch);
+  }
+
+  private void addLineage(
+      final AddLineage addLineage,
+      final String updatedBy,
+      final Consumer<EntityReference> authorizeNewlyLinkedPipeline,
+      final TableReport report) {
     LineageWriteTransaction.run(
         () -> {
-          addLineageLocked(requested, updatedBy, authorizeNewlyLinkedPipeline);
+          addLineageLocked(addLineage.getEdge(), updatedBy, authorizeNewlyLinkedPipeline, report);
           return null;
         });
+  }
+
+  /** How a written edge is stated in the lineage tables. */
+  @FunctionalInterface
+  private interface TableReport {
+    void to(LineageWriter tables, EdgeEnds ends, LineageDetails details, String author);
   }
 
   /**
@@ -281,7 +307,8 @@ public class LineageRepository {
   private void addLineageLocked(
       EntitiesEdge requested,
       String updatedBy,
-      Consumer<EntityReference> authorizeNewlyLinkedPipeline) {
+      Consumer<EntityReference> authorizeNewlyLinkedPipeline,
+      TableReport report) {
     lockEdgeWrite(requested.getFromEntity(), requested.getToEntity());
     LineageDetails lineageDetails = requestedDetails(requested.getLineageDetails());
     LineageDetails priorDetails = getReplacedDetails(requested);
@@ -321,7 +348,7 @@ public class LineageRepository {
             Relationship.UPSTREAM.ordinal(),
             detailsJson);
     LineageStores.writeTables(
-        tables -> tables.report(new EdgeEnds(from, to), lineageDetails, updatedBy));
+        tables -> report.to(tables, new EdgeEnds(from, to), lineageDetails, updatedBy));
     addLineageToSearch(from, to, lineageDetails);
 
     // Direct invalidation of cached lineage rooted at either endpoint of the new edge.
@@ -1536,9 +1563,22 @@ public class LineageRepository {
 
   @Transaction
   public void deleteLineageBySource(UUID toId, String toEntity, String source, String deletedBy) {
+    replaceLineageBySource(
+        new EntityReference().withId(toId).withType(toEntity),
+        source,
+        ReportedBatch.empty(),
+        deletedBy);
+  }
+
+  /** Deletes what {@code source} reported into the target, or as run by it, but not {@code batch}. */
+  public void replaceLineageBySource(
+      final EntityReference target,
+      final String source,
+      final ReportedBatch batch,
+      final String deletedBy) {
     LineageWriteTransaction.run(
         () -> {
-          deleteLineageBySourceLocked(toId, toEntity, source, deletedBy);
+          deleteLineageBySourceLocked(target, source, batch, deletedBy);
           return null;
         });
   }
@@ -1549,14 +1589,18 @@ public class LineageRepository {
    * reported after this delete, and stays.
    */
   private void deleteLineageBySourceLocked(
-      UUID toId, String toEntity, String source, String deletedBy) {
+      final EntityReference target,
+      final String source,
+      final ReportedBatch batch,
+      final String deletedBy) {
     final Set<DomainPair> locked =
-        edgesReportedBy(toId, toEntity, source).stream()
+        edgesReportedBy(target.getId(), target.getType(), source).stream()
             .map(LineageRepository::pairOf)
+            .filter(pair -> !batch.keepsEdge(pair.fromId(), pair.toId()))
             .collect(Collectors.toSet());
     LineageDomainCoordinator.lockEdgeWrites(locked);
     final List<CollectionDAO.EntityRelationshipObject> relations =
-        edgesReportedBy(toId, toEntity, source).stream()
+        edgesReportedBy(target.getId(), target.getType(), source).stream()
             .filter(edge -> locked.contains(pairOf(edge)))
             .toList();
     for (final CollectionDAO.EntityRelationshipObject edge : relations) {
@@ -1564,7 +1608,7 @@ public class LineageRepository {
       deleteLineageRelationship(
           pair.fromId(), edge.getFromEntity(), pair.toId(), edge.getToEntity());
     }
-    LineageStores.writeTables(tables -> tables.removeReported(toId, source));
+    LineageStores.writeTables(tables -> tables.removeReported(target.getId(), source, batch));
     processDeletedRelations(relations, deletedBy);
   }
 

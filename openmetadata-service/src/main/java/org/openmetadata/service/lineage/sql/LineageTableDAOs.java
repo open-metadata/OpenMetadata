@@ -4,6 +4,7 @@ import static org.openmetadata.service.jdbi3.locator.ConnectionType.MYSQL;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
 
 import java.util.List;
+import java.util.UUID;
 import org.jdbi.v3.sqlobject.CreateSqlObject;
 import org.jdbi.v3.sqlobject.config.RegisterConstructorMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
@@ -65,7 +66,8 @@ public interface LineageTableDAOs {
 
   record EdgeKeys(long edgeKey, int fromKey, int toKey, int viaKey, int source) {}
 
-  record ReportedEdge(long edgeKey, int fromKey, int toKey, String fromId, String toId) {}
+  record ReportedEdge(
+      long edgeKey, int fromKey, int toKey, UUID fromId, UUID toId, UUID pipelineId) {}
 
   record NewEdge(int fromKey, int toKey, int viaKey, int source, long createdAt, long lastSeenAt) {}
 
@@ -261,9 +263,10 @@ public interface LineageTableDAOs {
 
     // lineage_edge_upstream and lineage_edge_via, then the primary key of lineage_node
     @SqlQuery(
-        "SELECT e.edge_key, e.from_key, e.to_key, f.entity_id AS from_id, t.entity_id AS to_id"
-            + " FROM lineage_edge e JOIN lineage_node f ON f.node_key = e.from_key"
+        "SELECT e.edge_key, e.from_key, e.to_key, f.entity_id AS from_id, t.entity_id AS to_id,"
+            + " v.entity_id AS pipeline_id FROM lineage_edge e JOIN lineage_node f ON f.node_key = e.from_key"
             + " JOIN lineage_node t ON t.node_key = e.to_key"
+            + " LEFT JOIN lineage_node v ON v.node_key = e.via_key"
             + " WHERE e.source = :source AND (e.to_key = :node OR e.via_key = :node)"
             + " ORDER BY e.edge_key FOR UPDATE OF e")
     @RegisterConstructorMapper(ReportedEdge.class)
