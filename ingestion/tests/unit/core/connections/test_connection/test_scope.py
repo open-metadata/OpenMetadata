@@ -10,6 +10,7 @@
 #  limitations under the License.
 """The shared probe scope and probe helper every connector's test connection builds on."""
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -22,10 +23,12 @@ from metadata.generated.schema.metadataIngestion.databaseServiceMetadataPipeline
     DatabaseServiceMetadataPipeline,
 )
 from metadata.generated.schema.type.filterPattern import FilterPattern
+from metadata.ingestion.connections.connection import BaseConnection
 from metadata.ingestion.source.dashboard.dashboard_service import DashboardServiceSource
 from metadata.ingestion.source.database.database_service import DatabaseServiceSource
 
 ONLY_SALES = FilterPattern(includes=["^sales$"])
+ONLY_HR = FilterPattern(includes=["^hr$"])
 
 
 class RefusedError(Exception):
@@ -171,24 +174,71 @@ def test_probe_first_does_not_flag_candidates_of_exactly_the_scan_limit():
     assert not run.cut_short
 
 
-@pytest.mark.parametrize(
-    "source_class, pipeline",
-    [
-        (
-            DatabaseServiceSource,
-            DatabaseServiceMetadataPipeline(useFqnForFiltering=True, schemaFilterPattern=ONLY_SALES),
-        ),
-        (DashboardServiceSource, DashboardServiceMetadataPipeline(projectFilterPattern=ONLY_SALES)),
-    ],
-)
-def test_the_startup_test_connection_probes_with_the_pipeline_filters(source_class, pipeline):
-    source = MagicMock()
-    source.source_config = pipeline
-    source.config.serviceName = "svc"
-    module = source_class.__module__
+class _ReadRecordingConnection(BaseConnection):
+    """A real connection whose check lists ``hr`` then ``sales`` and records every one it reads."""
 
-    with patch(f"{module}.run_test_connection") as run:
+    def __init__(self, keeps):
+        # The connection's own filter keeps only ``hr``; a pipeline's ``sales`` filter must win.
+        super().__init__(SimpleNamespace(schemaFilterPattern=ONLY_HR, projectFilterPattern=ONLY_HR))
+        self._keeps = keeps
+        self.read = []
+
+    def _get_client(self):
+        return None
+
+    def run_check(self):
+        scope = self.probe_scope()
+        probe_first(
+            iter(["hr", "sales"]),
+            keep=lambda name: self._keeps(scope, name),
+            probe=self.read.append,
+            scan_limit=10,
+            probe_limit=10,
+        )
+
+
+def _keeps_schema(scope, name):
+    return scope.keeps_schema(name, "db")
+
+
+def _keeps_project(scope, name):
+    return scope.keeps_project(name)
+
+
+STARTUP_CASES = [
+    pytest.param(
+        DatabaseServiceSource,
+        DatabaseServiceMetadataPipeline(
+            useFqnForFiltering=True, schemaFilterPattern=FilterPattern(includes=[r"^svc\.db\.sales$"])
+        ),
+        _keeps_schema,
+        id="database",
+    ),
+    pytest.param(
+        DashboardServiceSource,
+        DashboardServiceMetadataPipeline(projectFilterPattern=ONLY_SALES),
+        _keeps_project,
+        id="dashboard",
+    ),
+]
+
+
+@pytest.mark.parametrize("source_class, pipeline, keeps", STARTUP_CASES)
+def test_the_startup_test_connection_reads_only_what_the_pipeline_keeps(source_class, pipeline, keeps):
+    connection = _ReadRecordingConnection(keeps)
+    source = MagicMock(source_config=pipeline, _connection=connection)
+    source.config.serviceName = "svc"
+
+    with patch(f"{source_class.__module__}.run_test_connection", side_effect=lambda _, conn: conn.run_check()):
         source_class.test_connection(source)
 
-    source._connection.scope_to.assert_called_once_with(ProbeScope.of_pipeline(pipeline, "svc"))
-    run.assert_called_once_with(source.metadata, source._connection)
+    assert connection.read == ["sales"]
+
+
+@pytest.mark.parametrize("keeps", [_keeps_schema, _keeps_project])
+def test_a_standalone_test_connection_reads_what_the_connection_keeps(keeps):
+    connection = _ReadRecordingConnection(keeps)
+
+    connection.run_check()
+
+    assert connection.read == ["hr"]

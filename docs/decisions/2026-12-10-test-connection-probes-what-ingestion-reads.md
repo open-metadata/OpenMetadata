@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-12-10 (initial)
 - **Deciders:** Ingestion team
 - **Guard:** `ingestion/tests/unit/core/connections/test_connection/test_scope.py`
-  (`test_the_startup_test_connection_probes_with_the_pipeline_filters`,
+  (`test_the_startup_test_connection_reads_only_what_the_pipeline_keeps`,
   `test_probe_first_fails_on_a_kept_target_it_cannot_read_by_default`,
   `test_probe_first_moves_past_a_refusal_the_connector_lists`),
   `ingestion/tests/unit/source/database/glue/test_connection.py`
@@ -29,6 +29,9 @@ connector.
   and `DashboardServiceSource` hand them over through `BaseConnection.scope_to` before the startup
   test. A standalone test, which has no pipeline, uses the connection's own patterns
   (`BaseConnection.probe_scope`).
+  This replaces the Glue-only handover through `GlueConnection.scope_to` that
+  ADR:2026-10-27-glue-test-connection-probes-what-ingestion-reads described; that record carries
+  an amendment saying so.
 - `probe_first` probes kept candidates lazily in source order and stops at the first that answers,
   within a scan limit and a probe limit the connector sets. A kept target that cannot be read fails
   the step, unless the connector lists that refusal in `skip_on`, which moves on to the next
