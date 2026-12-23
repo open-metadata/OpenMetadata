@@ -31,7 +31,7 @@ import {
 } from '../fixtures/dataInsight';
 import { uid } from '../fixtures/entities';
 import { serveSearch } from '../fixtures/search';
-import { serveTiers } from '../fixtures/tags';
+import { serveTiers, TIERS } from '../fixtures/tags';
 import { DAY_MS, windowDays } from '../landing-page/landingPage';
 import { worker } from '../msw';
 import { currentUrl } from '../renderWithApp';
@@ -168,6 +168,29 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
       .toBe(true);
   });
 
+  test('Tier search lists every tier again when the text is shortened', async () => {
+    serveDataInsight();
+    await openDataInsight();
+    await userEvent.click(page.getByTestId('search-dropdown-Tier'));
+    const search = menu().getByTestId('search-input');
+    await userEvent.fill(search, 'tier1');
+
+    await expect
+      .element(menu().getByTestId('Tier.Tier2'))
+      .not.toBeInTheDocument();
+    await expect.element(menu().getByTestId('Tier.Tier1')).toBeVisible();
+
+    await userEvent.keyboard('{Backspace}');
+
+    await expect.element(search).toHaveValue('tier');
+
+    for (const tier of TIERS) {
+      await expect
+        .element(menu().getByTestId(tier.fullyQualifiedName ?? tier.name))
+        .toBeVisible();
+    }
+  });
+
   test.each([
     ['description', "descriptionStatus = 'INCOMPLETE'"],
     ['owner', 'ownerDisplayName IS NULL'],
@@ -227,6 +250,54 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
     await expect
       .element(page.getByTestId('entity-active-user-card'))
       .toBeVisible();
+  });
+
+  test('App analytics: summary cards show 0 and Most Active User shows -- once the picked range has no activity', async () => {
+    serveDataInsight();
+    await openDataInsight('app-analytics');
+    const mostActiveUser = page
+      .getByTestId('summary-item-MostActiveUsers')
+      .getByTestId('summary-card-description');
+    const summaryValues = page
+      .getByTestId('summary-card-content')
+      .getByTestId('app-analytics-summary')
+      .getByTestId('summary-card-description');
+
+    await expect.element(mostActiveUser).toHaveTextContent(MOST_ACTIVE_USER);
+    await expect.element(summaryValues.first()).toHaveTextContent(/^\s*12\s*$/);
+    await expect.element(summaryValues.nth(1)).toHaveTextContent(/^\s*3\s*$/);
+
+    const emptyRange: URL[] = [];
+    worker.use(
+      http.get(
+        '/api/v1/analytics/dataInsights/charts/aggregate',
+        ({ request }) => {
+          const url = new URL(request.url);
+          emptyRange.push(url);
+
+          return HttpResponse.json({
+            chartType: url.searchParams.get('dataInsightChartName'),
+            data: [],
+          });
+        }
+      )
+    );
+    await pickLast60Days();
+
+    await expect
+      .poll(() =>
+        emptyRange.some(
+          (url) =>
+            url.searchParams.get('dataInsightChartName') ===
+              'MostActiveUsers' &&
+            Math.round(windowDays(url, 'startTs', 'endTs')) === 60
+        )
+      )
+      .toBe(true);
+    await expect.element(mostActiveUser).toHaveTextContent(/^\s*--\s*$/);
+    // Page views sum to 0 on their own; the daily-active-users average must not be NaN.
+    await expect.element(summaryValues.first()).toHaveTextContent(/^\s*0\s*$/);
+    await expect.element(summaryValues.nth(1)).toHaveTextContent(/^\s*0\s*$/);
   });
 
   test('KPIs tab lists one row per KPI', async () => {

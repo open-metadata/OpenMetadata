@@ -50,6 +50,7 @@ import {
   removeAttachmentsWithoutUrl,
   replaceCallback,
   slugify,
+  toUniqueKeys,
 } from './StringUtils';
 
 describe('StringUtils', () => {
@@ -723,6 +724,25 @@ describe('StringUtils', () => {
       [-1, 'N/A'],
     ])('should format %s as %s', (bytes, expected) => {
       expect(bytesToSize(bytes)).toBe(expected);
+    });
+  });
+
+  describe('toUniqueKeys', () => {
+    it('keeps distinct values as they are', () => {
+      expect(toUniqueKeys(['a', 'b'])).toEqual(['a', 'b']);
+    });
+
+    it('gives each repeat of a value its own key', () => {
+      const keys = toUniqueKeys(['a', 'b', 'a', 'a']);
+
+      expect(keys[0]).toBe('a');
+      expect(new Set(keys).size).toBe(4);
+    });
+
+    it('does not collide a repeat with a value that looks like one', () => {
+      const keys = toUniqueKeys(['a', 'a', 'a#2']);
+
+      expect(new Set(keys).size).toBe(3);
     });
   });
 });

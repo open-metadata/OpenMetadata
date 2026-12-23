@@ -129,7 +129,7 @@ rather than hand-patching.
 
 **Node is not version 22**
 Some distro releases provide Node 18/20 while rolling installations may already have Node 24/26.
-The UI `.nvmrc` pins Node 26 (`engines.node: ">=26.15.0"`). The script uses `mise` when it is
+The UI `.nvmrc` pins Node 26 (`engines.node: ">=26.15.1"`). The script uses `mise` when it is
 already installed, otherwise it falls back to a user-local `nvm` install of Node 26 — neither
 path needs root. Re-source `.dev-env.local.sh` afterwards.
 
