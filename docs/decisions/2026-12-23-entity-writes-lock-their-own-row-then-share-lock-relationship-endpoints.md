@@ -6,7 +6,8 @@
 - **Guard:** `EntityRelationshipAtomicityIT` (`updatesOfTwoEntitiesThatLinkEachOtherBothCommit`,
   `concurrentUpdatesOfOneEntityQueueInsteadOfDeadlocking`,
   `writerRejectsAnEndpointDeletedByAnotherTransaction`,
-  `committedWriterIsCleanedUpByConcurrentDeletion`)
+  `committedWriterIsCleanedUpByConcurrentDeletion`), `EntityUpdateLockOrderIT`,
+  `OntologyConcurrentHardDeleteIT`
 - **Related:** #35559, #35570
 
 ## Context
@@ -26,7 +27,13 @@ each other's rows.
 - A relationship writer locks both endpoints as endpoints (`EntityDAO.lockEndpointIds`,
   `findByIdForShare`), and a hard delete locks its rows exclusively (`lockIdsForUpdate`, through
   `EntityRepository.lockRowsForDelete`) before it sweeps their edges.
-- Every multi-row lock takes its rows in id order.
+- Because the own row comes first, an update that returns an entity to its previous version locks
+  the entity row before it deletes that version's history row, as a version bump does before it
+  inserts one. This replaces the earlier rule that the revert took the history row first.
+- Every multi-row lock takes its rows in id order, and on MySQL reads only the listed rows: the
+  statement is pinned to the primary-key range (`EntityDAO.primaryKeyHint`). A locking scan of the
+  whole key, which MySQL plans when the list covers much of the table or its statistics are stale,
+  waits on and locks rows of other transactions, so two hard deletes of disjoint rows deadlocked.
 - PostgreSQL: the rewrite lock is `FOR NO KEY UPDATE` and the endpoint lock is `FOR KEY SHARE`.
   The two do not conflict, so edits of entities that link to each other never wait on each other;
   both conflict with the delete's `FOR UPDATE`.

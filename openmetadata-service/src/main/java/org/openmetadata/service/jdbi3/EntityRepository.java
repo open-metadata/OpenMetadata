@@ -13957,9 +13957,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
 
     /**
-     * Deletes the history row before rewriting the entity row. A version bump inserts that row and
-     * then rewrites the entity row, so taking the two in the opposite order here deadlocked the same
-     * user's overlapping updates of one entity.
+     * Runs after {@code flushUpdate} has locked the entity row, as a version bump does before it
+     * inserts the history row, so the same user's overlapping updates of one entity take the entity
+     * row and then the history row in one order and queue instead of deadlocking
+     * (ADR:2026-12-23-entity-writes-lock-their-own-row-then-share-lock-relationship-endpoints).
      */
     private void revertToPreviousVersion() {
       try (var ignored = phase("storeUpdateHistoryCleanup")) {

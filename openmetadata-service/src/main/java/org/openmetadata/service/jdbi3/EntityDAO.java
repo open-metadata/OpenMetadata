@@ -784,8 +784,17 @@ public interface EntityDAO<T extends EntityInterface<?>> {
    * hard delete of these rows wait for the writer's commit, so a reference the writer stores can
    * never point at a row that is already gone.
    */
-  @SqlQuery("SELECT id FROM <table> WHERE id IN (<ids>) ORDER BY id FOR SHARE")
-  List<String> lockExistingIds(@Define("table") String table, @BindList("ids") List<String> ids);
+  @SqlQuery(
+      "SELECT <primaryKeyHint> id FROM <table> WHERE id IN (<ids>) AND json IS NOT NULL "
+          + "ORDER BY id FOR SHARE")
+  List<String> lockExistingIds(
+      @Define("table") String table,
+      @Define("primaryKeyHint") String primaryKeyHint,
+      @BindList("ids") List<String> ids);
+
+  default List<String> lockExistingIds(String table, List<String> ids) {
+    return lockExistingIds(table, primaryKeyHint(table), ids);
+  }
 
   /** The single-row form of {@link #lockEndpointIds}, returning the row. */
   @ConnectionAwareSqlQuery(
@@ -810,25 +819,56 @@ public interface EntityDAO<T extends EntityInterface<?>> {
    * #lockIdsForRewrite}.
    */
   @ConnectionAwareSqlQuery(
-      value = "SELECT id FROM <table> WHERE id IN (<ids>) ORDER BY id FOR SHARE",
+      value =
+          "SELECT <primaryKeyHint> id FROM <table> WHERE id IN (<ids>) AND json IS NOT NULL "
+              + "ORDER BY id FOR SHARE",
       connectionType = MYSQL)
   @ConnectionAwareSqlQuery(
-      value = "SELECT id FROM <table> WHERE id IN (<ids>) ORDER BY id FOR KEY SHARE",
+      value =
+          "SELECT <primaryKeyHint> id FROM <table> WHERE id IN (<ids>) AND json IS NOT NULL "
+              + "ORDER BY id FOR KEY SHARE",
       connectionType = POSTGRES)
-  List<String> lockEndpointIds(@Define("table") String table, @BindList("ids") List<String> ids);
+  List<String> lockEndpointIds(
+      @Define("table") String table,
+      @Define("primaryKeyHint") String primaryKeyHint,
+      @BindList("ids") List<String> ids);
+
+  default List<String> lockEndpointIds(String table, List<String> ids) {
+    return lockEndpointIds(table, primaryKeyHint(table), ids);
+  }
 
   /** The other side of {@link #lockExistingIds}: an exclusive lock on rows about to change or go. */
-  @SqlQuery("SELECT id FROM <table> WHERE id IN (<ids>) ORDER BY id FOR UPDATE")
-  List<String> lockIdsForUpdate(@Define("table") String table, @BindList("ids") List<String> ids);
+  @SqlQuery(
+      "SELECT <primaryKeyHint> id FROM <table> WHERE id IN (<ids>) AND json IS NOT NULL "
+          + "ORDER BY id FOR UPDATE")
+  List<String> lockIdsForUpdate(
+      @Define("table") String table,
+      @Define("primaryKeyHint") String primaryKeyHint,
+      @BindList("ids") List<String> ids);
+
+  default List<String> lockIdsForUpdate(String table, List<String> ids) {
+    return lockIdsForUpdate(table, primaryKeyHint(table), ids);
+  }
 
   /** Locks rows their caller is about to rewrite, not delete; locks like {@link #findByIdForUpdate}. */
   @ConnectionAwareSqlQuery(
-      value = "SELECT id FROM <table> WHERE id IN (<ids>) ORDER BY id FOR UPDATE",
+      value =
+          "SELECT <primaryKeyHint> id FROM <table> WHERE id IN (<ids>) AND json IS NOT NULL "
+              + "ORDER BY id FOR UPDATE",
       connectionType = MYSQL)
   @ConnectionAwareSqlQuery(
-      value = "SELECT id FROM <table> WHERE id IN (<ids>) ORDER BY id FOR NO KEY UPDATE",
+      value =
+          "SELECT <primaryKeyHint> id FROM <table> WHERE id IN (<ids>) AND json IS NOT NULL "
+              + "ORDER BY id FOR NO KEY UPDATE",
       connectionType = POSTGRES)
-  List<String> lockIdsForRewrite(@Define("table") String table, @BindList("ids") List<String> ids);
+  List<String> lockIdsForRewrite(
+      @Define("table") String table,
+      @Define("primaryKeyHint") String primaryKeyHint,
+      @BindList("ids") List<String> ids);
+
+  default List<String> lockIdsForRewrite(String table, List<String> ids) {
+    return lockIdsForRewrite(table, primaryKeyHint(table), ids);
+  }
 
   @SqlQuery("SELECT json FROM <table> WHERE <nameColumnHash> = :name <cond>")
   String findByName(
@@ -1424,7 +1464,19 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       @BindList("ids") List<String> ids);
 
   private String primaryKeyHint() {
-    return "/*+ INDEX(" + getTableName() + " PRIMARY) */";
+    return primaryKeyHint(getTableName());
+  }
+
+  /**
+   * Pins an id-list statement to the primary-key range on MySQL. A locking read of many ids is
+   * planned as a scan of the whole key when the list covers much of the table or the statistics
+   * are stale, and a locking scan waits on and locks every row it passes, so two transactions
+   * locking disjoint rows deadlock. The hint alone still allows a covering scan of the key; the
+   * locking reads above also test {@code json}, which no key covers, so MySQL reads only the
+   * listed rows. PostgreSQL locks only the rows it returns and reads the hint as a comment.
+   */
+  private static String primaryKeyHint(String table) {
+    return "/*+ INDEX(" + table + " PRIMARY) */";
   }
 
   default int deleteByIds(List<UUID> ids) {
