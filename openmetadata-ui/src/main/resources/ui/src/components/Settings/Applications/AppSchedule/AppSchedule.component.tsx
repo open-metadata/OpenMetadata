@@ -22,13 +22,13 @@ import {
 import { isEmpty } from 'lodash';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { DEFAULT_PIPELINE_TIMEZONE } from '../../../../constants/Schedular.constants';
 import {
   App,
   AppScheduleClass,
   AppType,
   ScheduleType,
 } from '../../../../generated/entity/applications/app';
-import { DEFAULT_PIPELINE_TIMEZONE } from '../../../../constants/Schedular.constants';
 import { getIngestionPipelineByFqn } from '../../../../rest/ingestionPipelineAPI';
 import {
   getAppCronExpression,

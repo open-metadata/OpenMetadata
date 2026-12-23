@@ -10,9 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { DEFAULT_PIPELINE_TIMEZONE } from '../../../constants/Schedular.constants';
 import type { TFunction } from 'i18next';
 import { compact, pick } from 'lodash';
+import { DEFAULT_PIPELINE_TIMEZONE } from '../../../constants/Schedular.constants';
 import { EntityType } from '../../../enums/entity.enum';
 import { App, ScheduleType } from '../../../generated/entity/applications/app';
 import {
@@ -50,8 +50,8 @@ import {
   ensureCronstrueLoaded,
   formatDate,
   getCronDescription,
-  withScheduleTimezone,
   getRelativeTime,
+  withScheduleTimezone,
 } from '../../date-time/DateTimeUtils';
 import { getEntityName } from '../../EntityNameUtils';
 import { getEntityFQN } from '../../FeedUtilsPure';

@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { DEFAULT_PIPELINE_TIMEZONE } from '../../../constants/Schedular.constants';
 import type { ContextCardPill } from '@openmetadata/ui-core-components';
 import type { TFunction } from 'i18next';
 import {
@@ -31,6 +30,7 @@ import {
   getRunExpectation,
 } from '../../../components/DataQuality/IncidentManager/RunDetailsCard/RunDetailsCard.utils';
 import { getSeverityLabel } from '../../../components/DataQuality/IncidentManager/Severity/Severity.utils';
+import { DEFAULT_PIPELINE_TIMEZONE } from '../../../constants/Schedular.constants';
 import { SystemChartType } from '../../../enums/DataInsight.enum';
 import { EntityType } from '../../../enums/entity.enum';
 import { DataInsightChart } from '../../../generated/api/dataInsight/kpi/createKpiRequest';

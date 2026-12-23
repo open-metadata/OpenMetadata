@@ -10,8 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { DEFAULT_PIPELINE_TIMEZONE } from '../../../constants/Schedular.constants';
 import type { TFunction } from 'i18next';
+import { DEFAULT_PIPELINE_TIMEZONE } from '../../../constants/Schedular.constants';
 import { EntityType } from '../../../enums/entity.enum';
 import type { Database } from '../../../generated/entity/data/database';
 import type { DatabaseSchema } from '../../../generated/entity/data/databaseSchema';

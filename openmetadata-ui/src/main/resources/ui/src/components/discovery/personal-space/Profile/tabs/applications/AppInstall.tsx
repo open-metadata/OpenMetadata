@@ -37,6 +37,7 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { DEFAULT_PIPELINE_TIMEZONE } from '../../../../../../constants/Schedular.constants';
 import { useLimitStore } from '../../../../../../context/LimitsProvider/useLimitsStore';
 import { TabSpecificField } from '../../../../../../enums/entity.enum';
 import { AppMarketPlaceDefinition } from '../../../../../../generated/entity/applications/marketplace/appMarketPlaceDefinition';
@@ -44,7 +45,6 @@ import { EntityReference } from '../../../../../../generated/entity/type';
 import { useApplicationStore } from '../../../../../../hooks/useApplicationStore';
 import { installApplication } from '../../../../../../rest/applicationAPI';
 import { getMarketPlaceApplicationByFqn } from '../../../../../../rest/applicationMarketPlaceAPI';
-import { DEFAULT_PIPELINE_TIMEZONE } from '../../../../../../constants/Schedular.constants';
 import {
   getCronDefaultValue,
   getDefaultScheduleValue,
