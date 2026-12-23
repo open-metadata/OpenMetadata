@@ -15,6 +15,7 @@ from metadata.data_quality.validations.runtime_param_setter.param_setter import 
     RuntimeParameterSetter,
 )
 from metadata.utils.logger import test_suite_logger
+from metadata.utils.sqlalchemy_utils import compile_literal_sql
 
 logger = test_suite_logger()
 
@@ -86,7 +87,7 @@ class EvaluationScopeParamsSetter(RuntimeParameterSetter):
 
         try:
             where_clause = self.sampler.get_partitioned_query().whereclause
-            return str(where_clause.compile(compile_kwargs={"literal_binds": True}))
+            return compile_literal_sql(where_clause, self.sampler.connection.dialect)
         except Exception as exc:
             logger.debug(
                 "Could not compile the partition predicate for %s: %s", self.table_entity.fullyQualifiedName, exc

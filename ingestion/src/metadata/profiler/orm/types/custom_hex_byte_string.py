@@ -81,9 +81,24 @@ class HexByteString(TypeDecorator):
 
         return bytes_value.hex()
 
-    def process_literal_param(self, value: bytes | bytearray | memoryview, dialect: Dialect | None) -> str:
-        self.validate(value)
-        return bytes(value).hex()
+    def literal_processor(self, dialect: Dialect):
+        # Bypass String's literal processor, which would quote the hex digits as text.
+        def process(value: bytes | bytearray | memoryview) -> str:
+            self.validate(value)
+            hex_value = bytes(value).hex()
+            if dialect.name in {"postgresql", "cockroachdb", "timescale"}:
+                return f"decode('{hex_value}', 'hex')"
+            if dialect.name in {"mssql", "azuresql"}:
+                return f"0x{hex_value}"
+            if dialect.name == "oracle":
+                return f"hextoraw('{hex_value}')"
+            if dialect.name == "snowflake":
+                return f"to_binary('{hex_value}', 'HEX')"
+            if dialect.name in {"bigquery", "redshift", "duckdb", "awsathena"}:
+                return f"from_hex('{hex_value}')"
+            return f"X'{hex_value}'"
+
+        return process
 
 
 class HexTextByteString(HexByteString):

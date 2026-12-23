@@ -17,13 +17,23 @@ Module for sqlalchemy dialect utils
 import traceback
 
 from sqlalchemy import text
-from sqlalchemy.engine import Engine, reflection
+from sqlalchemy.engine import Dialect, Engine, reflection
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.schema import CreateTable, MetaData, Table
+from sqlalchemy.sql import ClauseElement
 
 from metadata.utils.logger import ingestion_logger
 
 logger = ingestion_logger()
+
+
+def compile_literal_sql(statement: ClauseElement, dialect: Dialect) -> str:
+    """Render source-dialect SQL for inspection or reuse as a SQL fragment."""
+    sql = str(statement.compile(dialect=dialect, compile_kwargs={"literal_binds": True}))
+    # The returned SQL is independent of the DBAPI's percent-based parameter style.
+    if dialect.paramstyle in {"format", "pyformat"}:
+        sql = sql.replace("%%", "%")
+    return sql
 
 
 @reflection.cache

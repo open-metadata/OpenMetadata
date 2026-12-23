@@ -38,6 +38,7 @@ from metadata.generated.schema.tests.testCase import TestCase
 from metadata.utils import fqn
 from metadata.utils.collections import CaseInsensitiveList
 from metadata.utils.entity_reference import require_entity_reference_id
+from metadata.utils.sqlalchemy_utils import compile_literal_sql
 
 
 @runtime_checkable
@@ -184,7 +185,7 @@ class TableDiffParamsSetter(RuntimeParameterSetter):
         partition_where_clause = (
             None
             if not (self.sampler.partition_details and self.sampler.partition_details.enablePartitioning)
-            else self.sampler.get_partitioned_query().whereclause.compile(compile_kwargs={"literal_binds": True})
+            else compile_literal_sql(self.sampler.get_partitioned_query().whereclause, self.sampler.connection.dialect)
         )
         where_clauses = [param_where_clause, partition_where_clause]
         where_clauses = [x for x in where_clauses if x]
