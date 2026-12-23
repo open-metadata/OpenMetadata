@@ -40,9 +40,11 @@ from metadata.generated.schema.entity.data.table import Column, DataModel, Table
 from metadata.generated.schema.entity.data.topic import Topic
 from metadata.generated.schema.entity.services.connections.metadata.openMetadataConnection import OpenMetadataConnection
 from metadata.generated.schema.entity.services.databaseService import DatabaseService
+from metadata.generated.schema.metadataIngestion.parserconfig.queryParserConfig import QueryParserType
 from metadata.generated.schema.type.queryParserData import ParsedData, QueryParserData
 from metadata.generated.schema.type.tableSharding import TableSharding
 from metadata.ingestion.lineage.models import Dialect
+from metadata.ingestion.lineage.parser import LineageParser
 from metadata.ingestion.lineage.sql_lineage import get_lineage_by_query, search_table_entities
 from metadata.ingestion.ometa.client import APIError
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -621,6 +623,34 @@ def test_failed_reference_preserves_other_sql_lineage(sdk, reference):
     assert results[0].left is None
     assert results[0].right.from_entity_fqn == ordinary.fullyQualifiedName.root
     assert results[0].right.to_entity_fqn == target.fullyQualifiedName.root
+
+
+@pytest.mark.parametrize("parser_type", [QueryParserType.SqlGlot, QueryParserType.SqlFluff])
+def test_bigquery_information_schema_view_is_not_linked_to_a_same_named_table(sdk, parser_type):
+    """Issue #40789: `project.region.INFORMATION_SCHEMA.JOBS` used to resolve as a bare `jobs`,
+    which matched a user table of that name in the query's own dataset."""
+    metadata, transport = sdk
+    add_bigquery_service(transport)
+    ordinary, same_named, target = (
+        table(f"my_service.my_db.my_schema.{name}") for name in ("ordinary", "jobs", "output")
+    )
+    transport.entities.update({entity.fullyQualifiedName.root: entity for entity in (ordinary, same_named, target)})
+    query = (
+        "CREATE TABLE my_db.my_schema.output AS SELECT o.id FROM my_db.my_schema.ordinary o "
+        "JOIN `my_db`.`region-eu`.INFORMATION_SCHEMA.JOBS j ON o.id = j.job_id"
+    )
+    results = list(
+        get_lineage_by_query(
+            metadata=metadata,
+            service_names="my_service",
+            database_name="my_db",
+            schema_name="my_schema",
+            query=query,
+            dialect=Dialect.BIGQUERY,
+            lineage_parser=LineageParser(query, Dialect.BIGQUERY, parser_type=parser_type),
+        )
+    )
+    assert [result.right.from_entity_fqn for result in results] == [ordinary.fullyQualifiedName.root]
 
 
 @pytest.mark.parametrize("reference", ["events_2026*", "unavailable"])
