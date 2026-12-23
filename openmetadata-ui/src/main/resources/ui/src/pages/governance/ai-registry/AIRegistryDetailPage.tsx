@@ -171,11 +171,6 @@ function RegistryDetailTabs({
       onRefresh={onRefresh}
     />
   );
-  const filesEdit =
-    current.id === 'files' &&
-    'instructions' in asset &&
-    asset.source?.type !== 'Git' &&
-    editField('files');
 
   return (
     <Tabs
@@ -238,20 +233,7 @@ function RegistryDetailTabs({
             <RegistryMetadata asset={asset} fqn={fqn} type={type} />
           </div>
         ) : (
-          <Box direction="col" gap={3}>
-            {filesEdit && (
-              <Box>
-                <Button
-                  color="secondary"
-                  iconLeading={Edit01}
-                  size="sm"
-                  onPress={filesEdit}>
-                  {t('label.edit-entity', { entity: t('label.file-plural') })}
-                </Button>
-              </Box>
-            )}
-            {content}
-          </Box>
+          content
         )}
       </Tabs.Panel>
     </Tabs>

@@ -269,7 +269,7 @@ function FieldItem({
   );
 }
 
-function FieldGrid({ block }: { block: RegistryBlock }) {
+export function FieldGrid({ block }: { block: RegistryBlock }) {
   const metric = block.layout === 'metrics';
 
   return (
@@ -364,7 +364,7 @@ function SpecificationRows({
   );
 }
 
-function ReferenceCell({ entity }: { entity: EntityReference }) {
+export function ReferenceCell({ entity }: { entity: EntityReference }) {
   const style =
     REGISTRY_TYPE_STYLES[entity.type as keyof typeof REGISTRY_TYPE_STYLES];
   const Icon = style?.icon;

@@ -96,7 +96,18 @@ it('retains the filtered registry URL across views and opens the selected skill 
 
   await page.getByRole('tab', { name: 'Files' }).click();
 
-  await expect.element(page.getByText('references/guide.md')).toBeVisible();
+  await expect
+    .element(page.getByRole('option', { name: /SKILL\.md/ }))
+    .toHaveAttribute('aria-selected', 'true');
+  await expect
+    .element(page.getByText('Use the reporting schema.').last())
+    .toBeVisible();
+
+  await page.getByRole('option', { name: /guide\.md/ }).click();
+
+  await expect
+    .element(page.getByText('SQL Analyst/references/guide.md'))
+    .toBeVisible();
   await expect.element(page.getByText('Every report uses UTC.')).toBeVisible();
 });
 
@@ -728,12 +739,7 @@ it('shows referenced assets in the skill definition and consuming applications i
       .getByRole('tab')
       .elements()
       .map((tab) => tab.textContent?.replace(/\d+$/, '').trim())
-  ).toEqual([
-    'Skill Definition',
-    'Files',
-    'Used By',
-    'Activity Feeds & Tasks',
-  ]);
+  ).toEqual(['Skill Definition', 'Files', 'Used By', 'Activity Feeds & Tasks']);
 
   await page.getByRole('tab', { name: 'Skill Definition' }).click();
 

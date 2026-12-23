@@ -36,45 +36,58 @@ export const milliseconds = (value?: number) =>
   value == null ? undefined : `${value.toLocaleString()} ms`;
 
 function performanceBlocks(asset: AIApplication): RegistryBlock[] {
-  const { performanceMetrics: m, qualityMetrics: q, safetyMetrics: s } = asset;
-  const blocks: RegistryBlock[] = [];
-  if (m) {
-    blocks.push({
+  const {
+    performanceMetrics: m = {},
+    qualityMetrics: q = {},
+    safetyMetrics: s = {},
+  } = asset;
+  const count = (value?: number) => value?.toLocaleString();
+
+  return [
+    {
       title: 'label.performance',
+      layout: 'metrics',
       rows: [
-        ['label.execution-plural', m.totalExecutions],
+        ['label.run-plural', count(m.totalExecutions)],
         ['label.success-rate', percentage(m.successRate)],
-        ['label.latency', milliseconds(m.averageLatencyMs)],
-        ['P95', milliseconds(m.p95LatencyMs)],
-        ['P99', milliseconds(m.p99LatencyMs)],
+        ['label.average-response-time', milliseconds(m.averageLatencyMs)],
+        ['label.slowest-5-percent-p95', milliseconds(m.p95LatencyMs)],
+        ['label.slowest-1-percent-p99', milliseconds(m.p99LatencyMs)],
         [
-          'label.cost',
+          'label.total-cost',
           m.totalCost == null
             ? undefined
-            : [m.totalCost, m.currency].filter((v) => v != null).join(' '),
+            : m.totalCost.toLocaleString(undefined, {
+                style: 'currency',
+                currency: m.currency ?? 'USD',
+              }),
         ],
       ],
-    });
-  }
-  if (q) {
-    blocks.push({
+    },
+    {
       title: 'label.quality',
-      rows: Object.entries(q).map(([key, value]) => [key, percentage(value)]),
-    });
-  }
-  if (s) {
-    blocks.push({
-      title: 'label.safety',
+      layout: 'metrics',
       rows: [
-        ['piiLeakageRate', percentage(s.piiLeakageRate)],
-        ['harmfulContentRate', percentage(s.harmfulContentRate)],
-        ['promptInjectionAttempts', s.promptInjectionAttempts],
-        ['blockedRequests', s.blockedRequests],
+        ['label.answer-relevancy', percentage(q.answerRelevancy)],
+        ['label.context-precision', percentage(q.contextPrecision)],
+        ['label.faithfulness', percentage(q.faithfulness)],
+        ['label.hallucination-rate', percentage(q.hallucinationRate)],
       ],
-    });
-  }
-
-  return blocks;
+    },
+    {
+      title: 'label.safety',
+      layout: 'metrics',
+      rows: [
+        ['label.pii-leakage-rate', percentage(s.piiLeakageRate)],
+        ['label.harmful-content-rate', percentage(s.harmfulContentRate)],
+        [
+          'label.prompt-injection-attempt-plural',
+          count(s.promptInjectionAttempts),
+        ],
+        ['label.blocked-request-plural', count(s.blockedRequests)],
+      ],
+    },
+  ];
 }
 
 const titleCase = (key: string) => capitalize(lowerCase(key));

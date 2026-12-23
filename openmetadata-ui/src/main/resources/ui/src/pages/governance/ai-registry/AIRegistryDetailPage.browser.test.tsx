@@ -655,16 +655,23 @@ it('opens the selected run’s data and checks, performance and current contract
 
   await userEvent.keyboard('{Escape}');
 
-  await expect
-    .element(page.getByRole('link', { name: 'first-orders' }))
-    .toBeVisible();
-
-  await page.getByRole('button', { name: 'second', exact: true }).click();
-
+  // Newest run first, so the later "second" run opens on arrival.
   await expect
     .element(page.getByRole('link', { name: 'second-orders' }))
-    .toHaveAttribute('href', '/table/sales.second-orders');
-  await expect.element(page.getByText('second audit')).toBeVisible();
+    .toBeVisible();
+
+  await page.getByRole('option', { name: /first/ }).click();
+
+  await expect
+    .element(page.getByRole('link', { name: 'first-orders' }))
+    .toHaveAttribute('href', '/table/sales.first-orders');
+  await expect.element(page.getByText('first audit')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Previous run' }).click();
+
+  await expect
+    .element(page.getByRole('option', { name: /second/ }))
+    .toHaveAttribute('aria-selected', 'true');
 
   await page.getByRole('tab', { name: 'Performance' }).click();
 
@@ -797,4 +804,36 @@ it('adds a domain from the header picker with one versioned patch', async () => 
       ],
     },
   ]);
+});
+
+it('lists an MCP server’s tools with their category, risk and calls', async () => {
+  const server = {
+    ...named('tickets', 1),
+    serverType: 'Custom',
+    tools: [
+      {
+        name: 'classify_ticket',
+        displayName: 'Classify ticket',
+        description: 'Sorts a support ticket by topic.',
+        toolCategory: 'DataOperation',
+        riskLevel: 'High',
+        usageCount: 1812,
+      },
+      { name: 'draft_reply' },
+    ],
+  };
+  worker.use(
+    http.get('/api/v1/mcpServers/name/:fqn', () => HttpResponse.json(server))
+  );
+  await renderApp('/ai-registry/mcpServer/tickets/tools');
+  const tools = page.getByRole('grid', { name: 'Tools' });
+  const classify = tools.getByRole('row', { name: /Classify ticket/ });
+
+  await expect.element(classify).toHaveTextContent('Sorts a support ticket');
+  await expect.element(classify).toHaveTextContent('Data');
+  await expect.element(classify).toHaveTextContent('High');
+  await expect.element(classify).toHaveTextContent('1,812');
+  await expect
+    .element(tools.getByRole('row', { name: /draft_reply/ }))
+    .toHaveTextContent('—');
 });

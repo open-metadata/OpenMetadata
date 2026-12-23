@@ -11,7 +11,10 @@
  *  limitations under the License.
  */
 
-import type { AISkill } from '../../../generated/entity/ai/aiSkill';
+import type {
+  AISkill,
+  AISkillFile,
+} from '../../../generated/entity/ai/aiSkill';
 import type { LlmModel } from '../../../generated/entity/ai/llmModel';
 import type { PromptTemplate } from '../../../generated/entity/ai/promptTemplate';
 import type { RegistryAsset } from '../../../rest/aiRegistryAPI';
@@ -249,26 +252,31 @@ function promptSections(asset: PromptTemplate): RegistrySection[] {
   ];
 }
 
-function skillFileBlocks(asset: AISkill): RegistryBlock[] {
-  const files: RegistryBlock[] = (asset.files ?? []).map((file) => ({
-    title: file.path,
-    content: file.content,
-    rows: [
-      ['label.type', file.kind],
-      ['label.size', file.sizeBytes],
-    ],
-  }));
-  const manifest = files.find((file) => file.title === 'SKILL.md');
-
+export function getSkillFiles(asset: AISkill): AISkillFile[] {
+  const files = [...(asset.files ?? [])];
+  const manifest = files.findIndex((file) => file.path === 'SKILL.md');
   if (asset.instructions) {
-    if (manifest) {
-      manifest.content = asset.instructions;
+    const entry = {
+      ...files[manifest],
+      path: 'SKILL.md',
+      kind: files[manifest]?.kind ?? 'Instructions',
+      content: asset.instructions,
+    };
+    if (manifest >= 0) {
+      files[manifest] = entry;
     } else {
-      files.unshift({ title: 'SKILL.md', content: asset.instructions });
+      files.unshift(entry);
     }
   }
 
   return files;
+}
+
+function skillFileBlocks(asset: AISkill): RegistryBlock[] {
+  return getSkillFiles(asset).map((file) => ({
+    title: file.path,
+    content: file.content,
+  }));
 }
 
 function skillSourceLocation(source: AISkill['source']) {

@@ -11,7 +11,9 @@
  *  limitations under the License.
  */
 
-import { Box, Table } from '@openmetadata/ui-core-components';
+import { BadgeWithDot, Box, Table } from '@openmetadata/ui-core-components';
+import { Stars01 } from '@openmetadata/ui-core-components/icons';
+import { startCase } from 'lodash';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import ActivityFeedProvider from '../../../components/ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
@@ -24,6 +26,7 @@ import {
   AI_REGISTRY_ASSETS,
 } from '../../../constants/aiRegistry.constants';
 import { EntityTabs } from '../../../enums/entity.enum';
+import { MCPServer } from '../../../generated/entity/ai/mcpServer';
 import { useEntityDataContract } from '../../../hooks/governance/dataContract/useEntityDataContract';
 import { RegistryAsset } from '../../../rest/aiRegistryAPI';
 import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
@@ -34,10 +37,12 @@ import {
 import { RegistrySection } from './RegistryDetail.types';
 import RegistryExecutionList from './RegistryExecutionList';
 import RegistryLineage from './RegistryLineage';
-import {
-  RegistryReference,
-  RegistrySpecification,
-} from './RegistrySpecification';
+import { REGISTRY_RISK_LEVELS } from './RegistryPresentation.constants';
+import RegistrySkillFiles from './RegistrySkillFiles';
+import { ReferenceCell, RegistrySpecification } from './RegistrySpecification';
+
+const TABLE_CONTAINER =
+  'tw:overflow-x-auto tw:rounded-lg tw:border tw:border-secondary tw:bg-surface';
 
 function SectionBlocks({
   current,
@@ -51,7 +56,7 @@ function SectionBlocks({
     return (
       <Table
         aria-label={t(current.label)}
-        containerClassName="tw:overflow-x-auto tw:rounded-lg tw:border tw:border-secondary tw:bg-surface"
+        containerClassName={TABLE_CONTAINER}
         size="compact">
         <Table.Header className="tw:h-9.5">
           <Table.Head isRowHeader id="name" label={t('label.name')} />
@@ -73,7 +78,7 @@ function SectionBlocks({
             return (
               <Table.Row id={ref.id} key={ref.id}>
                 <Table.Cell>
-                  <RegistryReference entity={ref} />
+                  <ReferenceCell entity={ref} />
                 </Table.Cell>
                 <Table.Cell>
                   {assetType
@@ -102,6 +107,66 @@ function SectionBlocks({
 
   return current.id === 'overview' ? null : (
     <RegistrySpecification block={{ title: current.label }} />
+  );
+}
+
+function ToolTable({ tools = [] }: { tools: MCPServer['tools'] }) {
+  const { t } = useTranslation();
+
+  return (
+    <Table
+      aria-label={t('label.tool-plural')}
+      containerClassName={TABLE_CONTAINER}
+      size="compact">
+      <Table.Header className="tw:h-9.5">
+        <Table.Head isRowHeader id="name" label={t('label.tool')} />
+        <Table.Head id="description" label={t('label.description')} />
+        <Table.Head id="category" label={t('label.category')} />
+        <Table.Head id="risk" label={t('label.risk-level')} />
+        <Table.Head id="calls" label={t('label.call-plural')} />
+      </Table.Header>
+      <Table.Body renderEmptyState={() => t('label.no-data')}>
+        {tools.map((tool) => {
+          const risk = tool.riskLevel && REGISTRY_RISK_LEVELS[tool.riskLevel];
+
+          return (
+            <Table.Row id={tool.name} key={tool.name}>
+              <Table.Cell>
+                <Box
+                  align="center"
+                  className="tw:min-w-0 tw:font-semibold tw:text-primary"
+                  gap={3}>
+                  <span
+                    aria-hidden
+                    className="tw:flex tw:size-9 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:border-secondary tw:text-utility-pink-700">
+                    <Stars01 className="tw:size-5" />
+                  </span>
+                  <span className="tw:truncate">{getEntityName(tool)}</span>
+                </Box>
+              </Table.Cell>
+              <Table.Cell>{tool.description || '—'}</Table.Cell>
+              <Table.Cell>
+                {tool.toolCategory
+                  ? startCase(tool.toolCategory.replace(/Operation$/, ''))
+                  : '—'}
+              </Table.Cell>
+              <Table.Cell>
+                {risk ? (
+                  <BadgeWithDot color={risk.color} size="sm" type="pill-color">
+                    {t(risk.labelKey)}
+                  </BadgeWithDot>
+                ) : (
+                  '—'
+                )}
+              </Table.Cell>
+              <Table.Cell>
+                {tool.usageCount?.toLocaleString() ?? '—'}
+              </Table.Cell>
+            </Table.Row>
+          );
+        })}
+      </Table.Body>
+    </Table>
   );
 }
 
@@ -147,6 +212,17 @@ function RegistryContract({
   );
 }
 
+function assetSpecificTab(id: string, asset: RegistryAsset) {
+  if (id === 'files' && 'instructions' in asset) {
+    return <RegistrySkillFiles asset={asset} />;
+  }
+  if (id === 'tools' && 'serverType' in asset) {
+    return <ToolTable tools={asset.tools} />;
+  }
+
+  return undefined;
+}
+
 export default function RegistryDetailContent({
   current,
   type,
@@ -189,6 +265,10 @@ export default function RegistryDetailContent({
     (type === 'aiApplication' || type === 'mcpServer')
   ) {
     return <RegistryExecutionList id={id} type={type} />;
+  }
+  const assetTab = assetSpecificTab(current.id, asset);
+  if (assetTab) {
+    return assetTab;
   }
   if (current.id === 'contract' && !historical) {
     return <RegistryContract id={id} type={type} />;
