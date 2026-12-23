@@ -55,7 +55,7 @@ describe('useUrlState', () => {
       expect(render(true).urlState.customPropertyFilter).toBe(withComma);
     });
 
-    it.each(['foo', '{"type":"group","children1":[]}'])(
+    it.each(['foo', '{"query":{}}', '{"type":"group","children1":[]}'])(
       'should read %s, which the search cannot apply, as no filter',
       (value) => {
         mockSearchParams.set('customPropertyFilter', value);

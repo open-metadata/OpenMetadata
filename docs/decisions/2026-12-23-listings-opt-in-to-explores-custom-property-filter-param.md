@@ -22,8 +22,12 @@ the page on screen.
 - The filter is added to the search query as **one** required clause, so an "any" (OR) filter cannot
   loosen the search or the quick filters.
 - A listing ignores the parameter while its route is hidden (`useIsRouteVisible`).
+- A value the search cannot apply reads as no filter and stays in the URL until the filters are
+  cleared or replaced. Listings do not rewrite the URL on load: a list mounted in the background
+  shares it with the page on screen.
 - Column choices are stored in `preferences.selectedEntityTableColumns` under `domainList` and
-  `dataProductList`.
+  `dataProductList`. Only which columns show is stored; an order set by dragging lasts until the
+  user leaves the page, as on every other table with the Customize menu.
 
 ## Consequences
 

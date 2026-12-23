@@ -13,6 +13,7 @@
 import { AxiosError } from 'axios';
 import { ReactNode, useCallback, useEffect, useMemo } from 'react';
 import { COMMON_STATIC_TABLE_VISIBLE_COLUMNS } from '../../../../../constants/TableKeys.constants';
+import { useIsRouteVisible } from '../../../../../context/RouteVisibilityProvider/RouteVisibilityProvider';
 import { EntityType } from '../../../../../enums/entity.enum';
 import { DataProduct } from '../../../../../generated/entity/domains/dataProduct';
 import { Domain } from '../../../../../generated/entity/domains/domain';
@@ -47,11 +48,14 @@ export const useCustomizableListingColumns = <T extends Domain | DataProduct>({
 }: UseCustomizableListingColumnsProps<T>) => {
   const { customProperties, error } = useEntityTypeCustomProperties(entityType);
 
+  // AI mode keeps the list mounted in the background, where the toast would show over another page.
+  const isRouteVisible = useIsRouteVisible();
+
   useEffect(() => {
-    if (error) {
+    if (error && isRouteVisible) {
       showErrorToast(error as AxiosError);
     }
-  }, [error]);
+  }, [error, isRouteVisible]);
 
   const customPropertyByColumn = useMemo(
     () =>
