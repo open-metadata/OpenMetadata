@@ -1676,57 +1676,57 @@ public class OpenSearchEntityManager implements EntityManagementClient {
   public void updateAssetDomainFqnByPrefix(String oldFqn, String newFqn) {
     if (!isClientAvailable) {
       LOG.error("OpenSearch client is not available. Cannot update asset domain FQNs.");
-    } else {
-      try {
-        final List<String> targetIndices =
-            Entity.getSearchRepository().getDomainAssetWriteFanoutTargets();
-        LOG.info(
-            "Updating asset domain FQNs by prefix in search indices: indices={}, oldFqn={}, newFqn={}",
-            targetIndices,
-            oldFqn,
-            newFqn);
+      return;
+    }
 
-        Query matchingDomainQuery = buildDomainFqnPrefixQuery(oldFqn);
+    try {
+      final List<String> indexNames =
+          Entity.getSearchRepository().getDomainAssetWriteFanoutTargets();
+      LOG.info(
+          "Updating asset domain FQNs by prefix in search indexes: indexes={}, oldFqn={}, newFqn={}",
+          indexNames,
+          oldFqn,
+          newFqn);
 
-        Map<String, JsonData> params =
-            Map.of(
-                "oldFqn", JsonData.of(oldFqn),
-                "newFqn", JsonData.of(newFqn));
+      Query matchingDomainQuery = buildDomainFqnPrefixQuery(oldFqn);
 
-        UpdateByQueryRequest request =
-            UpdateByQueryRequest.of(
-                req ->
-                    req.index(targetIndices)
-                        .query(matchingDomainQuery)
-                        .conflicts(Conflicts.Proceed)
-                        .script(
-                            s ->
-                                s.inline(
-                                    i ->
-                                        i.lang(
-                                                l ->
-                                                    l.builtin(
-                                                        os.org.opensearch.client.opensearch._types
-                                                            .BuiltinScriptLanguage.Painless))
-                                            .source(
-                                                SearchClient
-                                                    .UPDATE_ASSET_DOMAIN_FQN_BY_PREFIX_SCRIPT)
-                                            .params(params)))
-                        .refresh(Refresh.True));
+      Map<String, JsonData> params =
+          Map.of(
+              "oldFqn", JsonData.of(oldFqn),
+              "newFqn", JsonData.of(newFqn));
 
-        UpdateByQueryOutcome outcome =
-            runReconciled(
-                "updateAssetDomainFqnByPrefix",
-                request,
-                UpdateByQueryReconciler.prefixRenameIsReplaySafe(oldFqn, newFqn));
+      UpdateByQueryRequest request =
+          UpdateByQueryRequest.of(
+              req ->
+                  req.index(indexNames)
+                      .query(matchingDomainQuery)
+                      .conflicts(Conflicts.Proceed)
+                      .script(
+                          s ->
+                              s.inline(
+                                  i ->
+                                      i.lang(
+                                              l ->
+                                                  l.builtin(
+                                                      os.org.opensearch.client.opensearch._types
+                                                          .BuiltinScriptLanguage.Painless))
+                                          .source(
+                                              SearchClient.UPDATE_ASSET_DOMAIN_FQN_BY_PREFIX_SCRIPT)
+                                          .params(params)))
+                      .refresh(Refresh.True));
 
-        LOG.info("Updated asset domain FQNs in search: updated={}", outcome.updatedDocuments());
+      UpdateByQueryOutcome outcome =
+          runReconciled(
+              "updateAssetDomainFqnByPrefix",
+              request,
+              UpdateByQueryReconciler.prefixRenameIsReplaySafe(oldFqn, newFqn));
 
-      } catch (Exception e) {
-        SearchIndexRetryQueue.enqueue(
-            null, newFqn, SearchIndexRetryQueue.failureReason("updateAssetDomainFqnByPrefix", e));
-        LOG.error("Error while updating asset domain FQNs by prefix: {}", e.getMessage(), e);
-      }
+      LOG.info("Updated asset domain FQNs in search: updated={}", outcome.updatedDocuments());
+
+    } catch (Exception e) {
+      SearchIndexRetryQueue.enqueue(
+          null, newFqn, SearchIndexRetryQueue.failureReason("updateAssetDomainFqnByPrefix", e));
+      LOG.error("Error while updating asset domain FQNs by prefix: {}", e.getMessage(), e);
     }
   }
 

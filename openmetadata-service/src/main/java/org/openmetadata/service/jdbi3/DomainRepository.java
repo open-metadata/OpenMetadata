@@ -688,7 +688,10 @@ public class DomainRepository extends EntityRepository<Domain> {
             .map(DomainRepository::toAssetReference)
             .distinct()
             .toList();
-    return () -> searchRepository.refreshTestResultScopesAfterDomainChange(referencers);
+    return () -> {
+      searchRepository.refreshTestResultScopesAfterDomainChange(referencers);
+      searchRepository.reindexDataContractsForDomainSources(referencers);
+    };
   }
 
   private List<CollectionDAO.EntityRelationshipRecord> domainReferencers(UUID domainId) {

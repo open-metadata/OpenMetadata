@@ -14,7 +14,7 @@
 package org.openmetadata.service.search;
 
 import java.io.IOException;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -25,15 +25,17 @@ import org.openmetadata.schema.system.StepStats;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.IndexMappingLanguage;
 import org.openmetadata.search.IndexMappingLoader;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.BulkSink;
+import org.openmetadata.service.search.indexes.DataContractIndex;
 import org.openmetadata.service.search.indexes.DocBuildContext;
 
 /**
- * A {@link SearchRepository} on the shipped index mappings, over a given engine client, which
- * records the domains each data contract is written with.
+ * A {@link SearchRepository} on the shipped index mappings, over a given engine client, which keeps
+ * the domains in the last document written for each data contract.
  */
 final class RecordingSearchRepository extends SearchRepository {
-  private final Map<UUID, List<EntityReference>> domainsWritten = new LinkedHashMap<>();
+  private final Map<UUID, List<String>> indexedDomains = new HashMap<>();
 
   private RecordingSearchRepository(final EngineConfiguration config) {
     super(config, 4);
@@ -50,9 +52,9 @@ final class RecordingSearchRepository extends SearchRepository {
     return new RecordingSearchRepository(config);
   }
 
-  /** The domains of each contract written, by contract id. */
-  Map<UUID, List<EntityReference>> domainsWritten() {
-    return Map.copyOf(domainsWritten);
+  /** The names of the domains in each contract's document, by contract id. */
+  Map<UUID, List<String>> indexedDomains() {
+    return Map.copyOf(indexedDomains);
   }
 
   @Override
@@ -80,11 +82,17 @@ final class RecordingSearchRepository extends SearchRepository {
     @SuppressWarnings("unchecked")
     public void write(final List<?> entities, final Map<String, Object> contextData) {
       final Map<UUID, DocBuildContext> contexts =
-          (Map<UUID, DocBuildContext>) contextData.get(DOC_BUILD_CONTEXT_KEY);
-      entities.stream()
-          .map(DataContract.class::cast)
-          .map(DataContract::getId)
-          .forEach(id -> domainsWritten.put(id, contexts.get(id).prefetchedDomains()));
+          (Map<UUID, DocBuildContext>) contextData.getOrDefault(DOC_BUILD_CONTEXT_KEY, Map.of());
+      for (final DataContract contract : (List<DataContract>) entities) {
+        final DocBuildContext context =
+            contexts.getOrDefault(contract.getId(), DocBuildContext.empty());
+        final Map<String, Object> document =
+            new DataContractIndex(contract).buildSearchIndexDoc(context);
+        final List<EntityReference> domains =
+            (List<EntityReference>) document.get(Entity.FIELD_DOMAINS);
+        indexedDomains.put(
+            contract.getId(), domains.stream().map(EntityReference::getName).toList());
+      }
     }
 
     @Override

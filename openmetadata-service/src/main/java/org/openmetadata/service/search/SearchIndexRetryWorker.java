@@ -5,6 +5,7 @@ import static org.openmetadata.service.search.SearchIndexRetryQueue.STATUS_PENDI
 import static org.openmetadata.service.search.SearchIndexRetryQueue.STATUS_PENDING_RETRY_2;
 import static org.openmetadata.service.search.SearchIndexRetryQueue.normalize;
 
+import com.google.common.annotations.VisibleForTesting;
 import es.co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import io.dropwizard.lifecycle.Managed;
 import io.micrometer.core.instrument.Metrics;
@@ -236,17 +237,14 @@ public class SearchIndexRetryWorker implements Managed {
   // Record processing
   // ---------------------------------------------------------------------------
 
+  @VisibleForTesting
   void processRecord(SearchIndexRetryRecord record) {
     try {
       final var type = normalize(record.getEntityType());
       final var id = normalize(record.getEntityId());
-      final var fqn = normalize(record.getEntityFqn());
       if (OntologyTermSearch.isTerm(type) && !id.isEmpty()) {
         searchRepository.reindexOntologyTerm(
             new EntityReference().withType(type).withId(UUID.fromString(id)));
-        completeClaim(record);
-      } else if (isDeletedDomainContractStrip(id, type, fqn)) {
-        searchRepository.stripDeletedDomainFromDataContractIndex(fqn);
         completeClaim(record);
       } else if (isQueuedChunkRefresh(record)) {
         replayQueuedChunkRefresh(record);
@@ -277,12 +275,6 @@ public class SearchIndexRetryWorker implements Managed {
           "Unable to resolve entity for retry from entityId/entityFqn",
           nextRetryStatus(record.getRetryCount()));
     }
-  }
-
-  private static boolean isDeletedDomainContractStrip(String id, String type, String fqn) {
-    // Domain hard-delete enqueues (entityId="", entityFqn=<domainId>, entityType=dataContract);
-    // live data contract FQNs always carry ".dataContract_<name>", never a bare UUID.
-    return id.isEmpty() && Entity.DATA_CONTRACT.equals(type) && SearchIndexRetryQueue.isUuid(fqn);
   }
 
   private void handleProcessingError(SearchIndexRetryRecord record, Exception e) {

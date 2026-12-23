@@ -4981,45 +4981,19 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         });
 
     refreshCountingParentsMovedInBatch(previousParents, updatedEntities);
-    reindexDataContractsMovedInBatch(changedOriginals, updatedEntities);
+    reportImportedDomainMoves(domainMoves);
     // Approval reconstructs the full CSV edit from the version stored without field changes.
     recordImportedDataProductChangesForEvents(changedOriginals, updatedEntities);
     return updatedEntities;
   }
 
-  void reindexDataContractsMovedInBatch(List<T> originals, List<T> updatedEntities) {
-    if (supportsDomains
-        && searchRepository != null
-        && DataContractRepository.isDomainReindexSource(entityType)) {
-      final List<EntityReference> movedSources =
-          collectDomainChangedReferences(originals, updatedEntities);
-      if (!movedSources.isEmpty()) {
-        searchRepository.reindexDataContractsForDomainSources(movedSources);
-      }
+  // An import records no field changes, so the search update that follows does not see its moves.
+  private void reportImportedDomainMoves(final List<DomainMove> domainMoves) {
+    final List<EntityReference> moved =
+        domainMoves.stream().filter(DomainMove::changes).map(DomainMove::entity).toList();
+    if (!moved.isEmpty() && searchRepository != null) {
+      searchRepository.reindexDataContractsForDomainSources(moved);
     }
-  }
-
-  private List<EntityReference> collectDomainChangedReferences(
-      List<T> originals, List<T> updatedEntities) {
-    final List<EntityReference> changed = new ArrayList<>();
-    for (int i = 0; i < originals.size(); i++) {
-      if (!domainIdsOf(originals.get(i)).equals(domainIdsOf(updatedEntities.get(i)))) {
-        final T updated = updatedEntities.get(i);
-        changed.add(
-            new EntityReference()
-                .withId(updated.getId())
-                .withType(entityType)
-                .withFullyQualifiedName(updated.getFullyQualifiedName()));
-      }
-    }
-    return changed;
-  }
-
-  private static Set<UUID> domainIdsOf(EntityInterface<?> entity) {
-    return listOrEmpty(entity.getDomains()).stream()
-        .map(EntityReference::getId)
-        .filter(Objects::nonNull)
-        .collect(Collectors.toSet());
   }
 
   private List<DomainMove> importDomainMoves(final List<T> originals, final List<T> updates) {

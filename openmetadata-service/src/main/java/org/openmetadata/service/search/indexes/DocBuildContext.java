@@ -35,14 +35,8 @@ import org.openmetadata.schema.type.EntityReference;
  * monotonic revision (including zero for no relationship changes yet) when the caller loaded it in
  * bulk.
  *
- * <p>{@code prefetchedDomains} semantics:
- *
- * <ul>
- *   <li>{@code null} — no domain prefetch was attempted (or the target was missing); callers fall
- *       back to per-entity lookups.
- *   <li>empty list — prefetch ran and the entity has no domains.
- *   <li>non-empty list — prefetched domains to apply directly.
- * </ul>
+ * <p>{@code prefetchedDomains} are the domains of the entity the document takes them from, an empty
+ * list when it has none, and {@code null} when they were not prefetched.
  *
  * The context is passed by value down the doc-build call chain; nothing is stored in thread-local
  * state, so callers and mixins see the dependency in their method signatures.
@@ -54,7 +48,7 @@ public record DocBuildContext(
     List<EntityReference> prefetchedDomains) {
 
   private static final DocBuildContext EMPTY =
-      new DocBuildContext(null, ServiceStylePrefetch.notPrefetched(), null, null);
+      new DocBuildContext(null, ServiceStylePrefetch.notPrefetched(), null);
 
   public DocBuildContext {
     serviceStylePrefetch =
@@ -63,7 +57,7 @@ public record DocBuildContext(
 
   public DocBuildContext(
       List<EsLineageData> prefetchedUpstreamLineage, ServiceStylePrefetch serviceStylePrefetch) {
-    this(prefetchedUpstreamLineage, serviceStylePrefetch, null, null);
+    this(prefetchedUpstreamLineage, serviceStylePrefetch, null);
   }
 
   public DocBuildContext(
@@ -78,37 +72,27 @@ public record DocBuildContext(
   }
 
   public static DocBuildContext withUpstreamLineage(List<EsLineageData> upstreamLineage) {
-    return new DocBuildContext(upstreamLineage, ServiceStylePrefetch.notPrefetched(), null, null);
+    return new DocBuildContext(upstreamLineage, ServiceStylePrefetch.notPrefetched(), null);
   }
 
   public static DocBuildContext withRelationshipRevision(long relationshipRevision) {
-    return new DocBuildContext(
-        null, ServiceStylePrefetch.notPrefetched(), relationshipRevision, null);
+    return new DocBuildContext(null, ServiceStylePrefetch.notPrefetched(), relationshipRevision);
   }
 
-  public static DocBuildContext withDomains(List<EntityReference> prefetchedDomains) {
-    return new DocBuildContext(null, ServiceStylePrefetch.notPrefetched(), null, prefetchedDomains);
+  public static DocBuildContext withDomains(final List<EntityReference> domains) {
+    return new DocBuildContext(null, ServiceStylePrefetch.notPrefetched(), null, domains);
   }
 
   public static DocBuildContext of(
       List<EsLineageData> upstreamLineage, ServiceStylePrefetch serviceStylePrefetch) {
-    return new DocBuildContext(upstreamLineage, serviceStylePrefetch, null, null);
+    return new DocBuildContext(upstreamLineage, serviceStylePrefetch, null);
   }
 
   public static DocBuildContext of(
       List<EsLineageData> upstreamLineage,
       ServiceStylePrefetch serviceStylePrefetch,
       Long relationshipRevision) {
-    return new DocBuildContext(upstreamLineage, serviceStylePrefetch, relationshipRevision, null);
-  }
-
-  public static DocBuildContext of(
-      List<EsLineageData> upstreamLineage,
-      ServiceStylePrefetch serviceStylePrefetch,
-      Long relationshipRevision,
-      List<EntityReference> prefetchedDomains) {
-    return new DocBuildContext(
-        upstreamLineage, serviceStylePrefetch, relationshipRevision, prefetchedDomains);
+    return new DocBuildContext(upstreamLineage, serviceStylePrefetch, relationshipRevision);
   }
 
   public record ServiceStylePrefetch(boolean prefetched, Optional<Style> style) {

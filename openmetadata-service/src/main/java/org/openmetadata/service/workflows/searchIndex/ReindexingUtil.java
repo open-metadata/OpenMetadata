@@ -83,12 +83,12 @@ public class ReindexingUtil {
     Map<UUID, List<EsLineageData>> prefetchedLineage = null;
     Map<UUID, Optional<Style>> prefetchedServiceStyles = null;
     Map<UUID, Long> prefetchedRelationshipRevisions = null;
-    Map<UUID, List<EntityReference>> prefetchedDomains = null;
     try {
       prefetchedLineage = SearchIndex.prefetchLineageIfSupported(entityType, entities);
       prefetchedServiceStyles = SearchIndex.prefetchServiceStylesIfSupported(entityType, entities);
       if (Entity.DATA_CONTRACT.equals(entityType)) {
-        prefetchedDomains = DataContractIndex.prefetchGovernedEntityDomains(entities);
+        contextData.put(
+            BulkSink.DOC_BUILD_CONTEXT_KEY, DataContractIndex.prefetchDomains(entities));
       }
       if (Entity.TEST_CASE.equals(entityType) || Entity.TEST_SUITE.equals(entityType)) {
         List<UUID> revisionedEntityIds =
@@ -133,18 +133,13 @@ public class ReindexingUtil {
     }
     if (prefetchedLineage != null
         || prefetchedServiceStyles != null
-        || prefetchedRelationshipRevisions != null
-        || prefetchedDomains != null) {
+        || prefetchedRelationshipRevisions != null) {
       int contextSize =
           Math.max(
               Math.max(
                   prefetchedLineage != null ? prefetchedLineage.size() : 0,
                   prefetchedServiceStyles != null ? prefetchedServiceStyles.size() : 0),
-              Math.max(
-                  prefetchedRelationshipRevisions != null
-                      ? prefetchedRelationshipRevisions.size()
-                      : 0,
-                  prefetchedDomains != null ? prefetchedDomains.size() : 0));
+              prefetchedRelationshipRevisions != null ? prefetchedRelationshipRevisions.size() : 0);
       Map<UUID, DocBuildContext> docBuildContexts = new HashMap<>(contextSize);
       for (EntityInterface<?> entity : entities) {
         UUID entityId = entity.getId();
@@ -159,10 +154,8 @@ public class ReindexingUtil {
             prefetchedRelationshipRevisions != null
                 ? prefetchedRelationshipRevisions.get(entityId)
                 : null;
-        List<EntityReference> domains =
-            prefetchedDomains != null ? prefetchedDomains.get(entityId) : null;
         // No prefetched data: an entry would equal empty(), the sink's fallback on a miss.
-        if (lineage == null && !hasStyle && relationshipRevision == null && domains == null) {
+        if (lineage == null && !hasStyle && relationshipRevision == null) {
           continue;
         }
         DocBuildContext.ServiceStylePrefetch serviceStylePrefetch =
@@ -171,8 +164,7 @@ public class ReindexingUtil {
                     prefetchedServiceStyles.get(entityId))
                 : DocBuildContext.ServiceStylePrefetch.notPrefetched();
         docBuildContexts.put(
-            entityId,
-            DocBuildContext.of(lineage, serviceStylePrefetch, relationshipRevision, domains));
+            entityId, DocBuildContext.of(lineage, serviceStylePrefetch, relationshipRevision));
       }
       contextData.put(BulkSink.DOC_BUILD_CONTEXT_KEY, docBuildContexts);
     }

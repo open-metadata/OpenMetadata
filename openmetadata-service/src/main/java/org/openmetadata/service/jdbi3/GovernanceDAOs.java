@@ -311,8 +311,7 @@ public interface GovernanceDAOs {
     String getContractByEntityId(
         @Bind("entityId") String entityId, @Bind("entityType") String entityType);
 
-    // No deleted filter: soft-deleted contracts remain searchable with deleted=true and must
-    // follow ancestor domain changes.
+    /** Soft-deleted contracts included. */
     @SqlQuery(
         "SELECT id FROM data_contract_entity "
             + "WHERE fqnHash LIKE :prefix AND id > :afterId "

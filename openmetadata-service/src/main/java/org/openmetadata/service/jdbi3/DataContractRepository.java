@@ -18,6 +18,7 @@ import static org.openmetadata.schema.type.EventType.ENTITY_CREATED;
 import static org.openmetadata.schema.type.EventType.ENTITY_UPDATED;
 import static org.openmetadata.service.Entity.ADMIN_USER_NAME;
 
+import com.google.common.collect.Lists;
 import jakarta.json.JsonPatch;
 import jakarta.ws.rs.core.Response;
 import java.time.Clock;
@@ -32,6 +33,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.Getter;
@@ -116,9 +118,13 @@ public class DataContractRepository extends EntityRepository<DataContract> {
   public static final String RESULT_EXTENSION = "dataContract.dataContractResult";
   public static final String RESULT_SCHEMA = "dataContractResult";
   public static final String RESULT_EXTENSION_KEY = "id";
-  public static final int DOMAIN_REINDEX_BATCH_SIZE = 100;
-  private static final String INITIAL_CONTRACT_ID_CURSOR = "";
 
+  /** Prefix of the error raised when a contract's columns do not match its entity. */
+  public static final String SCHEMA_VALIDATION_FAILED = "Schema validation failed.";
+
+  // deleteLogicalTestSuite walks the suite's tests and pipelines, so both have to be hydrated
+  // before it runs.
+  private static final String TEST_SUITE_LIFECYCLE_FIELDS = "tests,pipelines";
   private static final Set<String> SUPPORTED_ENTITY_TYPES =
       Set.of(
           Entity.TABLE,
@@ -143,34 +149,6 @@ public class DataContractRepository extends EntityRepository<DataContract> {
           Entity.SPREADSHEET,
           Entity.WORKSHEET,
           Entity.DATA_PRODUCT);
-
-  private static final Set<String> ANCESTOR_DOMAIN_SOURCE_TYPES =
-      Set.of(
-          Entity.DATABASE_SERVICE,
-          Entity.DATABASE,
-          Entity.DATABASE_SCHEMA,
-          Entity.DASHBOARD_SERVICE,
-          Entity.PIPELINE_SERVICE,
-          Entity.MESSAGING_SERVICE,
-          Entity.SEARCH_SERVICE,
-          Entity.MLMODEL_SERVICE,
-          Entity.API_SERVICE,
-          Entity.API_COLLECTION,
-          Entity.STORAGE_SERVICE,
-          Entity.DRIVE_SERVICE,
-          Entity.DIRECTORY,
-          Entity.SPREADSHEET);
-
-  private static final Set<String> DOMAIN_REINDEX_SOURCE_TYPES =
-      Stream.concat(SUPPORTED_ENTITY_TYPES.stream(), ANCESTOR_DOMAIN_SOURCE_TYPES.stream())
-          .collect(Collectors.toUnmodifiableSet());
-
-  /** Prefix of the error raised when a contract's columns do not match its entity. */
-  public static final String SCHEMA_VALIDATION_FAILED = "Schema validation failed.";
-
-  // deleteLogicalTestSuite walks the suite's tests and pipelines, so both have to be hydrated
-  // before it runs.
-  private static final String TEST_SUITE_LIFECYCLE_FIELDS = "tests,pipelines";
   // Statuses an own contract has before anyone reviews it: Draft for the empty contract validation
   // stores, Unprocessed for a plain create.
   private static final Set<EntityStatus> UNREVIEWED_STATUSES =
@@ -916,113 +894,81 @@ public class DataContractRepository extends EntityRepository<DataContract> {
    * Checks if the given entity type is supported for data contracts.
    */
   public boolean isEntityTypeSupported(String entityType) {
-    return entityType != null && SUPPORTED_ENTITY_TYPES.contains(entityType);
+    return SUPPORTED_ENTITY_TYPES.contains(entityType);
   }
 
-  public static boolean isDomainReindexSource(String entityType) {
-    return entityType != null && DOMAIN_REINDEX_SOURCE_TYPES.contains(entityType);
+  /**
+   * Passes on, a batch at a time, the contracts that take their domains from {@code sources}: those
+   * governing a source and, for a type that passes its domains down, those governing an entity
+   * below it. Soft-deleted contracts are among them, as they stay searchable.
+   */
+  public void forEachDataContractBatchForDomainSources(
+      final List<EntityReference> sources,
+      final Predicate<String> passesDomainsDown,
+      final Consumer<List<EntityReference>> batchConsumer) {
+    final Map<Boolean, List<EntityReference>> byReach =
+        sources.stream()
+            .collect(Collectors.partitioningBy(source -> passesDomainsDown.test(source.getType())));
+    Lists.partition(
+            findContractsGoverning(byReach.get(false)), QueryRepository.DOMAIN_REINDEX_BATCH_SIZE)
+        .forEach(batchConsumer);
+    byReach.get(true).forEach(source -> forEachContractBatchBelow(source, batchConsumer));
   }
 
-  public void forEachDataContractBatchForDomainSource(
-      String sourceType,
-      UUID sourceId,
-      String sourceFqn,
-      Consumer<List<EntityReference>> batchConsumer) {
-    final Set<String> emittedDirectIds =
-        emitDirectContractsForDomainSource(sourceType, sourceId, batchConsumer);
-    emitDescendantContractsForDomainSource(
-        sourceType, sourceId, sourceFqn, emittedDirectIds, batchConsumer);
+  // A soft delete flags the contract and leaves its relationship, so this finds those as well.
+  private List<EntityReference> findContractsGoverning(final List<EntityReference> entities) {
+    final List<String> ids = entities.stream().map(entity -> entity.getId().toString()).toList();
+    return ids.isEmpty()
+        ? List.of()
+        : daoCollection
+            .relationshipDAO()
+            .findToBatch(ids, Relationship.CONTAINS.ordinal(), Entity.DATA_CONTRACT)
+            .stream()
+            .map(relationship -> contractReference(relationship.getToId()))
+            .toList();
   }
 
-  private Set<String> emitDirectContractsForDomainSource(
-      String sourceType, UUID sourceId, Consumer<List<EntityReference>> batchConsumer) {
-    final Set<String> emittedIds = new HashSet<>();
-    if (sourceType != null && SUPPORTED_ENTITY_TYPES.contains(sourceType) && sourceId != null) {
-      String afterId = INITIAL_CONTRACT_ID_CURSOR;
-      List<String> contractIds = findDirectContractIds(sourceId, sourceType, afterId);
-      while (!contractIds.isEmpty()) {
-        emittedIds.addAll(contractIds);
-        batchConsumer.accept(toDataContractReferences(contractIds));
-        afterId = contractIds.getLast();
-        contractIds =
-            contractIds.size() == DOMAIN_REINDEX_BATCH_SIZE
-                ? findDirectContractIds(sourceId, sourceType, afterId)
+  // A contract's name starts with that of the entity it governs, so these include the source's own.
+  private void forEachContractBatchBelow(
+      final EntityReference source, final Consumer<List<EntityReference>> batchConsumer) {
+    final String sourceFqn = resolveFqn(source);
+    if (!nullOrEmpty(sourceFqn)) {
+      final String prefix = FullyQualifiedName.buildHash(sourceFqn) + ".%";
+      List<String> ids = findContractIdsBelow(prefix, "");
+      while (!ids.isEmpty()) {
+        batchConsumer.accept(ids.stream().map(DataContractRepository::contractReference).toList());
+        ids =
+            ids.size() == QueryRepository.DOMAIN_REINDEX_BATCH_SIZE
+                ? findContractIdsBelow(prefix, ids.getLast())
                 : List.of();
       }
     }
-    return emittedIds;
   }
 
-  private void emitDescendantContractsForDomainSource(
-      String sourceType,
-      UUID sourceId,
-      String sourceFqn,
-      Set<String> emittedDirectIds,
-      Consumer<List<EntityReference>> batchConsumer) {
-    if (sourceType != null && ANCESTOR_DOMAIN_SOURCE_TYPES.contains(sourceType)) {
-      final String resolvedFqn = resolveSourceFqn(sourceType, sourceId, sourceFqn);
-      if (!nullOrEmpty(resolvedFqn)) {
-        emitDescendantContractPages(
-            FullyQualifiedName.buildHash(resolvedFqn) + ".%", emittedDirectIds, batchConsumer);
-      }
-    }
-  }
-
-  private void emitDescendantContractPages(
-      String prefix, Set<String> emittedDirectIds, Consumer<List<EntityReference>> batchConsumer) {
-    String afterId = INITIAL_CONTRACT_ID_CURSOR;
-    List<String> contractIds = findDescendantContractIds(prefix, afterId);
-    while (!contractIds.isEmpty()) {
-      final List<String> unemitted =
-          contractIds.stream().filter(id -> !emittedDirectIds.contains(id)).toList();
-      if (!unemitted.isEmpty()) {
-        batchConsumer.accept(toDataContractReferences(unemitted));
-      }
-      afterId = contractIds.getLast();
-      contractIds =
-          contractIds.size() == DOMAIN_REINDEX_BATCH_SIZE
-              ? findDescendantContractIds(prefix, afterId)
-              : List.of();
-    }
-  }
-
-  private static String resolveSourceFqn(String sourceType, UUID sourceId, String sourceFqn) {
-    String resolved = sourceFqn;
-    if (nullOrEmpty(resolved) && sourceId != null && Entity.hasEntityRepository(sourceType)) {
-      try {
-        final EntityReference ref =
-            Entity.getEntityReferenceById(sourceType, sourceId, Include.ALL);
-        resolved = ref != null ? ref.getFullyQualifiedName() : null;
-      } catch (EntityNotFoundException ex) {
-        LOG.debug(
-            "Skipping descendant data contract reindex for missing {} {}", sourceType, sourceId);
-      }
-    }
-    return resolved;
-  }
-
-  private List<String> findDirectContractIds(UUID entityId, String entityType, String afterId) {
-    return daoCollection
-        .relationshipDAO()
-        .findDataContractIdsForEntityAfter(
-            entityId,
-            entityType,
-            Relationship.CONTAINS.ordinal(),
-            afterId,
-            DOMAIN_REINDEX_BATCH_SIZE);
-  }
-
-  private List<String> findDescendantContractIds(String fqnHashPrefix, String afterId) {
+  private List<String> findContractIdsBelow(final String fqnHashPrefix, final String afterId) {
     return daoCollection
         .dataContractDAO()
-        .findContractIdsByFqnPrefixAfter(fqnHashPrefix, afterId, DOMAIN_REINDEX_BATCH_SIZE);
+        .findContractIdsByFqnPrefixAfter(
+            fqnHashPrefix, afterId, QueryRepository.DOMAIN_REINDEX_BATCH_SIZE);
   }
 
-  private static List<EntityReference> toDataContractReferences(List<String> contractIds) {
-    return contractIds.stream()
-        .map(UUID::fromString)
-        .map(id -> new EntityReference().withId(id).withType(Entity.DATA_CONTRACT))
-        .toList();
+  // A source known only from a relationship has no name.
+  private static String resolveFqn(final EntityReference source) {
+    String fqn = source.getFullyQualifiedName();
+    if (nullOrEmpty(fqn)) {
+      try {
+        fqn =
+            Entity.getEntityReferenceById(source.getType(), source.getId(), Include.ALL)
+                .getFullyQualifiedName();
+      } catch (EntityNotFoundException e) {
+        LOG.debug("{} {} was deleted, and its contracts with it", source.getType(), source.getId());
+      }
+    }
+    return fqn;
+  }
+
+  private static EntityReference contractReference(final String id) {
+    return new EntityReference().withId(UUID.fromString(id)).withType(Entity.DATA_CONTRACT);
   }
 
   /** Whether {@code target} names, by type and id, an entity of a type a contract can govern. */

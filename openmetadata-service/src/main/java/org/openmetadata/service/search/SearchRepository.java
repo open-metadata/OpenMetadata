@@ -668,6 +668,7 @@ public class SearchRepository {
   private static final String TESTS = "tests";
   private static final String PROPAGATE_INHERITED_DOMAINS = "propagateInheritedDomainsToChildren";
   private static final String RECONCILE_MOVED_ASSETS = "reconcileMovedAssets";
+  private static final String REINDEX_DATA_CONTRACTS = "reindexDataContractsForDomainChange";
   private static final String TEST_SUITES_REVISION = "testSuitesRevision";
   private static final String TESTS_REVISION = "testsRevision";
   private static final RelationshipRevisionSpec TEST_CASE_RELATIONSHIP_REVISION =
@@ -2936,6 +2937,7 @@ public class SearchRepository {
         listOrEmpty(entity.getDomains()));
     reindexQueriesForDomainSource(
         entityReference.getType(), entityReference.getId(), entity.getFullyQualifiedName());
+    reindexDataContractsForDomainSources(List.of(entity.getEntityReference()));
     TestCaseResultDomains.afterChange(this, entity.getEntityReference());
   }
 
@@ -2948,50 +2950,43 @@ public class SearchRepository {
    * in {@link #deferIfFlushScopeActive} so the re-reads see committed rows.
    */
   public void updateEntitiesByReference(List<EntityReference> references) {
-    updateEntitiesByReferenceInternal(references, Include.NON_DELETED);
+    updateEntitiesByReference(references, Include.NON_DELETED);
   }
 
   public void updateEntitiesByReference(List<EntityReference> references, Include include) {
-    updateEntitiesByReferenceInternal(references, include);
-  }
-
-  private void updateEntitiesByReferenceInternal(
-      List<EntityReference> references, Include include) {
-    if (!nullOrEmpty(references)) {
-      final Map<String, List<UUID>> idsByType = groupUniqueIdsByType(references);
-      idsByType.forEach((entityType, ids) -> reindexEntityIdChunks(entityType, ids, include));
+    if (nullOrEmpty(references)) {
+      return;
     }
-  }
-
-  private static Map<String, List<UUID>> groupUniqueIdsByType(List<EntityReference> references) {
     final Set<String> seen = new HashSet<>();
     final Map<String, List<UUID>> idsByType = new LinkedHashMap<>();
     for (EntityReference reference : references) {
-      if (reference != null
-          && reference.getId() != null
-          && reference.getType() != null
-          && seen.add(reference.getType() + ":" + reference.getId())) {
-        idsByType
-            .computeIfAbsent(reference.getType(), ignored -> new ArrayList<>())
-            .add(reference.getId());
+      if (reference == null
+          || reference.getId() == null
+          || reference.getType() == null
+          || !seen.add(reference.getType() + ":" + reference.getId())) {
+        continue;
       }
+      idsByType
+          .computeIfAbsent(reference.getType(), ignored -> new ArrayList<>())
+          .add(reference.getId());
     }
-    return idsByType;
-  }
 
-  private void reindexEntityIdChunks(String entityType, List<UUID> ids, Include include) {
-    final EntityRepository<?> entityRepository = Entity.getEntityRepository(entityType);
-    final String fieldNames = String.join(",", searchIndexFactory.getReindexFieldsFor(entityType));
-    final EntityUtil.Fields fields = entityRepository.getOnlySupportedFields(fieldNames);
-    for (int start = 0; start < ids.size(); start += REFERENCE_REINDEX_BATCH_SIZE) {
-      final List<UUID> chunk =
-          List.copyOf(
-              ids.subList(start, Math.min(start + REFERENCE_REINDEX_BATCH_SIZE, ids.size())));
-      final List<? extends EntityInterface<?>> entities =
-          entityRepository.get(null, chunk, fields, include);
-      entities.forEach(SearchRepository::clearChangeDescriptions);
-      if (!entities.isEmpty()) {
-        updateEntitiesIndex(entities);
+    for (Map.Entry<String, List<UUID>> entry : idsByType.entrySet()) {
+      final EntityRepository<?> entityRepository = Entity.getEntityRepository(entry.getKey());
+      final String fieldNames =
+          String.join(",", searchIndexFactory.getReindexFieldsFor(entry.getKey()));
+      final EntityUtil.Fields fields = entityRepository.getOnlySupportedFields(fieldNames);
+      final List<UUID> ids = entry.getValue();
+      for (int start = 0; start < ids.size(); start += REFERENCE_REINDEX_BATCH_SIZE) {
+        final List<UUID> chunk =
+            List.copyOf(
+                ids.subList(start, Math.min(start + REFERENCE_REINDEX_BATCH_SIZE, ids.size())));
+        final List<? extends EntityInterface<?>> entities =
+            entityRepository.get(null, chunk, fields, include);
+        entities.forEach(SearchRepository::clearChangeDescriptions);
+        if (!entities.isEmpty()) {
+          updateEntitiesIndex(entities);
+        }
       }
     }
   }
@@ -5462,8 +5457,8 @@ public class SearchRepository {
 
     if (hasFieldChange(changeDescription, FIELD_DOMAINS)) {
       reindexQueriesForDomainSource(entityType, entity.getId(), entity.getFullyQualifiedName());
+      reindexDataContractsOf(dataContractDomainSources(List.of(entity.getEntityReference())));
     }
-    reindexDataContractsForDomainChange(entityType, changeDescription, entity);
     relabelReferenceCopies(entityType, changeDescription, entity);
 
     if (changeDescription != null && entityType.equalsIgnoreCase(Entity.PAGE)) {
@@ -5585,72 +5580,68 @@ public class SearchRepository {
     }
   }
 
-  private void reindexDataContractsForDomainChange(
-      String entityType, ChangeDescription changeDescription, EntityInterface<?> entity) {
-    if (hasFieldChange(changeDescription, FIELD_DOMAINS)) {
-      reindexDataContractsForDomainSource(
-          entityType, entity.getId(), entity.getFullyQualifiedName());
-    }
+  /**
+   * Reindexes the data contracts that take their domains from {@code sources}, once the open write
+   * commits. Sources whose contracts could not be reindexed are queued with their domain change, so
+   * that the retry goes through all of their contracts again: the walk below an entity that every
+   * retry makes stops after a number of entities.
+   */
+  public void reindexDataContractsForDomainSources(final List<EntityReference> sources) {
+    Lists.partition(dataContractDomainSources(sources), QueryRepository.DOMAIN_REINDEX_BATCH_SIZE)
+        .forEach(
+            batch ->
+                deferIfFlushScopeActive(
+                    () -> reindexDataContractsOrRequeue(batch),
+                    REINDEX_DATA_CONTRACTS,
+                    null,
+                    null,
+                    null));
   }
 
-  private void reindexDataContractsForDomainSource(
-      String entityType, UUID entityId, String entityFqn) {
-    if (DataContractRepository.isDomainReindexSource(entityType)
-        && Entity.hasEntityRepository(Entity.DATA_CONTRACT)) {
-      deferIfFlushScopeActive(
-          () -> reindexDataContractsForSource(entityType, entityId, entityFqn),
-          "reindexDataContractsForDomainChange",
-          entityId != null ? entityId.toString() : null,
-          entityFqn,
-          entityType);
-    }
-  }
-
-  public void reindexDataContractsForDomainSources(List<EntityReference> sources) {
-    final List<EntityReference> uniqueSources = deduplicateDataContractDomainSources(sources);
-    if (!uniqueSources.isEmpty() && Entity.hasEntityRepository(Entity.DATA_CONTRACT)) {
-      uniqueSources.forEach(
-          source ->
-              reindexDataContractsForDomainSource(
-                  source.getType(), source.getId(), source.getFullyQualifiedName()));
-    }
-  }
-
-  private void reindexDataContractsForSource(String entityType, UUID entityId, String entityFqn) {
+  private void reindexDataContractsOrRequeue(final List<EntityReference> sources) {
     try {
-      if (Entity.getEntityRepository(Entity.DATA_CONTRACT)
-          instanceof DataContractRepository repository) {
-        repository.forEachDataContractBatchForDomainSource(
-            entityType,
-            entityId,
-            entityFqn,
-            batch -> updateEntitiesByReference(batch, Include.ALL));
-      }
-    } catch (Exception e) {
+      reindexDataContractsOf(sources);
+    } catch (RuntimeException e) {
       LOG.warn(
-          "Failed to reindex data contracts for {} {} after domain change; enqueuing retry",
-          entityType,
-          entityId,
+          "Could not reindex the data contracts of {} entities in new domains; queued for retry",
+          sources.size(),
           e);
-      SearchIndexRetryQueue.enqueue(
-          entityId != null ? entityId.toString() : null,
-          entityFqn,
-          entityType,
-          SearchIndexRetryQueue.failureReason("reindexDataContractsForDomainChange", e));
+      final String reason = SearchIndexRetryQueue.failureReason(REINDEX_DATA_CONTRACTS, e);
+      sources.forEach(
+          source ->
+              SearchIndexRetryQueue.enqueueWithPropagation(
+                  source, domainChangeForReplay(), reason));
     }
   }
 
-  private static List<EntityReference> deduplicateDataContractDomainSources(
-      List<EntityReference> sources) {
-    final Map<String, EntityReference> unique = new LinkedHashMap<>();
-    for (EntityReference source : listOrEmpty(sources)) {
-      if (source != null
-          && source.getId() != null
-          && DataContractRepository.isDomainReindexSource(source.getType())) {
-        unique.putIfAbsent(source.getType() + ":" + source.getId(), source);
-      }
-    }
-    return List.copyOf(unique.values());
+  private void reindexDataContractsOf(final List<EntityReference> sources) {
+    dataContracts()
+        .forEachDataContractBatchForDomainSources(
+            sources,
+            this::passesDomainsToDataContracts,
+            batch -> updateEntitiesByReference(batch, Include.ALL));
+  }
+
+  private List<EntityReference> dataContractDomainSources(final List<EntityReference> entities) {
+    return entities.stream()
+        .filter(
+            entity ->
+                dataContracts().isEntityTypeSupported(entity.getType())
+                    || passesDomainsToDataContracts(entity.getType()))
+        .distinct()
+        .toList();
+  }
+
+  // An entity with a contract inherits its domains from a type above it in the search hierarchy.
+  private boolean passesDomainsToDataContracts(final String entityType) {
+    final IndexMapping index = entityIndexMap.get(entityType);
+    return index != null
+        && listOrEmpty(index.getChildAliases()).stream()
+            .anyMatch(dataContracts()::isEntityTypeSupported);
+  }
+
+  private static DataContractRepository dataContracts() {
+    return (DataContractRepository) Entity.getEntityRepository(Entity.DATA_CONTRACT);
   }
 
   private Pair<String, Map<String, Object>> getInheritedFieldChanges(
@@ -6308,7 +6299,8 @@ public class SearchRepository {
                     .anyMatch(field -> entitySearchDocHasReferenceField(entityType, field)));
   }
 
-  private static boolean entitySearchDocHasReferenceField(String entityType, String field) {
+  private static boolean entitySearchDocHasReferenceField(
+      final String entityType, final String field) {
     return Entity.entityHasField(entityType, field)
         || (Entity.DATA_CONTRACT.equals(entityType) && FIELD_DOMAINS.equals(field));
   }
@@ -6345,34 +6337,6 @@ public class SearchRepository {
     return values;
   }
 
-  void stripDeletedDomainFromDataContractIndex(String domainId) throws IOException {
-    final IndexMapping dataContractMapping = entityIndexMap.get(Entity.DATA_CONTRACT);
-    if (dataContractMapping != null) {
-      if (!searchClient.isClientAvailable()) {
-        throw new IOException("Search client unavailable");
-      }
-      searchClient.updateChildren(
-          getWriteFanoutTargets(dataContractMapping.getIndexName(clusterAlias)),
-          "domains.id",
-          List.of(domainId),
-          new ImmutablePair<>(
-              REMOVE_DOMAINS_CHILDREN_SCRIPT, Collections.singletonMap("id", domainId)));
-    }
-  }
-
-  private void removeDomainFromDataContractIndex(String domainId) {
-    try {
-      stripDeletedDomainFromDataContractIndex(domainId);
-    } catch (Exception e) {
-      LOG.error("Failed to strip deleted domain [{}] from data contract search index", domainId, e);
-      SearchIndexRetryQueue.enqueue(
-          null,
-          domainId,
-          Entity.DATA_CONTRACT,
-          SearchIndexRetryQueue.failureReason("removeDomainFromDataContractIndex", e));
-    }
-  }
-
   public void deleteOrUpdateChildren(EntityInterface<?> entity, IndexMapping indexMapping)
       throws IOException {
     String docId = entity.getId().toString();
@@ -6387,10 +6351,6 @@ public class SearchRepository {
             new ImmutablePair<>("domains.id", docId),
             new ImmutablePair<>(
                 REMOVE_DOMAINS_CHILDREN_SCRIPT, Collections.singletonMap("id", docId)));
-        // Run before deleteEntityByFields: this helper isolates its own errors via retry queue so
-        // neither a data_contract_search_index failure nor a data_product_search_index failure can
-        // prevent the other cleanup from running.
-        removeDomainFromDataContractIndex(docId);
         // we are doing below because we want to delete the data products with domain when domain is
         // deleted
         searchClient.deleteEntityByFields(
