@@ -30,7 +30,7 @@ class PostgresStoredProcedure(BaseModel):
     """Postgres stored procedure list query results"""
 
     name: str = Field(alias="procedure_name")
-    schema: str = Field(alias="schema_name")
+    schema_name: str
     definition: str
     language: str | None = Field(None, alias="language")
     procedure_type: str | None = Field(None, alias="procedure_type")
