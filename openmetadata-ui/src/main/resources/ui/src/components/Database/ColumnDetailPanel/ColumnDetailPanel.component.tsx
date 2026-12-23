@@ -858,7 +858,7 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
     if (!activeColumn.displayName) {
       return null;
     }
-    if (activeColumn.displayName === activeColumn.name) {
+    if (activeColumn.displayName === getReadableColumnName(activeColumn.name)) {
       return null;
     }
     if (!isTableOrDashboardDataModel) {

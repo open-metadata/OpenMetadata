@@ -867,6 +867,10 @@ const SchemaTable = () => {
   const renderDisplayName = useCallback(
     (name: Column['name'], record: Column) => {
       const hasDisplayName = !isEmpty(record.displayName);
+      const readableName = getReadableColumnName(name);
+      // A display name that reads the same as the name leaves nothing for the name line to add.
+      const showNameLine =
+        hasDisplayName && record.displayName !== readableName;
       const primaryLabelClassName =
         'm-b-0 d-block break-word cursor-pointer text-link-color';
       // The display name leads when set; the column name stays as a secondary line.
@@ -878,9 +882,7 @@ const SchemaTable = () => {
           color={hasDisplayName ? 'secondary' : undefined}
           data-testid="column-name"
           size={hasDisplayName ? 'text-xs' : undefined}>
-          {renderHighlightedText(
-            highlightSearchText(getReadableColumnName(name), searchText)
-          )}
+          {renderHighlightedText(highlightSearchText(readableName, searchText))}
         </Typography>
       );
 
@@ -930,7 +932,7 @@ const SchemaTable = () => {
               )}
             </div>
           </div>
-          {hasDisplayName ? nameLabel : null}
+          {showNameLine ? nameLabel : null}
         </div>
       );
     },

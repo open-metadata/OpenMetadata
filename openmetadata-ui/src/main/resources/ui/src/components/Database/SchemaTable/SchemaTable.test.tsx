@@ -655,6 +655,52 @@ describe('Test EntityTable Component', () => {
     expect(columnName).not.toHaveTextContent('__reserved__');
   });
 
+  it('should keep the column name line when the display name reads differently', async () => {
+    (getTableColumnsByFQN as jest.Mock).mockResolvedValue({
+      data: [{ ...mockColumns[0], displayName: 'Customer Comments' }],
+      paging: { total: 1 },
+    });
+
+    renderWithQueryClient(
+      <MemoryRouter>
+        <SchemaTable />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId('column-display-name')).toHaveTextContent(
+      'Customer Comments'
+    );
+    expect(screen.getByTestId('column-name')).toHaveTextContent(
+      mockColumns[0].name
+    );
+  });
+
+  it('should not repeat a display name that reads the same as the column name', async () => {
+    (getTableColumnsByFQN as jest.Mock).mockResolvedValue({
+      data: [
+        {
+          ...mockColumns[0],
+          name: 'Order Total__reserved__x0b__USD',
+          displayName: 'Order Total USD',
+          fullyQualifiedName:
+            'service.db.schema.table."Order Total__reserved__x0b__USD"',
+        },
+      ],
+      paging: { total: 1 },
+    });
+
+    renderWithQueryClient(
+      <MemoryRouter>
+        <SchemaTable />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId('column-display-name')).toHaveTextContent(
+      'Order Total USD'
+    );
+    expect(screen.queryByTestId('column-name')).not.toBeInTheDocument();
+  });
+
   it('should not re-merge the loaded page when table columns are unchanged', async () => {
     (getTableColumnsByFQN as jest.Mock).mockResolvedValue({
       data: mockColumns,
