@@ -7664,9 +7664,10 @@ wheels = [
 
 [[package]]
 name = "mlflow-skinny"
-version = "3.14.0"
+version = "3.18.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
+    { name = "anyio" },
     { name = "cachetools" },
     { name = "click" },
     { name = "cloudpickle" },
@@ -7682,6 +7683,7 @@ dependencies = [
     { name = "protobuf" },
     { name = "pydantic" },
     { name = "python-dotenv" },
+    { name = "python-multipart" },
     { name = "pyyaml" },
     { name = "requests" },
     { name = "sqlparse" },
@@ -7690,9 +7692,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "uvicorn" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e8/4f/a054cd8860590e4e942aee1aab3c94307878159f945fa844acc9ea787721/mlflow_skinny-3.14.0.tar.gz", hash = "sha256:e50f4506422c7737157ae6643c165122af7898345f2e828fa93c4f10128653cf", size = 2901772, upload-time = "2026-06-17T07:57:44.252Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f9/63/c09dd157da4fb39ef8ab1612b344a153b0122ff76c37e77166f6e6c42d61/mlflow_skinny-3.18.2.tar.gz", hash = "sha256:5de5a33218edd2b04ec20e62982bc3dbf42f4ab34b143a2e3626b32be1f17dc9", size = 3767857, upload-time = "2026-12-17T07:11:32.214Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/58/e7/b80f76ce689b9d6f21cdb84abb2b02148a1149e63a6428dd2c629cefd061/mlflow_skinny-3.14.0-py3-none-any.whl", hash = "sha256:a4880e086365871ef9d78e727a34ea5fb1ce615689579998d48e8c65ee1665a9", size = 3462788, upload-time = "2026-06-17T07:57:42.583Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/8d/d863750ba87217324a03b7540323828af797cfee80c40b22df3cd4bafe30/mlflow_skinny-3.18.2-py3-none-any.whl", hash = "sha256:a5320f7790f6b094629e30acc0b5710da271c4e594336a0c15f859d0acb4c8ef", size = 4439808, upload-time = "2026-12-17T07:11:30.223Z" },
 ]
 
 [[package]]
@@ -10724,12 +10726,12 @@ requires-dist = [
     { name = "mistune", marker = "extra == 'all'", specifier = ">=3.3.3" },
     { name = "mistune", marker = "extra == 'all-dev-env'", specifier = ">=3.3.3" },
     { name = "mistune", marker = "extra == 'slim'", specifier = ">=3.3.3" },
-    { name = "mlflow-skinny", marker = "extra == 'all'", specifier = ">=3.13.0,<3.15" },
-    { name = "mlflow-skinny", marker = "extra == 'all-dev-env'", specifier = ">=3.13.0,<3.15" },
-    { name = "mlflow-skinny", marker = "extra == 'mlflow'", specifier = ">=3.13.0,<3.15" },
-    { name = "mlflow-skinny", marker = "extra == 'playwright'", specifier = ">=3.13.0,<3.15" },
-    { name = "mlflow-skinny", marker = "extra == 'slim'", specifier = ">=3.13.0,<3.15" },
-    { name = "mlflow-skinny", marker = "extra == 'test'", specifier = ">=3.13.0,<3.15" },
+    { name = "mlflow-skinny", marker = "extra == 'all'", specifier = ">=3.18.0,<3.19" },
+    { name = "mlflow-skinny", marker = "extra == 'all-dev-env'", specifier = ">=3.18.0,<3.19" },
+    { name = "mlflow-skinny", marker = "extra == 'mlflow'", specifier = ">=3.18.0,<3.19" },
+    { name = "mlflow-skinny", marker = "extra == 'playwright'", specifier = ">=3.18.0,<3.19" },
+    { name = "mlflow-skinny", marker = "extra == 'slim'", specifier = ">=3.18.0,<3.19" },
+    { name = "mlflow-skinny", marker = "extra == 'test'", specifier = ">=3.18.0,<3.19" },
     { name = "msal", marker = "extra == 'all'", specifier = "~=1.2" },
     { name = "msal", marker = "extra == 'all-dev-env'", specifier = "~=1.2" },
     { name = "msal", marker = "extra == 'azure-sso'", specifier = "~=1.2" },
