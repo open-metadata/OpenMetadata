@@ -16,6 +16,7 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateTableProfile;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.tests.CustomMetric;
 import org.openmetadata.schema.type.CardinalityDistribution;
 import org.openmetadata.schema.type.ColumnProfile;
 import org.openmetadata.schema.type.MetadataOperation;
@@ -68,6 +69,51 @@ class TableCardinalityProfileIT {
   }
 
   @Test
+  void categoryMaskingMatchesSampleNamesIgnoringCase(TestNamespace ns) {
+    Table table = ShortStackFactory.table(ns);
+    User user = UserTestFactory.createUser(ns, "case_samples");
+    OpenMetadataClient reader =
+        SdkClients.createClient(user.getName(), user.getEmail(), new String[] {});
+    OpenMetadataClient admin = SdkClients.adminClient();
+    admin
+        .tables()
+        .patch(
+            table.getId(),
+            JsonUtils.readTree(
+                """
+                [{"op":"add","path":"/columns/-","value":{"name":"email","dataType":"STRING"}},
+                 {"op":"add","path":"/columns/-","value":{"name":"Email","dataType":"STRING",
+                  "tags":[{"tagFQN":"PII.Sensitive","source":"Classification",
+                           "labelType":"Manual","state":"Confirmed"}]}}]
+                """));
+    admin
+        .tables()
+        .updateSampleData(
+            table.getId(),
+            new TableData()
+                .withColumns(List.of("Email", "email"))
+                .withRows(List.of(List.of("sensitive", "private-plan"))));
+    long timestamp = addProfile(table, "email");
+
+    TableData sample = reader.tables().getSampleData(table.getId()).getSampleData();
+    assertThat(sample.getRows().getFirst())
+        .containsExactly(PIIMasker.MASKED_VALUE, PIIMasker.MASKED_VALUE);
+    String fqn = table.getFullyQualifiedName();
+    String latest = "/v1/tables/" + fqn + "/tableProfile/latest";
+    JsonNode email = get(reader, latest).at("/columns/2");
+    assertThat(email.path("name").asText()).isEqualTo("email");
+    assertRedacted(email.at("/profile/cardinalityDistribution"));
+    assertVisible(get(admin, latest).at("/columns/2/profile/cardinalityDistribution"));
+    assertRedacted(
+        get(reader, "/v1/columns/name/" + fqn + ".email?entityType=table&fields=profile")
+            .at("/profile/cardinalityDistribution"));
+    String window = "?startTs=" + (timestamp - 1000) + "&endTs=" + (timestamp + 1000);
+    assertRedacted(
+        get(reader, "/v1/entity/profiles/table/" + fqn + window + "&profileType=COLUMN")
+            .at("/data/0/profileData/cardinalityDistribution"));
+  }
+
+  @Test
   void parentOnlySearchMasksProfileWhenChildIsSensitive(TestNamespace ns) {
     Table table = ShortStackFactory.table(ns);
     User user = UserTestFactory.createUser(ns, "nested_samples");
@@ -102,6 +148,14 @@ class TableCardinalityProfileIT {
             new TableData()
                 .withColumns(List.of("contact"))
                 .withRows(List.of(List.of("private-plan"))));
+    admin
+        .tables()
+        .updateCustomMetric(
+            table.getId(),
+            new CustomMetric()
+                .withName("contact_count")
+                .withColumnName("contact")
+                .withExpression("SELECT COUNT(contact) FROM t"));
     addProfile(table, "contact");
 
     TableData sample = reader.tables().getSampleData(table.getId()).getSampleData();
@@ -111,11 +165,13 @@ class TableCardinalityProfileIT {
     assertThat(latest.path("name").asText()).isEqualTo("contact " + PIIMasker.MASKED_NAME);
     assertThat(latest.hasNonNull("profile")).isFalse();
 
-    String searchPath = "/v1/tables/" + table.getId() + "/columns/search?q=contact&fields=profile";
+    String searchPath =
+        "/v1/tables/" + table.getId() + "/columns/search?q=contact&fields=profile,customMetrics";
     assertVisible(get(admin, searchPath).at("/data/0/profile/cardinalityDistribution"));
     JsonNode result = get(reader, searchPath).at("/data/0");
     assertThat(result.path("name")).isEqualTo(latest.path("name"));
     assertThat(result.path("children").isEmpty()).isTrue();
+    assertThat(result.at("/customMetrics/0/name").asText()).isEqualTo("contact_count");
     assertThat(result.hasNonNull("profile")).isFalse();
   }
 

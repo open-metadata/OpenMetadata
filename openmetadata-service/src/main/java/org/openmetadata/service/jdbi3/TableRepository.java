@@ -3810,6 +3810,10 @@ public class TableRepository extends EntityRepository<Table> {
             ? new ArrayList<>(matchingTree.subList(startIndex, endIndex))
             : List.of();
 
+    Fields fields = getFields(fieldsParam);
+    if (fields.contains("customMetrics") || fields.contains("*")) {
+      metadataLoader.loadColumnMetrics(table.getId(), flattenTableColumns(paginatedRoots));
+    }
     boolean includeProfile = fieldsParam != null && fieldsParam.contains("profile");
     if (includeProfile) {
       addMaskedProfile(table, paginatedRoots, "profile", null, authorizer, securityContext);
@@ -3817,11 +3821,6 @@ public class TableRepository extends EntityRepository<Table> {
     matchingChildren.forEach(Column::setChildren);
 
     List<Column> paginatedColumns = flattenTableColumns(paginatedRoots);
-    Fields fields = getFields(fieldsParam);
-    if (fields.contains("customMetrics") || fields.contains("*")) {
-      metadataLoader.loadColumnMetrics(table.getId(), paginatedColumns);
-    }
-
     if (!includeProfile && (fields.contains("tags") || fields.contains("*"))) {
       populateEntityFieldTags(entityType, paginatedColumns, table.getFullyQualifiedName(), true);
     }

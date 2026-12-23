@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.CreateEntityProfile;
@@ -86,13 +87,11 @@ public class EntityProfileRepository extends EntityTimeSeriesRepository<EntityPr
     if (!categoricalProfiles.isEmpty()) {
       TableRepository repository = (TableRepository) Entity.getEntityRepository(Entity.TABLE);
       List<Table> tables = categoryTables(repository, categoricalProfiles);
-      Set<UUID> permitted =
-          permittedCategoryTables(repository, tables, authorizer, securityContext);
+      Map<UUID, Predicate<String>> masks =
+          categoryMasks(repository, tables, authorizer, securityContext);
       for (EntityProfile profile : categoricalProfiles) {
-        UUID tableId = profileTableId(profile);
-        if (tableId == null || !permitted.contains(tableId)) {
-          maskCategoryValues((ColumnProfile) profile.getProfileData());
-        }
+        maskCategoryValues(
+            (ColumnProfile) profile.getProfileData(), masks.get(profileTableId(profile)));
       }
     }
   }
@@ -124,18 +123,18 @@ public class EntityProfileRepository extends EntityTimeSeriesRepository<EntityPr
       TableRepository repository = (TableRepository) Entity.getEntityRepository(Entity.TABLE);
       Table table =
           repository.getByName(null, tableFqn, categoryAccessFields(repository), Include.ALL, true);
-      if (permittedCategoryTables(repository, List.of(table), authorizer, securityContext)
-          .isEmpty()) {
-        profiles.forEach(EntityProfileRepository::maskCategoryValues);
-      }
+      Predicate<String> mask =
+          categoryMasks(repository, List.of(table), authorizer, securityContext).get(table.getId());
+      profiles.forEach(profile -> maskCategoryValues(profile, mask));
     }
   }
 
   private static Fields categoryAccessFields(TableRepository repository) {
-    return ResourceContext.authorizationFields(repository, repository.getFields(Entity.FIELD_TAGS));
+    return ResourceContext.authorizationFields(
+        repository, repository.getFields(Set.of(Entity.FIELD_TAGS, Entity.FIELD_COLUMNS)));
   }
 
-  private static Set<UUID> permittedCategoryTables(
+  private static Map<UUID, Predicate<String>> categoryMasks(
       TableRepository repository,
       List<Table> tables,
       Authorizer authorizer,
@@ -148,12 +147,13 @@ public class EntityProfileRepository extends EntityTimeSeriesRepository<EntityPr
                 tables,
                 List.of(MetadataOperation.VIEW_SAMPLE_DATA))
             .stream()
-            .filter(
-                table ->
-                    !PIIMasker.hasPiiSensitiveTag(table)
-                        || authorizer.authorizePII(securityContext, table.getOwners()))
-            .map(Table::getId)
-            .collect(Collectors.toSet());
+            .collect(
+                Collectors.toMap(
+                    Table::getId,
+                    table ->
+                        authorizer.authorizePII(securityContext, table.getOwners())
+                            ? name -> false
+                            : PIIMasker.maskedSampleColumns(table)));
   }
 
   private static boolean hasCategoryValues(ColumnProfile profile) {
@@ -163,8 +163,8 @@ public class EntityProfileRepository extends EntityTimeSeriesRepository<EntityPr
         && !profile.getCardinalityDistribution().getCategories().isEmpty();
   }
 
-  private static void maskCategoryValues(ColumnProfile profile) {
-    if (hasCategoryValues(profile)) {
+  private static void maskCategoryValues(ColumnProfile profile, Predicate<String> mask) {
+    if (hasCategoryValues(profile) && (mask == null || mask.test(profile.getName()))) {
       profile.getCardinalityDistribution().setCategories(null);
     }
   }
