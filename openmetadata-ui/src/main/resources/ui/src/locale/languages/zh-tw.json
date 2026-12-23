@@ -7214,6 +7214,7 @@
     "select-glossary-to-import-export": "請選擇要匯入或匯出的詞彙表。",
     "select-interval-type": "選擇間隔類型",
     "select-interval-unit": "選擇間隔單位",
+    "select-only-one-domain": "只能選擇一個領域。",
     "select-schema-object-to-import": "選擇要從此合約匯入哪個結構物件",
     "select-target-glossary-to-import": "請在上方選擇要匯入的目標詞彙表。",
     "select-team": "請選擇團隊類型",

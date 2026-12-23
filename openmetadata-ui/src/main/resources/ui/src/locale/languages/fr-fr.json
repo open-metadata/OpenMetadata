@@ -7214,6 +7214,7 @@
     "select-glossary-to-import-export": "Sélectionnez un glossaire à importer ou exporter.",
     "select-interval-type": "Sélectionner un type d'intervalle",
     "select-interval-unit": "Sélectionner une unité d'intervalle",
+    "select-only-one-domain": "Sélectionnez un seul domaine.",
     "select-schema-object-to-import": "Sélectionnez l'objet de schéma à importer à partir de ce contrat",
     "select-target-glossary-to-import": "Sélectionnez ci-dessus un glossaire cible pour l'importation.",
     "select-team": "Merci de sélectionner une équipe",

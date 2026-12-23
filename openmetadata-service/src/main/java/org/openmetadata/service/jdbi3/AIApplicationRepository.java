@@ -32,6 +32,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.entity.ai.ModelConfiguration;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.Relationship;
@@ -96,6 +97,9 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
 
   @Override
   public void prepare(AIApplication aiApplication, boolean update) {
+    if (!update) {
+      requireVisibleName(aiApplication);
+    }
     final Supplier<AIApplication> stored =
         Suppliers.memoize(() -> update ? storedApplication(aiApplication) : null);
     final Supplier<List<EntityReference>> retained =
@@ -384,6 +388,10 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
 
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      if (operation.isPut() && !consolidatingChanges) {
+        RegistryDefinition.keepOmitted(entityType, original, updated);
+      }
+      returnChangedDefinitionToDraft();
       compareAndUpdate(
           "applicationType",
           () ->
@@ -498,6 +506,15 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
           () ->
               recordChange(
                   "documentation", original.getDocumentation(), updated.getDocumentation()));
+    }
+
+    private void returnChangedDefinitionToDraft() {
+      if (!isApprovedChange()
+          && RegistryDefinition.outdatesApproval(entityType, original, updated)) {
+        AIAssetStatusSync.returnToDraft(updated);
+        trackOwnStageMove("governanceMetadata");
+        recordChange(Entity.FIELD_ENTITY_STATUS, EntityStatus.APPROVED, EntityStatus.DRAFT);
+      }
     }
 
     private void updateModelReferences() {
