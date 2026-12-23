@@ -13,14 +13,22 @@
 
 /**
  * playwright/e2e/Features/DescriptionSuggestion.spec.ts: a description task
- * filed from the request/suggest form, for the asset or one of its nested
+ * filed from the task request drawer, for the asset or one of its nested
  * fields, is about that field; its assignee edits the description and accepts
  * it (the task resolves with the edited text), or comments and closes it. That
  * an approved task writes the nested field, and a closed one writes nothing,
  * is TaskNestedFieldResolutionIT's and TaskResourceIT's job.
  */
+import { useState } from 'react';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import TaskRequestDrawer from '../../../components/TaskRequestDrawer/TaskRequestDrawer';
+import {
+  TaskRequestKind,
+  TaskRequestMode,
+  TaskRequestTarget,
+} from '../../../components/TaskRequestDrawer/TaskRequestDrawer.interface';
+import { EntityType } from '../../../enums/entity.enum';
 import { CreateTask } from '../../../generated/api/tasks/createTask';
 import { queryClient } from '../../../queryClient';
 import {
@@ -109,12 +117,34 @@ const withFields = (
   return { config: { ...config, make: () => entity }, entity };
 };
 
-/** Opens the task form at `route` about `entity`, signed in as the admin. */
+const TaskRequestOpener = ({ target }: { target: TaskRequestTarget }) => {
+  const [open, setOpen] = useState(true);
+
+  return (
+    <TaskRequestDrawer
+      open={open}
+      target={target}
+      onClose={() => setOpen(false)}
+    />
+  );
+};
+
+interface OpenedForm {
+  tasks: TaskServer;
+  /** Remounts the app on the asset's Tasks tab, where the filed task is listed. */
+  openTasksTab: () => Promise<void>;
+}
+
+/**
+ * Opens the task request drawer about `target` over the asset's page, signed
+ * in as the admin. The drawer is the one every entry point opens; reaching a
+ * nested field's entry point is the column panel tests' job.
+ */
 const openForm = async (
   config: EntityConfig,
   entity: Entity,
-  route: string
-): Promise<TaskServer> => {
+  target: TaskRequestTarget
+): Promise<OpenedForm> => {
   queryClient.clear();
   const tasks = serveTasks([]);
   servePickers({ user: USERS });
@@ -124,15 +154,30 @@ const openForm = async (
   });
   servePersona(ADMIN, () => server.current());
   config.serveExtras(server);
-  await renderApp(route, ADMIN.user);
+  const screen = await renderApp(config.url, ADMIN.user, {
+    wrap: (app) => (
+      <>
+        {app}
+        <TaskRequestOpener target={target} />
+      </>
+    ),
+  });
 
   await expect
-    .element(page.getByTestId('form-container'), { timeout: scaled(60_000) })
+    .element(page.getByTestId('task-preview-name'), {
+      timeout: scaled(60_000),
+    })
     .toBeVisible();
 
   await networkIdle();
 
-  return tasks;
+  return {
+    tasks,
+    openTasksTab: async () => {
+      await screen.unmount();
+      await renderApp(`${config.url}/activity_feed/tasks`, ADMIN.user);
+    },
+  };
 };
 
 /** Picks the assignee, optionally replaces the suggestion, and files the task. */
@@ -147,16 +192,20 @@ const fileTask = async (
 
   if (suggestion) {
     const editor = page
-      .getByTestId('form-container')
+      .getByTestId('task-request-drawer')
       .getByCSS('.om-block-editor[contenteditable="true"]');
     await userEvent.click(editor);
     await userEvent.keyboard('{ControlOrMeta>}a{/ControlOrMeta}');
     await userEvent.keyboard(suggestion);
   }
 
-  await userEvent.click(page.getByTestId('submit-btn'));
+  await userEvent.click(page.getByTestId('submit-task-request'));
 
   await expect.poll(() => tasks.created).toHaveLength(1);
+
+  await expect
+    .element(page.getByTestId('task-request-drawer'))
+    .not.toBeInTheDocument();
 
   return tasks.created[0];
 };
@@ -164,8 +213,9 @@ const fileTask = async (
 const menuItem = (action: 'edit' | 'close') =>
   page.getByTestId(`task-action-menu-item-${action}`);
 
-/** Lands on the asset's Tasks tab after filing, and opens the filed task. */
-const openFiledTask = async () => {
+/** Goes to the asset's Tasks tab after filing, and opens the filed task. */
+const openFiledTask = async ({ openTasksTab }: OpenedForm) => {
+  await openTasksTab();
   const card = page.getByTestId('task-feed-card');
 
   await expect.element(card, { timeout: scaled(30_000) }).toBeVisible();
@@ -217,24 +267,29 @@ const accepted = (tasks: TaskServer) => {
   return plain(tasks.resolved[0].body.newValue);
 };
 
-const route = (
-  action: 'request-description' | 'update-description',
-  type: string,
+const target = (
+  mode: TaskRequestMode,
+  entityType: EntityType,
   entity: Entity,
   field?: [string, string]
-) =>
-  `/${action}/${type}/${encodeURIComponent(entity.fullyQualifiedName ?? '')}${
-    field ? `?${new URLSearchParams({ field: field[0], value: field[1] })}` : ''
-  }`;
+): TaskRequestTarget => ({
+  kind: TaskRequestKind.Description,
+  mode,
+  entityType,
+  entityFqn: entity.fullyQualifiedName ?? '',
+  field: field?.[0],
+  value: field?.[1],
+});
 
 describe('Description tasks', suiteTimeout(300_000), () => {
   test('a requested table description is added by the assignee and accepted', async () => {
     const { config, entity } = withFields('Table');
-    const tasks = await openForm(
+    const form = await openForm(
       config,
       entity,
-      route('request-description', 'table', entity)
+      target(TaskRequestMode.Request, EntityType.TABLE, entity)
     );
+    const { tasks } = form;
     const filed = await fileTask(tasks);
 
     expect(filed.payload).toEqual(
@@ -242,7 +297,7 @@ describe('Description tasks', suiteTimeout(300_000), () => {
     );
     expect(filed.assignees).toEqual([ASSIGNEE.name]);
 
-    await openFiledTask();
+    await openFiledTask(form);
     await userEvent.click(
       taskPanel().getByTestId('no-suggestion-task-action-primary')
     );
@@ -260,7 +315,7 @@ describe('Description tasks', suiteTimeout(300_000), () => {
       {
         name: 'a suggested table column description',
         label: 'Table' as const,
-        type: 'table',
+        type: EntityType.TABLE,
         field: (e: Entity): [string, string] => [
           'columns',
           e.columns?.[0].name ?? '',
@@ -270,7 +325,7 @@ describe('Description tasks', suiteTimeout(300_000), () => {
       {
         name: 'a suggested api endpoint response schema field description',
         label: 'ApiEndpoint' as const,
-        type: 'apiEndpoint',
+        type: EntityType.API_ENDPOINT,
         field: (): [string, string] => [
           'responseSchema.schemaFields',
           'default.name.last_name',
@@ -281,11 +336,12 @@ describe('Description tasks', suiteTimeout(300_000), () => {
     ].map((c) => [c.name, c] as const)
   )('%s is edited by the assignee and accepted', async (_, c) => {
     const { config, entity } = withFields(c.label);
-    const tasks = await openForm(
+    const form = await openForm(
       config,
       entity,
-      route('update-description', c.type, entity, c.field(entity))
+      target(TaskRequestMode.Update, c.type, entity, c.field(entity))
     );
+    const { tasks } = form;
     const filed = await fileTask(tasks, 'Initial suggestion');
 
     expect(filed.payload).toEqual(
@@ -293,7 +349,7 @@ describe('Description tasks', suiteTimeout(300_000), () => {
     );
     expect(JSON.stringify(filed.payload)).toContain('Initial suggestion');
 
-    await openFiledTask();
+    await openFiledTask(form);
     await openActionMenu();
     await userEvent.click(menuItem('edit'));
     await saveInDialog('Edited suggestion accepted', 'Initial suggestion');
@@ -308,7 +364,7 @@ describe('Description tasks', suiteTimeout(300_000), () => {
       {
         name: 'a topic schema field',
         label: 'Topic' as const,
-        type: 'topic',
+        type: EntityType.TOPIC,
         field: ['messageSchema.schemaFields', 'default.name.last_name'] as [
           string,
           string
@@ -319,7 +375,7 @@ describe('Description tasks', suiteTimeout(300_000), () => {
       {
         name: 'an api endpoint request schema field',
         label: 'ApiEndpoint' as const,
-        type: 'apiEndpoint',
+        type: EntityType.API_ENDPOINT,
         field: ['requestSchema.schemaFields', 'default.name.last_name'] as [
           string,
           string
@@ -332,18 +388,19 @@ describe('Description tasks', suiteTimeout(300_000), () => {
     'a requested description of %s is added by the assignee and accepted',
     async (_, c) => {
       const { config, entity } = withFields(c.label);
-      const tasks = await openForm(
+      const form = await openForm(
         config,
         entity,
-        route('request-description', c.type, entity, c.field)
+        target(TaskRequestMode.Request, c.type, entity, c.field)
       );
+      const { tasks } = form;
       const filed = await fileTask(tasks);
 
       expect(filed.payload).toEqual(
         expect.objectContaining({ fieldPath: c.fieldPath })
       );
 
-      await openFiledTask();
+      await openFiledTask(form);
       await userEvent.click(
         taskPanel().getByTestId('no-suggestion-task-action-primary')
       );
@@ -360,8 +417,8 @@ describe('Description tasks', suiteTimeout(300_000), () => {
       {
         name: 'a requested api endpoint request schema field description',
         label: 'ApiEndpoint' as const,
-        action: 'request-description' as const,
-        type: 'apiEndpoint',
+        mode: TaskRequestMode.Request,
+        type: EntityType.API_ENDPOINT,
         field: ['requestSchema.schemaFields', 'default.club_name'] as [
           string,
           string
@@ -377,8 +434,8 @@ describe('Description tasks', suiteTimeout(300_000), () => {
       {
         name: 'a suggested container column description',
         label: 'Container' as const,
-        action: 'update-description' as const,
-        type: 'container',
+        mode: TaskRequestMode.Update,
+        type: EntityType.CONTAINER,
         field: ['dataModel.columns', 'pw_object'] as [string, string],
         fieldPath: 'dataModel.columns.pw_object.description',
         suggestion: 'Suggestion that should be declined',
@@ -393,18 +450,19 @@ describe('Description tasks', suiteTimeout(300_000), () => {
     ].map((c) => [c.name, c] as const)
   )('%s is declined with a comment', async (_, c) => {
     const { config, entity } = withFields(c.label);
-    const tasks = await openForm(
+    const form = await openForm(
       config,
       entity,
-      route(c.action, c.type, entity, c.field)
+      target(c.mode, c.type, entity, c.field)
     );
+    const { tasks } = form;
     const filed = await fileTask(tasks, c.suggestion);
 
     expect(filed.payload).toEqual(
       expect.objectContaining({ fieldPath: c.fieldPath })
     );
 
-    await openFiledTask();
+    await openFiledTask(form);
     await commentOnTask(tasks, COMMENT);
     await openActionMenu();
     await userEvent.click(menuItem('close'));

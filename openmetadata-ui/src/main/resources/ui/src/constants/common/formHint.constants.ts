@@ -37,3 +37,10 @@ export const FORM_WIDTH_WITH_HINT = FORM_COLUMN_WIDTH + FORM_HINT_COLUMN_WIDTH;
  */
 export const FORM_DRAWER_WIDTH_WITH_HINT = '80vw';
 export const FORM_DRAWER_WIDTH_WITHOUT_HINT = '60vw';
+
+/**
+ * Gap between a focused field and its floating hint in a 560px drawer: the
+ * body's 24px padding plus the drawer's 12px inset, so the card clears the
+ * drawer instead of covering the field.
+ */
+export const FORM_HINT_POPOVER_OFFSET = 36;

@@ -27,6 +27,7 @@ import { useTranslation } from 'react-i18next';
 import {
   FORM_DRAWER_WIDTH_WITHOUT_HINT,
   FORM_DRAWER_WIDTH_WITH_HINT,
+  FORM_HINT_POPOVER_OFFSET,
 } from '../../../../constants/common/formHint.constants';
 import { createScrollToErrorHandler } from '../../../../utils/formPureUtils';
 import { FormHintDoc } from './formHint/FormHintDoc';
@@ -260,6 +261,11 @@ export interface FormDrawerHintConfig {
   renderDoc?: (markdown: string) => ReactNode;
   /** Classes for the scrolling form column, added to the default padding. */
   formClassName?: string;
+  /**
+   * `panel` (default) adds the Form Hint column and widens the drawer.
+   * `popover` floats the hint beside the focused field and keeps the width.
+   */
+  display?: 'panel' | 'popover';
 }
 
 export type FormDrawerWithHookConfig<T extends FieldValues> = Omit<
@@ -282,6 +288,92 @@ export type FormDrawerWithHookConfig<T extends FieldValues> = Omit<
 const renderDefaultFormHintDoc = (markdown: string) => (
   <FormHintDoc markdown={markdown} />
 );
+
+interface FormHintLayoutArgs<T extends FieldValues> {
+  formHint: FormDrawerHintConfig;
+  hookForm: UseFormReturn<T>;
+  drawerConfig: Omit<FormDrawerConfig<T>, 'onSubmit'>;
+  isHintVisible: boolean;
+  hintToggle: ReactNode;
+  onFormSubmit: (event: FormEvent<HTMLFormElement>) => void;
+}
+
+const renderFormHintForm = <T extends FieldValues>({
+  formHint,
+  hookForm,
+  drawerConfig,
+  isHintVisible,
+  onFormSubmit,
+}: FormHintLayoutArgs<T>) => {
+  const renderFieldDoc = formHint.renderDoc ?? renderDefaultFormHintDoc;
+
+  return formHint.display === 'popover' ? (
+    <HookForm
+      className="tw:flex tw:flex-col tw:gap-6"
+      fieldDocHeader={<FormHintHeader />}
+      fieldDocOffset={FORM_HINT_POPOVER_OFFSET}
+      form={hookForm}
+      renderFieldDoc={renderFieldDoc}
+      showFieldDocs={isHintVisible}
+      onSubmit={onFormSubmit}>
+      {drawerConfig.form}
+    </HookForm>
+  ) : (
+    <HookForm
+      emptyFieldDoc={<FormHintEmptyState />}
+      fieldDocDisplay="panel"
+      fieldDocHeader={<FormHintHeader />}
+      form={hookForm}
+      // The form column, not the drawer body, scrolls, so it carries the
+      // padding and is the scroll-to-error target.
+      formClassName={classNames(
+        'drawer-form-content tw:p-6',
+        formHint.formClassName
+      )}
+      renderFieldDoc={renderFieldDoc}
+      showFieldDocs={isHintVisible}
+      onSubmit={onFormSubmit}>
+      {drawerConfig.form}
+    </HookForm>
+  );
+};
+
+const getPanelHintLayout = <T extends FieldValues>(
+  drawerConfig: Omit<FormDrawerConfig<T>, 'onSubmit'>,
+  isHintVisible: boolean
+): Partial<FormDrawerConfig<T>> => ({
+  // Both columns scroll on their own: drop Content's padding, gap and
+  // stacking.
+  body: {
+    ...drawerConfig.body,
+    className: classNames(
+      'tw:flex-row tw:gap-0 tw:p-0 tw:md:px-0',
+      drawerConfig.body?.className
+    ),
+  },
+  animateWidth: true,
+  // Without the hint, narrow the drawer instead of stretching the form.
+  width:
+    drawerConfig.width ??
+    (isHintVisible
+      ? FORM_DRAWER_WIDTH_WITH_HINT
+      : FORM_DRAWER_WIDTH_WITHOUT_HINT),
+});
+
+const getFormHintConfig = <T extends FieldValues>(
+  args: FormHintLayoutArgs<T>
+): Partial<FormDrawerConfig<T>> => ({
+  form: renderFormHintForm(args),
+  headerActions: (
+    <>
+      {args.drawerConfig.headerActions}
+      {args.hintToggle}
+    </>
+  ),
+  ...(args.formHint.display === 'popover'
+    ? {}
+    : getPanelHintLayout(args.drawerConfig, args.isHintVisible)),
+});
 
 /**
  * Form drawer variant backed by a react-hook-form `UseFormReturn` instance.
@@ -325,57 +417,24 @@ export const useFormDrawerWithHook = <T extends FieldValues>(
     onCancel?.();
   }, [hookForm, onCancel]);
 
-  const isHintShown = Boolean(formHint) && formHint?.enabled !== false;
+  const isHintEnabled = formHint?.enabled !== false;
+  const submitFromForm = (event: FormEvent<HTMLFormElement>) => {
+    // The footer path catches submit errors in useFormDrawer; Enter in a field
+    // submits here, where nothing awaits the promise.
+    handleFormSubmit(event).catch(noop);
+  };
 
   const formHintConfig: Partial<FormDrawerConfig<T>> = formHint
-    ? {
-        form: (
-          <HookForm
-            emptyFieldDoc={<FormHintEmptyState />}
-            fieldDocDisplay="panel"
-            fieldDocHeader={<FormHintHeader />}
-            form={hookForm}
-            // The form column, not the drawer body, scrolls, so it carries the
-            // padding and is the scroll-to-error target.
-            formClassName={classNames(
-              'drawer-form-content tw:p-6',
-              formHint.formClassName
-            )}
-            renderFieldDoc={formHint.renderDoc ?? renderDefaultFormHintDoc}
-            showFieldDocs={isHintShown && showHint}
-            // The footer path catches submit errors in useFormDrawer; Enter in
-            // a field submits here, where nothing awaits the promise.
-            onSubmit={(event) => {
-              handleFormSubmit(event).catch(noop);
-            }}>
-            {rest.form}
-          </HookForm>
+    ? getFormHintConfig({
+        formHint,
+        hookForm,
+        drawerConfig: rest,
+        isHintVisible: isHintEnabled && showHint,
+        hintToggle: isHintEnabled && (
+          <ShowHintToggle isSelected={showHint} onChange={setShowHint} />
         ),
-        headerActions: (
-          <>
-            {rest.headerActions}
-            {isHintShown && (
-              <ShowHintToggle isSelected={showHint} onChange={setShowHint} />
-            )}
-          </>
-        ),
-        // Both columns scroll on their own: drop Content's padding, gap and
-        // stacking.
-        body: {
-          ...rest.body,
-          className: classNames(
-            'tw:flex-row tw:gap-0 tw:p-0 tw:md:px-0',
-            rest.body?.className
-          ),
-        },
-        animateWidth: true,
-        // Without the hint, narrow the drawer instead of stretching the form.
-        width:
-          rest.width ??
-          (isHintShown && showHint
-            ? FORM_DRAWER_WIDTH_WITH_HINT
-            : FORM_DRAWER_WIDTH_WITHOUT_HINT),
-      }
+        onFormSubmit: submitFromForm,
+      })
     : {};
 
   const drawer = useFormDrawer<T>({

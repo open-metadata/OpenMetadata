@@ -24,7 +24,6 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { lazy, ReactNode, useCallback, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { ENTITY_DESCRIPTION_MAX_PREVIEW_CHARACTERS } from '../../../constants/constants';
 import { EntityField } from '../../../constants/Feeds.constants';
 import { Domain } from '../../../generated/entity/domains/domain';
@@ -32,15 +31,16 @@ import { useFqn } from '../../../hooks/useFqn';
 import { isDescriptionContentEmpty } from '../../../utils/BlockEditorPureUtils';
 import { getEntityFeedLink } from '../../../utils/EntityPureUtils';
 import { t } from '../../../utils/i18next/LocalUtil';
-import {
-  getRequestDescriptionPath,
-  getUpdateDescriptionPath,
-  TASK_ENTITIES,
-} from '../../../utils/TaskNavigationUtils';
+import { TASK_ENTITIES } from '../../../utils/TaskNavigationUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import { useSuggestionsContext } from '../../Suggestions/SuggestionsProvider/SuggestionsProvider';
 import SuggestionsSlider from '../../Suggestions/SuggestionsSlider/SuggestionsSlider';
+import {
+  TaskRequestKind,
+  TaskRequestMode,
+} from '../../TaskRequestDrawer/TaskRequestDrawer.interface';
+import { useTaskRequestDrawer } from '../../TaskRequestDrawer/useTaskRequestDrawer';
 import DescriptionSourceBadge from '../DescriptionSourceBadge/DescriptionSourceBadge';
 import RichTextEditorPreviewerV1 from '../RichTextEditor/RichTextEditorPreviewerV1';
 import { DescriptionProps } from './Description.interface';
@@ -78,7 +78,6 @@ const Description = ({
   headerVariant = 'default',
 }: DescriptionProps) => {
   const isWidgetHeader = headerVariant === 'widget';
-  const navigate = useNavigate();
   const {
     isVersionView,
     changeSummary,
@@ -102,13 +101,7 @@ const Description = ({
     [entityFullyQualifiedName, fqn]
   );
 
-  const handleRequestDescription = useCallback(() => {
-    navigate(getRequestDescriptionPath(entityType, entityFqn));
-  }, [entityType, entityFqn]);
-
-  const handleUpdateDescription = useCallback(() => {
-    navigate(getUpdateDescriptionPath(entityType, entityFqn));
-  }, [entityType, entityFqn]);
+  const { openTaskRequest, taskRequestDrawer } = useTaskRequestDrawer();
 
   const handleEditDescription = useCallback(() => {
     setIsEditDescription(true);
@@ -147,9 +140,15 @@ const Description = ({
       const requestLabel = hasDescription
         ? t('message.request-update-description')
         : t('message.request-description');
-      const handleRequest = hasDescription
-        ? handleUpdateDescription
-        : handleRequestDescription;
+      const handleRequest = () =>
+        openTaskRequest({
+          kind: TaskRequestKind.Description,
+          mode: hasDescription
+            ? TaskRequestMode.Update
+            : TaskRequestMode.Request,
+          entityType,
+          entityFqn,
+        });
 
       button = (
         <ButtonUtility
@@ -162,12 +161,7 @@ const Description = ({
     }
 
     return button;
-  }, [
-    description,
-    entityType,
-    handleUpdateDescription,
-    handleRequestDescription,
-  ]);
+  }, [description, entityType, entityFqn, openTaskRequest]);
 
   const editDescriptionLabel = t('label.edit-entity', {
     entity: t('label.description'),
@@ -318,6 +312,7 @@ const Description = ({
           onCancel={handleCancelEditDescription}
           onSave={handleDescriptionChange}
         />
+        {taskRequestDrawer}
       </Box>
     </EntityAttachmentProvider>
   );

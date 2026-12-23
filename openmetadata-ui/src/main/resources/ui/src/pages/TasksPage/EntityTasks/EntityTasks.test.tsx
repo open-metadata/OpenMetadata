@@ -12,6 +12,10 @@
  */
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  TaskRequestKind,
+  TaskRequestMode,
+} from '../../../components/TaskRequestDrawer/TaskRequestDrawer.interface';
 import { EntityField } from '../../../constants/Feeds.constants';
 import { EntityType, FqnPart } from '../../../enums/entity.enum';
 import { TagSource } from '../../../generated/type/tagLabel';
@@ -28,25 +32,13 @@ const mockUpdateTags = {
   search: 'field=columns&value=sale_id',
 };
 
-const mockRequestDescription = {
-  pathname:
-    '/request-description/table/sample_data.ecommerce_db.shopify.fact_sale',
-  search: 'field=columns&value=sale_id',
-};
-
-const mockUpdateDescription = {
-  pathname:
-    '/update-description/table/sample_data.ecommerce_db.shopify.fact_sale',
-  search: 'field=columns&value=sale_id',
-};
-
 const mockProps: EntityTasksProps = {
   data: {
     fqn: 'sample_data.ecommerce_db.shopify.fact_session',
     field: 'this is test',
   },
   tagSource: TagSource.Classification,
-  entityFqn: '',
+  entityFqn: 'sample_data.ecommerce_db.shopify.fact_session',
   entityType: EntityType.TABLE,
   entityTaskType: EntityField.TAGS,
   onThreadLinkSelect: jest.fn(),
@@ -59,14 +51,17 @@ jest.mock('../../../utils/TaskFieldUtils', () => ({
   }),
 }));
 
+const mockOpenTaskRequest = jest.fn();
+
+jest.mock('../../../components/TaskRequestDrawer/useTaskRequestDrawer', () => ({
+  useTaskRequestDrawer: () => ({
+    openTaskRequest: mockOpenTaskRequest,
+    taskRequestDrawer: <div data-testid="task-request-drawer" />,
+  }),
+}));
+
 jest.mock('../../../utils/TaskNavigationUtils', () => ({
-  getRequestDescriptionPath: jest
-    .fn()
-    .mockImplementation(() => mockRequestDescription),
   getRequestTagsPath: jest.fn().mockImplementation(() => mockRequestTags),
-  getUpdateDescriptionPath: jest
-    .fn()
-    .mockImplementation(() => mockUpdateDescription),
   getUpdateTagsPath: jest.fn().mockImplementation(() => mockUpdateTags),
 }));
 
@@ -89,7 +84,19 @@ jest.mock('react-router-dom', () => ({
   useNavigate: jest.fn().mockImplementation(() => mockNavigate),
 }));
 
+const descriptionTarget = {
+  kind: TaskRequestKind.Description,
+  entityType: EntityType.TABLE,
+  entityFqn: 'sample_data.ecommerce_db.shopify.fact_session',
+  field: EntityField.COLUMNS,
+  value: 'test',
+};
+
 describe('Entity Task component', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
   it('Should render the component', async () => {
     render(<EntityTasks {...mockProps} />);
 
@@ -150,6 +157,7 @@ describe('Entity Task component', () => {
     });
 
     expect(mockNavigate).toHaveBeenCalledWith(mockUpdateTags);
+    expect(mockOpenTaskRequest).not.toHaveBeenCalled();
   });
 
   it('Handle request tags click', async () => {
@@ -194,7 +202,11 @@ describe('Entity Task component', () => {
       fireEvent.click(taskElement);
     });
 
-    expect(mockNavigate).toHaveBeenCalledWith(mockUpdateDescription);
+    expect(mockOpenTaskRequest).toHaveBeenCalledWith({
+      ...descriptionTarget,
+      mode: TaskRequestMode.Update,
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it('Handle request description click', async () => {
@@ -220,6 +232,10 @@ describe('Entity Task component', () => {
       fireEvent.click(taskElement);
     });
 
-    expect(mockNavigate).toHaveBeenCalledWith(mockRequestDescription);
+    expect(mockOpenTaskRequest).toHaveBeenCalledWith({
+      ...descriptionTarget,
+      mode: TaskRequestMode.Request,
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 });

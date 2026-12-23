@@ -30,7 +30,6 @@ import {
   clickIgnoringToasts,
   clickOutside,
   closeFirstPopupAlert,
-  descriptionBox,
   getApiContext,
   INVALID_NAMES,
   redirectToHomePage,
@@ -62,6 +61,10 @@ import {
   waitForTaskListResponse,
   waitForTaskResolveResponse,
 } from './task';
+import {
+  createDescriptionTaskFromDrawer,
+  openEntityDescriptionTaskDrawer,
+} from './taskWorkflow';
 import { waitForResponseWithStatus } from './waitHelpers';
 
 const GLOSSARY_TERM_APPROVAL_WORKFLOW = 'GlossaryTermApprovalWorkflow';
@@ -1058,52 +1061,21 @@ export const createDescriptionTaskForGlossary = async (
   page: Page,
   value: TaskDetails,
   entity: Glossary | GlossaryTerm,
-  isGlossary = true,
-  addDescription = true
+  isGlossary = true
 ) => {
   const entityType = isGlossary ? 'glossary' : 'glossaryTerm';
   const entityName = get(entity, 'responseData.displayName');
 
-  await expect(page.getByTestId('title').locator('input')).toHaveValue(
-    `${
-      addDescription ? 'Update' : 'Request'
-    } description for ${entityType} ${entityName}`
+  await openEntityDescriptionTaskDrawer(page);
+  await expect(page.getByTestId('task-preview-name')).toHaveText(
+    `Update description for ${entityType} ${entityName}`
   );
 
-  if (isUndefined(value.assignee)) {
-    await expect(page.getByTestId('select-assignee')).toContainText(
-      value.assignee ?? ''
-    );
-
-    await expect(
-      page.getByTestId('select-assignee').getByRole('combobox')
-    ).toBeDisabled();
-  } else {
-    const assigneeField = page
-      .getByTestId('select-assignee')
-      .getByRole('combobox');
-    await assigneeField.click();
-
-    const userSearchResponse = waitForAssigneeSearch(page, value.assignee);
-    await assigneeField.fill(value.assignee);
-    await userSearchResponse;
-
-    // select value from dropdown
-    const dropdownValue = page.getByTestId(value.assignee);
-    await dropdownValue.hover();
-    await dropdownValue.click();
-    await clickOutside(page);
-  }
-
-  if (addDescription) {
-    await page.locator(descriptionBox).clear();
-    await page
-      .locator(descriptionBox)
-      .fill(value.description ?? 'Updated description');
-  }
-  await page.click('button[type="submit"]');
-
-  await toastNotification(page, /Task created successfully./);
+  return createDescriptionTaskFromDrawer({
+    page,
+    assigneeName: value.assignee ?? '',
+    description: value.description ?? 'Updated description',
+  });
 };
 
 export const createTagTaskForGlossary = async (

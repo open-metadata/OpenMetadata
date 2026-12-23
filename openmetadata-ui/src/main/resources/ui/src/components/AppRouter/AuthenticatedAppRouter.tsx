@@ -227,15 +227,6 @@ const WorkflowBuilderPage = withPageSuspenseFallback(
   )
 );
 
-const RequestDescriptionPage = withPageSuspenseFallback(
-  React.lazy(
-    () =>
-      import(
-        '../../pages/TasksPage/RequestDescriptionPage/RequestDescriptionPage'
-      )
-  )
-);
-
 const TaskDetailsPage = withPageSuspenseFallback(
   React.lazy(
     () => import('../../pages/entity/tasks/TaskDetailsPage/TaskDetailsPage')
@@ -245,15 +236,6 @@ const TaskDetailsPage = withPageSuspenseFallback(
 const RequestTagsPage = withPageSuspenseFallback(
   React.lazy(
     () => import('../../pages/TasksPage/RequestTagPage/RequestTagPage')
-  )
-);
-
-const UpdateDescriptionPage = withPageSuspenseFallback(
-  React.lazy(
-    () =>
-      import(
-        '../../pages/TasksPage/UpdateDescriptionPage/UpdateDescriptionPage'
-      )
   )
 );
 
@@ -550,20 +532,6 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
       />
       <Route element={<BotDetailsPage />} path={ROUTES.BOTS_PROFILE} />
       <Route element={<TaskDetailsPage />} path={ROUTES.TASK_DETAIL} />
-      <Route
-        element={
-          <RequestDescriptionPage
-            pageTitle={t('message.request-description')}
-          />
-        }
-        path={ROUTES.REQUEST_DESCRIPTION}
-      />
-      <Route
-        element={
-          <UpdateDescriptionPage pageTitle={t('label.update-description')} />
-        }
-        path={ROUTES.UPDATE_DESCRIPTION}
-      />
       <Route
         element={<RequestTagsPage pageTitle={t('label.request-tag-plural')} />}
         path={ROUTES.REQUEST_TAGS}

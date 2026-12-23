@@ -189,26 +189,6 @@ export const isAllowedDecider = (
   !isDecidedByAssignees(task) ||
   (task.assignees ?? []).some((assignee) => currentUserIds.has(assignee.id));
 
-export const getRequestDescriptionPath = (
-  entityType: string,
-  entityFqn: string,
-  field?: string,
-  value?: string
-) => {
-  let pathname = ROUTES.REQUEST_DESCRIPTION;
-  pathname = pathname
-    .replace(PLACEHOLDER_ROUTE_ENTITY_TYPE, entityType)
-    .replace(PLACEHOLDER_ROUTE_FQN, getEncodedFqn(entityFqn));
-  const searchParams = new URLSearchParams();
-
-  if (field !== undefined && value !== undefined) {
-    searchParams.append('field', field);
-    searchParams.append('value', value);
-  }
-
-  return { pathname, search: searchParams.toString() };
-};
-
 export const getRequestTagsPath = (
   entityType: string,
   entityFqn: string,
@@ -216,26 +196,6 @@ export const getRequestTagsPath = (
   value?: string
 ) => {
   let pathname = ROUTES.REQUEST_TAGS;
-  pathname = pathname
-    .replace(PLACEHOLDER_ROUTE_ENTITY_TYPE, entityType)
-    .replace(PLACEHOLDER_ROUTE_FQN, getEncodedFqn(entityFqn));
-  const searchParams = new URLSearchParams();
-
-  if (field !== undefined && value !== undefined) {
-    searchParams.append('field', field);
-    searchParams.append('value', value);
-  }
-
-  return { pathname, search: searchParams.toString() };
-};
-
-export const getUpdateDescriptionPath = (
-  entityType: string,
-  entityFqn: string,
-  field?: string,
-  value?: string
-) => {
-  let pathname = ROUTES.UPDATE_DESCRIPTION;
   pathname = pathname
     .replace(PLACEHOLDER_ROUTE_ENTITY_TYPE, entityType)
     .replace(PLACEHOLDER_ROUTE_FQN, getEncodedFqn(entityFqn));

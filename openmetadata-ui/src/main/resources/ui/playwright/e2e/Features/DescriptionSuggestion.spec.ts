@@ -22,13 +22,13 @@ import { performAdminLogin } from '../../utils/admin';
 import { getApiContext } from '../../utils/common';
 import {
   addCommentToTask,
-  buildTaskRoute,
   closeTaskFromDetails,
-  createDescriptionTaskFromForm,
+  createDescriptionTaskFromDrawer,
   editDescriptionAndAccept,
+  openEntityDescriptionTaskDrawer,
   openEntityTasksTab,
+  openFieldDescriptionTaskDrawer,
   openTaskDetails,
-  openTaskForm,
 } from '../../utils/taskWorkflow';
 
 const requesterUser = new UserClass();
@@ -155,16 +155,10 @@ test.describe.serial(
         'Requested description added by the assignee';
 
       await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'request-description',
-          entityType: 'table',
-          fqn: table.entityResponseData.fullyQualifiedName,
-        })
-      );
+      await table.visitEntityPage(page);
+      await openEntityDescriptionTaskDrawer(page);
 
-      const task = await createDescriptionTaskFromForm({
+      const task = await createDescriptionTaskFromDrawer({
         page,
         assigneeName: reviewerUser.responseData.name,
       });
@@ -208,18 +202,13 @@ test.describe.serial(
         'Edited suggestion accepted for the nested table column';
 
       await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'update-description',
-          entityType: 'table',
-          fqn: table.entityResponseData.fullyQualifiedName,
-          field: 'columns',
-          value: columnPath,
-        })
-      );
+      await table.visitEntityPage(page);
+      await openFieldDescriptionTaskDrawer(page, {
+        parentFqn: table.entityResponseData.fullyQualifiedName,
+        fieldPath: columnPath,
+      });
 
-      const task = await createDescriptionTaskFromForm({
+      const task = await createDescriptionTaskFromDrawer({
         page,
         assigneeName: reviewerUser.responseData.name,
         description: 'Initial suggestion for the nested table column',
@@ -272,18 +261,13 @@ test.describe.serial(
         'Assignee-added description for the topic schema field';
 
       await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'request-description',
-          entityType: 'topic',
-          fqn: topic.entityResponseData.fullyQualifiedName,
-          field: 'messageSchema.schemaFields',
-          value: topicFieldPath,
-        })
-      );
+      await topic.visitEntityPage(page);
+      await openFieldDescriptionTaskDrawer(page, {
+        parentFqn: topic.entityResponseData.fullyQualifiedName,
+        fieldPath: topicFieldPath,
+      });
 
-      const task = await createDescriptionTaskFromForm({
+      const task = await createDescriptionTaskFromDrawer({
         page,
         assigneeName: reviewerUser.responseData.name,
       });
@@ -331,18 +315,13 @@ test.describe.serial(
         'Assignee-added description for the api request schema field';
 
       await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'request-description',
-          entityType: 'apiEndpoint',
-          fqn: apiEndpoint.entityResponseData.fullyQualifiedName,
-          field: 'requestSchema.schemaFields',
-          value: requestFieldPath,
-        })
-      );
+      await apiEndpoint.visitEntityPage(page);
+      await openFieldDescriptionTaskDrawer(page, {
+        parentFqn: `${apiEndpoint.entityResponseData.fullyQualifiedName}.requestSchema`,
+        fieldPath: requestFieldPath,
+      });
 
-      const task = await createDescriptionTaskFromForm({
+      const task = await createDescriptionTaskFromDrawer({
         page,
         assigneeName: reviewerUser.responseData.name,
       });
@@ -391,18 +370,14 @@ test.describe.serial(
         'Edited suggestion accepted for the api response schema field';
 
       await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'update-description',
-          entityType: 'apiEndpoint',
-          fqn: apiEndpoint.entityResponseData.fullyQualifiedName,
-          field: 'responseSchema.schemaFields',
-          value: responseFieldPath,
-        })
-      );
+      await apiEndpoint.visitEntityPage(page);
+      await openFieldDescriptionTaskDrawer(page, {
+        parentFqn: `${apiEndpoint.entityResponseData.fullyQualifiedName}.responseSchema`,
+        fieldPath: responseFieldPath,
+        schemaView: 'Response',
+      });
 
-      const task = await createDescriptionTaskFromForm({
+      const task = await createDescriptionTaskFromDrawer({
         page,
         assigneeName: reviewerUser.responseData.name,
         description: 'Initial suggestion for the api response schema field',
@@ -450,18 +425,13 @@ test.describe.serial(
       const originalDescription = '';
 
       await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'request-description',
-          entityType: 'apiEndpoint',
-          fqn: apiEndpoint.entityResponseData.fullyQualifiedName,
-          field: 'requestSchema.schemaFields',
-          value: requestFieldPath,
-        })
-      );
+      await apiEndpoint.visitEntityPage(page);
+      await openFieldDescriptionTaskDrawer(page, {
+        parentFqn: `${apiEndpoint.entityResponseData.fullyQualifiedName}.requestSchema`,
+        fieldPath: requestFieldPath,
+      });
 
-      const task = await createDescriptionTaskFromForm({
+      const task = await createDescriptionTaskFromDrawer({
         page,
         assigneeName: reviewerUser.responseData.name,
       });
@@ -526,18 +496,13 @@ test.describe.serial(
       );
 
       await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'update-description',
-          entityType: 'container',
-          fqn: container.entityResponseData.fullyQualifiedName,
-          field: 'dataModel.columns',
-          value: containerColumnName,
-        })
-      );
+      await container.visitEntityPage(page);
+      await openFieldDescriptionTaskDrawer(page, {
+        parentFqn: container.entityResponseData.fullyQualifiedName,
+        fieldPath: containerColumnName,
+      });
 
-      const task = await createDescriptionTaskFromForm({
+      const task = await createDescriptionTaskFromDrawer({
         page,
         assigneeName: reviewerUser.responseData.name,
         description: 'Suggestion that should be declined for the container',

@@ -17,6 +17,11 @@ import { isEmpty } from 'lodash';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import {
+  TaskRequestKind,
+  TaskRequestMode,
+} from '../../../components/TaskRequestDrawer/TaskRequestDrawer.interface';
+import { useTaskRequestDrawer } from '../../../components/TaskRequestDrawer/useTaskRequestDrawer';
 import { FQN_SEPARATOR_CHAR } from '../../../constants/char.constants';
 import { ENTITY_TASKS_TOOLTIP } from '../../../constants/entity.constants';
 import { EntityField } from '../../../constants/Feeds.constants';
@@ -25,9 +30,7 @@ import { getFieldThreadElement } from '../../../utils/FeedElementUtils';
 import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
 import { getEntityTaskDetails } from '../../../utils/TaskFieldUtils';
 import {
-  getRequestDescriptionPath,
   getRequestTagsPath,
-  getUpdateDescriptionPath,
   getUpdateTagsPath,
 } from '../../../utils/TaskNavigationUtils';
 import { EntityTasksProps } from './EntityTasks.interface';
@@ -42,6 +45,7 @@ const EntityTasks = ({
 }: EntityTasksProps) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { openTaskRequest, taskRequestDrawer } = useTaskRequestDrawer();
 
   const { fqnPart, entityField } = useMemo(
     () => getEntityTaskDetails(entityType),
@@ -58,14 +62,14 @@ const EntityTasks = ({
 
   const handleTask = (hasData: boolean) => {
     if (entityTaskType === EntityField.DESCRIPTION) {
-      navigate(
-        (hasData ? getUpdateDescriptionPath : getRequestDescriptionPath)(
-          entityType,
-          entityFqn,
-          entityField,
-          columnName
-        )
-      );
+      openTaskRequest({
+        kind: TaskRequestKind.Description,
+        mode: hasData ? TaskRequestMode.Update : TaskRequestMode.Request,
+        entityType,
+        entityFqn,
+        field: entityField,
+        value: columnName,
+      });
     } else {
       navigate(
         (hasData ? getUpdateTagsPath : getRequestTagsPath)(
@@ -111,6 +115,7 @@ const EntityTasks = ({
         entityField,
         entityTaskType
       )}
+      {taskRequestDrawer}
     </Box>
   );
 };

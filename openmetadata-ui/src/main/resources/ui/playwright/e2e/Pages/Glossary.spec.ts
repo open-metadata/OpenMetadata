@@ -59,6 +59,7 @@ import {
   toggleGlossaryTermInPicker,
 } from '../../utils/glossaryPicker';
 import { TaskDetails, waitForTaskResolveResponse } from '../../utils/task';
+import { openEntityTasksTab, openTaskDetails } from '../../utils/taskWorkflow';
 import { performUserLogin } from '../../utils/user';
 
 const user1 = new UserClass();
@@ -717,9 +718,13 @@ test.describe('Glossary tests', () => {
         assignee: user1.responseData.name,
       };
 
-      await page.getByTestId('request-description').click();
-
-      await createDescriptionTaskForGlossary(page, value, glossary1);
+      const task = await createDescriptionTaskForGlossary(
+        page,
+        value,
+        glossary1
+      );
+      await openEntityTasksTab(page);
+      await openTaskDetails(page, task);
 
       const taskResolve = waitForTaskResolveResponse(page);
       await clickIgnoringToasts(page.getByTestId('approve-button').first());
@@ -760,9 +765,14 @@ test.describe('Glossary tests', () => {
         assignee: user1.responseData.name,
       };
 
-      await page.getByTestId('request-description').click();
-
-      await createDescriptionTaskForGlossary(page, value, glossaryTerm1, false);
+      const task = await createDescriptionTaskForGlossary(
+        page,
+        value,
+        glossaryTerm1,
+        false
+      );
+      await openEntityTasksTab(page);
+      await openTaskDetails(page, task);
 
       const taskResolve = waitForTaskResolveResponse(page);
       await clickIgnoringToasts(page.getByTestId('approve-button').first());

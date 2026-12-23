@@ -12,7 +12,7 @@
  */
 import { expect, Page } from '@playwright/test';
 import { isUndefined } from 'lodash';
-import { clickOutside, fillDescriptionBox, toastNotification } from './common';
+import { clickOutside, toastNotification } from './common';
 
 export type TaskDetails = {
   term: string;
@@ -85,53 +85,6 @@ export const waitForTaskCommentResponse = (page: Page) =>
         response.url()
       )
   );
-
-export const createDescriptionTask = async (
-  page: Page,
-  value: TaskDetails,
-  addDescription = true,
-  assigneeDisabled?: boolean
-) => {
-  await expect(page.getByTestId('title').locator('input')).toHaveValue(
-    `${addDescription ? 'Update' : 'Request'} description for table ${
-      value.columnName
-        ? `${value.term} columns/${value.columnName}`
-        : value.term
-    }`
-  );
-
-  if (isUndefined(value.assignee) || assigneeDisabled) {
-    await expect(page.getByTestId('select-assignee')).toContainText(
-      value.assignee ?? ''
-    );
-
-    await expect(
-      page.getByTestId('select-assignee').getByRole('combobox')
-    ).toBeDisabled();
-  } else {
-    const assigneeField = page
-      .getByTestId('select-assignee')
-      .getByRole('combobox');
-    await assigneeField.click();
-    await assigneeField.fill(value.assignee);
-
-    // select value from dropdown
-    const dropdownValue = page.getByTestId(value.assignee);
-    await expect(dropdownValue).toBeVisible();
-    await dropdownValue.hover();
-    await dropdownValue.click();
-    await clickOutside(page);
-  }
-
-  if (addDescription) {
-    await fillDescriptionBox(page, value.description ?? 'Updated description');
-  }
-  const taskResponse = waitForTaskCreateResponse(page);
-  await page.click('button[type="submit"]');
-  await taskResponse;
-
-  await toastNotification(page, /Task created successfully./);
-};
 
 export const createTagTask = async (
   page: Page,

@@ -1,0 +1,309 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { EntityField } from '../../constants/Feeds.constants';
+import { EntityType } from '../../enums/entity.enum';
+import { Option } from '../../pages/TasksPage/TasksPage.interface';
+import {
+  createTask,
+  TaskCategory,
+  TaskEntityType,
+  TaskPriority,
+} from '../../rest/tasksAPI';
+import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
+import TaskRequestDrawer from './TaskRequestDrawer';
+import {
+  TaskRequestKind,
+  TaskRequestMode,
+  TaskRequestTarget,
+} from './TaskRequestDrawer.interface';
+
+const mockTable = {
+  id: 'table-id',
+  name: 'dim_customer',
+  fullyQualifiedName: 'sample_data.ecommerce_db.shopify.dim_customer',
+  description: 'Customer table',
+  owners: [
+    { id: 'owner-id', type: 'user', name: 'aaron', displayName: 'Aaron' },
+    { id: 'me', type: 'user', name: 'admin', displayName: 'Admin' },
+  ],
+  columns: [{ name: 'customer_id', description: 'Customer key' }],
+};
+
+jest.mock('../../utils/TaskEntityFetchUtils', () => ({
+  fetchEntityDetail: jest.fn(
+    (_type: string, _fqn: string, setEntityData: (data: unknown) => void) =>
+      setEntityData(mockTable)
+  ),
+  getBreadCrumbList: jest.fn().mockReturnValue([{ name: 'dim_customer' }]),
+}));
+
+jest.mock('../../utils/TaskFormSchemaUtils', () => ({
+  ...jest.requireActual('../../utils/TaskFormSchemaUtils'),
+  getResolvedTaskFormSchema: jest.fn().mockResolvedValue({
+    name: 'DescriptionUpdate',
+    taskType: 'DescriptionUpdate',
+    formSchema: {
+      properties: {
+        fieldPath: { type: 'string' },
+        currentDescription: { type: 'string' },
+        newDescription: { type: 'string' },
+        source: { type: 'string', default: 'User' },
+      },
+    },
+    uiSchema: { source: { 'ui:widget': 'hidden' } },
+  }),
+}));
+
+jest.mock('../../rest/tasksAPI', () => ({
+  ...jest.requireActual('../../rest/tasksAPI'),
+  createTask: jest.fn().mockResolvedValue({}),
+}));
+
+jest.mock('../../hooks/useApplicationStore', () => ({
+  useApplicationStore: jest.fn(() => ({ currentUser: { id: 'me' } })),
+}));
+
+jest.mock('../../utils/ToastUtils', () => ({
+  showErrorToast: jest.fn(),
+  showSuccessToast: jest.fn(),
+}));
+
+jest.mock('../../utils/TaskAssigneeUtils', () => ({
+  fetchOptions: jest.fn(),
+}));
+
+jest.mock('../../utils/EntityIconUtils', () => ({
+  getEntityIcon: jest.fn(() => null),
+}));
+
+jest.mock('../common/RichTextEditor/RichTextEditor', () =>
+  jest.fn(
+    ({
+      initialValue,
+      onTextChange,
+    }: {
+      initialValue: string;
+      onTextChange: (value: string) => void;
+    }) => (
+      <textarea
+        data-testid="description-editor"
+        defaultValue={initialValue}
+        onChange={(event) => onTextChange(event.target.value)}
+      />
+    )
+  )
+);
+
+jest.mock('../common/RichTextEditor/RichTextEditorPreviewerV1', () =>
+  jest.fn(({ markdown }: { markdown: string }) => (
+    <div data-testid="previewer">{markdown}</div>
+  ))
+);
+
+jest.mock('../../pages/TasksPage/shared/Assignees', () =>
+  jest.fn(
+    ({
+      value,
+      onChange,
+    }: {
+      value: Option[];
+      onChange: (values: Option[]) => void;
+    }) => (
+      <div>
+        {value.map((option) => (
+          <span data-testid="selected-assignee" key={option.value}>
+            {option.name}
+          </span>
+        ))}
+        <button data-testid="clear-assignees" onClick={() => onChange([])} />
+      </div>
+    )
+  )
+);
+
+jest.mock('../../pages/TasksPage/shared/TaskPayloadSchemaFields', () => () => (
+  <div data-testid="payload-schema-fields" />
+));
+
+const columnTarget: TaskRequestTarget = {
+  kind: TaskRequestKind.Description,
+  mode: TaskRequestMode.Update,
+  entityType: EntityType.TABLE,
+  entityFqn: 'sample_data.ecommerce_db.shopify.dim_customer',
+  field: EntityField.COLUMNS,
+  value: 'customer_id',
+};
+
+const renderDrawer = async (
+  target: TaskRequestTarget = columnTarget,
+  onClose = jest.fn()
+) => {
+  render(<TaskRequestDrawer open target={target} onClose={onClose} />);
+  await screen.findByTestId('description-editor');
+
+  return onClose;
+};
+
+const submit = async () => {
+  await act(async () => {
+    fireEvent.click(screen.getByTestId('submit-task-request'));
+  });
+};
+
+const typeDescription = async (value: string) => {
+  await act(async () => {
+    fireEvent.change(screen.getByTestId('description-editor'), {
+      target: { value },
+    });
+  });
+};
+
+describe('TaskRequestDrawer', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('prefills an update with the current description and the owners except the current user', async () => {
+    await renderDrawer();
+
+    expect(screen.getByTestId('task-target-name')).toHaveTextContent(
+      'customer_id'
+    );
+    expect(screen.getByTestId('current-description')).toHaveTextContent(
+      'Customer key'
+    );
+    expect(screen.getByTestId('description-editor')).toHaveValue(
+      'Customer key'
+    );
+    expect(
+      screen.getAllByTestId('selected-assignee').map((el) => el.textContent)
+    ).toEqual(['aaron']);
+    expect(
+      screen.getByText('message.task-update-description-hint')
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('task-preview-name')).toHaveTextContent(
+      'Update description for table dim_customer columns/customer_id'
+    );
+    expect(
+      screen.queryByTestId('payload-schema-fields')
+    ).not.toBeInTheDocument();
+  });
+
+  it('blocks an update that does not change the description', async () => {
+    const onClose = await renderDrawer();
+
+    await submit();
+
+    expect(
+      await screen.findByText('message.task-description-unchanged-error')
+    ).toBeInTheDocument();
+    expect(createTask).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('requires at least one assignee', async () => {
+    await renderDrawer();
+    await typeDescription('Unique customer key');
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('clear-assignees'));
+    });
+    await submit();
+
+    expect(
+      await screen.findByText('message.field-text-is-required')
+    ).toBeInTheDocument();
+    expect(createTask).not.toHaveBeenCalled();
+  });
+
+  it('creates the update task with the schema payload and closes', async () => {
+    const onClose = await renderDrawer();
+    await typeDescription('Unique customer key');
+
+    expect(screen.getByTestId('words-added')).toHaveTextContent('+2');
+    expect(screen.getByTestId('words-removed')).toHaveTextContent('−1');
+
+    await submit();
+
+    expect(createTask).toHaveBeenCalledWith({
+      name: 'Update description for table dim_customer columns/customer_id',
+      category: TaskCategory.MetadataUpdate,
+      type: TaskEntityType.DescriptionUpdate,
+      priority: TaskPriority.Medium,
+      about: '<#E::table::sample_data.ecommerce_db.shopify.dim_customer>',
+      assignees: ['aaron'],
+      payload: {
+        source: 'User',
+        fieldPath: 'columns.customer_id.description',
+        currentDescription: 'Customer key',
+        newDescription: 'Unique customer key',
+      },
+    });
+    expect(showSuccessToast).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the word diff under Changes', async () => {
+    await renderDrawer();
+    await typeDescription('Unique customer key');
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('description-changes-tab'));
+    });
+
+    expect(screen.getByTestId('diff-added')).toHaveTextContent('Unique');
+    expect(screen.getByTestId('diff-removed')).toHaveTextContent('Customer');
+  });
+
+  it('sends a description request without a suggestion', async () => {
+    await renderDrawer({
+      ...columnTarget,
+      mode: TaskRequestMode.Request,
+      field: undefined,
+      value: undefined,
+    });
+
+    expect(screen.queryByTestId('current-description')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('description-changes-tab')
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('description-editor')).toHaveValue('');
+
+    await submit();
+
+    expect(createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Request description for table dim_customer',
+        payload: {
+          source: 'User',
+          fieldPath: 'description',
+          currentDescription: 'Customer table',
+          newDescription: '',
+        },
+      })
+    );
+  });
+
+  it('keeps the drawer open when the task cannot be created', async () => {
+    (createTask as jest.Mock).mockRejectedValueOnce(new Error('failed'));
+    const onClose = await renderDrawer();
+    await typeDescription('Unique customer key');
+
+    await submit();
+
+    expect(showErrorToast).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId('task-request-drawer')).toBeInTheDocument();
+  });
+});
