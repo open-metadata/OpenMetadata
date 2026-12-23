@@ -178,7 +178,6 @@ export const BETA_SERVICES = [
   DatabaseServiceType.BurstIQ,
   DriveServiceType.SharePoint,
   DatabaseServiceType.Informix,
-  DatabaseServiceType.QuestDB,
   MessagingServiceType.Nats,
   DashboardServiceType.SapS4Hana,
   DatabaseServiceType.Data360,
