@@ -330,7 +330,8 @@ final class AIGovernanceWorkflowService {
 
   /**
    * Whoever may edit some attribute of an asset may ask for its review: the reviewers still decide.
-   * An explicit deny on the stage refuses the request whatever else the caller may edit.
+   * An explicit deny on the stage refuses the request whatever else the caller may edit: ANY still
+   * refuses when a deny matches one of its requests.
    */
   private void authorizeSubmission(
       SecurityContext securityContext, String entityType, UUID id, JsonPatch patch) {

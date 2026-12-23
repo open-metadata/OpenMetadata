@@ -16,4 +16,4 @@ A user who may view an asset and edit at least one of its attributes may submit 
 
 ## Consequences
 
-The default policies let every signed-in user edit descriptions and tags, so by default anyone who can view a draft with reviewers can submit it. An organization that wants fewer submitters denies `EditStatus`.
+The default policies let every signed-in user edit descriptions and tags, so by default anyone who can view a draft with reviewers can submit it. An organization that wants fewer submitters denies `EditStatus`. The page cannot tell that deny from an operation nobody granted, so a partial editor who is denied still sees Submit; the server refuses the request and the page shows why.

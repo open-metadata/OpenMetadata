@@ -11,11 +11,14 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.it.factories.AIRegistryAssetTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.policies.CreatePolicy;
@@ -249,6 +252,9 @@ class AIRegistryWriteContractIT {
     "promptTemplate,promptTemplates,/templateContent,Other",
     "aiSkill,aiSkills,/instructions,Other"
   })
+  @ResourceLock(
+      value = SharedResourceLocks.GOVERNANCE_HOOK_WORKFLOWS,
+      mode = ResourceAccessMode.READ)
   void aUserWhoMayEditOnlySomeAttributesCanRequestAReview(
       String type, String collection, String field, String value, TestNamespace ns) {
     final Map<String, Object> request =
@@ -308,6 +314,37 @@ class AIRegistryWriteContractIT {
                 JsonNode.class));
     assertEquals(
         "Draft", http(HttpMethod.GET, "/v1/aiSkills/" + id, null).path("entityStatus").asText());
+  }
+
+  /** The edit right alone would admit the submission: a named deny must win over it. */
+  @Test
+  void aDeniedStageRefusesASubmitterWhoMayStillEditTheAsset(TestNamespace ns) {
+    final Map<String, Object> request =
+        new HashMap<>(
+            AIRegistryAssetTestFactory.createRequest("aiSkill", ns.shortPrefix("editor"), ns));
+    request.put(
+        "reviewers",
+        List.of(Map.of("id", UserTestFactory.createUser(ns, "reviewer").getId(), "type", "user")));
+    final String id = create("aiSkill", "/v1/aiSkills", request, ns).path("id").asText();
+    final User user = userDenied(ns, "editor", List.of("EditStatus"));
+    final var caller =
+        SdkClients.createClient(user.getName(), user.getEmail(), new String[] {}).getHttpClient();
+    final var description =
+        JsonUtils.valueToTree(
+            List.of(Map.of("op", "add", "path", "/description", "value", "Edited")));
+    caller.execute(HttpMethod.PATCH, "/v1/aiSkills/" + id, description, JsonNode.class);
+
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            caller.execute(
+                HttpMethod.POST,
+                "/v1/aiGovernance/aiSkill/" + id + "/submitForReview",
+                null,
+                JsonNode.class));
+    final JsonNode saved = http(HttpMethod.GET, "/v1/aiSkills/" + id, null);
+    assertEquals("Edited", saved.path("description").asText());
+    assertEquals("Draft", saved.path("entityStatus").asText());
   }
 
   private static User userDenied(TestNamespace ns, String label, List<String> operations) {
