@@ -266,7 +266,7 @@ test.describe('Bulk Edit Entity', { tag: '@quarantine' }, () => {
       // the parent).
       await expect(
         page.getByTestId('column-name').filter({ hasText: table.database.name })
-      ).toHaveText(`${table.database.name}${databaseDetails.displayName}`);
+      ).toHaveText(`${databaseDetails.displayName}${table.database.name}`);
 
       await expect(page.locator(`td ${descriptionBoxReadOnly}`)).toContainText(
         'Playwright Database description.'
@@ -405,7 +405,7 @@ test.describe('Bulk Edit Entity', { tag: '@quarantine' }, () => {
       // Verify Details updated. See sibling-row note in the Database step.
       await expect(
         page.getByTestId('column-name').filter({ hasText: table.schema.name })
-      ).toHaveText(`${table.schema.name}${databaseSchemaDetails1.displayName}`);
+      ).toHaveText(`${databaseSchemaDetails1.displayName}${table.schema.name}`);
 
       await expect(page.locator(`td ${descriptionBoxReadOnly}`)).toContainText(
         'Playwright Database Schema description.'
@@ -546,7 +546,7 @@ test.describe('Bulk Edit Entity', { tag: '@quarantine' }, () => {
       // column-name span), so this narrows to the just-edited table.
       await expect(
         page.getByTestId('column-name').filter({ hasText: table.entity.name })
-      ).toHaveText(`${table.entity.name}${tableDetails1.displayName}`);
+      ).toHaveText(`${tableDetails1.displayName}${table.entity.name}`);
 
       await expect(page.locator(`td ${descriptionBoxReadOnly}`)).toContainText(
         'Playwright Table description'

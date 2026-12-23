@@ -207,15 +207,8 @@ public interface SearchIndex {
     doc.put("entityType", entityType);
     List<EntityReference> ownersList = getEntitiesWithDisplayName(entity.getOwners());
     doc.put("owners", ownersList);
-    doc.put(
-        "ownerDisplayName",
-        ownersList.stream()
-            .map(EntityReference::getDisplayName)
-            .filter(n -> !nullOrEmpty(n))
-            .toList());
-    doc.put(
-        "ownerName",
-        ownersList.stream().map(EntityReference::getName).filter(n -> !nullOrEmpty(n)).toList());
+    doc.put("ownerDisplayName", displayNamesOf(ownersList));
+    doc.put("ownerName", namesOf(ownersList));
     doc.put("domains", getEntitiesWithDisplayName(entity.getDomains()));
     doc.put("reviewers", getEntitiesWithDisplayName(entity.getReviewers()));
     doc.put("followers", SearchIndexUtils.parseFollowers(entity.getFollowers()));
@@ -269,19 +262,39 @@ public interface SearchIndex {
   }
 
   default List<EntityReference> getEntitiesWithDisplayName(List<EntityReference> entities) {
-    if (nullOrEmpty(entities)) {
-      return Collections.emptyList();
+    return withDisplayNames(entities);
+  }
+
+  /**
+   * Copies of the references, each with its name as its display name when it has none, as every
+   * search document carries owners and domains; the inherited reference reconcile writes them the
+   * same way.
+   */
+  static List<EntityReference> withDisplayNames(final List<EntityReference> references) {
+    final List<EntityReference> named = new ArrayList<>();
+    for (final EntityReference reference : listOrEmpty(references)) {
+      final EntityReference copy = JsonUtils.deepCopy(reference, EntityReference.class);
+      copy.setDisplayName(
+          nullOrEmpty(copy.getDisplayName()) ? copy.getName() : copy.getDisplayName());
+      named.add(copy);
     }
-    List<EntityReference> clone = new ArrayList<>();
-    for (EntityReference entity : entities) {
-      EntityReference cloneEntity = JsonUtils.deepCopy(entity, EntityReference.class);
-      cloneEntity.setDisplayName(
-          nullOrEmpty(cloneEntity.getDisplayName())
-              ? cloneEntity.getName()
-              : cloneEntity.getDisplayName());
-      clone.add(cloneEntity);
-    }
-    return clone;
+    return nullOrEmpty(references) ? Collections.emptyList() : named;
+  }
+
+  /** The {@code ownerName} values of a document: the owners' names that are set. */
+  static List<String> namesOf(final List<EntityReference> owners) {
+    return owners.stream()
+        .map(EntityReference::getName)
+        .filter(name -> !nullOrEmpty(name))
+        .toList();
+  }
+
+  /** The {@code ownerDisplayName} values of a document: the owners' display names that are set. */
+  static List<String> displayNamesOf(final List<EntityReference> owners) {
+    return owners.stream()
+        .map(EntityReference::getDisplayName)
+        .filter(name -> !nullOrEmpty(name))
+        .toList();
   }
 
   default EntityReference getEntityWithDisplayName(EntityReference entity) {

@@ -28,6 +28,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
@@ -370,22 +371,43 @@ public class DataQualityTimeSeriesDomainScopeIT {
                     .withTestCaseReference(orphanCase.getFullyQualifiedName())
                     .withSeverity(Severity.Severity2));
     final UUID orphanId = orphan.getId();
-    cleanup.push(
-        () ->
-            Entity.getCollectionDAO().testCaseResolutionStatusTimeSeriesDao().deleteById(orphanId));
-    Entity.getCollectionDAO()
-        .relationshipDAO()
-        .deleteTo(
-            orphanId,
-            Entity.TEST_CASE_RESOLUTION_STATUS,
-            Relationship.PARENT_OF.ordinal(),
-            Entity.TEST_CASE);
+    cleanup.push(() -> deleteIncidentRow(orphanId));
+    deleteTestCaseEdge(orphanId);
     return new Fixture(
         fixture.own(),
         fixture.foreign(),
         fixture.member(),
         fixture.createdFrom(),
         System.currentTimeMillis());
+  }
+
+  /** Deleting a test case also deletes its incidents, so only SQL can leave one without its case. */
+  private static void deleteTestCaseEdge(final UUID incidentId) {
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                assertEquals(
+                    1,
+                    handle
+                        .createUpdate(
+                            "DELETE FROM entity_relationship WHERE toId = :id AND toEntity = :type"
+                                + " AND relation = :relation AND fromEntity = :parentType")
+                        .bind("id", incidentId.toString())
+                        .bind("type", Entity.TEST_CASE_RESOLUTION_STATUS)
+                        .bind("relation", Relationship.PARENT_OF.ordinal())
+                        .bind("parentType", Entity.TEST_CASE)
+                        .execute()));
+  }
+
+  private static void deleteIncidentRow(final UUID incidentId) {
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                handle
+                    .createUpdate(
+                        "DELETE FROM test_case_resolution_status_time_series WHERE id = :id")
+                    .bind("id", incidentId.toString())
+                    .execute());
   }
 
   private Fixture acknowledgeIncidents(final OpenMetadataClient admin, final Fixture fixture) {

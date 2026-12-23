@@ -38,10 +38,10 @@ class JobDAOTest {
   private static final String STALENESS_FILTER = "updatedAt < :staleBefore";
 
   @Test
-  void pendingJobQueriesReserveWorkerCapacityForBothMemoryJobTypes() throws NoSuchMethodException {
+  void pendingJobQueriesReserveWorkerCapacityForLongRunningJobTypes() throws NoSuchMethodException {
     final ConnectionAwareSqlQuery[] queries =
         JobDAO.class
-            .getMethod("fetchPendingJobInternal", boolean.class)
+            .getMethod("fetchPendingJobInternal", boolean.class, boolean.class)
             .getAnnotationsByType(ConnectionAwareSqlQuery.class);
 
     assertEquals(2, queries.length);
@@ -49,6 +49,11 @@ class JobDAOTest {
       assertTrue(query.value().contains(":includeMemoryJobs = true OR jobType NOT IN"));
       assertTrue(query.value().contains("'CONTEXT_MEMORY_EXTRACTION'"));
       assertTrue(query.value().contains("'MEMORY_GLOSSARY_DERIVATION'"));
+      assertTrue(
+          query
+              .value()
+              .contains(
+                  ":includeResultScopeJobs = true OR jobType <> 'TEST_RESULT_SCOPE_REFRESH'"));
     }
   }
 

@@ -130,7 +130,7 @@ const EditKPIPage = () => {
         ...kpiData,
         description,
         targetValue,
-        displayName,
+        displayName: displayName?.trim() || undefined,
         endDate,
         startDate,
       };

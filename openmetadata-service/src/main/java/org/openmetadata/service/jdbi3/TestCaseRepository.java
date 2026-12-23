@@ -135,6 +135,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
   private static final String ORIGIN_ENTITY_FQN_FIELD = "originEntityFQN";
   private static final String TEST_CASE_STATUS_SEARCH_FIELD = "testCaseResult.testCaseStatus";
   public static final String TEST_SUITE_FIELD = "testSuite";
+  public static final String FIELD_ENTITY_LINK = "entityLink";
   public static final String TEST_DEFINITION_FIELD = "testDefinition";
   public static final String INCIDENTS_FIELD = "incidentId";
   public static final String INCIDENT_STATUS_FIELD = "incidentStatus";
@@ -318,6 +319,14 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     return resultList;
   }
 
+  /** The result index authorizes against these tables, even for cases with explicit domains. */
+  public Map<String, Table> getLinkedTablesForResults(
+      List<TestCase> testCases, boolean includeCertification) {
+    return batchLoadLinkedTables(
+        testCases,
+        includeCertification ? Set.of(FIELD_DOMAINS, "certification") : Set.of(FIELD_DOMAINS));
+  }
+
   private Map<String, Table> batchLoadLinkedTables(
       List<TestCase> testCases, Set<String> tableFields) {
     if (tableFields == null || tableFields.isEmpty()) {
@@ -343,7 +352,14 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
         tableRepo.getDao().findEntityByNames(new ArrayList<>(fqnToEntityLink.keySet()), ALL);
     tableRepo.setFieldsInBulk(
         new Fields(
-            Set.of("tags", "columns", FIELD_OWNERS, "domains", "dataProducts", FIELD_FOLLOWERS),
+            Set.of(
+                "tags",
+                "columns",
+                FIELD_OWNERS,
+                "domains",
+                "dataProducts",
+                FIELD_FOLLOWERS,
+                "certification"),
             String.join(",", tableFields)),
         tables);
 
@@ -491,8 +507,11 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     cleanupOrphanTestSuiteRelationships(testSuiteRecords, liveSuiteIds);
 
     if (setAllSuites) {
+      // As getTestSuites reads them for one test case: the reviewers too, which its test cases
+      // inherit from the suites listed here.
       testSuiteRepo.setFieldsInBulk(
-          new Fields(Set.of(FIELD_OWNERS, "domains"), "owners,domains"), allSuites);
+          new Fields(Set.of(FIELD_OWNERS, "domains", FIELD_REVIEWERS), "owners,domains,reviewers"),
+          allSuites);
     }
 
     Map<UUID, TestSuite> suiteMap =
@@ -710,8 +729,12 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     }
 
     if (fields.contains(FIELD_REVIEWERS)) {
+      // The suites are read here unless they were requested too: an unrequested testSuites is an
+      // empty list, not null, and reading it would drop the reviewers the suites pass down.
       List<TestSuite> testSuites =
-          testCase.getTestSuites() != null ? testCase.getTestSuites() : getTestSuites(testCase);
+          fields.contains(Entity.FIELD_TEST_SUITES) && testCase.getTestSuites() != null
+              ? testCase.getTestSuites()
+              : getTestSuites(testCase);
       for (TestSuite testSuite : testSuites) {
         inheritReviewers(testCase, fields, testSuite);
       }
@@ -729,14 +752,17 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     Map<UUID, List<TestSuite>> testCaseToSuites = null;
     if (fields.contains(FIELD_REVIEWERS)) {
       testCaseToSuites = new HashMap<>();
+      // An unrequested testSuites is an empty list, not null: read the suites unless requested.
+      boolean suitesLoaded = fields.contains(Entity.FIELD_TEST_SUITES);
+      List<TestCase> missingTestSuites = new ArrayList<>();
       for (TestCase tc : testCases) {
-        if (tc.getTestSuites() != null) {
+        if (suitesLoaded && tc.getTestSuites() != null) {
           testCaseToSuites.put(tc.getId(), tc.getTestSuites());
+        } else {
+          missingTestSuites.add(tc);
         }
       }
 
-      List<TestCase> missingTestSuites =
-          testCases.stream().filter(tc -> tc.getTestSuites() == null).toList();
       if (!missingTestSuites.isEmpty()) {
         List<String> missingIds =
             missingTestSuites.stream().map(TestCase::getId).map(UUID::toString).distinct().toList();
@@ -2213,7 +2239,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     protected boolean shouldCompare(String fieldName) {
       return super.shouldCompare(fieldName)
           || (("entity".equals(fieldName) || TEST_SUITE_FIELD.equals(fieldName))
-              && super.shouldCompare("entityLink"));
+              && super.shouldCompare(FIELD_ENTITY_LINK));
     }
 
     @Transaction
@@ -2225,6 +2251,9 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       }
       GeneratedTestScope.requireUnchanged(original, updated);
       validateChangedConformance();
+      compareAndUpdate(
+          FIELD_ENTITY_LINK,
+          () -> recordChange(FIELD_ENTITY_LINK, original.getEntityLink(), updated.getEntityLink()));
       compareAndUpdate(
           "entity",
           () -> {

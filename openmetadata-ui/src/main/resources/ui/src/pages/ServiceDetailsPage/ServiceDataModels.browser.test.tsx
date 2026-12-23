@@ -43,6 +43,7 @@ describePaginatedList({
   search: { index: 'dashboardDataModel', urlParam: 'dataModel', term: 'pw' },
   deletedToggleTestId: 'show-deleted',
   sortColumn: 'Name',
+  sortsOnServer: true,
   setup: () => {
     serveEntities([['/api/v1/services/dashboardServices', DASHBOARD_SERVICE]]);
     // Sibling tabs only need their counts here.

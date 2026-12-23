@@ -313,7 +313,12 @@ public interface JobDAO {
 
   default Optional<BackgroundJob> fetchPendingJob(boolean includeMemoryJobs)
       throws BackgroundJobException {
-    return Optional.ofNullable(fetchPendingJobInternal(includeMemoryJobs));
+    return fetchPendingJob(includeMemoryJobs, true);
+  }
+
+  default Optional<BackgroundJob> fetchPendingJob(
+      boolean includeMemoryJobs, boolean includeResultScopeJobs) throws BackgroundJobException {
+    return Optional.ofNullable(fetchPendingJobInternal(includeMemoryJobs, includeResultScopeJobs));
   }
 
   @ConnectionAwareSqlQuery(
@@ -323,6 +328,7 @@ public interface JobDAO {
               + " WHERE status = 'PENDING'"
               + " AND (:includeMemoryJobs = true OR jobType NOT IN "
               + "('CONTEXT_MEMORY_EXTRACTION', 'MEMORY_GLOSSARY_DERIVATION'))"
+              + " AND (:includeResultScopeJobs = true OR jobType <> 'TEST_RESULT_SCOPE_REFRESH')"
               + " AND COALESCE(runAt, 0) <= UNIX_TIMESTAMP(NOW(3)) * 1000"
               + " ORDER BY createdAt LIMIT 1",
       connectionType = MYSQL)
@@ -333,11 +339,14 @@ public interface JobDAO {
               + " WHERE status = 'PENDING'"
               + " AND (:includeMemoryJobs = true OR jobType NOT IN "
               + "('CONTEXT_MEMORY_EXTRACTION', 'MEMORY_GLOSSARY_DERIVATION'))"
+              + " AND (:includeResultScopeJobs = true OR jobType <> 'TEST_RESULT_SCOPE_REFRESH')"
               + " AND COALESCE(runAt, 0) <= EXTRACT(EPOCH FROM NOW()) * 1000"
               + " ORDER BY createdAt LIMIT 1",
       connectionType = POSTGRES)
   @RegisterRowMapper(BackgroundJobMapper.class)
-  BackgroundJob fetchPendingJobInternal(@Bind("includeMemoryJobs") boolean includeMemoryJobs)
+  BackgroundJob fetchPendingJobInternal(
+      @Bind("includeMemoryJobs") boolean includeMemoryJobs,
+      @Bind("includeResultScopeJobs") boolean includeResultScopeJobs)
       throws StatementException;
 
   @ConnectionAwareSqlUpdate(
@@ -720,12 +729,12 @@ public interface JobDAO {
   @SqlQuery("SELECT cancelRequested FROM background_jobs WHERE id = :id")
   Boolean isCancelRequested(@Bind("id") long id);
 
-  // A fan-out page or assignee refresh a lost or stopped server left RUNNING is run again: starting
-  // a page's entities twice only lets the newer run replace the open one, and a refresh writes only
-  // what differs, while dropping either would leave the change half applied.
+  // Inherited-change jobs a lost or stopped server left RUNNING are safe to replay. Dropping the
+  // job instead would leave a change half applied.
   @SqlUpdate(
       "UPDATE background_jobs SET status = 'PENDING', runAt = :updatedAt, updatedAt = :updatedAt "
-          + "WHERE jobType IN ('INHERITED_CHANGE_FAN_OUT', 'DERIVED_ASSIGNEE_REFRESH') "
+          + "WHERE jobType IN ('INHERITED_CHANGE_FAN_OUT', 'DERIVED_ASSIGNEE_REFRESH', "
+          + "'TEST_RESULT_SCOPE_REFRESH') "
           + "AND status = 'RUNNING' AND updatedAt < :staleBefore")
   int requeueStaleInheritedChangeJobs(
       @Bind("updatedAt") long updatedAt, @Bind("staleBefore") long staleBefore);
