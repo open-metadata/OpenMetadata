@@ -17,6 +17,7 @@ import {
   TextArea,
   Typography,
 } from '@openmetadata/ui-core-components';
+import classNames from 'classnames';
 import { KeyboardEvent, useCallback, useRef } from 'react';
 import { Controller, useWatch, type UseFormReturn } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
@@ -181,9 +182,13 @@ const DimensionForm = ({ hookForm, isEditing }: DimensionFormProps) => {
                   <button
                     aria-checked={color === swatch}
                     aria-label={t(labelKey)}
-                    className={`dimension-color-swatch${
-                      color === swatch ? ' selected' : ''
-                    }`}
+                    className={classNames(
+                      'dimension-color-swatch tw:size-6 tw:cursor-pointer tw:rounded-full tw:border-2 tw:border-transparent tw:p-0',
+                      {
+                        'selected tw:outline-2 tw:outline-offset-2 tw:outline-current':
+                          color === swatch,
+                      }
+                    )}
                     data-testid={`color-${swatch}`}
                     key={swatch}
                     ref={(element) => {
@@ -210,7 +215,7 @@ const DimensionForm = ({ hookForm, isEditing }: DimensionFormProps) => {
           </Typography>
           <Box align="center" className="dimension-preview" gap={2}>
             <span
-              className="dimension-color-dot"
+              className="dimension-color-dot tw:mt-1.5 tw:inline-block tw:size-2 tw:rounded-full"
               style={{ backgroundColor: color }}
             />
             <Typography size="text-sm" weight="semibold">

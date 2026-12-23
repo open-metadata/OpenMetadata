@@ -18,18 +18,26 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateDashboard;
+import org.openmetadata.schema.api.data.CreateStoredProcedure;
+import org.openmetadata.schema.api.data.StoredProcedureCode;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.tests.CreateTestCaseResult;
+import org.openmetadata.schema.entity.data.Dashboard;
+import org.openmetadata.schema.entity.data.StoredProcedure;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.type.TestCaseStatus;
 import org.openmetadata.schema.type.EntitiesEdge;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.StoredProcedureLanguage;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
@@ -154,6 +162,60 @@ class DataQualityLineageIT {
     assertSame(before, Entity.getEntityRepository(Entity.TEST_CASE));
   }
 
+  @Test
+  void aDashboardRootFindsItsFailingUpstream(TestNamespace ns) {
+    Table upstream = ShortStackFactory.table(ns);
+    Dashboard dashboard =
+        client
+            .dashboards()
+            .create(
+                new CreateDashboard()
+                    .withName(ns.prefix("dq_dashboard"))
+                    .withService(
+                        DashboardServiceTestFactory.createMetabase(ns).getFullyQualifiedName()));
+    addLineage(upstream.getEntityReference(), dashboard.getEntityReference());
+    postResult(tableTest(ns, upstream, "feeds_dashboard"), now(), TestCaseStatus.Failed);
+
+    Set<String> expected = fqns(Set.of(upstream));
+    awaitFailingNodes(dashboard.getFullyQualifiedName(), Entity.DASHBOARD, expected);
+    awaitFailingNodes(dashboard.getFullyQualifiedName(), null, expected);
+  }
+
+  @Test
+  void aStoredProcedureSharingTheTablesFqnKeepsItsOwnUpstream(TestNamespace ns) {
+    Table table = ShortStackFactory.table(ns);
+    StoredProcedure procedure =
+        client
+            .storedProcedures()
+            .create(
+                new CreateStoredProcedure()
+                    .withName(table.getName())
+                    .withDatabaseSchema(table.getDatabaseSchema().getFullyQualifiedName())
+                    .withStoredProcedureCode(
+                        new StoredProcedureCode()
+                            .withCode("SELECT 1")
+                            .withLanguage(StoredProcedureLanguage.SQL)));
+    assertEquals(table.getFullyQualifiedName(), procedure.getFullyQualifiedName());
+    Table feedsTable = ShortStackFactory.table(ns);
+    Table feedsProcedure = ShortStackFactory.table(ns);
+    addLineage(feedsTable.getEntityReference(), table.getEntityReference());
+    addLineage(feedsProcedure.getEntityReference(), procedure.getEntityReference());
+    postResult(tableTest(ns, feedsTable, "feeds_table"), now(), TestCaseStatus.Failed);
+    postResult(tableTest(ns, feedsProcedure, "feeds_procedure"), now(), TestCaseStatus.Failed);
+
+    awaitFailingNodes(table.getFullyQualifiedName(), Entity.TABLE, fqns(Set.of(feedsTable)));
+    awaitFailingNodes(
+        procedure.getFullyQualifiedName(), Entity.STORED_PROCEDURE, fqns(Set.of(feedsProcedure)));
+  }
+
+  private void awaitFailingNodes(String fqn, String entityType, Set<String> expectedFailing) {
+    await()
+        .atMost(SEARCH_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(2))
+        .ignoreExceptions()
+        .untilAsserted(() -> assertEquals(expectedFailing, failingNodeFqns(fqn, entityType, 1)));
+  }
+
   private void awaitFailingNodes(Table start, int upstreamDepth, Set<Table> expectedFailing) {
     await()
         .atMost(SEARCH_TIMEOUT)
@@ -164,25 +226,30 @@ class DataQualityLineageIT {
   }
 
   private Set<String> failingNodeFqns(Table start, int upstreamDepth) {
-    JsonNode response = dataQualityLineage(start, upstreamDepth);
+    return failingNodeFqns(start.getFullyQualifiedName(), null, upstreamDepth);
+  }
+
+  private Set<String> failingNodeFqns(String fqn, String entityType, int upstreamDepth) {
+    JsonNode response = dataQualityLineage(fqn, entityType, upstreamDepth);
     Set<String> names = new HashSet<>();
     response.path("nodes").forEach(node -> names.add(node.path("fullyQualifiedName").asText()));
     return names;
   }
 
-  private JsonNode dataQualityLineage(Table start, int upstreamDepth) {
+  private JsonNode dataQualityLineage(String fqn, String entityType, int upstreamDepth) {
+    RequestOptions.Builder options =
+        RequestOptions.builder()
+            .queryParam("fqn", fqn)
+            .queryParam("upstreamDepth", String.valueOf(upstreamDepth))
+            .queryParam("includeDeleted", "false");
+    if (entityType != null) {
+      options.queryParam("type", entityType);
+    }
     String response =
         client
             .getHttpClient()
             .executeForString(
-                HttpMethod.GET,
-                "/v1/lineage/getDataQualityLineage",
-                null,
-                RequestOptions.builder()
-                    .queryParam("fqn", start.getFullyQualifiedName())
-                    .queryParam("upstreamDepth", String.valueOf(upstreamDepth))
-                    .queryParam("includeDeleted", "false")
-                    .build());
+                HttpMethod.GET, "/v1/lineage/getDataQualityLineage", null, options.build());
     return JsonUtils.readTree(response);
   }
 
@@ -193,12 +260,12 @@ class DataQualityLineageIT {
   }
 
   private void addLineage(Table from, Table to) {
+    addLineage(from.getEntityReference(), to.getEntityReference());
+  }
+
+  private void addLineage(EntityReference from, EntityReference to) {
     AddLineage lineage =
-        new AddLineage()
-            .withEdge(
-                new EntitiesEdge()
-                    .withFromEntity(from.getEntityReference())
-                    .withToEntity(to.getEntityReference()));
+        new AddLineage().withEdge(new EntitiesEdge().withFromEntity(from).withToEntity(to));
     await()
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(1))

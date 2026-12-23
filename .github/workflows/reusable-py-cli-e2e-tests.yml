@@ -73,7 +73,7 @@ jobs:
           fetch-depth: 1
       - name: configure aws credentials
         if: contains(fromJSON('["quicksight", "datalake_s3", "athena"]'), matrix.e2e-test)
-        uses: aws-actions/configure-aws-credentials@4a1596c86fd706dc0521e32f0121ad1a6d1adb74
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
         with:
           role-to-assume: ${{ secrets.E2E_AWS_IAM_ROLE_ARN }}
           role-session-name: github-ci-aws-e2e-tests
@@ -153,9 +153,6 @@ jobs:
           E2E_MSSQL_PASSWORD: ${{ secrets.E2E_MSSQL_PASSWORD }}
           E2E_MSSQL_HOST: ${{ secrets.E2E_MSSQL_HOST }}
           E2E_MSSQL_DATABASE: ${{ secrets.E2E_MSSQL_DATABASE }}
-          E2E_VERTICA_USERNAME: ${{ secrets.E2E_VERTICA_USERNAME }}
-          E2E_VERTICA_PASSWORD: ${{ secrets.E2E_VERTICA_PASSWORD }}
-          E2E_VERTICA_HOST_PORT: ${{ secrets.E2E_VERTICA_HOST_PORT }}
           E2E_TABLEAU_PAT_NAME: ${{ secrets.E2E_TABLEAU_PAT_NAME }}
           E2E_TABLEAU_PAT_SECRET: ${{ secrets.E2E_TABLEAU_PAT_SECRET }}
           E2E_TABLEAU_HOST_PORT: ${{ secrets.E2E_TABLEAU_HOST_PORT }}
@@ -189,7 +186,8 @@ jobs:
           E2E_ATHENA_WORKGROUP: ${{ secrets.E2E_ATHENA_WORKGROUP }}
       - name: Run CLI E2E v2 tests
         id: e2e-v2-test
-        if: inputs.test-suite == 'v2' && matrix.e2e-test != 'bigquery' && matrix.e2e-test != 'snowflake' && matrix.e2e-test != 'redshift' && matrix.e2e-test != 'powerbi' && matrix.e2e-test != 'tableau' && matrix.e2e-test != 'dbt_redshift' && matrix.e2e-test != 'dbt_cloud'
+        # Only suites that need no secrets run here; any other connector needs its own step.
+        if: inputs.test-suite == 'v2' && contains(fromJSON('["mysql", "postgres", "oracle", "mssql", "exasol", "metabase", "redash", "hive"]'), matrix.e2e-test)
         shell: bash
         run: *run-cli-e2e
         env:
@@ -265,6 +263,29 @@ jobs:
           E2E_REDSHIFT_USERNAME: ${{ secrets.E2E_REDSHIFT_USERNAME }}
           E2E_REDSHIFT_PASSWORD: ${{ secrets.E2E_REDSHIFT_PASSWORD }}
           E2E_REDSHIFT_DB: dev
+      # AWS credentials come from the role the configure-aws-credentials step assumes.
+      - name: Run Datalake S3 CLI E2E v2 tests
+        id: e2e-v2-datalake-s3-test
+        if: inputs.test-suite == 'v2' && matrix.e2e-test == 'datalake_s3'
+        shell: bash
+        run: *run-cli-e2e
+        env:
+          OM_ADMIN_EMAIL: admin@open-metadata.org
+          OM_ADMIN_PASSWORD: admin
+          E2E_DATALAKE_S3_BUCKET: ${{ secrets.E2E_DATALAKE_S3_BUCKET_NAME }}
+          E2E_DATALAKE_S3_REGION: ${{ secrets.E2E_AWS_REGION }}
+      # AWS credentials come from the role the configure-aws-credentials step assumes.
+      - name: Run Athena CLI E2E v2 tests
+        id: e2e-v2-athena-test
+        if: inputs.test-suite == 'v2' && matrix.e2e-test == 'athena'
+        shell: bash
+        run: *run-cli-e2e
+        env:
+          OM_ADMIN_EMAIL: admin@open-metadata.org
+          OM_ADMIN_PASSWORD: admin
+          E2E_ATHENA_REGION: ${{ secrets.E2E_AWS_REGION }}
+          E2E_ATHENA_S3STAGINGDIR: ${{ secrets.E2E_ATHENA_S3STAGINGDIR }}
+          E2E_ATHENA_WORKGROUP: ${{ secrets.E2E_ATHENA_WORKGROUP }}
       - name: Run PowerBI CLI E2E v2 tests
         id: e2e-v2-powerbi-test
         if: inputs.test-suite == 'v2' && matrix.e2e-test == 'powerbi'
@@ -298,6 +319,20 @@ jobs:
           E2E_REDSHIFT_USERNAME: ${{ secrets.E2E_REDSHIFT_USERNAME }}
           E2E_REDSHIFT_PASSWORD: ${{ secrets.E2E_REDSHIFT_PASSWORD }}
           E2E_REDSHIFT_DB: dev
+      # AWS credentials come from the role the configure-aws-credentials step assumes.
+      - name: Run QuickSight CLI E2E v2 tests
+        id: e2e-v2-quicksight-test
+        if: inputs.test-suite == 'v2' && matrix.e2e-test == 'quicksight'
+        shell: bash
+        run: *run-cli-e2e
+        env:
+          OM_ADMIN_EMAIL: admin@open-metadata.org
+          OM_ADMIN_PASSWORD: admin
+          E2E_QUICKSIGHT_AWS_ACCOUNTID: ${{ secrets.E2E_QUICKSIGHT_AWS_ACCOUNTID }}
+          E2E_QUICKSIGHT_REGION: ${{ secrets.E2E_QUICKSIGHT_REGION }}
+          # Lineage ingests the owned Glue tables with the Athena connector.
+          E2E_QUICKSIGHT_ATHENA_S3STAGINGDIR: ${{ secrets.E2E_ATHENA_S3STAGINGDIR }}
+          E2E_QUICKSIGHT_ATHENA_WORKGROUP: ${{ secrets.E2E_ATHENA_WORKGROUP }}
       - name: Upload connector coverage
         if: ${{ inputs.collect-coverage && !cancelled() }}
         continue-on-error: true

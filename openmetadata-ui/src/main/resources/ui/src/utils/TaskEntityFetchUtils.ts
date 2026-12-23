@@ -13,7 +13,7 @@
 import type { AxiosError } from 'axios';
 import type React from 'react';
 import { ROUTES } from '../constants/constants';
-import { EntityType, FqnPart, TabSpecificField } from '../enums/entity.enum';
+import { EntityType, TabSpecificField } from '../enums/entity.enum';
 import { ServiceCategory } from '../enums/service.enum';
 import type { APIEndpoint } from '../generated/entity/data/apiEndpoint';
 import type { Chart } from '../generated/entity/data/chart';
@@ -50,7 +50,6 @@ import { defaultFields as DataModelFields } from './DataModelsUtils';
 import { defaultFieldsWithColumns as TableFields } from './DatasetDetailsUtils';
 import { getEntityName } from './EntityNameUtils';
 import entityUtilClassBase from './EntityUtilClassBase';
-import { getPartialNameFromTableFQN } from './FqnUtils';
 import { getGlossaryBreadcrumbs } from './GlossaryPureUtils';
 import { t } from './i18next/LocalUtil';
 import { defaultFields as MlModelFields } from './MlModelDetailsUtils';
@@ -95,10 +94,7 @@ export const getBreadCrumbList = (
   };
 
   const database = {
-    name: getPartialNameFromTableFQN(
-      (entityData as Table).database?.fullyQualifiedName || '',
-      [FqnPart.Database]
-    ),
+    name: getEntityName((entityData as Table).database),
     url: getEntityDetailsPath(
       EntityType.DATABASE,
       (entityData as Table).database?.fullyQualifiedName || ''
@@ -106,10 +102,7 @@ export const getBreadCrumbList = (
   };
 
   const databaseSchema = {
-    name: getPartialNameFromTableFQN(
-      (entityData as Table).databaseSchema?.fullyQualifiedName || '',
-      [FqnPart.Schema]
-    ),
+    name: getEntityName((entityData as Table).databaseSchema),
     url: getEntityDetailsPath(
       EntityType.DATABASE_SCHEMA,
       (entityData as Table).databaseSchema?.fullyQualifiedName || ''

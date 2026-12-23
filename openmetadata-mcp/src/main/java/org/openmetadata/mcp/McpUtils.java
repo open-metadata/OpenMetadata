@@ -17,6 +17,7 @@ public class McpUtils {
 
   // tools.json parameters carry a top-level description and examples that clients have never
   // received. See ADR:2026-11-06-mcp-tool-schemas-leave-out-the-tools-json-doc-keys.
+  // Tools can opt in to callable examples with a top-level inputSchemaExamples field.
   private static final Set<String> DOC_ONLY_SCHEMA_KEYS = Set.of("description", "examples");
   private static final Map<String, Object> NO_ARGUMENTS_SCHEMA = Map.of("type", "object");
 
@@ -87,8 +88,18 @@ public class McpUtils {
             Objects.requireNonNullElse(
                 JsonUtils.getMap(toolDef.get("parameters")), NO_ARGUMENTS_SCHEMA));
     schema.keySet().removeAll(DOC_ONLY_SCHEMA_KEYS);
+    Object examples = toolDef.get("inputSchemaExamples");
+    if (examples != null) {
+      schema.put("examples", examples);
+    }
+    // The SDK checks every successful result against outputSchema and replaces one that does not
+    // match with an error.
+    // ADR:2026-12-15-mcp-tool-output-schemas-name-fields-without-requiring-them
     McpSchema.Tool.Builder builder =
-        McpSchema.Tool.builder(name, schema).title(title).description(description);
+        McpSchema.Tool.builder(name, schema)
+            .title(title)
+            .description(description)
+            .outputSchema(JsonUtils.getMap(toolDef.get("outputSchema")));
     McpSchema.ToolAnnotations annotations = buildToolAnnotations(toolDef, title);
     if (annotations != null) {
       builder.annotations(annotations);

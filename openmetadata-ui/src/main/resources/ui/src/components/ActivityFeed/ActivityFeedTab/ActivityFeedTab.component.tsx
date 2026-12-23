@@ -31,7 +31,15 @@ import {
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { isEmpty } from 'lodash';
-import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -55,7 +63,7 @@ import { useFqn } from '../../../hooks/useFqn';
 import { FeedCounts } from '../../../interface/feed.interface';
 import { getEntityActivityByFqn } from '../../../rest/activityAPI';
 import { listConversations } from '../../../rest/conversationsAPI';
-import { getTaskCounts, TaskStatusGroup } from '../../../rest/tasksAPI';
+import { getTaskCounts, Task, TaskStatusGroup } from '../../../rest/tasksAPI';
 import { getCountBadge } from '../../../utils/EntityDisplayPureUtils';
 import {
   getEntityFeedLink,
@@ -90,6 +98,7 @@ import {
 } from './ActivityFeedTab.interface';
 import { isListLoadFailed } from './ActivityFeedTab.utils';
 import { useActivityFeedTabLists } from './useActivityFeedTabLists';
+import { useLinkedEntityTask } from './useLinkedEntityTask';
 
 const ActivityFeedEntityTab = withSuspenseFallback(
   lazy(() => import('../../activity-feed/ActivityFeed/ActivityFeedEntityTab'))
@@ -293,7 +302,7 @@ const TaskFilterBar = ({
       : `${t('label.closed')} (${countData?.closedTaskCount ?? 0})`;
 
   return (
-    <div className="d-flex gap-4 task-filter-container justify-between items-center tw:flex-wrap">
+    <div className="d-flex gap-4 task-filter-container justify-between items-center tw:flex-wrap tw:px-5 tw:pt-5">
       <Dropdown.Root>
         <Button
           color="secondary"
@@ -492,7 +501,7 @@ const ActivityFeedTabRightPanel = ({
         {hasSelection && !loading
           ? content
           : !loading && (
-              <div className="p-x-md no-data-placeholder-container-right-panel d-flex justify-center items-center h-full">
+              <div className="p-x-md no-data-placeholder-container-right-panel d-flex justify-center items-center h-full tw:mt-9">
                 <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
                   <NoDataPlaceholder
                     data-testid="no-data-placeholder"
@@ -576,9 +585,6 @@ const ClassicActivityFeedTab = ({
     () => activeTab === ActivityFeedTabs.TASKS,
     [activeTab]
   );
-  useEffect(() => {
-    setIsFullWidth(false);
-  }, [isTaskActiveTab]);
   const isMentionTabSelected = useMemo(
     () => activeTab === ActivityFeedTabs.MENTIONS,
     [activeTab]
@@ -608,21 +614,26 @@ const ClassicActivityFeedTab = ({
         ),
         { replace: true }
       );
-      setActiveThread();
-      setActiveTask();
-      setActiveActivity(undefined);
-      setIsFullWidth(false);
     },
-    [
-      activeTab,
-      entityType,
-      fqn,
-      navigate,
-      setActiveThread,
-      setActiveTask,
-      setActiveActivity,
-    ]
+    [activeTab, entityType, fqn, navigate]
   );
+
+  // Cleared once the new sub-tab has rendered, not in the click: the router
+  // applies the navigation in a transition, so a selection cleared before it
+  // lands meets the old tab's list, which auto-selects its newest item again.
+  // A layout effect, so it lands before the new list's own (passive) effects
+  // pick its first item and size the panel; a cached list would lose both.
+  const shownTab = useRef(activeTab);
+  useLayoutEffect(() => {
+    if (shownTab.current === activeTab) {
+      return;
+    }
+    shownTab.current = activeTab;
+    setActiveThread();
+    setActiveTask();
+    setActiveActivity(undefined);
+    setIsFullWidth(false);
+  }, [activeTab, setActiveThread, setActiveTask, setActiveActivity]);
 
   const placeholderText = useMemo(() => {
     if (isAllTab) {
@@ -792,6 +803,29 @@ const ClassicActivityFeedTab = ({
     [setActiveActivity, setActiveThread]
   );
 
+  const {
+    taskList: listedTasks,
+    markTaskChosen,
+    clearPinnedTask,
+  } = useLinkedEntityTask({
+    entityType,
+    fqn,
+    isTaskActiveTab,
+    loading: taskList.isLoading,
+    tasks,
+    taskFilter,
+    setTaskFilter,
+    setActiveTask,
+  });
+
+  const handleTaskClick = useCallback(
+    (task: Task) => {
+      markTaskChosen(task);
+      setActiveTask(task);
+    },
+    [setActiveTask, markTaskChosen]
+  );
+
   const handleActivityClick = useCallback(
     (activity: ActivityEvent) => {
       setActiveActivity(activity);
@@ -816,9 +850,10 @@ const ClassicActivityFeedTab = ({
   }, []);
 
   const handleAfterTaskClose = useCallback(() => {
+    clearPinnedTask();
     refetchTasks();
     fetchFeedsCount();
-  }, [refetchTasks, fetchFeedsCount]);
+  }, [refetchTasks, fetchFeedsCount, clearPinnedTask]);
   const taskFilterOptions = useMemo(
     () => [
       {
@@ -955,13 +990,13 @@ const ClassicActivityFeedTab = ({
   // activity events count towards that on the All tab, the only one showing them.
   const hasListRows = useMemo(() => {
     if (isTaskActiveTab) {
-      return !isEmpty(tasks);
+      return !isEmpty(listedTasks);
     }
 
     return isAllTab
       ? !isEmpty(activityEvents) || !isEmpty(entityThread)
       : !isEmpty(entityThread);
-  }, [isTaskActiveTab, isAllTab, tasks, activityEvents, entityThread]);
+  }, [isTaskActiveTab, isAllTab, listedTasks, activityEvents, entityThread]);
   // Only a "load more" page keeps rows on screen, with its loader below them; a
   // first page, or a next page read while none are shown, loads in the list.
   const isFirstLoad = !activeList.isFetchingMore || !hasListRows;
@@ -1037,11 +1072,14 @@ const ClassicActivityFeedTab = ({
 
   return (
     <div
-      className={classNames('activity-feed-tab', {
-        'tw:rounded-xl tw:border tw:border-utility-gray-blue-100': bordered,
-        'two-panel-layout-container':
-          layoutType === ActivityFeedLayoutType.TWO_PANEL,
-      })}>
+      className={classNames(
+        'activity-feed-tab tw:flex tw:w-full tw:overflow-x-hidden',
+        {
+          'tw:rounded-xl tw:border tw:border-utility-gray-blue-100': bordered,
+          'two-panel-layout-container tw:gap-4':
+            layoutType === ActivityFeedLayoutType.TWO_PANEL,
+        }
+      )}>
       <ActivityFeedTabLeftPanel
         activeTab={activeTab}
         countData={countData.data}
@@ -1091,12 +1129,12 @@ const ClassicActivityFeedTab = ({
             selectedActivity={selectedActivity}
             selectedTask={selectedTask}
             selectedThread={selectedThread}
-            tasks={tasks}
+            tasks={listedTasks}
             onActivityClick={handleActivityClick}
             onAfterClose={handleAfterTaskClose}
             onFeedClick={handleFeedClick}
             onPanelResize={handlePanelResize}
-            onTaskClick={setActiveTask}
+            onTaskClick={handleTaskClick}
           />
         )}
         {!isFirstLoad && loader}

@@ -71,6 +71,7 @@ import {
   hasVotedInCurrentStage,
   isAllowedDecider,
   isTaskPendingFurtherApproval,
+  resolveTaskLink,
 } from '../../../utils/TaskNavigationUtils';
 import { getNormalizedTaskPayload } from '../../../utils/TaskPayloadUtils';
 import {
@@ -201,7 +202,7 @@ const TaskFeedCardFromTask = ({
   }, [fieldPath, t]);
 
   const handleTaskLinkClick = () => {
-    navigate(getTaskDetailPathFromTask(task));
+    navigate(resolveTaskLink(getTaskDetailPathFromTask(task)));
     setActiveTask(task);
   };
 
@@ -391,7 +392,7 @@ const TaskFeedCardFromTask = ({
   const renderTaskFooter = () => (
     <Box
       align="center"
-      className="task-feed-card-footer w-full tw:gap-y-3"
+      className="task-feed-card-footer w-full tw:mt-0.5 tw:gap-y-3"
       justify="between"
       wrap="wrap">
       <Box align="center" gap={4}>

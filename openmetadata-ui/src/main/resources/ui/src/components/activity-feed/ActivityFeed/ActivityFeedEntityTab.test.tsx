@@ -10,19 +10,35 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ActivityFeedEntityTab from './ActivityFeedEntityTab';
 
 const TABLE_LINK = '<#E::table::svc.db.schema.customers>';
 let mockSubTab: string | undefined;
 const mockNavigate = jest.fn();
+let mockLinkedTaskId: string | undefined;
+let mockSearch = '?taskStatus=closed';
+const mockGetTaskById = jest.fn();
 
 const mockSetTaskStatus = jest.fn();
 
 jest.mock('react-router-dom', () => ({
   useParams: () => ({ subTab: mockSubTab }),
   useNavigate: () => mockNavigate,
-  useLocation: () => ({ search: '?taskStatus=closed' }),
+  useLocation: () => ({ search: mockSearch }),
+}));
+
+jest.mock('../../discovery/personal-space/InboxPage/useLinkedTaskId', () => ({
+  useLinkedTaskId: () => mockLinkedTaskId,
+}));
+
+jest.mock('../../../rest/tasksAPI', () => ({
+  getTaskById: (...args: unknown[]) => mockGetTaskById(...args),
+}));
+
+jest.mock('../../common/Loader/Loader', () => ({
+  __esModule: true,
+  default: () => <div data-testid="loader" />,
 }));
 
 jest.mock('./useTaskStatusParam', () => ({
@@ -95,7 +111,143 @@ const renderTab = () => {
 describe('ActivityFeedEntityTab', () => {
   beforeEach(() => {
     mockSubTab = undefined;
+    mockLinkedTaskId = undefined;
+    mockSearch = '?taskStatus=closed';
     mockNavigate.mockClear();
+    mockGetTaskById.mockReset();
+  });
+
+  // A registry review links to `…/activity_feed/tasks?taskId=<id>`.
+  describe('linked task', () => {
+    beforeEach(() => {
+      mockSubTab = 'tasks';
+      mockLinkedTaskId = 't1';
+      mockSearch = '?taskStatus=closed&taskId=t1';
+    });
+
+    it('opens the task queue on a task about this entity', async () => {
+      mockGetTaskById.mockResolvedValue({
+        data: {
+          id: 't1',
+          about: {
+            type: 'table',
+            fullyQualifiedName: 'svc.db.schema.customers',
+          },
+        },
+      });
+      renderTab();
+
+      expect(screen.getByTestId('loader')).toBeInTheDocument();
+      expect(await screen.findByTestId('activity-feed')).toHaveAttribute(
+        'data-view',
+        'tasks'
+      );
+      expect(mockGetTaskById).toHaveBeenCalledWith('t1', { fields: 'about' });
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it("drops a link to another asset's task before the queue can show it", async () => {
+      mockGetTaskById.mockResolvedValue({
+        data: {
+          id: 't1',
+          about: { type: 'table', fullyQualifiedName: 'svc.db.schema.orders' },
+        },
+      });
+      renderTab();
+
+      await waitFor(() =>
+        expect(mockNavigate).toHaveBeenCalledWith(
+          { search: 'taskStatus=closed' },
+          { replace: true }
+        )
+      );
+
+      expect(screen.queryByTestId('activity-feed')).not.toBeInTheDocument();
+    });
+
+    it('drops a link whose task cannot be read', async () => {
+      mockGetTaskById.mockRejectedValue(new Error('404'));
+      renderTab();
+
+      await waitFor(() =>
+        expect(mockNavigate).toHaveBeenCalledWith(
+          { search: 'taskStatus=closed' },
+          { replace: true }
+        )
+      );
+    });
+
+    it('ignores a verification that lands after the link changed', async () => {
+      let resolveFirst: ((value: unknown) => void) | undefined;
+      mockGetTaskById.mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        })
+      );
+      mockGetTaskById.mockReturnValueOnce(new Promise(() => undefined));
+      const props = {
+        entityLink: TABLE_LINK,
+        onFeedUpdate: jest.fn(),
+        onUpdateEntityDetails: jest.fn(),
+      };
+      const { rerender } = render(<ActivityFeedEntityTab {...props} />);
+
+      mockLinkedTaskId = 't2';
+      mockSearch = '?taskStatus=closed&taskId=t2';
+      rerender(<ActivityFeedEntityTab {...props} />);
+      resolveFirst?.({
+        data: {
+          id: 't1',
+          about: { type: 'table', fullyQualifiedName: 'svc.db.schema.orders' },
+        },
+      });
+
+      await waitFor(() =>
+        expect(mockGetTaskById).toHaveBeenCalledWith('t2', { fields: 'about' })
+      );
+
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it("checks the same task id again on another asset's page", async () => {
+      mockGetTaskById.mockResolvedValueOnce({
+        data: {
+          id: 't1',
+          about: {
+            type: 'table',
+            fullyQualifiedName: 'svc.db.schema.customers',
+          },
+        },
+      });
+      mockGetTaskById.mockReturnValueOnce(new Promise(() => undefined));
+      const props = {
+        entityLink: TABLE_LINK,
+        onFeedUpdate: jest.fn(),
+        onUpdateEntityDetails: jest.fn(),
+      };
+      const { rerender } = render(<ActivityFeedEntityTab {...props} />);
+      await screen.findByTestId('activity-feed');
+
+      rerender(
+        <ActivityFeedEntityTab
+          {...props}
+          entityLink="<#E::table::svc.db.schema.orders>"
+        />
+      );
+
+      expect(screen.getByTestId('loader')).toBeInTheDocument();
+      expect(screen.queryByTestId('activity-feed')).not.toBeInTheDocument();
+
+      await waitFor(() => expect(mockGetTaskById).toHaveBeenCalledTimes(2));
+    });
+
+    it('lets the Activity view through without a lookup', () => {
+      mockSubTab = undefined;
+      renderTab();
+
+      expect(screen.getByTestId('activity-feed')).toBeInTheDocument();
+      expect(mockGetTaskById).not.toHaveBeenCalled();
+    });
   });
 
   it("shows the Inbox's feed for the entity", () => {

@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -27,18 +28,24 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.dataInsight.DataInsightChartQuery;
+import org.openmetadata.service.search.security.ContextMemorySearchEvidence;
+import org.openmetadata.service.search.security.DataInsightSnapshotPolicy;
 import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.search.security.RBACConditionEvaluator.CompiledPredicate;
+import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.security.listaccess.RowPredicate;
@@ -49,17 +56,27 @@ class SearchGatewayTest {
   private static final String DISABLED_INDEX = "disabled_search_index";
 
   private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+  private final Authorizer authorizer = mock(Authorizer.class);
+  private final ContextMemorySearchEvidence memoryEvidence =
+      new ContextMemorySearchEvidence(() -> authorizer);
   private FakeEngine engine;
   private RBACConditionEvaluator evaluator;
   private SearchGateway gateway;
+  private SearchRepository previousSearchRepository;
 
   @BeforeEach
   void setUp() {
+    previousSearchRepository = withSnapshotIndex();
     engine = new FakeEngine();
     evaluator = mock(RBACConditionEvaluator.class);
     when(evaluator.compileCachedPredicate(any()))
         .thenReturn(new CompiledPredicate(RowPredicate.TRUE, true));
     gateway = gateway(evaluator);
+  }
+
+  @AfterEach
+  void tearDown() {
+    Entity.setSearchRepository(previousSearchRepository);
   }
 
   private SearchGateway gateway(RBACConditionEvaluator rbac) {
@@ -68,6 +85,7 @@ class SearchGatewayTest {
         engine,
         new ReadPolicyFactory(rbac, visibility, () -> true),
         DISABLED_INDEX::equals,
+        memoryEvidence,
         meters);
   }
 
@@ -81,6 +99,7 @@ class SearchGatewayTest {
             engine,
             new ReadPolicyFactory(null, visibility, () -> liveSwitch),
             DISABLED_INDEX::equals,
+            memoryEvidence,
             meters);
     SearchRequest request = new SearchRequest().withIndex(Entity.TABLE).withQuery("*");
     AccessScope scope = AccessScope.forUser(plainUser());
@@ -230,6 +249,77 @@ class SearchGatewayTest {
     assertEquals(200, response.getStatus());
     assertSame(engine.emptyResponse, response);
     assertTrue(engine.operations.isEmpty());
+  }
+
+  @Test
+  void aSnapshotChartIsRefusedWhenThePolicyCannotBeJudgedOnTheCopy() {
+    when(evaluator.compileSnapshotRewrite(any()))
+        .thenReturn(DataInsightSnapshotPolicy.Rewrite.NO_ROWS.withExact(false));
+    SearchRepository previous = withSnapshotIndex();
+    try {
+      SearchException error =
+          assertThrows(
+              SearchException.class,
+              () -> gateway.buildDIChart(snapshotChart(), 0, 1, false, userScope()));
+
+      assertEquals(403, error.getResponse().getStatus());
+      assertTrue(engine.operations.isEmpty());
+    } finally {
+      Entity.setSearchRepository(previous);
+    }
+  }
+
+  @Test
+  void aSystemSnapshotChartIsServedCatalogWide() throws IOException {
+    when(evaluator.compileSnapshotRewrite(any()))
+        .thenReturn(DataInsightSnapshotPolicy.Rewrite.NO_ROWS.withExact(false));
+    SearchRepository previous = withSnapshotIndex();
+    try {
+      gateway.execute(snapshotRead(), AccessScope.system(SystemReason.KPI_EVALUATION));
+
+      assertTrue(engine.policies.getFirst().snapshot().unrestricted());
+    } finally {
+      Entity.setSearchRepository(previous);
+    }
+  }
+
+  @Test
+  void aSnapshotChartReachesTheEngineWithTheCallersRewrite() throws IOException {
+    DataInsightSnapshotPolicy.Rewrite rewrite =
+        DataInsightSnapshotPolicy.rewrite(RowPredicate.FALSE);
+    when(evaluator.compileSnapshotRewrite(any())).thenReturn(rewrite);
+    SearchRepository previous = withSnapshotIndex();
+    try {
+      gateway.execute(snapshotRead(), userScope());
+
+      assertSame(rewrite, engine.policies.getFirst().snapshot());
+    } finally {
+      Entity.setSearchRepository(previous);
+    }
+  }
+
+  private static AccessScope userScope() {
+    return AccessScope.forUser(plainUser());
+  }
+
+  private static ReadOperation.DataInsightChart snapshotRead() {
+    return new ReadOperation.DataInsightChart(
+        DataInsightChartQuery.of(snapshotChart(), 0, 1, false));
+  }
+
+  private static DataInsightCustomChart snapshotChart() {
+    return new DataInsightCustomChart().withName("snapshot_chart");
+  }
+
+  private static SearchRepository withSnapshotIndex() {
+    SearchRepository previous = Entity.getSearchRepository();
+    SearchRepository repository = mock(SearchRepository.class);
+    when(repository.getClusterAlias()).thenReturn("");
+    when(repository.getIndexOrAliasName(anyString())).thenAnswer(call -> call.getArgument(0));
+    when(repository.getKnownIndexNames())
+        .thenReturn(Set.of(Entity.TABLE, USER_INDEX, DISABLED_INDEX, "table_search_index"));
+    Entity.setSearchRepository(repository);
+    return previous;
   }
 
   @Test

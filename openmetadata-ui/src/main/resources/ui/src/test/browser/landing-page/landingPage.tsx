@@ -164,9 +164,16 @@ export const serveWidgetCatalog = () =>
   );
 
 /** Opens the persona's home page editor and waits for its grid. */
-export const openLandingPageEditor = async (p: Persona = PERSONA) => {
+export const openLandingPageEditor = async (
+  p: Persona = PERSONA,
+  options?: RenderAppOptions
+) => {
   await page.viewport(1440, 4000);
-  await renderWithToasts(`/customize-page/${p.fullyQualifiedName}/LandingPage`);
+  await renderWithToasts(
+    `/customize-page/${p.fullyQualifiedName}/LandingPage`,
+    undefined,
+    options
+  );
 
   await expect
     .element(page.getByTestId('customize-landing-page-header'), {

@@ -60,7 +60,13 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
      * Vector / chunk aliases ({@code dataAssetEmbeddings}, {@code ontologyTerms}) carrying both
      * chunk documents ({@code parentId}, {@code entityType}) and legacy entity documents.
      */
-    VECTOR_INDEX
+    VECTOR_INDEX,
+    /**
+     * The Data Insights snapshot copy ({@code di-data-assets-*}): data-asset documents only, matched
+     * to a resource by {@code entityType.keyword}, with the Tier tag read from {@code tags}
+     * (ADR:2026-12-10-data-insights-snapshot-charts-apply-the-callers-search-policy).
+     */
+    DI_SNAPSHOT
   }
 
   private static final String POLICY_TAGS_FIELD = "policyTags";
@@ -74,6 +80,7 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
   private static final String DOMAINS_ID_FIELD = "domains.id";
   private static final String DOMAINS_FQN_FIELD = "domains.fullyQualifiedName";
   private static final String ENTITY_TYPE_FIELD = "entityType";
+  private static final String ENTITY_TYPE_KEYWORD_FIELD = "entityType.keyword";
   private static final String FQN_FIELD = "fullyQualifiedName";
   private static final String ID_KEYWORD_FIELD = "id.keyword";
   private static final String PARENT_ID_FIELD = "parentId";
@@ -86,14 +93,27 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
 
   private final QueryBuilderFactory queryBuilderFactory;
   private final Target target;
+  private final IndexFieldPresence fieldPresence;
 
   public SearchPolicyPushdown(QueryBuilderFactory queryBuilderFactory) {
-    this(queryBuilderFactory, Target.ENTITY_INDEX);
+    this(queryBuilderFactory, Target.ENTITY_INDEX, IndexFieldPresence.MAPPED);
   }
 
   public SearchPolicyPushdown(QueryBuilderFactory queryBuilderFactory, Target target) {
+    this(queryBuilderFactory, target, IndexFieldPresence.MAPPED);
+  }
+
+  /**
+   * Renders against {@code target} whose top-level {@code owners} / {@code domains} fields are
+   * described by {@code fieldPresence}. When the target index lacks the field a leaf negates, the
+   * leaf renders {@code match_none} (and marks the plan inexact) so the negation fails closed
+   * instead of matching every document.
+   */
+  public SearchPolicyPushdown(
+      QueryBuilderFactory queryBuilderFactory, Target target, IndexFieldPresence fieldPresence) {
     this.queryBuilderFactory = queryBuilderFactory;
     this.target = target;
+    this.fieldPresence = fieldPresence == null ? IndexFieldPresence.MAPPED : fieldPresence;
   }
 
   @Override
@@ -180,11 +200,28 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
 
   private OMQueryBuilder renderNot(
       RowPredicate inner, boolean negated, Bound bound, Exactness exactness) {
-    OMQueryBuilder rendered = renderNode(inner, !negated, bound, exactness);
+    // Render the inner on its own exactness so a negation can tell a leaf that could not be judged
+    // (an owner/domain leaf on an index that does not map the field, marked unmapped) from a
+    // definite false (e.g. Const.FALSE, or an Approx lower bound, which is inexact but evaluated).
+    Exactness innerExactness = new Exactness();
+    OMQueryBuilder rendered = renderNode(inner, !negated, bound, innerExactness);
+    if (!innerExactness.exact) {
+      exactness.exact = false;
+    }
+    if (innerExactness.unmapped) {
+      // The inner subtree reached an owner/domain leaf the target index does not map: its negation
+      // cannot be answered either, so fail closed (match_none) instead of reopening the leak the
+      // authorizer denies. Propagate unmapped so an enclosing negation fails closed too.
+      exactness.unmapped = true;
+    }
     OMQueryBuilder result;
-    if (rendered.isMatchAll()) {
+    if (innerExactness.unmapped) {
+      result = queryBuilderFactory.matchNoneQuery();
+    } else if (rendered.isMatchAll()) {
       result = queryBuilderFactory.matchNoneQuery();
     } else if (rendered.isMatchNone()) {
+      // A definite false negates to match-all; this keeps UPPER_BOUND from dropping allowed rows
+      // under a bound-induced Approx (e.g. a truncated owning-team deny).
       result = queryBuilderFactory.matchAllQuery();
     } else {
       result = queryBuilderFactory.boolQuery().mustNot(List.of(rendered));
@@ -193,36 +230,56 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
   }
 
   private OMQueryBuilder renderLeaf(Cond leaf, boolean negated, Bound bound, Exactness exactness) {
-    return switch (leaf) {
-      case OwnedBy owned -> ownersIncludingUserSelf(owned.owners());
-      case OwnerTeamWithin teamOwned -> ownersIn(teamOwned.teams());
-      case AnyTeamOwner ignored -> queryBuilderFactory.nestedQuery(
-          OWNERS_PATH, queryBuilderFactory.termQuery(OWNERS_TYPE_FIELD, Entity.TEAM));
-      case OwnerUnderTeams underTeams -> renderOwnerUnderTeams(
-          underTeams, negated, bound, exactness);
-      case NoOwner ignored -> renderNoOwner();
-      case InDomains inDomains -> renderInDomains(inDomains);
-      case ExactDomains exactDomains -> renderExactDomains(exactDomains.domainFqns());
-      case NoDomain ignored -> renderNoDomain();
-      case TaggedAny taggedAny -> renderTaggedAny(taggedAny.tagFqns());
-      case TaggedAll taggedAll -> renderTaggedAll(taggedAll.tagFqns());
-      case ReviewedBy reviewedBy -> termOrTerms(
-          REVIEWERS_ID_FIELD, sortedUuids(reviewedBy.reviewers()));
-      case CertifiedAny certified -> termOrTerms(
-          CERTIFICATION_FIELD, sortedStrings(certified.certificationFqns()));
-      case ServiceTaggedAny serviceTags -> renderServiceIds(
-          serviceTags.tagFqns(), ServiceAttributeResolver::serviceIdsForTags);
-      case ServiceNameAny serviceNames -> renderServiceIds(
-          serviceNames.serviceNames(), ServiceAttributeResolver::serviceIdsForNames);
-      case ServiceEnvironmentAny serviceEnvs -> renderServiceIds(
-          serviceEnvs.environments(), ServiceAttributeResolver::serviceIdsForEnvironments);
-      case ServiceTypeAny serviceTypes -> renderServiceTypes(serviceTypes.serviceTypes());
-      case InResources inResources -> renderInResources(inResources.resources());
-      case IsAdminUser ignored -> renderUserFlag(IS_ADMIN_FIELD);
-      case IsBotUser ignored -> renderUserFlag(IS_BOT_FIELD);
-      case AuditReportVisibleTo report -> renderAuditReportVisibility(report);
-      case ContextMemoryVisibleTo memory -> renderContextMemoryVisibility(memory);
-    };
+    OMQueryBuilder unmapped = fieldUnavailableMatchNone(leaf, exactness);
+    return unmapped != null
+        ? unmapped
+        : switch (leaf) {
+          case OwnedBy owned -> ownersIncludingUserSelf(owned.owners());
+          case OwnerTeamWithin teamOwned -> ownersIn(teamOwned.teams());
+          case AnyTeamOwner ignored -> queryBuilderFactory.nestedQuery(
+              OWNERS_PATH, queryBuilderFactory.termQuery(OWNERS_TYPE_FIELD, Entity.TEAM));
+          case OwnerUnderTeams underTeams -> renderOwnerUnderTeams(
+              underTeams, negated, bound, exactness);
+          case NoOwner ignored -> renderNoOwner();
+          case InDomains inDomains -> renderInDomains(inDomains);
+          case ExactDomains exactDomains -> renderExactDomains(exactDomains.domainFqns());
+          case NoDomain ignored -> renderNoDomain();
+          case TaggedAny taggedAny -> renderTaggedAny(taggedAny.tagFqns());
+          case TaggedAll taggedAll -> renderTaggedAll(taggedAll.tagFqns());
+          case ReviewedBy reviewedBy -> termOrTerms(
+              REVIEWERS_ID_FIELD, sortedUuids(reviewedBy.reviewers()));
+          case CertifiedAny certified -> termOrTerms(
+              CERTIFICATION_FIELD, sortedStrings(certified.certificationFqns()));
+          case ServiceTaggedAny serviceTags -> renderServiceIds(
+              serviceTags.tagFqns(), ServiceAttributeResolver::serviceIdsForTags);
+          case ServiceNameAny serviceNames -> renderServiceIds(
+              serviceNames.serviceNames(), ServiceAttributeResolver::serviceIdsForNames);
+          case ServiceEnvironmentAny serviceEnvs -> renderServiceIds(
+              serviceEnvs.environments(), ServiceAttributeResolver::serviceIdsForEnvironments);
+          case ServiceTypeAny serviceTypes -> renderServiceTypes(serviceTypes.serviceTypes());
+          case InResources inResources -> renderInResources(inResources.resources());
+          case IsAdminUser ignored -> renderUserFlag(IS_ADMIN_FIELD);
+          case IsBotUser ignored -> renderUserFlag(IS_BOT_FIELD);
+          case AuditReportVisibleTo report -> renderAuditReportVisibility(report);
+          case ContextMemoryVisibleTo memory -> renderContextMemoryVisibility(memory);
+        };
+  }
+
+  /**
+   * When the target index does not map the top-level {@code owners} or {@code domains} field a leaf
+   * reads, the leaf cannot be answered and renders {@code match_none} (the plan becomes inexact and
+   * is marked unmapped). Both the negation leaves ({@code NoOwner}/{@code NoDomain}) and the
+   * positive leaves they share a disjunction with ({@code OwnedBy}/{@code InDomains}) are covered,
+   * so {@code or(NoDomain, InDomains)} collapses to {@code match_none} and {@code Not(OwnedBy)}
+   * fails closed rather than negating an empty match into match-all.
+   */
+  private OMQueryBuilder fieldUnavailableMatchNone(Cond leaf, Exactness exactness) {
+    boolean unmapped = fieldPresence.isUnmappedLeaf(leaf);
+    if (unmapped) {
+      exactness.exact = false;
+      exactness.unmapped = true;
+    }
+    return unmapped ? queryBuilderFactory.matchNoneQuery() : null;
   }
 
   private OMQueryBuilder renderAuditReportVisibility(AuditReportVisibleTo report) {
@@ -284,46 +341,64 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
     // Every User document is implicitly self-owned (ResourceContext.getOwners) and
     // user_search_index
     // has no mapped owners field, so exclude entityType=user alongside documents with owners.id.
-    return queryBuilderFactory
-        .boolQuery()
-        .mustNot(
-            List.of(
-                queryBuilderFactory.nestedQuery(
-                    OWNERS_PATH, queryBuilderFactory.existsQuery(OWNERS_ID_FIELD)),
-                queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.USER)));
+    return queryBuilderFactory.boolQuery().mustNot(ownerPresence());
   }
 
   private OMQueryBuilder hasAnyOwner() {
-    return queryBuilderFactory
-        .boolQuery()
-        .should(
-            List.of(
-                queryBuilderFactory.nestedQuery(
-                    OWNERS_PATH, queryBuilderFactory.existsQuery(OWNERS_ID_FIELD)),
-                queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.USER)));
+    return combineDisjunction(ownerPresence(), false);
+  }
+
+  private List<OMQueryBuilder> ownerPresence() {
+    return withEntityBranch(
+        queryBuilderFactory.nestedQuery(
+            OWNERS_PATH, queryBuilderFactory.existsQuery(OWNERS_ID_FIELD)),
+        queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.USER));
   }
 
   private OMQueryBuilder ownersIncludingUserSelf(Set<UUID> ids) {
     List<String> sorted = sortedUuids(ids);
     OMQueryBuilder nestedOwners =
         queryBuilderFactory.nestedQuery(OWNERS_PATH, termOrTerms(OWNERS_ID_FIELD, sorted));
-    OMQueryBuilder userSelfOwner =
-        queryBuilderFactory
+    OMQueryBuilder query;
+    if (holdsUserAndDomainDocuments()) {
+      OMQueryBuilder userSelfOwner =
+          queryBuilderFactory
+              .boolQuery()
+              .must(
+                  List.of(
+                      queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.USER),
+                      entityIdMatches(sorted)));
+      query = queryBuilderFactory.boolQuery().should(List.of(nestedOwners, userSelfOwner));
+    } else {
+      query = nestedOwners;
+    }
+    return query;
+  }
+
+  /**
+   * The snapshot copy holds data assets only: no user, domain or service documents, so the branches
+   * that match those entities themselves are left out of its rendering.
+   */
+  private boolean holdsUserAndDomainDocuments() {
+    return target != Target.DI_SNAPSHOT;
+  }
+
+  private List<OMQueryBuilder> withEntityBranch(
+      OMQueryBuilder attributeMatch, OMQueryBuilder entityMatch) {
+    return holdsUserAndDomainDocuments()
+        ? List.of(attributeMatch, entityMatch)
+        : List.of(attributeMatch);
+  }
+
+  private OMQueryBuilder renderUserFlag(String booleanField) {
+    return holdsUserAndDomainDocuments()
+        ? queryBuilderFactory
             .boolQuery()
             .must(
                 List.of(
                     queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.USER),
-                    entityIdMatches(sorted)));
-    return queryBuilderFactory.boolQuery().should(List.of(nestedOwners, userSelfOwner));
-  }
-
-  private OMQueryBuilder renderUserFlag(String booleanField) {
-    return queryBuilderFactory
-        .boolQuery()
-        .must(
-            List.of(
-                queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.USER),
-                queryBuilderFactory.termQuery(booleanField, true)));
+                    queryBuilderFactory.termQuery(booleanField, true)))
+        : queryBuilderFactory.matchNoneQuery();
   }
 
   private static Set<UUID> combineOwners(Set<UUID> teams, Set<UUID> members) {
@@ -341,8 +416,7 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
     List<OMQueryBuilder> clauses = new ArrayList<>();
     List<String> ids = sortedUuids(inDomains.domainIds());
     if (!ids.isEmpty()) {
-      clauses.add(termOrTerms(DOMAINS_ID_FIELD, ids));
-      clauses.add(entityIdMatches(ids));
+      clauses.addAll(withEntityBranch(termOrTerms(DOMAINS_ID_FIELD, ids), entityIdMatches(ids)));
     }
     List<String> fqns = sortedStrings(inDomains.domainFqns());
     if (!fqns.isEmpty()) {
@@ -362,14 +436,22 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
       // normalized, so a mixed-case sub-domain prefix would match nothing.
       domainEntityMatches.add(
           queryBuilderFactory.prefixQuery(FQN_FIELD, prefix.toLowerCase(Locale.ROOT)));
+      // Chunk documents on the vector aliases keep fullyQualifiedName as written (no normalizer).
+      // The lowercased clause above stays because the same aliases also hold the normalized domain
+      // documents, which only that form matches.
+      if (target == Target.VECTOR_INDEX && !prefix.equals(prefix.toLowerCase(Locale.ROOT))) {
+        domainEntityMatches.add(queryBuilderFactory.prefixQuery(FQN_FIELD, prefix));
+      }
     }
-    clauses.add(
-        queryBuilderFactory
-            .boolQuery()
-            .must(
-                List.of(
-                    queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.DOMAIN),
-                    combineDisjunction(domainEntityMatches, false))));
+    if (holdsUserAndDomainDocuments()) {
+      clauses.add(
+          queryBuilderFactory
+              .boolQuery()
+              .must(
+                  List.of(
+                      queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.DOMAIN),
+                      combineDisjunction(domainEntityMatches, false))));
+    }
   }
 
   private OMQueryBuilder renderExactDomains(Set<String> domainFqns) {
@@ -378,13 +460,15 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
     for (String fqn : fqns) {
       clauses.add(queryBuilderFactory.termQuery(DOMAINS_FQN_FIELD, fqn));
     }
-    clauses.add(
-        queryBuilderFactory
-            .boolQuery()
-            .must(
-                List.of(
-                    queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.DOMAIN),
-                    queryBuilderFactory.termsQuery(FQN_FIELD, fqns))));
+    if (holdsUserAndDomainDocuments()) {
+      clauses.add(
+          queryBuilderFactory
+              .boolQuery()
+              .must(
+                  List.of(
+                      queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.DOMAIN),
+                      queryBuilderFactory.termsQuery(FQN_FIELD, fqns))));
+    }
     return queryBuilderFactory.boolQuery().should(clauses);
   }
 
@@ -392,7 +476,7 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
     return queryBuilderFactory
         .boolQuery()
         .mustNot(
-            List.of(
+            withEntityBranch(
                 queryBuilderFactory.existsQuery(DOMAINS_ID_FIELD),
                 queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.DOMAIN)));
   }
@@ -413,11 +497,22 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
     return combineConjunction(clauses, false);
   }
 
+  /**
+   * The snapshot copy keeps the Tier tag in {@code tags} and has no {@code policyTags}; a type whose
+   * policy tags differ from its own tags never reaches this leaf there (DataInsightSnapshotPolicy).
+   */
   private List<OMQueryBuilder> carriesTag(String tag) {
-    String field = tag.startsWith(TIER_PREFIX) ? TIER_TAG_FIELD : TAG_FQN_FIELD;
-    return List.of(
-        queryBuilderFactory.termQuery(field, tag),
-        queryBuilderFactory.termQuery(POLICY_TAGS_FIELD, tag));
+    List<OMQueryBuilder> clauses;
+    if (target == Target.DI_SNAPSHOT) {
+      clauses = List.of(queryBuilderFactory.termQuery(TAG_FQN_FIELD, tag));
+    } else {
+      String field = tag.startsWith(TIER_PREFIX) ? TIER_TAG_FIELD : TAG_FQN_FIELD;
+      clauses =
+          List.of(
+              queryBuilderFactory.termQuery(field, tag),
+              queryBuilderFactory.termQuery(POLICY_TAGS_FIELD, tag));
+    }
+    return clauses;
   }
 
   private OMQueryBuilder renderServiceIds(
@@ -429,11 +524,10 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
     } else {
       List<String> ids = sortedStrings(serviceIds);
       query =
-          queryBuilderFactory
-              .boolQuery()
-              .should(
-                  List.of(
-                      queryBuilderFactory.termsQuery(SERVICE_ID_FIELD, ids), entityIdMatches(ids)));
+          combineDisjunction(
+              withEntityBranch(
+                  queryBuilderFactory.termsQuery(SERVICE_ID_FIELD, ids), entityIdMatches(ids)),
+              false);
     }
     return query;
   }
@@ -445,8 +539,9 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
     Set<String> serviceIds = ServiceAttributeResolver.serviceIdsForTypes(types);
     if (!serviceIds.isEmpty()) {
       List<String> ids = sortedStrings(serviceIds);
-      clauses.add(queryBuilderFactory.termsQuery(SERVICE_ID_FIELD, ids));
-      clauses.add(entityIdMatches(ids));
+      clauses.addAll(
+          withEntityBranch(
+              queryBuilderFactory.termsQuery(SERVICE_ID_FIELD, ids), entityIdMatches(ids)));
     }
     return combineDisjunction(clauses, false);
   }
@@ -459,6 +554,9 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
           types.isEmpty()
               ? queryBuilderFactory.matchNoneQuery()
               : termOrTerms(ENTITY_TYPE_FIELD, types);
+    } else if (target == Target.DI_SNAPSHOT) {
+      // entityType is mapped dynamically on the copy, so an exact match needs its keyword twin.
+      query = queryBuilderFactory.termsQuery(ENTITY_TYPE_KEYWORD_FIELD, sortedStrings(resources));
     } else {
       SearchRepository searchRepository = Entity.getSearchRepository();
       List<String> indices = new ArrayList<>();
@@ -523,5 +621,6 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
 
   private static final class Exactness {
     boolean exact = true;
+    boolean unmapped = false;
   }
 }

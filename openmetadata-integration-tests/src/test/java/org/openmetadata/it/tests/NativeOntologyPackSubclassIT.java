@@ -13,9 +13,10 @@ import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.OntologyChangeSetTestSupport;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateOntologyChangeSet;
@@ -44,26 +45,27 @@ import org.openmetadata.sdk.network.HttpMethod;
  * may not be a kind of a class that only another ontology declares. The pack installs through the
  * library install job, as the Library does, and its classes are named after the pack.
  *
- * <p>It installs a pack, and concurrent pack installs deadlock on MySQL gap locks, so it runs in the
- * global-state lane with the other pack installs.
+ * <p>It installs the small {@code sosa-ssn} pack, which is enough to show both rules. Pack installs
+ * and the hard deletes that clean them up deadlock one another on MySQL when they overlap, so it
+ * takes the lock the other native-ontology import classes take.
  */
-@Isolated
+@ResourceLock(SharedResourceLocks.NATIVE_ONTOLOGY_IMPORTS)
 @ExtendWith(TestNamespaceExtension.class)
 public class NativeOntologyPackSubclassIT extends BaseOntologyApprovalIT {
-  private static final URI GS1_PRODUCT = URI.create("https://ref.gs1.org/voc/Product");
+  private static final URI SOSA_SENSOR = URI.create("http://www.w3.org/ns/sosa/Sensor");
 
   @Test
   void aClassMayBeAKindOfAClassThePackInstalledInTheSameOntology(TestNamespace ns) {
     final Ontology ontology = createOntology(ns);
-    final OntologyConcept own = declareClass(ontology, "Product", iri(ns, "Product"));
-    installGs1(ontology);
+    final OntologyConcept own = declareClass(ontology, "Sensor", iri(ns, "Sensor"));
+    installSosaSsn(ontology);
     final OntologyConcept item = concept(ontology, ns.prefix("Item"), iri(ns, "Item"));
 
     final OntologyChangeSet applied =
         applyDraft(
             ns,
             ontology,
-            List.of(upsert(item), upsert(subclassOf(ontology, item, GS1_PRODUCT))),
+            List.of(upsert(item), upsert(subclassOf(ontology, item, SOSA_SENSOR))),
             "subclass");
 
     assertEquals(OntologyChangeSetState.APPLIED, applied.getState());
@@ -80,15 +82,15 @@ public class NativeOntologyPackSubclassIT extends BaseOntologyApprovalIT {
             .filter(candidate -> item.getIri().equals(candidate.getIri()))
             .findFirst()
             .orElseThrow();
-    assertEquals(List.of(GS1_PRODUCT), stored.getSuperClasses());
+    assertEquals(List.of(SOSA_SENSOR), stored.getSuperClasses());
     assertEquals(own.getName(), concepts.get(own.getId().toString()).getName());
   }
 
   @Test
   void aLibraryClassTakesThePackNameSoAPersonsClassKeepsThePlainOne(TestNamespace ns) {
     final Ontology ontology = createOntology(ns);
-    final OntologyConcept own = declareClass(ontology, "Product", iri(ns, "Product"));
-    installGs1(ontology);
+    final OntologyConcept own = declareClass(ontology, "Sensor", iri(ns, "Sensor"));
+    installSosaSsn(ontology);
 
     final List<OntologyConcept> concepts =
         SdkClients.adminClient()
@@ -101,19 +103,19 @@ public class NativeOntologyPackSubclassIT extends BaseOntologyApprovalIT {
 
     final OntologyConcept library =
         concepts.stream()
-            .filter(candidate -> GS1_PRODUCT.equals(candidate.getIri()))
+            .filter(candidate -> SOSA_SENSOR.equals(candidate.getIri()))
             .findFirst()
             .orElseThrow();
-    assertEquals("gs1-Product", library.getName());
-    assertEquals("Product", library.getDisplayName());
+    assertEquals("sosa-ssn-Sensor", library.getName());
+    assertEquals("Sensor", library.getDisplayName());
     assertEquals(
-        "Product",
+        "Sensor",
         concepts.stream()
             .filter(candidate -> own.getId().equals(candidate.getId()))
             .findFirst()
             .orElseThrow()
             .getName());
-    assertFalse(concepts.stream().anyMatch(candidate -> "Product-2".equals(candidate.getName())));
+    assertFalse(concepts.stream().anyMatch(candidate -> "Sensor-2".equals(candidate.getName())));
   }
 
   @Test
@@ -152,14 +154,14 @@ public class NativeOntologyPackSubclassIT extends BaseOntologyApprovalIT {
     return URI.create("https://example.org/model/" + ns.shortPrefix() + "/" + local);
   }
 
-  private static void installGs1(final Ontology ontology) {
+  private static void installSosaSsn(final Ontology ontology) {
     final OntologyPackInstallJob started =
         SdkClients.adminClient()
             .getHttpClient()
             .execute(
                 HttpMethod.POST,
-                "/v1/ontologies/" + ontology.getId() + "/library/gs1/install",
-                new InstallNativeOntologyPack().withModuleIds(Set.of("gs1-voc")),
+                "/v1/ontologies/" + ontology.getId() + "/library/sosa-ssn/install",
+                new InstallNativeOntologyPack().withModuleIds(Set.of("sosa")),
                 OntologyPackInstallJob.class);
     Awaitility.await()
         .atMost(Duration.ofMinutes(3))

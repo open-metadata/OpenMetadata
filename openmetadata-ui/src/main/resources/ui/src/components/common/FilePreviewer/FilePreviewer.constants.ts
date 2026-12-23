@@ -12,3 +12,6 @@
  */
 
 export const MAX_PREVIEW_TEXT_CHARS = 100000;
+// ADR:2026-12-15-csv-previews-cap-at-500-rows-and-the-text-character-limit
+export const MAX_PREVIEW_CSV_ROWS = 500;
+export const MAX_PREVIEW_CSV_CELLS = 50000;

@@ -36,13 +36,19 @@ import org.openmetadata.schema.type.OntologyConceptType;
 import org.openmetadata.schema.type.OntologyExpression;
 import org.openmetadata.schema.type.OntologyLiteral;
 import org.openmetadata.schema.type.OntologyPropertyKind;
+import org.openmetadata.schema.type.OntologyTextAnnotation;
 import org.openmetadata.schema.type.RelationshipCharacteristic;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.ontology.NativeOntologyDocument;
+import org.openmetadata.service.ontology.OntologyClassHierarchy;
 import org.openmetadata.service.ontology.OntologyPropertyRules;
 import org.openmetadata.service.ontology.OwlDatatypeSupport;
 import org.openmetadata.service.rdf.OntologyExpressionRdfReader.UnsupportedExpressionException;
+import org.semanticweb.owlapi.apibinding.OWLManager;
+import org.semanticweb.owlapi.model.IRI;
+import org.semanticweb.owlapi.model.OWLAnnotationValue;
+import org.semanticweb.owlapi.model.OWLAxiom;
 
 /**
  * Reads the native definitions out of one RDF model. A native export reads back whole. A
@@ -83,9 +89,11 @@ final class NativeOntologyRdfReader {
       Pattern.compile("https?://schema\\.org/(domain|range)Includes");
 
   private final Model model;
+  private final Map<Resource, Set<OntologyTextAnnotation>> textAnnotations;
   private final Set<Statement> remaining;
   private final OntologyExpressionRdfReader expressions;
   private final Map<Statement, List<String>> sources = new HashMap<>();
+  private final Map<String, OntologyAxiom> annotatedInverses = new LinkedHashMap<>();
   private final RdfSkipLedger ledger = new RdfSkipLedger();
   private boolean nativeExport;
   private String versionIri;
@@ -93,21 +101,31 @@ final class NativeOntologyRdfReader {
 
   NativeOntologyRdfReader(final Model source) {
     model = ModelFactory.createDefaultModel().add(source);
-    RdfSourceNormalizer.normalize(model, ledger);
+    textAnnotations = OntologyTextAnnotations.read(model);
+    textAnnotations
+        .keySet()
+        .removeIf(subject -> !subject.isURIResource() || !declaresDefinition(subject));
+    RdfSourceNormalizer.normalize(model, ledger, this::retainsText);
     remaining = new LinkedHashSet<>(model.listStatements().toList());
     expressions = new OntologyExpressionRdfReader(model, remaining);
+  }
+
+  private boolean retainsText(final Resource subject, final Property predicate) {
+    return textAnnotations.getOrDefault(subject, Set.of()).stream()
+        .anyMatch(text -> text.getPredicate().value().equals(predicate.getURI()));
   }
 
   NativeOntologyDocument read() {
     try {
       headers();
       annotations();
-      individuals();
+      consumeReleaseAxiomSources();
       final List<OntologyConcept> concepts = concepts();
       final List<OntologyProperty> properties = properties();
       dateDefinition();
       final List<OntologyAxiom> axioms = axioms(properties);
       references();
+      individuals();
       skipRemaining();
       return new NativeOntologyDocument(header, concepts, properties, axioms, ledger.report());
     } finally {
@@ -178,8 +196,59 @@ final class NativeOntologyRdfReader {
           model.createStatement(source, model.createProperty(predicate.toString()), target);
       if (model.contains(base)) {
         recordAxiomSource(annotation, base);
+        readInverseAnnotations(annotation, base);
       } else {
         skipAnnotationOfUnassertedTriple(annotation);
+      }
+    }
+  }
+
+  // OWLAPI's RDF reader drops annotations on named inverse-property axioms.
+  private void readInverseAnnotations(final Resource node, final Statement base) {
+    if (!OWL2.inverseOf.equals(base.getPredicate())
+        || !isAbsoluteIri(base.getSubject())
+        || !isAbsoluteIri(base.getObject())) {
+      return;
+    }
+    final var notes = node.listProperties().toList().stream().filter(remaining::contains).toList();
+    if (notes.isEmpty()
+        || notes.stream()
+            .anyMatch(s -> !s.getObject().isLiteral() && !isAbsoluteIri(s.getObject()))) {
+      return;
+    }
+    final var factory = OWLManager.getOWLDataFactory();
+    final var annotations =
+        notes.stream()
+            .map(
+                s ->
+                    factory.getOWLAnnotation(
+                        factory.getOWLAnnotationProperty(IRI.create(s.getPredicate().getURI())),
+                        annotationValue(s.getObject())))
+            .toList();
+    addFunctionalMetadata(
+        annotatedInverses,
+        base.getSubject(),
+        factory.getOWLInverseObjectPropertiesAxiom(
+            factory.getOWLObjectProperty(IRI.create(base.getSubject().getURI())),
+            factory.getOWLObjectProperty(IRI.create(base.getResource().getURI())),
+            annotations));
+    remaining.removeAll(notes);
+    remaining.remove(base);
+  }
+
+  private void consumeReleaseAxiomSources() {
+    if (versionIri == null || !versionIri.startsWith("urn:openmetadata:ontology-release:")) {
+      return;
+    }
+    for (final Statement source :
+        model.listStatements(null, DCTerms.source, (RDFNode) null).toList()) {
+      if (source.getObject().isURIResource()
+          && source.getResource().getURI().startsWith(versionIri + ":AXIOM:")
+          && OntologyFunctionalAxioms.AXIOM_NODE_TYPES.stream()
+              .anyMatch(type -> source.getSubject().hasProperty(RDF.type, type))) {
+        model.remove(source);
+        remaining.remove(source);
+        nativeExport = true;
       }
     }
   }
@@ -204,7 +273,7 @@ final class NativeOntologyRdfReader {
     consumeBlank(annotation);
   }
 
-  /** A native model has no individuals, so a source's named individuals are left out. */
+  /** Report leftover individual metadata after importing the assertions the native model can edit. */
   private void individuals() {
     if (nativeExport) {
       return;
@@ -253,6 +322,7 @@ final class NativeOntologyRdfReader {
     expressions.takeType(subject, OWL2.NamedIndividual);
     final OntologyConcept concept =
         new OntologyConcept()
+            .withTextAnnotations(textAnnotations.getOrDefault(subject, Set.of()))
             .withIri(URI.create(subject.getURI()))
             .withConceptType(
                 owl && skos
@@ -354,13 +424,13 @@ final class NativeOntologyRdfReader {
   private OntologyProperty property(final Resource subject, final OntologyPropertyKind kind) {
     final OntologyProperty property =
         new OntologyProperty()
+            .withTextAnnotations(textAnnotations.getOrDefault(subject, Set.of()))
             .withIri(URI.create(subject.getURI()))
             .withKind(kind)
             .withDisplayName(conceptText(subject, SKOS.prefLabel, RDFS.label))
             .withDescription(conceptText(subject, SKOS.definition, RDFS.comment))
             .withDomain(domain(subject))
-            .withInverse(
-                kind == OntologyPropertyKind.OBJECT ? structuralIri(subject, OWL2.inverseOf) : null)
+            .withInverse(kind == OntologyPropertyKind.OBJECT ? inverseProperty(subject) : null)
             .withDisjointWith(
                 kind == OntologyPropertyKind.ANNOTATION
                     ? List.of()
@@ -379,6 +449,22 @@ final class NativeOntologyRdfReader {
         kind == OntologyPropertyKind.OBJECT ? propertyChain(subject) : List.of());
     final Ranges ranges = ranges(subject, kind);
     return property.withRange(ranges.iris()).withEnumValues(ranges.enumeration());
+  }
+
+  private URI inverseProperty(final Resource subject) {
+    final var statements =
+        model.listStatements(subject, OWL2.inverseOf, (RDFNode) null).toList().stream()
+            .filter(remaining::contains)
+            .toList();
+    if (statements.size() > 1) {
+      throw new BadRequestException("Conflicting RDF values for " + OWL2.inverseOf.getURI());
+    }
+    if (statements.isEmpty()) {
+      return null;
+    }
+    final var statement = statements.getFirst();
+    remaining.remove(statement);
+    return structuralTarget(statement);
   }
 
   /** A characteristic the kind cannot carry stays unread, so it is reported instead of refused. */
@@ -447,6 +533,15 @@ final class NativeOntologyRdfReader {
     final Set<URI> iris = new LinkedHashSet<>();
     final List<OntologyLiteral> enums = new ArrayList<>();
     for (final Statement statement : takeAllStatements(subject, RDFS.range)) {
+      // Preserve the referenced datatype as an entity, including its authored IRI.
+      if (kind == OntologyPropertyKind.DATA
+          && isAbsoluteIri(statement.getObject())
+          && statement.getResource().hasProperty(RDF.type, RDFS.Datatype)
+          && !OwlEntityDeclarations.isDatatype(statement.getResource().getURI())
+          && !isNativeEnumerationName(statement.getResource())) {
+        remaining.add(statement);
+        continue;
+      }
       final Resource enumeration = enumerationOf(statement.getObject());
       if (enumeration != null && hasLiteralItems(enumeration)) {
         readEnumeration(statement, enumeration, enums, kind);
@@ -504,8 +599,7 @@ final class NativeOntologyRdfReader {
   }
 
   /**
-   * A data enumeration stands in for an anonymous or generated datatype. A source's own named
-   * datatype cannot keep its IRI, so the range statement is skipped instead of renamed.
+   * The native enumeration field represents anonymous or Studio-generated datatypes.
    */
   private void readEnumeration(
       final Statement range,
@@ -551,7 +645,10 @@ final class NativeOntologyRdfReader {
   }
 
   private List<OntologyAxiom> axioms(final List<OntologyProperty> properties) {
-    final Map<String, OntologyAxiom> grouped = new LinkedHashMap<>();
+    final Map<String, OntologyAxiom> grouped = new LinkedHashMap<>(annotatedInverses);
+    sourceVersions(grouped);
+    OntologyFunctionalAxioms.read(model, remaining)
+        .forEach(axiom -> grouped.put(axiom.getFunctionalSyntax(), axiom));
     final Map<String, OntologyPropertyKind> kinds = propertyKinds(properties);
     for (final Statement statement : List.copyOf(remaining)) {
       if (remaining.contains(statement) && statement.getSubject().isURIResource()) {
@@ -563,7 +660,132 @@ final class NativeOntologyRdfReader {
         }
       }
     }
+    datatypeDeclarations(grouped);
+    individualMetadata(grouped);
+    annotationAssertions(grouped);
     return List.copyOf(grouped.values());
+  }
+
+  private void datatypeDeclarations(final Map<String, OntologyAxiom> axioms) {
+    final var factory = OWLManager.getOWLDataFactory();
+    for (final Statement declaration :
+        model.listStatements(null, RDF.type, RDFS.Datatype).toList()) {
+      final Resource subject = declaration.getSubject();
+      if (remaining.contains(declaration)
+          && isAbsoluteIri(subject)
+          && !OwlDatatypeSupport.isDate(subject.getURI())
+          && (!OwlEntityDeclarations.isReservedVocabulary(subject.getURI())
+              || org.semanticweb.owlapi.vocab.OWL2Datatype.isBuiltIn(
+                  IRI.create(subject.getURI())))) {
+        addFunctionalMetadata(
+            axioms,
+            subject,
+            factory.getOWLDeclarationAxiom(factory.getOWLDatatype(IRI.create(subject.getURI()))));
+        remaining.remove(declaration);
+      }
+    }
+  }
+
+  private void individualMetadata(final Map<String, OntologyAxiom> axioms) {
+    final var factory = OWLManager.getOWLDataFactory();
+    for (final Resource subject :
+        model.listSubjectsWithProperty(RDF.type, OWL2.NamedIndividual).toList()) {
+      if (!subject.isURIResource() || declaresDefinition(subject)) {
+        continue;
+      }
+      final var iri = IRI.create(subject.getURI());
+      final boolean inbound =
+          model.listStatements(null, null, subject).toList().stream()
+              .anyMatch(
+                  statement ->
+                      !Set.of(OWL2.annotatedSource, OWL2.annotatedTarget)
+                          .contains(statement.getPredicate()));
+      if (!inbound && !usedAsAssertionSubject(subject)) {
+        addFunctionalMetadata(
+            axioms, subject, factory.getOWLDeclarationAxiom(factory.getOWLNamedIndividual(iri)));
+        remaining.remove(model.createStatement(subject, RDF.type, OWL2.NamedIndividual));
+      }
+    }
+  }
+
+  private void annotationAssertions(final Map<String, OntologyAxiom> axioms) {
+    final var factory = OWLManager.getOWLDataFactory();
+    for (final Statement statement : List.copyOf(remaining)) {
+      final var predicate = statement.getPredicate();
+      final var object = statement.getObject();
+      if (isAbsoluteIri(statement.getSubject())
+          && (object.isLiteral() || isAbsoluteIri(object))
+          && !OntologyRdfVocabulary.ANNOTATIONS.contains(predicate)
+          && (ANNOTATION_VOCABULARY.contains(predicate.getURI())
+              || model.contains(predicate, RDF.type, OWL2.AnnotationProperty))) {
+        final var assertion =
+            factory.getOWLAnnotationAssertionAxiom(
+                factory.getOWLAnnotationProperty(IRI.create(predicate.getURI())),
+                IRI.create(statement.getSubject().getURI()),
+                annotationValue(object));
+        addFunctionalMetadata(axioms, statement.getSubject(), assertion);
+        remaining.remove(statement);
+      }
+    }
+  }
+
+  private static OWLAnnotationValue annotationValue(final RDFNode object) {
+    if (object.isURIResource()) {
+      return IRI.create(object.asResource().getURI());
+    }
+    final var value = object.asLiteral();
+    final var factory = OWLManager.getOWLDataFactory();
+    return value.getLanguage().isEmpty()
+        ? factory.getOWLLiteral(
+            value.getLexicalForm(), factory.getOWLDatatype(IRI.create(value.getDatatypeURI())))
+        : factory.getOWLLiteral(value.getLexicalForm(), value.getLanguage());
+  }
+
+  private static void addFunctionalMetadata(
+      final Map<String, OntologyAxiom> axioms, final Resource subject, final OWLAxiom axiom) {
+    final String syntax = OwlSyntaxDocumentReader.canonicalSyntax(axiom);
+    axioms.put(
+        syntax,
+        new OntologyAxiom()
+            .withSubjectIri(URI.create(subject.getURI()))
+            .withAxiomType(OntologyAxiomType.OWL_AXIOM)
+            .withFunctionalSyntax(syntax));
+  }
+
+  private void sourceVersions(final Map<String, OntologyAxiom> axioms) {
+    final var predicate = OntologyRdfVocabulary.SOURCE_VERSION_IRI;
+    for (final Statement statement :
+        model.listStatements(null, predicate, (RDFNode) null).toList()) {
+      if (isAbsoluteIri(statement.getSubject()) && isAbsoluteIri(statement.getObject())) {
+        addSourceVersion(axioms, statement.getSubject().getURI(), statement.getResource().getURI());
+        remaining.remove(statement);
+      }
+    }
+    if (!nativeExport
+        && header != null
+        && header.iri() != null
+        && versionIri != null
+        && !versionIri.startsWith("urn:openmetadata:ontology-release:")) {
+      addSourceVersion(axioms, header.iri().toString(), versionIri);
+    }
+  }
+
+  private static void addSourceVersion(
+      final Map<String, OntologyAxiom> axioms, final String ontology, final String version) {
+    final String syntax =
+        "AnnotationAssertion(<"
+            + OntologyRdfVocabulary.SOURCE_VERSION_IRI.getURI()
+            + "> <"
+            + ontology
+            + "> <"
+            + version
+            + ">)";
+    axioms.put(
+        syntax,
+        new OntologyAxiom()
+            .withAxiomType(OntologyAxiomType.OWL_AXIOM)
+            .withSubjectIri(URI.create(ontology))
+            .withFunctionalSyntax(syntax));
   }
 
   private Map<String, OntologyPropertyKind> propertyKinds(final List<OntologyProperty> properties) {
@@ -702,8 +924,7 @@ final class NativeOntologyRdfReader {
         || (node.isURIResource()
             && (model.contains(node.asResource(), RDF.type, OWL2.Class)
                 || model.contains(node.asResource(), RDF.type, SKOS.Concept)
-                || OwlEntityDeclarations.vocabularyKind(node.asResource().getURI())
-                    == OwlEntityDeclarations.EntityKind.CLASS));
+                || OntologyClassHierarchy.isVocabularyClass(node.asResource().getURI())));
   }
 
   /**
@@ -832,7 +1053,9 @@ final class NativeOntologyRdfReader {
     return model.listStatements(subject, null, (RDFNode) null).toList().stream()
         .anyMatch(
             statement ->
-                !statement.getPredicate().equals(RDF.type) && !remaining.contains(statement));
+                (!statement.getPredicate().equals(RDF.type)
+                        || isClassExpression(statement.getObject()))
+                    && !remaining.contains(statement));
   }
 
   private List<Statement> takeAllStatements(final Resource subject, final Property predicate) {
@@ -927,7 +1150,10 @@ final class NativeOntologyRdfReader {
     final String skosText = text(subject, skosPredicate);
     final Statement rdfs = single(subject, rdfsPredicate);
     final String rdfsText = rdfs == null ? null : string(rdfs.getObject());
-    if (skosText != null && rdfsText != null && !skosText.equals(rdfsText)) {
+    if (skosText != null
+        && rdfsText != null
+        && !skosText.equals(rdfsText)
+        && !retainsText(subject, rdfsPredicate)) {
       ledger.skip(NativeOntologyImportSkipReason.EXTRA_VALUE, rdfs);
     }
     return skosText == null ? rdfsText : skosText;

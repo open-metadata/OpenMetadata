@@ -14,19 +14,20 @@
  * Create or update a governed OWL axiom.
  */
 export interface CreateOntologyAxiom {
-    axiomType:    AxiomType;
-    description:  string;
-    displayName:  string;
-    expressions?: OntologyExpression[];
-    literal?:     Literal;
-    name:         string;
-    ontology:     string;
-    owners?:      EntityReference[];
-    propertyIri?: string;
-    provenance:   Provenance;
-    provider?:    ProviderType;
-    subjectIri:   string;
-    targetIri?:   string;
+    axiomType:         AxiomType;
+    description:       string;
+    displayName:       string;
+    expressions?:      OntologyExpression[];
+    functionalSyntax?: string;
+    literal?:          Literal;
+    name:              string;
+    ontology:          string;
+    owners?:           EntityReference[];
+    propertyIri?:      string;
+    provenance:        Provenance;
+    provider?:         ProviderType;
+    subjectIri:        string;
+    targetIri?:        string;
 }
 
 export enum AxiomType {
@@ -35,6 +36,7 @@ export enum AxiomType {
     DisjointWith = "DISJOINT_WITH",
     EquivalentClass = "EQUIVALENT_CLASS",
     ObjectPropertyAssertion = "OBJECT_PROPERTY_ASSERTION",
+    OwlAxiom = "OWL_AXIOM",
     SubclassOf = "SUBCLASS_OF",
 }
 
@@ -71,8 +73,8 @@ export interface OntologyExpression {
      */
     literal?: Literal;
     /**
-     * Nested expressions for intersection and union expressions. Minimum operand counts are
-     * enforced per expression kind by the OWL profile guard.
+     * Nested expressions for intersection, union and unary complement expressions. Minimum
+     * operand counts are enforced per expression kind by the OWL profile guard.
      */
     operands?: OntologyExpression[];
     /**
@@ -86,6 +88,7 @@ export interface OntologyExpression {
  * Kind of recursive class expression.
  */
 export enum ExpressionKind {
+    Complement = "COMPLEMENT",
     Intersection = "INTERSECTION",
     NamedClass = "NAMED_CLASS",
     OneOf = "ONE_OF",

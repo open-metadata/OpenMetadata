@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -27,24 +28,28 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.teams.UserPreferences;
+import org.openmetadata.schema.api.teams.preferences.AiModeIntroVideoConfig;
+import org.openmetadata.schema.api.teams.preferences.AiModeIntroVideoPreference;
 import org.openmetadata.schema.api.teams.preferences.AppModePreference;
 import org.openmetadata.schema.api.teams.preferences.Config;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
+import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.network.HttpMethod;
 
 /**
  * IT tests for the lightweight {@code user_preferences} resource: {@code GET/PUT/DELETE
  * /v1/users/{userId}/preferences[/{type}]}, the self-or-admin auth rule, and user lifecycle cleanup
  * wired via {@code UserRepository#postDelete}. Each preference entry is a typed discriminated union
- * {@code {type, config}} - only {@code appMode} is wired end-to-end today.
+ * {@code {type, config}}: {@code appMode} and {@code aiModeIntroVideo}.
  */
 @Execution(ExecutionMode.CONCURRENT)
 public class UserPreferencesIT {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final String APP_MODE = "appMode";
+  private static final String AI_MODE_INTRO_VIDEO = "aiModeIntroVideo";
 
   @Test
   void getPreferences_default_returnsEmptyList() throws Exception {
@@ -210,6 +215,49 @@ public class UserPreferencesIT {
     }
   }
 
+  @Test
+  void putPreference_aiModeIntroVideo_persistsBesideAppMode() throws Exception {
+    User user = createUser("prefs-intro");
+    try {
+      OpenMetadataClient self = clientFor(user);
+      putAppMode(self, user.getId(), "ai");
+
+      UserPreferences putResponse = putAiModeIntroVideoSeen(self, user.getId());
+      assertEquals(Boolean.TRUE, introVideoSeen(putResponse));
+
+      UserPreferences fetched = getPreferences(self, user.getId());
+      assertEquals(Boolean.TRUE, introVideoSeen(fetched));
+      assertEquals("ai", appModeValue(fetched), "Another type's PUT must not touch appMode");
+      assertEquals(2, fetched.getPreferences().size());
+    } finally {
+      deleteUser(user);
+    }
+  }
+
+  @Test
+  void putPreference_aiModeIntroVideoWithAppModeConfig_returns400() throws Exception {
+    User user = createUser("prefs-intro-bad");
+    try {
+      OpenMetadataClient self = clientFor(user);
+      Map<String, Object> appModeShapedBody =
+          Map.of("type", AI_MODE_INTRO_VIDEO, "config", Map.of("value", "ai"));
+
+      assertThrows(
+          InvalidRequestException.class,
+          () ->
+              self.getHttpClient()
+                  .execute(
+                      HttpMethod.PUT,
+                      "/v1/users/" + user.getId() + "/preferences/" + AI_MODE_INTRO_VIDEO,
+                      appModeShapedBody,
+                      UserPreferences.class),
+          "The appMode config shape must not be accepted for aiModeIntroVideo");
+      assertNull(introVideoSeen(getPreferences(self, user.getId())));
+    } finally {
+      deleteUser(user);
+    }
+  }
+
   private static User createUser(String label) {
     String shortId = UUID.randomUUID().toString().substring(0, 8);
     String userName = "userprefs_" + label + "_" + shortId;
@@ -251,6 +299,21 @@ public class UserPreferencesIT {
             UserPreferences.class);
   }
 
+  private static UserPreferences putAiModeIntroVideoSeen(OpenMetadataClient client, UUID userId) {
+    AiModeIntroVideoPreference preference =
+        new AiModeIntroVideoPreference()
+            .withType(AiModeIntroVideoPreference.Type.AI_MODE_INTRO_VIDEO)
+            .withConfig(new AiModeIntroVideoConfig().withSeen(true));
+
+    return client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/users/" + userId + "/preferences/" + AI_MODE_INTRO_VIDEO,
+            preference,
+            UserPreferences.class);
+  }
+
   private static UserPreferences deletePreference(
       OpenMetadataClient client, UUID userId, String type) {
     return client
@@ -270,6 +333,17 @@ public class UserPreferencesIT {
         .findFirst()
         .map(entry -> (Map<?, ?>) entry.get("config"))
         .map(config -> (String) config.get("value"))
+        .orElse(null);
+  }
+
+  /** Pulls the {@code aiModeIntroVideo} entry's {@code config.seen} out of the preferences list. */
+  private static Boolean introVideoSeen(UserPreferences preferences) {
+    return preferences.getPreferences().stream()
+        .map(entry -> MAPPER.convertValue(entry, Map.class))
+        .filter(entry -> AI_MODE_INTRO_VIDEO.equals(entry.get("type")))
+        .findFirst()
+        .map(entry -> (Map<?, ?>) entry.get("config"))
+        .map(config -> (Boolean) config.get("seen"))
         .orElse(null);
   }
 }

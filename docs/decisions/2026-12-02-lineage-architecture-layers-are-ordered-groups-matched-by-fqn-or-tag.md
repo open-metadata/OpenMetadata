@@ -1,11 +1,13 @@
 # Lineage architecture layers are an ordered list of groups matched by FQN pattern or tag
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-02 (initial)
+- **Revisions:** v1 2026-12-02 (initial) · v2 2026-12-13 (names are unique ignoring case; the
+  settings editor rejects a layer with no pattern and no tag)
 - **Deciders:** muyanli
 - **Guard:** `architectureLayer.utils.test.ts` (first match in layer order wins, case-insensitive
   whole-FQN glob, tag match, unmatched nodes have no layer, backward and skipped edges); the schema
-  limits are enforced by `lineageSettings.json`
+  limits are enforced by `lineageSettings.json`; `architectureLayerEditor.utils.test.ts` (unique
+  names ignoring case, a pattern or a tag on every layer)
 - **Related:** #35872, #39598
 
 ## Context
@@ -18,9 +20,11 @@ carry no order, so they cannot tell a backward edge from a forward one.
 
 ## Decision
 - `lineageSettings` gets an optional `architectureLayers` array. Its order is the layer order, from
-  the first layer data enters to the last. Each layer has a unique `name`, an optional `color`
-  (`#rrggbb`), and `fqnPatterns`, `tags` or both. At most 10 layers, each with at most 20 patterns
-  and 20 tags: more would not fit on the canvas as bands and would be slow to match on large graphs.
+  the first layer data enters to the last. Each layer has a `name`, unique ignoring case as patterns
+  and tags are, an optional `color` (`#rrggbb`), and `fqnPatterns`, `tags` or both. The schema can
+  only require `name`, so the settings editor rejects a layer with neither patterns nor tags, which
+  would match nothing. At most 10 layers, each with at most 20 patterns and 20 tags: more would not
+  fit on the canvas as bands and would be slow to match on large graphs.
 - A pattern is a glob matched against a node's whole `fullyQualifiedName`, ignoring case. `*`
   matches any run of characters, dots included, and `?` matches one character. For example,
   `warehouse.analytics.bronze_*.*` matches every table in the schemas of `analytics` whose names

@@ -129,15 +129,16 @@ const IncidentManager = ({
     }
     updateFilters({ assignee: assignee?.name });
   };
-  const hasActiveFilters =
-    [
-      filters.testCaseFQN,
-      filters.assignee,
-      filters.testCaseResolutionStatusType,
-      filters.startTs,
-      filters.endTs,
-    ].some((value) => value !== undefined && value !== '') ||
-    filters.dateField === 'updatedAt';
+  const isListFiltered = [
+    filters.testCaseFQN,
+    filters.assignee,
+    filters.testCaseResolutionStatusType,
+    filters.startTs,
+    filters.endTs,
+  ].some((value) => value !== undefined && value !== '');
+  // The date field only picks the timestamp a range applies to: there is a
+  // choice to clear, but on its own it hides no incident.
+  const hasActiveFilters = isListFiltered || filters.dateField === 'updatedAt';
 
   // Keep the incident rows and filter band below the surrounding page-card surface.
   // ADR:2026-10-28-incident-tables-and-filters-use-the-muted-step
@@ -338,6 +339,7 @@ const IncidentManager = ({
         tableDetails={tableDetails}
         testCaseListData={testCaseListData}
         testCasePermissions={testCasePermissions}
+        onClearFilters={isListFiltered ? clearFilters : undefined}
       />
     </TableCard.Root>
   );

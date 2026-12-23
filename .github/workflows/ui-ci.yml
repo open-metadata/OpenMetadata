@@ -64,9 +64,12 @@ jobs:
         with:
           shard: ${{ matrix.shard }}/4
 
+  # Not in the merge queue: it would rerun the tests the pull request just ran.
+  # The full run on main every 6 hours catches what merging together breaks.
   browser:
     name: browser
     needs: lint
+    if: ${{ github.event_name != 'merge_group' }}
     permissions:
       contents: read
       # Downloads the impact map from earlier runs.

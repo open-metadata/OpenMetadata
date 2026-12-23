@@ -209,7 +209,8 @@ export const getDataQualityHealthRow = (
 
 export const getDataObservabilityHealthRow = (
   hasTests: boolean,
-  incidents: TestCaseResolutionStatus[]
+  incidents: TestCaseResolutionStatus[],
+  openIncidentCount?: number
 ): AssetHealthRow => {
   let row: AssetHealthRow;
 
@@ -221,11 +222,17 @@ export const getDataObservabilityHealthRow = (
       'message.not-configured'
     );
   } else {
+    // The incidents query filters to open statuses server-side, so `incidents` holds only
+    // open records; the `Resolved` filter below is defense in depth. `openIncidentCount`
+    // (paging.total) is the authoritative open count and is correct even when it exceeds
+    // the fetched page, so the badge count and tone are not capped by the page size. Without
+    // it, the page's own open records are the count, so open incidents never read as none.
     const unresolved = incidents.filter(
       (incident) =>
         incident.testCaseResolutionStatusType !==
         TestCaseResolutionStatusTypes.Resolved
     );
+    const openCount = openIncidentCount ?? unresolved.length;
     const latestTimestamp = incidents.reduce<number | undefined>(
       (latest, incident) =>
         !isNil(incident.timestamp) && incident.timestamp > (latest ?? 0)
@@ -243,7 +250,7 @@ export const getDataObservabilityHealthRow = (
           time: getShortRelativeTime(latestTimestamp),
         });
 
-    if (unresolved.length === 0) {
+    if (openCount === 0) {
       row = buildStatusRow(
         AssetHealthCategory.DataObservability,
         AssetHealthTone.Success,
@@ -255,7 +262,7 @@ export const getDataObservabilityHealthRow = (
         category: AssetHealthCategory.DataObservability,
         tone: hasHighSeverity ? AssetHealthTone.Error : AssetHealthTone.Warning,
         subtitle,
-        badgeLabel: t('message.count-anomaly', { count: unresolved.length }),
+        badgeLabel: t('message.count-anomaly', { count: openCount }),
       });
     }
   }
@@ -269,12 +276,20 @@ export const getContractHealthRow = (
   const status = contract?.latestResult?.status;
   let row: AssetHealthRow;
 
-  if (isNil(status)) {
+  if (isNil(contract)) {
     row = buildSetupRow(
       AssetHealthCategory.Contract,
       AssetHealthCTAType.CreateContract,
       'label.create',
       'message.no-contract'
+    );
+  } else if (isNil(status)) {
+    // An inherited or new contract exists but has not been executed yet.
+    row = buildStatusRow(
+      AssetHealthCategory.Contract,
+      AssetHealthTone.Neutral,
+      'label.not-run-yet',
+      ''
     );
   } else {
     const presentation =
@@ -319,6 +334,9 @@ export const getAssetHealthHeader = (
 
   if (configured.length === 0) {
     header = { tone: AssetHealthTone.Neutral, labelKey: 'label.not-set-up' };
+  } else if (configured.every((row) => row.tone === AssetHealthTone.Neutral)) {
+    // Set up but never run, e.g. an inherited contract: nothing has passed yet.
+    header = { tone: AssetHealthTone.Neutral, labelKey: 'label.not-run-yet' };
   } else if (errorCount >= 2) {
     header = { tone: AssetHealthTone.Error, labelKey: 'label.critical' };
   } else if (errorCount === 1) {

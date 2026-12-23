@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
-import { migratedTo } from '../../constant/migration';
 import { FollowSupportedServices } from '../../constant/service';
 import { DatabaseClass } from '../../support/entity/DatabaseClass';
 import { DatabaseSchemaClass } from '../../support/entity/DatabaseSchemaClass';
@@ -47,36 +46,6 @@ const entities = {
   'Database Schema': DatabaseSchemaClass,
   'Drive Service': DriveServiceClass,
 } as const;
-
-const BROWSER_TESTS =
-  'src/test/browser/entity-matrix/ServiceEntity.*.browser.test.tsx';
-
-/**
- * Where each delete's server half is asserted: soft delete, then restore (the
- * hard delete is BaseEntityIT#delete_entityAsAdmin_hardDelete_200, inherited
- * by each). Database and Database Schema delete through the async endpoint as
- * the UI does, via BaseEntityIT#delete_async_soft_delete (hard delete:
- * delete_async_with_recursive_hardDelete). Database Service stays unmarked as
- * the real-server delete flow.
- */
-const DELETE_ITS: Record<string, string> = {
-  'Api Service': 'APIServiceResourceIT#test_apiServiceSoftDeleteRestore',
-  'Dashboard Service':
-    'DashboardServiceResourceIT#test_dashboardServiceSoftDeleteRestore',
-  'Messaging Service':
-    'MessagingServiceResourceIT#test_messagingServiceSoftDeleteRestore',
-  'Mlmodel Service':
-    'MlModelServiceResourceIT#test_mlModelServiceSoftDeleteRestore',
-  'Pipeline Service':
-    'PipelineServiceResourceIT#test_pipelineServiceSoftDeleteRestore',
-  'Search Index Service':
-    'SearchServiceResourceIT#test_searchServiceSoftDeleteRestore',
-  'Storage Service':
-    'StorageServiceResourceIT#test_storageServiceSoftDeleteRestore',
-  'Drive Service': 'DriveServiceResourceIT#test_driveServiceSoftDeleteRestore',
-  Database: 'DatabaseResourceIT#delete_async_soft_delete',
-  'Database Schema': 'DatabaseSchemaResourceIT#delete_async_soft_delete',
-};
 
 const adminUser = new UserClass();
 
@@ -120,7 +89,10 @@ Object.entries(
     });
 
     // Not migrated: it also checks the home page's followed-entities widget,
-    // which reads the search index.
+    // which reads the search index. Its UI half is in
+    // src/test/browser/entity-matrix/ServiceFollowWidget.browser.test.tsx; the
+    // server half (a follow reaching the search document) has no Java IT for
+    // these types: EntityPageSearchIT's follow test covers data assets only.
     if (FollowSupportedServices.includes(entity.endpoint)) {
       /**
        * Tests follow and unfollow actions
@@ -148,12 +120,7 @@ Object.entries(
    * Tests service deletion
    * @description Soft deletes the service and then hard deletes it to remove it permanently
    */
-  // Unmarked for Database Service (the genuine flow).
-  const deleteMarker = DELETE_ITS[key]
-    ? migratedTo.split(BROWSER_TESTS, DELETE_ITS[key])
-    : {};
-
-  test(`Delete ${key}`, deleteMarker, async ({ page }) => {
+  test(`Delete ${key}`, async ({ page }) => {
     // increase timeout as it using single test for multiple steps
     test.slow(true);
 
