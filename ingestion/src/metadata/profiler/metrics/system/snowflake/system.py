@@ -222,12 +222,14 @@ class SnowflakeTableResovler:
 
         """
         search_paths = []
-        if context_schema and self.table_exists(context_database, context_schema, table_name):
-            search_paths += ".".join([context_database, context_schema, table_name])
-            return context_database, context_schema, table_name
-        if context_schema != PUBLIC_SCHEMA and self.table_exists(context_database, PUBLIC_SCHEMA, table_name):
-            search_paths += ".".join([context_database, PUBLIC_SCHEMA, table_name])
-            return context_database, PUBLIC_SCHEMA, table_name
+        if context_schema:
+            search_paths.append(".".join([context_database, context_schema, table_name]))
+            if self.table_exists(context_database, context_schema, table_name):
+                return context_database, context_schema, table_name
+        if context_schema != PUBLIC_SCHEMA:
+            search_paths.append(".".join([context_database, PUBLIC_SCHEMA, table_name]))
+            if self.table_exists(context_database, PUBLIC_SCHEMA, table_name):
+                return context_database, PUBLIC_SCHEMA, table_name
         raise RuntimeError(
             "Could not find the table {search_paths}.".format(  # pylint: disable=consider-using-f-string
                 search_paths=" OR ".join(map(lambda x: f"[{x}]", search_paths))  # noqa: C417

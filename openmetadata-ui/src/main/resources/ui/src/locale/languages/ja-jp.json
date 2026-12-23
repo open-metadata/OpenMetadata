@@ -7214,6 +7214,7 @@
     "select-glossary-to-import-export": "インポートまたはエクスポートする用語集を選択してください。",
     "select-interval-type": "間隔のタイプを選択してください",
     "select-interval-unit": "間隔の単位を選択してください",
+    "select-only-one-domain": "ドメインは 1 つだけ選択してください。",
     "select-schema-object-to-import": "このコントラクトからインポートするスキーマ オブジェクトを選択してください",
     "select-target-glossary-to-import": "インポート先の用語集を上から選択してください。",
     "select-team": "チームの種別を選択してください",

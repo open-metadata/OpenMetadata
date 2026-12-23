@@ -7214,6 +7214,7 @@
     "select-glossary-to-import-export": "Выберите глоссарий для импорта или экспорта.",
     "select-interval-type": "Выберите тип интервала",
     "select-interval-unit": "Выберите единицу интервала",
+    "select-only-one-domain": "Выберите только один домен.",
     "select-schema-object-to-import": "Выберите, какой объект схемы импортировать из этого контракта.",
     "select-target-glossary-to-import": "Выберите выше целевой глоссарий для импорта.",
     "select-team": "Выберите тип команды",

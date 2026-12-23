@@ -104,7 +104,7 @@ class TestMySQLMedianSQL:
         ("dimension_args", "expected_filter"),
         [
             ((), "FROM `Signal` WHERE value IS NOT NULL"),
-            (("customer_id",), "WHERE median_inner.customer_id = `Signal`.customer_id AND value IS NOT NULL"),
+            (("customer_id",), "WHERE median_inner.`customer_id` = `Signal`.`customer_id` AND value IS NOT NULL"),
         ],
     )
     def test_percentile_excludes_nulls_before_ranking(self, mysql_engine, percentile, dimension_args, expected_filter):

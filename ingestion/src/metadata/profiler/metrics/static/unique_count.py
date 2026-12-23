@@ -107,14 +107,12 @@ class UniqueCount(QueryMetric):
     def update_accumulator(counter: Counter, df: "pd.DataFrame", column):
         """Computes one DataFrame chunk and updates the accumulator"""
         values = df[column.name].dropna().to_list()
-        try:
-            counter.update(values)
-        except TypeError as err:
-            if isinstance(values, list):
-                for value in values:
-                    counter.update([json.dumps(value)])
-            else:
-                raise err  # noqa: TRY201
+        for value in values:
+            try:
+                counter[value] += 1
+            except TypeError:
+                # Keep serialized composite values distinct from scalar strings.
+                counter[(type(value), json.dumps(value))] += 1
         return counter
 
     @staticmethod

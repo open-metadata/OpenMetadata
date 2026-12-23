@@ -7214,6 +7214,7 @@
     "select-glossary-to-import-export": "اختر مسردًا للاستيراد أو التصدير.",
     "select-interval-type": "حدد نوع الفاصل الزمني",
     "select-interval-unit": "حدد وحدة الفاصل الزمني",
+    "select-only-one-domain": "حدد مجالاً واحداً فقط.",
     "select-schema-object-to-import": "حدد كائن المخطط الذي تريد استيراده من هذا العقد",
     "select-target-glossary-to-import": "حدد مسرد مصطلحات مستهدفًا في الأعلى للاستيراد إليه.",
     "select-team": "الرجاء تحديد نوع الفريق",

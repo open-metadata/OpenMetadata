@@ -7214,6 +7214,7 @@
     "select-glossary-to-import-export": "เลือกอภิธานศัพท์เพื่อนำเข้าหรือส่งออก",
     "select-interval-type": "เลือกประเภทช่วงเวลา",
     "select-interval-unit": "เลือกหน่วยช่วงเวลา",
+    "select-only-one-domain": "เลือกเพียงหนึ่งโดเมน",
     "select-schema-object-to-import": "เลือกออบเจ็กต์สคีมาที่จะนำเข้าจากสัญญานี้",
     "select-target-glossary-to-import": "เลือกสารานุกรมปลายทางด้านบนเพื่อนำเข้า",
     "select-team": "โปรดเลือกประเภททีม",
