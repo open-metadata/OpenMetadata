@@ -12,12 +12,12 @@
  */
 
 import {
-  Badge,
-  Box,
-  Button,
-  Dropdown,
-  PageLayout,
-  PaginationCardWithControls,
+    Badge,
+    Box,
+    Button,
+    Dropdown,
+    PageLayout,
+    PaginationCardWithControls
 } from '@openmetadata/ui-core-components';
 import { ChevronDown, CpuChip01 } from '@openmetadata/ui-core-components/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -34,22 +34,23 @@ import Searchbar from '../../../components/common/SearchBarComponent/SearchBar.c
 import RegistryAssetForm from '../../../components/governance/ai-registry/RegistryAssetForm';
 import { ROUTES } from '../../../constants/constants';
 import { useRegistryCreateTypes } from '../../../hooks/governance/useRegistryCreateTypes';
+import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useDomainStore } from '../../../hooks/useDomainStore';
 import type { RegistryAssetType } from '../../../rest/aiRegistryAPI';
 import { getAIRegistryDetailPath } from '../../../utils/RouterUtils';
 import RegistryFilterBar from './RegistryFilterBar';
 import {
-  REGISTRY_ADD_OPTIONS,
-  REGISTRY_PAGE_SIZE,
-  REGISTRY_TYPE_STYLES,
+    REGISTRY_ADD_OPTIONS,
+    REGISTRY_PAGE_SIZE,
+    REGISTRY_TYPE_STYLES
 } from './RegistryPresentation.constants';
 import RegistryResults from './RegistryResults';
 
 import {
-  readRegistryFilters,
-  registryPageNumber,
-  registrySort,
-  registryView,
+    readRegistryFilters,
+    registryPageNumber,
+    registrySort,
+    registryView
 } from './RegistryBrowse.utils';
 import { fetchRegistryPage } from './RegistrySearch.utils';
 
@@ -57,6 +58,7 @@ export default function AIRegistryPage() {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const isAiMode = useIsAiMode();
   const queryClient = useQueryClient();
   const activeDomain = useDomainStore((state) => state.activeDomain);
   const createTypes = useRegistryCreateTypes();
@@ -234,7 +236,7 @@ export default function AIRegistryPage() {
         className="tw:mb-2"
         subtitle={t('message.ai-registry-subtitle')}
         title={title}
-        variant="gradient"
+        variant={isAiMode ? 'gradient' : 'flat'}
       />
       <PageLayout.Content>
         <Box className="tw:min-h-full" direction="col">
