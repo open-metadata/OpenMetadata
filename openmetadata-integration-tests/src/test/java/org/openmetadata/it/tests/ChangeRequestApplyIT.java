@@ -451,8 +451,8 @@ class ChangeRequestApplyIT extends BaseWorkflowDefinitionIT {
     admin.dataProducts().inputPorts(product.getId()).add(portsOf(table));
     admin.dataProducts().outputPorts(product.getId()).add(portsOf(table));
     JsonNode request = onlyChangeRequest(admin, product.getId());
-    Task task =
-        awaitOpenApprovalTaskAssignedTo(admin, product.getFullyQualifiedName(), user1().id());
+    // The second port revises the request, and the review of that revision replaces the first one.
+    Task task = awaitReviewTaskOfRevision(admin, request.get("id").asText(), 2);
 
     OpenMetadataException refused =
         assertThrows(OpenMetadataException.class, () -> approveAs(user1().client(), task));
