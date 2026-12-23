@@ -304,9 +304,11 @@ public class GlossaryTermRelationEdgeIT {
       assertEquals(200, unprocess.statusCode(), unprocess.body());
       assertEquals(EntityStatus.UNPROCESSED, findEdge(b, a.getId(), type).getStatus());
       // An update carrying the relation id but omitting status and provenance keeps
-      // the stored values instead of resetting them to the prepare-time defaults.
+      // the stored values instead of resetting them to the prepare-time defaults. It is
+      // sent by another user so it is not merged into the earlier same-session edits.
+      OpenMetadataClient otherUser = SdkClients.botClient();
       GlossaryTerm fetched =
-          client.glossaryTerms().getByName(b.getFullyQualifiedName(), "relatedTerms");
+          otherUser.glossaryTerms().getByName(b.getFullyQualifiedName(), "relatedTerms");
       fetched.getRelatedTerms().stream()
           .filter(relation -> a.getId().equals(relation.getTerm().getId()))
           .forEach(
@@ -314,7 +316,7 @@ public class GlossaryTermRelationEdgeIT {
                 relation.setStatus(null);
                 relation.setProvenance(null);
               });
-      client.glossaryTerms().update(b.getId().toString(), fetched);
+      otherUser.glossaryTerms().update(b.getId().toString(), fetched);
       TermRelation kept = findEdge(b, a.getId(), type);
       assertEquals(EntityStatus.UNPROCESSED, kept.getStatus());
       assertEquals(RelationProvenance.IMPORTED, kept.getProvenance());
@@ -328,7 +330,7 @@ public class GlossaryTermRelationEdgeIT {
       // Same omitted-field update after approval: APPROVED must also survive, where
       // the prepare-time default would reset it to UNPROCESSED.
       GlossaryTerm refetched =
-          client.glossaryTerms().getByName(b.getFullyQualifiedName(), "relatedTerms");
+          otherUser.glossaryTerms().getByName(b.getFullyQualifiedName(), "relatedTerms");
       refetched.getRelatedTerms().stream()
           .filter(relation -> a.getId().equals(relation.getTerm().getId()))
           .forEach(
@@ -336,7 +338,7 @@ public class GlossaryTermRelationEdgeIT {
                 relation.setStatus(null);
                 relation.setProvenance(null);
               });
-      client.glossaryTerms().update(b.getId().toString(), refetched);
+      otherUser.glossaryTerms().update(b.getId().toString(), refetched);
       TermRelation keptApproved = findEdge(b, a.getId(), type);
       assertEquals(EntityStatus.APPROVED, keptApproved.getStatus());
       assertEquals(RelationProvenance.IMPORTED, keptApproved.getProvenance());

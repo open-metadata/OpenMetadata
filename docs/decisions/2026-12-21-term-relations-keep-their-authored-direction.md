@@ -82,4 +82,7 @@ as incoming needs a direction on `TermRelation` and is left to a follow-up. Onto
 Explorer's default Model view has the same limit: it draws edges from each term's
 `relatedTerms`, so for a type without an inverse the arrow can start at whichever term loads
 first and point backwards. Fixing that view needs the same direction on `TermRelation` and is
-left to the same follow-up; this change does not claim to fix it.
+left to the same follow-up; this change does not claim to fix it. When a PATCH is merged into
+the same user's earlier edit of that term, the merge first rewinds the term to its pre-session
+version, which deletes relation rows that version did not list and re-authors them from the
+editing term; that path can still reverse such a relation and is left to a follow-up.
