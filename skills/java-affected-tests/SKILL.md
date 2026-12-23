@@ -20,6 +20,7 @@ full verification must happen before merge. Match execution to the requested out
 
 - Implementation, commit/push and PR creation: `--scope focused`. Run changed test classes,
   convention-named unit tests, and explicit relevant `--add-it`/`--add-unit` choices with a reason.
+  When you edit an IT, it adds the ITs named most like it (about 5 minutes at most).
   No runnable focused check when broader coverage exists is an error: select a regression.
 - Merge readiness: `--scope full` (the backward-compatible CLI default). Run every selected check.
 - Reuse valid results across skills. Broader checks deferred by a focused run are not passed.
@@ -62,6 +63,8 @@ scope permits silently deleting selected tests. Add relevant regression checks w
 reason. Before you run, look at what the change does,
 and add tests when it:
 
+- makes you edit an existing IT because the behaviour changed: search the IT tree for other tests
+  that rely on the old behaviour (the same endpoint, message, field or fixture) and add them;
 - changes what other entities see on delete, restore, rename or move (cascades, cleanup, orphans);
 - changes a field or response that search documents, lineage, change events or alerts read;
 - changes a permission, policy or validation check other endpoints also call;

@@ -1,7 +1,7 @@
 # Agent work stops at the requested outcome and shares verification evidence
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-05 (initial)
+- **Revisions:** v1 2026-11-05 (initial) · v2 2026-12-23 (focused Java scope adds the ITs named like an edited one)
 - **Deciders:** Teddy Crepineau
 - **Guard:** `.github/scripts/test_plan_local_java_tests.py`; reviewer for completion boundaries
 - **Related:** https://github.com/open-metadata/OpenMetadata/pull/36690/changes/56c02323489b509bff47761f799932e54ab206a3
@@ -38,3 +38,21 @@ ADR:2026-10-16-prs-self-review-against-shared-review-bar.
 Measure completion time, model calls, cached/uncached input and output per comparable completed
 request, redundant checks and later verification failures. No fixed verification-time percentage
 is prescribed: expensive verification can be justified by the change.
+
+## Amendment
+
+**2026-12-23, focused Java runs add the ITs named like an edited one.** A focused run executed only
+the ITs a PR edited. A PR that changes behaviour often updates the IT it knows about and breaks a
+similar one it does not, and that one failed only after the merge
+(https://github.com/open-metadata/OpenMetadata/pull/40780).
+
+- When a PR edits an IT, focused scope also selects the ITs whose names share the most telling words
+  with it, closest first, up to about 5 minutes of extra run time. The timings come from
+  `.github/java-tests/it-timings.json`.
+- They join a Maven step the edited ITs already need, so no extra server starts, and a PR that edits
+  no IT gets none. The plan prints how many it added and how many it left to `--scope full`.
+- This stays a sample. It does not see effects between unrelated names, the merge queue remains the
+  gate, and a focused pass still never means merge ready.
+
+Rules built on shared helpers, on the impact map's reasons and on production class names were
+replayed on the same past breaks. None caught clearly more for the same time.

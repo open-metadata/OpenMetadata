@@ -28,6 +28,7 @@ import argparse
 import fnmatch
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -76,6 +77,18 @@ UNIT_TEST_CLASS = re.compile(r"^(Test\w+|\w+Test|\w+Tests|\w+TestCase)$")
 IT_CLASS = re.compile(r"^\w+(IT|Test)$")
 CONVENTION_SUFFIXES = ("Repository", "Resource", "Mapper", "Index")
 MIN_STEM_LENGTH = 3
+IT_TIMINGS = ".github/java-tests/it-timings.json"
+# A PR that edits one IT for a new behaviour tends to break the ITs named like it, so a focused run
+# adds the closest names (ADR:2026-11-05-agent-work-stops-at-the-requested-outcome).
+# The cap is estimated extra run time; replaying past breaks, a longer one caught few more.
+NEIGHBOUR_REASON = "named like an edited IT"
+NEIGHBOUR_CAP_SECONDS = 5 * 60
+# One class runs on one worker, so a long class would use up the cap however many workers there are.
+NEIGHBOUR_MAX_CLASS_SECONDS = 3 * 60
+UNTIMED_IT_SECONDS = 20.0
+# `integrationTests.parallelism` in openmetadata-integration-tests/pom.xml.
+LOCAL_IT_WORKERS = 4
+NAME_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z][a-z0-9]*")
 WORD = re.compile(r"[A-Za-z_]\w*")
 COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
 IMPORT_OR_PACKAGE = re.compile(r"^(?:import|package)\s[^;]*;", re.MULTILINE)
@@ -164,6 +177,8 @@ class Plan:
     # Engines the changed code (anything but a test class) runs on; smoke runs on each.
     smoke_engines: set[str] = field(default_factory=set)
     smoke_on_default_engine: bool = False
+    # Similarly named ITs a focused run skipped because of the time cap or their Maven step.
+    neighbours_left_out: int = 0
     commands: list[Command] = field(default_factory=list)
 
     def has_tests(self) -> bool:
@@ -200,6 +215,7 @@ class Plan:
                 for reason, files in sorted(self.full_suite.items())
             },
             "notRunLocally": dict(sorted(self.not_run_locally.items())),
+            "neighboursLeftOut": self.neighbours_left_out,
             "unmappedFiles": self.unmapped_files,
             "untestedClasses": self.untested_classes,
             "triggers": {
@@ -224,6 +240,14 @@ def matches(path: str, patterns: list[str]) -> bool:
 
 def simple_name(path: str) -> str:
     return path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+
+
+def name_words(it_name: str) -> set[str]:
+    """The words of an IT's name that say what it is about: AlertStateIT -> Alert, State."""
+    stem = re.sub(r"(IT|Test)$", "", it_name)
+    for suffix in CONVENTION_SUFFIXES:
+        stem = stem.removesuffix(suffix)
+    return set(NAME_WORD.findall(stem))
 
 
 def class_fqn(path: str) -> str | None:
@@ -924,6 +948,7 @@ class Planner:
                     for candidate in (f"{name}Test", f"{name}Tests"):
                         if candidate in classes:
                             self._add_unit(focused, owner, candidate, f"tests {name}")
+        focused.neighbours_left_out = self._add_neighbours(focused)
         self._add_author_choices(focused, add_its, add_units, add_areas, reason)
         self._drop_unrunnable(focused)
         focused.commands = self._commands(focused)
@@ -936,6 +961,78 @@ class Planner:
                 "Focused scope found no runnable tests; select --add-it or --add-unit with --reason, or use --scope full."
             )
         return focused
+
+    def _add_neighbours(self, plan: Plan) -> int:
+        """Adds the ITs named most like the edited ones, up to the time cap, and returns how many
+        it left out. They join a Maven step the edited ITs already pay the server start for."""
+        edited = {
+            relative: self._run_engines(relative, selection)
+            for relative, selection in plan.integration_tests.items()
+        }
+        steps = {(self.lane_for(r), tuple(engines)) for r, engines in edited.items()}
+        ranked = self._ranked_by_name(set(edited))
+        spent = 0.0
+        added = 0
+        for relative in ranked:
+            engines = self._run_engines(relative, Selection(wants_default=True))
+            seconds = self._it_wall_seconds(relative)
+            if (
+                (self.lane_for(relative), tuple(engines)) in steps
+                and self._it_class_seconds(relative) <= NEIGHBOUR_MAX_CLASS_SECONDS
+                and spent + seconds <= NEIGHBOUR_CAP_SECONDS
+            ):
+                self._add_it(plan, relative, NEIGHBOUR_REASON, set())
+                spent += seconds
+                added += 1
+        if added:
+            plan.triggers[NEIGHBOUR_REASON] = {
+                self.repo.it_classes[relative] for relative in edited
+            }
+        return len(ranked) - added
+
+    def _ranked_by_name(self, edited: set[str]) -> list[str]:
+        """The merge-queue ITs that share a word with an edited IT's name, closest first. A word
+        weighs more the fewer ITs have it, so `Propagation` counts for more than `Table`."""
+        words = {
+            relative: name_words(self.repo.it_classes[relative])
+            for relative in self._lane_its() | edited
+        }
+        uses = Counter(word for found in words.values() for word in found)
+        scores = {
+            relative: max(
+                (
+                    sum(math.log(len(words) / uses[w]) for w in found & words[other])
+                    for other in edited
+                ),
+                default=0.0,
+            )
+            for relative, found in words.items()
+            if relative not in edited
+        }
+        return sorted(
+            (relative for relative, score in scores.items() if score > 0),
+            key=lambda relative: (-scores[relative], relative),
+        )
+
+    @cached_property
+    def it_seconds(self) -> dict[str, float]:
+        """Seconds each IT class takes in CI; empty when the checkout has no timings file."""
+        path = self.repo.root / IT_TIMINGS
+        return (
+            json.loads(path.read_text(encoding="utf-8")).get("classes", {})
+            if path.exists()
+            else {}
+        )
+
+    def _it_class_seconds(self, relative: str) -> float:
+        fqn = relative.removesuffix(".java").replace("/", ".")
+        return self.it_seconds.get(fqn, UNTIMED_IT_SECONDS)
+
+    def _it_wall_seconds(self, relative: str) -> float:
+        """What the class adds to a local run: only the default lane runs classes side by side."""
+        lane = self.lane_for(relative)
+        workers = 1 if self.repo.lanes.get(lane) else LOCAL_IT_WORKERS
+        return self._it_class_seconds(relative) / workers
 
     def _add_author_choices(
         self,
@@ -1909,6 +2006,15 @@ def print_plan(plan: Plan, planner: Planner) -> None:
             "Scope: focused; merge readiness is not established. Use --scope full for broader coverage."
         )
         print(f"Broader steps deferred: {len(plan.deferred_commands)}")
+        neighbours = sum(
+            NEIGHBOUR_REASON in selection.reasons
+            for selection in plan.integration_tests.values()
+        )
+        if neighbours or plan.neighbours_left_out:
+            print(
+                f"ITs named like the edited ones: {neighbours} added, "
+                f"{plan.neighbours_left_out} more left to --scope full"
+            )
     if not plan.has_tests():
         print(
             "\nNo impacted Java test runs locally."
@@ -3057,7 +3163,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--scope",
         choices=("full", "focused"),
         default="full",
-        help="Full preserves all impacted checks; focused runs changed tests, convention unit tests and explicit --add-* choices, reporting broader checks as deferred",
+        help="Full preserves all impacted checks; focused runs changed tests, the ITs named most like a changed IT, convention unit tests and explicit --add-* choices, reporting broader checks as deferred",
     )
     parser.add_argument(
         "--publish-results",

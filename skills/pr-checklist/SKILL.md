@@ -115,7 +115,7 @@ Run the relevant commands and capture output. Don't fabricate coverage numbers â
 integration tests run **only in the merge queue**, and JavaUIIT/search-it run nightly. Use the
 `java-affected-tests` skill to select focused checks and report broader coverage separately:
 ```bash
-make java_affected ARGS="--scope focused"     # changed tests + convention tests; add relevant regressions with a reason
+make java_affected ARGS="--scope focused"     # changed tests, similarly named ITs, convention tests; add relevant regressions with a reason
 make java_affected_run ARGS="--scope focused" # run once, unless valid evidence already exists
 make java_affected ARGS="--publish-results"   # publish saved evidence without executing tests
 # For a task requesting merge readiness, run --scope full instead.

@@ -970,7 +970,12 @@ def test_focused_search_fix_keeps_regression_and_defers_broad_coverage() -> None
     ]
     plan = planner.plan(changed, scope="focused")
 
-    assert set(its(plan)) == {"TestCaseSoftDeleteSearchIT"}
+    chosen = {
+        REPO.it_classes[path]: sel.reasons
+        for path, sel in plan.integration_tests.items()
+    }
+    assert chosen.pop("TestCaseSoftDeleteSearchIT") == {"changed"}
+    assert set().union(*chosen.values()) <= {PLANNER.NEIGHBOUR_REASON}
     assert not plan.full_unit_modules
     assert plan.deferred_commands
     full = planner.plan(changed)
@@ -979,6 +984,97 @@ def test_focused_search_fix_keeps_regression_and_defers_broad_coverage() -> None
     summary = PLANNER.render_block(plan, [], "abc", "origin/main", False)
     assert "focused" in summary
     assert "merge readiness is not established" in summary
+
+
+def neighbours(plan) -> set[str]:
+    return {
+        REPO.it_classes[path]
+        for path, sel in plan.integration_tests.items()
+        if PLANNER.NEIGHBOUR_REASON in sel.reasons
+    }
+
+
+def test_focused_scope_runs_the_its_named_like_an_edited_one() -> None:
+    planner = PLANNER.Planner(REPO, IMPACT_MAP)
+    edited = "InheritedFieldPropagationConflictIT"
+
+    plan = planner.plan([f"{IT_TESTS}/{edited}.java"], scope="focused")
+
+    assert "NearestInheritedDatabaseValuePropagationIT" in neighbours(plan)
+    assert edited not in neighbours(plan)
+    assert plan.triggers[PLANNER.NEIGHBOUR_REASON] == {edited}
+
+
+def test_focused_neighbours_never_start_another_server() -> None:
+    planner = PLANNER.Planner(REPO, IMPACT_MAP)
+    # The closest name to this one, ...RecoveryIT, runs in another lane on another engine.
+    plan = planner.plan(
+        [f"{IT_TESTS}/InheritedFieldPropagationConflictIT.java"], scope="focused"
+    )
+
+    assert "InheritedFieldPropagationRecoveryIT" not in neighbours(plan)
+    assert len(it_commands(plan)) == 1
+
+
+def test_focused_neighbours_need_an_edited_it() -> None:
+    planner = PLANNER.Planner(REPO, IMPACT_MAP)
+
+    plan = planner.plan([f"{SERVICE}/search/SearchRepository.java"], scope="focused")
+
+    assert neighbours(plan) == set()
+
+
+def test_full_scope_adds_no_neighbours() -> None:
+    _, plan = plan_for(f"{IT_TESTS}/InheritedFieldPropagationRecoveryIT.java")
+
+    assert neighbours(plan) == set()
+
+
+@pytest.mark.parametrize("relative", sorted(REPO.it_classes)[::60])
+def test_focused_neighbours_stay_in_the_cap_and_in_the_edited_its_step(
+    relative: str,
+) -> None:
+    planner = PLANNER.Planner(REPO, IMPACT_MAP)
+    path = f"{REPO.it_root}/{relative}"
+    edited = PLANNER.Plan(changed_files=[path])
+    planner._add_it(edited, relative, "changed", planner._engines_for(path))
+
+    broader = planner._add_neighbours(edited)
+    planner._drop_unrunnable(edited)
+
+    added = {
+        r
+        for r, sel in edited.integration_tests.items()
+        if PLANNER.NEIGHBOUR_REASON in sel.reasons
+    }
+    assert sum(planner._it_wall_seconds(r) for r in added) <= (
+        PLANNER.NEIGHBOUR_CAP_SECONDS
+    )
+    steps = {
+        (planner.lane_for(r), tuple(sel.run_engines))
+        for r, sel in edited.integration_tests.items()
+    }
+    assert len(steps) <= 1
+    assert broader >= 0
+
+
+def test_the_plan_says_what_the_neighbour_cap_left_out(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    planner = PLANNER.Planner(REPO, IMPACT_MAP)
+    plan = planner.plan([f"{IT_TESTS}/TableResourceIT.java"], scope="focused")
+
+    PLANNER.print_plan(plan, planner)
+
+    assert plan.neighbours_left_out > 0
+    assert f"{plan.neighbours_left_out} more" in capsys.readouterr().out
+
+
+def test_an_it_without_a_recorded_time_still_counts_against_the_cap() -> None:
+    planner = PLANNER.Planner(REPO, IMPACT_MAP)
+    planner.it_seconds = {}
+
+    assert planner._it_wall_seconds(RESILIENCE_IT) > 0
 
 
 def test_focused_scope_requires_a_test_when_broad_coverage_exists() -> None:
