@@ -289,58 +289,68 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       const storedApp = await (
         await apiContext.get('/api/v1/apps/name/SearchIndexingApplication')
       ).json();
-      const zoneSet = await apiContext.patch(
-        '/api/v1/apps/name/SearchIndexingApplication',
-        {
+      const originalZone: string | undefined = storedApp.appSchedule?.timezone;
+      const setZone = (zone?: string) =>
+        apiContext.patch('/api/v1/apps/name/SearchIndexingApplication', {
           data: [
-            {
-              op: storedApp.appSchedule?.timezone ? 'replace' : 'add',
-              path: '/appSchedule/timezone',
-              value: 'Asia/Kolkata',
-            },
+            zone
+              ? { op: 'add', path: '/appSchedule/timezone', value: zone }
+              : { op: 'remove', path: '/appSchedule/timezone' },
           ],
           headers: { 'Content-Type': 'application/json-patch+json' },
-        }
-      );
-      await afterAction();
+        });
+
+      const zoneSet = await setZone('Asia/Kolkata');
 
       expect(zoneSet.ok()).toBe(true);
 
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await expect(page.getByTestId('cron-string')).toHaveText(
-        /\(UTC\+05:30\)$/
-      );
+      // The app is shared by the whole server: put its zone back however the
+      // step ends.
+      try {
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await expect(page.getByTestId('cron-string')).toHaveText(
+          /\(UTC\+05:30\)$/
+        );
 
-      await page.click('[data-testid="edit-button"]');
-      await selectScheduleType(page);
+        await page.click('[data-testid="edit-button"]');
+        await selectScheduleType(page);
 
-      await expect(page.getByTestId('timezone-select')).toHaveCount(0);
-      await expect(
-        page
+        await expect(page.getByTestId('timezone-select')).toHaveCount(0);
+        await expect(
+          page
+            .getByTestId('update-schedule-modal')
+            .getByTestId('schedule-description')
+        ).toHaveText(/\(UTC\+05:30\)$/);
+
+        const deployResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/apps') &&
+            !response.url().includes('/status') &&
+            response.request().method() !== 'GET'
+        );
+        await page
           .getByTestId('update-schedule-modal')
-          .getByTestId('schedule-description')
-      ).toHaveText(/\(UTC\+05:30\)$/);
+          .getByTestId('deploy-button')
+          .click();
+        const savedApp = await (await deployResponse).json();
 
-      const deployResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/apps') &&
-          !response.url().includes('/status') &&
-          response.request().method() !== 'GET'
-      );
-      await page
-        .getByTestId('update-schedule-modal')
-        .getByTestId('deploy-button')
-        .click();
-      const savedApp = await (await deployResponse).json();
+        expect(savedApp.appSchedule.cronExpression).toBeTruthy();
+        expect(savedApp.appSchedule.timezone).toBe('Asia/Kolkata');
 
-      expect(savedApp.appSchedule.cronExpression).toBeTruthy();
-      expect(savedApp.appSchedule.timezone).toBe('Asia/Kolkata');
+        await toastNotification(page, 'Schedule saved successfully');
 
-      await toastNotification(page, 'Schedule saved successfully');
+        await expect(page.getByTestId('cron-string')).toHaveText(
+          /\(UTC\+05:30\)$/
+        );
+      } finally {
+        await setZone(originalZone);
+        await afterAction();
+      }
 
-      await expect(page.getByTestId('cron-string')).toHaveText(
-        /\(UTC\+05:30\)$/
-      );
+      // The page still holds the app as it was before the zone was restored;
+      // a later save from it would store that zone again.
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.getByTestId('edit-button').waitFor();
     });
 
     await test.step('Edit application', async () => {
