@@ -13,7 +13,6 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
 import java.util.concurrent.ExecutorService;
@@ -84,7 +83,7 @@ class EntityUpdateLockOrderIT {
               .list()
               .size();
       assertEquals(1, heldRows, "The chart row must exist");
-      assertTrue(isHistoryRowLockable(chartId, history), "The first update must store version 0.1");
+      assertEquals(1, historyRows(chartId, history), "The first update must store version 0.1");
 
       Future<?> reverting = reverter.submit(() -> updateDescription(client, chartId, "original"));
       Awaitility.await("the reverting update must not lock the history row while it waits")
@@ -106,6 +105,20 @@ class EntityUpdateLockOrderIT {
     Chart chart = client.charts().get(chartId);
     chart.setDescription(description);
     client.charts().update(chartId, chart);
+  }
+
+  private static int historyRows(String chartId, String extension) {
+    return TestSuiteBootstrap.getJdbi()
+        .withHandle(
+            handle ->
+                handle
+                    .createQuery(
+                        "SELECT COUNT(*) FROM entity_extension WHERE id = :id"
+                            + " AND extension = :extension")
+                    .bind("id", chartId)
+                    .bind("extension", extension)
+                    .mapTo(Integer.class)
+                    .one());
   }
 
   private static boolean isHistoryRowLockable(String chartId, String extension) {

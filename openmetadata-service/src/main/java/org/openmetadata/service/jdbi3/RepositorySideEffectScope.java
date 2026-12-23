@@ -121,6 +121,9 @@ final class RepositorySideEffectScope {
           "Publishing a unit's effects after {} failed",
           committed ? "commit" : "rollback",
           failure);
+      // A failure part-way through detaching leaves the later collectors open on this pooled
+      // thread, where the next request would defer its effects into them and never publish them.
+      runGuarded(this::clear);
     }
   }
 

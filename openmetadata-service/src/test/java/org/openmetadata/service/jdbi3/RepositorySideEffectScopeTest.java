@@ -92,6 +92,25 @@ class RepositorySideEffectScopeTest {
     }
   }
 
+  @Test
+  void aPublishThatFailsWhileDetachingLeavesNoCollectorOnTheThread() {
+    final RepositorySideEffectScope scope = new RepositorySideEffectScope();
+    scope.reopenForAttempt();
+    try {
+      // Copying the post-commit queue rejects a null action, which fails the publish after the
+      // search collector is detached and before the cache collector is.
+      PostCommitActionQueue.runOrDefer(null);
+      scope.finish(true);
+      assertFalse(SearchRepository.isSearchWriteDeferralActive());
+      assertTrue(
+          EntityRepository.beginCacheInvalidationDeferral(),
+          "A cache collector left open would hold every later eviction on this thread");
+      EntityRepository.drainCacheInvalidations();
+    } finally {
+      scope.finish(false);
+    }
+  }
+
   private static void deferEffects(final List<String> published, final String value) {
     deferSearch(() -> published.add("search " + value));
     PostCommitActionQueue.runOrDefer(() -> published.add("action " + value));
