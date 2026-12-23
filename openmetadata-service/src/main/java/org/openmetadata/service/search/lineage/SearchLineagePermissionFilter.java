@@ -137,19 +137,20 @@ public class SearchLineagePermissionFilter {
 
   /**
    * For a lineage searched with {@code request} and read after it, such as an export job, decided
-   * as the user who asked. A filtered lineage is checked against the whole lineage it is cut from,
-   * as {@link #filterLineagePage} does.
+   * as the user who asked. The request covers the whole lineage within its depths, so it is checked
+   * up to the whole-lineage ceiling. A filtered lineage is checked against the whole lineage it is
+   * cut from, as {@link #filterLineagePage} does.
    */
   public static SearchLineageResult filterLineageFor(
       SubjectContext subjectContext, SearchLineageResult lineage, SearchLineageRequest request) {
     SearchLineageResult view = lineage;
     if (needsFiltering(subjectContext)) {
+      SearchLineagePermissionFilter filter = forWholeLineage(Entity.getAuthorizer());
+      SecurityContext securityContext = securityContextOf(subjectContext);
       view =
           AbstractLineageGraphBuilder.isFilteredPage(request)
-              ? forWholeLineage(Entity.getAuthorizer())
-                  .filterLineagePage(
-                      securityContextOf(subjectContext), subjectContext, lineage, request)
-              : filterFor(subjectContext, lineage, request.getFqn());
+              ? filter.filterLineagePage(securityContext, subjectContext, lineage, request)
+              : filter.filter(securityContext, subjectContext, lineage, request.getFqn());
     }
     return view;
   }

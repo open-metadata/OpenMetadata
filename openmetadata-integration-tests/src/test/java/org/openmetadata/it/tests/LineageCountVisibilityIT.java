@@ -21,6 +21,7 @@ import java.util.UUID;
 import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -297,6 +298,7 @@ public class LineageCountVisibilityIT {
    * Each edge updates only its consumer's search document, which keeps the fixture light.
    */
   @Test
+  @Tag("scale")
   void counts_moreAssetsThanAWalkReadsAHop_coverOnlyDecidedAssets(TestNamespace ns) {
     DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
     Table root = table(ns, schema, "wide_root", UnaryOperator.identity());

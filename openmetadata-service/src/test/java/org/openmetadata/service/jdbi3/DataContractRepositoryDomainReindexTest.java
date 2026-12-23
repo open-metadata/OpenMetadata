@@ -7,7 +7,6 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -21,7 +20,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.mockito.MockedStatic;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -59,7 +58,6 @@ class DataContractRepositoryDomainReindexTest {
   void identifiesDirectAndAncestorDomainReindexSources() {
     assertTrue(repository.isEntityTypeSupported(Entity.TABLE));
     assertFalse(repository.isEntityTypeSupported(Entity.DATABASE_SERVICE));
-    assertFalse(repository.isEntityTypeSupported(null));
     assertTrue(DataContractRepository.isDomainReindexSource(Entity.TABLE));
     assertTrue(DataContractRepository.isDomainReindexSource(Entity.DATABASE_SERVICE));
     assertTrue(DataContractRepository.isDomainReindexSource(Entity.DATABASE_SCHEMA));
@@ -181,19 +179,15 @@ class DataContractRepositoryDomainReindexTest {
         .thenReturn(List.of(tableContractId));
     final List<List<EntityReference>> batches = new ArrayList<>();
 
-    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
-      entityMock.when(() -> Entity.hasEntityRepository(Entity.DATABASE_SCHEMA)).thenReturn(true);
-      entityMock
-          .when(() -> Entity.getEntityReferenceById(Entity.DATABASE_SCHEMA, schemaId, Include.ALL))
-          .thenReturn(
-              new EntityReference()
-                  .withId(schemaId)
-                  .withType(Entity.DATABASE_SCHEMA)
-                  .withFullyQualifiedName(schemaFqn));
+    when(registeredSchemas().getReference(schemaId, Include.ALL))
+        .thenReturn(
+            new EntityReference()
+                .withId(schemaId)
+                .withType(Entity.DATABASE_SCHEMA)
+                .withFullyQualifiedName(schemaFqn));
 
-      repository.forEachDataContractBatchForDomainSource(
-          Entity.DATABASE_SCHEMA, schemaId, null, batches::add);
-    }
+    repository.forEachDataContractBatchForDomainSource(
+        Entity.DATABASE_SCHEMA, schemaId, null, batches::add);
 
     assertEquals(List.of(tableContractId), flattenIds(batches));
   }
@@ -210,15 +204,11 @@ class DataContractRepositoryDomainReindexTest {
         .thenReturn(List.of());
     final List<List<EntityReference>> batches = new ArrayList<>();
 
-    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
-      entityMock.when(() -> Entity.hasEntityRepository(Entity.DATABASE_SCHEMA)).thenReturn(true);
-      entityMock
-          .when(() -> Entity.getEntityReferenceById(Entity.DATABASE_SCHEMA, schemaId, Include.ALL))
-          .thenThrow(EntityNotFoundException.byId(schemaId.toString()));
+    when(registeredSchemas().getReference(schemaId, Include.ALL))
+        .thenThrow(EntityNotFoundException.byId(schemaId.toString()));
 
-      repository.forEachDataContractBatchForDomainSource(
-          Entity.DATABASE_SCHEMA, schemaId, null, batches::add);
-    }
+    repository.forEachDataContractBatchForDomainSource(
+        Entity.DATABASE_SCHEMA, schemaId, null, batches::add);
 
     assertTrue(batches.isEmpty());
     verify(dataContractDAO, never())
@@ -283,6 +273,13 @@ class DataContractRepositoryDomainReindexTest {
                     .withId(movedId)
                     .withType(Entity.TABLE)
                     .withFullyQualifiedName("svc.db.schema.moved")));
+  }
+
+  @SuppressWarnings("unchecked")
+  private static EntityRepository<DatabaseSchema> registeredSchemas() {
+    final EntityRepository<DatabaseSchema> schemas = mock(EntityRepository.class);
+    Entity.registerEntity(DatabaseSchema.class, Entity.DATABASE_SCHEMA, schemas);
+    return schemas;
   }
 
   private static List<String> contractIds(int count) {

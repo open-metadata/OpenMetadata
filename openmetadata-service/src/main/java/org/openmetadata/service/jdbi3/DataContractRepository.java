@@ -2274,7 +2274,7 @@ public class DataContractRepository extends EntityRepository<DataContract> {
   }
 
   @Override
-  protected void preDelete(DataContract entity, String deletedBy) {
+  protected void preDelete(DataContract entity, String deletedBy, boolean hardDelete) {
     // Inherited contracts cannot be deleted - they are virtual contracts derived from Data Product
     if (Boolean.TRUE.equals(entity.getInherited())) {
       throw BadRequestException.of(

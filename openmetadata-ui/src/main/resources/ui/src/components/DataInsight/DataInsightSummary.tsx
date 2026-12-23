@@ -17,6 +17,7 @@ import { getLayoutGutter } from '../../utils/common/layout.utils';
 import { AxiosError } from 'axios';
 import { FC, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { NO_DATA_PLACEHOLDER } from '../../constants/constants';
 import { WEB_CHARTS } from '../../constants/DataInsight.constants';
 import { SystemChartType } from '../../enums/DataInsight.enum';
 import { DataReportIndex } from '../../generated/dataInsight/dataInsightChart';
@@ -125,9 +126,7 @@ const DataInsightSummary: FC<Props> = ({ chartFilter, onScrollToChart }) => {
         dataReportIndex: DataReportIndex.WebAnalyticUserActivityReportDataIndex,
       };
       const response = await getAggregateChartData(params);
-      if (response.data?.length) {
-        setMostActiveUser(response.data[0]);
-      }
+      setMostActiveUser(response.data?.[0]);
     } catch (error) {
       showErrorToast(error as AxiosError);
     } finally {
@@ -238,28 +237,30 @@ const DataInsightSummary: FC<Props> = ({ chartFilter, onScrollToChart }) => {
             ))}
 
             {/* summary of most active user */}
-            {mostActiveUser?.userName && (
-              <Grid.Item
-                className="layout-column"
-                data-testid={`summary-item-${DataInsightChartType.MostActiveUsers}`}
-                key={DataInsightChartType.MostActiveUsers}
-                span={6}>
-                <SummaryCard
-                  className="tw:h-full"
-                  isLoading={isLoading}
-                  showProgressBar={false}
-                  title={t('label.most-active-user')}
-                  total={0}
-                  value={
+            <Grid.Item
+              className="layout-column"
+              data-testid={`summary-item-${DataInsightChartType.MostActiveUsers}`}
+              key={DataInsightChartType.MostActiveUsers}
+              span={6}>
+              <SummaryCard
+                className="tw:h-full"
+                isLoading={isLoading}
+                showProgressBar={false}
+                title={t('label.most-active-user')}
+                total={0}
+                value={
+                  mostActiveUser?.userName ? (
                     <UserPopOverCard
                       showUserName
                       profileWidth={36}
                       userName={mostActiveUser.userName}
                     />
-                  }
-                />
-              </Grid.Item>
-            )}
+                  ) : (
+                    NO_DATA_PLACEHOLDER
+                  )
+                }
+              />
+            </Grid.Item>
           </>
         )}
       </Grid>

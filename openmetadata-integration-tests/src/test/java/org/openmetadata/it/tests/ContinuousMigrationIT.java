@@ -4,19 +4,30 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Consumer;
 import org.jdbi.v3.core.Jdbi;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.api.MigrationWorkflow;
 
+/**
+ * A migration version whose SQL files gained statements is reprocessed, native and extension each
+ * on their own. The workflow runs on a scratch database holding only SERVER_CHANGE_LOG and
+ * SERVER_MIGRATION_SQL_LOGS, so its versions, tables and log rows never reach the shared database.
+ */
 class ContinuousMigrationIT {
+  private static final String CHANGE_LOG = "SERVER_CHANGE_LOG";
+  private static final String SQL_LOG = "SERVER_MIGRATION_SQL_LOGS";
 
   @TempDir Path tempDir;
 
@@ -24,84 +35,90 @@ class ContinuousMigrationIT {
   void reprocessesNativeAndExtensionWhenBothHaveNewSql() throws Exception {
     ConnectionType connectionType = currentConnectionType();
     MigrationScenario scenario = createScenario(connectionType);
-    Jdbi jdbi = TestSuiteBootstrap.getJdbi();
+    withMigrationLogTables(
+        jdbi -> {
+          runWorkflow(jdbi, scenario.nativeRoot, scenario.extensionRoot, connectionType);
+          assertTrue(columnExists(jdbi, connectionType, scenario.nativeTableName, "id"));
+          assertTrue(columnExists(jdbi, connectionType, scenario.extensionTableName, "id"));
 
-    try {
-      runWorkflow(jdbi, scenario.nativeRoot, scenario.extensionRoot, connectionType);
-      assertTrue(columnExists(jdbi, connectionType, scenario.nativeTableName, "id"));
-      assertTrue(columnExists(jdbi, connectionType, scenario.extensionTableName, "id"));
+          appendSchemaStatement(
+              scenario.nativeRoot,
+              connectionType,
+              scenario.nativeVersion,
+              "ALTER TABLE " + scenario.nativeTableName + " ADD COLUMN native_name VARCHAR(64);");
+          appendSchemaStatement(
+              scenario.extensionRoot,
+              connectionType,
+              scenario.extensionVersion,
+              "ALTER TABLE "
+                  + scenario.extensionTableName
+                  + " ADD COLUMN extension_name VARCHAR(64);");
 
-      appendSchemaStatement(
-          scenario.nativeRoot,
-          connectionType,
-          scenario.nativeVersion,
-          "ALTER TABLE " + scenario.nativeTableName + " ADD COLUMN native_name VARCHAR(64);");
-      appendSchemaStatement(
-          scenario.extensionRoot,
-          connectionType,
-          scenario.extensionVersion,
-          "ALTER TABLE " + scenario.extensionTableName + " ADD COLUMN extension_name VARCHAR(64);");
+          runWorkflow(jdbi, scenario.nativeRoot, scenario.extensionRoot, connectionType);
 
-      runWorkflow(jdbi, scenario.nativeRoot, scenario.extensionRoot, connectionType);
-
-      assertTrue(columnExists(jdbi, connectionType, scenario.nativeTableName, "native_name"));
-      assertTrue(columnExists(jdbi, connectionType, scenario.extensionTableName, "extension_name"));
-      assertVersionCounts(jdbi, scenario.nativeVersion, 1, 2);
-      assertVersionCounts(jdbi, scenario.extensionVersion, 1, 2);
-    } finally {
-      cleanupArtifacts(jdbi, scenario);
-    }
+          assertTrue(columnExists(jdbi, connectionType, scenario.nativeTableName, "native_name"));
+          assertTrue(
+              columnExists(jdbi, connectionType, scenario.extensionTableName, "extension_name"));
+          assertVersionCounts(jdbi, scenario.nativeVersion, 1, 2);
+          assertVersionCounts(jdbi, scenario.extensionVersion, 1, 2);
+        });
   }
 
   @Test
   void reprocessesOnlyNativeWhenExtensionHasNoNewSql() throws Exception {
     ConnectionType connectionType = currentConnectionType();
     MigrationScenario scenario = createScenario(connectionType);
-    Jdbi jdbi = TestSuiteBootstrap.getJdbi();
+    withMigrationLogTables(
+        jdbi -> {
+          runWorkflow(jdbi, scenario.nativeRoot, scenario.extensionRoot, connectionType);
+          appendSchemaStatement(
+              scenario.nativeRoot,
+              connectionType,
+              scenario.nativeVersion,
+              "ALTER TABLE " + scenario.nativeTableName + " ADD COLUMN native_name VARCHAR(64);");
 
-    try {
-      runWorkflow(jdbi, scenario.nativeRoot, scenario.extensionRoot, connectionType);
-      appendSchemaStatement(
-          scenario.nativeRoot,
-          connectionType,
-          scenario.nativeVersion,
-          "ALTER TABLE " + scenario.nativeTableName + " ADD COLUMN native_name VARCHAR(64);");
+          runWorkflow(jdbi, scenario.nativeRoot, scenario.extensionRoot, connectionType);
 
-      runWorkflow(jdbi, scenario.nativeRoot, scenario.extensionRoot, connectionType);
-
-      assertTrue(columnExists(jdbi, connectionType, scenario.nativeTableName, "native_name"));
-      assertFalse(
-          columnExists(jdbi, connectionType, scenario.extensionTableName, "extension_name"));
-      assertVersionCounts(jdbi, scenario.nativeVersion, 1, 2);
-      assertVersionCounts(jdbi, scenario.extensionVersion, 1, 1);
-    } finally {
-      cleanupArtifacts(jdbi, scenario);
-    }
+          assertTrue(columnExists(jdbi, connectionType, scenario.nativeTableName, "native_name"));
+          assertFalse(
+              columnExists(jdbi, connectionType, scenario.extensionTableName, "extension_name"));
+          assertVersionCounts(jdbi, scenario.nativeVersion, 1, 2);
+          assertVersionCounts(jdbi, scenario.extensionVersion, 1, 1);
+        });
   }
 
   @Test
   void reprocessesOnlyExtensionWhenNativeHasNoNewSql() throws Exception {
     ConnectionType connectionType = currentConnectionType();
     MigrationScenario scenario = createScenario(connectionType);
-    Jdbi jdbi = TestSuiteBootstrap.getJdbi();
+    withMigrationLogTables(
+        jdbi -> {
+          runWorkflow(jdbi, scenario.nativeRoot, scenario.extensionRoot, connectionType);
+          appendSchemaStatement(
+              scenario.extensionRoot,
+              connectionType,
+              scenario.extensionVersion,
+              "ALTER TABLE "
+                  + scenario.extensionTableName
+                  + " ADD COLUMN extension_name VARCHAR(64);");
 
-    try {
-      runWorkflow(jdbi, scenario.nativeRoot, scenario.extensionRoot, connectionType);
-      appendSchemaStatement(
-          scenario.extensionRoot,
-          connectionType,
-          scenario.extensionVersion,
-          "ALTER TABLE " + scenario.extensionTableName + " ADD COLUMN extension_name VARCHAR(64);");
+          runWorkflow(jdbi, scenario.nativeRoot, scenario.extensionRoot, connectionType);
 
-      runWorkflow(jdbi, scenario.nativeRoot, scenario.extensionRoot, connectionType);
+          assertFalse(columnExists(jdbi, connectionType, scenario.nativeTableName, "native_name"));
+          assertTrue(
+              columnExists(jdbi, connectionType, scenario.extensionTableName, "extension_name"));
+          assertVersionCounts(jdbi, scenario.nativeVersion, 1, 1);
+          assertVersionCounts(jdbi, scenario.extensionVersion, 1, 2);
+        });
+  }
 
-      assertFalse(columnExists(jdbi, connectionType, scenario.nativeTableName, "native_name"));
-      assertTrue(columnExists(jdbi, connectionType, scenario.extensionTableName, "extension_name"));
-      assertVersionCounts(jdbi, scenario.nativeVersion, 1, 1);
-      assertVersionCounts(jdbi, scenario.extensionVersion, 1, 2);
-    } finally {
-      cleanupArtifacts(jdbi, scenario);
-    }
+  /** Runs {@code body} on a scratch database holding only the two migration log tables. */
+  private static void withMigrationLogTables(Consumer<Jdbi> body) {
+    ScratchDatabase.withJdbi(
+        jdbi -> {
+          jdbi.useHandle(handle -> ScratchTables.create(handle, CHANGE_LOG, SQL_LOG));
+          body.accept(jdbi);
+        });
   }
 
   private void runWorkflow(
@@ -132,14 +149,17 @@ class ContinuousMigrationIT {
   }
 
   private void appendSchemaStatement(
-      Path nativeRoot, ConnectionType connectionType, String version, String schemaSql)
-      throws Exception {
+      Path nativeRoot, ConnectionType connectionType, String version, String schemaSql) {
     Path schemaFile =
         nativeRoot
             .resolve(version)
             .resolve(connectionType == ConnectionType.MYSQL ? "mysql" : "postgres")
             .resolve("schemaChanges.sql");
-    Files.writeString(schemaFile, System.lineSeparator() + schemaSql, StandardOpenOption.APPEND);
+    try {
+      Files.writeString(schemaFile, System.lineSeparator() + schemaSql, StandardOpenOption.APPEND);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
   }
 
   private boolean columnExists(
@@ -171,32 +191,8 @@ class ContinuousMigrationIT {
 
   private void assertVersionCounts(
       Jdbi jdbi, String version, int expectedChangeLogCount, int expectedSqlLogCount) {
-    assertEquals(expectedChangeLogCount, countByVersion(jdbi, "SERVER_CHANGE_LOG", version));
-    assertEquals(expectedSqlLogCount, countByVersion(jdbi, "SERVER_MIGRATION_SQL_LOGS", version));
-  }
-
-  private void cleanupArtifacts(Jdbi jdbi, MigrationScenario scenario) {
-    jdbi.useHandle(
-        handle -> {
-          handle.execute("DROP TABLE IF EXISTS " + scenario.nativeTableName);
-          handle.execute("DROP TABLE IF EXISTS " + scenario.extensionTableName);
-          handle
-              .createUpdate("DELETE FROM SERVER_MIGRATION_SQL_LOGS WHERE version = :version")
-              .bind("version", scenario.nativeVersion)
-              .execute();
-          handle
-              .createUpdate("DELETE FROM SERVER_CHANGE_LOG WHERE version = :version")
-              .bind("version", scenario.nativeVersion)
-              .execute();
-          handle
-              .createUpdate("DELETE FROM SERVER_MIGRATION_SQL_LOGS WHERE version = :version")
-              .bind("version", scenario.extensionVersion)
-              .execute();
-          handle
-              .createUpdate("DELETE FROM SERVER_CHANGE_LOG WHERE version = :version")
-              .bind("version", scenario.extensionVersion)
-              .execute();
-        });
+    assertEquals(expectedChangeLogCount, countByVersion(jdbi, CHANGE_LOG, version));
+    assertEquals(expectedSqlLogCount, countByVersion(jdbi, SQL_LOG, version));
   }
 
   private MigrationScenario createScenario(ConnectionType connectionType) throws Exception {

@@ -64,6 +64,7 @@ import org.openmetadata.service.csv.CsvAsyncJobArgs.ColumnImpactExportArgs;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -214,6 +215,28 @@ class LineageRepositoryTest {
         () -> new LineageRepository().exportColumnImpactCsvAsync(args, rootId, null));
     assertEquals(Entity.TABLE, request.getValue().getEntityType());
     assertEquals(rootId, request.getValue().getRootId());
+    assertEquals(AbstractLineageGraphBuilder.MAX_SEARCH_HITS, request.getValue().getLayerSize());
+    assertEquals(1, request.getValue().getDownstreamDepth());
+    assertEquals(0, request.getValue().getUpstreamDepth());
+  }
+
+  @Test
+  void graphExportsAskForEveryNodeOfALayerThatOneSearchCanReturn() throws Exception {
+    ArgumentCaptor<SearchLineageRequest> request =
+        ArgumentCaptor.forClass(SearchLineageRequest.class);
+    when(searchRepository.searchLineage(request.capture(), any()))
+        .thenReturn(pipelineEdgeWithFormulas());
+    LineageRepository repository = new LineageRepository();
+
+    repository.exportCsvAsync("db.schema.from", 1, 2, null, Entity.TABLE, false);
+    repository.exportCsv("db.schema.from", 1, 2, null, false, Entity.TABLE, null, null);
+
+    assertEquals(2, request.getAllValues().size());
+    request
+        .getAllValues()
+        .forEach(
+            exported ->
+                assertEquals(AbstractLineageGraphBuilder.MAX_SEARCH_HITS, exported.getLayerSize()));
   }
 
   private static SearchClient lineageSearchClient() {

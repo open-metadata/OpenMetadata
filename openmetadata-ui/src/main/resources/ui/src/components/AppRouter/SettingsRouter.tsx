@@ -67,13 +67,6 @@ const BotsPageV1 = withPageSuspenseFallback(
   React.lazy(() => import('../../pages/BotsPageV1/BotsPageV1.component'))
 );
 
-const ColumnBulkOperations = withPageSuspenseFallback(
-  React.lazy(
-    () =>
-      import('../../pages/ColumnBulkOperations/ColumnBulkOperations.component')
-  )
-);
-
 const DataAssetRulesPage = withPageSuspenseFallback(
   React.lazy(
     () => import('../../pages/Configuration/DataAssetRules/DataAssetRulesPage')
@@ -1011,14 +1004,6 @@ const SettingsRouter = () => {
         path={getSettingCategoryPath(
           GlobalSettingsMenuCategory.CUSTOM_PROPERTIES
         )}
-      />
-      <Route
-        element={
-          <AdminProtectedRoute hasPermission={false}>
-            <ColumnBulkOperations />
-          </AdminProtectedRoute>
-        }
-        path={ROUTES.COLUMN_BULK_OPERATIONS.replace(ROUTES.SETTINGS, '')}
       />
       <Route
         element={

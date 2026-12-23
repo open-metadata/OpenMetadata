@@ -11,6 +11,7 @@ import org.apache.commons.lang3.tuple.Pair;
 import org.openmetadata.schema.api.entityRelationship.SearchSchemaEntityRelationshipResult;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 /**
  * Interface for entity management operations in search.
@@ -36,6 +37,15 @@ public interface EntityManagementClient {
    * @throws IOException if there's an error during bulk operation
    */
   void createEntities(String indexName, List<Map<String, String>> docsAndIds) throws IOException;
+
+  /**
+   * Writes documents to a staged index. Returns only when every bulk item was acknowledged.
+   * Refresh and promotion are the caller's responsibility.
+   */
+  default void writeRebuildBatch(String indexName, Map<String, Map<String, Object>> documents)
+      throws IOException {
+    throw new UnsupportedOperationException("Staged bulk writes are not supported");
+  }
 
   /**
    * Creates or updates a time series entity in the specified index.
@@ -497,6 +507,8 @@ public interface EntityManagementClient {
    * @param from pagination offset for relationships
    * @param size pagination limit for relationships
    * @param deleted whether to include deleted entities
+   * @param scope the caller's access, applied to the schema's tables, so the offset, the page and
+   *     the total count only the tables the caller's search would return
    * @return SearchSchemaEntityRelationshipResult containing tables and their relationships
    * @throws IOException if there's an error during the search operation
    */
@@ -508,6 +520,7 @@ public interface EntityManagementClient {
       int limit,
       int from,
       int size,
-      boolean deleted)
+      boolean deleted,
+      AccessScope scope)
       throws IOException;
 }

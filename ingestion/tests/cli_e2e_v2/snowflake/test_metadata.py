@@ -27,6 +27,7 @@ from ..features.database.entities import (
     column_has_tag,
     entity_exists,
     table_has_foreign_key,
+    table_has_schema_definition,
     table_is_deleted,
 )
 from ..features.database.lineage import lineage_has_columns, lineage_has_edge, lineage_query
@@ -52,6 +53,8 @@ def _metadata(**options):
 def test_catalog(cli, snowflake):
     cli.run(snowflake.invocation(_metadata()))
     expect.poll(snowflake.catalog_query()).satisfies(catalog_matches(_expected(snowflake)))
+    # includeDDL stores a table's DDL too, not only a view's definition; GET_DDL writes it this way.
+    expect.poll(snowflake.table_query("CUSTOMERS")).satisfies(table_has_schema_definition("create or replace TABLE"))
 
 
 @pytest.mark.e2e_contract("fk.relationships")
@@ -80,11 +83,18 @@ def test_lineage_view_references_tables(cli, snowflake):
     def check(graph):
         lineage_has_edge(snowflake.table_fqn("CUSTOMERS"), view)(graph)
         lineage_has_edge(snowflake.table_fqn("TRANSACTIONS"), view)(graph)
+        # Every projected column of the view, as its SELECT list names them.
         lineage_has_columns(
-            (snowflake.column_fqn("CUSTOMERS", "ID"), snowflake.column_fqn("TRANSACTIONS", "AMOUNT")),
             (
-                snowflake.column_fqn("CUSTOMER_TXN_SUMMARY", "CUSTOMER_ID"),
-                snowflake.column_fqn("CUSTOMER_TXN_SUMMARY", "TOTAL_AMOUNT"),
+                snowflake.column_fqn("CUSTOMERS", "ID"),
+                snowflake.column_fqn("CUSTOMERS", "FULL_NAME"),
+                snowflake.column_fqn("CUSTOMERS", "STATUS"),
+                snowflake.column_fqn("TRANSACTIONS", "ID"),
+                snowflake.column_fqn("TRANSACTIONS", "AMOUNT"),
+            ),
+            tuple(
+                snowflake.column_fqn("CUSTOMER_TXN_SUMMARY", name)
+                for name in ("CUSTOMER_ID", "FULL_NAME", "CUSTOMER_STATUS", "TXN_COUNT", "TOTAL_AMOUNT")
             ),
         )(graph)
 

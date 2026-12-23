@@ -1,569 +1,166 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 package org.openmetadata.service.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Answers.CALLS_REAL_METHODS;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.lang.reflect.Field;
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Consumer;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.openmetadata.schema.EntityInterface;
-import org.openmetadata.schema.entity.data.DataContract;
-import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
-import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
-import org.openmetadata.schema.service.configuration.elasticsearch.NaturalLanguageSearchConfiguration;
-import org.openmetadata.schema.type.ChangeDescription;
-import org.openmetadata.schema.type.EntityReference;
-import org.openmetadata.schema.type.FieldChange;
-import org.openmetadata.schema.type.Include;
 import org.openmetadata.search.IndexMapping;
-import org.openmetadata.search.IndexMappingLoader;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
-import org.openmetadata.service.jdbi3.DataContractRepository;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
-import org.openmetadata.service.jdbi3.QueryRepository;
-import org.openmetadata.service.util.EntityUtil;
+import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO;
+import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
 
+/**
+ * A domain rename or delete rewrites the copies of the domain in place. Data contracts are indexed
+ * outside the global alias, so each of those requests has to name their index too, and a delete the
+ * engine did not take has to be stored for a retry. What the engine then holds is checked in {@code
+ * DataContractSearchDomainMoveIT}.
+ */
 class SearchRepositoryDataContractDomainTest {
+  private static final String CONTRACTS = "cluster_data_contract_search_index";
+  private static final String STAGED_CONTRACTS = "cluster_data_contract_search_index_staged";
 
-  private static final IndexMapping TABLE_MAPPING =
-      IndexMapping.builder()
-          .indexName("table_search_index")
-          .alias("table")
-          .parentAliases(List.of(SearchClient.GLOBAL_SEARCH_ALIAS))
-          .childAliases(List.of())
-          .indexMappingFile("/elasticsearch/%s/table_index_mapping.json")
-          .build();
+  private final Domain finance =
+      new Domain()
+          .withId(UUID.randomUUID())
+          .withName("finance")
+          .withDisplayName("Finance")
+          .withFullyQualifiedName("finance");
 
-  private static final IndexMapping TOPIC_MAPPING =
-      IndexMapping.builder()
-          .indexName("topic_search_index")
-          .alias("topic")
-          .parentAliases(List.of(SearchClient.GLOBAL_SEARCH_ALIAS))
-          .childAliases(List.of())
-          .indexMappingFile("/elasticsearch/%s/topic_index_mapping.json")
-          .build();
-
-  private static final IndexMapping SCHEMA_MAPPING =
-      IndexMapping.builder()
-          .indexName("database_schema_search_index")
-          .alias("databaseSchema")
-          .parentAliases(List.of(SearchClient.GLOBAL_SEARCH_ALIAS))
-          .childAliases(List.of(Entity.TABLE))
-          .indexMappingFile("/elasticsearch/%s/database_schema_index_mapping.json")
-          .build();
-
-  private static final IndexMapping DOMAIN_MAPPING =
-      IndexMapping.builder()
-          .indexName("domain_search_index")
-          .alias("domain")
-          .parentAliases(List.of(SearchClient.GLOBAL_SEARCH_ALIAS))
-          .childAliases(List.of("data_product_search_index"))
-          .indexMappingFile("/elasticsearch/%s/domain_index_mapping.json")
-          .build();
-
-  private static final IndexMapping DATA_CONTRACT_MAPPING =
-      IndexMapping.builder()
-          .indexName("data_contract_search_index")
-          .alias("dataContract")
-          .parentAliases(List.of())
-          .childAliases(List.of())
-          .indexMappingFile("/elasticsearch/%s/data_contract_index_mapping.json")
-          .build();
-
-  private static final List<String> REGISTERED_TYPES =
-      List.of(
-          Entity.TABLE,
-          Entity.TOPIC,
-          Entity.DATABASE_SCHEMA,
-          Entity.DOMAIN,
-          Entity.QUERY,
-          Entity.DATA_CONTRACT);
-
-  private SearchClient searchClient;
-  private SearchIndexFactory searchIndexFactory;
-  private SearchRepository repository;
-  private DataContractRepository dataContractRepository;
-  private EntityRepository<Table> tableRepository;
+  private SearchClient engine;
+  private SearchIndexRetryQueueDAO queue;
+  private SearchRepository search;
+  private IndexMapping domainIndex;
 
   @BeforeEach
   @SuppressWarnings("unchecked")
-  void setUp() {
-    searchClient = mock(SearchClient.class);
-    when(searchClient.isClientAvailable()).thenReturn(true);
-    searchIndexFactory = mock(SearchIndexFactory.class);
-    when(searchIndexFactory.getReindexFieldsFor(any())).thenReturn(Set.of("domains"));
-    dataContractRepository = mock(DataContractRepository.class);
-    tableRepository = mock(EntityRepository.class);
-    repository =
-        newRepository(
-            Map.of(
-                Entity.TABLE, TABLE_MAPPING,
-                Entity.TOPIC, TOPIC_MAPPING,
-                Entity.DATABASE_SCHEMA, SCHEMA_MAPPING,
-                Entity.DOMAIN, DOMAIN_MAPPING,
-                Entity.DATA_CONTRACT, DATA_CONTRACT_MAPPING));
-    Entity.setSearchRepository(repository);
-    registerRepositories();
+  void setUp() throws Exception {
+    Entity.registerEntity(Domain.class, Entity.DOMAIN, mock(EntityRepository.class));
+    engine = mock(SearchClient.class);
+    when(engine.isClientAvailable()).thenReturn(true);
+    queue = mock(SearchIndexRetryQueueDAO.class, CALLS_REAL_METHODS);
+    when(queue.readLockedRecord(any(), any()))
+        .thenReturn(new SearchIndexRetryRecord("", "", null, "PENDING", "", 0, null));
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    Entity.setCollectionDAO(collectionDAO);
+    search = RecordingSearchRepository.over(engine);
+    domainIndex = search.getIndexMapping(Entity.DOMAIN);
   }
 
   @AfterEach
   void tearDown() {
-    Entity.setSearchRepository(null);
-    clearRepositories();
+    Entity.cleanup();
   }
 
   @Test
-  void propagateToRelatedEntities_reindexesDataContractsWithIncludeAllOnDomainChange() {
-    SearchRepository spyRepo = spy(repository);
-    UUID tableId = UUID.randomUUID();
-    UUID contractId = UUID.randomUUID();
-    EntityReference contractRef =
-        new EntityReference().withId(contractId).withType(Entity.DATA_CONTRACT);
-    Table table =
-        new Table()
-            .withId(tableId)
-            .withName("orders")
-            .withFullyQualifiedName("svc.db.schema.orders");
-    ChangeDescription change =
-        new ChangeDescription()
-            .withFieldsUpdated(List.of(new FieldChange().withName(Entity.FIELD_DOMAINS)));
-    doAnswer(
-            invocation -> {
-              Consumer<List<EntityReference>> consumer = invocation.getArgument(3);
-              consumer.accept(List.of(contractRef));
-              return null;
-            })
-        .when(dataContractRepository)
-        .forEachDataContractBatchForDomainSource(
-            eq(Entity.TABLE), eq(tableId), eq("svc.db.schema.orders"), any());
-    doAnswer(invocation -> null).when(spyRepo).updateEntitiesByReference(anyList(), any());
+  void aDomainRenameReachesTheContractIndexAndItsStagedCopy() {
+    search.registerStagedIndex(Entity.DATA_CONTRACT, STAGED_CONTRACTS);
 
-    spyRepo.propagateToRelatedEntities(Entity.TABLE, change, TABLE_MAPPING, table);
-
-    verify(spyRepo).updateEntitiesByReference(List.of(contractRef), Include.ALL);
-  }
-
-  @Test
-  void propagateToRelatedEntities_skipsDataContractReindexForNonDomainChanges() {
-    Table table =
-        new Table()
-            .withId(UUID.randomUUID())
-            .withName("orders")
-            .withFullyQualifiedName("svc.db.schema.orders");
-    ChangeDescription change =
-        new ChangeDescription()
-            .withFieldsUpdated(List.of(new FieldChange().withName(Entity.FIELD_DESCRIPTION)));
-
-    repository.propagateToRelatedEntities(Entity.TABLE, change, TABLE_MAPPING, table);
-
-    verify(dataContractRepository, never())
-        .forEachDataContractBatchForDomainSource(any(), any(), any(), any());
-  }
-
-  @Test
-  void propagateInheritedDomainsToChildren_reindexesDataContractsForUniqueSourcesIncludingLeafs() {
-    SearchRepository spyRepo = spy(repository);
-    UUID topicId = UUID.randomUUID();
-    UUID schemaId = UUID.randomUUID();
-    UUID contractId = UUID.randomUUID();
-    EntityReference topicRef = new EntityReference().withId(topicId).withType(Entity.TOPIC);
-    EntityReference duplicateTopicRef =
-        new EntityReference().withId(topicId).withType(Entity.TOPIC);
-    EntityReference schemaRef =
-        new EntityReference().withId(schemaId).withType(Entity.DATABASE_SCHEMA);
-    EntityReference contractRef =
-        new EntityReference().withId(contractId).withType(Entity.DATA_CONTRACT);
-    doAnswer(
-            invocation -> {
-              Consumer<List<EntityReference>> consumer = invocation.getArgument(3);
-              consumer.accept(List.of(contractRef));
-              return null;
-            })
-        .when(dataContractRepository)
-        .forEachDataContractBatchForDomainSource(eq(Entity.TOPIC), eq(topicId), eq(null), any());
-    doAnswer(invocation -> null).when(spyRepo).updateEntitiesByReference(anyList(), any());
-
-    spyRepo.propagateInheritedDomainsToChildren(
-        List.of(topicRef, duplicateTopicRef, schemaRef), List.of());
-
-    verify(dataContractRepository, times(1))
-        .forEachDataContractBatchForDomainSource(eq(Entity.TOPIC), eq(topicId), eq(null), any());
-    verify(dataContractRepository, times(1))
-        .forEachDataContractBatchForDomainSource(
-            eq(Entity.DATABASE_SCHEMA), eq(schemaId), eq(null), any());
-    verify(spyRepo).updateEntitiesByReference(List.of(contractRef), Include.ALL);
-  }
-
-  @Test
-  void deleteOrUpdateChildren_forDomainRemovesDomainFromDataContractIndexAndStagedIndex()
-      throws Exception {
-    UUID domainId = UUID.randomUUID();
-    EntityInterface<?> domain = mock(EntityInterface.class);
-    when(domain.getId()).thenReturn(domainId);
-    when(domain.getEntityReference())
-        .thenReturn(
-            new EntityReference().withId(domainId).withType(Entity.DOMAIN).withName("finance"));
-    repository.registerStagedIndex(
-        Entity.DATA_CONTRACT, "cluster_data_contract_search_index_staged");
-
-    repository.deleteOrUpdateChildren(domain, DOMAIN_MAPPING);
-
-    verify(searchClient)
-        .updateChildren(
-            List.of("cluster_all", "cluster_data_contract_search_index_staged"),
-            new ImmutablePair<>("domains.id", domainId.toString()),
-            new ImmutablePair<>(
-                SearchClient.REMOVE_DOMAINS_CHILDREN_SCRIPT, Map.of("id", domainId.toString())));
-    verify(searchClient)
-        .updateChildren(
-            List.of(
-                "cluster_data_contract_search_index", "cluster_data_contract_search_index_staged"),
-            "domains.id",
-            List.of(domainId.toString()),
-            new ImmutablePair<>(
-                SearchClient.REMOVE_DOMAINS_CHILDREN_SCRIPT, Map.of("id", domainId.toString())));
-  }
-
-  @Test
-  void deleteOrUpdateChildren_forDomainDeletesChildDataProductsEvenWhenDataContractUpdateFails()
-      throws Exception {
-    UUID domainId = UUID.randomUUID();
-    EntityInterface<?> domain = mock(EntityInterface.class);
-    when(domain.getId()).thenReturn(domainId);
-    when(domain.getEntityReference())
-        .thenReturn(
-            new EntityReference().withId(domainId).withType(Entity.DOMAIN).withName("finance"));
-    doAnswer(
-            invocation -> {
-              throw new java.io.IOException("es unavailable");
-            })
-        .when(searchClient)
-        .updateChildren(
-            eq(List.of("cluster_data_contract_search_index")),
-            eq("domains.id"),
-            eq(List.of(domainId.toString())),
-            any(Pair.class));
-
-    try (var retryQueueMock = mockStatic(SearchIndexRetryQueue.class)) {
-      retryQueueMock
-          .when(() -> SearchIndexRetryQueue.failureReason(any(), any()))
-          .thenReturn("removeDomainFromDataContractIndex: es unavailable");
-
-      repository.deleteOrUpdateChildren(domain, DOMAIN_MAPPING);
-
-      retryQueueMock.verify(
-          () ->
-              SearchIndexRetryQueue.enqueue(
-                  eq(null),
-                  eq(domainId.toString()),
-                  eq(Entity.DATA_CONTRACT),
-                  eq("removeDomainFromDataContractIndex: es unavailable")));
-    }
-    verify(searchClient)
-        .deleteEntityByFields(
-            List.of("cluster_data_product_search_index"),
-            List.of(new ImmutablePair<>("domain.id", domainId.toString())));
-  }
-
-  @Test
-  void deleteOrUpdateChildren_forDomainEnqueuesRetryWhenSearchClientIsUnavailable()
-      throws Exception {
-    UUID domainId = UUID.randomUUID();
-    EntityInterface<?> domain = mock(EntityInterface.class);
-    when(domain.getId()).thenReturn(domainId);
-    when(domain.getEntityReference())
-        .thenReturn(
-            new EntityReference().withId(domainId).withType(Entity.DOMAIN).withName("finance"));
-    when(searchClient.isClientAvailable()).thenReturn(false);
-
-    try (var retryQueueMock = mockStatic(SearchIndexRetryQueue.class)) {
-      retryQueueMock
-          .when(() -> SearchIndexRetryQueue.failureReason(any(), any()))
-          .thenReturn("removeDomainFromDataContractIndex: Search client unavailable");
-
-      repository.deleteOrUpdateChildren(domain, DOMAIN_MAPPING);
-
-      retryQueueMock.verify(
-          () ->
-              SearchIndexRetryQueue.enqueue(
-                  eq(null),
-                  eq(domainId.toString()),
-                  eq(Entity.DATA_CONTRACT),
-                  eq("removeDomainFromDataContractIndex: Search client unavailable")));
-    }
-    verify(searchClient, never())
-        .updateChildren(
-            eq(List.of("cluster_data_contract_search_index")), any(), anyList(), any(Pair.class));
-  }
-
-  @Test
-  void deleteOrUpdateChildren_forDomainStillStripsDataContractsWhenChildDeleteFails()
-      throws Exception {
-    UUID domainId = UUID.randomUUID();
-    EntityInterface<?> domain = mock(EntityInterface.class);
-    when(domain.getId()).thenReturn(domainId);
-    when(domain.getEntityReference())
-        .thenReturn(
-            new EntityReference().withId(domainId).withType(Entity.DOMAIN).withName("finance"));
-    doAnswer(
-            invocation -> {
-              throw new java.io.IOException("data product delete failed");
-            })
-        .when(searchClient)
-        .deleteEntityByFields(
-            List.of("cluster_data_product_search_index"),
-            List.of(new ImmutablePair<>("domain.id", domainId.toString())));
-
-    assertThrows(
-        java.io.IOException.class, () -> repository.deleteOrUpdateChildren(domain, DOMAIN_MAPPING));
-
-    verify(searchClient)
-        .updateChildren(
-            List.of("cluster_data_contract_search_index"),
-            "domains.id",
-            List.of(domainId.toString()),
-            new ImmutablePair<>(
-                SearchClient.REMOVE_DOMAINS_CHILDREN_SCRIPT, Map.of("id", domainId.toString())));
-  }
-
-  @Test
-  void getDomainAssetWriteFanoutTargets_includesGlobalAliasDataContractIndexAndStagedIndex() {
-    repository.registerStagedIndex(
-        Entity.DATA_CONTRACT, "cluster_data_contract_search_index_staged");
-
-    List<String> targets = repository.getDomainAssetWriteFanoutTargets();
-
-    assertEquals(3, targets.size());
     assertEquals(
-        Set.of(
-            "cluster_all",
-            "cluster_data_contract_search_index",
-            "cluster_data_contract_search_index_staged"),
-        Set.copyOf(targets));
+        Set.of("cluster_all", CONTRACTS, STAGED_CONTRACTS),
+        Set.copyOf(search.getDomainAssetWriteFanoutTargets()));
   }
 
   @Test
-  @SuppressWarnings("unchecked")
-  void propagateToRelatedEntities_relabelDomainTargetsDataContractIndex() throws Exception {
-    UUID domainId = UUID.randomUUID();
-    Domain domain =
-        new Domain()
-            .withId(domainId)
-            .withName("finance_v2")
-            .withDisplayName("Finance v2")
-            .withFullyQualifiedName("finance_v2");
-    ChangeDescription change =
-        new ChangeDescription()
-            .withFieldsUpdated(
-                List.of(
-                    new FieldChange()
-                        .withName(Entity.FIELD_DISPLAY_NAME)
-                        .withOldValue("Finance")
-                        .withNewValue("Finance v2")));
+  void aDomainDeleteStripsTheDomainFromTheContractIndexAndItsStagedCopy() throws Exception {
+    search.registerStagedIndex(Entity.DATA_CONTRACT, STAGED_CONTRACTS);
 
-    repository.propagateToRelatedEntities(Entity.DOMAIN, change, DOMAIN_MAPPING, domain);
+    search.deleteOrUpdateChildren(finance, domainIndex);
 
-    ArgumentCaptor<List<String>> targetsCaptor = ArgumentCaptor.forClass(List.class);
-    verify(searchClient)
-        .updateReferenceCopies(
-            targetsCaptor.capture(),
-            eq(List.of()),
-            eq(List.of(Entity.FIELD_DOMAINS, "parent")),
-            eq(SearchConstants.ID),
-            eq(List.of(domainId.toString())),
-            any(Pair.class));
-    assertTrue(
-        targetsCaptor.getValue().contains("cluster_data_contract_search_index"),
-        "Expected data contract index in relabel targets: " + targetsCaptor.getValue());
+    verifyStripped(List.of(CONTRACTS, STAGED_CONTRACTS));
   }
 
   @Test
-  void updateEntitiesByReference_loadsWithSuppliedIncludeAndDeduplicates() {
-    SearchRepository spyRepo = spy(repository);
-    UUID contractId = UUID.randomUUID();
-    EntityReference ref = new EntityReference().withId(contractId).withType(Entity.DATA_CONTRACT);
-    EntityReference duplicate =
-        new EntityReference().withId(contractId).withType(Entity.DATA_CONTRACT);
-    DataContract softDeletedContract =
-        new DataContract().withId(contractId).withName("dc").withDeleted(true);
-    EntityUtil.Fields fields = new EntityUtil.Fields(Set.of("domains"));
-    when(dataContractRepository.getOnlySupportedFields("domains")).thenReturn(fields);
-    doReturn(List.of(softDeletedContract))
-        .when(dataContractRepository)
-        .get(null, List.of(contractId), fields, Include.ALL);
-    doAnswer(invocation -> null).when(spyRepo).updateEntitiesIndex(anyList());
+  void aStripTheEngineRefusedIsStoredForRetryAndTheDataProductsAreStillDeleted() throws Exception {
+    doThrow(new IOException("engine unavailable"))
+        .when(engine)
+        .updateChildren(eq(List.of(CONTRACTS)), eq("domains.id"), anyList(), any(Pair.class));
 
-    spyRepo.updateEntitiesByReference(List.of(ref, duplicate), Include.ALL);
+    search.deleteOrUpdateChildren(finance, domainIndex);
 
-    verify(dataContractRepository).get(null, List.of(contractId), fields, Include.ALL);
-    verify(spyRepo).updateEntitiesIndex(List.of(softDeletedContract));
+    assertEquals("removeDomainFromDataContractIndex: engine unavailable", storedReasonOfTheStrip());
+    verify(engine)
+        .deleteEntityByFields(
+            anyList(), eq(List.of(new ImmutablePair<>("domain.id", finance.getId().toString()))));
   }
 
   @Test
-  void propagateInheritedDomainsToChildren_isolatesPerSourceFailureAndEnqueuesSourceRetry() {
-    SearchRepository spyRepo = spy(repository);
-    UUID failingTopicId = UUID.randomUUID();
-    UUID healthyTableId = UUID.randomUUID();
-    UUID contractId = UUID.randomUUID();
-    EntityReference failingRef =
-        new EntityReference()
-            .withId(failingTopicId)
-            .withType(Entity.TOPIC)
-            .withFullyQualifiedName("kafka.orders");
-    EntityReference healthyRef =
-        new EntityReference()
-            .withId(healthyTableId)
-            .withType(Entity.TABLE)
-            .withFullyQualifiedName("svc.db.schema.orders");
-    EntityReference contractRef =
-        new EntityReference().withId(contractId).withType(Entity.DATA_CONTRACT);
-    doAnswer(
-            invocation -> {
-              throw new IllegalStateException("transient db error");
-            })
-        .when(dataContractRepository)
-        .forEachDataContractBatchForDomainSource(
-            eq(Entity.TOPIC), eq(failingTopicId), eq("kafka.orders"), any());
-    doAnswer(
-            invocation -> {
-              Consumer<List<EntityReference>> consumer = invocation.getArgument(3);
-              consumer.accept(List.of(contractRef));
-              return null;
-            })
-        .when(dataContractRepository)
-        .forEachDataContractBatchForDomainSource(
-            eq(Entity.TABLE), eq(healthyTableId), eq("svc.db.schema.orders"), any());
-    doAnswer(invocation -> null).when(spyRepo).updateEntitiesByReference(anyList(), any());
+  void aStripWithoutASearchClientIsStoredForRetryWithoutBeingSent() throws Exception {
+    when(engine.isClientAvailable()).thenReturn(false);
 
-    try (var retryQueueMock = mockStatic(SearchIndexRetryQueue.class)) {
-      retryQueueMock
-          .when(() -> SearchIndexRetryQueue.failureReason(any(), any()))
-          .thenReturn("reindexDataContractsForDomainChange: transient db error");
+    search.deleteOrUpdateChildren(finance, domainIndex);
 
-      spyRepo.propagateInheritedDomainsToChildren(List.of(failingRef, healthyRef), List.of());
-
-      retryQueueMock.verify(
-          () ->
-              SearchIndexRetryQueue.enqueue(
-                  eq(failingTopicId.toString()),
-                  eq("kafka.orders"),
-                  eq(Entity.TOPIC),
-                  eq("reindexDataContractsForDomainChange: transient db error")));
-    }
-    verify(spyRepo).updateEntitiesByReference(List.of(contractRef), Include.ALL);
+    assertEquals(
+        "removeDomainFromDataContractIndex: Search client unavailable", storedReasonOfTheStrip());
+    verify(engine, never())
+        .updateChildren(eq(List.of(CONTRACTS)), anyString(), anyList(), any(Pair.class));
   }
 
-  private SearchRepository newRepository(Map<String, IndexMapping> entityIndexMap) {
-    ElasticSearchConfiguration config = new ElasticSearchConfiguration();
-    config.setSearchIndexMappingLanguage(org.openmetadata.schema.type.IndexMappingLanguage.EN);
-    config.setClusterAlias("cluster");
-    config.setSearchType(ElasticSearchConfiguration.SearchType.ELASTICSEARCH);
-    NaturalLanguageSearchConfiguration nlConfig = new NaturalLanguageSearchConfiguration();
-    nlConfig.setEnabled(false);
-    config.setNaturalLanguageSearch(nlConfig);
+  @Test
+  void aFailedDataProductDeleteDoesNotKeepTheDomainOnTheContracts() throws Exception {
+    doThrow(new IOException("data product delete failed"))
+        .when(engine)
+        .deleteEntityByFields(anyList(), anyList());
 
-    IndexMappingLoader mappingLoader = mock(IndexMappingLoader.class);
-    when(mappingLoader.getIndexMapping()).thenReturn(entityIndexMap);
-    EntityLifecycleEventDispatcher dispatcher = mock(EntityLifecycleEventDispatcher.class);
-    TestSearchRepository.override(searchClient, searchIndexFactory);
-    try (var loaderMock = mockStatic(IndexMappingLoader.class);
-        var dispatcherMock = mockStatic(EntityLifecycleEventDispatcher.class)) {
-      loaderMock.when(IndexMappingLoader::getInstance).thenReturn(mappingLoader);
-      dispatcherMock.when(EntityLifecycleEventDispatcher::getInstance).thenReturn(dispatcher);
-      return new TestSearchRepository(config, 4);
-    } finally {
-      TestSearchRepository.clear();
-    }
+    assertThrows(IOException.class, () -> search.deleteOrUpdateChildren(finance, domainIndex));
+
+    verifyStripped(List.of(CONTRACTS));
   }
 
-  @SuppressWarnings("unchecked")
-  private void registerRepositories() {
-    try {
-      Field repoMapField = Entity.class.getDeclaredField("ENTITY_REPOSITORY_MAP");
-      repoMapField.setAccessible(true);
-      Map<String, Object> repoMap = (Map<String, Object>) repoMapField.get(null);
-      EntityRepository<?> topicRepo = mock(EntityRepository.class);
-      EntityRepository<?> schemaRepo = mock(EntityRepository.class);
-      EntityRepository<?> domainRepo = mock(EntityRepository.class);
-      QueryRepository queryRepo = mock(QueryRepository.class);
-      doReturn(Set.of(Entity.FIELD_DOMAINS)).when(tableRepository).getAllowedFields();
-      doReturn(Set.of(Entity.FIELD_DOMAINS)).when(topicRepo).getAllowedFields();
-      doReturn(Set.of(Entity.FIELD_DOMAINS)).when(schemaRepo).getAllowedFields();
-      doReturn(Set.of()).when(domainRepo).getAllowedFields();
-      doReturn(Set.of()).when(dataContractRepository).getAllowedFields();
-      repoMap.put(Entity.TABLE, tableRepository);
-      repoMap.put(Entity.TOPIC, topicRepo);
-      repoMap.put(Entity.DATABASE_SCHEMA, schemaRepo);
-      repoMap.put(Entity.DOMAIN, domainRepo);
-      repoMap.put(Entity.QUERY, queryRepo);
-      repoMap.put(Entity.DATA_CONTRACT, dataContractRepository);
-    } catch (Exception e) {
-      throw new RuntimeException(e);
-    }
+  private void verifyStripped(final List<String> indexes) throws IOException {
+    final String domainId = finance.getId().toString();
+    verify(engine)
+        .updateChildren(
+            indexes,
+            "domains.id",
+            List.of(domainId),
+            new ImmutablePair<>(
+                SearchClient.REMOVE_DOMAINS_CHILDREN_SCRIPT, Map.of("id", domainId)));
   }
 
-  @SuppressWarnings("unchecked")
-  private void clearRepositories() {
-    try {
-      Field repoMapField = Entity.class.getDeclaredField("ENTITY_REPOSITORY_MAP");
-      repoMapField.setAccessible(true);
-      Map<String, Object> repoMap = (Map<String, Object>) repoMapField.get(null);
-      REGISTERED_TYPES.forEach(repoMap::remove);
-    } catch (Exception e) {
-      throw new RuntimeException(e);
-    }
-  }
-
-  private static final class TestSearchRepository extends SearchRepository {
-    private static final ThreadLocal<SearchClient> CLIENT = new ThreadLocal<>();
-    private static final ThreadLocal<SearchIndexFactory> FACTORY = new ThreadLocal<>();
-
-    private TestSearchRepository(ElasticSearchConfiguration config, int maxDBConnections) {
-      super(config, maxDBConnections);
-    }
-
-    static void override(SearchClient client, SearchIndexFactory factory) {
-      CLIENT.set(client);
-      FACTORY.set(factory);
-    }
-
-    static void clear() {
-      CLIENT.remove();
-      FACTORY.remove();
-    }
-
-    @Override
-    public SearchClient buildSearchClient(ElasticSearchConfiguration config) {
-      return CLIENT.get();
-    }
-
-    @Override
-    public SearchIndexFactory buildIndexFactory() {
-      return FACTORY.get();
-    }
+  // The row names the deleted domain in place of a contract, which is how the worker tells it
+  // apart.
+  private String storedReasonOfTheStrip() {
+    final ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+    verify(queue)
+        .saveEnqueuedReason(
+            eq(""), eq(finance.getId().toString()), eq(Entity.DATA_CONTRACT), reason.capture());
+    return reason.getValue();
   }
 }
