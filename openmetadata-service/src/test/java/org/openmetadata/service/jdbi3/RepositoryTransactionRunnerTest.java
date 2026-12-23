@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
@@ -105,6 +106,36 @@ class RepositoryTransactionRunnerTest {
               throw deadlock();
             }),
         "the boundary replays a deadlocked flush");
+  }
+
+  @Test
+  void aRetryReturnsItsConnectionBeforeTheNextAttempt() throws SQLException {
+    final AtomicInteger closes = new AtomicInteger();
+    doAnswer(
+            call -> {
+              closes.incrementAndGet();
+              return null;
+            })
+        .when(connection)
+        .close();
+    final List<Integer> closedBeforeAttempt = new ArrayList<>();
+    countFlushAttempts(
+        () -> {
+          closedBeforeAttempt.add(closes.get());
+          throw deadlock();
+        });
+    // A retry waits through a backoff first. An attempt that kept its connection through that
+    // wait would let a burst of deadlocks drain the pool.
+    assertEquals(MAX_ATTEMPTS, closedBeforeAttempt.size());
+    for (int attempt = 1; attempt < closedBeforeAttempt.size(); attempt++) {
+      assertTrue(
+          closedBeforeAttempt.get(attempt) > closedBeforeAttempt.get(attempt - 1),
+          "attempt "
+              + (attempt + 1)
+              + " started before attempt "
+              + attempt
+              + " returned its connection");
+    }
   }
 
   @Test

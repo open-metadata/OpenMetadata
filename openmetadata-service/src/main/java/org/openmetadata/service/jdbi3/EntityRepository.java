@@ -3880,22 +3880,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                   Comparator.nullsLast(String::compareTo)));
       flushInOneTransaction(
           () -> {
-            final var endpoints = new EntityRelationshipLocks();
-            for (var edge : orderedRelationships) {
-              endpoints.add(edge.getFromEntity(), edge.getFromId());
-              endpoints.add(edge.getToEntity(), edge.getToId());
-            }
-            endpoints.lockForWrite();
             final var writable =
-                orderedRelationships.stream()
-                    .filter(
-                        edge ->
-                            endpoints.bothExist(
-                                edge.getFromEntity(),
-                                edge.getFromId(),
-                                edge.getToEntity(),
-                                edge.getToId()))
-                    .toList();
+                EntityRelationshipLocks.lockWritable(
+                    orderedRelationships,
+                    edge ->
+                        new EntityRelationshipLocks.Endpoints(
+                            edge.getFromEntity(),
+                            edge.getFromId(),
+                            edge.getToEntity(),
+                            edge.getToId()));
             if (!writable.isEmpty()) {
               daoCollection.relationshipDAO().bulkInsertTo(writable);
             }
@@ -6207,9 +6200,6 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
     // Validate follower
     final User user = daoCollection.userDAO().lockActiveEntity(userId);
-    if (Boolean.TRUE.equals(user.getDeleted())) {
-      throw new IllegalArgumentException(CatalogExceptionMessage.deletedUser(userId));
-    }
 
     // Add relationship
     insertLockedRelationship(
@@ -9878,11 +9868,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       boolean bidirectional) {
     flushInOneTransaction(
         () -> {
-          final var endpoints = new EntityRelationshipLocks();
-          endpoints.add(fromEntity, fromId.toString());
-          endpoints.add(toEntity, toId.toString());
-          endpoints.lockForWrite();
-          if (endpoints.bothExist(fromEntity, fromId.toString(), toEntity, toId.toString())) {
+          final boolean writable =
+              !EntityRelationshipLocks.lockWritable(
+                      List.of(toId),
+                      id ->
+                          new EntityRelationshipLocks.Endpoints(
+                              fromEntity, fromId.toString(), toEntity, id.toString()))
+                  .isEmpty();
+          if (writable) {
             insertLockedRelationship(
                 fromId,
                 toId,
@@ -9958,17 +9951,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     if (!nullOrEmpty(toId)) {
       flushInOneTransaction(
           () -> {
-            final var endpoints = new EntityRelationshipLocks();
-            endpoints.add(fromEntity, fromId.toString());
-            toId.forEach(id -> endpoints.add(toEntity, id.toString()));
-            endpoints.lockForWrite();
             final List<UUID> writable =
-                toId.stream()
-                    .filter(
-                        id ->
-                            endpoints.bothExist(
-                                fromEntity, fromId.toString(), toEntity, id.toString()))
-                    .toList();
+                EntityRelationshipLocks.lockWritable(
+                    toId,
+                    id ->
+                        new EntityRelationshipLocks.Endpoints(
+                            fromEntity, fromId.toString(), toEntity, id.toString()));
             if (!writable.isEmpty()) {
               daoCollection
                   .relationshipDAO()

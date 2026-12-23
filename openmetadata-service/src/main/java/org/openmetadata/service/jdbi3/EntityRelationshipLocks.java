@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Function;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -54,6 +55,31 @@ final class EntityRelationshipLocks {
     } finally {
       RESTORING_PREVIOUS.set(outer);
     }
+  }
+
+  /** The two endpoints of an edge a writer is about to insert. */
+  record Endpoints(String fromType, String fromId, String toType, String toId) {}
+
+  /**
+   * Locks the endpoints of every edge in {@code edges}, in order, and returns the edges whose
+   * endpoints both exist. Outside a restore a missing endpoint fails the write instead.
+   */
+  static <E> List<E> lockWritable(final List<E> edges, final Function<E, Endpoints> endpointsOf) {
+    final EntityRelationshipLocks locks = new EntityRelationshipLocks();
+    for (final E edge : edges) {
+      final Endpoints endpoints = endpointsOf.apply(edge);
+      locks.add(endpoints.fromType(), endpoints.fromId());
+      locks.add(endpoints.toType(), endpoints.toId());
+    }
+    locks.lockForWrite();
+    return edges.stream()
+        .filter(
+            edge -> {
+              final Endpoints endpoints = endpointsOf.apply(edge);
+              return locks.bothExist(
+                  endpoints.fromType(), endpoints.fromId(), endpoints.toType(), endpoints.toId());
+            })
+        .toList();
   }
 
   void add(String type, String id) {

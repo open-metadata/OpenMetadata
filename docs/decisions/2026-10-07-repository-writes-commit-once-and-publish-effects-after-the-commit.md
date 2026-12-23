@@ -1,7 +1,7 @@
 # A repository write commits as one transaction, retried whole, and publishes its effects after the commit
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-07 (initial)
+- **Revisions:** v1 2026-10-07 (initial) · v2 2026-12-23 (each attempt on its own connection; publication failures logged)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `RepositoryTransactionRunnerTest`, `RepositorySideEffectScopeTest`,
   `TransactionRollbackTrackerTest`, `EntityTransactionBoundaryIT`, `EntityHardDeletionAtomicityIT`
@@ -36,3 +36,12 @@ A unit of work is atomic, which the projection capture journal depends on: its f
 the rows they describe or not at all. A new write path joins this boundary rather than opening a
 transaction of its own; one that must open its own transaction owns its deadlock retry. Effects
 that need to see committed rows belong in the scope, never inside the transaction body.
+
+## Amendment
+
+v2 2026-12-23. The outermost boundary first checks the thread's handle for a transaction a caller
+opened, then runs each attempt in its own transaction on its own connection and returns that
+connection before a retry waits through its backoff, as `main` did before this record. Holding one
+connection across every attempt let a burst of deadlocks drain the pool. A failure while publishing
+a unit's effects after its commit or rollback is logged, not thrown: the transaction's outcome is
+already decided, and a committed write must not be reported as failed.

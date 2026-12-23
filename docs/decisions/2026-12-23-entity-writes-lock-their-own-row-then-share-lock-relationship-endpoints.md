@@ -34,10 +34,18 @@ each other's rows.
   no key-share mode. Edits of entities that link to each other can deadlock; the outermost
   transaction boundary replays the victim (`DeadlockRetry`).
 
+Coverage: the endpoint locks cover the relationships written through `EntityRepository`
+(`addRelationship`, `bulkAddToRelationship`, `bulkInsertRelationships`, followers and data
+products). Writers that insert through the relationship DAO directly (lineage, tasks,
+announcements, data product assets, time-series records and applications) take no endpoint lock, as
+before this record. A hard delete racing one of them can still leave an edge to a row that is gone,
+and a child created while its parent's hard delete enumerates children can still be orphaned.
+
 ## Consequences
 
-A hard delete can no longer leave a relationship to a row that is gone. On MySQL, concurrent edits
-of linked entities pay a deadlock and a replay of one request; a unit running inside a transaction
-its caller opened cannot replay, so the deadlock reaches that caller. The `FOR NO KEY UPDATE`
-variants no longer block PostgreSQL's key-share locks, which only this protocol takes. Revisit if
-OpenMetadata adds foreign keys whose checks take key-share locks on entity rows.
+For the covered writers, a hard delete can no longer leave a relationship to a row that is gone. On
+MySQL, concurrent edits of linked entities pay a deadlock and a replay of one request; a unit
+running inside a transaction its caller opened cannot replay, so the deadlock reaches that caller.
+The `FOR NO KEY UPDATE` variants no longer block PostgreSQL's key-share locks, which only this
+protocol takes. Revisit if OpenMetadata adds foreign keys whose checks take key-share locks on
+entity rows.

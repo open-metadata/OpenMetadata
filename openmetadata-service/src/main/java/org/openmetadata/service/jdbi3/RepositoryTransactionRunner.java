@@ -14,7 +14,6 @@
 package org.openmetadata.service.jdbi3;
 
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.statement.Cleanable;
@@ -64,43 +63,38 @@ final class RepositoryTransactionRunner {
 
   private <R> R executeAsOwner(final Supplier<R> work) {
     final RepositorySideEffectScope effects = new RepositorySideEffectScope();
-    final AtomicBoolean callerOwnsTransaction = new AtomicBoolean();
+    if (callerOwnsTransaction()) {
+      return daoCollection.withHandle(handle -> joinCallerTransaction(handle, effects, work));
+    }
     boolean committed = false;
     try {
-      // Every attempt reuses this thread-bound handle, which is released before effects drain.
-      final R result =
-          daoCollection.withHandle(
-              handle -> executeOnHandle(handle, effects, callerOwnsTransaction, work));
+      // Each attempt takes a connection and returns it before a retry waits through its backoff,
+      // so a burst of deadlocks cannot hold the pool. Effects drain after the last one returned.
+      final R result = DeadlockRetry.execute(() -> executeAttempt(effects, work));
       committed = true;
       return result;
     } finally {
-      if (!callerOwnsTransaction.get()) {
-        effects.finish(committed);
-      }
+      effects.finish(committed);
     }
   }
 
   /**
-   * A transaction already open on the thread's handle belongs to a caller that opened it through
-   * the same Jdbi, such as a raw {@code inTransaction} or a {@code @Transaction} SQL object method.
+   * Whether this thread's handle already runs a transaction that a caller opened through the same
+   * Jdbi, such as a raw {@code inTransaction} or a {@code @Transaction} SQL object method.
+   */
+  private boolean callerOwnsTransaction() {
+    return Boolean.TRUE.equals(daoCollection.withHandle(Handle::isInTransaction));
+  }
+
+  /**
    * Replaying only this unit after a deadlock would commit a fragment after the database rolled
    * back the caller's earlier writes, so that deadlock propagates to the transaction's owner. The
    * unit's effects wait for that transaction too: its commit publishes them, a rollback drops them.
    */
-  private <R> R executeOnHandle(
-      final Handle handle,
-      final RepositorySideEffectScope effects,
-      final AtomicBoolean callerOwnsTransaction,
-      final Supplier<R> work) {
-    final R result;
-    if (handle.isInTransaction()) {
-      callerOwnsTransaction.set(true);
-      CallerTransactionEffects.register(handle, effects);
-      result = executeAttempt(effects, work);
-    } else {
-      result = DeadlockRetry.execute(() -> executeAttempt(effects, work));
-    }
-    return result;
+  private <R> R joinCallerTransaction(
+      final Handle handle, final RepositorySideEffectScope effects, final Supplier<R> work) {
+    CallerTransactionEffects.register(handle, effects);
+    return executeAttempt(effects, work);
   }
 
   private <R> R executeAttempt(final RepositorySideEffectScope effects, final Supplier<R> work) {
