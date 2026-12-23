@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
@@ -49,6 +50,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.ServerCaches;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -139,6 +141,13 @@ class GlossaryCsvPreservationIT {
     final JsonNode result = importCsv(scope, csv, false);
 
     assertEquals("success", result.path("status").asText(), result.toString());
+    if (edit.value.equals(AFTER)) {
+      // No edit of a term's description, by CSV or not, evicts the tables cached with a copy of it.
+      ServerCaches.evict(
+          "table",
+          UUID.fromString(fixture.tableId()),
+          before.at("/table/fullyQualifiedName").asText());
+    }
     final Set<String> changed = new TreeSet<>();
     collectChanges("", expected(before, edit, fixture), comparable(read(fixture)), changed);
     assertEquals(Set.of(), changed, "fields that are not as expected");
