@@ -764,31 +764,14 @@ public class ContextMemoryRepository extends EntityRepository<ContextMemory> {
    */
   private static EntityReference creatorOf(String writer) {
     EntityReference creator;
-    if (isSystemWriter(writer)) {
-      User account = systemWriterAccount();
+    if (SecurityUtil.sameIdentifier(writer, Entity.ADMIN_USER_NAME)) {
+      User account =
+          Entity.findEntityByNameOrNull(Entity.USER, Entity.ADMIN_USER_NAME, Include.NON_DELETED);
       creator = account == null ? null : account.getEntityReference();
     } else {
       creator = Entity.getEntityReferenceByName(Entity.USER, writer, Include.NON_DELETED);
     }
     return creator;
-  }
-
-  /**
-   * Whether {@code writer} may name any memory in {@code disputes} or {@code supersededBy}. The
-   * system may, for a reconciler outside this repository; no server job here writes them as the
-   * system. Once an account holds its name, that account's own admin flag decides.
-   */
-  private static boolean readsAsAdmin(String writer) {
-    boolean systemWithoutAccount = isSystemWriter(writer) && systemWriterAccount() == null;
-    return systemWithoutAccount || SubjectContext.getSubjectContext(writer).isAdmin();
-  }
-
-  private static boolean isSystemWriter(String writer) {
-    return SecurityUtil.sameIdentifier(writer, Entity.ADMIN_USER_NAME);
-  }
-
-  private static User systemWriterAccount() {
-    return Entity.findEntityByNameOrNull(Entity.USER, Entity.ADMIN_USER_NAME, Include.NON_DELETED);
   }
 
   private static void prepareLifecycle(ContextMemory memory, boolean update) {
@@ -806,7 +789,8 @@ public class ContextMemoryRepository extends EntityRepository<ContextMemory> {
               reference,
               ContextMemoryVisibility.guardFields(Entity.CONTEXT_MEMORY, ""),
               Include.NON_DELETED);
-      if (ContextMemoryVisibility.isVisibleToUser(target, userName, readsAsAdmin(userName))) {
+      boolean admin = SubjectContext.getSubjectContext(userName).isAdmin();
+      if (ContextMemoryVisibility.isVisibleToUser(target, userName, admin)) {
         return titledReference(target);
       }
     } catch (EntityNotFoundException e) {

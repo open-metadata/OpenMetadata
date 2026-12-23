@@ -5,8 +5,7 @@
 - **Deciders:** Vamsi-klu
 - **Guard:** `ContextMemoryRepositoryTest`
 - **Related:** #39725,
-  ADR:2026-11-03-extracted-memories-can-await-review-and-keep-conflicting-values,
-  ADR:2026-10-13-a-memory-conflict-opens-a-review-task-and-approving-it-supersedes-the-disputed-memory
+  ADR:2026-11-03-extracted-memories-can-await-review-and-keep-conflicting-values
 
 ## Context
 Extraction, and the copies made when a document that shares a memory is restricted, deleted or
@@ -24,16 +23,13 @@ under it would gain some of its rights.
 - No other owner is guessed. The document's owner is not one: owning the memory would keep it
   readable after the document changes hands, which the 2026-11-03 record rules out.
 - Any other writer must be a user, and an unknown one is still refused.
-- In `disputes` and `supersededBy` the system may name any memory while no user has its name. Once
-  a user has it, that user's admin flag decides. No server job in this repository writes those
-  fields as the system; the rule is for a reconciler outside it, which the 2026-10-13 record has
-  writing them as an admin.
-- A soft-deleted account does not count as a user in either rule, unlike in
+- A soft-deleted account does not count as an active user, unlike in
   `EntityRepository.answersForWrite`. Counting it would make a deleted account the owner of new
-  memories and refuse the system's disputes.
+  memories.
 
-`ContextMemoryWriteAccess.isPrivilegedWriter` is unchanged. It still trusts the name alone for every
-other reference, for owners and for provenance.
+Visibility checks for `disputes` and `supersededBy` (`resolveLiveMemory`) are unchanged and still
+require an existing admin account. `ContextMemoryWriteAccess.isPrivilegedWriter` is unchanged and
+still trusts the name alone for every other reference, for owners and for provenance.
 
 ## Consequences
 Extraction works without an `admin` account, and installs that have one see no change. No one gains

@@ -267,31 +267,39 @@ class ContextMemoryRepositoryTest {
         });
   }
 
-  /** A reconciler may record disputes in-process as the system, on such an install too. */
+  /** When an active admin user exists, it still owns the memory created by the system writer. */
   @Test
-  void theSystemWriterResolvesTheMemoryItDisputesWhenNoAdminUserExists() {
-    ContextMemory someonesPrivateMemory = memory(MemoryVisibility.PRIVATE);
+  void theSystemWriterAssignsAdminAsOwnerWhenAnAdminUserExists() {
     withWriters(
-        null,
-        entities -> {
-          ContextMemory extracted = extractedDisputing(someonesPrivateMemory, entities);
+        () -> {
+          ContextMemory extracted =
+              byWriter(Entity.ADMIN_USER_NAME, ContextMemoryStatus.UNPROCESSED);
 
           repository.prepare(extracted, false);
 
-          assertEquals("mem", extracted.getDisputes().getFirst().getMemory().getName());
+          assertEquals(
+              List.of(Entity.ADMIN_USER_NAME),
+              listOrEmpty(extracted.getOwners()).stream().map(EntityReference::getName).toList());
         });
   }
 
-  /** The name is trusted only while nobody holds it: an account's own admin flag decides. */
+  /**
+   * A missing or non-admin account named admin gets no admin visibility for disputes or
+   * supersededBy: only an existing admin account may reference someone else's private memory.
+   */
   @Test
-  void anAccountNamedAdminWithoutAdminRightsResolvesNoPrivateMemory() {
+  void adminCannotResolveAPrivateMemoryWithoutAnAdminAccount() {
     ContextMemory someonesPrivateMemory = memory(MemoryVisibility.PRIVATE);
-    withWriters(
-        new User().withId(UUID.randomUUID()).withName(Entity.ADMIN_USER_NAME).withIsAdmin(false),
-        entities -> {
-          ContextMemory extracted = extractedDisputing(someonesPrivateMemory, entities);
-          assertThrows(BadRequestException.class, () -> repository.prepare(extracted, false));
-        });
+    User nonAdminNamedAdmin =
+        new User().withId(UUID.randomUUID()).withName(Entity.ADMIN_USER_NAME).withIsAdmin(false);
+    for (User adminAccount : Arrays.asList(null, nonAdminNamedAdmin)) {
+      withWriters(
+          adminAccount,
+          entities -> {
+            ContextMemory extracted = extractedDisputing(someonesPrivateMemory, entities);
+            assertThrows(BadRequestException.class, () -> repository.prepare(extracted, false));
+          });
+    }
   }
 
   private static ContextMemory extractedDisputing(
