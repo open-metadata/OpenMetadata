@@ -110,7 +110,15 @@ public class ReferenceLabelSearchIT {
                     .withDescription("experts")
                     .withExperts(List.of(user.getName())));
     awaitReference(TABLE_INDEX, table.getId(), "owners", user.getId());
-    awaitReference(GLOSSARY_TERM_INDEX, term.getId(), "reviewers", user.getId());
+    // A term with reviewers starts an approval workflow, which rewrites the term's document. A
+    // rename
+    // during that write can be overwritten with the old name, so the write has to land first.
+    awaitDoc(
+        GLOSSARY_TERM_INDEX,
+        term.getId(),
+        doc ->
+            "In Review".equals(doc.path("entityStatus").asText())
+                && refOf(doc.path("reviewers"), user.getId()).isObject());
     awaitReference(DOMAIN_INDEX, domain.getId(), "experts", user.getId());
 
     User edited = client().users().get(user.getId().toString());
