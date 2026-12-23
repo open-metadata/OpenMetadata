@@ -284,29 +284,35 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     await test.step('Schedule the application, its stored zone shown and kept', async () => {
       // A zone stored on the app (only the API can set one) is shown as its
       // offset, and saving the schedule keeps it. Asia/Kolkata has no
-      // daylight saving, so its label is always the same.
+      // daylight saving, so its label is always the same. The step seeds its
+      // own cron too: later steps, and so any retry or rerun, leave the app on
+      // demand, where no schedule is shown.
+      const seededSchedule = {
+        scheduleTimeline: 'Custom',
+        cronExpression: '0 3 * * *',
+        timezone: 'Asia/Kolkata',
+      };
       const { apiContext, afterAction } = await getApiContext(page);
       const storedApp = await (
         await apiContext.get('/api/v1/apps/name/SearchIndexingApplication')
       ).json();
-      const originalZone: string | undefined = storedApp.appSchedule?.timezone;
-      const originalCron: string = storedApp.appSchedule?.cronExpression;
-      const setZone = (zone?: string) =>
+      const originalSchedule = storedApp.appSchedule;
+      const setSchedule = (schedule?: Record<string, unknown>) =>
         apiContext.patch('/api/v1/apps/name/SearchIndexingApplication', {
           data: [
-            zone
-              ? { op: 'add', path: '/appSchedule/timezone', value: zone }
-              : { op: 'remove', path: '/appSchedule/timezone' },
+            schedule
+              ? { op: 'add', path: '/appSchedule', value: schedule }
+              : { op: 'remove', path: '/appSchedule' },
           ],
           headers: { 'Content-Type': 'application/json-patch+json' },
         });
 
-      const zoneSet = await setZone('Asia/Kolkata');
+      const seeded = await setSchedule(seededSchedule);
 
-      expect(zoneSet.ok()).toBe(true);
+      expect(seeded.ok()).toBe(true);
 
-      // The app is shared by the whole server: put its zone back however the
-      // step ends.
+      // The app is shared by the whole server: put its schedule back however
+      // the step ends.
       let restoreOk = false;
       try {
         await page.reload({ waitUntil: 'domcontentloaded' });
@@ -335,7 +341,9 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
           .click();
         const savedApp = await (await deployResponse).json();
 
-        expect(savedApp.appSchedule.cronExpression).toBe(originalCron);
+        expect(savedApp.appSchedule.cronExpression).toBe(
+          seededSchedule.cronExpression
+        );
         expect(savedApp.appSchedule.timezone).toBe('Asia/Kolkata');
 
         await toastNotification(page, 'Schedule saved successfully');
@@ -347,7 +355,7 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
         try {
           // Recorded, not asserted here: a failed assertion in a finally
           // would hide the error that ended the try.
-          restoreOk = (await setZone(originalZone)).ok();
+          restoreOk = (await setSchedule(originalSchedule)).ok();
         } finally {
           await afterAction();
         }
@@ -355,8 +363,8 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
 
       expect(restoreOk).toBe(true);
 
-      // The page still holds the app as it was before the zone was restored;
-      // a later save from it would store that zone again.
+      // The page still holds the seeded schedule; a later save from it would
+      // store that zone again.
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.getByTestId('edit-button').waitFor();
     });
