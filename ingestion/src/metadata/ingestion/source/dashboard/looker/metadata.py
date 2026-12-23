@@ -72,6 +72,7 @@ from metadata.generated.schema.entity.data.dashboardDataModel import (
     DashboardDataModel,
     DataModelType,
 )
+from metadata.generated.schema.entity.data.glossaryTerm import GlossaryTerm
 from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.entity.services.connections.dashboard.lookerConnection import (
     LocalRepositoryPath,
@@ -105,6 +106,7 @@ from metadata.generated.schema.type.basic import (
 )
 from metadata.generated.schema.type.entityLineage import ColumnLineage
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
+from metadata.generated.schema.type.tagLabel import LabelType, TagLabel, TagSource
 from metadata.generated.schema.type.usageRequest import UsageRequest
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
@@ -112,6 +114,8 @@ from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper, Diale
 from metadata.ingestion.lineage.parser import LineageParser
 from metadata.ingestion.lineage.sql_lineage import get_column_fqn
 from metadata.ingestion.models.barrier import Barrier
+from metadata.ingestion.models.custom_basemodel_validation import replace_separators
+from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.progress.modes import ProgressMode
@@ -171,6 +175,23 @@ TEMP_FOLDER_DIRECTORY = os.path.join(os.getcwd(), "tmp")  # noqa: PTH109, PTH118
 REPO_TMP_LOCAL_PATH = f"{TEMP_FOLDER_DIRECTORY}/lookml_repos"
 
 LOOKER_TAG_CATEGORY = "LookerTags"
+TIER_CLASSIFICATION = "Tier"
+_TIER_PREFIX = f"{TIER_CLASSIFICATION}{fqn.FQN_SEPARATOR}"
+
+
+def split_tier_tags(tags: list[str]) -> tuple[list[str], list[str]]:
+    """Split LookML tags into native Looker tags and at most one `Tier.<name>` tier.
+
+    Tier is a mutually exclusive classification, so the server rejects more than one.
+    """
+    tiers = [tag.removeprefix(_TIER_PREFIX) for tag in tags if tag.startswith(_TIER_PREFIX)]
+    if len(tiers) > 1:
+        logger.warning("Multiple Tier tags %s found on a Looker asset; using %s", tiers, tiers[0])
+    return [tag for tag in tags if not tag.startswith(_TIER_PREFIX)], tiers[:1]
+
+
+def _first_tier(labels: list[TagLabel]) -> str | None:
+    return next((label.tagFQN.root for label in labels if label.tagFQN.root.startswith(_TIER_PREFIX)), None)
 
 
 class _EndOfExplores:
@@ -323,13 +344,13 @@ class LookerSource(DashboardServiceSource):
                 single_repo_creds = copy.deepcopy(credentials)
                 single_repo_creds.repositoryName.root = repo_name_only
 
-                _clone_repo(
+                cloned = _clone_repo(
                     repo_name,
                     repo_path,
                     single_repo_creds,
                     overwrite=True,
                 )
-                repos.append(LookMLRepo(name=repo_name, path=repo_path))
+                repos.append(LookMLRepo(name=repo_name, path=repo_path, cloned=cloned))
         else:
             # For NoGitCredentials or other unsupported types
             raise ValueError(f"Unsupported credential type: {type(credentials)}")  # noqa: TRY004
@@ -387,6 +408,17 @@ class LookerSource(DashboardServiceSource):
         if self.service_connection.gitCredentials:
             credentials = self.service_connection.gitCredentials
             self._main_lookml_repos = self.__init_repo(credentials)
+            for repo in self._main_lookml_repos:
+                if not repo.cloned:
+                    self.datamodel_listing.mark_failed()
+                    self.status.failed(
+                        StackTraceError(
+                            name=repo.name,
+                            error=f"Could not clone LookML repository [{repo.name}]: its views are not ingested"
+                            " and no data model is marked deleted in this run.",
+                            stackTrace=None,
+                        )
+                    )
             if self._main_lookml_repos:
                 # Read manifest from the first repository (primary repository)
                 self._main__lookml_manifest = self.__read_manifest(credentials, self._main_lookml_repos[0])
@@ -622,11 +654,11 @@ class LookerSource(DashboardServiceSource):
                     displayName=view.name,
                     description=(Markdown(view.description) if view.description else None),
                     service=self.context.get().dashboard_service,
-                    tags=get_tag_labels(
-                        metadata=self.metadata,
+                    tags=self._looker_tag_labels(
+                        entity_fqn=fqn._build(
+                            vars(self.context.get())["dashboard_service"], "model", datamodel_view_name
+                        ),
                         tags=view.tags or [],
-                        classification_name=LOOKER_TAG_CATEGORY,
-                        include_tags=self.source_config.includeTags,
                     ),
                     dataModelType=DataModelType.LookMlView.value,
                     serviceType=DashboardServiceType.Looker.value,
@@ -686,14 +718,82 @@ class LookerSource(DashboardServiceSource):
         """
         Method to yield tags related to specific dashboards
         """
-        if tags and self.source_config.includeTags:
+        native_tags, _ = split_tier_tags(tags or [])
+        if native_tags and self.source_config.includeTags:
             yield from get_ometa_tag_and_classification(
-                tags=tags or [],
+                tags=native_tags,
                 classification_name=LOOKER_TAG_CATEGORY,
                 tag_description="Looker Tag",
                 classification_description="Tags associated with looker entities",
                 include_tags=self.source_config.includeTags,
             )
+
+    def _looker_tag_labels(self, entity_fqn: str, tags: list[str] | None) -> list[TagLabel] | None:
+        """Labels for LookML tags: `Tier.<name>` maps to the existing Tier tag, the rest to LookerTags."""
+        native_tags, tier = split_tier_tags(tags or [])
+        if tier and self.source_config.includeTags:
+            tier = self._tier_the_server_accepts(entity_fqn, tier)
+        labels = (
+            get_tag_labels(
+                metadata=self.metadata,
+                tags=native_tags,
+                classification_name=LOOKER_TAG_CATEGORY,
+                include_tags=bool(self.source_config.includeTags),
+            )
+            or []
+        ) + (
+            get_tag_labels(
+                metadata=self.metadata,
+                tags=tier,
+                classification_name=TIER_CLASSIFICATION,
+                include_tags=bool(self.source_config.includeTags),
+            )
+            or []
+        )
+        return labels or None
+
+    def _tier_the_server_accepts(self, entity_fqn: str, tier: list[str]) -> list[str]:
+        """Tier is mutually exclusive, and the server rejects the whole entity when the LookML Tier meets a
+        different one it keeps: one of the asset's glossary terms, or the asset's own unless the write
+        replaces it. ADR:2026-12-14-a-lookml-tier-tag-sets-the-asset-tier-and-a-different-stored-tier-wins"""
+        lookml_tier = f"{_TIER_PREFIX}{tier[0]}"
+        try:
+            own_tier, term_tier = self._stored_tiers(entity_fqn)
+        except Exception as exc:
+            logger.warning("Could not read the stored Tier of %s, skipping its LookML Tier: %s", entity_fqn, exc)
+            return []
+        if term_tier not in (None, lookml_tier):
+            logger.info(
+                "Skipping LookML %s on %s: a glossary term on it carries %s", lookml_tier, entity_fqn, term_tier
+            )
+            return []
+        # Data models go through the bulk API, which replaces the stored Tier under overrideMetadata.
+        if own_tier not in (None, lookml_tier) and not self.source_config.overrideMetadata:
+            logger.info(
+                "Keeping Tier %s on %s instead of LookML's %s; remove it in OpenMetadata to apply LookML's",
+                own_tier,
+                entity_fqn,
+                lookml_tier,
+            )
+            return []
+        return tier
+
+    def _stored_tiers(self, entity_fqn: str) -> tuple[str | None, str | None]:
+        """The asset's own Tier and the Tier one of its glossary terms carries, as the server checks them:
+        Derived labels (inherited from the service) are ignored, and term tags are read from the terms
+        because the server derives them whatever glossary propagation is set to."""
+        # include="all": restoring a soft-deleted asset merges its stored tags the same way.
+        stored = self.metadata.get_by_name(entity=DashboardDataModel, fqn=entity_fqn, fields=["tags"], include="all")
+        own_labels = [
+            label for label in (stored.tags if stored else None) or [] if label.labelType != LabelType.Derived
+        ]
+        own_tier = _first_tier(own_labels)
+        term_tier = None
+        for label in own_labels:
+            if term_tier is None and label.source == TagSource.Glossary:
+                term = self.metadata.get_by_name(entity=GlossaryTerm, fqn=label.tagFQN.root, fields=["tags"])
+                term_tier = _first_tier((term.tags if term else None) or [])
+        return own_tier, term_tier
 
     def yield_bulk_datamodel(self, model: LookmlModelExplore) -> Iterable[Either[CreateDashboardDataModelRequest]]:
         """
@@ -719,11 +819,9 @@ class LookerSource(DashboardServiceSource):
                     displayName=model.name,
                     description=(Markdown(model.description) if model.description else None),
                     service=self.context.get().dashboard_service,
-                    tags=get_tag_labels(
-                        metadata=self.metadata,
+                    tags=self._looker_tag_labels(
+                        entity_fqn=fqn._build(vars(self.context.get())["dashboard_service"], "model", datamodel_name),
                         tags=model.tags or [],
-                        classification_name=LOOKER_TAG_CATEGORY,
-                        include_tags=self.source_config.includeTags,
                     ),
                     dataModelType=DataModelType.LookMlExplore.value,
                     serviceType=DashboardServiceType.Looker.value,
@@ -879,11 +977,11 @@ class LookerSource(DashboardServiceSource):
                     displayName=view.name,
                     description=(Markdown(view.description) if view.description else None),
                     service=self.context.get().dashboard_service,
-                    tags=get_tag_labels(
-                        metadata=self.metadata,
+                    tags=self._looker_tag_labels(
+                        entity_fqn=fqn._build(
+                            vars(self.context.get())["dashboard_service"], "model", datamodel_view_name
+                        ),
                         tags=view.tags or [],
-                        classification_name=LOOKER_TAG_CATEGORY,
-                        include_tags=self.source_config.includeTags,
                     ),
                     dataModelType=DataModelType.LookMlView.value,
                     serviceType=DashboardServiceType.Looker.value,
@@ -959,6 +1057,16 @@ class LookerSource(DashboardServiceSource):
                     stackTrace=traceback.format_exc(),
                 )
             )
+
+    def _lineage_for_subquery(self, view: LookMlView, sql_query: str) -> Iterable[Either[AddLineageRequest]]:
+        """Build lineage from a subquery `sql_table_name`, as for a derived table's SQL"""
+        sql_query = self.replace_derived_references(sql_query)
+        if view_references := find_derived_references(sql_query):
+            logger.warning(
+                "View [%s] reads views %s that are not parsed yet. Skipping its lineage.", view.name, view_references
+            )
+        else:
+            yield from self._build_lineage_for_view(view.name, sql_query)
 
     def _add_dependency_edge(self, view_name: str, view_references: List[str]):  # noqa: UP006
         """
@@ -1128,8 +1236,12 @@ class LookerSource(DashboardServiceSource):
             db_service_prefixes = self.get_db_service_prefixes()
 
             if view.sql_table_name:
-                sql_table_name = self._resolve_lookml_constants(view.sql_table_name)
-                sql_table_name = self._render_table_name(sql_table_name, model_name, view_name=view.name)
+                sql_table_name = self._resolve_sql_table_name(view.sql_table_name, model_name, view_name=view.name)
+
+                # Looker accepts a parenthesised subquery as `sql_table_name`; it is SQL, not a table name
+                if sql_table_name.startswith("(") and sql_table_name.endswith(")"):
+                    yield from self._lineage_for_subquery(view, sql_table_name)
+                    return
 
                 # Column lineage only depends on the view definition, so resolve it once
                 column_lineage = self._extract_column_lineage(view)
@@ -1169,7 +1281,7 @@ class LookerSource(DashboardServiceSource):
             yield Either(
                 left=StackTraceError(
                     name=view.name,
-                    error=f"Error yielding lineage for standalone view [{view.name}]: {err}",
+                    error=f"Error yielding lineage for standalone view [{view.name}]: {type(err).__name__}: {err}",
                     stackTrace=traceback.format_exc(),
                 )
             )
@@ -1251,13 +1363,17 @@ class LookerSource(DashboardServiceSource):
             db_service_prefixes = self.get_db_service_prefixes()
 
             if view.sql_table_name:
-                sql_table_name = self._resolve_lookml_constants(view.sql_table_name)
-                sql_table_name = self._render_table_name(
-                    sql_table_name,
+                sql_table_name = self._resolve_sql_table_name(
+                    view.sql_table_name,
                     explore.model_name,
                     explore_name=explore.name,
                     view_name=view.name,
                 )
+
+                # Looker accepts a parenthesised subquery as `sql_table_name`; it is SQL, not a table name
+                if sql_table_name.startswith("(") and sql_table_name.endswith(")"):
+                    yield from self._lineage_for_subquery(view, sql_table_name)
+                    return
 
                 # Column lineage only depends on the view definition, so resolve it once
                 column_lineage = self._extract_column_lineage(view)
@@ -1297,7 +1413,7 @@ class LookerSource(DashboardServiceSource):
             yield Either(
                 left=StackTraceError(
                     name=view.name,
-                    error=f"Error to yield lineage details for view [{view.name}]: {err}",
+                    error=f"Error to yield lineage details for view [{view.name}]: {type(err).__name__}: {err}",
                     stackTrace=traceback.format_exc(),
                 )
             )
@@ -1500,17 +1616,38 @@ class LookerSource(DashboardServiceSource):
         # Match LookML constant syntax: @{constant_name} where names are ASCII alphanumeric + underscore
         resolved = re.sub(r"@\{([a-zA-Z0-9_]+)\}", replace_constant, text)
 
-        if strip_unresolved:
-            # Collapse consecutive dots left after stripping constants (e.g., "a..b" -> "a.b")
-            resolved = re.sub(r"\.{2,}", ".", resolved)
-            # Remove dots immediately after opening backtick (e.g., "`.table" -> "`table")
-            resolved = re.sub(r"(`)\.+", r"\1", resolved)
-            # Remove dots immediately before closing backtick (e.g., "table.`" -> "table`")
-            resolved = re.sub(r"\.+(`)", r"\1", resolved)
-            # Remove any remaining leading/trailing dots
-            resolved = resolved.strip(".")
+        return self._strip_dangling_dots(resolved) if strip_unresolved else resolved
 
-        return resolved
+    def _resolve_sql_table_name(
+        self,
+        sql_table_name: str,
+        model_name: str | None = None,
+        explore_name: str | None = None,
+        view_name: str | None = None,
+    ) -> str:
+        """Resolve constants and Liquid in a `sql_table_name`, then tidy the dots left behind.
+
+        A constant's value may itself be Liquid, e.g. a branch on `_user_attributes` that renders
+        empty outside Looker, so `@{dataset}.orders` only becomes `.orders` once rendered.
+        """
+        rendered = self._render_table_name(
+            self._resolve_lookml_constants(sql_table_name),
+            model_name,
+            explore_name=explore_name,
+            view_name=view_name,
+        )
+        return self._strip_dangling_dots(rendered)
+
+    @staticmethod
+    def _strip_dangling_dots(table_name: str) -> str:
+        """Drop the dots an empty constant leaves next to its neighbours: `.orders`, `ds..orders`,
+        `` `.orders` ``, `` ``.ds.orders ``. A backtick only counts as opening a quoted part at the
+        start or after a dot, so the dot in `` `proj`.ds `` stays."""
+        name = re.sub(r"(^|\.)``\.?", r"\1", table_name.strip())
+        name = re.sub(r"\.{2,}", ".", name)
+        name = re.sub(r"(^|\.)`\.+", r"\1`", name)
+        name = re.sub(r"\.+`($|\.)", r"`\1", name)
+        return name.strip(".")
 
     @staticmethod
     def _render_table_name(
@@ -1651,7 +1788,8 @@ class LookerSource(DashboardServiceSource):
                         self.metadata,
                         entity_type=Chart,
                         service_name=self.context.get().dashboard_service,
-                        chart_name=chart_id,
+                        # Match the encoded chart name used during chart creation.
+                        chart_name=replace_separators(chart_id),
                     )
                     chart_entity = self.metadata.get_by_name(entity=Chart, fqn=chart_fqn)
                     if not chart_entity:
@@ -1990,6 +2128,19 @@ class LookerSource(DashboardServiceSource):
                     stackTrace=traceback.format_exc(),
                 )
             )
+
+    def mark_datamodels_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
+        """
+        Views are only seen in the LookML repositories, so when one fails to clone every view it
+        holds goes unseen and would be deleted. Such a run deletes no data model.
+        See ADR:2026-12-07-a-looker-run-that-could-not-clone-every-repository-deletes-no-data-models.
+        """
+        if self.source_config.markDeletedDataModels and self.datamodel_listing.has_failed:
+            logger.warning(
+                "A LookML repository could not be cloned, so data models missing from this run are not marked deleted."
+            )
+        else:
+            yield from super().mark_datamodels_as_deleted()
 
     def close(self):
         self.metadata.compute_percentile(Dashboard, self.today)

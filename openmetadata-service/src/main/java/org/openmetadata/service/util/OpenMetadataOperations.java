@@ -129,6 +129,7 @@ import org.openmetadata.service.resources.apps.AppMarketPlaceMapper;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.IndexMappingVersionTracker;
+import org.openmetadata.service.search.QueryCostIndexRebuild;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchRepositoryFactory;
@@ -1245,6 +1246,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
       WorkflowHandler.initialize(config, true);
       LOG.info("Update Search Indexes.");
       searchRepository.updateIndexes();
+      QueryCostIndexRebuild.rebuildIfStale(searchRepository, collectionDAO);
       LOG.info("Update Index Templates.");
       searchRepository.createOrUpdateIndexTemplates();
       printChangeLog();
@@ -1584,7 +1586,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
       ApplicationHandler.initialize(config);
       TypeRepository typeRepository = (TypeRepository) Entity.getEntityRepository(Entity.TYPE);
       TypeRegistry.instance().initialize(typeRepository);
-      AppScheduler.initialize(config, collectionDAO, searchRepository);
+      AppScheduler.initializeLocal(config, collectionDAO, searchRepository);
       AppScheduler.getInstance().start();
 
       // Prepare search repository for reindexing (e.g., initialize vector services)
@@ -2048,10 +2050,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
       LOG.info("  - Request compression benefits (JSON payloads will be gzip compressed)");
     }
 
-    // Trigger Application. Clear any on-demand job left behind by a previous run that died
-    // before completing so this run is not rejected with "Job is already running".
     long currentTime = System.currentTimeMillis();
-    AppScheduler.getInstance().deleteOnDemandJob(app);
     AppScheduler.getInstance().triggerOnDemandApplication(app, JsonUtils.getMap(config));
 
     int result = waitAndReturnReindexingAppStatus(app, currentTime, progressMonitor);
@@ -2223,7 +2222,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
       ApplicationHandler.initialize(config);
       CollectionRegistry.getInstance().loadSeedData(jdbi, config, null, null, null, true);
       ApplicationHandler.initialize(config);
-      AppScheduler.initialize(config, collectionDAO, searchRepository);
+      AppScheduler.initializeLocal(config, collectionDAO, searchRepository);
       AppScheduler.getInstance().start();
       return executeDataInsightsReindexApp(
           batchSize, recreateIndexes, getBackfillConfiguration(startDate, endDate));
@@ -2259,10 +2258,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
             .withRecreateDataAssetsIndex(recreateIndexes)
             .withBackfillConfiguration(backfillConfiguration);
 
-    // Trigger Application. Clear any on-demand job left behind by a previous run that died
-    // before completing so this run is not rejected with "Job is already running".
     long currentTime = System.currentTimeMillis();
-    AppScheduler.getInstance().deleteOnDemandJob(app);
     AppScheduler.getInstance().triggerOnDemandApplication(app, JsonUtils.getMap(config));
     return waitAndReturnReindexingAppStatus(app, currentTime);
   }
@@ -3380,7 +3376,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
     // Initialize the MigrationValidationClient, used in the Settings Repository
     MigrationValidationClient.initialize(jdbi.onDemand(MigrationDAO.class), config);
     // Init repos
-    collectionDAO = jdbi.onDemand(CollectionDAO.class);
+    collectionDAO = createCollectionDAO(jdbi);
     Entity.setJdbi(jdbi);
     Entity.setCollectionDAO(collectionDAO);
     Entity.setEntityRelationshipRepository(new EntityRelationshipRepository(collectionDAO));
@@ -3400,6 +3396,15 @@ public class OpenMetadataOperations implements Callable<Integer> {
     ConnectionType connType = ConnectionType.from(config.getDataSourceFactory().getDriverClass());
     DatasourceConfig.initialize(connType.label);
     OpenMetadataApplicationConfigHolder.initialize(config);
+  }
+
+  /**
+   * The DAO installed as {@code Entity}'s collection DAO. Distributions that extend {@link
+   * CollectionDAO} override this, as {@code OpenMetadataApplication.getDao} does for the server, so
+   * apps run by the CLI see the same DAO type they see in the server.
+   */
+  protected CollectionDAO createCollectionDAO(Jdbi jdbi) {
+    return jdbi.onDemand(CollectionDAO.class);
   }
 
   // This was before handled via flyway's clean command.

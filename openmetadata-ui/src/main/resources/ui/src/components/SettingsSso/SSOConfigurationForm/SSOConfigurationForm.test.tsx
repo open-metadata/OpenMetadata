@@ -442,6 +442,60 @@ describe('SSOConfigurationForm', () => {
         ).toBeInTheDocument();
       });
     });
+
+    it('shows the saved client type without letting it change', async () => {
+      renderComponent({ forceEditMode: true });
+
+      const confidential = await screen.findByRole('radio', {
+        name: /^confidential$/i,
+      });
+
+      expect(confidential).toBeChecked();
+      expect(confidential).toBeDisabled();
+      expect(screen.getByRole('radio', { name: /^public$/i })).toBeDisabled();
+      expect(
+        screen.getByText('message.sso-client-type-locked')
+      ).toBeInTheDocument();
+    });
+
+    it('labels list fields with the titles the docs panel uses', async () => {
+      renderComponent({ forceEditMode: true });
+
+      expect(
+        await screen.findByText('OIDC Request Scopes')
+      ).toBeInTheDocument();
+      expect(screen.getByText('JWT Principal Claims')).toBeInTheDocument();
+      expect(screen.queryByText('Scope')).not.toBeInTheDocument();
+      expect(
+        screen.queryByText('Jwt Principal Claims')
+      ).not.toBeInTheDocument();
+    });
+
+    it('shows the client authentication method, which the form sets, read-only', async () => {
+      const { container } = renderComponent({ forceEditMode: true });
+
+      expect(
+        await screen.findByText(
+          'message.sso-client-authentication-method-fixed'
+        )
+      ).toBeInTheDocument();
+      expect(
+        container.querySelector(
+          '[id="root/authenticationConfiguration/oidcConfiguration/clientAuthenticationMethod"]'
+        )
+      ).toBeDisabled();
+    });
+
+    it('does not offer OIDC custom parameters, which the form cannot edit', async () => {
+      renderComponent({ forceEditMode: true });
+
+      expect(
+        await screen.findByTestId('save-sso-configuration')
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText('OIDC Custom Parameters')
+      ).not.toBeInTheDocument();
+    });
   });
 
   describe('Save Configuration - New Configuration', () => {

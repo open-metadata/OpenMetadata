@@ -14,6 +14,7 @@
 package org.openmetadata.mcp.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -24,6 +25,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.mcp.util.McpResponseTrim;
 import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
 
 /**
@@ -329,5 +331,19 @@ class RootCauseAnalysisToolTest {
 
     String clean = RootCauseAnalysisTool.summarize(fqn, 0, false);
     assertTrue(clean.contains("No failing tests found"), clean);
+  }
+
+  @Test
+  void producerFlagsOnlySoftDeletedNodes() {
+    EntityReference live =
+        new EntityReference().withFullyQualifiedName("svc.db.raw").withType("table");
+    EntityReference deleted =
+        new EntityReference()
+            .withFullyQualifiedName("svc.db.old")
+            .withType("table")
+            .withDeleted(true);
+
+    assertFalse(RootCauseAnalysisTool.producerOf(live).containsKey("deleted"));
+    assertEquals(Boolean.TRUE, RootCauseAnalysisTool.producerOf(deleted).get("deleted"));
   }
 }

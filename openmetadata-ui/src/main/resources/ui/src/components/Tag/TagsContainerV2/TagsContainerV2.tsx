@@ -13,7 +13,7 @@
 
 import { Col, Form, Row, Space } from 'antd';
 import { DefaultOptionType } from 'antd/lib/select';
-import { isArray, isEmpty, isEqual } from 'lodash';
+import { difference, isArray, isEmpty, isEqual } from 'lodash';
 import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -197,11 +197,12 @@ const TagsContainerV2 = ({
     const newTags = updatedTags.map((t) => t.tagFQN);
 
     if (onSelectionChange && !isEqual(selectedTagsInternal, newTags)) {
+      // Callers replace the whole tag list with what we emit, so every tag this picker does not edit
+      // must go back out: the other source's tags and the Tier/Certification tags getFilterTags hides.
+      // Removed by reference, not FQN: a classification tag and a glossary term may share an FQN.
       await onSelectionChange([
         ...updatedTags,
-        ...((isGlossaryType
-          ? tags?.[TagSource.Classification]
-          : tags?.[TagSource.Glossary]) ?? []),
+        ...difference(selectedTags, tags?.[tagType] ?? []),
       ]);
     }
 

@@ -10,9 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Edge } from 'reactflow';
+import { Edge, Position } from 'reactflow';
 import { ColumnLineage } from '../generated/type/entityLineage';
-import { getColumnLineageData } from './EntityLineageEdgeUtils';
+import {
+  getColumnLineageData,
+  getEdgePathData,
+} from './EntityLineageEdgeUtils';
 
 const COL_A = 'db.s.from.col_a';
 const COL_B = 'db.s.from.col_b';
@@ -86,5 +89,38 @@ describe('getColumnLineageData', () => {
     const result = getColumnLineageData(columns, edge);
 
     expect(result).toEqual([]);
+  });
+});
+
+describe('getEdgePathData', () => {
+  const positions = {
+    sourcePosition: Position.Right,
+    targetPosition: Position.Left,
+  };
+
+  it('loops a column edge inside one node out to the right and back in', () => {
+    const { edgePath, edgeCenterX, edgeCenterY } = getEdgePathData('n1', 'n1', {
+      ...positions,
+      sourceX: 400,
+      sourceY: 120,
+      targetX: 400,
+      targetY: 180,
+    });
+
+    expect(edgePath).toBe('M 400 120 C 440 120 440 180 400 180');
+    expect(edgeCenterX).toBeGreaterThan(400);
+    expect(edgeCenterY).toBe(150);
+  });
+
+  it('keeps the arc over the node for a node-level self edge', () => {
+    const { edgePath } = getEdgePathData('n1', 'n1', {
+      ...positions,
+      sourceX: 400,
+      sourceY: 58,
+      targetX: 0,
+      targetY: 58,
+    });
+
+    expect(edgePath).toContain(' A ');
   });
 });

@@ -35,6 +35,23 @@ export interface ResourceLimit {
   }>;
 }
 
+const buildDisabledResourceLimit = (
+  resource: string
+): ResourceLimit['featureLimitStatuses'][number] => ({
+  name: resource,
+  limitReached: false,
+  currentCount: -1,
+  configuredLimit: {
+    name: resource,
+    maxVersions: 0,
+    disableFields: [],
+    limits: {
+      softLimit: -1,
+      hardLimit: -1,
+    },
+  },
+});
+
 export type LimitConfig = {
   enable: boolean;
   limits: {
@@ -113,29 +130,24 @@ export const useLimitStore = create<{
   ) => {
     const { setResourceLimit, resourceLimit, setBannerDetails, config } = get();
 
-    let rLimit = resourceLimit[resource];
     if (config?.enable === false) {
-      return {
-        name: resource,
-        limitReached: false,
-        currentCount: -1,
-        configuredLimit: {
-          name: resource,
-          maxVersions: 0,
-          disableFields: [],
-          limits: {
-            softLimit: -1,
-            hardLimit: -1,
-          },
-        },
-      } as ResourceLimit['featureLimitStatuses'][number];
+      return buildDisabledResourceLimit(resource);
     }
 
+    let rLimit = resourceLimit[resource];
     if (isNil(rLimit) || force) {
       const limit = await getLimitByResource(resource);
+      const status = limit?.featureLimitStatuses?.[0];
 
-      setResourceLimit(resource, limit.featureLimitStatuses[0]);
-      rLimit = limit.featureLimitStatuses[0];
+      // No status means limits are off: OSS answers the per-feature call with an
+      // empty body, and `config` is still null when this runs before (or without)
+      // AppContainer's getLimitConfig call resolving.
+      if (isNil(status)) {
+        return buildDisabledResourceLimit(resource);
+      }
+
+      setResourceLimit(resource, status);
+      rLimit = status;
     }
 
     if (rLimit) {

@@ -65,6 +65,7 @@ export interface QueryFieldInterface {
   bool?: EsBoolQuery;
   term?: Partial<Record<string, EsTermQuery | FieldValue>>;
   terms?: EsTermsQuery;
+  prefix?: Record<string, string>;
   exists?: EsExistsQuery;
   ids?: { values: string[] };
 }

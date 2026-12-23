@@ -9,6 +9,7 @@ import com.cronutils.mapper.CronMapper;
 import com.cronutils.model.Cron;
 import com.cronutils.model.definition.CronDefinitionBuilder;
 import com.cronutils.parser.CronParser;
+import io.dropwizard.db.DataSourceFactory;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,7 +52,10 @@ import org.quartz.Trigger;
 import org.quartz.TriggerBuilder;
 import org.quartz.TriggerKey;
 import org.quartz.impl.StdSchedulerFactory;
+import org.quartz.impl.jdbcjobstore.PostgreSQLDelegate;
+import org.quartz.impl.jdbcjobstore.StdJDBCDelegate;
 import org.quartz.impl.matchers.GroupMatcher;
+import org.quartz.simpl.RAMJobStore;
 
 @Slf4j
 public class AppScheduler {
@@ -77,6 +81,14 @@ public class AppScheduler {
     defaultAppScheduleConfig.put("org.quartz.dataSource.myDS.validationQuery", "select 1");
   }
 
+  private static final Set<String> JDBC_JOB_STORE_KEYS =
+      Set.of(
+          "org.quartz.jobStore.useProperties",
+          "org.quartz.jobStore.tablePrefix",
+          "org.quartz.jobStore.isClustered",
+          "org.quartz.jobStore.dataSource");
+  private static final String DATA_SOURCE_PREFIX = "org.quartz.dataSource.";
+
   public static final String APPS_JOB_GROUP = "OMAppsJobGroup";
   public static final String APPS_TRIGGER_GROUP = "OMAppsJobGroup";
   public static final String APP_INFO_KEY = "applicationInfoKey";
@@ -92,15 +104,13 @@ public class AppScheduler {
       new CronParser(CronDefinitionBuilder.instanceDefinitionFor(UNIX));
 
   private AppScheduler(
-      OpenMetadataApplicationConfig config, CollectionDAO dao, SearchRepository searchClient)
+      OpenMetadataApplicationConfig config,
+      CollectionDAO dao,
+      SearchRepository searchClient,
+      boolean clustered)
       throws SchedulerException {
-    // Override default config
-    overrideDefaultConfig(config);
-    // Init Clustered Scheduler
-    Properties properties = new Properties();
-    properties.putAll(defaultAppScheduleConfig);
     StdSchedulerFactory factory = new StdSchedulerFactory();
-    factory.initialize(properties);
+    factory.initialize(quartzProperties(config.getDataSourceFactory(), clustered));
     this.scheduler = factory.getScheduler();
 
     this.scheduler.setJobFactory(new CustomJobFactory(dao, searchClient));
@@ -148,35 +158,62 @@ public class AppScheduler {
     }
   }
 
+  /** Joins the server's clustered scheduler, which runs every app's schedule. */
   public static void initialize(
       OpenMetadataApplicationConfig config, CollectionDAO dao, SearchRepository searchClient)
       throws SchedulerException {
+    initialize(config, dao, searchClient, true);
+  }
+
+  /**
+   * Starts a scheduler that keeps its jobs in memory and runs only what this process triggers.
+   * For the operations CLI: a clustered node there would also claim the server's scheduled
+   * triggers and run those apps in a process that is not the server.
+   * ADR:2026-12-07-cli-app-scheduler-does-not-join-the-cluster
+   */
+  public static void initializeLocal(
+      OpenMetadataApplicationConfig config, CollectionDAO dao, SearchRepository searchClient)
+      throws SchedulerException {
+    initialize(config, dao, searchClient, false);
+  }
+
+  private static void initialize(
+      OpenMetadataApplicationConfig config,
+      CollectionDAO dao,
+      SearchRepository searchClient,
+      boolean clustered)
+      throws SchedulerException {
     if (!initialized) {
-      instance = new AppScheduler(config, dao, searchClient);
+      instance = new AppScheduler(config, dao, searchClient, clustered);
       initialized = true;
     } else {
       LOG.info("Reindexing Handler is already initialized");
     }
   }
 
-  private void overrideDefaultConfig(OpenMetadataApplicationConfig config) {
-    defaultAppScheduleConfig.put(
-        "org.quartz.dataSource.myDS.driver", config.getDataSourceFactory().getDriverClass());
-    defaultAppScheduleConfig.put(
-        "org.quartz.dataSource.myDS.URL", config.getDataSourceFactory().getUrl());
-    defaultAppScheduleConfig.put(
-        "org.quartz.dataSource.myDS.user", config.getDataSourceFactory().getUser());
-    defaultAppScheduleConfig.put(
-        "org.quartz.dataSource.myDS.password", config.getDataSourceFactory().getPassword());
-    if (ConnectionType.MYSQL.label.equals(config.getDataSourceFactory().getDriverClass())) {
-      defaultAppScheduleConfig.put(
+  static Properties quartzProperties(DataSourceFactory dataSource, boolean clustered) {
+    Properties properties = new Properties();
+    properties.putAll(defaultAppScheduleConfig);
+    if (clustered) {
+      properties.put("org.quartz.dataSource.myDS.driver", dataSource.getDriverClass());
+      properties.put("org.quartz.dataSource.myDS.URL", dataSource.getUrl());
+      properties.put("org.quartz.dataSource.myDS.user", dataSource.getUser());
+      properties.put("org.quartz.dataSource.myDS.password", dataSource.getPassword());
+      properties.put(
           "org.quartz.jobStore.driverDelegateClass",
-          "org.quartz.impl.jdbcjobstore.StdJDBCDelegate");
+          driverDelegateClass(dataSource.getDriverClass()));
     } else {
-      defaultAppScheduleConfig.put(
-          "org.quartz.jobStore.driverDelegateClass",
-          "org.quartz.impl.jdbcjobstore.PostgreSQLDelegate");
+      JDBC_JOB_STORE_KEYS.forEach(properties::remove);
+      properties.keySet().removeIf(key -> key.toString().startsWith(DATA_SOURCE_PREFIX));
+      properties.put("org.quartz.jobStore.class", RAMJobStore.class.getName());
     }
+    return properties;
+  }
+
+  private static String driverDelegateClass(String driverClass) {
+    return ConnectionType.MYSQL.label.equals(driverClass)
+        ? StdJDBCDelegate.class.getName()
+        : PostgreSQLDelegate.class.getName();
   }
 
   public static AppScheduler getInstance() {
@@ -436,32 +473,6 @@ public class AppScheduler {
       active = true;
     }
     return active;
-  }
-
-  /**
-   * Clears a persisted on-demand job/trigger for the given app from the Quartz store so a fresh
-   * on-demand trigger can be scheduled without hitting "Job is already running". Used by the CLI
-   * reindex commands to remove a leftover from a previous run that died before completing. A job
-   * that is currently executing is left untouched, so a genuinely running run is never cleared.
-   */
-  public void deleteOnDemandJob(App app) {
-    JobKey onDemandJobKey =
-        new JobKey(String.format("%s-%s", app.getName(), ON_DEMAND_JOB), APPS_JOB_GROUP);
-    try {
-      for (JobExecutionContext context : scheduler.getCurrentlyExecutingJobs()) {
-        if (context.getJobDetail().getKey().equals(onDemandJobKey)) {
-          LOG.info(
-              "On-demand job for app {} is currently executing; leaving it in place.",
-              app.getName());
-          return;
-        }
-      }
-      scheduler.deleteJob(onDemandJobKey);
-      scheduler.unscheduleJob(
-          new TriggerKey(String.format("%s-%s", app.getName(), ON_DEMAND_JOB), APPS_TRIGGER_GROUP));
-    } catch (SchedulerException ex) {
-      LOG.warn("Could not clear existing on-demand job for app {}", app.getName(), ex);
-    }
   }
 
   public void stopApplicationRun(App application) {

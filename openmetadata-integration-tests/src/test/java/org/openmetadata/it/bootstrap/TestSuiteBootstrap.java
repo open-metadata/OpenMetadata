@@ -50,6 +50,7 @@ import org.junit.platform.launcher.LauncherSession;
 import org.junit.platform.launcher.LauncherSessionListener;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.api.configuration.pipelineServiceClient.Parameters;
 import org.openmetadata.schema.api.configuration.pipelineServiceClient.PipelineServiceClientConfiguration;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
@@ -1339,7 +1340,18 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
     configurePipelineServiceClient(config);
     configureCache(config);
     configureRdf(config);
+    configureMcp(config);
     return config;
+  }
+
+  // Parallel IT classes share one server and mostly one admin user, so the per-user tool-call
+  // limit would refuse their calls (ADR:2026-12-15-mcp-limits-tool-calls-per-user). Unit tests
+  // cover the limit itself.
+  private static void configureMcp(OpenMetadataApplicationConfig config) {
+    if (config.getMcpConfiguration() == null) {
+      config.setMcpConfiguration(new MCPConfiguration());
+    }
+    config.getMcpConfiguration().setToolCallsPerMinute(0);
   }
 
   private static String getProjectRoot() {

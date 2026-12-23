@@ -114,9 +114,33 @@ public class TaskWorkflowHandler {
    * @param comment Optional comment from the resolver
    * @param user The user resolving the task
    * @return The updated task. Workflow-managed tasks may remain open while waiting for more
-   *     approvals.
+   *     approvals. The entity change the resolution causes cannot cancel the task
+   *     (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
    */
   public Task resolveTask(
+      Task task,
+      String transitionId,
+      TaskResolutionType requestedResolutionType,
+      String newValue,
+      Object resolvedPayload,
+      String comment,
+      String user) {
+    Task resolved;
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(task.getId())) {
+      resolved =
+          resolveInScope(
+              task,
+              transitionId,
+              requestedResolutionType,
+              newValue,
+              resolvedPayload,
+              comment,
+              user);
+    }
+    return resolved;
+  }
+
+  private Task resolveInScope(
       Task task,
       String transitionId,
       TaskResolutionType requestedResolutionType,

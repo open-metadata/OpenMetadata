@@ -23,16 +23,7 @@ $$section
   - Choose **Public** for SPAs and mobile apps
   - Choose **Confidential** for backend services and web applications
   - Azure typically uses **Confidential** client type
-$$
-
-$$section
-### Enable Self Signup $(id="selfSignup")
-
-- **Definition:** Allows users to automatically create accounts on first login.
-- **Options:** Enabled | Disabled
-- **Example:** Enabled
-- **Why it matters:** Controls whether new users can join automatically or need manual approval.
-- **Note:** Disable for stricter control over user access.
+  - It cannot be changed after the configuration is saved, so the edit form shows it read-only
 $$
 
 $$section
@@ -56,6 +47,18 @@ $$section
 $$
 
 $$section
+### Enable Self Signup $(id="selfSignup")
+
+- **Definition:** Allows users to automatically create accounts on first login.
+- **Options:** Enabled | Disabled
+- **Example:** Enabled
+- **Why it matters:** Controls whether new users can join automatically or need manual approval.
+- **Note:**
+  - Disable for stricter control over user access.
+  - After the configuration is saved, change it with the **Enable Self Signup** switch on the **Overview** tab.
+$$
+
+$$section
 ### Authority $(id="authority")
 
 - **Definition:** Azure AD endpoint that issues tokens for your tenant.
@@ -73,6 +76,164 @@ $$section
 - **Example:** ["https://login.microsoftonline.com/YOUR-TENANT-ID/discovery/v2.0/keys"]
 - **Why it matters:** Used to verify JWT token signatures from Azure AD.
 - **Note:** Usually auto-discovered from the discovery URI, rarely needs manual configuration
+$$
+
+## OIDC Configuration (Confidential Client Only)
+
+These fields are only shown when Client Type is set to **Confidential**. OIDC Use Nonce, OIDC Disable PKCE, OIDC Max Clock Skew, OpenMetadata Access Token Validity and OIDC Max Age are under **Advanced Config** in this card.
+
+$$section
+### OIDC Client ID $(id="id")
+
+- **Definition:** Application (client) ID for OIDC authentication with Azure AD.
+- **Example:** 12345678-1234-1234-1234-123456789012
+- **Why it matters:** Identifies your application to Azure AD in OIDC flows.
+- **Note:** Same as the Client ID in Azure AD app registration
+$$
+
+$$section
+### OIDC Client Secret $(id="clientSecret")
+
+- **Definition:** Secret key for confidential client authentication with Azure AD.
+- **Example:** abc123def456ghi789jkl012mno345pqr678st
+- **Why it matters:** Required for confidential clients to securely authenticate with Azure AD.
+- **Note:**
+  - Generate in Azure AD → App registrations → Certificates & secrets
+  - Store securely and rotate regularly
+  - Only shown for Confidential client type
+$$
+
+$$section
+### OIDC Request Scopes $(id="scopes")
+
+- **Definition:** Permissions requested from Azure AD during authentication.
+- **Default:** openid email profile
+- **Example:** openid email profile User.Read
+- **Why it matters:** Determines what user information OpenMetadata can access.
+- **Note:** `openid email profile` are typically sufficient for most use cases
+$$
+
+$$section
+### OIDC Discovery URI $(id="discoveryUri")
+
+- **Definition:** Azure AD's OpenID Connect metadata endpoint.
+- **Example:** https://login.microsoftonline.com/your-tenant-id/v2.0/.well-known/openid-configuration
+- **Why it matters:** Allows OpenMetadata to automatically discover Azure AD's OIDC endpoints.
+- **Note:** Replace `your-tenant-id` with your actual tenant ID
+$$
+
+$$section
+### OIDC Client Authentication Method $(id="clientAuthenticationMethod")
+
+- **Definition:** Method used to authenticate the client with Azure AD.
+- **Default:** client_secret_post (automatically configured)
+- **Why it matters:** OpenMetadata uses `client_secret_post` which is supported by Azure AD.
+- **Note:** Shown read-only: the form sets it for this provider.
+$$
+
+$$section
+### OIDC Tenant $(id="tenant")
+
+- **Definition:** Azure AD tenant identifier for multi-tenant applications.
+- **Example:** your-tenant-id or company.onmicrosoft.com
+- **Why it matters:** Specifies which Azure AD tenant to authenticate against.
+- **Note:** Can be tenant ID, domain name, or "common" for multi-tenant
+$$
+
+$$section
+### OIDC Callback URL / Redirect URI $(id="callbackUrl")
+
+- **Definition:** URL where Azure AD redirects after authentication.
+- **Auto-Generated:** This field is automatically populated as `{your-domain}/callback`.
+- **Example:** https://openmetadata.company.com/callback
+- **Why it matters:** Must be registered in your Azure AD app configuration.
+- **Note:**
+  - **This field is read-only** - it cannot be edited
+  - **Copy this exact URL** and add it to Azure AD → App registrations → Authentication → Redirect URIs
+  - Format is always: `{your-domain}/callback`
+$$
+
+$$section
+### OIDC Prompt $(id="prompt")
+
+- **Definition:** Controls Azure AD's authentication prompts.
+- **Options:** none | login | consent | select_account
+- **Example:** select_account
+- **Why it matters:** Affects user experience during authentication.
+- **Note:**
+  - `login`: Always prompt for credentials
+  - `consent`: Prompt for permissions
+  - `select_account`: Show account picker
+$$
+
+$$section
+### OIDC Session Expiry $(id="sessionExpiry")
+
+- **Definition:** How long (in seconds) user sessions remain valid.
+- **Default:** 604800 (7 days)
+- **Example:** 604800
+- **Why it matters:** Controls how often users need to re-authenticate.
+- **Note:** Only applies to confidential clients
+$$
+
+$$section
+### OIDC Use Nonce $(id="useNonce")
+
+- **Definition:** Security feature to prevent replay attacks in OIDC flows.
+- **Default:** false
+- **Example:** false
+- **Why it matters:** Enhances security by ensuring each authentication request is unique.
+- **Note:** Can be enabled for additional security if your provider supports it
+$$
+
+$$section
+### OIDC Disable PKCE $(id="disablePkce")
+
+- **Definition:** Whether to disable Proof Key for Code Exchange (security extension).
+- **Default:** false
+- **Example:** false
+- **Why it matters:** PKCE adds security to the authorization code flow.
+- **Note:** Should typically be left enabled (false) for security
+$$
+
+$$section
+### OIDC Max Clock Skew $(id="maxClockSkew")
+
+- **Definition:** Maximum allowed time difference between systems when validating tokens.
+- **Example:** 0 (seconds)
+- **Why it matters:** Prevents token validation failures due to minor time differences.
+- **Note:** Usually 0 is fine unless you have significant clock skew issues
+$$
+
+$$section
+### OpenMetadata Access Token Validity $(id="tokenValidity")
+
+- **Definition:** How long (in seconds) the OpenMetadata access JWT remains valid.
+- **Default:** 3600 (1 hour)
+- **Minimum:** 1 second
+- **Example:** 3600 (1 hour)
+- **Why it matters:** Controls the lifetime of the token used for OpenMetadata API requests.
+- **Note:** This value is not inherited from the Azure token lifetime.
+$$
+
+$$section
+### OIDC Max Age $(id="maxAge")
+
+- **Definition:** Maximum authentication age (in seconds) before re-authentication is required.
+- **Example:** 3600
+- **Why it matters:** Controls how often users must re-authenticate.
+- **Note:** Leave empty for no specific max age requirement
+$$
+
+## Identity and Sign-in Settings
+
+$$section
+### Additional Trusted Redirect URIs $(id="additionalTrustedRedirectUris")
+
+- **Definition:** Extra redirect URIs the sign-in may return to, beyond the callback URL and OpenMetadata's own callbacks.
+- **Example:** ["https://<extension-id>.chromiumapp.org/callback"]
+- **Why it matters:** Lets other clients, such as a browser extension, complete the sign-in.
+- **Note:** Each entry must match the requested redirect URI exactly (scheme, host, port, path and query).
 $$
 
 $$section
@@ -131,173 +292,35 @@ $$section
   - Team names are case-sensitive and must match exactly
   - Azure AD's "department" attribute is the most common use case (e.g., "Engineering", "Sales", "Marketing")
   - Multiple team assignments are supported for array claims (e.g., "groups")
-
-## OIDC Configuration (Confidential Client Only)
-
-These fields are only shown when Client Type is set to **Confidential**.
 $$
 
 $$section
-### OIDC Client ID $(id="id")
+### Max Active Sessions Per User $(id="maxActiveSessionsPerUser")
 
-- **Definition:** Application (client) ID for OIDC authentication with Azure AD.
-- **Example:** 12345678-1234-1234-1234-123456789012
-- **Why it matters:** Identifies your application to Azure AD in OIDC flows.
-- **Note:** Same as the Client ID in Azure AD app registration
+- **Definition:** Maximum number of active sessions a user can have.
+- **Default:** 5
+- **Why it matters:** When a user goes over the limit, OpenMetadata revokes their least recently used sessions.
 $$
 
 $$section
-### OIDC Client Secret $(id="clientSecret")
+### Enable Auto Redirect $(id="enableAutoRedirect")
 
-- **Definition:** Secret key for confidential client authentication with Azure AD.
-- **Example:** abc123def456ghi789jkl012mno345pqr678st
-- **Why it matters:** Required for confidential clients to securely authenticate with Azure AD.
-- **Note:**
-  - Generate in Azure AD → App registrations → Certificates & secrets
-  - Store securely and rotate regularly
-  - Only shown for Confidential client type
-$$
-
-$$section
-### OIDC Request Scopes $(id="scopes")
-
-- **Definition:** Permissions requested from Azure AD during authentication.
-- **Default:** openid email profile
-- **Example:** openid email profile User.Read
-- **Why it matters:** Determines what user information OpenMetadata can access.
-- **Note:** `openid email profile` are typically sufficient for most use cases
-$$
-
-$$section
-### OIDC Discovery URI $(id="discoveryUri")
-
-- **Definition:** Azure AD's OpenID Connect metadata endpoint.
-- **Example:** https://login.microsoftonline.com/your-tenant-id/v2.0/.well-known/openid-configuration
-- **Why it matters:** Allows OpenMetadata to automatically discover Azure AD's OIDC endpoints.
-- **Note:** Replace `your-tenant-id` with your actual tenant ID
-$$
-
-$$section
-### OIDC Use Nonce $(id="useNonce")
-
-- **Definition:** Security feature to prevent replay attacks in OIDC flows.
+- **Definition:** Sends users from the OpenMetadata sign-in page straight to the identity provider.
 - **Default:** false
-- **Example:** false
-- **Why it matters:** Enhances security by ensuring each authentication request is unique.
-- **Note:** Can be enabled for additional security if your provider supports it
 $$
-
-$$section
-### OIDC Disable PKCE $(id="disablePkce")
-
-- **Definition:** Whether to disable Proof Key for Code Exchange (security extension).
-- **Default:** false
-- **Example:** false
-- **Why it matters:** PKCE adds security to the authorization code flow.
-- **Note:** Should typically be left enabled (false) for security
-$$
-
-$$section
-### OIDC Max Clock Skew $(id="maxClockSkew")
-
-- **Definition:** Maximum allowed time difference between systems when validating tokens.
-- **Example:** 0 (seconds)
-- **Why it matters:** Prevents token validation failures due to minor time differences.
-- **Note:** Usually 0 is fine unless you have significant clock skew issues
-$$
-
-$$section
-### OIDC Client Authentication Method $(id="clientAuthenticationMethod")
-
-- **Definition:** Method used to authenticate the client with Azure AD.
-- **Default:** client_secret_post (automatically configured)
-- **Why it matters:** OpenMetadata uses `client_secret_post` which is supported by Azure AD.
-- **Note:** This field is hidden and automatically configured. Azure AD supports both `client_secret_post` and `client_secret_basic`.
-$$
-
-$$section
-### OpenMetadata Access Token Validity $(id="tokenValidity")
-
-- **Definition:** How long (in seconds) the OpenMetadata access JWT remains valid.
-- **Default:** 3600 (1 hour)
-- **Minimum:** 1 second
-- **Example:** 3600 (1 hour)
-- **Why it matters:** Controls the lifetime of the token used for OpenMetadata API requests.
-- **Note:** This value is not inherited from the Azure token lifetime.
-$$
-
-$$section
-### OIDC Custom Parameters $(id="customParams")
-
-- **Definition:** Additional parameters to send in OIDC requests.
-- **Example:** {"prompt": "select_account", "domain_hint": "company.com"}
-- **Why it matters:** Allows customization of Azure AD authentication behavior.
-- **Note:** Common parameters include `prompt`, `domain_hint`, `login_hint`
-$$
-
-$$section
-### OIDC Tenant $(id="tenant")
-
-- **Definition:** Azure AD tenant identifier for multi-tenant applications.
-- **Example:** your-tenant-id or company.onmicrosoft.com
-- **Why it matters:** Specifies which Azure AD tenant to authenticate against.
-- **Note:** Can be tenant ID, domain name, or "common" for multi-tenant
-$$
-
-$$section
-### OIDC Callback URL / Redirect URI $(id="callbackUrl")
-
-- **Definition:** URL where Azure AD redirects after authentication.
-- **Auto-Generated:** This field is automatically populated as `{your-domain}/callback`.
-- **Example:** https://openmetadata.company.com/callback
-- **Why it matters:** Must be registered in your Azure AD app configuration.
-- **Note:**
-  - **This field is read-only** - it cannot be edited
-  - **Copy this exact URL** and add it to Azure AD → App registrations → Authentication → Redirect URIs
-  - Format is always: `{your-domain}/callback`
-$$
-
-$$section
-### OIDC Max Age $(id="maxAge")
-
-- **Definition:** Maximum authentication age (in seconds) before re-authentication is required.
-- **Example:** 3600
-- **Why it matters:** Controls how often users must re-authenticate.
-- **Note:** Leave empty for no specific max age requirement
-$$
-
-$$section
-### OIDC Prompt $(id="prompt")
-
-- **Definition:** Controls Azure AD's authentication prompts.
-- **Options:** none | login | consent | select_account
-- **Example:** select_account
-- **Why it matters:** Affects user experience during authentication.
-- **Note:**
-  - `login`: Always prompt for credentials
-  - `consent`: Prompt for permissions
-  - `select_account`: Show account picker
-$$
-
-$$section
-### OIDC Session Expiry $(id="sessionExpiry")
-
-- **Definition:** How long (in seconds) user sessions remain valid.
-- **Default:** 604800 (7 days)
-- **Example:** 604800
-- **Why it matters:** Controls how often users need to re-authenticate.
-- **Note:** Only applies to confidential clients
 
 ## Authorizer Configuration
-$$
 
 $$section
 ### Admin Principals $(id="adminPrincipals")
 
-- **Definition:** List of user principals who will have admin access.
-- **Example:** ["admin", "superuser"]
+- **Definition:** List of usernames that get admin access.
+- **Example:** ["jane.doe", "john.smith"]
 - **Why it matters:** These users will have full administrative privileges in OpenMetadata.
-- **Note:** Use usernames (NOT email addresses) - these are derived from the email prefix (part before @)
+- **Note:**
+  - Enter usernames, not email addresses. A username is usually the part of the email before the @ (`jane.doe@company.com` signs in as `jane.doe`).
+  - Add each username as its own entry. Entries must match a username exactly, so an entry such as `jane.doe@company.com, john.smith@company.com` gives no one admin access.
+  - To check a username, run **Test Login**: its result shows the username under **User**.
 $$
 
 $$section
@@ -319,6 +342,16 @@ $$section
 $$
 
 $$section
+### Enable Secure Socket Connection $(id="enableSecureSocketConnection")
+
+- **Definition:** Whether to use SSL/TLS for secure connections.
+- **Default:** false
+- **Example:** true
+- **Why it matters:** Ensures encrypted communication for security.
+- **Note:** Should be enabled in production environments
+$$
+
+$$section
 ### Allowed Domains $(id="allowedDomains")
 
 - **Definition:** List of email domains that are permitted to access OpenMetadata.
@@ -332,11 +365,19 @@ $$section
 $$
 
 $$section
-### Enable Secure Socket Connection $(id="enableSecureSocketConnection")
+### Use Roles From Provider $(id="useRolesFromProvider")
 
-- **Definition:** Whether to use SSL/TLS for secure connections.
+- **Definition:** Takes each user's OpenMetadata roles from the `roles` claim of the identity provider's token at sign-in.
 - **Default:** false
-- **Example:** true
-- **Why it matters:** Ensures encrypted communication for security.
-- **Note:** Should be enabled in production environments
+- **Why it matters:** Lets the identity provider manage roles in one place.
+- **Note:**
+  - The roles in the claim replace the user's roles, and a token without the claim removes them
+  - A provider role named `Admin` makes the user an admin; users listed in Admin Principals stay admins without it
+$$
+
+$$section
+### Default OAuth Role $(id="defaultOAuthRole")
+
+- **Definition:** Role given to users who create their account through self signup.
+- **Why it matters:** Without it, those users start with no roles.
 $$

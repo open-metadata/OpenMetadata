@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
 import {
@@ -19,6 +19,7 @@ import {
 } from '../../../../generated/entity/data/directory';
 import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
 import { descriptionTableObject } from '../../../../utils/TableColumn.util';
+import Table from '../../../common/Table/Table';
 import { useGenericContext } from '../../../Customization/GenericProvider/GenericContext';
 import DirectoryChildrenTable from './DirectoryChildrenTable';
 
@@ -124,7 +125,9 @@ describe('DirectoryChildrenTable', () => {
 
     expect(screen.getByTestId('table')).toBeInTheDocument();
     expect(screen.getByTestId('table-columns')).toHaveTextContent('2');
-    expect(descriptionTableObject).toHaveBeenCalledWith();
+    expect(descriptionTableObject).toHaveBeenCalledWith({
+      render: expect.any(Function),
+    });
     expect(screen.getByTestId('table-data')).toHaveTextContent('2');
     expect(screen.getByTestId('table-row-0')).toHaveTextContent(
       'subdirectory - directory'
@@ -155,7 +158,9 @@ describe('DirectoryChildrenTable', () => {
     renderDirectoryChildrenTable();
 
     expect(screen.getByTestId('table-columns')).toHaveTextContent('2');
-    expect(descriptionTableObject).toHaveBeenCalledWith();
+    expect(descriptionTableObject).toHaveBeenCalledWith({
+      render: expect.any(Function),
+    });
   });
 
   it('should handle children with descriptions', () => {
@@ -262,5 +267,35 @@ describe('DirectoryChildrenTable', () => {
 
     expect(screen.getByTestId('table')).toBeInTheDocument();
     expect(screen.getByTestId('empty-state')).toBeInTheDocument();
+  });
+});
+
+describe('DirectoryChildrenTable search', () => {
+  const lastTableProps = () => (Table as jest.Mock).mock.calls.at(-1)[0];
+
+  beforeEach(() => {
+    mockUseGenericContext.mockReturnValue({ data: mockDirectoryData });
+  });
+
+  it('shows only the children that match the search', () => {
+    renderDirectoryChildrenTable();
+
+    expect(screen.getByTestId('table-data')).toHaveTextContent('2');
+
+    act(() => lastTableProps().searchProps.onSearch('subdirectory'));
+
+    expect(screen.getByTestId('table-data')).toHaveTextContent('1');
+    expect(screen.getByTestId('table-row-0')).toHaveTextContent(
+      'subdirectory - directory'
+    );
+    expect(lastTableProps().searchProps.searchValue).toBe('subdirectory');
+  });
+
+  it('shows the no-results placeholder when nothing matches', () => {
+    renderDirectoryChildrenTable();
+
+    act(() => lastTableProps().searchProps.onSearch('no-such-child'));
+
+    expect(screen.getByTestId('search-error-placeholder')).toBeInTheDocument();
   });
 });

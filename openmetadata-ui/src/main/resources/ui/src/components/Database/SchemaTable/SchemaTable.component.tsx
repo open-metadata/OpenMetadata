@@ -76,7 +76,11 @@ import { getTestCaseExecutionSummary } from '../../../rest/testAPI';
 import { Suggestion, SuggestionType } from '../../../types/taskSuggestion';
 import { getBulkEditButton } from '../../../utils/EntityBulkEdit/EntityBulkEditUtils';
 import { getFrequentlyJoinedColumns } from '../../../utils/EntityColumnUtils';
-import { getEntityName } from '../../../utils/EntityNameUtils';
+import {
+  getColumnDisplayName,
+  getEntityName,
+  getReadableColumnName,
+} from '../../../utils/EntityNameUtils';
 import { getEntityBulkEditPath } from '../../../utils/EntityPureUtils';
 import {
   highlightSearchArrayElement,
@@ -343,18 +347,26 @@ const SchemaTable = () => {
     [handlePageChange]
   );
 
-  const fetchTestCaseSummary = async () => {
+  const testSuiteId = table?.testSuite?.id;
+
+  const fetchTestCaseSummary = async (id: string) => {
     try {
-      const response = await getTestCaseExecutionSummary(table?.testSuite?.id);
+      const response = await getTestCaseExecutionSummary(id);
       setTestCaseSummary(response);
     } catch {
       setTestCaseSummary(undefined);
     }
   };
 
+  // Without a test suite id the endpoint summarises every test suite, not
+  // this table's.
   useEffect(() => {
-    void fetchTestCaseSummary();
-  }, [tableFqn]);
+    if (testSuiteId) {
+      void fetchTestCaseSummary(testSuiteId);
+    } else {
+      setTestCaseSummary(undefined);
+    }
+  }, [testSuiteId]);
 
   useEffect(() => {
     if (searchText || hasTagFilter) {
@@ -722,7 +734,9 @@ const SchemaTable = () => {
                   'm-b-0 d-block break-word cursor-pointer text-link-color'
                 )}
                 data-testid="column-name">
-                {stringToHTML(highlightSearchText(name, searchText))}
+                {stringToHTML(
+                  highlightSearchText(getReadableColumnName(name), searchText)
+                )}
               </Typography.Text>
             </div>
             <div className="d-flex items-center">
@@ -1053,7 +1067,7 @@ const SchemaTable = () => {
           <ModalWithMarkdownEditor
             header={`${t('label.edit-entity', {
               entity: t('label.column'),
-            })}: "${getEntityName(editColumn)}"`}
+            })}: "${getColumnDisplayName(editColumn)}"`}
             placeholder={t('message.enter-column-description')}
             value={editColumn.description as string}
             visible={Boolean(editColumn)}
@@ -1068,7 +1082,7 @@ const SchemaTable = () => {
           entity={editColumnDisplayName}
           title={`${t('label.edit-entity', {
             entity: t('label.column'),
-          })}: "${editColumnDisplayName?.name}"`}
+          })}: "${getReadableColumnName(editColumnDisplayName?.name)}"`}
           visible={Boolean(editColumnDisplayName)}
           onCancel={() => setEditColumnDisplayName(undefined)}
           onSave={handleEditColumnData}

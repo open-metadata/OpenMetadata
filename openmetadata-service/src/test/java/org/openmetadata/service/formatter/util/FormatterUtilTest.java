@@ -35,6 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.DataContract;
+import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.datacontract.DataContractResult;
 import org.openmetadata.schema.entity.feed.Thread;
 import org.openmetadata.schema.type.ChangeDescription;
@@ -44,6 +45,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.events.ChangeEventHandler;
 import org.openmetadata.service.formatter.decorators.MessageDecorator;
 import org.openmetadata.service.formatter.entity.EntityFormatter;
 import org.openmetadata.service.formatter.factory.ParserFactory;
@@ -72,6 +74,81 @@ class FormatterUtilTest {
     assertEquals("extension", extensionLink.getFieldName());
     assertEquals("extension", extensionLink.getArrayFieldName());
     assertNull(extensionLink.getArrayFieldValue());
+  }
+
+  @Test
+  void deleteEventsAreDatedAtTheDeleteNotTheLastEdit() {
+    long lastEditedAt = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000;
+    Glossary glossary =
+        new Glossary()
+            .withId(UUID.randomUUID())
+            .withName("sales")
+            .withFullyQualifiedName("sales")
+            .withVersion(0.2)
+            .withUpdatedAt(lastEditedAt);
+
+    long before = System.currentTimeMillis();
+    ChangeEvent deleted =
+        FormatterUtil.createChangeEventForEntity("admin", EventType.ENTITY_DELETED, glossary);
+    ChangeEvent updated =
+        FormatterUtil.createChangeEventForEntity("admin", EventType.ENTITY_UPDATED, glossary);
+
+    assertTrue(deleted.getTimestamp() >= before, "delete dated " + deleted.getTimestamp());
+    assertEquals(lastEditedAt, updated.getTimestamp());
+    assertEquals(lastEditedAt, glossary.getUpdatedAt());
+  }
+
+  @Test
+  void hardDeleteEventsDoNotCarryTheLastEdit() {
+    ChangeDescription lastEdit =
+        new ChangeDescription()
+            .withPreviousVersion(0.1)
+            .withFieldsAdded(
+                List.of(new FieldChange().withName("description").withNewValue("edited")));
+    Glossary glossary =
+        new Glossary()
+            .withId(UUID.randomUUID())
+            .withName("sales")
+            .withFullyQualifiedName("sales")
+            .withVersion(0.2)
+            .withChangeDescription(lastEdit);
+
+    ChangeEvent deleted =
+        FormatterUtil.createChangeEventForEntity("admin", EventType.ENTITY_DELETED, glossary);
+    ChangeEvent softDeleted =
+        FormatterUtil.createChangeEventForEntity("admin", EventType.ENTITY_SOFT_DELETED, glossary);
+
+    assertNull(deleted.getChangeDescription());
+    assertTrue(FormatterUtil.getUpdatedField(deleted).isEmpty());
+    assertEquals(0.2, deleted.getPreviousVersion());
+    assertEquals(0.2, deleted.getCurrentVersion());
+    assertEquals(lastEdit, softDeleted.getChangeDescription());
+    assertEquals(0.1, softDeleted.getPreviousVersion());
+  }
+
+  @Test
+  void storedEventsKeepTheirPreviousVersion() {
+    Glossary glossary =
+        new Glossary()
+            .withId(UUID.randomUUID())
+            .withName("sales")
+            .withFullyQualifiedName("sales")
+            .withVersion(0.3)
+            .withChangeDescription(
+                new ChangeDescription()
+                    .withPreviousVersion(0.2)
+                    .withFieldsAdded(
+                        List.of(new FieldChange().withName("description").withNewValue("e"))));
+
+    ChangeEvent updated =
+        ChangeEventHandler.copyChangeEvent(
+            FormatterUtil.createChangeEventForEntity("admin", EventType.ENTITY_UPDATED, glossary));
+    ChangeEvent deleted =
+        ChangeEventHandler.copyChangeEvent(
+            FormatterUtil.createChangeEventForEntity("admin", EventType.ENTITY_DELETED, glossary));
+
+    assertEquals(0.2, updated.getPreviousVersion());
+    assertEquals(0.3, deleted.getPreviousVersion());
   }
 
   @Test

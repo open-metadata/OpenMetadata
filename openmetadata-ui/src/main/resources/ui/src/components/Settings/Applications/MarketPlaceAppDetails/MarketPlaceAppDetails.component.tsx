@@ -38,6 +38,7 @@ import { isCacheWarmupApplication } from '../../../../utils/ApplicationUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { Transi18next } from '../../../../utils/i18next/LocalUtil';
 import { getAppInstallPath } from '../../../../utils/RouterUtils';
+import { getSafeHttpUrl } from '../../../../utils/StringUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import Loader from '../../../common/Loader/Loader';
 import RichTextEditorPreviewerV1 from '../../../common/RichTextEditor/RichTextEditorPreviewerV1';
@@ -159,6 +160,9 @@ const MarketPlaceAppDetails = () => {
   ]);
 
   const leftPanel = useMemo(() => {
+    const developerUrl = getSafeHttpUrl(appData?.developerUrl);
+    const privacyPolicyUrl = getSafeHttpUrl(appData?.privacyPolicyUrl);
+
     return (
       <div className="p-x-md p-t-md ">
         <Button
@@ -236,13 +240,13 @@ const MarketPlaceAppDetails = () => {
                 <Space>{t('label.get-app-support')}</Space>
               </Typography.Link>
             )}
-            {appData?.developerUrl && (
-              <Typography.Link href={appData?.developerUrl} target="_blank">
+            {developerUrl && (
+              <Typography.Link href={developerUrl} target="_blank">
                 <Space>{t('label.visit-developer-website')}</Space>
               </Typography.Link>
             )}
-            {appData?.privacyPolicyUrl && (
-              <Typography.Link href={appData?.privacyPolicyUrl} target="_blank">
+            {privacyPolicyUrl && (
+              <Typography.Link href={privacyPolicyUrl} target="_blank">
                 <Space>{t('label.privacy-policy')}</Space>
               </Typography.Link>
             )}

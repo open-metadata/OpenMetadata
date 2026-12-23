@@ -25,6 +25,10 @@ import { SearchIndex } from '../../../enums/search.enum';
 import { searchQuery } from '../../../rest/searchAPI';
 import { getTags } from '../../../rest/tagAPI';
 import { getEntityName } from '../../../utils/EntityNameUtils';
+import {
+  escapeESReservedCharacters,
+  getEncodedFqn,
+} from '../../../utils/StringUtils';
 import tagClassBase from '../../../utils/TagClassBase';
 
 export interface FetchedOption extends DefaultOptionType {
@@ -32,6 +36,15 @@ export interface FetchedOption extends DefaultOptionType {
   name?: string;
   subLabel?: string;
 }
+
+/**
+ * searchQuery puts `q` into the URL unencoded and the backend runs it as a Lucene
+ * query_string, so typed text must be escaped and encoded to search literally.
+ */
+const toWildcardQuery = (search: string) =>
+  search === WILD_CARD_CHAR
+    ? search
+    : `*${getEncodedFqn(escapeESReservedCharacters(search))}*`;
 
 const optionLabel = (name: string, fqn?: string, testId?: string) => (
   <Space data-testid={testId ?? fqn} direction="vertical" size={0}>
@@ -149,7 +162,7 @@ export const useTestCaseFilterOptions = () => {
       SearchIndex.TABLE,
       setTableOptions,
       'fullyQualifiedName',
-      `*${search}*`
+      toWildcardQuery(search)
     );
 
   const fetchServiceOptions = (search = WILD_CARD_CHAR) =>
@@ -157,7 +170,7 @@ export const useTestCaseFilterOptions = () => {
       SearchIndex.DATABASE_SERVICE,
       setServiceOptions,
       'name',
-      `*${search}*`
+      toWildcardQuery(search)
     );
 
   const fetchDataProductOptions = (search = WILD_CARD_CHAR) =>
@@ -165,7 +178,7 @@ export const useTestCaseFilterOptions = () => {
       SearchIndex.DATA_PRODUCT,
       setDataProductOptions,
       'fullyQualifiedName',
-      search === WILD_CARD_CHAR ? search : `*${search}*`
+      toWildcardQuery(search)
     );
 
   const getInitialOptions = (key: string, isLengthCheck = false) => {

@@ -258,17 +258,24 @@ public class RootCauseAnalysisTool implements McpTool {
       upstreamAnalysis.put(
           "upstreamProducersNote",
           "No upstream entity has failing tests. These are the assets that feed this one, so the"
-              + " cause is more likely to be local (a load, a transformation) than inherited.");
+              + " cause is more likely to be local (a load, a transformation) than inherited. An"
+              + " entry with 'deleted': true is a soft-deleted asset.");
     } catch (Exception e) {
       // Producers are context, not the answer: a lineage lookup failure must not fail the analysis.
       LOG.warn("Could not resolve upstream producers for {}: {}", request.fqn(), e.getMessage());
     }
   }
 
-  private static Map<String, Object> producerOf(EntityReference node) {
+  @VisibleForTesting
+  static Map<String, Object> producerOf(EntityReference node) {
     Map<String, Object> producer = new LinkedHashMap<>();
     producer.put("fullyQualifiedName", node.getFullyQualifiedName());
     producer.put("type", node.getType());
+    // Set only when true, like the lineage edge flags
+    // (ADR:2026-12-10-mcp-lineage-edges-mark-deleted-endpoints).
+    if (Boolean.TRUE.equals(node.getDeleted())) {
+      producer.put("deleted", Boolean.TRUE);
+    }
     return producer;
   }
 

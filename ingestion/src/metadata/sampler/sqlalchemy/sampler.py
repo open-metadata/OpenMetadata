@@ -14,9 +14,10 @@ for the profiler
 """
 
 import hashlib
-from typing import List, Optional, Union, cast  # noqa: UP035
+from typing import Any, List, Optional, Union, cast  # noqa: UP035
 
 from sqlalchemy import Column, inspect, select, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Query
 from sqlalchemy.orm.util import AliasedClass
 from sqlalchemy.schema import Table
@@ -44,6 +45,7 @@ from metadata.profiler.processor.handle_partition import build_partition_predica
 from metadata.profiler.processor.runner import QueryRunner
 from metadata.sampler.sampler_config import DatabaseSamplerConfig
 from metadata.sampler.sampler_interface import SamplerInterface
+from metadata.utils.auto_classification_logging import AutoClassificationStage, stage
 from metadata.utils.constants import UTF_8
 from metadata.utils.helpers import is_safe_sql_query
 from metadata.utils.logger import profiler_interface_registry_logger
@@ -85,7 +87,12 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         db_config = kwargs.get("config") or DatabaseSamplerConfig()
-        self.connection = get_ssl_connection(self.service_connection_config)
+        shared_connection = kwargs.get("connection")
+        # A caller sampling many tables passes one engine for all of them and disposes it
+        # itself; disposing it here would open a new warehouse session for every table.
+        # A subclass replacing self.connection sets _owns_connection = True (ADR:2026-12-02-auto-classification-shares-one-sampler-engine-per-database).
+        self._owns_connection = shared_connection is None
+        self.connection = shared_connection or self.build_connection(self.service_connection_config)
         self.include_columns: list[ColumnProfilerConfig] = db_config.include_columns or []
         self.exclude_columns: list[str] = db_config.exclude_columns or []
         self.partition_details: PartitionProfilerConfig | None = db_config.partition_details
@@ -93,6 +100,10 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
         self.processing_engine = db_config.processing_engine
         self._table = self.build_table_orm(self.entity, self.service_connection_config, self.ometa_client)
         self.session_factory = create_and_bind_thread_safe_session(self.connection)
+
+    @classmethod
+    def build_connection(cls, service_connection_config: Any) -> Engine:
+        return get_ssl_connection(service_connection_config)
 
     def _get_excluded_columns(self) -> set[str]:
         if self.exclude_columns:
@@ -332,20 +343,22 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
                 else:
                     select_columns.append(col)
 
-            # Create query with modified columns
-            sqa_sample = client.query(*select_columns).select_from(ds).limit(self.sample_limit).all()
+            # Query.all() includes lazy checkout, driver execution/fetch and ORM conversion.
+            with stage(AutoClassificationStage.SAMPLE_QUERY_AND_FETCH):
+                sqa_sample = client.query(*select_columns).select_from(ds).limit(self.sample_limit).all()
 
         # Process rows: handle array columns and truncate large text values
         # to prevent OOM in downstream processing.
-        processed_rows = []
-        for row in sqa_sample:
-            processed_row = []
-            for i, col in enumerate(sqa_columns):
-                value = row[i]
-                if has_array_columns and self._handle_array_column(col):
-                    value = self._process_array_value(value)
-                processed_row.append(self._truncate_cell(value))
-            processed_rows.append(processed_row)
+        with stage(AutoClassificationStage.SAMPLE_PREPARE):
+            processed_rows = []
+            for row in sqa_sample:
+                processed_row = []
+                for i, col in enumerate(sqa_columns):
+                    value = row[i]
+                    if has_array_columns and self._handle_array_column(col):
+                        value = self._process_array_value(value)
+                    processed_row.append(self._truncate_cell(value))
+                processed_rows.append(processed_row)
         if self.partition_details and not sqa_sample:
             self._warn_empty_partition()
         return TableData(
@@ -394,16 +407,19 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
         if not is_safe_sql_query(self.sample_query):
             raise RuntimeError(f"SQL expression is not safe\n\n{self.sample_query}")
 
-        with self.session_factory() as client:
+        with self.session_factory() as client, stage(AutoClassificationStage.SAMPLE_QUERY_EXECUTE):
             rnd = client.execute(text(f"{self.sample_query}"))
         try:
             columns = [col.name for col in rnd.cursor.description]
         except AttributeError:
             columns = list(rnd.keys())
-        return TableData(
-            columns=columns,
-            rows=[[self._truncate_cell(cell) for cell in row] for row in rnd.fetchmany(self.sample_limit)],
-        )
+        with stage(AutoClassificationStage.SAMPLE_QUERY_FETCH):
+            rows = rnd.fetchmany(self.sample_limit)
+        with stage(AutoClassificationStage.SAMPLE_PREPARE):
+            return TableData(
+                columns=columns,
+                rows=[[self._truncate_cell(cell) for cell in row] for row in rows],
+            )
 
     def _rdn_sample_from_user_query(self) -> Query:
         """Returns sql alchemy object to use when running profiling"""
@@ -447,11 +463,12 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
         return list(inspect(self.raw_dataset).c)
 
     def close(self):
-        """Close the connection"""
-        try:
-            self.connection.pool.dispose()
-        except Exception as e:
-            logger.warning(f"Error disposing connection pool: {e}")
+        """Dispose the engine only if this sampler built it (ADR:2026-12-02-auto-classification-shares-one-sampler-engine-per-database)."""
+        if self._owns_connection:
+            try:
+                self.connection.pool.dispose()
+            except Exception as e:
+                logger.warning(f"Error disposing connection pool: {e}")
 
     def __del__(self):
         """Destructor to ensure cleanup when object is garbage collected"""

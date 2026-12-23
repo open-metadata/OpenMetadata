@@ -1,6 +1,7 @@
 package org.openmetadata.mcp.tools;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -29,6 +30,40 @@ class SearchMetadataCleanTest {
         cleaned.get("descriptionTruncated"),
         "a silent cut reads as the complete text - a caller reported a truncated description as "
             + "the whole field and lost the sentence that mattered");
+  }
+
+  @Test
+  void aTableHitLeavesOutItsSourceUpdateTime() {
+    final Map<String, Object> accessed =
+        Map.of(
+            "timestamp",
+            1763489941262L,
+            "accessedBy",
+            Map.of("type", "user", "id", "u-1", "fullyQualifiedName", "bob"));
+    Map<String, Object> cleaned =
+        hit(
+            Map.of(
+                "entityType",
+                "table",
+                "lifeCycle",
+                Map.of("accessed", accessed, "updated", Map.of("timestamp", 1L))));
+
+    assertEquals(
+        Map.of(
+            "accessed",
+            Map.of(
+                "timestamp",
+                1763489941262L,
+                "utc",
+                "2025-11-18T18:19:01.262Z",
+                "accessedBy",
+                "bob")),
+        cleaned.get("lifeCycle"),
+        "incremental metadata runs leave updated out of date, and an agent misreads raw epoch millis");
+
+    final Map<String, Object> onlyUpdated =
+        hit(Map.of("entityType", "table", "lifeCycle", Map.of("updated", Map.of("timestamp", 1L))));
+    assertFalse(onlyUpdated.containsKey("lifeCycle"), "an empty lifeCycle reads as data");
   }
 
   @Test

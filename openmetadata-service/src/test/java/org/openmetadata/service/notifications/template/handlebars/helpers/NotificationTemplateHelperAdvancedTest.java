@@ -106,7 +106,7 @@ class NotificationTemplateHelperAdvancedTest {
     assertEquals(
         "https://openmetadata.example/table/service.sales.orders|"
             + "https://openmetadata.example/tags/PII|"
-            + "https://openmetadata.example/service/databaseServices/service.sales/ingestions|"
+            + "https://openmetadata.example/service/databaseServices/service.sales/agents/metadata|"
             + "https://openmetadata.example/table/service.sales.orders/profiler?activeTab=Data%20Quality|"
             + "https://openmetadata.example/query-view/service.sales.orders.top_queries/query-id",
         compact(rendered));

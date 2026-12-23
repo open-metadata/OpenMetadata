@@ -70,6 +70,7 @@ from metadata.sampler.models import (
 )
 from metadata.sampler.sampler_config import DatabaseSamplerConfig
 from metadata.sampler.sqlalchemy.sampler import SQASampler
+from metadata.utils.auto_classification_logging import auto_classification_logging
 from metadata.utils.constants import (
     SAMPLE_DATA_DEFAULT_COUNT,
     SAMPLE_DATA_MAX_COUNT,
@@ -159,6 +160,30 @@ def test_custom_query_honors_budget_above_100(make_sampler):
 
     assert len(sample.rows) == 150
     assert sample.rows[-1] == [150, "alice@example.com"]
+
+
+@pytest.mark.parametrize("sample_query", [None, CUSTOM_QUERY], ids=["table", "custom-query"])
+def test_sql_sampling_stages_preserve_the_real_sqlite_results(make_sampler, caplog, sample_query):
+    sampler = make_sampler(row_count=2, sample_data_count=2, sample_query=sample_query)
+    with caplog.at_level(logging.DEBUG, logger="metadata.Diagnostics"), auto_classification_logging():
+        result = sampler.generate_sample_data()
+    assert len(result.rows) == 2
+    emitted = [r.getMessage() for r in caplog.records if r.getMessage().startswith("auto_classification.stage")]
+    stages = [message.split()[3].removeprefix("stage=") for message in emitted]
+    expected = (
+        [
+            "sample_query_execute",
+            "sample_query_execute",
+            "sample_query_fetch",
+            "sample_query_fetch",
+            "sample_prepare",
+            "sample_prepare",
+        ]
+        if sample_query
+        else ["sample_query_and_fetch", "sample_query_and_fetch", "sample_prepare", "sample_prepare"]
+    )
+    assert stages == expected
+    assert all("SELECT" not in message and "alice@example.com" not in message for message in emitted)
 
 
 @pytest.mark.parametrize("sample_query", [None, CUSTOM_QUERY], ids=["table", "custom-query"])

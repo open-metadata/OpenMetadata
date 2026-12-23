@@ -14,9 +14,10 @@ Read files as string from S3
 """
 
 import traceback
+from http import HTTPStatus
 from typing import List  # noqa: UP035
 
-from metadata.readers.file.base import Reader, ReadException
+from metadata.readers.file.base import FileMissingException, Reader, ReadException
 from metadata.utils.logger import ingestion_logger
 
 logger = ingestion_logger()
@@ -32,11 +33,15 @@ class GCSReader(Reader):
 
     def read(self, path: str, *, bucket_name: str = None, verbose: bool = True, **__) -> bytes:  # noqa: RUF013
         try:
-            return self.client.get_bucket(bucket_name).get_blob(path).download_as_string()
+            blob = self.client.get_bucket(bucket_name).get_blob(path)
+            if blob is not None:
+                return blob.download_as_string()
         except Exception as err:
             if verbose:
                 logger.debug(traceback.format_exc())
-            raise ReadException(f"Error fetching file [{path}] from GCS: {err}")  # noqa: B904
+            error_class = FileMissingException if getattr(err, "code", None) == HTTPStatus.NOT_FOUND else ReadException
+            raise error_class(f"Error fetching file [{path}] from GCS: {err}")  # noqa: B904
+        raise FileMissingException(f"Error fetching file [{path}] from GCS: not found")
 
     def _get_tree(self) -> List[str]:  # noqa: UP006
         """

@@ -630,7 +630,10 @@ llmConfiguration:
       accessKeyId: ${AWS_ACCESS_KEY_ID:-""}
       secretAccessKey: ${AWS_SECRET_ACCESS_KEY:-""}
       sessionToken: ${AWS_SESSION_TOKEN:-""}
-    modelId: ${LLM_BEDROCK_MODEL_ID:-"eu.anthropic.claude-haiku-4-5-20251001-v1:0"}
+      assumeRoleArn: ${AWS_IAM_ROLE_ARN:-""}
+      assumeRoleExternalId: "${AWS_IAM_ROLE_EXTERNAL_ID:-}"
+      assumeRoleSessionName: "${AWS_IAM_ROLE_SESSION_NAME:-OpenMetadataSession}"
+    modelId: ${LLM_BEDROCK_MODEL_ID:-"eu.anthropic.claude-haiku-5-5"}
     maxTokens: ${LLM_BEDROCK_MAX_TOKENS:-4096}
   google:
     apiKey: ${LLM_GOOGLE_API_KEY:-""}
@@ -638,7 +641,7 @@ llmConfiguration:
     maxTokens: ${LLM_GOOGLE_MAX_TOKENS:-4096}
   anthropic:
     apiKey: ${LLM_ANTHROPIC_API_KEY:-""}
-    modelId: ${LLM_ANTHROPIC_MODEL_ID:-"claude-3-5-sonnet-20240620"}
+    modelId: ${LLM_ANTHROPIC_MODEL_ID:-"claude-sonnet-5-5"}
     baseUrl: ${LLM_ANTHROPIC_BASE_URL:-"https://api.anthropic.com"}
     maxTokens: ${LLM_ANTHROPIC_MAX_TOKENS:-4096}
   # Vector embeddings for semantic search. Credentials reuse the provider blocks above
@@ -814,6 +817,10 @@ asyncOperations:
   maxConcurrentDbTasks: ${ASYNC_MAX_CONCURRENT_DB_TASKS:-25}
   maxConcurrentRdfWrites: ${ASYNC_MAX_CONCURRENT_RDF_WRITES:-8}
   dataInsightsMaxConcurrentDbTasks: ${DATA_INSIGHTS_MAX_CONCURRENT_DB_TASKS:-16}
+
+mcpConfiguration:
+  # Tool calls one user may make a minute on each server; 0 turns the limit off.
+  toolCallsPerMinute: ${MCP_TOOL_CALLS_PER_MINUTE:-120}
 
 web:
   uriPath: ${WEB_CONF_URI_PATH:-"/api"}

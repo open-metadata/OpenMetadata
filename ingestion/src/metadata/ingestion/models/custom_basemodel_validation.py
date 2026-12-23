@@ -13,6 +13,7 @@ Validation logic for Custom Pydantic BaseModel
 """
 
 import logging
+import re
 from enum import Enum
 from typing import Any, Callable, Dict, Optional  # noqa: UP035
 
@@ -25,6 +26,10 @@ RESERVED_QUOTE_KEYWORD = "__reserved__quote__"
 RESERVED_NEWLINE_KEYWORD = "__reserved__newline__"
 RESERVED_CARRIAGE_RETURN_KEYWORD = "__reserved__carriage_return__"
 RESERVED_TAB_KEYWORD = "__reserved__tab__"
+# The server refuses every control character in a name, so the ones without a keyword above are
+# stored by their hex code.
+CONTROL_CHARACTER = re.compile(r"[\x00-\x1f]")
+RESERVED_CONTROL_KEYWORD = re.compile(r"__reserved__x([01][0-9a-f])__")
 
 
 class TransformDirection(Enum):
@@ -114,7 +119,7 @@ def _initialize_transformable_entities():
 
 
 def revert_separators(value):
-    return (
+    reverted = (
         value.replace(RESERVED_COLON_KEYWORD, "::")
         .replace(RESERVED_ARROW_KEYWORD, ">")
         .replace(RESERVED_QUOTE_KEYWORD, '"')
@@ -122,10 +127,11 @@ def revert_separators(value):
         .replace(RESERVED_CARRIAGE_RETURN_KEYWORD, "\r")
         .replace(RESERVED_TAB_KEYWORD, "\t")
     )
+    return RESERVED_CONTROL_KEYWORD.sub(lambda match: chr(int(match.group(1), 16)), reverted)
 
 
 def replace_separators(value):
-    return (
+    replaced = (
         value.replace("::", RESERVED_COLON_KEYWORD)
         .replace(">", RESERVED_ARROW_KEYWORD)
         .replace('"', RESERVED_QUOTE_KEYWORD)
@@ -133,6 +139,7 @@ def replace_separators(value):
         .replace("\r", RESERVED_CARRIAGE_RETURN_KEYWORD)
         .replace("\t", RESERVED_TAB_KEYWORD)
     )
+    return CONTROL_CHARACTER.sub(lambda match: f"__reserved__x{ord(match.group()):02x}__", replaced)
 
 
 def get_entity_config(model: Optional[Any]) -> Optional[Dict[str, Any]]:  # noqa: UP006, UP045
@@ -155,6 +162,19 @@ def get_transformer(model: Optional[Any]) -> Optional[Callable]:  # noqa: UP045
     return None
 
 
+def readable_name(value: str) -> str:
+    """The source name as a person reads it: a control character has no visible form, so it shows as a space"""
+    return CONTROL_CHARACTER.sub(" ", value)
+
+
+def keep_source_name_as_display_name(obj, source_name: str, stored_name: str, transformer) -> None:
+    """When encoding changed a name, keep the source name as the display name, unless one is already set:
+    ADR:2026-12-18-an-encoded-name-keeps-its-source-name-as-display-name"""
+    encoded = transformer == replace_separators and source_name != stored_name
+    if encoded and hasattr(obj, "displayName") and not obj.displayName:
+        obj.displayName = readable_name(source_name)
+
+
 def transform_all_names(obj, transformer):
     """Transform all name fields recursively"""
     if not obj:
@@ -163,7 +183,9 @@ def transform_all_names(obj, transformer):
     # Transform name field if it exists (supports both obj.name.root and obj.root)
     name = getattr(obj, "name", None)
     if name and hasattr(name, "root") and name.root is not None:
-        name.root = transformer(name.root)
+        source_name = name.root
+        name.root = transformer(source_name)
+        keep_source_name_as_display_name(obj, source_name, name.root, transformer)
     elif hasattr(obj, "root") and obj.root is not None:
         obj.root = transformer(obj.root)
 
@@ -185,6 +207,7 @@ def transform_all_names(obj, transformer):
 
     if transformer == replace_separators and type(name) == str:  # noqa: E721
         obj.name = transformer(name)
+        keep_source_name_as_display_name(obj, name, obj.name, transformer)
 
 
 def transform_entity_names(entity: Any, model: Optional[Any]) -> Any:  # noqa: UP045

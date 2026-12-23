@@ -220,6 +220,9 @@ public class SystemResourceIT {
 
     Boolean migrationsPassed = migrations.get("passed").asBoolean();
     assertTrue(migrationsPassed, "Database migrations should have passed");
+    assertFalse(
+        statusNode.has("LDAP"),
+        "The status reports on an LDAP directory only when LDAP is the login provider");
   }
 
   /** A task takes its target's domains in prepare; a PATCH must not hide them from the rules. */

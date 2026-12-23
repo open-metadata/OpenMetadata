@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { ResourceEntity } from '../../context/PermissionProvider/PermissionProvider.interface';
 import { TestCaseResolutionStatus } from '../../generated/tests/testCaseResolutionStatus';
 import { TestCaseIncidentStatusData } from '../../pages/IncidentManager/IncidentManager.interface';
@@ -143,5 +143,85 @@ describe('useIncidentRowPermissions', () => {
         'fqn2'
       )
     );
+  });
+
+  it('should keep the latest rows permissions when an older batch resolves last', async () => {
+    let resolveStale: (value: { ViewAll: boolean }) => void = jest.fn();
+    mockGetPermission
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveStale = resolve;
+        })
+      )
+      .mockResolvedValueOnce({ ViewAll: true });
+
+    const { result, rerender } = renderHook(
+      ({ testCaseListData }) =>
+        useIncidentRowPermissions({
+          testCaseListData,
+          getEntityPermissionByFqn: mockGetPermission,
+        }),
+      { initialProps: { testCaseListData: listWithFqns('oldFqn') } }
+    );
+
+    rerender({ testCaseListData: listWithFqns('newFqn') });
+
+    await waitFor(() =>
+      expect(result.current.testCasePermissions).toEqual([
+        { ViewAll: true, fullyQualifiedName: 'newFqn' },
+      ])
+    );
+
+    await act(async () => {
+      resolveStale({ ViewAll: false });
+    });
+
+    expect(result.current.testCasePermissions).toEqual([
+      { ViewAll: true, fullyQualifiedName: 'newFqn' },
+    ]);
+    expect(result.current.isPermissionLoading).toBe(false);
+  });
+
+  it('should keep loading while the latest batch is pending after an older one resolves', async () => {
+    let resolveLatest: (value: { ViewAll: boolean }) => void = jest.fn();
+    let resolveStale: (value: { ViewAll: boolean }) => void = jest.fn();
+    mockGetPermission
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveStale = resolve;
+        })
+      )
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveLatest = resolve;
+        })
+      );
+
+    const { result, rerender } = renderHook(
+      ({ testCaseListData }) =>
+        useIncidentRowPermissions({
+          testCaseListData,
+          getEntityPermissionByFqn: mockGetPermission,
+        }),
+      { initialProps: { testCaseListData: listWithFqns('oldFqn') } }
+    );
+
+    rerender({ testCaseListData: listWithFqns('newFqn') });
+
+    await act(async () => {
+      resolveStale({ ViewAll: false });
+    });
+
+    expect(result.current.isPermissionLoading).toBe(true);
+    expect(result.current.testCasePermissions).toEqual([]);
+
+    await act(async () => {
+      resolveLatest({ ViewAll: true });
+    });
+
+    expect(result.current.isPermissionLoading).toBe(false);
+    expect(result.current.testCasePermissions).toEqual([
+      { ViewAll: true, fullyQualifiedName: 'newFqn' },
+    ]);
   });
 });

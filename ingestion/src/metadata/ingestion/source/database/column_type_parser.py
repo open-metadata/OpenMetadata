@@ -42,6 +42,9 @@ NUMERIC_TYPES_SUPPORTING_PRECISION = {
     "DECIMAL",
 }
 
+# Fixed-point types whose scale defaults to 0 when only a precision is declared, e.g. NUMERIC(19)
+EXACT_NUMERIC_TYPES = {"NUMBER", "NUMERIC", "DECIMAL"}
+
 
 class ColumnTypeParser:
     """
@@ -495,7 +498,7 @@ class ColumnTypeParser:
         return parts
 
     @staticmethod
-    def check_col_precision(datatype: str, col_raw_type: object) -> Optional[Tuple[str, str]]:  # noqa: UP006, UP045
+    def check_col_precision(datatype: str, col_raw_type: object) -> Optional[Tuple[str, ...]]:  # noqa: UP006, UP045
         """
         Method retuerns the precision details of column if available
         """

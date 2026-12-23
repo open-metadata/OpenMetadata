@@ -462,6 +462,63 @@ public class SubjectContextTest {
     return team;
   }
 
+  @Test
+  void testOwnerTeamPoliciesLoadOncePerBulkCheck() {
+    SubjectContext subjectContext = SubjectContext.getSubjectContext(user.getName());
+    List<EntityReference> owners = List.of(team131.getEntityReference());
+    List<String> expected = policyNames(subjectContext.getPolicies(owners));
+    resetTeamLoads();
+    subjectContext.getPolicies(owners);
+    int oneCheck = teamLoads();
+    assertTrue(oneCheck > 0);
+
+    resetTeamLoads();
+    List<List<String>> threeChecks =
+        SubjectCache.withOwnerTeamPoliciesShared(
+            () ->
+                List.of(
+                    policyNames(subjectContext.getPolicies(owners)),
+                    policyNames(subjectContext.getPolicies(owners)),
+                    policyNames(subjectContext.getPolicies(owners))));
+    assertEquals(oneCheck, teamLoads());
+    threeChecks.forEach(names -> assertEquals(expected, names));
+
+    // Nothing is shared once the bulk check ends.
+    resetTeamLoads();
+    subjectContext.getPolicies(owners);
+    assertEquals(oneCheck, teamLoads());
+
+    // team13 is team131's parent: the second owner must still skip what the first one walked.
+    List<EntityReference> nestedOwners =
+        List.of(team131.getEntityReference(), team13.getEntityReference());
+    List<String> nestedExpected = policyNames(subjectContext.getPolicies(nestedOwners));
+    assertEquals(
+        List.of(nestedExpected, nestedExpected),
+        SubjectCache.withOwnerTeamPoliciesShared(
+            () ->
+                List.of(
+                    policyNames(subjectContext.getPolicies(nestedOwners)),
+                    policyNames(subjectContext.getPolicies(nestedOwners)))));
+  }
+
+  private static List<String> policyNames(Iterator<PolicyContext> policies) {
+    List<String> names = new ArrayList<>();
+    policies.forEachRemaining(policy -> names.add(policy.getPolicyName()));
+    return names;
+  }
+
+  // Team loads go through the mocked TeamRepository.get, so its call count is the load count.
+  private static void resetTeamLoads() {
+    Mockito.clearInvocations(Entity.getEntityRepository(Entity.TEAM));
+  }
+
+  private static int teamLoads() {
+    return (int)
+        Mockito.mockingDetails(Entity.getEntityRepository(Entity.TEAM)).getInvocations().stream()
+            .filter(invocation -> invocation.getMethod().getName().equals("get"))
+            .count();
+  }
+
   void assertPolicyIterator(
       List<String> expectedPolicyOrder, Iterator<PolicyContext> actualPolicyIterator) {
     int count = 0;

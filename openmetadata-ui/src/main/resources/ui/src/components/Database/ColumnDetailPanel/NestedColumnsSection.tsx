@@ -16,7 +16,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { ReactComponent as ColumnIcon } from '../../../assets/svg/entity/column.svg';
 import { Column } from '../../../generated/entity/data/table';
-import { getEntityName } from '../../../utils/EntityNameUtils';
+import { getColumnDisplayName } from '../../../utils/EntityNameUtils';
 import { getNestedSectionTitle } from '../../../utils/TablePureUtils';
 import { NestedColumnsSectionProps } from './NestedColumnsSection.interface';
 
@@ -43,7 +43,7 @@ const NestedColumnItem: React.FC<{
         <Typography.Link
           className="nested-column-name tw:text-sm tw:font-normal group-hover:tw:underline"
           onClick={() => onColumnClick(column)}>
-          {getEntityName(column)}
+          {getColumnDisplayName(column)}
         </Typography.Link>
       </p>
       {hasChildren && (

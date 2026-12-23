@@ -14,7 +14,13 @@ import { RightOutlined } from '@ant-design/icons';
 import { Select, Space, Typography } from 'antd';
 import { DefaultOptionType } from 'antd/lib/select';
 import { debounce } from 'lodash';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { Node } from 'reactflow';
 import {
@@ -25,19 +31,96 @@ import {
 } from '../../../../constants/Lineage.constants';
 import { useLineageProvider } from '../../../../context/LineageProvider/LineageProvider';
 import { LineagePlatformView } from '../../../../context/LineageProvider/LineageProvider.interface';
+import { EntityLineageNodeType } from '../../../../enums/entity.enum';
 import { Column } from '../../../../generated/entity/data/table';
 import { useLineageStore } from '../../../../hooks/useLineageStore';
+import { searchLineageNodes } from '../../../../rest/lineageAPI';
 import { EntityIconSize } from '../../../../utils/EntityIconUtils';
 import { getEntityChildrenAndLabel } from '../../../../utils/EntityLineageNodeUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
+import { LINEAGE_SEARCH_MIN_LENGTH } from '../../../../utils/Lineage/LineageQuery.utils';
 import searchClassBase from '../../../../utils/SearchClassBase';
 import serviceUtilClassBase from '../../../../utils/ServiceUtilClassBase';
+import Loader from '../../../common/Loader/Loader';
+import { LineageSearchMatch } from '../../../Lineage/Lineage.interface';
+import { getNodeOptionSubtitle } from './LineageSearchSelect.utils';
+
+/** A server match not drawn yet: shown whatever the typed text. */
+type LineageSearchOption = DefaultOptionType & { remote?: boolean };
+
+/**
+ * The path under an option's name, so assets that share a display name (Looker
+ * views across models, tables across schemas) can be told apart. Built when
+ * the option renders, not for every node each time the options are rebuilt.
+ */
+const NodeOptionLabel = ({ match }: { match: LineageSearchMatch }) => {
+  const subtitle = getNodeOptionSubtitle(match);
+
+  return (
+    <Space
+      align="start"
+      data-testid={`option-${match.fullyQualifiedName}`}
+      size={0}>
+      <img
+        alt={match.serviceType}
+        className="m-r-xss"
+        height="16px"
+        src={serviceUtilClassBase.getServiceTypeLogo(match)}
+        width="16px"
+      />
+      <div className="d-flex flex-col">
+        <Typography.Text>{getEntityName(match)}</Typography.Text>
+        {subtitle && (
+          <Typography.Text
+            className="text-grey-muted text-xs"
+            data-testid={`option-subtitle-${match.fullyQualifiedName}`}>
+            {subtitle}
+          </Typography.Text>
+        )}
+      </div>
+    </Space>
+  );
+};
+
+/**
+ * The option for a node: one drawn on the graph, or a server match not drawn
+ * yet, so the two always render alike.
+ */
+const getNodeOption = (match: LineageSearchMatch): LineageSearchOption => ({
+  label: <NodeOptionLabel match={match} />,
+  value: match.fullyQualifiedName,
+  dataLabel: getEntityName(match),
+});
 
 const LineageSearchSelect = () => {
   const { t } = useTranslation();
-  const { nodes, reactFlowInstance, onNodeClick } = useLineageProvider();
-  const { zoomValue, isPlatformLineage, platformView, setSelectedColumn } =
-    useLineageStore();
+  const {
+    nodes,
+    reactFlowInstance,
+    onNodeClick,
+    entityFqn,
+    entityType,
+    queryFilter,
+    timeFilter,
+    revealNode,
+  } = useLineageProvider();
+  const {
+    zoomValue,
+    isPlatformLineage,
+    platformView,
+    setSelectedColumn,
+    lineageConfig,
+    isColumnLevelLineage,
+  } = useLineageStore();
+  // Nodes of the whole lineage that match the typed text, found on the server.
+  // Those not drawn yet are offered below the drawn matches.
+  const [remoteOptions, setRemoteOptions] = useState<LineageSearchOption[]>([]);
+  const remoteRequestRef = useRef(0);
+  const remoteAbortRef = useRef<AbortController>();
+  // True from the keystroke until the server answers, so "No data" never
+  // shows while the whole-lineage search is still running.
+  const [isSearching, setIsSearching] = useState(false);
+  const pendingRevealRef = useRef<string>();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [allOptions, setAllOptions] = useState<DefaultOptionType[]>([]);
   const [renderedOptions, setRenderedOptions] = useState<DefaultOptionType[]>(
@@ -50,28 +133,21 @@ const LineageSearchSelect = () => {
     const optionsMap: Map<string, DefaultOptionType> = new Map();
 
     nodes.forEach((nodeObj) => {
+      if (nodeObj.type === EntityLineageNodeType.LOAD_MORE) {
+        return;
+      }
       const { node } = nodeObj.data;
-      if (!node) {
+      if (!node?.fullyQualifiedName) {
         return;
       }
 
-      const nodeOption = {
-        label: (
-          <Space data-testid={`option-${node.fullyQualifiedName}`} size={0}>
-            <img
-              alt={node.serviceType}
-              className="m-r-xss"
-              height="16px"
-              src={serviceUtilClassBase.getServiceTypeLogo(node)}
-              width="16px"
-            />
-            <Typography.Text>{getEntityName(node)}</Typography.Text>
-          </Space>
-        ),
-        value: node.fullyQualifiedName,
-        dataLabel: getEntityName(node),
-      };
-      optionsMap.set(nodeOption.value, nodeOption);
+      const nodeOption = getNodeOption(node);
+      optionsMap.set(node.fullyQualifiedName, nodeOption);
+
+      // Columns are offered only in column-level lineage, where they are drawn.
+      if (!isColumnLevelLineage) {
+        return;
+      }
 
       const { children: childrenFlatten } = getEntityChildrenAndLabel(node);
 
@@ -110,7 +186,7 @@ const LineageSearchSelect = () => {
     });
 
     return Array.from(optionsMap.values());
-  }, [nodes]);
+  }, [nodes, isColumnLevelLineage]);
 
   useEffect(() => {
     if (isDropdownOpen && allOptions.length === 0) {
@@ -126,7 +202,7 @@ const LineageSearchSelect = () => {
     setAllOptions([]);
     setRenderedOptions([]);
     setSearchValue('');
-  }, [nodes]);
+  }, [nodes, isColumnLevelLineage]);
 
   const filterOptions = useCallback(
     (value: string) => {
@@ -158,9 +234,96 @@ const LineageSearchSelect = () => {
     };
   }, [debouncedFilterOptions]);
 
+  const searchRemoteOptions = useCallback(
+    async (value: string) => {
+      const requestId = ++remoteRequestRef.current;
+      remoteAbortRef.current?.abort();
+      if (value.trim().length < LINEAGE_SEARCH_MIN_LENGTH || !entityFqn) {
+        setRemoteOptions([]);
+        setIsSearching(false);
+
+        return;
+      }
+      const controller = new AbortController();
+      remoteAbortRef.current = controller;
+      try {
+        const matches = await searchLineageNodes(
+          {
+            fqn: entityFqn,
+            type: entityType,
+            upstreamDepth: lineageConfig.upstreamDepth,
+            downstreamDepth: lineageConfig.downstreamDepth,
+            startTime: timeFilter?.startTime,
+            endTime: timeFilter?.endTime,
+          },
+          value,
+          queryFilter || undefined,
+          controller.signal
+        );
+        if (requestId === remoteRequestRef.current) {
+          setRemoteOptions(
+            matches.map((match) => ({ ...getNodeOption(match), remote: true }))
+          );
+        }
+      } catch {
+        // The drawn matches still show; a failed server search adds none.
+        if (requestId === remoteRequestRef.current) {
+          setRemoteOptions([]);
+        }
+      } finally {
+        if (requestId === remoteRequestRef.current) {
+          setIsSearching(false);
+        }
+      }
+    },
+    [
+      entityFqn,
+      entityType,
+      lineageConfig.upstreamDepth,
+      lineageConfig.downstreamDepth,
+      timeFilter?.startTime,
+      timeFilter?.endTime,
+      queryFilter,
+    ]
+  );
+
+  const debouncedSearchRemoteOptions = useMemo(
+    () => debounce(searchRemoteOptions, DEBOUNCE_TIMEOUT),
+    [searchRemoteOptions]
+  );
+
+  useEffect(() => {
+    return () => {
+      debouncedSearchRemoteOptions.cancel();
+      remoteAbortRef.current?.abort();
+      setIsSearching(false);
+    };
+  }, [debouncedSearchRemoteOptions]);
+
+  // Drawn matches first, then the server's matches that are not drawn.
+  const displayedOptions = useMemo(() => {
+    if (!searchValue) {
+      return renderedOptions;
+    }
+    const drawn = new Set(allOptions.map((option) => option.value));
+
+    return [
+      ...renderedOptions,
+      ...remoteOptions.filter((option) => !drawn.has(option.value)),
+    ];
+  }, [allOptions, remoteOptions, renderedOptions, searchValue]);
+
   const handleSearch = (value: string) => {
     setSearchValue(value);
+    setIsSearching(
+      Boolean(entityFqn) && value.trim().length >= LINEAGE_SEARCH_MIN_LENGTH
+    );
     debouncedFilterOptions(value);
+    debouncedSearchRemoteOptions(value);
+    // A pick clears the search text too; only new text cancels a reveal.
+    if (value) {
+      pendingRevealRef.current = undefined;
+    }
   };
 
   const loadMoreData = () => {
@@ -183,9 +346,12 @@ const LineageSearchSelect = () => {
         setSearchValue('');
         setRenderedOptions(allOptions.slice(0, INITIAL_NODE_ITEMS_LENGTH));
         debouncedFilterOptions.cancel();
+        debouncedSearchRemoteOptions.cancel();
+        remoteAbortRef.current?.abort();
+        setIsSearching(false);
       }
     },
-    [allOptions, debouncedFilterOptions]
+    [allOptions, debouncedFilterOptions, debouncedSearchRemoteOptions]
   );
 
   const handlePopupScroll = (e: React.UIEvent<HTMLElement, UIEvent>) => {
@@ -197,9 +363,13 @@ const LineageSearchSelect = () => {
 
   const onOptionSelect = useCallback(
     (value?: string) => {
-      const selectedNode = nodes.find(
-        (node: Node) => node.data.node.fullyQualifiedName === value
-      );
+      // Clearing passes no value; a dropped node has no FQN either, so only
+      // look for a node when there is a value to match.
+      const selectedNode = value
+        ? nodes.find(
+            (node: Node) => node.data?.node?.fullyQualifiedName === value
+          )
+        : undefined;
       if (selectedNode) {
         const { position } = selectedNode;
         onNodeClick(selectedNode);
@@ -207,16 +377,66 @@ const LineageSearchSelect = () => {
           duration: ZOOM_TRANSITION_DURATION,
           zoom: zoomValue,
         });
+      } else if (remoteOptions.some((option) => option.value === value)) {
+        // Not drawn yet: draw it with its path; the effect below selects it
+        // once it is drawn. If it is not drawn, nothing is pending, so a later
+        // Load more that draws it does not open it unasked.
+        pendingRevealRef.current = value;
+        revealNode(value ?? '').then((drawn) => {
+          if (!drawn && pendingRevealRef.current === value) {
+            pendingRevealRef.current = undefined;
+          }
+        });
       } else {
         setSelectedColumn(value ?? '');
       }
     },
-    [onNodeClick, reactFlowInstance, setSelectedColumn, nodes, zoomValue]
+    [
+      onNodeClick,
+      reactFlowInstance,
+      remoteOptions,
+      revealNode,
+      setSelectedColumn,
+      nodes,
+      zoomValue,
+    ]
   );
+
+  useEffect(() => {
+    const pending = pendingRevealRef.current;
+    const isDrawn = nodes.some(
+      (node: Node) => node.data?.node?.fullyQualifiedName === pending
+    );
+    if (pending && isDrawn) {
+      pendingRevealRef.current = undefined;
+      onOptionSelect(pending);
+    }
+  }, [nodes, onOptionSelect]);
 
   if (isPlatformLineage || platformView !== LineagePlatformView.None) {
     return null;
   }
+
+  const searchingIndicator = (
+    <div className="flex-center p-y-xs" data-testid="lineage-search-loading">
+      <Loader size="x-small" />
+    </div>
+  );
+
+  const noResultsState = isColumnLevelLineage ? (
+    t('label.no-data-found')
+  ) : (
+    <div
+      className="d-flex flex-col items-center"
+      data-testid="lineage-search-no-results">
+      <Typography.Text type="secondary">
+        {t('label.no-data-found')}
+      </Typography.Text>
+      <Typography.Text className="text-xs" type="secondary">
+        {t('message.lineage-search-enable-column-lineage')}
+      </Typography.Text>
+    </div>
+  );
 
   return (
     <Select
@@ -225,13 +445,29 @@ const LineageSearchSelect = () => {
       className="custom-control-search-box"
       data-testid="lineage-search"
       dropdownMatchSelectWidth={false}
+      dropdownRender={(menu) => (
+        <>
+          {menu}
+          {isSearching && displayedOptions.length > 0 && searchingIndicator}
+        </>
+      )}
+      // Grow to fit long asset paths, up to half the screen.
+      dropdownStyle={{ maxWidth: '50vw' }}
+      filterOption={(input, option) =>
+        Boolean((option as LineageSearchOption | undefined)?.remote) ||
+        String(option?.dataLabel ?? '')
+          .toLowerCase()
+          .includes(input.toLowerCase())
+      }
       listHeight={300}
       loading={isLoading}
-      optionFilterProp="dataLabel"
+      notFoundContent={isSearching ? searchingIndicator : noResultsState}
       optionLabelProp="dataLabel"
-      options={renderedOptions}
+      options={displayedOptions}
       placeholder={t('label.search-entity', {
-        entity: t('label.lineage'),
+        entity: isColumnLevelLineage
+          ? t('label.assets-and-columns')
+          : t('label.asset-plural'),
       })}
       popupClassName="lineage-search-options-list"
       searchValue={searchValue}

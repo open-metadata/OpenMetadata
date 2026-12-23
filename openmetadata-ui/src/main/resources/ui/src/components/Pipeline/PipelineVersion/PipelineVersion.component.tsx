@@ -25,6 +25,7 @@ import {
 } from '../../../generated/entity/data/pipeline';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { TagSource } from '../../../generated/type/schema';
+import { getRenderedActiveTab } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import {
   getCommonExtraInfoForVersionDetails,
@@ -296,8 +297,8 @@ const PipelineVersion: FC<PipelineVersionProp> = ({
               onUpdate={() => Promise.resolve()}>
               <Col className="entity-version-page-tabs" span={24}>
                 <Tabs
+                  activeKey={getRenderedActiveTab(tabItems, tab)}
                   className="tabs-new"
-                  defaultActiveKey={tab}
                   items={tabItems}
                   onChange={handleTabChange}
                 />

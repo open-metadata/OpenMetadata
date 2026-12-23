@@ -15,7 +15,8 @@ Please follow the steps mentioned <a href="https://docs.microsoft.com/en-us/powe
 Login to <a href="https://app.powerbi.com/" target="_blank">Power BI</a> as Admin and from the `Tenant` settings allow the following permissions:
 - Allow service principles to use Power BI APIs,
 - Allow service principals to use read-only Power BI admin APIs,
-- Enhance admin APIs responses with detailed metadata.
+- Enhance admin APIs responses with detailed metadata,
+- Service principals can call Fabric public APIs (optional). Needed only for the table lineage of Dataflow Gen2 items created with CI/CD (Git integration, deployment pipelines and Public API scenarios): their definition is read through the Fabric API, which also needs the service principal to have the **Contributor** role on the workspaces that hold them. Without it, these dataflows and their lineage to semantic models are still ingested.
 
 ### Step 2: Provide necessary API permissions to the app
 

@@ -183,17 +183,12 @@ class DefaultAuthorizerTest {
   }
 
   @Test
-  void authorizeSkipsPolicyEvaluationForReviewers() {
+  void aReviewerSkipsAllowRulesButIsCheckedAgainstDenyRules() {
     SecurityContext securityContext = securityContext("reviewer");
     SubjectContext reviewerContext = subjectContext("reviewer", false, false, null);
     reviewerContext.user().setId(UUID.randomUUID());
-    EntityInterface entity = mock(EntityInterface.class);
-    when(entity.getReviewers())
-        .thenReturn(
-            List.of(
-                entityReference(Entity.USER, "reviewer").withId(reviewerContext.user().getId())));
-    ResourceContextInterface resourceContext = mock(ResourceContextInterface.class);
-    when(resourceContext.getEntity()).thenReturn(entity);
+    ResourceContextInterface resourceContext =
+        reviewedResource(Entity.TABLE, reviewerContext.user().getId());
     OperationContext operationContext =
         new OperationContext(Entity.TABLE, MetadataOperation.EDIT_ALL);
 
@@ -206,8 +201,21 @@ class DefaultAuthorizerTest {
       assertDoesNotThrow(
           () -> authorizer.authorize(securityContext, operationContext, resourceContext));
 
-      mockedPolicyEvaluator.verifyNoInteractions();
+      mockedPolicyEvaluator.verify(
+          () ->
+              PolicyEvaluator.hasPermission(
+                  reviewerContext, resourceContext, operationContext, true));
     }
+  }
+
+  private static ResourceContextInterface reviewedResource(String resource, UUID reviewerId) {
+    EntityInterface entity = mock(EntityInterface.class);
+    when(entity.getReviewers())
+        .thenReturn(List.of(entityReference(Entity.USER, "reviewer").withId(reviewerId)));
+    ResourceContextInterface resourceContext = mock(ResourceContextInterface.class);
+    when(resourceContext.getResource()).thenReturn(resource);
+    when(resourceContext.getEntity()).thenReturn(entity);
+    return resourceContext;
   }
 
   @Test
@@ -236,7 +244,8 @@ class DefaultAuthorizerTest {
       authorizer.authorize(securityContext, operationContext, resourceContext);
 
       mockedPolicyEvaluator.verify(
-          () -> PolicyEvaluator.hasPermission(userContext, resourceContext, operationContext));
+          () ->
+              PolicyEvaluator.hasPermission(userContext, resourceContext, operationContext, false));
     }
   }
 
@@ -262,7 +271,7 @@ class DefaultAuthorizerTest {
       mockedPolicyEvaluator.verify(
           () ->
               PolicyEvaluator.hasPermission(
-                  attackerContext, createResourceContext, operationContext));
+                  attackerContext, createResourceContext, operationContext, false));
     }
   }
 
@@ -286,7 +295,9 @@ class DefaultAuthorizerTest {
       authorizer.authorize(securityContext, operationContext, resourceContext);
 
       mockedPolicyEvaluator.verify(
-          () -> PolicyEvaluator.hasPermission(analystContext, resourceContext, operationContext));
+          () ->
+              PolicyEvaluator.hasPermission(
+                  analystContext, resourceContext, operationContext, false));
     }
   }
 
@@ -451,7 +462,7 @@ class DefaultAuthorizerTest {
       mockedPolicyEvaluator.verify(
           () ->
               PolicyEvaluator.hasPermission(
-                  impersonatedContext, resourceContext, operationContext));
+                  impersonatedContext, resourceContext, operationContext, false));
     }
   }
 

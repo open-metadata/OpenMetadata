@@ -1,19 +1,30 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
+import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.tests.mcp.McpTestBase;
+import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -32,13 +43,17 @@ import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.ApiException;
 import org.openmetadata.sdk.fluent.DatabaseServices;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Authorization of {@code PUT /v1/dataQuality/testCases} for a caller who is not an admin. Admins
@@ -48,7 +63,7 @@ import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
  */
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
-public class TestCaseCreateOrUpdateAuthorizationIT {
+public class TestCaseCreateOrUpdateAuthorizationIT extends McpTestBase {
 
   private static final HttpClient HTTP_CLIENT = HttpClient.newHttpClient();
   private static final String TEST_CASES_PATH = "/v1/dataQuality/testCases";
@@ -119,6 +134,68 @@ public class TestCaseCreateOrUpdateAuthorizationIT {
     }
   }
 
+  @ParameterizedTest
+  @EnumSource(
+      value = MetadataOperation.class,
+      names = {"EDIT_OWNERS", "EDIT_TAGS"})
+  void mcpOverwriteRespectsAnExplicitFieldDeny(MetadataOperation deniedOperation, TestNamespace ns)
+      throws Exception {
+    Table table = createTable(ns);
+    OpenMetadataClient admin = SdkClients.adminClient();
+    var shared = SharedEntities.get();
+    EntityReference owner = shared.USER1.getEntityReference();
+    TestCase stored =
+        admin.testCases().create(createTestCaseRequest(ns, table).withOwners(List.of(owner)));
+    Rule allow =
+        new Rule()
+            .withName("allowCaseWrites")
+            .withEffect(Rule.Effect.ALLOW)
+            .withOperations(List.of(MetadataOperation.CREATE, MetadataOperation.EDIT_ALL))
+            .withResources(List.of(TEST_CASE_RESOURCE));
+    Rule deny =
+        new Rule()
+            .withName("denyFieldEdit")
+            .withEffect(Rule.Effect.DENY)
+            .withOperations(List.of(deniedOperation))
+            .withResources(List.of(TEST_CASE_RESOURCE));
+    Grantee grantee = grant(ns, List.of(allow, deny));
+    Map<String, Object> arguments = caseToolArguments(table, stored.getName());
+    arguments.put("description", "Allowed description update");
+    try {
+      JsonNode accepted =
+          executeMcpRequest(
+                  McpTestUtils.createToolCallRequest("create_test_case", arguments),
+                  "Bearer " + grantee.token())
+              .path("result");
+      assertFalse(accepted.path("isError").asBoolean(), accepted::toString);
+      assertEquals("updated", accepted.path("structuredContent").path("_operation").asText());
+      final String id = stored.getId().toString();
+      final TestCase beforeRejection = admin.testCases().get(id, "testSuite");
+
+      if (deniedOperation == MetadataOperation.EDIT_OWNERS) {
+        arguments.put("owners", List.of(shared.USER2.getEntityReference()));
+      } else {
+        arguments.put("tags", List.of(shared.PII_SENSITIVE_TAG_LABEL));
+      }
+      JsonNode rejected =
+          executeMcpRequest(
+                  McpTestUtils.createToolCallRequest("create_test_case", arguments),
+                  "Bearer " + grantee.token())
+              .path("result");
+      assertTrue(rejected.path("isError").asBoolean(), rejected::toString);
+      assertEquals(403, rejected.path("structuredContent").path("statusCode").asInt());
+      TestCase after = admin.testCases().get(id, "owners,tags,testSuite");
+      assertEquals(beforeRejection.getVersion(), after.getVersion());
+      assertEquals(beforeRejection.getTestSuite().getId(), after.getTestSuite().getId());
+      assertEquals(
+          List.of(owner.getId()), after.getOwners().stream().map(EntityReference::getId).toList());
+      assertTrue(after.getTags() == null || after.getTags().isEmpty());
+      assertEquals(grantee.user().getName(), after.getUpdatedBy());
+    } finally {
+      grantee.delete();
+    }
+  }
+
   /** EditAll on test cases updates an existing column test case, found by its stored FQN. */
   @Test
   void testCaseEditAllPermissionUpdatesExistingColumnTestCase(TestNamespace ns) throws Exception {
@@ -155,6 +232,44 @@ public class TestCaseCreateOrUpdateAuthorizationIT {
         "A refused PUT must not create the table's test suite");
   }
 
+  @Test
+  void mcpDeniedCreateLeavesNoTestCaseOrTestSuite(final TestNamespace ns) throws Exception {
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Table table = createTable(ns);
+    final String name = ns.shortPrefix("tc");
+    final User user = createUser("tc_mcp_denied_" + ns.uniqueShortId(), List.of());
+    try {
+      final JsonNode rejected =
+          executeMcpRequest(
+                  McpTestUtils.createToolCallRequest(
+                      "create_test_case", caseToolArguments(table, name)),
+                  "Bearer " + tokenFor(user))
+              .path("result");
+      assertTrue(rejected.path("isError").asBoolean(), rejected::toString);
+      assertEquals(403, rejected.path("structuredContent").path("statusCode").asInt());
+      final String testCaseFqn = FullyQualifiedName.add(table.getFullyQualifiedName(), name);
+      final ApiException missing =
+          assertThrows(ApiException.class, () -> admin.testCases().getByName(testCaseFqn));
+      assertEquals(404, missing.getStatusCode());
+      assertNull(admin.tables().get(table.getId().toString(), "testSuite").getTestSuite());
+    } finally {
+      admin.users().delete(user.getId());
+    }
+  }
+
+  private static Map<String, Object> caseToolArguments(final Table table, final String name) {
+    return new HashMap<>(
+        Map.of(
+            "fqn",
+            table.getFullyQualifiedName(),
+            "name",
+            name,
+            "testDefinitionName",
+            "tableRowCountToEqual",
+            "parameterValues",
+            List.of(Map.of("name", "value", "value", "100"))));
+  }
+
   private record Grantee(User user, Role role, Policy policy) {
     String token() {
       return tokenFor(user);
@@ -170,6 +285,17 @@ public class TestCaseCreateOrUpdateAuthorizationIT {
 
   /** A user whose only grant is {@code operation} on {@code resource}. */
   private static Grantee grant(TestNamespace ns, MetadataOperation operation, String resource) {
+    return grant(
+        ns,
+        List.of(
+            new Rule()
+                .withName("allowOne")
+                .withEffect(Rule.Effect.ALLOW)
+                .withOperations(List.of(operation))
+                .withResources(List.of(resource))));
+  }
+
+  private static Grantee grant(TestNamespace ns, List<Rule> rules) {
     OpenMetadataClient admin = SdkClients.adminClient();
     String id = ns.uniqueShortId();
     Policy policy =
@@ -178,14 +304,8 @@ public class TestCaseCreateOrUpdateAuthorizationIT {
             .create(
                 new CreatePolicy()
                     .withName("tcput_pol_" + id)
-                    .withDescription("Allow one operation on one resource")
-                    .withRules(
-                        List.of(
-                            new Rule()
-                                .withName("allowOne")
-                                .withEffect(Rule.Effect.ALLOW)
-                                .withOperations(List.of(operation))
-                                .withResources(List.of(resource)))));
+                    .withDescription("Test case write policy")
+                    .withRules(rules));
     Role role =
         admin
             .roles()

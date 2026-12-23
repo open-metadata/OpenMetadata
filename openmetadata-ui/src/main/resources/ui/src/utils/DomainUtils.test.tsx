@@ -154,8 +154,13 @@ describe('isDomainExist', () => {
           bool: {
             must: [
               {
-                term: {
-                  'domains.fullyQualifiedName': domainFqn,
+                bool: {
+                  should: [
+                    { term: { 'domains.fullyQualifiedName': domainFqn } },
+                    {
+                      prefix: { 'domains.fullyQualifiedName': `${domainFqn}.` },
+                    },
+                  ],
                 },
               },
               {
@@ -198,11 +203,14 @@ describe('isDomainExist', () => {
 
       const result = getQueryFilterToIncludeDomain(domainFqn, dataProductFqn);
 
-      const firstMust = mustClausesOf(result)[0] as {
-        term: { 'domains.fullyQualifiedName': string };
-      };
-
-      expect(firstMust.term['domains.fullyQualifiedName']).toBe(domainFqn);
+      expect(mustClausesOf(result)[0]).toEqual({
+        bool: {
+          should: [
+            { term: { 'domains.fullyQualifiedName': domainFqn } },
+            { prefix: { 'domains.fullyQualifiedName': `${domainFqn}.` } },
+          ],
+        },
+      });
 
       const secondMust = mustClausesOf(result)[1] as {
         bool: {

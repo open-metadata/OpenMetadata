@@ -11,7 +11,9 @@
  *  limitations under the License.
  */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { useParams } from 'react-router-dom';
+import { EntityTabs } from '../../../enums/entity.enum';
 import { Column } from '../../../generated/entity/data/table';
 import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
 import {
@@ -77,7 +79,34 @@ jest.mock(
   })
 );
 
+afterEach(() => {
+  (useParams as jest.Mock).mockReturnValue({ tab: 'tables' });
+});
+
 describe('TableVersion tests', () => {
+  it('Should follow the tab route param when it changes without a remount', () => {
+    (useParams as jest.Mock).mockReturnValue({
+      tab: EntityTabs.CUSTOM_PROPERTIES,
+    });
+    const { rerender } = render(<TableVersion {...tableVersionMockProps} />);
+
+    expect(
+      screen.getByRole('tab', { name: 'label.custom-property-plural' })
+    ).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('CustomPropertyTable')).toBeInTheDocument();
+
+    (useParams as jest.Mock).mockReturnValue({ tab: 'tables' });
+    rerender(<TableVersion {...tableVersionMockProps} />);
+
+    expect(screen.getByRole('tab', { name: 'label.schema' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(
+      within(screen.getByRole('tabpanel')).queryByText('CustomPropertyTable')
+    ).not.toBeInTheDocument();
+  });
+
   beforeEach(() => {
     (VersionTable as jest.Mock).mockClear();
   });
@@ -217,6 +246,12 @@ describe('TableVersion tests', () => {
   });
 
   describe('ViewCustomFields Permission Tests', () => {
+    beforeEach(() => {
+      (useParams as jest.Mock).mockReturnValue({
+        tab: EntityTabs.CUSTOM_PROPERTIES,
+      });
+    });
+
     it('should render custom properties tab when ViewCustomFields is true', async () => {
       await act(async () => {
         render(
@@ -235,8 +270,6 @@ describe('TableVersion tests', () => {
       );
 
       expect(customPropertyTabLabel).toBeInTheDocument();
-
-      fireEvent.click(customPropertyTabLabel);
 
       expect(screen.getByText('CustomPropertyTable')).toBeInTheDocument();
     });
@@ -259,8 +292,6 @@ describe('TableVersion tests', () => {
       );
 
       expect(customPropertyTabLabel).toBeInTheDocument();
-
-      fireEvent.click(customPropertyTabLabel);
 
       expect(screen.getByText('CustomPropertyTable')).toBeInTheDocument();
     });

@@ -11,8 +11,9 @@
  *  limitations under the License.
  */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter, useParams } from 'react-router-dom';
+import { EntityTabs } from '../../../enums/entity.enum';
 import {
   mlModelVersionMockProps,
   mockMlModelDetails,
@@ -75,7 +76,35 @@ jest.mock(
   })
 );
 
+afterEach(() => {
+  (useParams as jest.Mock).mockReturnValue({ tab: 'container' });
+});
+
 describe('MlModelVersion tests', () => {
+  it('Should follow the tab route param when it changes without a remount', () => {
+    (useParams as jest.Mock).mockReturnValue({
+      tab: EntityTabs.CUSTOM_PROPERTIES,
+    });
+    const { rerender } = render(
+      <MlModelVersion {...mlModelVersionMockProps} />
+    );
+
+    expect(
+      screen.getByRole('tab', { name: 'label.custom-property-plural' })
+    ).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('CustomPropertyTable')).toBeInTheDocument();
+
+    (useParams as jest.Mock).mockReturnValue({ tab: 'container' });
+    rerender(<MlModelVersion {...mlModelVersionMockProps} />);
+
+    expect(
+      screen.getByRole('tab', { name: 'label.feature-plural' })
+    ).toHaveAttribute('aria-selected', 'true');
+    expect(
+      within(screen.getByRole('tabpanel')).queryByText('CustomPropertyTable')
+    ).not.toBeInTheDocument();
+  });
+
   it('Should render component properly if not loading', async () => {
     await act(async () => {
       render(<MlModelVersion {...mlModelVersionMockProps} />, {

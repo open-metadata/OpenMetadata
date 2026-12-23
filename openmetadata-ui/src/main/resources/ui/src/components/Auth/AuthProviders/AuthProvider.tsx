@@ -875,11 +875,16 @@ export const AuthProvider = ({
             handleStoreProtectedRedirectPath();
             setApplicationLoading(false);
           } else {
-            // get the user details if token is present and route is not auth callback and saml callback
+            // Skip on login callbacks: the callback loads the user itself once
+            // it has stored the fresh token. Fetching here with a token left
+            // over from an earlier session 401s into a refresh that restarts
+            // the IdP redirect before the callback finishes, looping the login.
             if (
-              ![ROUTES.AUTH_CALLBACK, ROUTES.SILENT_CALLBACK].includes(
-                location.pathname
-              )
+              ![
+                ROUTES.AUTH_CALLBACK,
+                ROUTES.CALLBACK,
+                ROUTES.SILENT_CALLBACK,
+              ].some((route) => route === location.pathname)
             ) {
               getLoggedInUserDetails();
             }

@@ -55,10 +55,18 @@ The matching rules are the same as a bucket-level `openmetadata.json`, but the s
       "containerName": "analytics-prod",
       "dataPath": "logs/**/*.json",
       "structureFormat": "json"
+    },
+    {
+      "containerName": "analytics-prod",
+      "dataPath": "exports/**/*.json.gz",
+      "structureFormat": "json",
+      "partitionFolderPattern": "(19|20)\\d{2}"
     }
   ]
 }
 ```
+
+Glob entries group matched files into one container per folder, starting a new partition at Hive-style folders (`year=2024`) and date folders (`20240115`, `2024-01-15`). For other layouts, set `partitionFolderPattern` to a regular expression: a folder below the top level whose whole name matches it also starts a partition. With `(19|20)\d{2}` (escaped as `\\d` inside JSON), files under `exports/sales/2026/01/15/file.json.gz` become one `exports/sales` container instead of one container per day. Keep the pattern tight: a loose one such as `\d+` also groups numeric ID folders.
 $$
 
 $$section

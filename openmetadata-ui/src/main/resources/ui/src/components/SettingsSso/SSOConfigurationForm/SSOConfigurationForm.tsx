@@ -35,6 +35,7 @@ import { compare } from 'fast-json-patch';
 import {
   AuthenticationConfiguration,
   AuthorizerConfiguration,
+  getPublicClientUISchema,
   getSSOUISchema,
   GOOGLE_SSO_DEFAULTS,
   MAX_XML_SIZE,
@@ -110,6 +111,7 @@ import './sso-configuration-form.less';
 import {
   FormData,
   SSOConfigurationFormProps,
+  UISchemaField,
   UISchemaObject,
 } from './SSOConfigurationForm.interface';
 import SsoConfigurationFormArrayFieldTemplate from './SsoConfigurationFormArrayFieldTemplate';
@@ -638,16 +640,22 @@ const SSOConfigurationFormRJSF = ({
       'ui:hideError': true,
     };
 
-    // Make clientType non-editable for existing SSO configurations
-    // Hide clientType for SAML/LDAP since they're always public
+    // SAML and LDAP are always public clients, so there is no choice to show.
     if (
-      (hasExistingConfig && savedData) ||
       currentProvider === AuthProvider.Saml ||
       currentProvider === AuthProvider.LDAP
     ) {
       authConfig.clientType = {
         'ui:widget': 'hidden',
         'ui:hideError': true,
+      };
+    } else if (hasExistingConfig && savedData) {
+      // A saved configuration cannot switch between the public and confidential flows, but
+      // admins still need to see which one is in use.
+      authConfig.clientType = {
+        ...(authConfig.clientType as UISchemaField),
+        'ui:disabled': true,
+        'ui:help': t('message.sso-client-type-locked'),
       };
     }
 
@@ -663,16 +671,7 @@ const SSOConfigurationFormRJSF = ({
         'ui:placeholder': 'e.g. https://myapp.com/auth/callback',
       } as UISchemaObject;
       // Ensure publicKeyUrls is visible for public clients (not auto-populated)
-      authConfig.publicKeyUrls = {
-        'ui:title': 'Public Key URLs',
-        'ui:placeholder':
-          'Enter value (e.g. https://www.googleapis.com/oauth2/v3/certs) and press ENTER',
-      } as UISchemaObject;
-      // Ensure authority is visible for public clients
-      authConfig.authority = {
-        'ui:title': 'Authority',
-        'ui:placeholder': 'e.g. https://accounts.google.com',
-      } as UISchemaObject;
+      Object.assign(authConfig, getPublicClientUISchema(currentProvider));
     } else if (currentClientType === ClientType.Confidential) {
       // The schema will be shown with OIDC prefixed labels from the constants
       authConfig['oidcConfiguration'] ??= {
@@ -726,6 +725,7 @@ const SSOConfigurationFormRJSF = ({
     savedData,
     hideBorder,
     isSamlStrictMode,
+    t,
   ]);
 
   // Handle form data changes

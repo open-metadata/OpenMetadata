@@ -36,6 +36,7 @@ from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
 from metadata.sampler.entity_adapters import adapter_for
 from metadata.sampler.models import SamplerResponse
+from metadata.utils.auto_classification_logging import AutoClassificationStage, stage
 from metadata.utils.logger import profiler_logger
 
 C = TypeVar("C", bound="AutoClassificationProcessor")
@@ -181,6 +182,7 @@ class AutoClassificationProcessor(Processor, ABC):
             stack.extend((child, depth + 1, child_ancestors) for child in reversed(children))
 
     @final
+    @stage(AutoClassificationStage.ASSET_CLASSIFICATION)
     def _run(self, record: SamplerResponse) -> Either[SamplerResponse]:
         """
         Main entrypoint for the processor.

@@ -89,6 +89,7 @@ from metadata.ingestion.source.dashboard.powerbi.models import (
     DataflowExportResponse,
     Datamart,
     Dataset,
+    FabricDataflow,
     Group,
     PowerBIDashboard,
     PowerBiMeasureModel,
@@ -877,7 +878,9 @@ class PowerbiSource(DashboardServiceSource):
         Get All the Powerbi Datasets, Dataflows, and Datamarts
         """
         workspace = self.context.get().workspace  # pyright: ignore[reportAttributeAccessIssue]
-        return workspace.datasets + workspace.dataflows + (workspace.datamarts or [])
+        return (
+            workspace.datasets + workspace.dataflows + (workspace.fabric_dataflows or []) + (workspace.datamarts or [])
+        )
 
     def _filtered_datamodels(self) -> list:
         """Filtered datamodels for the current workspace, memoised on first call."""
@@ -935,10 +938,14 @@ class PowerbiSource(DashboardServiceSource):
                         workspace_id=self.context.get().workspace.id,  # pyright: ignore[reportAttributeAccessIssue]
                         dataflow_id=dataset.id,
                     )
-                    # dataflow export api for detailed metadata
-                    # api: https://api.powerbi.com/v1.0/myorg/admin/dataflows/DATAFLOW_ID/export
-                    # doc: https://learn.microsoft.com/en-us/rest/api/power-bi/admin/dataflows-export-dataflow-as-admin
-                    dataflow_export = self.client.api_client.fetch_dataflow_export(dataflow_id=dataset.id)
+                    dataflow_export = (
+                        self.client.api_client.fetch_dataflow_definition(
+                            workspace_id=self.context.get().workspace.id,  # pyright: ignore[reportAttributeAccessIssue]
+                            dataflow_id=dataset.id,
+                        )
+                        if isinstance(dataset, FabricDataflow)
+                        else self.client.api_client.fetch_dataflow_export(dataflow_id=dataset.id)
+                    )
                     if dataflow_export:
                         self.state.cache_dataflow_export(dataset.id, dataflow_export)
                         datamodel_columns = self._get_dataflow_column_info(dataflow_export)
@@ -1405,20 +1412,44 @@ class PowerbiSource(DashboardServiceSource):
             logger.debug(traceback.format_exc())
         return None
 
+    @staticmethod
+    def _get_native_query_database(
+        source_expression: str, resolve_parameter: Callable[[str], str | None]
+    ) -> str | None:
+        """Database the NativeQuery step selects (`{[Name=...]}[Data], "<sql>"`), where SQL naming no database runs"""
+        db_match = re.search(r'\{\[Name\s*=\s*(?:"([^"]+)"|(\w+))[^\]]*\]\}\s*\[Data\],\s*"', source_expression)
+        if not db_match:
+            return None
+        return db_match.group(1) or resolve_parameter(db_match.group(2))
+
+    @staticmethod
+    def _get_query_table_database(sql_database: str | None, connection_database: str | None) -> str | None:
+        """An unresolved parameter (PLACEHOLDER_DB) stays unknown; SQL naming no database runs in the step's one"""
+        if sql_database and sql_database.upper() == "PLACEHOLDER_DB":
+            return None
+        return sql_database or connection_database
+
     def _parse_snowflake_query_source(
-        self, source_expression: str, datamodel_entity: DashboardDataModel
-    ) -> Optional[List[dict]]:  # noqa: UP006, UP045
+        self, source_expression: str, resolve_parameter: Callable[[str], str | None]
+    ) -> list[dict] | None:
         """
         Parse snowflake query source
         source expressions like `Value.NativeQuery(Snowflake.Databases())`
         """
         try:
             logger.debug(f"parsing source expression through query parser: {source_expression[:100]}")
+            # Strip M comments outside M text literals, so a commented-out step is not taken for the live one
+            source_expression = re.sub(
+                M_TEXT_LITERAL_OR_COMMENT_PATTERN,
+                lambda match: match.group(1) or "",
+                source_expression,
+                flags=re.DOTALL,
+            )
 
             # Look for SQL query after [Data],
             # The pattern needs to handle the concatenated strings with & operators
             m = re.search(
-                r'\[Data\],\s*"(.+?)"(?:,\s*null|\s*\))',
+                r'\[Data\],\s*"(.+?)"\s*(?:,\s*null|\))',
                 source_expression,
                 re.IGNORECASE | re.DOTALL,
             )
@@ -1430,10 +1461,12 @@ class PowerbiSource(DashboardServiceSource):
             # Extract and clean the SQL query
             sql_query = m.group(1).replace('""', '"')
 
+            connection_database = self._get_native_query_database(source_expression, resolve_parameter)
+
             # Substitute PowerBI parameter concatenation (e.g. `" & P_DB & "`) with the parameter's value;
-            # an unresolved parameter becomes a wildcard, which the lineage lookup cannot match.
+            # an unresolved one becomes a placeholder that stays unresolved.
             def _substitute_parameter(param: re.Match) -> str:
-                value = self._get_dataset_parameter(param.group(1), datamodel_entity)
+                value = resolve_parameter(param.group(1))
                 return f"{value}{param.group(2)}" if value else "%."
 
             sql_query_cleaned = re.sub(r'"?\s*&\s*(\w+)\s*&\s*"?(\.?)', _substitute_parameter, sql_query)
@@ -1502,8 +1535,7 @@ class PowerbiSource(DashboardServiceSource):
                             parts = schema_str.split(".")
                             if len(parts) == 2:
                                 # Format: database.schema
-                                # Check for placeholder (case insensitive)
-                                database = parts[0] if parts[0].upper() != "PLACEHOLDER_DB" else None
+                                database = parts[0]
                                 schema = parts[1]
                             else:
                                 # Just use as is
@@ -1518,9 +1550,7 @@ class PowerbiSource(DashboardServiceSource):
                                     else str(source_table.schema.parent)
                                 )
 
-                    # Filter out placeholder values (case insensitive)
-                    if database and database.upper() == "PLACEHOLDER_DB":
-                        database = None
+                    database = self._get_query_table_database(database, connection_database)
 
                     table = source_table.raw_name
 
@@ -1597,9 +1627,11 @@ class PowerbiSource(DashboardServiceSource):
             if "Snowflake.Databases" not in source_expression:
                 # Not a snowflake valid expression
                 return None
-            if SNOWFLAKE_QUERY_EXPRESSION_KW in source_expression:
+            if SNOWFLAKE_QUERY_EXPRESSION_KW in re.sub(r"\s+", "", source_expression):
                 # snowflake query source identified
-                return self._parse_snowflake_query_source(source_expression, datamodel_entity)
+                return self._parse_snowflake_query_source(
+                    source_expression, lambda name: self._get_dataset_parameter(name, datamodel_entity)
+                )
             return self._parse_catalog_table_definition(source_expression, datamodel_entity)
         except Exception as exc:
             logger.debug(f"Error to parse snowflake table source: {exc}")
@@ -1642,6 +1674,14 @@ class PowerbiSource(DashboardServiceSource):
             table_info_list = self._parse_sql_source(source_expression)
             if isinstance(table_info_list, List):  # noqa: UP006
                 return table_info_list
+
+            # DirectLake entity partitions expose the source table as a bare name, without its
+            # lakehouse, so the same schema.table can exist in several lakehouses
+            # (ADR:2026-12-03-powerbi-directlake-lineage-links-only-a-unique-source-table)
+            schema_name = table.source[0].schemaName
+            entity_name = source_expression.strip() if isinstance(source_expression, str) else ""
+            if schema_name and re.fullmatch(r"[\w-]+", entity_name):
+                return [{"schema": schema_name, "table": entity_name, "unique_match": True}]
 
             return None  # noqa: TRY300
         except Exception as exc:
@@ -1713,7 +1753,15 @@ class PowerbiSource(DashboardServiceSource):
                     table_entity = self.metadata.search_in_any_service(
                         entity_type=Table,
                         fqn_search_string=fqn_search_string,
+                        fetch_multiple_entities=table_info.get("unique_match") is True,
                     )
+                    if isinstance(table_entity, list):
+                        if len(table_entity) > 1:
+                            logger.debug(
+                                "Skipping lineage for %s: %d tables match", fqn_search_string, len(table_entity)
+                            )
+                            continue
+                        table_entity = table_entity[0]
                     if table_entity and datamodel_entity:
                         logger.debug(
                             "Creating lineage between db table=%s and datamodel=%s",
@@ -1863,7 +1911,11 @@ class PowerbiSource(DashboardServiceSource):
         """Create lineage between dataset and upstreamDataflow."""
         yield from self._emit_om_target_lineage(
             to_entity=datamodel_entity,
-            target_ids=(u.targetDataflowId for u in datamodel.upstreamDataflows or []),
+            # A Dataflow Gen2 with CI/CD is linked only as an item relation, not in upstreamDataflows
+            target_ids=dict.fromkeys(
+                [u.targetDataflowId for u in datamodel.upstreamDataflows or []]
+                + [r.dependentOnArtifactId for r in datamodel.relations or [] if r.relationType == "Association"]
+            ),
             target=DATAMODEL_TARGET,
             error_name="Dataset and UpstreamDataflow Lineage",
         )
@@ -1954,12 +2006,16 @@ class PowerbiSource(DashboardServiceSource):
         if not mashup or not mashup.document:
             return results
 
-        document = mashup.document
+        # Drop M comments so a commented-out source step is never parsed as the live one
+        document = re.sub(
+            M_TEXT_LITERAL_OR_COMMENT_PATTERN, lambda match: match.group(1) or "", mashup.document, flags=re.DOTALL
+        )
         queries_metadata = mashup.queriesMetadata or {}
 
         # Split the document into individual shared expressions
         # Pattern: shared <name> = let ... in ... ;
         shared_blocks = re.split(r"(?:^|\r?\n)shared\s+", document)
+        parameters = self._get_dataflow_parameters(shared_blocks)
 
         for block in shared_blocks:
             if not block.strip():
@@ -1977,6 +2033,8 @@ class PowerbiSource(DashboardServiceSource):
                 continue
 
             table_info_list = self._parse_sql_source(block)
+            if not table_info_list and SNOWFLAKE_QUERY_EXPRESSION_KW in re.sub(r"\s+", "", block):
+                table_info_list = self._parse_snowflake_query_source(block, parameters.get)
             if table_info_list:
                 sql_query = None
                 for table_info in table_info_list:
@@ -1991,7 +2049,17 @@ class PowerbiSource(DashboardServiceSource):
                 )
         return results
 
-    def _parse_sql_source(self, m_expression: str) -> Optional[List[dict]]:  # noqa: UP006, UP045
+    @staticmethod
+    def _get_dataflow_parameters(shared_blocks: list[str]) -> dict[str, str]:
+        """Text parameters of a dataflow (`<name> = "VALUE" meta [IsParameterQuery=true, ...]`) by name"""
+        parameters = {}
+        for block in shared_blocks:
+            param_match = re.match(r'(?:#"([^"]+)"|(\S+))\s*=\s*"([^"]*)"\s+meta\b', block)
+            if param_match:
+                parameters[param_match.group(1) or param_match.group(2)] = param_match.group(3)
+        return parameters
+
+    def _parse_sql_source(self, m_expression: str) -> list[dict] | None:
         """
         Parse a Power Query M expression block from a dataflow document to extract
         database table references. Handles:
@@ -2443,7 +2511,7 @@ class PowerbiSource(DashboardServiceSource):
                 if isinstance(dashboard_details, Dataset):
                     access_right = owner.datasetUserAccessRight
                 elif isinstance(dashboard_details, Dataflow):
-                    access_right = owner.dataflowUserAccessRight
+                    access_right = owner.dataflowUserAccessRight or owner.artifactUserAccessRight
                 elif isinstance(dashboard_details, Datamart):
                     access_right = owner.datamartUserAccessRight
                 elif isinstance(dashboard_details, PowerBIReport):

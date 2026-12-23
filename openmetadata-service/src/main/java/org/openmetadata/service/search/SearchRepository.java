@@ -13,6 +13,7 @@ import static org.openmetadata.service.Entity.FIELD_DOMAINS;
 import static org.openmetadata.service.Entity.FIELD_EXPERTS;
 import static org.openmetadata.service.Entity.FIELD_FOLLOWERS;
 import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME;
+import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
 import static org.openmetadata.service.Entity.FIELD_NAME;
 import static org.openmetadata.service.Entity.FIELD_OWNERS;
 import static org.openmetadata.service.Entity.FIELD_REVIEWERS;
@@ -66,13 +67,19 @@ import static org.openmetadata.service.util.EntityUtil.isNullOrEmptyChangeDescri
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.Tags;
 import io.micrometer.core.instrument.Timer;
 import jakarta.json.JsonObject;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -106,6 +113,7 @@ import org.openmetadata.schema.analytics.ReportData;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipRequest;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
+import org.openmetadata.schema.api.lineage.LineageAggregationRequest;
 import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
@@ -117,6 +125,7 @@ import org.openmetadata.schema.dataInsight.DataInsightChartResult;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
+import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.QueryCostSearchResult;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.type.Style;
@@ -133,6 +142,7 @@ import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.UsageDetails;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -157,8 +167,12 @@ import org.openmetadata.service.search.elasticsearch.EsUtils;
 import org.openmetadata.service.search.indexes.ColumnSearchIndex;
 import org.openmetadata.service.search.indexes.DocBuildContext;
 import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
+import org.openmetadata.service.search.indexes.QueryCostRecordIndex;
 import org.openmetadata.service.search.indexes.SearchIndex;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
+import org.openmetadata.service.search.lineage.LineageFilterClassifier;
+import org.openmetadata.service.search.lineage.LineageWalkQueryMatcher;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
@@ -615,33 +629,28 @@ public class SearchRepository {
     if (context != null) {
       for (String entityType : context.getEntities()) {
         try {
-          String originalIndex = context.getOriginalIndex(entityType).orElse(null);
-          String canonicalIndex = context.getCanonicalIndex(entityType).orElse(null);
-          String activeIndex = context.getOriginalIndex(entityType).orElse(null);
-          String stagedIndex = context.getStagedIndex(entityType).orElse(null);
-          String canonicalAlias = context.getCanonicalAlias(entityType).orElse(null);
-          Set<String> existingAliases = context.getExistingAliases(entityType);
-          Set<String> parentAliases =
-              new HashSet<>(listOrEmpty(context.getParentAliases(entityType)));
-
-          EntityReindexContext entityReindexContext =
-              EntityReindexContext.builder()
-                  .entityType(entityType)
-                  .originalIndex(originalIndex)
-                  .canonicalIndex(canonicalIndex)
-                  .activeIndex(activeIndex)
-                  .stagedIndex(stagedIndex)
-                  .stagedChunkIndex(context.getStagedChunkIndex().orElse(null))
-                  .canonicalAliases(canonicalAlias)
-                  .existingAliases(existingAliases)
-                  .parentAliases(parentAliases)
-                  .build();
-          recreateIndexHandler.finalizeReindex(entityReindexContext, true);
+          recreateIndexHandler.finalizeReindex(entityReindexContext(context, entityType), true);
         } catch (Exception ex) {
           LOG.error("Failed to recreate index for entity {}", entityType, ex);
         }
       }
     }
+  }
+
+  /** What promoting the index a recreate staged for {@code entityType} needs to know. */
+  public static EntityReindexContext entityReindexContext(
+      ReindexContext context, String entityType) {
+    return EntityReindexContext.builder()
+        .entityType(entityType)
+        .originalIndex(context.getOriginalIndex(entityType).orElse(null))
+        .canonicalIndex(context.getCanonicalIndex(entityType).orElse(null))
+        .activeIndex(context.getOriginalIndex(entityType).orElse(null))
+        .stagedIndex(context.getStagedIndex(entityType).orElse(null))
+        .stagedChunkIndex(context.getStagedChunkIndex().orElse(null))
+        .canonicalAliases(context.getCanonicalAlias(entityType).orElse(null))
+        .existingAliases(context.getExistingAliases(entityType))
+        .parentAliases(new HashSet<>(listOrEmpty(context.getParentAliases(entityType))))
+        .build();
   }
 
   public void updateIndexes() {
@@ -1060,6 +1069,47 @@ public class SearchRepository {
     return aliases;
   }
 
+  private static final Set<String> QUERY_ACCESS_FIELD_NAMES =
+      Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS, Entity.FIELD_TAGS);
+
+  private boolean changesQueryAccessFields(ChangeDescription changeDescription) {
+    return changeDescription == null
+        || getChangedFieldNames(changeDescription).stream()
+            .anyMatch(name -> QUERY_ACCESS_FIELD_NAMES.stream().anyMatch(name::startsWith));
+  }
+
+  // Each field is assigned on its own: a field the query no longer has is absent from the
+  // parameters and must be cleared, not left as it was.
+  private static final String RESTAMP_COST_RECORDS_SCRIPT =
+      "ctx._source.owners = params.owners; ctx._source.tags = params.tags;"
+          + " ctx._source.tier = params.tier; ctx._source.domains = params.domains;";
+
+  /**
+   * Copies a query's access fields onto its cost records, which hold the query's SQL and which
+   * search access control decides on as it does on the query
+   * (ADR:2026-11-19-query-cost-documents-inherit-query-access-fields). Asynchronous, as a query
+   * has a cost record for each period it was measured in.
+   */
+  private void restampQueryCostRecords(EntityInterface query) {
+    IndexMapping costIndex = entityIndexMap.get(Entity.QUERY_COST_RECORD);
+    if (costIndex != null) {
+      try {
+        Query loaded =
+            Entity.getEntity(
+                Entity.QUERY, query.getId(), QueryCostRecordIndex.ACCESS_FIELDS, Include.ALL);
+        searchClient.updateChildren(
+            List.of(getWriteIndexName(costIndex)),
+            new ImmutablePair<>("query.id", loaded.getId().toString()),
+            new ImmutablePair<>(
+                RESTAMP_COST_RECORDS_SCRIPT, QueryCostRecordIndex.accessFields(loaded)));
+      } catch (IOException | RuntimeException e) {
+        // Best effort: the query's own document is written, and must not be retried for this.
+        LOG.error(
+            "Failed to update the cost records of query [{}]", query.getFullyQualifiedName(), e);
+      }
+    }
+  }
+
   public String getIndexNameWithoutAlias(String fullIndexName) {
     if (clusterAlias != null
         && !clusterAlias.isEmpty()
@@ -1117,14 +1167,17 @@ public class SearchRepository {
   public void deleteIndex(IndexMapping indexMapping) {
     try {
       String indexName = indexMapping.getIndexName(clusterAlias);
-      if (searchClient.indexExists(indexName)) {
-        searchClient.deleteIndex(indexMapping);
-      } else {
-        Set<String> aliasTargets = searchClient.getIndicesByAlias(indexName);
+      // After a recreate reindex the canonical name is an alias over the rebuilt index. The exists
+      // check is true for aliases as well, and an index can't be deleted through its alias, so the
+      // alias targets have to be resolved first.
+      Set<String> aliasTargets = searchClient.getIndicesByAlias(indexName);
+      if (!aliasTargets.isEmpty()) {
         for (String target : aliasTargets) {
           searchClient.removeAliases(target, Set.of(indexName));
           searchClient.deleteIndex(target);
         }
+      } else if (searchClient.indexExists(indexName)) {
+        searchClient.deleteIndex(indexMapping);
       }
     } catch (Exception e) {
       LOG.error(
@@ -1164,7 +1217,9 @@ public class SearchRepository {
                     indexMapping.getIndexMappingFile(), language.toLowerCase(Locale.ROOT)))) {
       if (in != null) {
         result =
-            SearchIndexSettings.harden(new String(in.readAllBytes()), SearchFieldLimits.active());
+            SearchIndexSettings.harden(
+                LifeCycleIndexMapping.withDateTimestamps(new String(in.readAllBytes())),
+                SearchFieldLimits.active());
       }
     } catch (Exception e) {
       LOG.error("Failed to read index Mapping file due to ", e);
@@ -1800,6 +1855,9 @@ public class SearchRepository {
               entity.getFullyQualifiedName(),
               e);
         }
+      }
+      if (Entity.QUERY.equals(entityType) && changesQueryAccessFields(changeDescription)) {
+        restampQueryCostRecords(entity);
       }
 
       long updateTime = System.currentTimeMillis() - startTime;
@@ -4179,7 +4237,7 @@ public class SearchRepository {
   public SearchLineageResult searchLineage(
       SearchLineageRequest lineageRequest, SubjectContext subjectContext) throws IOException {
     SearchLineageResult result = searchClient.searchLineage(lineageRequest);
-    return LineageDomainFilter.prune(result, subjectContext, lineageRequest.getFqn());
+    return pruneByDomain(result, lineageRequest, subjectContext);
   }
 
   public SearchLineageResult searchPlatformLineage(
@@ -4202,7 +4260,155 @@ public class SearchRepository {
   public SearchLineageResult searchLineageWithDirection(
       SearchLineageRequest lineageRequest, SubjectContext subjectContext) throws IOException {
     SearchLineageResult result = searchClient.searchLineageWithDirection(lineageRequest);
-    return LineageDomainFilter.prune(result, subjectContext, lineageRequest.getFqn());
+    return pruneByDomain(result, lineageRequest, subjectContext);
+  }
+
+  /**
+   * Keeps what the caller's domains let the root reach. A filtered page draws only each parent's
+   * links to its first children, and a page of a node's children leaves the root out, so where its
+   * own edges cannot say what the root reaches, that is decided on the whole lineage the page is cut
+   * from, walked from the root. Any other result is pruned on its own edges.
+   */
+  private SearchLineageResult pruneByDomain(
+      SearchLineageResult result, SearchLineageRequest request, SubjectContext subjectContext) {
+    SearchLineageResult own = ownCopy(result, subjectContext);
+    return AbstractLineageGraphBuilder.isFilteredPage(request)
+        ? LineageDomainFilter.pruneFilteredPage(
+            own,
+            subjectContext,
+            request.getFqn(),
+            Boolean.TRUE.equals(request.getGraphPage()),
+            () -> walkedNodes(request, subjectContext))
+        : LineageDomainFilter.prune(own, subjectContext, request.getFqn());
+  }
+
+  /**
+   * The domain filter removes nodes from the result it is given, and the lineage cache returns the
+   * same object to every caller, so a caller the filter applies to prunes its own copy, never the
+   * cached graph.
+   */
+  private static SearchLineageResult ownCopy(
+      SearchLineageResult result, SubjectContext subjectContext) {
+    boolean prunes = result != null && LineageDomainFilter.shouldApply(subjectContext);
+    return prunes ? JsonUtils.deepCopy(result, SearchLineageResult.class) : result;
+  }
+
+  private Set<String> walkedNodes(SearchLineageRequest page, SubjectContext subjectContext) {
+    try {
+      return lineageWalkedForPage(page, subjectContext).getNodes().keySet();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /**
+   * The whole lineage a filtered page is cut from, walked from its root within its depths, without
+   * its node-level filter, as the caller's domains let the root reach it. Each node carries what
+   * the view-permission filter checks. The domain and the view checks of one request both ask for
+   * it, so it is walked once per request object and dropped with it.
+   */
+  public SearchLineageResult lineageWalkedForPage(
+      SearchLineageRequest page, SubjectContext subjectContext) throws IOException {
+    SearchLineageResult walk = walksByRequest.getIfPresent(page);
+    if (walk == null) {
+      walk = walkWholeLineage(page, subjectContext);
+      walksByRequest.put(page, walk);
+    }
+    return walk;
+  }
+
+  /**
+   * Keyed by the request object itself: weak keys compare by identity. A walk is needed only while
+   * its request is answered, so entries expire within a minute, and the cache holds at most as many
+   * nodes as ten walks at the 10,000-per-level ceiling.
+   */
+  private final Cache<SearchLineageRequest, SearchLineageResult> walksByRequest =
+      Caffeine.newBuilder()
+          .weakKeys()
+          .expireAfterWrite(Duration.ofMinutes(1))
+          .maximumWeight(10L * AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
+          .<SearchLineageRequest, SearchLineageResult>weigher(
+              (request, walk) -> walk.getNodes() == null ? 1 : walk.getNodes().size() + 1)
+          .build();
+
+  private SearchLineageResult walkWholeLineage(
+      SearchLineageRequest page, SubjectContext subjectContext) throws IOException {
+    SearchLineageRequest whole =
+        JsonUtils.deepCopy(page, SearchLineageRequest.class)
+            .withQueryFilter(
+                LineageFilterClassifier.classify(page.getQueryFilter()).getStructuralFilterOnly())
+            .withParentFqn(null)
+            .withColumnFilter(null)
+            .withLayerFrom(0)
+            .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
+            .withIncludeSourceFields(new HashSet<>(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS));
+    return page.getDirection() == null
+        ? searchLineage(whole, subjectContext)
+        : searchLineageWithDirection(whole, subjectContext);
+  }
+
+  /**
+   * The lineage a lineage aggregation covers: every entity the lineage graph reaches within the
+   * request's depths, not one page of it, with the caller's domain restriction applied. The caller
+   * still applies the view-permission filter before scoping an aggregation to it.
+   */
+  public SearchLineageResult lineageToAggregate(
+      LineageAggregationRequest request, boolean isConnectedVia, SubjectContext subjectContext)
+      throws IOException {
+    return searchLineage(
+        new SearchLineageRequest()
+            .withFqn(request.getFqn())
+            .withUpstreamDepth(request.getUpstreamDepth())
+            .withDownstreamDepth(request.getDownstreamDepth())
+            .withIncludeDeleted(request.getIncludeDeleted())
+            .withIsConnectedVia(isConnectedVia)
+            .withLayerFrom(0)
+            .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
+            .withIncludeSourceFields(new HashSet<>(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS))
+            .withStartTime(request.getStartTime())
+            .withEndTime(request.getEndTime()),
+        subjectContext);
+  }
+
+  /** The aggregation, narrowed to the entities of the lineage. */
+  public static AggregationRequest scopeAggregationToLineage(
+      AggregationRequest aggregation, SearchLineageResult lineage) {
+    AggregationRequest scoped = JsonUtils.deepCopy(aggregation, AggregationRequest.class);
+    return scoped.withQuery(withinLineage(scoped.getQuery(), lineage));
+  }
+
+  private static String withinLineage(String query, SearchLineageResult lineage) {
+    JsonNode inner = null;
+    if (!nullOrEmpty(query)) {
+      JsonNode parsed = parseQueryObject(query);
+      inner = parsed.has("query") ? parsed.get("query") : parsed;
+    }
+    LineageWalkQueryMatcher.ScopedQuery scoped =
+        LineageWalkQueryMatcher.narrowAggregationToWalk(inner, lineage);
+    ObjectNode root = JsonUtils.getObjectNode();
+    ArrayNode must = root.putObject("query").putObject("bool").putArray("must");
+    ArrayNode hashes =
+        must.addObject().putObject("terms").putArray(FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD);
+    scoped.fqnHashes().forEach(hashes::add);
+    if (scoped.remainingQuery() != null && !scoped.remainingQuery().isEmpty()) {
+      must.add(scoped.remainingQuery());
+    }
+    return root.toString();
+  }
+
+  /** A search query object, given whole ({@code {"query": {...}}}) or as its inner query. */
+  private static JsonNode parseQueryObject(String query) {
+    JsonNode parsed = null;
+    try {
+      parsed = JsonUtils.readTree(query);
+    } catch (RuntimeException e) {
+      // Not JSON: reported below with the other shapes this endpoint does not take.
+    }
+    if (parsed == null || !parsed.isObject()) {
+      throw new BadRequestException(
+          "aggregation.query must be a search query object, such as {\"query\": {...}}");
+    }
+    return parsed;
   }
 
   public LineagePaginationInfo getLineagePaginationInfo(
@@ -4279,37 +4485,26 @@ public class SearchRepository {
         fqn, upstreamDepth, downstreamDepth, queryFilter, deleted);
   }
 
-  public SearchLineageResult searchLineageForExport(
+  /**
+   * The lineage search an export runs: the whole lineage within its depths, not a graph page. Each
+   * layer asks for as many nodes as one search can return, rather than the graph view's default
+   * page of 1,000.
+   */
+  public static SearchLineageRequest exportRequest(
       String fqn,
       int upstreamDepth,
       int downstreamDepth,
       String queryFilter,
       boolean deleted,
-      String entityType)
-      throws IOException {
-    return searchLineageForExport(
-        fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType, null);
-  }
-
-  public SearchLineageResult searchLineageForExport(
-      String fqn,
-      int upstreamDepth,
-      int downstreamDepth,
-      String queryFilter,
-      boolean deleted,
-      String entityType,
-      SubjectContext subjectContext)
-      throws IOException {
-    SearchLineageResult result =
-        searchClient.searchLineage(
-            new SearchLineageRequest()
-                .withFqn(fqn)
-                .withUpstreamDepth(upstreamDepth)
-                .withDownstreamDepth(downstreamDepth)
-                .withQueryFilter(queryFilter)
-                .withIncludeDeleted(deleted)
-                .withIsConnectedVia(isConnectedVia(entityType)));
-    return LineageDomainFilter.prune(result, subjectContext, fqn);
+      String entityType) {
+    return new SearchLineageRequest()
+        .withFqn(fqn)
+        .withUpstreamDepth(upstreamDepth)
+        .withDownstreamDepth(downstreamDepth)
+        .withQueryFilter(queryFilter)
+        .withIncludeDeleted(deleted)
+        .withIsConnectedVia(isConnectedVia(entityType))
+        .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS);
   }
 
   public Response searchByField(

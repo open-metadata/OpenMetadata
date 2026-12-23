@@ -13,6 +13,7 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.mcp.util.HiddenCharacters;
 import org.openmetadata.mcp.util.McpResponseTrim;
 import org.openmetadata.schema.entity.app.mcp.McpToolCallUsage;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -183,12 +184,20 @@ public class DefaultToolContext {
    */
   static McpSchema.CallToolResult buildSuccessResult(Object result, String toolName) {
     boolean isError = logicalError(result);
-    BudgetedResult budgeted = applyBudget(result, toolName);
+    BudgetedResult budgeted = withoutHiddenCharacters(applyBudget(result, toolName));
     return McpSchema.CallToolResult.builder()
         .content(List.of(new McpSchema.TextContent(budgeted.json())))
         .structuredContent(budgeted.payload())
         .isError(isError)
         .build();
+  }
+
+  /** A call over the caller's tool-call limit, answered as a tool error the model can act on. */
+  public static CallToolOutcome rateLimited(String message) {
+    return new CallToolOutcome(
+        errorResult(errorPayload(message, STATUS_TOO_MANY_REQUESTS)),
+        0L,
+        McpToolCallUsage.ErrorCategory.RATE_LIMIT);
   }
 
   private static McpSchema.CallToolResult errorResult(Map<String, Object> error) {
@@ -395,7 +404,20 @@ public class DefaultToolContext {
    * result for Collate-only tools, applies the same floor instead of re-implementing it.
    */
   public static String serializeWithinBudget(Object result, String toolName) {
-    return applyBudget(result, toolName).json();
+    return withoutHiddenCharacters(applyBudget(result, toolName)).json();
+  }
+
+  /**
+   * Tool results carry text people wrote, so characters a reader cannot see are removed before a
+   * model reads them. Our JSON writer leaves non-ASCII unescaped, so stripping the serialized text
+   * strips every string in it; the payload is re-read only when something was removed, so the text
+   * and {@code structuredContent} stay the same. ADR:2026-12-15-mcp-tool-results-drop-hidden-characters
+   */
+  static BudgetedResult withoutHiddenCharacters(BudgetedResult budgeted) {
+    String visible = HiddenCharacters.strip(budgeted.json());
+    return visible.equals(budgeted.json())
+        ? budgeted
+        : new BudgetedResult(JsonUtils.readValue(visible, Object.class), visible);
   }
 
   /**

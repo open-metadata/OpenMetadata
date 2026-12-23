@@ -1663,6 +1663,26 @@ public interface CollectionDAO {
     @SqlQuery(
         "SELECT id, extension, json, jsonschema "
             + "FROM entity_extension "
+            + "WHERE extension = :extension "
+            + "ORDER BY id")
+    @RegisterRowMapper(ExtensionWithIdAndSchemaRowMapper.class)
+    List<ExtensionWithIdAndSchemaObject> getAllWithExtension(@Bind("extension") String extension);
+
+    @SqlQuery(
+        "SELECT id, extension FROM entity_extension "
+            + "WHERE extension IN (<extensions>) "
+            + "AND (extension, id) > (:afterExtension, :afterId) "
+            + "ORDER BY extension, id LIMIT :limit")
+    @RegisterRowMapper(ExtensionKeyMapper.class)
+    List<ExtensionKey> listExtensionKeys(
+        @BindList("extensions") List<String> extensions,
+        @Bind("afterExtension") String afterExtension,
+        @Bind("afterId") String afterId,
+        @Bind("limit") int limit);
+
+    @SqlQuery(
+        "SELECT id, extension, json, jsonschema "
+            + "FROM entity_extension "
             + "WHERE extension LIKE :extension "
             + "ORDER BY id, extension")
     @RegisterRowMapper(ExtensionWithIdAndSchemaRowMapper.class)
@@ -1716,6 +1736,17 @@ public interface CollectionDAO {
             + "ORDER BY extension")
     List<ExtensionRecord> getExtensionsByJsonSchema(
         @BindUUID("id") UUID id, @Bind("jsonSchema") String jsonSchema);
+
+    @SqlQuery(
+        "SELECT extension, json FROM entity_extension "
+            + "WHERE id = :id AND extension IN (<extensions>) ORDER BY extension")
+    @RegisterRowMapper(ExtensionMapper.class)
+    List<ExtensionRecord> getExtensionsByKeysInternal(
+        @BindUUID("id") UUID id, @BindList("extensions") List<String> extensions);
+
+    default List<ExtensionRecord> getExtensionsByKeys(UUID id, List<String> extensions) {
+      return EntityDAO.queryInChunks(extensions, chunk -> getExtensionsByKeysInternal(id, chunk));
+    }
 
     // Bulk updates can commit history before replacing the current row. Prefer the current copy
     // of an overlapping snapshot; hydrated history JSON need not equal the current storage JSON.
@@ -1877,6 +1908,15 @@ public interface CollectionDAO {
   }
 
   record ExtensionRecord(String extensionName, String extensionJson) {}
+
+  record ExtensionKey(UUID id, String extension) {}
+
+  class ExtensionKeyMapper implements RowMapper<ExtensionKey> {
+    @Override
+    public ExtensionKey map(final ResultSet rs, final StatementContext ctx) throws SQLException {
+      return new ExtensionKey(UUID.fromString(rs.getString("id")), rs.getString("extension"));
+    }
+  }
 
   record ExtensionRecordWithId(UUID id, String extensionName, String extensionJson) {}
 
@@ -5577,6 +5617,12 @@ public interface CollectionDAO {
 
     @SqlQuery("SELECT fqnHash FROM domain_entity WHERE fqnHash LIKE :prefix")
     List<String> listFqnHashesByPrefix(@Bind("prefix") String prefix);
+
+    /** Ids of the domain with {@code fqnHash} and of every domain nested under it. */
+    @SqlQuery(
+        "SELECT id FROM domain_entity WHERE fqnHash = :fqnHash OR fqnHash LIKE :fqnHashPrefix")
+    List<String> listSubtreeIds(
+        @Bind("fqnHash") String fqnHash, @Bind("fqnHashPrefix") String fqnHashPrefix);
 
     @SqlQuery("SELECT fqnHash FROM domain_entity")
     List<String> listAllFqnHashes();
@@ -11372,6 +11418,7 @@ public interface CollectionDAO {
                 FROM entity_relationship er
                 INNER JOIN test_case tc ON er.toId = tc.id
                 WHERE fromEntity = 'testSuite' AND toEntity = 'testCase' AND fromId = :testSuiteId
+                AND (tc.deleted = FALSE OR tc.deleted IS NULL)
             ) ts ON dqdts1.entityFQNHash = ts.fqnHash
             LEFT JOIN data_quality_data_time_series dqdts2 FORCE INDEX (idx_entity_timestamp_desc) ON
                 (dqdts1.entityFQNHash = dqdts2.entityFQNHash AND dqdts1.timestamp < dqdts2.timestamp)
@@ -11387,6 +11434,7 @@ public interface CollectionDAO {
                 FROM entity_relationship er
                 INNER JOIN test_case tc ON er.toId = tc.id
                 WHERE fromEntity = 'testSuite' AND toEntity = 'testCase' AND fromId = :testSuiteId
+                AND (tc.deleted = FALSE OR tc.deleted IS NULL)
             ) ts ON dqdts1.entityFQNHash = ts.fqnHash
             LEFT JOIN data_quality_data_time_series dqdts2 ON
                 (dqdts1.entityFQNHash = dqdts2.entityFQNHash AND dqdts1.timestamp < dqdts2.timestamp)
@@ -11445,7 +11493,7 @@ public interface CollectionDAO {
                 FROM entity_relationship er
                 INNER JOIN test_case tc ON er.toId = tc.id
                 WHERE er.fromEntity = 'testSuite' AND er.toEntity = 'testCase'
-                AND er.fromId IN (<testSuiteIds>)
+                AND er.fromId IN (<testSuiteIds>) AND (tc.deleted = FALSE OR tc.deleted IS NULL)
             ),
             latest_results AS (
                 SELECT dqdts.entityFQNHash,
@@ -11470,7 +11518,7 @@ public interface CollectionDAO {
                 FROM entity_relationship er
                 INNER JOIN test_case tc ON er.toId = tc.id
                 WHERE er.fromEntity = 'testSuite' AND er.toEntity = 'testCase'
-                AND er.fromId IN (<testSuiteIds>)
+                AND er.fromId IN (<testSuiteIds>) AND (tc.deleted = FALSE OR tc.deleted IS NULL)
             ),
             latest_results AS (
                 SELECT dqdts.entityFQNHash,
@@ -11513,7 +11561,7 @@ public interface CollectionDAO {
                 FROM entity_relationship er
                 INNER JOIN test_case tc ON er.toId = tc.id
                 WHERE er.fromEntity = 'testSuite' AND er.toEntity = 'testCase'
-                AND er.fromId IN (<testSuiteIds>)
+                AND er.fromId IN (<testSuiteIds>) AND (tc.deleted = FALSE OR tc.deleted IS NULL)
             ) er_sub ON dqdts.entityFQNHash = er_sub.fqnHash
             GROUP BY er_sub.fromId""")
     @UseRowMapper(SuiteMaxTimestampMapper.class)

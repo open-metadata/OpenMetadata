@@ -111,7 +111,7 @@
     "antd": "4.24.16",
     "antlr4": "4.9.2",
     "autoprefixer": "^10.0.0",
-    "axios": "1.20.0",
+    "axios": "1.22.0",
     "classnames": "^2.3.1",
     "codemirror": "^5.65.16",
     "cookie-storage": "^6.1.0",
@@ -124,7 +124,7 @@
     "eventemitter3": "^5.0.1",
     "fast-json-patch": "^3.1.1",
     "focus-trap": "^7.6.5",
-    "html-react-parser": "^1.4.14",
+    "html-react-parser": "^6.1.10",
     "html-to-image": "1.11.11",
     "https-browserify": "^1.0.0",
     "i18next": "^26.7.1",
@@ -274,7 +274,7 @@
     "tslib": "^2.4.1",
     "typescript": "^5.0.0",
     "typescript-eslint": "^8.74.0",
-    "vite": "7.3.7",
+    "vite": "7.3.8",
     "vite-plugin-compression": "^0.5.1",
     "vite-plugin-node-polyfills": "^0.24.0",
     "vite-plugin-style-import": "^2.0.0",
@@ -282,14 +282,14 @@
     "vite-tsconfig-paths": "^5.1.4"
   },
   "resolutions": {
-    "axios": "1.20.0",
+    "axios": "1.22.0",
     "@types/react": "^18.2.55",
     "@babel/runtime": "7.26.10",
     "prosemirror-model": "1.25.12",
     "prosemirror-state": "1.4.4",
     "prosemirror-transform": "1.12.4",
     "prosemirror-view": "1.42.6",
-    "ws": "8.21.1",
+    "ws": "8.23.0",
     "micromatch": "4.0.8",
     "minimatch": "3.1.5",
     "rollup": "4.59.0",
@@ -324,6 +324,7 @@
     "undici": "^6.29.1",
     "qs": "6.16.2",
     "follow-redirects": "^1.16.2",
-    "i18next": "26.7.1"
+    "i18next": "26.7.1",
+    "tar": "^8.1.2"
   }
 }

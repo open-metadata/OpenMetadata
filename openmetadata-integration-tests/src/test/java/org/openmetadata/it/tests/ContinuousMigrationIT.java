@@ -209,13 +209,17 @@ class ContinuousMigrationIT {
             + Integer.toUnsignedString(ThreadLocalRandom.current().nextInt(), 36);
     Path nativeRoot = Files.createDirectories(tempDir.resolve("native"));
     Path extensionRoot = Files.createDirectories(tempDir.resolve("extension"));
+    // A primary key keeps these tables out of PostgresReplicaIdentityIT's schema-wide check.
     writeMigrationFiles(
-        nativeRoot, connectionType, version, "CREATE TABLE " + nativeTableName + " (id INT);");
+        nativeRoot,
+        connectionType,
+        version,
+        "CREATE TABLE " + nativeTableName + " (id INT PRIMARY KEY);");
     writeMigrationFiles(
         extensionRoot,
         connectionType,
         version + "-collate",
-        "CREATE TABLE " + extensionTableName + " (id INT);");
+        "CREATE TABLE " + extensionTableName + " (id INT PRIMARY KEY);");
     return new MigrationScenario(
         nativeRoot,
         extensionRoot,

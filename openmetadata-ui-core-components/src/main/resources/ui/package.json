@@ -132,10 +132,10 @@
     "tailwindcss": "^4.1.18",
     "tailwindcss-animate": "^1.0.7",
     "tailwindcss-react-aria-components": "^2.0.1",
-    "terser": "^5.0.0",
+    "terser": "^5.51.3",
     "typescript": "^5.0.0",
     "typescript-eslint": "^8.73.0",
-    "vite": "^7.3.7",
+    "vite": "^7.3.8",
     "vite-plugin-dts": "^4.5.4"
   },
   "resolutions": {
@@ -143,15 +143,16 @@
     "fast-uri": "3.1.9",
     "lodash": "4.18.1",
     "**/@joshwooding/vite-plugin-react-docgen-typescript/glob": "14.0.6",
-    "minimatch": "11.0.9",
+    "minimatch": "11.0.10",
     "nanoid": "3.3.17",
     "postcss": "8.5.23",
     "postcss-selector-parser": "7.1.7",
     "rollup": "4.59.0",
     "uuid": "^14.0.0",
     "esbuild": "^0.28.1",
-    "ws": "8.21.1",
-    "js-yaml": "^5.4.1"
+    "ws": "8.23.0",
+    "js-yaml": "^5.4.1",
+    "tar": "^8.1.2"
   },
   "publishConfig": {
     "access": "restricted",

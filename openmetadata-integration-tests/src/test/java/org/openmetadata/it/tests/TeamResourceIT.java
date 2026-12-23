@@ -21,7 +21,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -308,6 +312,53 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
     assertEquals(DIRECT_USER_ASSIGNMENT_ERROR, exception.getMessage());
   }
 
+  /** SCIM links a team to an identity provider group through its external id. */
+  @Test
+  void test_externalIdIsStoredAndKeptByPut(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Team team = createEntity(createRequest(ns.prefix("externalIdTeam"), ns));
+    String teamPath = "/v1/teams/" + team.getId();
+
+    client
+        .getHttpClient()
+        .executeForString(HttpMethod.PATCH, teamPath, addOp("/externalId", "idp-group-1"));
+    Team linked = client.teams().get(team.getId().toString());
+    assertEquals("idp-group-1", linked.getExternalId());
+    assertTrue(linked.getVersion() > team.getVersion());
+
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/teams",
+            createRequest(team.getName(), ns).withDescription("edited by PUT"),
+            Team.class);
+    Team afterPut = client.teams().get(team.getId().toString());
+    assertEquals("edited by PUT", afterPut.getDescription());
+    assertEquals("idp-group-1", afterPut.getExternalId());
+
+    client.getHttpClient().executeForString(HttpMethod.PATCH, teamPath, removeOp("/externalId"));
+    assertNull(client.teams().get(team.getId().toString()).getExternalId());
+  }
+
+  @Test
+  void test_createAndPutCarryExternalId(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Team team =
+        createEntity(
+            createRequest(ns.prefix("externalIdCreate"), ns).withExternalId("idp-group-a"));
+    assertEquals("idp-group-a", client.teams().get(team.getId().toString()).getExternalId());
+
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/teams",
+            createRequest(team.getName(), ns).withExternalId("idp-group-b"),
+            Team.class);
+    assertEquals("idp-group-b", client.teams().get(team.getId().toString()).getExternalId());
+  }
+
   @Test
   void test_departmentRejectsDirectUsersOnPatch(TestNamespace ns) {
     Team department =
@@ -422,6 +473,45 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
 
     Team updated = SdkClients.adminClient().teams().get(group.getId().toString(), "users");
     assertTrue(updated.getUsers().stream().anyMatch(member -> member.getId().equals(user.getId())));
+  }
+
+  @Test
+  void test_updateTeamUsersRecordsOnlyMembershipChanges(TestNamespace ns) throws Exception {
+    User kept = createTestUser(ns, "usersPutKept");
+    User removed = createTestUser(ns, "usersPutRemoved");
+    User added = createTestUser(ns, "usersPutAdded");
+    Team group =
+        createEntity(
+            new CreateTeam()
+                .withName(ns.prefix("usersPutChanges"))
+                .withTeamType(TeamType.GROUP)
+                .withUsers(List.of(kept.getId(), removed.getId()))
+                .withDescription("Team users PUT records only what changed"));
+    List<EntityReference> members = List.of(kept.getEntityReference(), added.getEntityReference());
+
+    JsonNode changed = putTeamUsers(group, members);
+    JsonNode unchanged = putTeamUsers(group, members);
+
+    assertEquals(List.of(added.getId().toString()), changedUserIds(changed, "fieldsAdded"));
+    assertEquals(List.of(removed.getId().toString()), changedUserIds(changed, "fieldsDeleted"));
+    assertEquals("entityNoChange", unchanged.path("eventType").asText());
+  }
+
+  private JsonNode putTeamUsers(Team team, List<EntityReference> users) throws Exception {
+    return PATCH_MAPPER.readTree(
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(HttpMethod.PUT, "/v1/teams/" + team.getId() + "/users", users, null));
+  }
+
+  private List<String> changedUserIds(JsonNode changeEvent, String changeList) throws Exception {
+    List<String> ids = new ArrayList<>();
+    for (JsonNode change : changeEvent.at("/changeDescription/" + changeList)) {
+      JsonNode value = change.has("newValue") ? change.get("newValue") : change.get("oldValue");
+      JsonNode users = value.isTextual() ? PATCH_MAPPER.readTree(value.asText()) : value;
+      users.forEach(user -> ids.add(user.path("id").asText()));
+    }
+    return ids;
   }
 
   @Test
@@ -1471,6 +1561,20 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
     dbRequest.setName(ns.prefix("database"));
     dbRequest.setService(service.getFullyQualifiedName());
     return SdkClients.adminClient().databases().create(dbRequest);
+  }
+
+  private static final ObjectMapper PATCH_MAPPER = new ObjectMapper();
+
+  private static ArrayNode addOp(String path, String value) {
+    ArrayNode ops = PATCH_MAPPER.createArrayNode();
+    ops.addObject().put("op", "add").put("path", path).put("value", value);
+    return ops;
+  }
+
+  private static ArrayNode removeOp(String path) {
+    ArrayNode ops = PATCH_MAPPER.createArrayNode();
+    ops.addObject().put("op", "remove").put("path", path);
+    return ops;
   }
 
   private User createTestUser(TestNamespace ns, String suffix) {

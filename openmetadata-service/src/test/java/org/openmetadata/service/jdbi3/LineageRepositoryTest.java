@@ -16,6 +16,8 @@ package org.openmetadata.service.jdbi3;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -28,10 +30,12 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import java.lang.reflect.Field;
+import java.io.StringReader;
 import java.lang.reflect.Method;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVRecord;
 import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -40,12 +44,21 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.api.lineage.LineageDirection;
+import org.openmetadata.schema.api.lineage.RelationshipRef;
+import org.openmetadata.schema.api.lineage.SearchLineageRequest;
+import org.openmetadata.schema.api.lineage.SearchLineageResult;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.*;
+import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.slf4j.LoggerFactory;
 
 /**
@@ -172,10 +185,27 @@ class LineageRepositoryTest {
     assertTrue(indexed.get(), "A completed delete must not later erase the replacement");
   }
 
-  private static SearchClient lineageSearchClient() throws Exception {
-    final Field clientField = LineageRepository.class.getDeclaredField("searchClient");
-    clientField.setAccessible(true);
-    return (SearchClient) clientField.get(null);
+  @Test
+  void graphExportsAskForEveryNodeOfALayerThatOneSearchCanReturn() throws Exception {
+    ArgumentCaptor<SearchLineageRequest> request =
+        ArgumentCaptor.forClass(SearchLineageRequest.class);
+    when(searchRepository.searchLineage(request.capture(), any()))
+        .thenReturn(edgeBetweenNamedEntities());
+    LineageRepository repository = new LineageRepository();
+
+    repository.exportCsvAsync("db.schema.from", 1, 2, null, Entity.TABLE, false);
+    repository.exportCsv("db.schema.from", 1, 2, null, false, Entity.TABLE, null);
+
+    assertEquals(2, request.getAllValues().size());
+    request
+        .getAllValues()
+        .forEach(
+            exported ->
+                assertEquals(AbstractLineageGraphBuilder.MAX_SEARCH_HITS, exported.getLayerSize()));
+  }
+
+  private static SearchClient lineageSearchClient() {
+    return searchRepository.getSearchClient();
   }
 
   private static void simulateSearchRemoval(
@@ -948,5 +978,156 @@ class LineageRepositoryTest {
     org.mockito.Mockito.verify(relationshipDAO)
         .deleteLineageBySourcePipeline(
             entityId, LineageDetails.Source.OPEN_LINEAGE.value(), Relationship.UPSTREAM.ordinal());
+  }
+
+  @Test
+  void testExportCsvAsync_IncludesEntityDisplayNames() throws Exception {
+    when(searchRepository.searchLineage(any(), any())).thenReturn(edgeBetweenNamedEntities());
+
+    String csv =
+        new LineageRepository().exportCsvAsync("db.schema.from", 1, 1, null, "table", false);
+
+    assertEntityDisplayNames(csv);
+  }
+
+  /**
+   * A filtered page keeps a listed asset's edge from a parent it does not list; an export that
+   * includes deleted assets reads that parent whether or not it is deleted.
+   */
+  @Test
+  void testExportByEntityCountCsvAsync_ReadsAnUnlistedDeletedParentWhenItIncludesDeleted()
+      throws Exception {
+    UUID rootId = UUID.randomUUID();
+    UUID childId = UUID.randomUUID();
+    UUID parentId = UUID.randomUUID();
+    String rootFqn = "db.schema.export_root";
+    String childFqn = "db.schema.listed_child";
+    String parentFqn = "db.schema.retired_parent";
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    nodes.put(rootFqn, tableNode(rootId, rootFqn));
+    nodes.put(childFqn, tableNode(childId, childFqn));
+    Map<String, EsLineageData> edges = new HashMap<>();
+    edges.put(
+        "e1",
+        new EsLineageData()
+            .withDocId("e1")
+            .withFromEntity(
+                new RelationshipRef()
+                    .withId(parentId)
+                    .withType(Entity.TABLE)
+                    .withFullyQualifiedName(parentFqn))
+            .withToEntity(
+                new RelationshipRef()
+                    .withId(childId)
+                    .withType(Entity.TABLE)
+                    .withFullyQualifiedName(childFqn)));
+    when(searchRepository.searchLineageByEntityCount(any(), any()))
+        .thenReturn(
+            new SearchLineageResult()
+                .withNodes(nodes)
+                .withUpstreamEdges(new HashMap<>())
+                .withDownstreamEdges(edges));
+    EntityRepository<?> tables = mock(EntityRepository.class);
+    when(tables.getAllowedFields()).thenReturn(Set.of(Entity.FIELD_OWNERS));
+    mockedEntity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(tables);
+    Table retiredParent =
+        new Table()
+            .withId(parentId)
+            .withName("retired_parent")
+            .withFullyQualifiedName(parentFqn)
+            .withDeleted(true);
+    mockedEntity
+        .when(() -> Entity.getEntities(anyList(), anyString(), eq(Include.ALL)))
+        .thenReturn(List.of(retiredParent));
+    mockedEntity
+        .when(() -> Entity.getEntities(anyList(), anyString(), eq(Include.NON_DELETED)))
+        .thenReturn(List.of());
+
+    String withDeleted =
+        new LineageRepository()
+            .exportByEntityCountCsvAsync(
+                rootFqn, LineageDirection.DOWNSTREAM, 0, 10, 1, 1, null, true, "table", "*");
+    String withoutDeleted =
+        new LineageRepository()
+            .exportByEntityCountCsvAsync(
+                rootFqn, LineageDirection.DOWNSTREAM, 0, 10, 1, 1, null, false, "table", "*");
+
+    assertTrue(withDeleted.contains(parentFqn), withDeleted);
+    assertFalse(withoutDeleted.contains(parentFqn), withoutDeleted);
+  }
+
+  private static NodeInformation tableNode(UUID id, String fqn) {
+    return new NodeInformation()
+        .withEntity(
+            new HashMap<>(
+                Map.of(
+                    "id",
+                    id.toString(),
+                    "entityType",
+                    Entity.TABLE,
+                    "fullyQualifiedName",
+                    fqn,
+                    "name",
+                    fqn)));
+  }
+
+  @Test
+  void testExportByEntityCountCsvAsync_IncludesEntityDisplayNames() throws Exception {
+    when(searchRepository.searchLineageByEntityCount(any(), any()))
+        .thenReturn(edgeBetweenNamedEntities());
+
+    String csv =
+        new LineageRepository()
+            .exportByEntityCountCsvAsync(
+                "db.schema.from",
+                LineageDirection.DOWNSTREAM,
+                0,
+                10,
+                1,
+                1,
+                null,
+                false,
+                "table",
+                "*");
+
+    assertEntityDisplayNames(csv);
+  }
+
+  private static SearchLineageResult edgeBetweenNamedEntities() {
+    UUID fromId = UUID.randomUUID();
+    UUID toId = UUID.randomUUID();
+    EsLineageData edge =
+        new EsLineageData()
+            .withFromEntity(new RelationshipRef().withId(fromId))
+            .withToEntity(new RelationshipRef().withId(toId));
+    return new SearchLineageResult()
+        .withNodes(
+            Map.of(
+                "from", lineageNode(fromId, "db.schema.from", "Orders"),
+                "to", lineageNode(toId, "db.schema.to", "Revenue")))
+        .withUpstreamEdges(Map.of("edge", edge))
+        .withDownstreamEdges(Map.of());
+  }
+
+  private static NodeInformation lineageNode(UUID id, String fqn, String displayName) {
+    return new NodeInformation()
+        .withEntity(
+            Map.of("id", id.toString(), "fullyQualifiedName", fqn, "displayName", displayName));
+  }
+
+  private static void assertEntityDisplayNames(String csv) throws Exception {
+    List<CSVRecord> records =
+        CSVFormat.DEFAULT
+            .builder()
+            .setHeader()
+            .setSkipHeaderRecord(true)
+            .build()
+            .parse(new StringReader(csv))
+            .getRecords();
+    assertEquals(1, records.size());
+    CSVRecord row = records.getFirst();
+    assertEquals("db.schema.from", row.get("fromEntityFQN"));
+    assertEquals("Orders", row.get("fromEntityDisplayName"));
+    assertEquals("Revenue", row.get("toEntityDisplayName"));
   }
 }

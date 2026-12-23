@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   OperationPermission,
   ResourceEntity,
@@ -40,8 +40,12 @@ export const useIncidentRowPermissions = ({
   const [testCasePermissions, setTestCasePermissions] = useState<
     TestCasePermission[]
   >([]);
+  // Only the latest batch may write: a slower batch for rows the table no
+  // longer shows must not replace the current rows' permissions.
+  const latestRequestId = useRef(0);
 
   const fetchTestCasePermissions = async () => {
+    const requestId = ++latestRequestId.current;
     const { data: incident } = testCaseListData;
     try {
       setIsPermissionLoading(true);
@@ -67,11 +71,15 @@ export const useIncidentRowPermissions = ({
         return acc;
       }, [] as TestCasePermission[]);
 
-      setTestCasePermissions(data);
+      if (requestId === latestRequestId.current) {
+        setTestCasePermissions(data);
+      }
     } catch {
       // do nothing
     } finally {
-      setIsPermissionLoading(false);
+      if (requestId === latestRequestId.current) {
+        setIsPermissionLoading(false);
+      }
     }
   };
 

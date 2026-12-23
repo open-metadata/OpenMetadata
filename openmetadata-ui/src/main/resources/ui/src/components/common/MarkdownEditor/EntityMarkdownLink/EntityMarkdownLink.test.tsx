@@ -167,6 +167,32 @@ describe('EntityMarkdownLink', () => {
     expect(link).toHaveAttribute('href', '#unknowntype/some.entity');
   });
 
+  describe('link protocols', () => {
+    it.each([
+      'javascript:alert(1)',
+      'JavaScript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'vbscript:msgbox(1)',
+    ])('drops the href for %s', (href) => {
+      renderWithRouter(
+        <EntityMarkdownLink href={href}>Unsafe</EntityMarkdownLink>
+      );
+
+      expect(screen.getByText('Unsafe')).toHaveAttribute('href', '');
+    });
+
+    it.each(['mailto:user@example.com', '/settings/members', '#section'])(
+      'keeps the href for %s',
+      (href) => {
+        renderWithRouter(
+          <EntityMarkdownLink href={href}>Safe</EntityMarkdownLink>
+        );
+
+        expect(screen.getByText('Safe')).toHaveAttribute('href', href);
+      }
+    );
+  });
+
   describe('ingestionPipeline entity links', () => {
     beforeEach(() => {
       mockGetEntityLink.mockClear();

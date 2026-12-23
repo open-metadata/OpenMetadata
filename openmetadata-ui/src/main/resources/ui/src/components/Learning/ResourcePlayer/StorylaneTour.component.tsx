@@ -16,7 +16,7 @@ import { Spin } from 'antd';
 import React, { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LearningResource } from '../../../rest/learningResourceAPI';
-import { getSafeHttpUrl } from '../../../utils/StringUtils';
+import { getSafeEmbedUrl } from '../../../utils/StringUtils';
 import './storylane-tour.less';
 
 interface StorylaneTourProps {
@@ -26,7 +26,7 @@ interface StorylaneTourProps {
 export const StorylaneTour: React.FC<StorylaneTourProps> = ({ resource }) => {
   const { t } = useTranslation();
   const [isLoading, setIsLoading] = useState(true);
-  const tourUrl = getSafeHttpUrl(resource.source.url);
+  const tourUrl = getSafeEmbedUrl(resource.source.url);
 
   const handleLoad = useCallback(() => {
     setIsLoading(false);

@@ -41,8 +41,6 @@ import {
   Connection,
   Edge,
   getConnectedEdges,
-  getIncomers,
-  getOutgoers,
   Node,
   NodeProps,
   ReactFlowInstance,
@@ -72,10 +70,7 @@ import {
 } from '../../components/Lineage/Lineage.interface';
 import LineageNodeRemoveButton from '../../components/Lineage/LineageNodeRemoveButton';
 import { SourceType } from '../../components/SearchedData/SearchedData.interface';
-import {
-  DEFAULT_DOMAIN_VALUE,
-  FULLSCREEN_QUERY_PARAM_KEY,
-} from '../../constants/constants';
+import { FULLSCREEN_QUERY_PARAM_KEY } from '../../constants/constants';
 import {
   ExportTypes,
   LINEAGE_EXPORT_SELECTOR,
@@ -99,10 +94,6 @@ import { useDomainStore } from '../../hooks/useDomainStore';
 import { useFqn } from '../../hooks/useFqn';
 import { useLineageStore } from '../../hooks/useLineageStore';
 import { useMapBasedNodesEdges } from '../../hooks/useMapBasedNodesEdges';
-import {
-  QueryFieldInterface,
-  QueryFilterInterface,
-} from '../../pages/ExplorePage/ExplorePage.interface';
 import {
   exportLineageAsync,
   getDataQualityLineage,
@@ -147,9 +138,17 @@ import {
 } from '../../utils/EntityLineagePureUtils';
 import { updateNodeType } from '../../utils/EntityPureUtils';
 import { getEntityReferenceFromEntity } from '../../utils/EntityReferenceUtils';
-import { getQuickFilterQuery } from '../../utils/ExplorePureUtils';
 import { positionNodesUsingElk } from '../../utils/Lineage/Layout/ElkLayoutUtils';
-import { addBaseNodeDepthToNodes } from '../../utils/Lineage/LineageUtils';
+import {
+  getLineageQueryFilter,
+  getLoadMoreRequest,
+  getQueryFilterWithFqn,
+  getRevealAdditions,
+} from '../../utils/Lineage/LineageQuery.utils';
+import {
+  addBaseNodeDepthToNodes,
+  getLineageDomainScope,
+} from '../../utils/Lineage/LineageUtils';
 import tableClassBase from '../../utils/TableClassBase';
 import { showErrorToast } from '../../utils/ToastUtils';
 import { useTourProvider } from '../TourProvider/TourProvider';
@@ -159,6 +158,7 @@ import {
   LineageProviderProps,
   LineageTimeRange,
 } from './LineageProvider.interface';
+import { getTracedNodeIds } from './LineageProvider.utils';
 
 const LINEAGE_START_TIME_PARAM = 'lineageStartTime';
 const LINEAGE_END_TIME_PARAM = 'lineageEndTime';
@@ -216,6 +216,9 @@ const LineageProvider = ({ children }: LineageProviderProps) => {
     useState<ReactFlowInstance>();
   const reactFlowInstanceRef = useRef<ReactFlowInstance>();
   const lastFetchedLineageKeyRef = useRef<string>();
+  // Bumped by each graph fetch: a search reveal started before it is stale.
+  const lineageFetchIdRef = useRef(0);
+  const revealRequestRef = useRef(0);
 
   const {
     isEditMode,
@@ -309,45 +312,14 @@ const LineageProvider = ({ children }: LineageProviderProps) => {
     };
   });
 
-  const queryFilter = useMemo(() => {
-    const quickFilterQuery = getQuickFilterQuery(selectedQuickFilters);
-    const shouldScopeToDomain =
-      isDomainRestricted && activeDomain !== DEFAULT_DOMAIN_VALUE;
-
-    if (!shouldScopeToDomain) {
-      return JSON.stringify(quickFilterQuery) ?? '';
-    }
-
-    const domainClause: QueryFieldInterface = {
-      bool: {
-        should: [
-          { term: { 'domains.fullyQualifiedName': activeDomain } },
-          {
-            prefix: { 'domains.fullyQualifiedName': `${activeDomain}.` },
-          } as QueryFieldInterface,
-        ],
-        minimum_should_match: 1,
-      },
-    };
-
-    const existingMust = quickFilterQuery?.query?.bool?.must;
-    const mustArray = Array.isArray(existingMust)
-      ? [...existingMust]
-      : existingMust
-      ? [existingMust]
-      : [];
-
-    const scopedQuery: QueryFilterInterface = {
-      query: {
-        bool: {
-          ...quickFilterQuery?.query?.bool,
-          must: [...mustArray, domainClause],
-        },
-      },
-    };
-
-    return JSON.stringify(scopedQuery);
-  }, [selectedQuickFilters, activeDomain, isDomainRestricted]);
+  const queryFilter = useMemo(
+    () =>
+      getLineageQueryFilter(
+        selectedQuickFilters,
+        getLineageDomainScope(isDomainRestricted, activeDomain)
+      ),
+    [selectedQuickFilters, activeDomain, isDomainRestricted]
+  );
 
   const setTimeFilter = useCallback(
     (range: LineageTimeRange) => {
@@ -698,6 +670,7 @@ const LineageProvider = ({ children }: LineageProviderProps) => {
 
       setLoading(true);
       setInit(false);
+      lineageFetchIdRef.current += 1;
 
       setNodes([]);
       setEdges([]);
@@ -906,6 +879,7 @@ const LineageProvider = ({ children }: LineageProviderProps) => {
             ...lineageData?.upstreamEdges,
             ...res.upstreamEdges,
           },
+          crossEdges: { ...lineageData?.crossEdges, ...res.crossEdges },
         };
 
         const { nodes: newNodes, edges: newEdges } = parseLineageData(
@@ -970,6 +944,7 @@ const LineageProvider = ({ children }: LineageProviderProps) => {
             nodes: prev?.nodes ?? {},
             downstreamEdges: concatenatedLineageData.downstreamEdges,
             upstreamEdges: concatenatedLineageData.upstreamEdges,
+            crossEdges: concatenatedLineageData.crossEdges,
           };
         });
       } catch (err) {
@@ -991,6 +966,9 @@ const LineageProvider = ({ children }: LineageProviderProps) => {
       entityFqn,
       timeFilter.startTime,
       timeFilter.endTime,
+      lineageData?.downstreamEdges,
+      lineageData?.upstreamEdges,
+      lineageData?.crossEdges,
     ]
   );
 
@@ -1000,35 +978,11 @@ const LineageProvider = ({ children }: LineageProviderProps) => {
         return;
       }
       const { normalEdge } = getClassifiedEdge(edges);
-      const connectedNodeIds = new Set<string>([selectedNode.id]);
-      const nodesToProcess = [selectedNode];
-      let processIndex = 0;
-
-      while (processIndex < nodesToProcess.length) {
-        const node = nodesToProcess[processIndex++];
-        const incomers = getIncomers(node, nodes, normalEdge);
-        for (const incomer of incomers) {
-          if (!connectedNodeIds.has(incomer.id)) {
-            connectedNodeIds.add(incomer.id);
-            nodesToProcess.push(incomer);
-          }
-        }
-      }
-
-      nodesToProcess.length = 0;
-      nodesToProcess.push(selectedNode);
-      processIndex = 0;
-
-      while (processIndex < nodesToProcess.length) {
-        const node = nodesToProcess[processIndex++];
-        const outgoers = getOutgoers(node, nodes, normalEdge);
-        for (const outgoer of outgoers) {
-          if (!connectedNodeIds.has(outgoer.id)) {
-            connectedNodeIds.add(outgoer.id);
-            nodesToProcess.push(outgoer);
-          }
-        }
-      }
+      const connectedNodeIds = getTracedNodeIds(
+        selectedNode.id,
+        nodes,
+        normalEdge
+      );
 
       setTracedNodes(connectedNodeIds);
       setTracedColumns(new Set());
@@ -1242,10 +1196,12 @@ const LineageProvider = ({ children }: LineageProviderProps) => {
   );
 
   function onEntitySelect(selectedEntity: EntityReference, nodeId: string) {
-    const isExistingNode = nodes.some(
-      (n) =>
-        n.data.node.fullyQualifiedName === selectedEntity.fullyQualifiedName
-    );
+    const isExistingNode =
+      !isUndefined(selectedEntity.fullyQualifiedName) &&
+      nodes.some(
+        (n) =>
+          n.data?.node?.fullyQualifiedName === selectedEntity.fullyQualifiedName
+      );
     if (isExistingNode) {
       setNodes((es) =>
         es
@@ -1323,6 +1279,109 @@ const LineageProvider = ({ children }: LineageProviderProps) => {
     }
   };
 
+  // A search match outside the drawn nodes: ask the root's lineage narrowed to
+  // that node, which comes back with its path, and draw it on what is there.
+  // Only what is not drawn is added, marked so Load more keeps its offset.
+  const revealNode = useCallback(
+    async (fqn: string): Promise<boolean> => {
+      // A refetch (new filter, time window or root) or a newer reveal while
+      // this one is in flight makes its result stale: it is dropped.
+      const fetchId = lineageFetchIdRef.current;
+      const revealId = ++revealRequestRef.current;
+      const isStale = () =>
+        fetchId !== lineageFetchIdRef.current ||
+        revealId !== revealRequestRef.current;
+      try {
+        const res = await getLineageDataByFQN({
+          fqn: entityFqn,
+          entityType: entityType ?? '',
+          config: lineageConfig,
+          queryFilter: getQueryFilterWithFqn(queryFilter, fqn),
+          startTime: timeFilter.startTime,
+          endTime: timeFilter.endTime,
+        });
+        if (isStale()) {
+          return false;
+        }
+        // The drawn graph, without its Load more nodes: parsing below makes
+        // fresh ones from the counts, as a Load more does.
+        const drawnNodes: Record<string, NodeData> = {};
+        for (const drawn of entityLineage.nodes ?? []) {
+          if (drawn.type !== EntityLineageNodeType.LOAD_MORE) {
+            drawnNodes[drawn.fullyQualifiedName ?? ''] = {
+              entity: drawn,
+              paging: drawn.paging ?? {
+                entityDownstreamCount: 0,
+                entityUpstreamCount: 0,
+              },
+              nodeDepth: drawn.nodeDepth,
+            };
+          }
+        }
+        const downstream = getRevealAdditions(
+          { nodes: drawnNodes, edges: lineageData?.downstreamEdges ?? {} },
+          { nodes: res.nodes, edges: res.downstreamEdges }
+        );
+        const upstream = getRevealAdditions(
+          { nodes: drawnNodes, edges: lineageData?.upstreamEdges ?? {} },
+          { nodes: {}, edges: res.upstreamEdges }
+        );
+        const merged = {
+          nodes: { ...drawnNodes, ...downstream.nodes },
+          downstreamEdges: {
+            ...lineageData?.downstreamEdges,
+            ...downstream.edges,
+          },
+          upstreamEdges: {
+            ...lineageData?.upstreamEdges,
+            ...upstream.edges,
+          },
+          crossEdges: { ...lineageData?.crossEdges, ...res.crossEdges },
+        };
+        const { nodes: newNodes, edges: newEdges } = parseLineageData(
+          merged,
+          entityFqn,
+          entityFqn
+        );
+        const updatedEntityLineage = {
+          entity: entityLineage.entity,
+          nodes: Array.from(
+            new Map(newNodes.map((node) => [node.id, node])).values()
+          ),
+          edges: uniqWith(newEdges, isEqual),
+        };
+        setLineageData(merged);
+        setEntityLineage(updatedEntityLineage);
+        await redrawLineage(updatedEntityLineage, fqn);
+
+        return Boolean(merged.nodes[fqn]);
+      } catch (error) {
+        showErrorToast(
+          error as AxiosError,
+          t('server.entity-fetch-error', {
+            entity: t('label.lineage-data-lowercase'),
+          })
+        );
+
+        return false;
+      }
+    },
+    [
+      entityFqn,
+      entityType,
+      lineageConfig,
+      queryFilter,
+      timeFilter.startTime,
+      timeFilter.endTime,
+      entityLineage,
+      lineageData?.downstreamEdges,
+      lineageData?.upstreamEdges,
+      lineageData?.crossEdges,
+      redrawLineage,
+      t,
+    ]
+  );
+
   const selectLoadMoreNode = async (node: Node) => {
     const { pagination_data, direction } = node.data.node;
     const { parentId, index: from } = pagination_data;
@@ -1334,16 +1393,23 @@ const LineageProvider = ({ children }: LineageProviderProps) => {
     }
 
     try {
-      const config: LineageConfig = {
-        ...lineageConfig,
-        upstreamDepth: direction === LineageDirection.Upstream ? 1 : 0,
-        downstreamDepth: direction === LineageDirection.Downstream ? 1 : 0,
-      };
+      const request = getLoadMoreRequest({
+        lineageConfig,
+        direction,
+        isFiltered: !isEmpty(queryFilter),
+        root: { fqn: entityFqn, entityType: entityType ?? '' },
+        parent: {
+          fqn: parentNode.data.node.fullyQualifiedName,
+          entityType: parentNode.data.node.entityType,
+        },
+        parentDepth: parentNode.data.node.nodeDepth ?? 0,
+      });
 
       const res = await getLineageDataByFQN({
-        fqn: parentNode.data.node.fullyQualifiedName,
-        entityType: parentNode.data.node.entityType,
-        config,
+        fqn: request.fqn,
+        entityType: request.entityType,
+        parentFqn: request.parentFqn,
+        config: request.config,
         queryFilter,
         from,
         direction,
@@ -1354,7 +1420,7 @@ const LineageProvider = ({ children }: LineageProviderProps) => {
       const concatenatedLineageData = {
         nodes: {
           ...lineageData?.nodes,
-          ...res.nodes,
+          ...addBaseNodeDepthToNodes(request.baseDepth, res.nodes),
         },
         downstreamEdges: {
           ...lineageData?.downstreamEdges,
@@ -1364,6 +1430,7 @@ const LineageProvider = ({ children }: LineageProviderProps) => {
           ...lineageData?.upstreamEdges,
           ...res.upstreamEdges,
         },
+        crossEdges: { ...lineageData?.crossEdges, ...res.crossEdges },
       };
 
       setLineageData(concatenatedLineageData);
@@ -2058,6 +2125,8 @@ const LineageProvider = ({ children }: LineageProviderProps) => {
       dqHighlightedEdges,
       timeFilter,
       setTimeFilter,
+      entityType,
+      revealNode,
     };
   }, [
     dataQualityLineage,
@@ -2094,6 +2163,8 @@ const LineageProvider = ({ children }: LineageProviderProps) => {
     dqHighlightedEdges,
     timeFilter,
     setTimeFilter,
+    entityType,
+    revealNode,
   ]);
 
   useEffect(() => {

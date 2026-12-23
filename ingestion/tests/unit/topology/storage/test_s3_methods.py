@@ -11,7 +11,7 @@
 
 """
 Unit tests for S3Source individual methods — list_keys, _fetch_metric,
-_get_full_path, _get_sample_file_path, get_aws_bucket_region, etc.
+_get_full_path, _get_sample_file_paths, get_aws_bucket_region, etc.
 
 These tests mock the S3Source instance to test methods in isolation
 without needing a running OpenMetadata server.
@@ -20,15 +20,21 @@ without needing a running OpenMetadata server.
 import datetime
 from unittest.mock import Mock, patch
 
+import pandas as pd
+import pytest
+from botocore.exceptions import ClientError
+
 from metadata.generated.schema.metadataIngestion.storage.containerMetadataConfig import (
     MetadataEntry,
 )
+from metadata.ingestion.api.status import Status
 from metadata.ingestion.source.storage.s3.metadata import (
     S3BucketResponse,
     S3ContainerDetails,
     S3Metric,
     S3Source,
 )
+from metadata.utils.path_pattern import MAX_SAMPLE_FILES
 
 
 def _make_s3_source():
@@ -48,7 +54,7 @@ def _make_s3_source():
     source._fetch_metric = S3Source._fetch_metric.__get__(source)
     source._get_full_path = S3Source._get_full_path.__get__(source)
     source._clean_path = S3Source._clean_path.__get__(source)
-    source._get_sample_file_path = S3Source._get_sample_file_path.__get__(source)
+    source._get_sample_file_paths = S3Source._get_sample_file_paths.__get__(source)
     source._get_sample_file_prefix = S3Source._get_sample_file_prefix
     # is_excluded_artifact is now a module-level function in
     # metadata.utils.storage_utils, called directly (not via self).
@@ -130,6 +136,33 @@ class TestListKeys:
 
         assert results == [("data/file.parquet", 0)]
 
+    @patch("metadata.ingestion.source.storage.s3.metadata.list_s3_objects")
+    def test_client_error_propagates(self, mock_list):
+        """list_keys must let list_s3_objects errors propagate instead of
+        degrading to an empty candidate list (misleading 'no files matched')."""
+        mock_list.side_effect = ClientError(
+            {"Error": {"Code": "AccessDenied", "Message": "AccessDenied"}}, "ListObjectsV2"
+        )
+        source = _make_s3_source()
+        with pytest.raises(ClientError):
+            list(source.list_keys("bucket", "data/"))
+
+    @patch("metadata.ingestion.source.storage.s3.metadata.list_s3_objects")
+    def test_mid_pagination_error_propagates(self, mock_list):
+        """A mid-pagination failure must not silently truncate the key list."""
+
+        def _gen(_client, **_):
+            yield {"Key": "data/a.parquet", "Size": 1}
+            raise ClientError({"Error": {"Code": "Throttling", "Message": "Throttling"}}, "ListObjectsV2")
+
+        mock_list.side_effect = _gen
+        source = _make_s3_source()
+        collected = []
+        with pytest.raises(ClientError):
+            for key, size in source.list_keys("bucket", "data/"):
+                collected.append((key, size))
+        assert collected == [("data/a.parquet", 1)]
+
 
 class TestFetchMetric:
     """S3Source._fetch_metric — CloudWatch metric retrieval."""
@@ -194,7 +227,7 @@ class TestGetFullPath:
 
 
 class TestGetSampleFilePath:
-    """S3Source._get_sample_file_path — random sample file selection."""
+    """S3Source._get_sample_file_paths — random sample file selection."""
 
     def test_picks_from_candidates(self):
         source = _make_s3_source()
@@ -206,9 +239,9 @@ class TestGetSampleFilePath:
         }
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        result = source._get_sample_file_path("bucket", entry)
+        result = source._get_sample_file_paths("bucket", entry)
 
-        assert result in ("data/file1.parquet", "data/file2.parquet")
+        assert sorted(result) == ["data/file1.parquet", "data/file2.parquet"]
 
     def test_filters_directories(self):
         source = _make_s3_source()
@@ -220,9 +253,9 @@ class TestGetSampleFilePath:
         }
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        result = source._get_sample_file_path("bucket", entry)
+        result = source._get_sample_file_paths("bucket", entry)
 
-        assert result == "data/file.parquet"
+        assert result == ["data/file.parquet"]
 
     def test_filters_delta_log(self):
         source = _make_s3_source()
@@ -234,9 +267,9 @@ class TestGetSampleFilePath:
         }
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        result = source._get_sample_file_path("bucket", entry)
+        result = source._get_sample_file_paths("bucket", entry)
 
-        assert result == "data/file.parquet"
+        assert result == ["data/file.parquet"]
 
     def test_filters_success_files(self):
         source = _make_s3_source()
@@ -248,29 +281,105 @@ class TestGetSampleFilePath:
         }
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        result = source._get_sample_file_path("bucket", entry)
+        result = source._get_sample_file_paths("bucket", entry)
 
-        assert result == "data/file.parquet"
+        assert result == ["data/file.parquet"]
 
     def test_returns_none_when_no_candidates(self):
         source = _make_s3_source()
         source.s3_client.list_objects_v2.return_value = {"Contents": [{"Key": "data/"}]}
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        assert source._get_sample_file_path("bucket", entry) is None
+        assert source._get_sample_file_paths("bucket", entry) == []
 
     def test_returns_none_for_unstructured_entry(self):
         source = _make_s3_source()
         entry = MetadataEntry(dataPath="images")
 
-        assert source._get_sample_file_path("bucket", entry) is None
+        assert source._get_sample_file_paths("bucket", entry) == []
 
     def test_returns_none_on_s3_error(self):
         source = _make_s3_source()
         source.s3_client.list_objects_v2.side_effect = Exception("Access Denied")
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        assert source._get_sample_file_path("bucket", entry) is None
+        assert source._get_sample_file_paths("bucket", entry) == []
+
+    def test_skips_empty_files(self):
+        source = _make_s3_source()
+        source.s3_client.list_objects_v2.return_value = {
+            "Contents": [
+                {"Key": "data/empty.json.gz", "Size": 0},
+                {"Key": "data/full.json.gz", "Size": 120},
+            ]
+        }
+        entry = MetadataEntry(dataPath="data", structureFormat="json")
+
+        assert source._get_sample_file_paths("bucket", entry) == ["data/full.json.gz"]
+
+    def test_caps_the_number_of_samples(self):
+        source = _make_s3_source()
+        keys = [f"data/file{i}.parquet" for i in range(10)]
+        source.s3_client.list_objects_v2.return_value = {"Contents": [{"Key": key, "Size": 10} for key in keys]}
+        entry = MetadataEntry(dataPath="data", structureFormat="parquet")
+
+        result = source._get_sample_file_paths("bucket", entry)
+
+        assert len(result) == MAX_SAMPLE_FILES
+        assert set(result) <= set(keys)
+
+
+class TestGetColumnsFromSamples:
+    """StorageServiceSource._get_columns_from_samples — reads the first sample that yields columns."""
+
+    @staticmethod
+    def _columns(sample_keys, readable_keys):
+        source = _make_s3_source()
+        source.status = Status()
+        source._get_columns_from_samples = S3Source._get_columns_from_samples.__get__(source)
+        source.extract_column_definitions = S3Source.extract_column_definitions
+        source._partition_columns_to_table_columns = S3Source._partition_columns_to_table_columns
+        frame = pd.DataFrame.from_records([{"id": 1, "name": "a"}])
+
+        def read_first_chunk(file_fqn, **_):
+            if file_fqn.key.endswith(".corrupt.json"):
+                raise ValueError("Expected object or value")
+            return (iter([frame]), None) if file_fqn.key in readable_keys else (None, None)
+
+        with patch(
+            "metadata.ingestion.source.storage.storage_service.fetch_dataframe_first_chunk",
+            side_effect=read_first_chunk,
+        ):
+            columns = source._get_columns_from_samples(
+                container_name="bucket",
+                sample_keys=sample_keys,
+                metadata_entry=MetadataEntry(dataPath="dim_branch", structureFormat="json"),
+                config_source=None,
+                client=None,
+            )
+        return columns, source.status
+
+    def test_falls_back_to_next_sample_when_first_is_empty(self):
+        columns, status = self._columns(["dim_branch/empty.json", "dim_branch/full.json"], {"dim_branch/full.json"})
+
+        assert [column.name.root for column in columns] == ["id", "name"]
+        assert status.warnings == []
+
+    def test_warns_when_no_sample_yields_columns(self):
+        columns, status = self._columns(["dim_branch/a.json", "dim_branch/b.json"], set())
+
+        assert columns == []
+        assert list(status.warnings[0]) == ["bucket/dim_branch"]
+
+    def test_falls_back_to_next_sample_when_first_raises(self):
+        columns, status = self._columns(["dim_branch/a.corrupt.json", "dim_branch/full.json"], {"dim_branch/full.json"})
+
+        assert [column.name.root for column in columns] == ["id", "name"]
+        assert status.warnings == []
+
+    def test_raises_when_every_sample_raises(self):
+        with pytest.raises(ValueError, match="Expected object or value"):
+            self._columns(["dim_branch/a.corrupt.json", "dim_branch/b.corrupt.json"], set())
 
 
 class TestGetBucketRegion:
@@ -477,8 +586,8 @@ class TestGenerateContainerDetails:
         source.status = Mock()
         source._generate_container_details = S3Source._generate_container_details.__get__(source)
         source._get_sample_file_prefix = S3Source._get_sample_file_prefix
-        source._get_sample_file_path = Mock()
-        source._get_columns = Mock()
+        source._get_sample_file_paths = Mock()
+        source._get_columns_from_samples = Mock()
         source._get_object_source_url = Mock(return_value=None)
         source._get_full_path = S3Source._get_full_path.__get__(source)
         source._clean_path = S3Source._clean_path.__get__(source)
@@ -493,7 +602,7 @@ class TestGenerateContainerDetails:
 
     def test_returns_none_when_no_sample_file(self):
         source = self._bind()
-        source._get_sample_file_path.return_value = None
+        source._get_sample_file_paths.return_value = []
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
         bucket = S3BucketResponse(Name="bucket")
 
@@ -504,8 +613,8 @@ class TestGenerateContainerDetails:
         from metadata.generated.schema.entity.data.table import Column, DataType
 
         source = self._bind()
-        source._get_sample_file_path.return_value = "data/file.parquet"
-        source._get_columns.return_value = [
+        source._get_sample_file_paths.return_value = ["data/file.parquet"]
+        source._get_columns_from_samples.return_value = [
             Column(name="id", dataType=DataType.INT),
             Column(name="value", dataType=DataType.STRING),
         ]
@@ -523,8 +632,8 @@ class TestGenerateContainerDetails:
     @patch("metadata.ingestion.source.storage.s3.metadata.S3Config")
     def test_returns_none_when_columns_extraction_fails(self, _):
         source = self._bind()
-        source._get_sample_file_path.return_value = "data/file.parquet"
-        source._get_columns.side_effect = Exception("Parse error")
+        source._get_sample_file_paths.return_value = ["data/file.parquet"]
+        source._get_columns_from_samples.side_effect = Exception("Parse error")
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
         bucket = S3BucketResponse(Name="bucket")
 
@@ -536,8 +645,8 @@ class TestGenerateContainerDetails:
     @patch("metadata.ingestion.source.storage.s3.metadata.S3Config")
     def test_returns_none_when_no_columns(self, _):
         source = self._bind()
-        source._get_sample_file_path.return_value = "data/file.parquet"
-        source._get_columns.return_value = []
+        source._get_sample_file_paths.return_value = ["data/file.parquet"]
+        source._get_columns_from_samples.return_value = []
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
         bucket = S3BucketResponse(Name="bucket")
 
@@ -632,6 +741,105 @@ class TestGenerateStructuredContainersByDepth:
 
         # Only users should be discovered, _delta_log filtered
         assert source._generate_container_details.call_count == 1
+
+    @patch("metadata.ingestion.source.storage.s3.metadata.list_s3_objects")
+    def test_listing_error_records_status_failed(self, mock_list):
+        """When list_s3_objects raises (e.g. AccessDenied), the error must be
+        surfaced on ``status.failed`` instead of being silently logged —
+        otherwise the workflow reports success with a partial/empty catalog."""
+        source = _make_s3_source()
+        source.status = Mock()
+        source._generate_structured_containers_by_depth = S3Source._generate_structured_containers_by_depth.__get__(
+            source
+        )
+        source._generate_container_details = Mock()
+
+        mock_list.side_effect = ClientError(
+            {"Error": {"Code": "AccessDenied", "Message": "AccessDenied"}}, "ListObjectsV2"
+        )
+
+        entry = MetadataEntry(dataPath="data/raw", structureFormat="parquet", depth=1)
+        bucket = S3BucketResponse(Name="bucket")
+
+        results = list(source._generate_structured_containers_by_depth(bucket, entry))
+
+        assert results == []
+        source.status.failed.assert_called_once()
+        # The StackTraceError must carry the entry path and the error.
+        failed_arg = source.status.failed.call_args[0][0]
+        assert failed_arg.name == "data/raw"
+        assert "AccessDenied" in failed_arg.error
+        # A listing failure must mark the listing incomplete so that container
+        # deletion is skipped (the source state is missing unlisted containers).
+        assert source._listing_incomplete is True
+
+    @patch("metadata.ingestion.source.storage.s3.metadata.list_s3_objects")
+    def test_mid_pagination_listing_error_records_status_failed(self, mock_list):
+        """A mid-pagination failure must also surface on status.failed, not
+        be swallowed after yielding partial results."""
+
+        def _gen(_client, **_):
+            yield {"Key": "data/raw/users/part.parquet"}
+            raise ClientError({"Error": {"Code": "Throttling", "Message": "Throttling"}}, "ListObjectsV2")
+
+        source = _make_s3_source()
+        source.status = Mock()
+        source._generate_structured_containers_by_depth = S3Source._generate_structured_containers_by_depth.__get__(
+            source
+        )
+        source._generate_container_details = Mock(return_value=Mock(spec=S3ContainerDetails))
+
+        mock_list.side_effect = _gen
+
+        entry = MetadataEntry(dataPath="data/raw", structureFormat="parquet", depth=1)
+        bucket = S3BucketResponse(Name="bucket")
+
+        list(source._generate_structured_containers_by_depth(bucket, entry))
+
+        source.status.failed.assert_called_once()
+        assert source._listing_incomplete is True
+
+    def test_listing_failure_skips_container_deletion(self):
+        """``mark_containers_as_deleted`` must yield nothing when an S3 listing
+        failed mid-run, otherwise live containers absent from the incomplete
+        source state would be marked deleted."""
+        source = _make_s3_source()
+        source._listing_incomplete = True
+        source.mark_containers_as_deleted = S3Source.mark_containers_as_deleted.__get__(source)
+        # If deletion were not skipped, the base implementation would be
+        # invoked; here it must never be called.
+        source.container_source_state = set()
+        source.source_config.markDeletedContainers = True
+
+        results = list(source.mark_containers_as_deleted())
+
+        assert results == []
+
+    def test_failed_bucket_list_marks_listing_incomplete(self):
+        source = _make_s3_source()
+        source._listing_incomplete = False
+        source.service_connection.bucketNames = None
+        source.s3_client.list_buckets.side_effect = ClientError(
+            {"Error": {"Code": "AccessDenied", "Message": "AccessDenied"}}, "ListBuckets"
+        )
+
+        assert source.fetch_buckets() == []
+        assert source._listing_incomplete is True
+
+    def test_listing_complete_runs_container_deletion(self):
+        """When no listing failed, containers missing from the run are deleted."""
+        source = _make_s3_source()
+        source._listing_incomplete = False
+        source.source_config.markDeletedContainers = True
+        source.metadata = Mock()
+        source.container_source_state = set()
+        with patch(
+            "metadata.ingestion.source.storage.storage_service.delete_entity_from_source",
+            return_value=iter([("deleted",)]),
+        ):
+            source.mark_containers_as_deleted = S3Source.mark_containers_as_deleted.__get__(source)
+            results = list(source.mark_containers_as_deleted())
+        assert results == [("deleted",)]
 
 
 class TestGenerateUnstructuredContainers:
@@ -737,18 +945,29 @@ class TestLoadMetadataFile:
         source.s3_reader = Mock()
         source.status = Mock()
         source.status.warning = Mock()
+        source._listing_incomplete = False
         source._load_metadata_file = S3Source._load_metadata_file.__get__(source)
         return source
 
     def test_returns_none_when_file_missing(self):
-        from metadata.readers.file.base import ReadException
+        from metadata.readers.file.base import FileMissingException
 
         source = self._bind()
-        source.s3_reader.read.side_effect = ReadException("not found")
+        source.s3_reader.read.side_effect = FileMissingException("not found")
 
         assert source._load_metadata_file(bucket_name="b") is None
         # Missing file is expected — must not be surfaced as a warning.
         source.status.warning.assert_not_called()
+        assert source._listing_incomplete is False
+
+    def test_unreadable_manifest_marks_listing_incomplete(self):
+        from metadata.readers.file.base import ReadException
+
+        source = self._bind()
+        source.s3_reader.read.side_effect = ReadException("AccessDenied")
+
+        assert source._load_metadata_file(bucket_name="b") is None
+        assert source._listing_incomplete is True
 
     def test_logs_and_warns_on_invalid_json(self):
         source = self._bind()
@@ -762,6 +981,7 @@ class TestLoadMetadataFile:
         call_args = source.status.warning.call_args[0]
         assert call_args[0] == "bucket-bad-json"
         assert "not valid JSON" in call_args[1]
+        assert source._listing_incomplete is True
 
     def test_logs_and_warns_on_schema_violation(self):
         import json as _json
@@ -779,6 +999,7 @@ class TestLoadMetadataFile:
         assert "schema" in call_args[1].lower()
         # Pydantic field paths surface in the message.
         assert "dataPath" in call_args[1]
+        assert source._listing_incomplete is True
 
     def test_returns_parsed_config_on_happy_path(self):
         import json as _json

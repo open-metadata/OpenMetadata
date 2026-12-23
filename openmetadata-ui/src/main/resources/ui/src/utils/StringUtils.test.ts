@@ -35,6 +35,7 @@ import {
   getDecodedFqn,
   getEncodedFqn,
   getPermissionErrorText,
+  getSafeEmbedUrl,
   getSafeHttpUrl,
   getTrimmedContent,
   jsonToCSV,
@@ -559,6 +560,24 @@ describe('StringUtils', () => {
       'not a url',
     ])('should return undefined for unsafe or invalid URL %s', (url) => {
       expect(getSafeHttpUrl(url)).toBeUndefined();
+    });
+  });
+
+  describe('getSafeEmbedUrl', () => {
+    it('should return an http(s) URL on another origin unchanged', () => {
+      expect(getSafeEmbedUrl('https://www.youtube.com/embed/abc')).toBe(
+        'https://www.youtube.com/embed/abc'
+      );
+    });
+
+    it.each([
+      undefined,
+      'javascript:alert(1)',
+      'not a url',
+      `${window.location.origin}/settings`,
+      window.location.origin.toUpperCase(),
+    ])('should return undefined for a non-web or same-origin URL %s', (url) => {
+      expect(getSafeEmbedUrl(url)).toBeUndefined();
     });
   });
 });

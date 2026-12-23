@@ -35,6 +35,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.services.connections.metadata.AuthProvider;
 import org.openmetadata.service.fernet.Fernet;
 
 @ExtendWith(MockitoExtension.class)
@@ -251,6 +252,110 @@ class SessionServiceTest {
 
     assertTrue(maybeSession.isEmpty());
     assertEquals(SessionStatus.EXPIRED, sessionCaptor.getValue().getStatus());
+  }
+
+  @Test
+  void getActiveSession_endsASessionIssuedByAProviderNoLongerConfigured() {
+    // A provider switch ends no session, so a basic session can still be ACTIVE behind the cookie.
+    // Handing it to the login shortcut would mint a token that every request rejects.
+    String sessionId = validSessionId('b');
+    long now = System.currentTimeMillis();
+    UserSession basicSession =
+        UserSession.builder()
+            .id(sessionId)
+            .provider(AuthProvider.BASIC.value())
+            .status(SessionStatus.ACTIVE)
+            .userId(UUID.randomUUID().toString())
+            .username("jane")
+            .version(4L)
+            .expiresAt(now + 60_000)
+            .idleExpiresAt(now + 60_000)
+            .build();
+    when(authConfig.getProvider()).thenReturn(AuthProvider.OKTA);
+    when(request.getCookies()).thenReturn(new Cookie[] {new Cookie("OM_SESSION", sessionId)});
+    when(repository.findById(sessionId)).thenReturn(Optional.of(basicSession));
+    when(repository.updateIfVersion(any(UserSession.class), eq(4L))).thenReturn(true);
+
+    assertTrue(sessionService.getActiveSession(request, response).isEmpty());
+
+    ArgumentCaptor<UserSession> stored = ArgumentCaptor.forClass(UserSession.class);
+    verify(repository).updateIfVersion(stored.capture(), eq(4L));
+    assertEquals(SessionStatus.REVOKED, stored.getValue().getStatus());
+    verify(response)
+        .addHeader(eq("Set-Cookie"), org.mockito.ArgumentMatchers.contains("Max-Age=0"));
+  }
+
+  @Test
+  void getActiveSession_keepsASessionOfTheConfiguredProvider() {
+    String sessionId = validSessionId('k');
+    long now = System.currentTimeMillis();
+    UserSession oktaSession =
+        UserSession.builder()
+            .id(sessionId)
+            .provider(AuthProvider.OKTA.value())
+            .status(SessionStatus.ACTIVE)
+            .version(1L)
+            .expiresAt(now + 60_000)
+            .idleExpiresAt(now + 60_000)
+            .build();
+    when(authConfig.getProvider()).thenReturn(AuthProvider.OKTA);
+    when(request.getCookies()).thenReturn(new Cookie[] {new Cookie("OM_SESSION", sessionId)});
+    when(repository.findById(sessionId)).thenReturn(Optional.of(oktaSession));
+
+    assertEquals(
+        sessionId, sessionService.getActiveSession(request, response).orElseThrow().getId());
+    verify(repository, never()).updateIfVersion(any(UserSession.class), anyLong());
+  }
+
+  @Test
+  void acquireRefreshLease_leasesASessionOfAnotherProvider() {
+    // A server that has not applied a provider switch must not end the sessions the new provider
+    // issues; 2.0 reloads the configuration only on the server that saved it.
+    SessionService staleServer =
+        new SessionService(
+            new AuthenticationConfiguration().withProvider(AuthProvider.BASIC),
+            repository,
+            Caffeine.newBuilder().build(),
+            scheduler);
+    String sessionId = validSessionId('x');
+    long now = System.currentTimeMillis();
+    UserSession oktaSession =
+        UserSession.builder()
+            .id(sessionId)
+            .provider(AuthProvider.OKTA.value())
+            .status(SessionStatus.ACTIVE)
+            .version(2L)
+            .expiresAt(now + 60_000)
+            .idleExpiresAt(now + 60_000)
+            .build();
+    when(request.getCookies()).thenReturn(new Cookie[] {new Cookie("OM_SESSION", sessionId)});
+    when(repository.findById(sessionId)).thenReturn(Optional.of(oktaSession));
+    when(repository.updateIfVersion(any(UserSession.class), eq(2L))).thenReturn(true);
+
+    UserSession leased = staleServer.acquireRefreshLease(request, response).orElseThrow();
+
+    assertEquals(SessionStatus.REFRESHING, leased.getStatus());
+  }
+
+  @Test
+  void isFromAnotherProvider_followsTheConfigurationThisServerRunsNow() {
+    SessionService service =
+        new SessionService(
+            new AuthenticationConfiguration().withProvider(AuthProvider.GOOGLE),
+            repository,
+            Caffeine.newBuilder().build(),
+            scheduler);
+    UserSession googleSession =
+        UserSession.builder().id(validSessionId('g')).provider(AuthProvider.GOOGLE.value()).build();
+
+    assertFalse(service.isFromAnotherProvider(googleSession));
+
+    service.updateConfiguration(new AuthenticationConfiguration().withProvider(AuthProvider.AZURE));
+    assertTrue(service.isFromAnotherProvider(googleSession));
+
+    service.updateConfiguration(
+        new AuthenticationConfiguration().withProvider(AuthProvider.GOOGLE));
+    assertFalse(service.isFromAnotherProvider(googleSession));
   }
 
   @Test

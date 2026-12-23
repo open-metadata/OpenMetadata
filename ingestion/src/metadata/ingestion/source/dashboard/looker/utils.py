@@ -55,14 +55,14 @@ def _clone_repo(
     path: str,
     credential: Optional[Union[NoGitCredentials, GitHubCredentials, BitBucketCredentials, GitlabCredentials]],  # noqa: UP007, UP045
     overwrite: Optional[bool] = False,  # noqa: UP045
-):
-    """Clone a repo to local `path`"""
+) -> bool:
+    """Clone a repo to local `path`; returns whether the repo is there to read"""
     try:
         if overwrite:
             shutil.rmtree(path, ignore_errors=True)
         if os.path.isdir(path):  # noqa: PTH112
             logger.debug(f"_clone_repo: repo {path} already cloned.")
-            return
+            return True
 
         url = None
         allow_unsafe_protocols = False
@@ -99,3 +99,6 @@ def _clone_repo(
     except Exception as exc:
         sanitized_msg = sanitize_url_credentials(str(exc))
         logger.error(f"_clone_repo: ERROR {sanitized_msg}")
+        return False
+    else:
+        return True

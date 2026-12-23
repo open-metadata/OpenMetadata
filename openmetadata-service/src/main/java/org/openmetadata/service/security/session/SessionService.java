@@ -367,6 +367,19 @@ public class SessionService implements Managed {
       SessionCookieUtil.clearSessionCookie(request, response, authConfig);
       return Optional.empty();
     }
+    if (isFromAnotherProvider(userSession)) {
+      // The login shortcut would mint a token for it that every request rejects, and the browser
+      // would come back to log in with the same cookie until the session expires a week later.
+      // A login replaces the session anyway, so ending it here costs the user nothing.
+      LOG.info(
+          "Ending session {} issued by provider {}: the configured provider is now {}",
+          truncateId(userSession.getId()),
+          userSession.getProvider(),
+          authConfig.getProvider());
+      revokeSession(userSession.getId());
+      SessionCookieUtil.clearSessionCookie(request, response, authConfig);
+      return Optional.empty();
+    }
     return Optional.of(userSession);
   }
 
@@ -379,6 +392,9 @@ public class SessionService implements Managed {
       return Optional.empty();
     }
 
+    // Unlike 2.1, a refresh does not end a session issued by another provider: 2.0 applies a
+    // provider switch only on the server that saved it, so a server still on the old provider would
+    // end the sessions the new one issues. A stale session ends at the next login instead.
     UserSession current = maybeSession.get();
 
     int maxAttempts = 5;
@@ -493,6 +509,15 @@ public class SessionService implements Managed {
     if (repository.updateIfVersion(released, expectedVersion)) {
       cache.put(released.getId(), released);
     }
+  }
+
+  /**
+   * Judged against the configuration this server runs now, so a reload applies at the next check.
+   */
+  public boolean isFromAnotherProvider(UserSession session) {
+    AuthenticationConfiguration current = authConfig;
+    return current != null
+        && SessionProviders.isFromAnotherProvider(session.getProvider(), current.getProvider());
   }
 
   public void revokeSession(

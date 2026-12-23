@@ -33,6 +33,7 @@ import { EntityHistory } from '../generated/type/entityHistory';
 import { Paging } from '../generated/type/paging';
 import { ListParams } from '../interface/API.interface';
 import { formatDataProductResponse } from '../utils/APIUtils';
+import { getDomainFqnsWithAncestors } from '../utils/DomainFilterUtils';
 import { buildDomainFilter } from '../utils/elasticsearchQueryBuilder';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './index';
@@ -104,8 +105,8 @@ export const fetchDataProductsElasticSearch = async (
   }[];
   paging: Paging;
 }> => {
-  // Use the utility function to build the domain filter
-  const queryFilter = buildDomainFilter(domainFQNs);
+  // A Data Product of an ancestor domain also accepts the asset.
+  const queryFilter = buildDomainFilter(getDomainFqnsWithAncestors(domainFQNs));
 
   const res = await searchQuery({
     query: searchText,

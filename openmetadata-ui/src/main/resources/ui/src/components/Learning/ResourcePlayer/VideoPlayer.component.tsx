@@ -16,7 +16,7 @@ import { Spin } from 'antd';
 import React, { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LearningResource } from '../../../rest/learningResourceAPI';
-import { getSafeHttpUrl } from '../../../utils/StringUtils';
+import { getSafeEmbedUrl } from '../../../utils/StringUtils';
 import './video-player.less';
 
 interface VideoPlayerProps {
@@ -85,7 +85,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ resource }) => {
   const [isLoading, setIsLoading] = useState(true);
 
   const embedUrl = useMemo(() => {
-    const url = getSafeHttpUrl(resource.source.url);
+    const url = getSafeEmbedUrl(resource.source.url);
 
     return url && getEmbedUrl(url);
   }, [resource.source.url]);

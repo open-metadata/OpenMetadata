@@ -3,6 +3,7 @@ package org.openmetadata.service.search;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -10,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
@@ -28,6 +30,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
@@ -55,7 +58,10 @@ import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipRequest;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
+import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.api.lineage.LineageAggregationRequest;
 import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
+import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.api.search.GlobalSettings;
@@ -86,6 +92,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.UsageDetails;
+import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.search.IndexMappingLoader;
@@ -103,6 +110,8 @@ import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.elasticsearch.EsUtils;
 import org.openmetadata.service.search.indexes.DocBuildContext;
 import org.openmetadata.service.search.indexes.SearchIndex;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.LineageCacheKey;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
@@ -112,6 +121,7 @@ import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.VectorSearchQueryBuilder;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 class SearchRepositoryBehaviorTest {
 
@@ -563,6 +573,19 @@ class SearchRepositoryBehaviorTest {
     repository.deleteIndex(TABLE_MAPPING);
 
     verify(searchClient).deleteIndex(TABLE_MAPPING);
+  }
+
+  @Test
+  void deleteIndexDeletesTheRebuiltIndexBehindAnAliasedCanonicalName() {
+    // The engine reports an alias name as existing but refuses to delete an index through it.
+    when(searchClient.indexExists("cluster_table_search_index")).thenReturn(true);
+    when(searchClient.getIndicesByAlias("cluster_table_search_index"))
+        .thenReturn(Set.of("cluster_table_search_index_rebuild_1"));
+
+    repository.deleteIndex(TABLE_MAPPING);
+
+    verify(searchClient).deleteIndex("cluster_table_search_index_rebuild_1");
+    verify(searchClient, never()).deleteIndex(TABLE_MAPPING);
   }
 
   @Test
@@ -3020,25 +3043,163 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void searchLineageForExportBuildsRequestFromParameters() throws IOException {
-    SearchLineageResult result = new SearchLineageResult();
-    when(searchClient.searchLineage(any(SearchLineageRequest.class))).thenReturn(result);
-
-    SearchLineageResult actual =
-        repository.searchLineageForExport(
+  void exportRequestBuildsTheWholeLineageSearchFromParameters() {
+    SearchLineageRequest request =
+        SearchRepository.exportRequest(
             "svc.db.schema.orders", 2, 3, "{\"term\":true}", true, Entity.TABLE);
 
-    ArgumentCaptor<SearchLineageRequest> requestCaptor =
-        ArgumentCaptor.forClass(SearchLineageRequest.class);
-    verify(searchClient).searchLineage(requestCaptor.capture());
-    assertEquals(result, actual);
-    assertEquals("svc.db.schema.orders", requestCaptor.getValue().getFqn());
-    assertEquals(2, requestCaptor.getValue().getUpstreamDepth());
-    assertEquals(3, requestCaptor.getValue().getDownstreamDepth());
-    assertEquals("{\"term\":true}", requestCaptor.getValue().getQueryFilter());
-    assertTrue(requestCaptor.getValue().getIncludeDeleted());
+    assertEquals("svc.db.schema.orders", request.getFqn());
+    assertEquals(2, request.getUpstreamDepth());
+    assertEquals(3, request.getDownstreamDepth());
+    assertEquals("{\"term\":true}", request.getQueryFilter());
+    assertTrue(request.getIncludeDeleted());
+    assertEquals(SearchUtils.isConnectedVia(Entity.TABLE), request.getIsConnectedVia());
+    assertNotEquals(Boolean.TRUE, request.getGraphPage());
+  }
+
+  @Test
+  void aRequestsDomainAndViewChecksShareOneWalkOfTheWholeLineage() throws IOException {
+    when(searchClient.searchLineage(any(SearchLineageRequest.class)))
+        .thenReturn(new SearchLineageResult().withNodes(new HashMap<>()));
+    SearchLineageRequest page =
+        new SearchLineageRequest()
+            .withFqn("svc.db.schema.orders")
+            .withPreservePaths(true)
+            .withGraphPage(true)
+            .withQueryFilter("{\"query\":{\"term\":{\"serviceType\":\"Mysql\"}}}");
+
+    repository.lineageWalkedForPage(page, null);
+    repository.lineageWalkedForPage(page, null);
+    repository.lineageWalkedForPage(JsonUtils.deepCopy(page, SearchLineageRequest.class), null);
+
+    // Once for the request, and once more for an equal but separate request.
+    verify(searchClient, times(2)).searchLineage(any(SearchLineageRequest.class));
+  }
+
+  /**
+   * The lineage cache hands every caller the same result object, so a domain-restricted caller must
+   * prune a copy: pruning the object itself would strip foreign-domain nodes from the cached graph
+   * for every later caller, admins included.
+   */
+  @Test
+  void aDomainRestrictedLineagePrunesACopyNotTheSearchedResult() throws IOException {
+    SearchLineageResult searched =
+        new SearchLineageResult()
+            .withNodes(
+                new HashMap<>(
+                    Map.of(
+                        "root", lineageNode("root", "Sales"),
+                        "foreign", lineageNode("foreign", "Finance"))))
+            .withUpstreamEdges(new HashMap<>())
+            .withDownstreamEdges(
+                new HashMap<>(
+                    Map.of(
+                        "e",
+                        new EsLineageData()
+                            .withDocId("e")
+                            .withFromEntity(new RelationshipRef().withFullyQualifiedName("root"))
+                            .withToEntity(
+                                new RelationshipRef().withFullyQualifiedName("foreign")))));
+    SearchLineageRequest request = new SearchLineageRequest().withFqn("root");
+    when(searchClient.searchLineage(request)).thenReturn(searched);
+    SubjectContext salesOnly = mock(SubjectContext.class);
+    when(salesOnly.hasDomainOnlyAccessRole()).thenReturn(true);
+    when(salesOnly.hasDomains(anyList()))
+        .thenAnswer(
+            call ->
+                ((List<EntityReference>) call.getArgument(0))
+                    .stream().anyMatch(d -> "Sales".equals(d.getFullyQualifiedName())));
+
+    SearchLineageResult shown = repository.searchLineage(request, salesOnly);
+
+    assertEquals(Set.of("root"), shown.getNodes().keySet());
+    assertEquals(Set.of("root", "foreign"), searched.getNodes().keySet());
+    assertEquals(1, searched.getDownstreamEdges().size());
+  }
+
+  private static NodeInformation lineageNode(String fqn, String domain) {
+    return new NodeInformation()
+        .withEntity(
+            new HashMap<>(
+                Map.of(
+                    "fullyQualifiedName",
+                    fqn,
+                    "domains",
+                    List.of(Map.of("fullyQualifiedName", domain)))));
+  }
+
+  @Test
+  void scopeAggregationToLineageEvaluatesNameWildcardsInMemory() {
+    SearchLineageResult lineage =
+        new SearchLineageResult()
+            .withNodes(
+                Map.of(
+                    "Prod.DW.View_Dim_Countries",
+                    new NodeInformation()
+                        .withEntity(
+                            Map.of(
+                                "fullyQualifiedName",
+                                "Prod.DW.View_Dim_Countries",
+                                "displayName",
+                                "View_Dim_Countries")),
+                    "Prod.DW.Orders",
+                    new NodeInformation()
+                        .withEntity(
+                            Map.of(
+                                "fullyQualifiedName", "Prod.DW.Orders", "displayName", "Orders"))));
+    AggregationRequest request =
+        new AggregationRequest()
+            .withIndex("all")
+            .withFieldName("fullyQualifiedName")
+            .withFieldValue(".*")
+            .withQuery(
+                "{\"query\":{\"bool\":{\"must\":[{\"bool\":{\"should\":["
+                    + "{\"wildcard\":{\"fullyQualifiedName\":{\"value\":\"*countries*\",\"case_insensitive\":true}}},"
+                    + "{\"wildcard\":{\"displayName.keyword\":{\"value\":\"*countries*\",\"case_insensitive\":true}}}],"
+                    + "\"minimum_should_match\":1}}]}}}");
+
+    AggregationRequest scoped = SearchRepository.scopeAggregationToLineage(request, lineage);
+    JsonNode parsed = JsonUtils.readTree(scoped.getQuery());
+    JsonNode must = parsed.path("query").path("bool").path("must");
+
+    assertEquals(1, must.size(), "Wildcard clause should be stripped after in-memory matching");
+    JsonNode hashes = must.get(0).path("terms").path("fqnHash.keyword");
+    assertEquals(1, hashes.size());
     assertEquals(
-        SearchUtils.isConnectedVia(Entity.TABLE), requestCaptor.getValue().getIsConnectedVia());
+        FullyQualifiedName.buildHash("Prod.DW.View_Dim_Countries"), hashes.get(0).asText());
+  }
+
+  @Test
+  void lineageToAggregateWalksWithTheSharedGraphWalkFields() throws IOException {
+    LineageAggregationRequest request =
+        new LineageAggregationRequest()
+            .withFqn("airflow.etl")
+            .withUpstreamDepth(2)
+            .withDownstreamDepth(3)
+            .withIncludeDeleted(false);
+    when(searchClient.searchLineage(any(SearchLineageRequest.class)))
+        .thenReturn(new SearchLineageResult());
+
+    repository.lineageToAggregate(request, true, null);
+
+    ArgumentCaptor<SearchLineageRequest> captor =
+        ArgumentCaptor.forClass(SearchLineageRequest.class);
+    verify(searchClient).searchLineage(captor.capture());
+    SearchLineageRequest walked = captor.getValue();
+    assertEquals(true, walked.getIsConnectedVia());
+    assertEquals(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS, walked.getIncludeSourceFields());
+
+    SearchLineageRequest filteredWalk =
+        new SearchLineageRequest()
+            .withFqn("airflow.etl")
+            .withUpstreamDepth(2)
+            .withDownstreamDepth(3)
+            .withIncludeDeleted(false)
+            .withIsConnectedVia(true)
+            .withLayerFrom(0)
+            .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
+            .withIncludeSourceFields(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS);
+    assertEquals(LineageCacheKey.fromRequest(filteredWalk), LineageCacheKey.fromRequest(walked));
   }
 
   @Test

@@ -7,12 +7,15 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import es.co.elastic.clients.transport.rest5_client.low_level.Request;
 import es.co.elastic.clients.transport.rest5_client.low_level.Response;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -32,6 +35,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -86,6 +92,7 @@ import org.openmetadata.schema.type.DmlOperationType;
 import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.JoinedWith;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.PartitionColumnDetails;
@@ -117,6 +124,8 @@ import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.models.TableColumnList;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -145,6 +154,9 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
   private static final String COLUMN_PROFILE_EXTENSION = "table.columnProfile";
   // Enough column-profile history that the purge is not trivially a single-row delete.
   private static final int LARGE_PROFILE_HISTORY_ROWS = 1001;
+  private static final String LOWERCASE_COORDINATE = "xcoordinate";
+  private static final String MIXED_CASE_COORDINATE = "xCoordinate";
+  private static final String UPPERCASE_COORDINATE = "XCOORDINATE";
 
   {
     // Table CSV export exports columns from a specific table, not tables from a schema
@@ -1597,6 +1609,128 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
         "FOREIGN_KEY constraint should be removed when referenced column is removed");
   }
 
+  private static final String PARENT_KEY_COLUMN = "pos_id";
+
+  private record ForeignKeyFixture(Table parent, Table child, DatabaseSchema childSchema) {}
+
+  /** A child table whose foreign key points at a column of a parent table in another schema. */
+  private ForeignKeyFixture createForeignKeyAcrossSchemas(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema parentSchema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    DatabaseSchema childSchema =
+        DatabaseSchemaTestFactory.create(
+            parentSchema.getDatabase().getFullyQualifiedName(), ns.prefix("child_schema"));
+
+    CreateTable parentRequest = new CreateTable();
+    parentRequest.setName(ns.prefix("fk_parent"));
+    parentRequest.setDatabaseSchema(parentSchema.getFullyQualifiedName());
+    parentRequest.setColumns(
+        List.of(
+            ColumnBuilder.of("id", "BIGINT").build(),
+            ColumnBuilder.of(PARENT_KEY_COLUMN, "BIGINT").build()));
+    Table parent = client.tables().create(parentRequest);
+
+    CreateTable childRequest = new CreateTable();
+    childRequest.setName(ns.prefix("fk_child"));
+    childRequest.setDatabaseSchema(childSchema.getFullyQualifiedName());
+    childRequest.setColumns(
+        List.of(
+            ColumnBuilder.of("id", "BIGINT").build(),
+            ColumnBuilder.of("parent_pos_id", "BIGINT").build()));
+    childRequest.setTableConstraints(
+        List.of(
+            new TableConstraint()
+                .withConstraintType(TableConstraint.ConstraintType.PRIMARY_KEY)
+                .withColumns(List.of("id")),
+            new TableConstraint()
+                .withConstraintType(TableConstraint.ConstraintType.FOREIGN_KEY)
+                .withColumns(List.of("parent_pos_id"))
+                .withReferredColumns(
+                    List.of(parent.getFullyQualifiedName() + "." + PARENT_KEY_COLUMN))));
+    Table child = client.tables().create(childRequest);
+    return new ForeignKeyFixture(parent, child, childSchema);
+  }
+
+  private void removeParentKeyColumn(Table parent) {
+    Table current =
+        SdkClients.adminClient()
+            .tables()
+            .getByName(parent.getFullyQualifiedName(), "columns,tableConstraints");
+    current.setColumns(
+        current.getColumns().stream()
+            .filter(column -> !PARENT_KEY_COLUMN.equals(column.getName()))
+            .toList());
+    patchEntity(current.getId().toString(), current);
+  }
+
+  private List<TableConstraint.ConstraintType> storedConstraintTypes(Table table) {
+    Table stored =
+        SdkClients.adminClient()
+            .tables()
+            .get(table.getId().toString(), "tableConstraints", Include.ALL.value());
+    return stored.getTableConstraints() == null
+        ? List.of()
+        : stored.getTableConstraints().stream().map(TableConstraint::getConstraintType).toList();
+  }
+
+  private void softDeleteSchema(DatabaseSchema schema) {
+    SdkClients.adminClient()
+        .databaseSchemas()
+        .delete(schema.getId().toString(), Map.of("recursive", "true"));
+  }
+
+  private void assertTableRestored(Table table) {
+    Table restored =
+        SdkClients.adminClient()
+            .tables()
+            .get(table.getId().toString(), "deleted", Include.ALL.value());
+    assertFalse(Boolean.TRUE.equals(restored.getDeleted()), "the table was not restored");
+  }
+
+  /** Foreign keys left stale by older versions must not block the table from being written. */
+  @Test
+  void restore_keepsStoredForeignKeyWhoseReferredColumnIsGone(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+    removeParentKeyColumn(fixture.parent());
+    assertEquals(
+        List.of(
+            TableConstraint.ConstraintType.PRIMARY_KEY, TableConstraint.ConstraintType.FOREIGN_KEY),
+        storedConstraintTypes(fixture.child()).stream().sorted().toList(),
+        "removing the column leaves the foreign key on the child");
+
+    softDeleteSchema(fixture.childSchema());
+    SdkClients.adminClient().databaseSchemas().restore(fixture.childSchema().getId());
+
+    assertTableRestored(fixture.child());
+    assertEquals(2, storedConstraintTypes(fixture.child()).size(), "the stale key is kept");
+  }
+
+  @Test
+  void put_newForeignKeyToMissingColumn_400_namesTheTable(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+    Table child =
+        SdkClients.adminClient()
+            .tables()
+            .getByName(fixture.child().getFullyQualifiedName(), "columns,tableConstraints");
+    child.setTableConstraints(
+        List.of(
+            new TableConstraint()
+                .withConstraintType(TableConstraint.ConstraintType.FOREIGN_KEY)
+                .withColumns(List.of("parent_pos_id"))
+                .withReferredColumns(
+                    List.of(fixture.parent().getFullyQualifiedName() + ".no_such_column"))));
+
+    OpenMetadataException failure =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> patchEntity(child.getId().toString(), child),
+            "a new foreign key must refer to an existing column");
+
+    assertTrue(failure.getMessage().contains("Invalid column name no_such_column"));
+    assertTrue(failure.getMessage().contains(fixture.parent().getFullyQualifiedName()));
+  }
+
   @Test
   void test_patchTable_removeColumnWithUniqueConstraint(TestNamespace ns) {
 
@@ -2528,6 +2662,62 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     Table updated = client.tables().updateDataModel(table.getId(), dataModel);
     assertNotNull(updated.getDataModel());
     assertEquals("Test data model", updated.getDataModel().getDescription());
+  }
+
+  @Test
+  void put_tableDataModelTagsStayOnExactCaseColumns(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = client.tables().create(caseDistinctColumnRequest(ns));
+    TagLabel mixedTag = shared().PERSONAL_DATA_TAG_LABEL;
+    TagLabel upperTag = shared().PII_SENSITIVE_TAG_LABEL;
+    DataModel model =
+        new DataModel()
+            .withModelType(DataModel.ModelType.DBT)
+            .withColumns(
+                List.of(
+                    ColumnBuilder.of(UPPERCASE_COORDINATE, "BIGINT")
+                        .build()
+                        .withTags(List.of(upperTag)),
+                    ColumnBuilder.of(MIXED_CASE_COORDINATE, "STRING")
+                        .build()
+                        .withTags(List.of(mixedTag))));
+
+    client.tables().updateDataModel(table.getId(), model);
+
+    assertEquals(
+        Map.of(
+            LOWERCASE_COORDINATE, List.of(),
+            MIXED_CASE_COORDINATE, List.of(mixedTag.getTagFQN()),
+            UPPERCASE_COORDINATE, List.of(upperTag.getTagFQN())),
+        readColumnTagFqns(client, table));
+  }
+
+  @Test
+  void put_tableDataModelTagsUseOnlyUniqueCaseInsensitiveMatches(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    CreateTable request = caseDistinctColumnRequest(ns);
+    List<Column> columns = new ArrayList<>(request.getColumns());
+    String eventColumn = "event_id";
+    columns.add(ColumnBuilder.of(eventColumn, "BIGINT").build());
+    Table table = client.tables().create(request.withColumns(columns));
+    TagLabel tag = shared().PERSONAL_DATA_TAG_LABEL;
+    DataModel model =
+        new DataModel()
+            .withModelType(DataModel.ModelType.DBT)
+            .withColumns(
+                List.of(
+                    ColumnBuilder.of("XCoordinate", "BIGINT").build().withTags(List.of(tag)),
+                    ColumnBuilder.of("EVENT_ID", "BIGINT").build().withTags(List.of(tag))));
+
+    client.tables().updateDataModel(table.getId(), model);
+
+    assertEquals(
+        Map.of(
+            LOWERCASE_COORDINATE, List.of(),
+            MIXED_CASE_COORDINATE, List.of(),
+            UPPERCASE_COORDINATE, List.of(),
+            eventColumn, List.of(tag.getTagFQN())),
+        readColumnTagFqns(client, table));
   }
 
   @Test
@@ -3843,6 +4033,189 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     assertTrue(lineageJson.contains("columnsLineage"));
   }
 
+  // A differently typed sibling can coexist with a case-only rename whose lineage must follow.
+  @Test
+  void test_renamedColumnLineagePropagatesInSearch(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+
+    Column sibling = ColumnBuilder.of("Col_To_Rename", "VARCHAR").dataLength(32).build();
+    CreateTable sourceReq = new CreateTable();
+    sourceReq.setName(ns.prefix("lineage_ren_src"));
+    sourceReq.setDatabaseSchema(schema.getFullyQualifiedName());
+    sourceReq.setColumns(List.of(ColumnBuilder.of("col_to_rename", "BIGINT").build(), sibling));
+    Table sourceTable = client.tables().create(sourceReq);
+    // Bump version past 0.1 so consolidateChanges() is eligible on the rename PATCH below
+    sourceTable.setDescription("lineage rename test source");
+    sourceTable = client.tables().update(sourceTable.getId().toString(), sourceTable);
+
+    CreateTable targetReq = new CreateTable();
+    targetReq.setName(ns.prefix("lineage_ren_tgt"));
+    targetReq.setDatabaseSchema(schema.getFullyQualifiedName());
+    targetReq.setColumns(List.of(ColumnBuilder.of("tgt_col", "BIGINT").build()));
+    Table targetTable = client.tables().create(targetReq);
+
+    String sourceColFqn = sourceTable.getFullyQualifiedName() + ".col_to_rename";
+    String renamedColFqn = sourceTable.getFullyQualifiedName() + ".COL_TO_RENAME";
+    addColumnLineage(client, sourceTable, targetTable, List.of(sourceColFqn), null);
+
+    try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      Awaitility.await("Wait for column lineage to be indexed in search")
+          .atMost(Duration.ofSeconds(30))
+          .pollInterval(Duration.ofSeconds(2))
+          .ignoreExceptions()
+          .until(
+              () ->
+                  getUpstreamLineageFromIndex(searchClient, targetTable.getId())
+                      .contains(sourceColFqn));
+
+      sourceTable.setColumns(List.of(ColumnBuilder.of("COL_TO_RENAME", "BIGINT").build(), sibling));
+      client.tables().update(sourceTable.getId().toString(), sourceTable);
+
+      Awaitility.await("Wait for renamed column lineage to be rewritten in search")
+          .atMost(Duration.ofSeconds(15))
+          .pollInterval(Duration.ofSeconds(2))
+          .ignoreExceptions()
+          .until(
+              () -> {
+                String upstreamLineage =
+                    getUpstreamLineageFromIndex(searchClient, targetTable.getId());
+                return upstreamLineage.contains(renamedColFqn)
+                    && !upstreamLineage.contains(sourceColFqn);
+              });
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = HttpMethod.class,
+      names = {"PATCH", "PUT"})
+  void test_removingCaseVariantWithoutStoredFqnDoesNotAbortUpdate(
+      HttpMethod method, TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final CreateTable request = caseDistinctColumnRequest(ns);
+    final Table table = client.tables().create(request);
+    // Normal writes populate FQNs, so seed the legacy row directly.
+    table.getColumns().getLast().setFullyQualifiedName(null);
+    Entity.getCollectionDAO().tableDAO().update(table);
+    EntityRepository.invalidateCacheForEntity(
+        Entity.TABLE, table.getId(), table.getFullyQualifiedName());
+
+    final Table legacy = client.tables().get(table.getId().toString());
+    assertNull(legacy.getColumns().getLast().getFullyQualifiedName());
+    final List<Column> remaining = request.getColumns().subList(0, 2);
+    if (method == HttpMethod.PATCH) {
+      client.tables().update(table.getId().toString(), legacy.withColumns(remaining));
+    } else {
+      client.tables().createOrUpdate(request.withColumns(remaining));
+    }
+
+    assertEquals(
+        List.of(LOWERCASE_COORDINATE, MIXED_CASE_COORDINATE),
+        client.tables().get(table.getId().toString()).getColumns().stream()
+            .map(Column::getName)
+            .toList());
+  }
+
+  @Test
+  void test_caseVariantLineageSurvivesConsolidation(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final CreateTable request = caseDistinctColumnRequest(ns);
+    final List<Column> columns = request.getColumns();
+    final Table source = client.tables().create(request.withColumns(List.of(columns.getFirst())));
+    source.setColumns(List.of(columns.getFirst(), columns.getLast()));
+    final Table withCaseVariant = client.tables().update(source.getId().toString(), source);
+    final Table target = client.tables().create(createMinimalRequest(ns));
+    final String variantFqn =
+        FullyQualifiedName.add(source.getFullyQualifiedName(), UPPERCASE_COORDINATE);
+    final JsonNode expectedMapping = JsonUtils.valueToTree(List.of(variantFqn));
+    addColumnLineage(client, withCaseVariant, target, List.of(variantFqn), null);
+    assertEquals(
+        expectedMapping,
+        readStoredLineageEdge(client, source, target).at("/columnsLineage/0/fromColumns"));
+
+    withCaseVariant.getColumns().getLast().setDescription("Case-distinct column description");
+    final Table edited = client.tables().update(source.getId().toString(), withCaseVariant);
+
+    assertEquals(UPPERCASE_COORDINATE, edited.getColumns().getLast().getName());
+    assertEquals(
+        expectedMapping,
+        readStoredLineageEdge(client, source, target).at("/columnsLineage/0/fromColumns"));
+  }
+
+  @Test
+  void test_removingCaseVariantPreservesLineageSql(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final CreateTable request = caseDistinctColumnRequest(ns);
+    final Table source = client.tables().create(request);
+    final Table target = client.tables().create(createMinimalRequest(ns));
+    final String retainedFqn =
+        FullyQualifiedName.add(source.getFullyQualifiedName(), LOWERCASE_COORDINATE);
+    final String removedFqn =
+        FullyQualifiedName.add(source.getFullyQualifiedName(), UPPERCASE_COORDINATE);
+    final String sql = "SELECT xcoordinate + XCOORDINATE FROM case_distinct_columns";
+    addColumnLineage(client, source, target, List.of(retainedFqn, removedFqn), sql);
+    assertEquals(sql, readStoredLineageEdge(client, source, target).path("sqlQuery").asText());
+
+    client.tables().createOrUpdate(request.withColumns(request.getColumns().subList(0, 2)));
+
+    final JsonNode storedEdge = readStoredLineageEdge(client, source, target);
+    assertEquals(
+        JsonUtils.valueToTree(List.of(retainedFqn)),
+        storedEdge.at("/columnsLineage/0/fromColumns"));
+    assertEquals(sql, storedEdge.path("sqlQuery").asText());
+  }
+
+  private void addColumnLineage(
+      OpenMetadataClient client, Table source, Table target, List<String> fromColumns, String sql) {
+    client
+        .lineage()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(source.getEntityReference())
+                        .withToEntity(target.getEntityReference())
+                        .withLineageDetails(
+                            new LineageDetails()
+                                .withSqlQuery(sql)
+                                .withColumnsLineage(
+                                    List.of(
+                                        new ColumnLineage()
+                                            .withFromColumns(fromColumns)
+                                            .withToColumn(
+                                                target
+                                                    .getColumns()
+                                                    .getFirst()
+                                                    .getFullyQualifiedName()))))));
+  }
+
+  private JsonNode readStoredLineageEdge(OpenMetadataClient client, Table source, Table target) {
+    final String response =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/lineage/getLineageEdge/" + source.getId() + "/" + target.getId(),
+                null);
+    return JsonUtils.readTree(response).path("edge");
+  }
+
+  private String getUpstreamLineageFromIndex(Rest5Client searchClient, UUID tableId)
+      throws IOException {
+    final String path = "/" + getTableSearchIndexName() + "/_doc/" + tableId;
+    final Response response = searchClient.performRequest(new Request("GET", path));
+    try (InputStream content = response.getEntity().getContent()) {
+      return new ObjectMapper()
+          .readTree(content)
+          .path("_source")
+          .path("upstreamLineage")
+          .toString();
+    }
+  }
+
   // ===================================================================
   // SAMPLE DATA TESTS
   // ===================================================================
@@ -3872,6 +4245,140 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
   // ===================================================================
   // ADDITIONAL TAG/CLASSIFICATION TESTS
   // ===================================================================
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void put_tableTagsStayOnCaseDistinctColumns(boolean addsCaseVariant, TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    CreateTable request = caseDistinctColumnRequest(ns);
+    List<Column> columns = request.getColumns();
+    List<Column> originalColumns =
+        addsCaseVariant ? columns.subList(0, columns.size() - 1) : columns;
+    Table table = client.tables().create(request.withColumns(originalColumns));
+    String classification = ns.prefix("coordinates");
+    String lowerTag = createClassificationWithTag(client, classification, "lower");
+    String mixedTag = createClassificationWithTag(client, classification, "mixed");
+    String upperTag = createClassificationWithTag(client, classification, "upper");
+
+    Map<String, List<String>> expected =
+        Map.of(
+            LOWERCASE_COORDINATE, List.of(lowerTag),
+            MIXED_CASE_COORDINATE, List.of(mixedTag),
+            UPPERCASE_COORDINATE, List.of(upperTag));
+    List<Column> taggedColumns =
+        columns.reversed().stream()
+            .map(
+                column ->
+                    column.withTags(
+                        List.of(classificationLabel(expected.get(column.getName()).getFirst()))))
+            .toList();
+    client.tables().createOrUpdate(request.withColumns(taggedColumns));
+
+    assertEquals(expected, readColumnTagFqns(client, table));
+    if (addsCaseVariant) {
+      client.tables().createOrUpdate(request.withColumns(originalColumns));
+      assertEquals(
+          Map.of(LOWERCASE_COORDINATE, List.of(lowerTag), MIXED_CASE_COORDINATE, List.of(mixedTag)),
+          readColumnTagFqns(client, table));
+    }
+  }
+
+  @Test
+  void put_tableTagsPersistOnNewCaseDistinctStructChildren(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final TagLabel existingTag = shared().PERSONAL_DATA_TAG_LABEL;
+    final TagLabel addedTag = shared().PII_SENSITIVE_TAG_LABEL;
+    final String cityName = "city";
+    final Column existingAddress =
+        ColumnBuilder.of("address", ColumnDataType.STRUCT.value())
+            .build()
+            .withChildren(
+                List.of(
+                    ColumnBuilder.of(cityName, ColumnDataType.STRING.value())
+                        .build()
+                        .withTags(List.of(existingTag))));
+    final Column coordinates =
+        ColumnBuilder.of("coordinates", ColumnDataType.STRUCT.value())
+            .build()
+            .withChildren(
+                List.of(
+                    ColumnBuilder.of("latitude", "DOUBLE").build().withTags(List.of(addedTag))));
+    final Column addedAddress =
+        ColumnBuilder.of("Address", ColumnDataType.STRUCT.value())
+            .build()
+            .withChildren(
+                List.of(
+                    ColumnBuilder.of(cityName, ColumnDataType.STRING.value())
+                        .build()
+                        .withTags(List.of(addedTag)),
+                    coordinates));
+
+    final CreateTable request = caseDistinctColumnRequest(ns).withColumns(List.of(existingAddress));
+    final Table table = client.tables().create(request);
+    client.tables().createOrUpdate(request.withColumns(List.of(addedAddress, existingAddress)));
+
+    final Table stored = client.tables().get(table.getId().toString(), "columns,tags");
+    final Map<String, List<String>> tagsByColumnFqn =
+        EntityUtil.getFlattenedEntityField(stored.getColumns()).stream()
+            .filter(column -> !listOrEmpty(column.getTags()).isEmpty())
+            .collect(
+                Collectors.toMap(
+                    Column::getFullyQualifiedName,
+                    column -> column.getTags().stream().map(TagLabel::getTagFQN).toList()));
+    final String tableFqn = table.getFullyQualifiedName();
+    assertEquals(
+        Map.of(
+            tableFqn + ".address.city", List.of(existingTag.getTagFQN()),
+            tableFqn + ".Address.city", List.of(addedTag.getTagFQN()),
+            tableFqn + ".Address.coordinates.latitude", List.of(addedTag.getTagFQN())),
+        tagsByColumnFqn);
+  }
+
+  @Test
+  void put_columnTagUsesTheExactColumnFqn(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = client.tables().create(caseDistinctColumnRequest(ns));
+    TagLabel tag = shared().PERSONAL_DATA_TAG_LABEL;
+
+    client
+        .tables()
+        .updateColumn(
+            FullyQualifiedName.add(table.getFullyQualifiedName(), MIXED_CASE_COORDINATE),
+            new UpdateColumn().withTags(List.of(tag)));
+
+    assertEquals(
+        Map.of(
+            LOWERCASE_COORDINATE, List.of(),
+            MIXED_CASE_COORDINATE, List.of(tag.getTagFQN()),
+            UPPERCASE_COORDINATE, List.of()),
+        readColumnTagFqns(client, table));
+  }
+
+  private CreateTable caseDistinctColumnRequest(TestNamespace ns) {
+    DatabaseService service = DatabaseServiceTestFactory.createSnowflake(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    return new CreateTable()
+        .withName(ns.prefix("case_distinct_columns"))
+        .withDatabaseSchema(schema.getFullyQualifiedName())
+        .withColumns(
+            List.of(
+                ColumnBuilder.of(LOWERCASE_COORDINATE, "BIGINT").build(),
+                ColumnBuilder.of(MIXED_CASE_COORDINATE, "BIGINT").build(),
+                ColumnBuilder.of(UPPERCASE_COORDINATE, "BIGINT").build()));
+  }
+
+  private TagLabel classificationLabel(String tagFqn) {
+    return new TagLabel().withTagFQN(tagFqn).withSource(TagSource.CLASSIFICATION);
+  }
+
+  private Map<String, List<String>> readColumnTagFqns(OpenMetadataClient client, Table table) {
+    return client.tables().get(table.getId().toString(), "columns,tags").getColumns().stream()
+        .collect(
+            Collectors.toMap(
+                Column::getName,
+                column ->
+                    listOrEmpty(column.getTags()).stream().map(TagLabel::getTagFQN).toList()));
+  }
 
   @Test
   void patch_tableColumnsTags_200_ok(TestNamespace ns) {

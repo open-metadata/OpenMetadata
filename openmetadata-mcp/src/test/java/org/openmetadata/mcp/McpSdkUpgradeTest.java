@@ -4,12 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.spec.McpSchema;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.utils.JsonUtils;
 
@@ -18,6 +20,8 @@ import org.openmetadata.schema.utils.JsonUtils;
  * made during the upgrade from 0.17.1 to 1.1.0.
  */
 public class McpSdkUpgradeTest {
+
+  private static final String CREATE_TEST_CASE_TOOL = "create_test_case";
 
   @Test
   void testJacksonMcpJsonMapperCreation() {
@@ -191,6 +195,78 @@ public class McpSdkUpgradeTest {
   }
 
   @Test
+  void createTestCaseAdvertisesOptionalDisplayNameAndTagLabels() {
+    McpSchema.Tool tool =
+        McpUtils.getToolProperties("json/data/mcp/tools.json").stream()
+            .filter(candidate -> CREATE_TEST_CASE_TOOL.equals(candidate.name()))
+            .findFirst()
+            .orElseThrow();
+    JsonNode schema = JsonUtils.getObjectMapper().valueToTree(tool.inputSchema());
+
+    assertThat(schema.at("/properties/displayName/type").asText()).isEqualTo("string");
+    assertThat(schema.at("/properties/tags/type").asText()).isEqualTo("array");
+    final JsonNode tagVariants = schema.at("/properties/tags/items/anyOf");
+    assertThat(tagVariants.at("/0/type").asText()).isEqualTo("string");
+    assertThat(tagVariants.at("/1/properties/tagFQN/type").asText()).isEqualTo("string");
+    assertThat(schema.path("additionalProperties").asText()).isEqualTo("false");
+    assertThat(JsonUtils.convertObjects(schema.path("required"), String.class))
+        .doesNotContain("displayName", "tags");
+  }
+
+  @Test
+  void createTestCaseAdvertisesEveryRestCreateFieldOrItsMcpEquivalent() {
+    JsonNode properties = inputSchemaFor(CREATE_TEST_CASE_TOOL).path("properties");
+    JsonNode rest =
+        JsonUtils.readTree(McpUtils.getJsonFromFile("json/schema/api/tests/createTestCase.json"));
+    rest.path("properties")
+        .fieldNames()
+        .forEachRemaining(
+            field -> {
+              String parameter =
+                  switch (field) {
+                    case "entityLink" -> "fqn";
+                    case "testDefinition" -> "testDefinitionName";
+                    default -> field;
+                  };
+              assertThat(properties.has(parameter)).as("REST test case field %s", field).isTrue();
+            });
+  }
+
+  @Test
+  void createLineageAdvertisesCallerOwnedRestLineageDetails() {
+    JsonNode properties =
+        inputSchemaFor("create_lineage").at("/properties/lineageDetails/properties");
+    JsonNode rest =
+        JsonUtils.readTree(McpUtils.getJsonFromFile("json/schema/type/entityLineage.json"));
+    Set<String> serverOwned =
+        Set.of("createdAt", "createdBy", "updatedAt", "updatedBy", "assetEdges");
+    List<String> writableSources =
+        JsonUtils.convertObjects(
+                rest.at("/definitions/lineageDetails/properties/source/enum"), String.class)
+            .stream()
+            .filter(source -> !"ChildAssets".equals(source))
+            .toList();
+    assertThat(JsonUtils.convertObjects(properties.at("/source/enum"), String.class))
+        .containsExactlyInAnyOrderElementsOf(writableSources);
+    rest.at("/definitions/lineageDetails/properties")
+        .fieldNames()
+        .forEachRemaining(
+            field ->
+                assertThat(properties.has(field))
+                    .as("REST lineage detail %s", field)
+                    .isEqualTo(!serverOwned.contains(field)));
+  }
+
+  private static JsonNode inputSchemaFor(String name) {
+    McpSchema.Tool tool =
+        McpUtils.getToolProperties("json/data/mcp/tools.json").stream()
+            .filter(candidate -> name.equals(candidate.name()))
+            .findFirst()
+            .orElseThrow();
+    return JsonUtils.getObjectMapper().valueToTree(tool.inputSchema());
+  }
+
+  @Test
   void testMcpUtilsGetToolPropertiesMarksPatchEntityAsDestructive() {
     List<McpSchema.Tool> tools = McpUtils.getToolProperties("json/data/mcp/tools.json");
 
@@ -227,7 +303,7 @@ public class McpSdkUpgradeTest {
     }
   }
 
-  private static final List<String> UPSERT_CAPABLE_CREATE_TOOLS = List.of("create_test_case");
+  private static final List<String> UPSERT_CAPABLE_CREATE_TOOLS = List.of(CREATE_TEST_CASE_TOOL);
 
   @Test
   void testMcpUtilsGetToolPropertiesMarksUpsertCapableCreateToolsAsDestructive() {

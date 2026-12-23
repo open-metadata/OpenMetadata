@@ -13,7 +13,7 @@
 
 import { Popover, Skeleton, Space, Tag, Tooltip } from 'antd';
 import { ColumnsType } from 'antd/lib/table';
-import { isEmpty, isUndefined, uniqueId } from 'lodash';
+import { isEmpty, isUndefined, uniqBy, uniqueId } from 'lodash';
 import { Link } from 'react-router-dom';
 import { ReactComponent as BotIcon } from '../assets/svg/bot.svg';
 import UserPopOverCard from '../components/common/PopOverCard/UserPopOverCard';
@@ -123,19 +123,24 @@ export const commonUserDetailColumns = (
     dataIndex: 'roles',
     key: 'roles',
     render: (_, record) => {
-      const listLength = record.roles?.length ?? 0;
+      // The user's own roles, then the ones they inherit from their teams, each once.
+      const roles = uniqBy(
+        [...(record.roles ?? []), ...(record.inheritedRoles ?? [])],
+        'id'
+      );
+      const listLength = roles.length;
       const hasMore = listLength > LIST_CAP;
 
       if (isLoading) {
         return <Skeleton active paragraph={false} />;
       }
 
-      if (isUndefined(record.roles) || isEmpty(record.roles)) {
+      if (isEmpty(roles)) {
         return <>{t('label.no-entity', { entity: t('label.role') })}</>;
       } else {
         return (
           <Space wrap data-testid="policy-link" size={4}>
-            {record.roles.slice(0, LIST_CAP).map((role) => (
+            {roles.slice(0, LIST_CAP).map((role) => (
               <Link
                 className="cursor-pointer"
                 key={uniqueId()}
@@ -148,7 +153,7 @@ export const commonUserDetailColumns = (
                 className="cursor-pointer"
                 content={
                   <Space wrap size={4}>
-                    {record.roles.slice(LIST_CAP).map((role) => (
+                    {roles.slice(LIST_CAP).map((role) => (
                       <Link
                         className="cursor-pointer"
                         key={uniqueId()}

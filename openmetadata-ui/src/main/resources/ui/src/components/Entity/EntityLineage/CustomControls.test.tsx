@@ -17,6 +17,8 @@ import { useLineageProvider } from '../../../context/LineageProvider/LineageProv
 import { EntityType } from '../../../enums/entity.enum';
 import { LineageDirection } from '../../../generated/api/lineage/lineageDirection';
 import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocation';
+import { useLineageStore } from '../../../hooks/useLineageStore';
+import { postLineageAggregateFieldOptions } from '../../../rest/lineageAPI';
 import ExploreQuickFilters from '../../Explore/ExploreQuickFilters';
 import { EImpactLevel } from '../../LineageTable/LineageTable.interface';
 import CustomControlsComponent from './CustomControls.component';
@@ -68,17 +70,23 @@ jest.mock('@openmetadata/ui-core-components', () => ({
     Popover: jest
       .fn()
       .mockImplementation(({ children }) => <div>{children}</div>),
-    Menu: jest
-      .fn()
-      .mockImplementation(({ children, onAction }) => (
-        <ul onClick={(e) => onAction?.((e.target as HTMLElement).dataset.key)}>
-          {children}
-        </ul>
-      )),
+    Menu: jest.fn().mockImplementation(({ children, onAction }) => (
+      <div
+        role="menu"
+        tabIndex={0}
+        onClick={(e) => onAction?.((e.target as HTMLElement).dataset.key)}
+        onKeyDown={(e) => onAction?.((e.target as HTMLElement).dataset.key)}>
+        {children}
+      </div>
+    )),
+    // `key` is a reserved React prop and is never passed through to a
+    // function component, so capture the component-supplied `id` instead —
+    // the Node Depth items pass `id={String(depth)}`. This lets the menu
+    // mock's `onClick` read the selected depth from `dataset.key`.
     Item: jest
       .fn()
-      .mockImplementation(({ children, key }) => (
-        <li data-key={key}>{children}</li>
+      .mockImplementation(({ children, id }) => (
+        <li data-key={id}>{children}</li>
       )),
   },
   Tooltip: jest
@@ -205,6 +213,7 @@ jest.mock('../../../utils/useRequiredParams', () => ({
 
 jest.mock('../../../rest/lineageAPI', () => ({
   exportLineageByEntityCountAsync: jest.fn(),
+  postLineageAggregateFieldOptions: jest.fn(),
 }));
 
 jest.mock('../../../hooks/useCustomLocation/useCustomLocation', () => {
@@ -237,6 +246,12 @@ const Wrapper = ({ children }: { children: React.ReactNode }) => (
 );
 
 describe('CustomControls', () => {
+  beforeEach(() => {
+    (useCustomLocation as jest.Mock).mockImplementation(() => ({
+      search: '?mode=lineage&depth=3&dir=downstream',
+    }));
+  });
+
   it('renders all main control buttons', () => {
     render(<CustomControlsComponent {...defaultProps} />, {
       wrapper: Wrapper,
@@ -326,7 +341,7 @@ describe('CustomControls', () => {
       wrapper: Wrapper,
     });
 
-    const exportButton = screen.getByLabelText('label.export-as-type');
+    const exportButton = screen.getByLabelText('label.export');
     fireEvent.click(exportButton);
 
     expect(mockOnExportClick).toHaveBeenCalled();
@@ -445,6 +460,65 @@ describe('CustomControls', () => {
     expect(nodeDepthButton).toBeInTheDocument();
   });
 
+  it('resets the URL depth to the saved directional config in impact analysis mode', () => {
+    (useCustomLocation as jest.Mock).mockImplementation(() => ({
+      search: '?mode=impact_analysis&depth=5&dir=Downstream',
+    }));
+
+    render(<CustomControlsComponent {...defaultProps} />, {
+      wrapper: Wrapper,
+    });
+
+    fireEvent.click(screen.getByTestId('lineage-config'));
+    mockNavigate.mockClear();
+    fireEvent.click(screen.getByText('Save'));
+
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigate.mock.calls[0][0].search).toContain(
+      `depth=${mockLineageConfig.downstreamDepth}`
+    );
+  });
+
+  it('does not write depth to the URL on config save in lineage mode', () => {
+    render(<CustomControlsComponent {...defaultProps} />, {
+      wrapper: Wrapper,
+    });
+
+    fireEvent.click(screen.getByTestId('lineage-config'));
+    mockNavigate.mockClear();
+    fireEvent.click(screen.getByText('Save'));
+
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('writes the selected node depth to the URL via navigate(replace) when a Node Depth menu item is clicked', () => {
+    (useCustomLocation as jest.Mock).mockImplementation(() => ({
+      search: '?mode=impact_analysis&depth=3&dir=downstream',
+    }));
+
+    render(<CustomControlsComponent {...defaultProps} />, {
+      wrapper: Wrapper,
+    });
+
+    // Expand the filter panel so the Node Depth dropdown renders.
+    fireEvent.click(screen.getByLabelText('label.filter-plural'));
+    // Expanding the panel writes `fullscreen` to the URL (toggleFilterSelection
+    // calls updateURLParams); clear the spy so the next `navigate` call is
+    // unambiguously the depth-selection call.
+    mockNavigate.mockClear();
+
+    // Click the Node Depth menu item for depth "5". The Dropdown.Menu mock
+    // fires `onAction(dataset.key)` on click; the Item mock exposes the
+    // depth via `data-key={id}`, so clicking the "5" item invokes the real
+    // `onAction("5")` -> `handleNodeDepthUpdate(5)` -> `updateURLParams`
+    // -> `navigate(replace)` chain.
+    fireEvent.click(screen.getByText('5'));
+
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigate.mock.calls[0][0].search).toContain('depth=5');
+    expect(mockNavigate.mock.calls[0][1]).toEqual({ replace: true });
+  });
+
   it('calls onSearchValueChange when search value changes in impact analysis mode', () => {
     (useCustomLocation as jest.Mock).mockImplementation(() => ({
       search: '?mode=impact_analysis&depth=3&dir=downstream',
@@ -549,40 +623,46 @@ describe('CustomControls', () => {
     expect(screen.getByTestId('explore-quick-filters')).toBeInTheDocument();
   });
 
-  it('should pass nodeIds to ExploreQuickFilters from provider when ids not passed through props', () => {
+  it('asks the server for graph filter options over the whole lineage, not the loaded nodes', () => {
     (useLineageProvider as jest.Mock).mockImplementation(() => ({
       onExportClick: mockOnExportClick,
-      onLineageConfigUpdate: mockOnLineageConfigUpdate,
       selectedQuickFilters: [],
       setSelectedQuickFilters: mockSetSelectedQuickFilters,
-      lineageConfig: mockLineageConfig,
-      nodes: [
-        { data: { node: { id: 'node1', name: 'Node 1' } } },
-        { data: { node: { id: 'node2', name: 'Node 2' } } },
-      ],
+      nodes: [{ data: { node: { id: 'node1', name: 'Node 1' } } }],
+      timeFilter: { startTime: 100, endTime: 200 },
+    }));
+    (useLineageStore as unknown as jest.Mock).mockImplementation(() => ({
+      isDQEnabled: false,
+      setLineageConfig: mockOnLineageConfigUpdate,
+      lineageConfig: { upstreamDepth: 2, downstreamDepth: 3 },
+      toggleEditMode: jest.fn(),
+      isEditMode: false,
+      platformView: false,
     }));
 
     render(<CustomControlsComponent {...defaultProps} />, {
       wrapper: Wrapper,
     });
 
-    const filterButton = screen.getByLabelText('label.filter-plural');
-    fireEvent.click(filterButton);
+    fireEvent.click(screen.getByLabelText('label.filter-plural'));
 
-    expect(ExploreQuickFilters).toHaveBeenCalledWith(
-      expect.objectContaining({
-        defaultQueryFilter: {
-          query: {
-            bool: {
-              must: { terms: { 'id.keyword': ['node1', 'node2'] } },
-            },
-          },
-        },
-      }),
-      expect.anything()
+    const calls = (ExploreQuickFilters as jest.Mock).mock.calls;
+    const props = calls[calls.length - 1][0];
+    const aggregation = { fieldName: 'serviceType', fieldValue: 'look' };
+    props.postAggregation(aggregation);
+
+    expect(props.defaultQueryFilter).toBeUndefined();
+    expect(postLineageAggregateFieldOptions).toHaveBeenCalledWith(
+      {
+        fqn: 'test.table',
+        type: EntityType.TABLE,
+        upstreamDepth: 2,
+        downstreamDepth: 3,
+        startTime: 100,
+        endTime: 200,
+      },
+      aggregation
     );
-
-    expect(screen.getByTestId('explore-quick-filters')).toBeInTheDocument();
   });
 
   describe('onPageReset - quick filter pagination reset', () => {

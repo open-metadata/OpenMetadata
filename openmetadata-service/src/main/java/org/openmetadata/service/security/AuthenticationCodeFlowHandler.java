@@ -135,6 +135,7 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
 
   public static final String DEFAULT_PRINCIPAL_DOMAIN = "openmetadata.org";
   public static final String REDIRECT_URI_KEY = "redirectUri";
+  private static final String SILENT_PROMPT = "none";
 
   private static final String MCP_CALLBACK_PATH = "/mcp/callback";
   static final String AUTHORIZATION_CODE_REQUIRED = "Authorization code is required";
@@ -287,19 +288,43 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
           TokenValidityResolver.DEFAULT_TOKEN_VALIDITY_SECONDS);
     }
     this.tokenValidity = TokenValidityResolver.resolveOrDefault(configuredTokenValidity);
-    this.maxAge = authenticationConfiguration.getOidcConfiguration().getMaxAge();
-    this.promptType = authenticationConfiguration.getOidcConfiguration().getPrompt();
+    readPromptAndMaxAge(authenticationConfiguration.getOidcConfiguration());
     this.clientAuthentication = getClientAuthentication(client.getConfiguration());
   }
 
-  static String normalizeMaxAge(String configuredMaxAge) {
-    String maxAge = configuredMaxAge == null ? null : configuredMaxAge.trim();
-    return nullOrEmpty(maxAge) || "0".equals(maxAge) ? null : maxAge;
+  /**
+   * Apart from the constructor, which needs a reachable provider, so tests read a configuration
+   * exactly as a server does.
+   */
+  void readPromptAndMaxAge(OidcClientConfig oidcConfiguration) {
+    this.maxAge = normalizeMaxAge(oidcConfiguration.getMaxAge());
+    this.promptType = normalizePrompt(oidcConfiguration.getPrompt());
   }
 
+  /**
+   * max_age=0, the shipped 2.0 default, is sent as configured: it makes the identity provider ask
+   * for a fresh login on every sign-in, and dropping it in a patch release would stop that for every
+   * default deployment. 2.1 treats it as unset.
+   */
+  static String normalizeMaxAge(String configuredMaxAge) {
+    String maxAge = configuredMaxAge == null ? null : configuredMaxAge.trim();
+    return nullOrEmpty(maxAge) ? null : maxAge;
+  }
+
+  /**
+   * A configured prompt=none makes every sign-in silent: a user without a live provider session
+   * gets login_required, is sent back to the sign-in page, and auto-redirect starts the same request
+   * again, so they can never reach the provider's login form. Treat it as unset.
+   */
   static String normalizePrompt(String configuredPrompt) {
     String prompt = configuredPrompt == null ? null : configuredPrompt.trim();
-    return nullOrEmpty(prompt) ? null : prompt;
+    boolean forcesSilentLogin = SILENT_PROMPT.equalsIgnoreCase(prompt);
+    if (forcesSilentLogin) {
+      LOG.warn(
+          "Ignoring OIDC prompt=none: users without an identity provider session could never sign "
+              + "in. Leave the prompt empty so the identity provider can reuse its own session.");
+    }
+    return nullOrEmpty(prompt) || forcesSilentLogin ? null : prompt;
   }
 
   static OidcClient buildOidcClient(OidcClientConfig clientConfig) {

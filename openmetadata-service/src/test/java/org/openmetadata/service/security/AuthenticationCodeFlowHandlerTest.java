@@ -48,6 +48,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -57,6 +60,7 @@ import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.security.client.OidcClientConfig;
 import org.openmetadata.schema.services.connections.metadata.AuthProvider;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
@@ -693,6 +697,59 @@ class AuthenticationCodeFlowHandlerTest {
   }
 
   @Test
+  void normalizeMaxAge_treatsBlankAsUnsetAndKeepsZero() {
+    assertNull(AuthenticationCodeFlowHandler.normalizeMaxAge(null));
+    assertNull(AuthenticationCodeFlowHandler.normalizeMaxAge("  "));
+    assertEquals("0", AuthenticationCodeFlowHandler.normalizeMaxAge(" 0 "));
+    assertEquals("3600", AuthenticationCodeFlowHandler.normalizeMaxAge(" 3600 "));
+  }
+
+  @Test
+  void normalizePrompt_treatsBlankAndNoneAsUnset() {
+    assertNull(AuthenticationCodeFlowHandler.normalizePrompt(null));
+    assertNull(AuthenticationCodeFlowHandler.normalizePrompt(" "));
+    assertNull(AuthenticationCodeFlowHandler.normalizePrompt("none"));
+    assertNull(AuthenticationCodeFlowHandler.normalizePrompt(" NONE "));
+    assertEquals("login", AuthenticationCodeFlowHandler.normalizePrompt(" login "));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {MCP_CALLBACK, "/auth/callback"})
+  void handleLogin_configuredPromptNone_isNotSentButMaxAgeZeroIs(String redirectPath)
+      throws Exception {
+    stubOidcConfigForLogin();
+    stubProviderMetadataForLogin();
+    when(request.getParameter(AuthenticationCodeFlowHandler.REDIRECT_URI_KEY))
+        .thenReturn(TEST_SERVER_URL + redirectPath);
+    when(sessionService.getActiveSession(request, response)).thenReturn(Optional.empty());
+    AuthenticationCodeFlowHandler handler = createLoginHandler();
+    handler.readPromptAndMaxAge(new OidcClientConfig().withPrompt("none").withMaxAge("0"));
+
+    handler.handleLogin(request, response);
+
+    String location = capturedLoginRedirect();
+    assertFalse(location.contains("prompt="), location);
+    assertTrue(location.contains("max_age=0"), location);
+  }
+
+  @Test
+  void handleLogin_sendsAConfiguredPromptAndPositiveMaxAge() throws Exception {
+    stubOidcConfigForLogin();
+    stubProviderMetadataForLogin();
+    when(request.getParameter(AuthenticationCodeFlowHandler.REDIRECT_URI_KEY))
+        .thenReturn(TEST_SERVER_URL + "/auth/callback");
+    when(sessionService.getActiveSession(request, response)).thenReturn(Optional.empty());
+    AuthenticationCodeFlowHandler handler = createLoginHandler();
+    handler.readPromptAndMaxAge(new OidcClientConfig().withPrompt(" login ").withMaxAge(" 3600 "));
+
+    handler.handleLogin(request, response);
+
+    String location = capturedLoginRedirect();
+    assertTrue(location.contains("prompt=login"), location);
+    assertTrue(location.contains("max_age=3600"), location);
+  }
+
+  @Test
   void isMcpRedirectUri_matchesOnlyTheMcpCallback() throws Exception {
     AuthenticationCodeFlowHandler handler = createLoginHandler();
     Method method =
@@ -736,6 +793,21 @@ class AuthenticationCodeFlowHandlerTest {
     when(oidcConfiguration.isWithState()).thenReturn(true);
     when(oidcConfiguration.isUseNonce()).thenReturn(true);
     when(oidcConfiguration.isDisablePkce()).thenReturn(false);
+  }
+
+  private void stubProviderMetadataForLogin() {
+    IOidcOpMetadataResolver resolver = mock(IOidcOpMetadataResolver.class);
+    OIDCProviderMetadata metadata = mock(OIDCProviderMetadata.class);
+    when(oidcConfiguration.getOpMetadataResolver()).thenReturn(resolver);
+    when(resolver.load()).thenReturn(metadata);
+    when(metadata.getAuthorizationEndpointURI())
+        .thenReturn(URI.create("https://idp.example.com/authorize"));
+  }
+
+  private String capturedLoginRedirect() throws IOException {
+    ArgumentCaptor<String> location = ArgumentCaptor.forClass(String.class);
+    verify(response).sendRedirect(location.capture());
+    return location.getValue();
   }
 
   /** Handler wired up far enough to drive handleLogin() through state generation. */

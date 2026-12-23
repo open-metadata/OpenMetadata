@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -64,7 +65,7 @@ class ESLineageGraphBuilderTest {
         .when(
             () ->
                 EsUtils.getSearchRequest(
-                    any(LineageDirection.class),
+                    nullable(LineageDirection.class),
                     anyString(),
                     any(),
                     any(),
@@ -803,9 +804,12 @@ class ESLineageGraphBuilderTest {
       when(hitA.source()).thenReturn(jsonA);
       when(hitB.source()).thenReturn(jsonB);
       when(hitC.source()).thenReturn(jsonC);
+      Mockito.lenient().when(hitA.id()).thenReturn(docA.get("id").toString());
+      Mockito.lenient().when(hitB.id()).thenReturn(docB.get("id").toString());
+      Mockito.lenient().when(hitC.id()).thenReturn(docC.get("id").toString());
 
       stubEsClientSearch();
-      when(hitsMetadata.hits()).thenReturn(List.of(hitC, hitA, hitB), List.of());
+      when(hitsMetadata.hits()).thenReturn(List.of(hitC, hitA, hitB));
 
       esUtilsMock
           .when(() -> EsUtils.jsonDataToMap(any(JsonData.class)))
@@ -845,9 +849,9 @@ class ESLineageGraphBuilderTest {
       SearchLineageResult result = builder.searchLineageByEntityCount(request);
 
       assertTrue(result.getNodes().containsKey(ROOT_FQN));
-      assertTrue(result.getNodes().containsKey("service.database.schema.a_table"));
+      assertFalse(result.getNodes().containsKey("service.database.schema.a_table"));
       assertTrue(result.getNodes().containsKey("service.database.schema.b_table"));
-      assertFalse(result.getNodes().containsKey("service.database.schema.c_table"));
+      assertTrue(result.getNodes().containsKey("service.database.schema.c_table"));
     }
   }
 

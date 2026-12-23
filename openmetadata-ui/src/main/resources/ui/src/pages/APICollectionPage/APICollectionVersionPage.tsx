@@ -60,6 +60,7 @@ import {
   getApiEndPoints,
   GetApiEndPointsType,
 } from '../../rest/apiEndpointsAPI';
+import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import {
   getBasicEntityInfoFromVersionData,
@@ -80,7 +81,7 @@ const APICollectionVersionPage = () => {
   const { getEntityPermissionByFqn } = usePermissionProvider();
   const { version, tab } = useRequiredParams<{
     version: string;
-    tab: string;
+    tab: EntityTabs;
   }>();
 
   const { fqn: decodedEntityFQN } = useFqn();
@@ -412,9 +413,9 @@ const APICollectionVersionPage = () => {
                 onUpdate={() => Promise.resolve()}>
                 <Col className="entity-version-page-tabs" span={24}>
                   <Tabs
+                    activeKey={getRenderedActiveTab(tabs, tab)}
                     className="tabs-new"
                     data-testid="tabs"
-                    defaultActiveKey={tab}
                     items={tabs}
                     onChange={handleTabChange}
                   />
@@ -447,6 +448,7 @@ const APICollectionVersionPage = () => {
     version,
     backHandler,
     tabs,
+    tab,
     versionHandler,
     versionList,
     domainDisplayName,

@@ -12,7 +12,12 @@
  */
 
 import i18next from '../utils/i18next/LocalUtil';
-import { getSSOUISchema, SAML_UI_SCHEMA } from './SSO.constant';
+import {
+  getPublicClientUISchema,
+  getSSOUISchema,
+  PROVIDER_UI_SCHEMAS,
+  SAML_UI_SCHEMA,
+} from './SSO.constant';
 
 describe('SAML encryption policy', () => {
   it('exposes the saved requirement independently of strict mode', () => {
@@ -88,5 +93,113 @@ describe('SAML form titles', () => {
     expect(security.sendSignedAuthRequest['ui:title']).toBe(
       'label.send-signed-auth-request'
     );
+  });
+});
+
+type Schema = Record<string, Record<string, Record<string, string>>>;
+
+describe('SSO placeholders', () => {
+  const translate = i18next.t as unknown as jest.Mock;
+  const defaultTranslate = translate.getMockImplementation();
+
+  beforeEach(() =>
+    translate.mockImplementation(
+      (key: string, params?: { value: string }) => `${key}:${params?.value}`
+    )
+  );
+
+  afterEach(() => translate.mockImplementation(defaultTranslate));
+
+  it('shows a domain, not a URL, as the principal domain example', () => {
+    const { authorizerConfiguration } = getSSOUISchema(
+      'azure'
+    ) as unknown as Schema;
+
+    expect(authorizerConfiguration.principalDomain['ui:placeholder']).toBe(
+      'message.example-value:company.com'
+    );
+  });
+
+  it("shows the selected provider's examples", () => {
+    const { authenticationConfiguration } = getSSOUISchema(
+      'azure'
+    ) as unknown as Schema;
+    const oidc =
+      authenticationConfiguration.oidcConfiguration as unknown as Schema[string];
+
+    expect(authenticationConfiguration.authority['ui:placeholder']).toContain(
+      'login.microsoftonline.com'
+    );
+    expect(oidc.discoveryUri['ui:placeholder']).toContain(
+      'login.microsoftonline.com'
+    );
+    expect(oidc.id['ui:placeholder']).not.toContain('googleusercontent');
+    // the provider's own fields are kept
+    expect(oidc.tenant['ui:title']).toBe('OIDC Tenant');
+  });
+
+  it('keeps Google examples for Google', () => {
+    const { authenticationConfiguration } = getSSOUISchema(
+      'google'
+    ) as unknown as Schema;
+
+    expect(authenticationConfiguration.authority['ui:placeholder']).toBe(
+      'message.example-value:https://accounts.google.com'
+    );
+    expect(
+      getPublicClientUISchema('google').publicKeyUrls['ui:placeholder']
+    ).toContain('googleapis.com');
+  });
+
+  it('keeps the OIDC section title for Custom OIDC', () => {
+    const { authenticationConfiguration } = getSSOUISchema(
+      'custom-oidc'
+    ) as unknown as Schema;
+
+    expect(authenticationConfiguration.oidcConfiguration['ui:title']).toBe(
+      'OIDC Configuration'
+    );
+  });
+
+  it("keeps the provider's own settings on fields that get an example", () => {
+    const hidden = { 'ui:widget': 'hidden', 'ui:hideError': true };
+    const azureSchema = PROVIDER_UI_SCHEMAS.azure;
+    PROVIDER_UI_SCHEMAS.azure = {
+      ...azureSchema,
+      authority: hidden,
+      clientId: hidden,
+      oidcConfiguration: {
+        ...(azureSchema.oidcConfiguration as object),
+        id: hidden,
+        discoveryUri: hidden,
+      },
+    };
+
+    try {
+      const { authenticationConfiguration } = getSSOUISchema('azure');
+      const oidc =
+        authenticationConfiguration.oidcConfiguration as unknown as Schema[string];
+
+      for (const field of [
+        authenticationConfiguration.authority,
+        authenticationConfiguration.clientId,
+        oidc.id,
+        oidc.discoveryUri,
+      ]) {
+        expect(field['ui:widget']).toBe('hidden');
+      }
+
+      // the provider's other OIDC fields are kept too
+      expect(oidc.tenant['ui:title']).toBe('OIDC Tenant');
+    } finally {
+      PROVIDER_UI_SCHEMAS.azure = azureSchema;
+    }
+  });
+
+  it('shows no provider example for providers without one', () => {
+    const { authority, publicKeyUrls } = getPublicClientUISchema('saml');
+
+    expect(authority['ui:placeholder' as never]).toBeUndefined();
+    expect(publicKeyUrls['ui:placeholder' as never]).toBeUndefined();
   });
 });

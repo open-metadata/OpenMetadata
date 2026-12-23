@@ -245,10 +245,14 @@ function getColumnLineageCoordinates(
     targetData.isFilterActive
   );
 
+  const sourceX = sourceNode.position.x + NODE_WIDTH;
+
   return {
-    sourceX: sourceNode.position.x + NODE_WIDTH,
+    sourceX,
     sourceY: sourceNode.position.y + sourceY,
-    targetX: targetNode.position.x,
+    // Within one node, enter the target column beside its source so the edge
+    // can loop on the node's right side rather than cross the node body.
+    targetX: sourceNode.id === targetNode.id ? sourceX : targetNode.position.x,
     targetY: targetNode.position.y + targetY,
   };
 }

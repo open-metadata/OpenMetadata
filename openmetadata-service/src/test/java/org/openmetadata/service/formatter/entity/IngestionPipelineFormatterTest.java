@@ -117,7 +117,7 @@ class IngestionPipelineFormatterTest {
                     .withType(Entity.DATABASE_SERVICE)
                     .withFullyQualifiedName("service.sales"));
     assertEquals(
-        "service/databaseServices|service.sales|ingestions",
+        "service/databaseServices|service.sales|agents/metadata",
         IngestionPipelineFormatter.getIngestionPipelineUrl(
             decorator, Entity.INGESTION_PIPELINE, metadataPipeline));
     assertEquals(
@@ -161,7 +161,7 @@ class IngestionPipelineFormatterTest {
           .thenReturn(new IngestionPipeline());
 
       assertEquals(
-          "service/databaseServices|service.sales|ingestions",
+          "service/databaseServices|service.sales|agents/metadata",
           IngestionPipelineFormatter.getIngestionPipelineUrl(
               decorator, Entity.INGESTION_PIPELINE, unresolvedPipeline));
       assertEquals(

@@ -15,7 +15,6 @@ import { GitMerge, X } from '@untitledui/icons';
 import { Button, Tooltip, Typography } from 'antd';
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Node } from 'reactflow';
 import DescriptionSection from '../../../components/common/DescriptionSection/DescriptionSection';
 import OverviewSection from '../../../components/common/OverviewSection/OverviewSection';
 import SectionWithEdit from '../../../components/common/SectionWithEdit/SectionWithEdit';
@@ -30,7 +29,7 @@ import { getLineageDetailsObject } from '../../../utils/EntityLineageEdgeUtils';
 import { getColumnFunctionValue } from '../../../utils/EntityLineagePureUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
-import { getNameFromFQN } from '../../../utils/FqnUtils';
+import { getChildPathFromFQN } from '../../../utils/FqnUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import Loader from '../../common/Loader/Loader';
 import './entity-info-drawer.less';
@@ -269,14 +268,10 @@ const EdgeInfoDrawer = ({
     const { sourceHandle, targetHandle } = edge;
     const { pipeline, pipelineEntityType } = data?.edge ?? {};
 
-    let sourceData: Node | undefined, targetData: Node | undefined;
-    nodes.forEach((node) => {
-      if (source === node.id) {
-        sourceData = node;
-      } else if (target === node.id) {
-        targetData = node;
-      }
-    });
+    // A self-edge (column to column inside one data model) has the same
+    // source and target node.
+    const sourceData = nodes.find((node) => node.id === source);
+    const targetData = nodes.find((node) => node.id === target);
 
     const {
       entityType: sourceEntityType = '',
@@ -302,7 +297,7 @@ const EdgeInfoDrawer = ({
     if (sourceHandle) {
       overviewData.push({
         name: t('label.source-column'),
-        value: getNameFromFQN(sourceHandle),
+        value: getChildPathFromFQN(sourceHandle, sourceFqn),
       });
     }
 
@@ -318,7 +313,7 @@ const EdgeInfoDrawer = ({
     if (targetHandle) {
       overviewData.push({
         name: t('label.target-column'),
-        value: getNameFromFQN(targetHandle),
+        value: getChildPathFromFQN(targetHandle, targetFqn),
       });
     }
 

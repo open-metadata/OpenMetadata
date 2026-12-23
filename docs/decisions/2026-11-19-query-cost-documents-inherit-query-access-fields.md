@@ -1,10 +1,11 @@
 # Query cost documents inherit the query access-control fields
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-19 (initial)
+- **Revisions:** v1 2026-11-19 (initial) · v2 2026-11-26 (a query change reaches its existing cost
+  documents; `migrate` rebuilds the index)
 - **Deciders:** Mohit Yadav
-- **Guard:** `QueryCostRecordIndexTest`
-- **Related:** #38197, #38219
+- **Guard:** `QueryCostRecordIndexTest`, `QueryCostSearchAccessIT`
+- **Related:** #38197, #38219, open-metadata/openmetadata-collate#8925
 
 ## Context
 Query cost documents contain the query SQL. Search authorization applies top-level domain, owner,
@@ -17,8 +18,18 @@ engines consume these mappings. A missing parent query must fail indexing instea
 unprotected document.
 
 ## Consequences
-Existing cost indexes must be rebuilt with the new mapping and reindexed from source; an in-place
-mapping update cannot convert a dynamically created object owner field to nested. Run Search
-Indexing for `queryCostRecord` with the job's `recreateIndex` option enabled. Keep the existing index
-until the rebuild succeeds using the application's normal index-switch workflow. A normal incremental
-indexing run alone does not repair the old mapping or populate every historical document.
+An index built before this decision cannot be repaired in place: its documents lack the fields, and
+an in-place mapping update cannot convert a dynamically created object owner field to nested. The
+index is rebuilt from the database instead, without an admin step (see the amendment).
+
+## Amendment (v2, 2026-11-26)
+- A change to a query's owners, tags or domains is copied onto the cost documents already indexed
+  for it, by an asynchronous update by query on `query.id`.
+- The `migrate` command rebuilds the cost index from the database when the index-mapping version
+  table does not record it as built from the current mapping. It fills a staged index with the
+  current mapping, 500 records per bulk request, and promotes it as a recreate reindex does: the
+  live index serves until the aliases swap in one step, and the promotion records the mapping as
+  current. A cost record without a query, or whose query was deleted, is left out, as it is when it
+  is written. Any other failure, or a document that did not reach the staged index, deletes the
+  staged index instead of promoting it: the live index keeps serving, nothing is recorded, and the
+  next `migrate` runs the rebuild again.

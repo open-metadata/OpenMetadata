@@ -55,6 +55,7 @@ from metadata.ingestion.source.database.mssql.queries import (
     MSSQL_GET_DATABASE,
     MSSQL_TEST_GET_QUERIES,
     MSSQL_TEST_GET_QUERIES_FROM_QUERY_STORE,
+    MSSQL_TEST_GET_QUERIES_FROM_TABLE,
     MSSQL_TEST_GET_TABLES,
     MSSQL_TEST_GET_VIEWS,
 )
@@ -212,9 +213,15 @@ class MssqlChecks:
 
     errors = MSSQL_ERRORS
 
-    def __init__(self, db: Borrowed[Engine], get_databases_statement: str) -> None:
+    def __init__(
+        self,
+        db: Borrowed[Engine],
+        get_databases_statement: str,
+        query_history_table: str | None = None,
+    ) -> None:
         self._db = db
         self.get_databases_statement = get_databases_statement
+        self.query_history_table = query_history_table
 
     @check(DatabaseStep.CheckAccess)
     def check_access(self) -> Evidence:
@@ -266,6 +273,9 @@ class MssqlChecks:
 
     @check(DatabaseStep.GetQueries)
     def get_queries(self) -> Evidence:
+        if self.query_history_table:
+            query = MSSQL_TEST_GET_QUERIES_FROM_TABLE.format(query_history_table=self.query_history_table)
+            return run_sql(self._db.client, query, lambda _: "query history accessible via the query history table")
         if is_query_store_enabled(self._db.client):
             query = MSSQL_TEST_GET_QUERIES_FROM_QUERY_STORE
             summary = "query history accessible via Query Store"
@@ -300,4 +310,5 @@ class MssqlConnection(BaseConnection[MssqlConnectionConfig, Engine]):
         return MssqlChecks(
             db=self.borrow(),
             get_databases_statement=self._get_databases_statement(),
+            query_history_table=self.service_connection.queryHistoryTable,
         )

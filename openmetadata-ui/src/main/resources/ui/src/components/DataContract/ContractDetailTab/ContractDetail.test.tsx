@@ -25,6 +25,7 @@ import { DataContractMode } from '../../../constants/DataContract.constants';
 import {
   ContractExecutionStatus,
   DataContract,
+  EntityStatus,
 } from '../../../generated/entity/data/dataContract';
 import { Column } from '../../../generated/entity/data/table';
 import { DataContractResult } from '../../../generated/entity/datacontract/dataContractResult';
@@ -550,6 +551,31 @@ describe('ContractDetail', () => {
 
       expect(getByTestId('manage-contract-actions')).toBeInTheDocument();
     });
+
+    it.each([
+      [EntityStatus.Approved, true],
+      [undefined, true],
+      [EntityStatus.Draft, false],
+      [EntityStatus.Rejected, false],
+    ])(
+      'shows the approved stamp only for an approved contract (%s)',
+      (entityStatus, visible) => {
+        render(
+          <ContractDetail
+            contract={{ ...mockContract, entityStatus }}
+            entityId="test-entity-id"
+            entityType="table"
+            onDelete={mockOnDelete}
+            onEdit={mockOnEdit}
+          />,
+          { wrapper: MemoryRouter }
+        );
+
+        expect(screen.queryByTestId('contract-approved-stamp') !== null).toBe(
+          visible
+        );
+      }
+    );
 
     it('should not render description and terms when content is empty', () => {
       (isDescriptionContentEmpty as jest.Mock).mockReturnValue(true);

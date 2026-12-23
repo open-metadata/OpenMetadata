@@ -11,11 +11,21 @@
  *  limitations under the License.
  */
 
+import { AxiosResponse } from 'axios';
 import { ReactNode } from 'react';
 import { EntityFields } from '../../enums/AdvancedSearch.enum';
 import { SearchIndex } from '../../enums/search.enum';
-import { Aggregations } from '../../interface/search.interface';
-import { ExploreQuickFilterField } from './ExplorePage.interface';
+import { AggregationRequest } from '../../generated/search/aggregationRequest';
+import { Aggregations, SearchResponse } from '../../interface/search.interface';
+import {
+  ExploreQuickFilterField,
+  ExploreSearchIndex,
+} from './ExplorePage.interface';
+
+/** Posts an independent filter's option aggregation and returns its buckets. */
+export type PostAggregation = (
+  request: AggregationRequest
+) => Promise<AxiosResponse<SearchResponse<ExploreSearchIndex>>>;
 
 export interface ExploreQuickFiltersProps {
   index: SearchIndex | SearchIndex[];
@@ -36,4 +46,7 @@ export interface ExploreQuickFiltersProps {
   // Helper text shown at the bottom of each filter dropdown when immediateApply is enabled.
   helperText?: string;
   untitledDropdown?: boolean;
+  // Where independent filters fetch their options; `/search/aggregate` when
+  // unset. The lineage graph sets it to aggregate over its whole lineage.
+  postAggregation?: PostAggregation;
 }

@@ -85,6 +85,12 @@ class SamplerInterface(ABC):
             **kwargs,
         )
 
+    @classmethod
+    def build_connection(cls, service_connection_config: Any) -> Any:
+        """Connection that can be shared across entities of one service and passed back to
+        `create(connection=...)`; None when the sampler cannot share one."""
+        return None
+
     @cached_property
     def _resolve_sample_config(self) -> StaticSamplingConfig | None:
         """Get the static sampling config. Use cached_property to cache the

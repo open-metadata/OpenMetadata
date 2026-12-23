@@ -22,6 +22,7 @@ import { Operation } from '../../../generated/entity/policies/policy';
 import { EntityHistory } from '../../../generated/type/entityHistory';
 import { TagLabel, TagSource } from '../../../generated/type/tagLabel';
 import { VersionData } from '../../../pages/EntityVersionPage/EntityVersionPage.component';
+import { getRenderedActiveTab } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import {
   getCommonExtraInfoForVersionDetails,
   getEntityVersionByField,
@@ -244,9 +245,9 @@ const ChartVersion: FC<ChartVersionProp> = ({
                 onUpdate={() => Promise.resolve()}>
                 <Col className="entity-version-page-tabs" span={24}>
                   <Tabs
+                    activeKey={getRenderedActiveTab(tabItems, tab)}
                     className="tabs-new"
                     data-testid="tabs"
-                    defaultActiveKey={tab}
                     items={tabItems}
                     onChange={handleTabChange}
                   />

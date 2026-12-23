@@ -12,6 +12,7 @@
  */
 
 import React, { useCallback, useMemo } from 'react';
+import { defaultUrlTransform } from 'react-markdown';
 import { Link } from 'react-router-dom';
 import { EntityType } from '../../../../enums/entity.enum';
 import entityUtilClassBase from '../../../../utils/EntityUtilClassBase';
@@ -109,8 +110,10 @@ const EntityMarkdownLink: React.FC<EntityMarkdownLinkProps> = ({
   );
 
   if (!parsedLink.isEntityLink || !parsedLink.entityInfo) {
+    const safeHref = href && defaultUrlTransform(href);
+
     return (
-      <a className={className} href={href}>
+      <a className={className} href={safeHref}>
         {children}
       </a>
     );

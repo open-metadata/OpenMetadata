@@ -11,8 +11,19 @@
  *  limitations under the License.
  */
 import { expect, type Locator, type Page } from '@playwright/test';
+import { waitForAntdPopupToSettle } from './common';
 import { waitForLandingPageWidget } from './customizeLandingPage';
 import { waitForAllLoadersToDisappear } from './entity';
+
+const openWidgetSortMenu = async (
+  page: Page,
+  widget: Locator,
+  optionName: string
+) => {
+  await widget.getByTestId('widget-sort-by-dropdown').click();
+  await expect(page.getByRole('menuitem', { name: optionName })).toBeVisible();
+  await waitForAntdPopupToSettle(page);
+};
 
 const getWidgetForFilters = async (
   page: Page,
@@ -44,7 +55,7 @@ export const selectActivityFeedFilterAndVerifyEndpoint = async (
   filterName: string,
   expectedPath: string
 ) => {
-  await widget.getByTestId('widget-sort-by-dropdown').click();
+  await openWidgetSortMenu(page, widget, filterName);
 
   const activityResponse = page.waitForResponse(
     (response) =>
@@ -101,7 +112,7 @@ export const verifyDataFilters = async (
 ) => {
   const widget = await getWidgetForFilters(page, widgetKey);
 
-  await widget.getByTestId('widget-sort-by-dropdown').click();
+  await openWidgetSortMenu(page, widget, 'A to Z');
   const aToZFilter = page.waitForResponse(
     (response) =>
       response.url().includes('/api/v1/search/query') &&
@@ -115,7 +126,7 @@ export const verifyDataFilters = async (
     state: 'detached',
   });
 
-  await widget.getByTestId('widget-sort-by-dropdown').click();
+  await openWidgetSortMenu(page, widget, 'Z to A');
   const zToAFilter = page.waitForResponse(
     (response) =>
       response.url().includes('/api/v1/search/query') &&
@@ -129,7 +140,7 @@ export const verifyDataFilters = async (
     state: 'detached',
   });
 
-  await widget.getByTestId('widget-sort-by-dropdown').click();
+  await openWidgetSortMenu(page, widget, 'Latest');
   const latestFilter = page.waitForResponse(
     (response) =>
       response.url().includes('/api/v1/search/query') &&
@@ -150,7 +161,7 @@ export const verifyTotalDataAssetsFilters = async (
 ) => {
   const widget = await getWidgetForFilters(page, widgetKey);
 
-  await widget.getByTestId('widget-sort-by-dropdown').click();
+  await openWidgetSortMenu(page, widget, 'Last 14 days');
   const last14DaysFilter = page.waitForResponse(
     (response) =>
       response
@@ -167,7 +178,7 @@ export const verifyTotalDataAssetsFilters = async (
     state: 'detached',
   });
 
-  await widget.getByTestId('widget-sort-by-dropdown').click();
+  await openWidgetSortMenu(page, widget, 'Last 7 days');
   const last7DaysFilter = page.waitForResponse(
     (response) =>
       response
@@ -191,9 +202,7 @@ export const verifyDataProductsFilters = async (
 ) => {
   const widget = await getWidgetForFilters(page, widgetKey);
 
-  const sortDropdown = widget.getByTestId('widget-sort-by-dropdown');
-
-  await sortDropdown.click();
+  await openWidgetSortMenu(page, widget, 'A to Z');
   const aToZFilter = page.waitForResponse(
     (response) =>
       response.url().includes('/api/v1/search/query') &&
@@ -207,7 +216,7 @@ export const verifyDataProductsFilters = async (
     state: 'detached',
   });
 
-  await sortDropdown.click();
+  await openWidgetSortMenu(page, widget, 'Z to A');
   const zToAFilter = page.waitForResponse(
     (response) =>
       response.url().includes('/api/v1/search/query') &&
@@ -221,7 +230,7 @@ export const verifyDataProductsFilters = async (
     state: 'detached',
   });
 
-  await sortDropdown.click();
+  await openWidgetSortMenu(page, widget, 'Latest');
   const latestFilter = page.waitForResponse(
     (response) =>
       response.url().includes('/api/v1/search/query') &&
@@ -239,7 +248,7 @@ export const verifyDataProductsFilters = async (
 export const verifyDomainsFilters = async (page: Page, widgetKey: string) => {
   const widget = await getWidgetForFilters(page, widgetKey);
 
-  await widget.getByTestId('widget-sort-by-dropdown').click();
+  await openWidgetSortMenu(page, widget, 'A to Z');
   const aToZFilter = page.waitForResponse(
     (response) =>
       response.url().includes('/api/v1/search/query') &&
@@ -253,7 +262,7 @@ export const verifyDomainsFilters = async (page: Page, widgetKey: string) => {
     state: 'detached',
   });
 
-  await widget.getByTestId('widget-sort-by-dropdown').click();
+  await openWidgetSortMenu(page, widget, 'Z to A');
   const zToAFilter = page.waitForResponse(
     (response) =>
       response.url().includes('/api/v1/search/query') &&
@@ -267,7 +276,7 @@ export const verifyDomainsFilters = async (page: Page, widgetKey: string) => {
     state: 'detached',
   });
 
-  await widget.getByTestId('widget-sort-by-dropdown').click();
+  await openWidgetSortMenu(page, widget, 'Latest');
   const latestFilter = page.waitForResponse(
     (response) =>
       response.url().includes('/api/v1/search/query') &&
@@ -299,7 +308,7 @@ export const verifyTaskFilters = async (page: Page, widgetKey: string) => {
 
   await expect(widget.getByTestId('task-feed-card').first()).toBeVisible();
 
-  await widget.getByTestId('widget-sort-by-dropdown').click();
+  await openWidgetSortMenu(page, widget, 'Mentions');
   const mentionsTaskFilter = waitForTaskFilterResponse('MENTIONS');
   await page.getByRole('menuitem', { name: 'Mentions' }).click();
   await mentionsTaskFilter;
@@ -307,7 +316,7 @@ export const verifyTaskFilters = async (page: Page, widgetKey: string) => {
     state: 'detached',
   });
 
-  await widget.getByTestId('widget-sort-by-dropdown').click();
+  await openWidgetSortMenu(page, widget, 'Assigned');
   const assignedTasksFilter = waitForTaskFilterResponse('ASSIGNED_TO');
   await page.getByRole('menuitem', { name: 'Assigned' }).click();
   await assignedTasksFilter;
@@ -315,7 +324,7 @@ export const verifyTaskFilters = async (page: Page, widgetKey: string) => {
     state: 'detached',
   });
 
-  await widget.getByTestId('widget-sort-by-dropdown').click();
+  await openWidgetSortMenu(page, widget, 'All');
   const allTasksFilter = waitForTaskFilterResponse('OWNER_OR_FOLLOWS');
   await page.getByRole('menuitem', { name: 'All' }).click();
   await allTasksFilter;
@@ -330,10 +339,8 @@ export const verifyDataAssetsFilters = async (
 ) => {
   const widget = await getWidgetForFilters(page, widgetKey);
 
-  const sortDropdown = widget.getByTestId('widget-sort-by-dropdown');
-
   // Test A to Z sorting
-  await sortDropdown.click();
+  await openWidgetSortMenu(page, widget, 'A to Z');
   const aToZFilter = page.waitForResponse(
     (response) =>
       response.url().includes('/api/v1/search/query') &&
@@ -346,7 +353,7 @@ export const verifyDataAssetsFilters = async (
   });
 
   // Test Z to A sorting
-  await sortDropdown.click();
+  await openWidgetSortMenu(page, widget, 'Z to A');
   const zToAFilter = page.waitForResponse(
     (response) =>
       response.url().includes('/api/v1/search/query') &&
@@ -359,7 +366,7 @@ export const verifyDataAssetsFilters = async (
   });
 
   // Test High to Low sorting
-  await sortDropdown.click();
+  await openWidgetSortMenu(page, widget, 'High to Low');
   const highToLowFilter = page.waitForResponse(
     (response) =>
       response.url().includes('/api/v1/search/query') &&
@@ -372,7 +379,7 @@ export const verifyDataAssetsFilters = async (
   });
 
   // Test Low to High sorting
-  await sortDropdown.click();
+  await openWidgetSortMenu(page, widget, 'Low to High');
   const lowToHighFilter = page.waitForResponse(
     (response) =>
       response.url().includes('/api/v1/search/query') &&
