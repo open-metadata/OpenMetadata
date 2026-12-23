@@ -893,8 +893,9 @@ public class TeamRepository extends EntityRepository<Team> {
   protected void entitySpecificCleanup(Team team) {
     TaskAssigneeCleanup.removeAssignee(team.getId(), TEAM);
     // When a team is deleted, if the children team don't have another parent, set Organization as
-    // the parent
-    for (EntityReference child : listOrEmpty(team.getChildren())) {
+    // the parent. The children are read live, not from team.getChildren(): a recursive hard delete
+    // loads that list before it deletes the subtree, so it still names the deleted grandchildren.
+    for (EntityReference child : getChildren(team.getId())) {
       Team childTeam = find(child.getId(), NON_DELETED);
       getParents(childTeam);
       if (childTeam.getParents().size()
