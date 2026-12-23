@@ -1505,11 +1505,6 @@
       "count": 1
     }
   },
-  "src/pages/ColumnBulkOperations/ColumnGrid/ColumnGrid.component.tsx": {
-    "sonarjs/no-ignored-exceptions": {
-      "count": 1
-    }
-  },
   "src/pages/Configuration/EditLoginConfiguration/EditLoginConfigurationPage.tsx": {
     "jsx-a11y/prefer-tag-over-role": {
       "count": 1
@@ -1675,11 +1670,6 @@
   },
   "src/utils/ExplorePage/ExplorePageUtils.ts": {
     "sonarjs/prefer-native-lodash-alternative": {
-      "count": 1
-    }
-  },
-  "src/utils/JSONLogicSearchClassBase.ts": {
-    "sonarjs/no-ignored-exceptions": {
       "count": 1
     }
   },
