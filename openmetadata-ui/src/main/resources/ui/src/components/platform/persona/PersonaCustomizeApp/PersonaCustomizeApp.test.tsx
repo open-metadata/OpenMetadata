@@ -266,6 +266,39 @@ describe('PersonaCustomizeApp', () => {
     expect(screen.queryByTestId('unsaved-changes-badge')).toBeNull();
   });
 
+  it('keeps an edit made while saving, and saves it next', async () => {
+    let finishSave: () => void = () => undefined;
+    (updateDocument as jest.Mock).mockImplementationOnce(() => {
+      const sent = cloneDeep(usePersonaCustomizeStore.getState().draftDocument);
+
+      return new Promise((resolve) => {
+        finishSave = () => resolve(sent);
+      });
+    });
+    await renderApp('edit/marketplace.domains/Domain');
+    fireEvent.click(screen.getByTestId('page-editor'));
+    fireEvent.click(screen.getByTestId('persona-customize-save'));
+    await flush();
+    fireEvent.click(
+      screen.getByTestId('sidebar-remove-marketplace.data-products')
+    );
+    finishSave();
+    await flush();
+
+    expect(navKeys()).toEqual(['home', 'marketplace.domains']);
+    expect(screen.getByTestId('unsaved-changes-badge')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('persona-customize-save'));
+    await flush();
+
+    const patch = JSON.stringify(
+      (updateDocument as jest.Mock).mock.calls[1][1]
+    );
+
+    expect(patch).toContain('/data/askCollateSidebar');
+    expect(patch).not.toContain('"pageType"');
+  });
+
   it('keeps the changes when saving fails', async () => {
     (updateDocument as jest.Mock).mockRejectedValue(new Error('failed'));
     await renderApp('edit/marketplace.domains/Domain');

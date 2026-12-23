@@ -89,8 +89,8 @@ const AiSidebarEditor = ({
   );
   const [isSaving, setIsSaving] = useState(false);
   const subNavRows = useMemo(
-    () => getSidebarSubNavRows(items, subNavs),
-    [items, subNavs]
+    () => getSidebarSubNavRows(items, subNavs, treeData),
+    [items, subNavs, treeData]
   );
   // Read once on mount, as the Tree reads defaultExpandedKeys.
   const [defaultExpandedKeys] = useState(

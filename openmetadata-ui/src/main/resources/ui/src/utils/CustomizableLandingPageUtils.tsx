@@ -13,6 +13,7 @@
 
 import { isUndefined } from 'lodash';
 import { lazy, Suspense } from 'react';
+import { WidgetOverrideContext } from '../components/MyData/LandingPageWidgetRenderer/WidgetOverrideContext';
 import WidgetWrapper from '../components/MyData/Widgets/Common/WidgetWrapper/WidgetWrapper';
 import type { WidgetConfig } from '../pages/CustomizablePage/CustomizablePage.interface';
 import customizeMyDataPageClassBase from './CustomizeMyDataPageClassBase';
@@ -65,7 +66,6 @@ export const getWidgetFromKey = ({
     );
   }
 
-  const Widget = customizeMyDataPageClassBase.getWidgetsFromKey(widgetConfig.i);
   // Normal My Data keeps lazy widget chunks silent; edit mode preserves grid slots
   // because disappearing cells are more disruptive while arranging widgets.
   const fallback = isEditView ? (
@@ -73,16 +73,26 @@ export const getWidgetFromKey = ({
   ) : null;
 
   return (
-    <Suspense fallback={fallback}>
-      <Widget
-        currentLayout={currentLayout}
-        handleLayoutUpdate={handleLayoutUpdate}
-        handleRemoveWidget={handleRemoveWidget}
-        handleSaveLayout={handleSaveLayout}
-        isEditView={isEditView}
-        selectedGridSize={widgetConfig.w}
-        widgetKey={widgetConfig.i}
-      />
-    </Suspense>
+    <WidgetOverrideContext.Consumer>
+      {(getOverride) => {
+        const Widget =
+          getOverride(widgetConfig.i) ??
+          customizeMyDataPageClassBase.getWidgetsFromKey(widgetConfig.i);
+
+        return (
+          <Suspense fallback={fallback}>
+            <Widget
+              currentLayout={currentLayout}
+              handleLayoutUpdate={handleLayoutUpdate}
+              handleRemoveWidget={handleRemoveWidget}
+              handleSaveLayout={handleSaveLayout}
+              isEditView={isEditView}
+              selectedGridSize={widgetConfig.w}
+              widgetKey={widgetConfig.i}
+            />
+          </Suspense>
+        );
+      }}
+    </WidgetOverrideContext.Consumer>
   );
 };

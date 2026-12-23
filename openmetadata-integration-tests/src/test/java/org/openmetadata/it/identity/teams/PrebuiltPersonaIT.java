@@ -15,9 +15,10 @@ package org.openmetadata.it.identity.teams;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.it.util.ApiAssertions.assertBadRequest;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -32,9 +33,11 @@ import org.openmetadata.schema.entity.teams.Persona;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.ProviderType;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.models.ListParams;
+import org.openmetadata.sdk.network.HttpMethod;
 
 /**
  * Personas shipped with the product: they carry the {@code system} provider, which protects them
@@ -51,7 +54,35 @@ class PrebuiltPersonaIT {
     Persona prebuilt = admin.personas().getByName(PREBUILT_PERSONA);
     String prebuiltId = prebuilt.getId().toString();
 
-    assertThrows(OpenMetadataException.class, () -> admin.personas().delete(prebuiltId));
+    OpenMetadataException failure =
+        assertBadRequest(
+            () -> admin.personas().delete(prebuiltId), "a system persona is not deletable");
+
+    assertTrue(failure.getMessage().contains("can not be deleted"), failure.getMessage());
+    assertEquals(ProviderType.SYSTEM, admin.personas().get(prebuiltId).getProvider());
+  }
+
+  @Test
+  void prebuiltPersonaKeepsItsProviderOnUpdate() {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Persona prebuilt = admin.personas().getByName(PREBUILT_PERSONA);
+    String prebuiltId = prebuilt.getId().toString();
+    JsonNode toUserProvider =
+        JsonUtils.readTree("[{\"op\": \"replace\", \"path\": \"/provider\", \"value\": \"user\"}]");
+
+    assertBadRequest(
+        () -> admin.personas().patch(prebuiltId, toUserProvider),
+        "PATCH cannot turn a system persona into a user one");
+    admin
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/personas",
+            new CreatePersona()
+                .withName(prebuilt.getName())
+                .withDisplayName(prebuilt.getDisplayName())
+                .withDescription(prebuilt.getDescription()),
+            Persona.class);
 
     assertEquals(ProviderType.SYSTEM, admin.personas().get(prebuiltId).getProvider());
   }

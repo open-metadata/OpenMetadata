@@ -27,8 +27,9 @@ import CustomizeMyData from '../../../MyData/CustomizableComponents/CustomizeMyD
 import TopicsSection from '../../../MyData/HomeLandingPage/TopicsSection';
 import SampleDataProvider from './SampleDataProvider';
 
-const toPositions = (layout: WidgetConfig[]) =>
-  layout.map(({ i, x, y, w }) => ({ i, x, y, w }));
+// What an admin can change: which widgets, where, and a widget's own settings.
+const toComparable = (layout: WidgetConfig[]) =>
+  layout.map(({ i, x, y, w, config }) => ({ i, x, y, w, config }));
 
 interface PersonaHomePageProps {
   mode: PersonaAppMode;
@@ -57,8 +58,8 @@ const PersonaHomePage = ({ mode }: PersonaHomePageProps) => {
     const savedPage = getPersonaPage(savedDocument, PageType.LandingPage);
     // The grid reports its layout on mount too, which is not an edit.
     const isAsSaved = isEqual(
-      toPositions(layout),
-      toPositions(
+      toComparable(layout),
+      toComparable(
         resolveLandingPageLayout(
           savedPage?.layout as WidgetConfig[] | undefined
         )
@@ -76,7 +77,7 @@ const PersonaHomePage = ({ mode }: PersonaHomePageProps) => {
   }, []);
 
   return (
-    <SampleDataProvider>
+    <SampleDataProvider mode={mode}>
       {mode === 'edit' ? (
         <CustomizeMyData
           embeddedMode="edit"

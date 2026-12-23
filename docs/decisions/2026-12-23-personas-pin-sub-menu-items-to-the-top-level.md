@@ -21,6 +21,8 @@ top-level item built from that sub-menu item's icon, label and path.
   installed module provides is dropped, so a Collate-only item disappears cleanly in OpenMetadata.
 - Items that need a permission (`requiredPermission`) cannot be pinned, because the main sidebar
   does not check permissions.
+- The pin and the entry in its module's sub-menu share one id and one visibility. The settings
+  editors list a pinned item once, at the place it is pinned to.
 - When a persona hides a module and pins some of its items, that module's sub-panel does not open.
 
 ## Consequences

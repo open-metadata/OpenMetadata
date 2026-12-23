@@ -1885,7 +1885,10 @@
     {
       "_comment": "Settings modal Personas panel: persona list, detail and customize views.",
       "sources": [
-        "openmetadata-ui/src/main/resources/ui/src/components/discovery/personal-space/Profile/tabs/personas/**"
+        "openmetadata-ui/src/main/resources/ui/src/components/discovery/personal-space/Profile/tabs/personas/**",
+        "openmetadata-service/src/main/resources/json/data/persona/**",
+        "openmetadata-service/src/main/resources/json/data/document/docs/persona*.json",
+        "openmetadata-ui/src/main/resources/ui/src/hooks/platform/usePersonaCustomizeStore.ts"
       ],
       "projects": ["chromium"],
       "specs": [

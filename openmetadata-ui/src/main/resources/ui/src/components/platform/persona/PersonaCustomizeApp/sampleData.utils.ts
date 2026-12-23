@@ -13,6 +13,7 @@
 
 import { QueryClient } from '@tanstack/react-query';
 import { startCase } from 'lodash';
+import { LandingPageWidgetKeys } from '../../../../enums/CustomizablePage.enum';
 import { EntityType } from '../../../../enums/entity.enum';
 import { DataProduct } from '../../../../generated/entity/domains/dataProduct';
 import { Domain } from '../../../../generated/entity/domains/domain';
@@ -29,6 +30,7 @@ import { getGlossaryChildTermsForCustomization } from '../../../../utils/Customi
 import { getDummyDataByPage } from '../../../../utils/CustomizePage/CustomizePageDispatchUtils';
 import dataMarketplaceClassBase from '../../../../utils/DataMarketplace/DataMarketplaceClassBase';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
+import type { PersonaAppMode } from '../../../discovery/personal-space/Profile/tabs/personas/Personas.types';
 import { PreviewListing, PreviewRow } from './PersonaCustomizeApp.types';
 
 const SAMPLE_OWNERS: EntityReference[] = [
@@ -127,6 +129,22 @@ export const createSampleQueryClient = () => {
 
   return client;
 };
+
+const SEEDED_WIDGET_KEYS: string[] = [
+  LandingPageWidgetKeys.DOMAINS,
+  LandingPageWidgetKeys.DATA_PRODUCTS,
+];
+
+/**
+ * Whether a Home widget renders for real. The seeded ones do. Curated assets
+ * does while editing, because its rule is part of the layout and is set inside
+ * the widget. The rest would show the admin's own data, or act on it.
+ */
+export const hasLiveWidget = (widgetKey: string, mode: PersonaAppMode) =>
+  [
+    ...SEEDED_WIDGET_KEYS,
+    ...(mode === 'edit' ? [LandingPageWidgetKeys.CURATED_ASSETS] : []),
+  ].some((key) => widgetKey.startsWith(key));
 
 interface SampleEntity {
   id?: string;

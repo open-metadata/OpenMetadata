@@ -62,6 +62,11 @@ interface PrebuiltPersonaUsersProps {
   onMembersChange: (members: EntityReference[]) => Promise<boolean>;
 }
 
+/**
+ * The people a prebuilt persona reaches, directly or through a team. Kept apart
+ * from `PersonaUsersTab`: that one edits the direct users of custom personas,
+ * which this does not change, over other data, columns and removal rules.
+ */
 const PrebuiltPersonaUsers = ({
   persona,
   canEdit,

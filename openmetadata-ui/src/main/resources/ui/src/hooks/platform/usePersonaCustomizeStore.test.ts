@@ -67,6 +67,15 @@ describe('usePersonaCustomizeStore', () => {
     expect(store().canEdit).toBe(false);
   });
 
+  it('saves resumed edits against the version read last', () => {
+    const latest = documentWith(PageType.Domain, PageType.Metric);
+    store().updateDraft(() => edited);
+    store().start(persona, latest, true);
+
+    expect(store().savedDocument).toBe(latest);
+    expect(store().draftDocument).toBe(edited);
+  });
+
   it('drops the edits when another persona is opened', () => {
     store().updateDraft(() => edited);
     store().start({ ...persona, id: 'p2' }, saved, true);
@@ -89,10 +98,21 @@ describe('usePersonaCustomizeStore', () => {
 
   it('is clean again once saved', () => {
     store().updateDraft(() => edited);
-    store().markSaved(edited);
+    store().markSaved(edited, edited);
 
     expect(selectIsDirty(store())).toBe(false);
     expect(store().savedDocument).toBe(edited);
+  });
+
+  it('keeps edits made while an earlier draft was being saved', () => {
+    const later = documentWith(PageType.Domain, PageType.Metric);
+    store().updateDraft(() => edited);
+    store().updateDraft(() => later);
+    store().markSaved(edited, edited);
+
+    expect(store().savedDocument).toBe(edited);
+    expect(store().draftDocument).toBe(later);
+    expect(selectIsDirty(store())).toBe(true);
   });
 
   it('ignores edits while no persona is open', () => {

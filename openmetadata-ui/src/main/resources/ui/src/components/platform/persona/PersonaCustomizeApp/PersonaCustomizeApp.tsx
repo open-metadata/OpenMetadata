@@ -108,7 +108,7 @@ const PersonaCustomizeApp = () => {
       const saved = await savePersonaDocument(savedDocument, (document) => {
         document.data = draftDocument.data;
       });
-      markSaved(saved);
+      markSaved(saved, draftDocument);
       // Members' pages read this cache slot; the live sidebar listens instead.
       queryClient.setQueryData(
         docStoreQueryKey(saved.fullyQualifiedName ?? ''),

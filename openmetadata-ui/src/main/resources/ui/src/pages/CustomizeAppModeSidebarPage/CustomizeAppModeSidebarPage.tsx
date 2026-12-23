@@ -113,8 +113,8 @@ const CustomizeAppModeSidebarPage = () => {
     [moduleItems, subNavs, storedNavigation]
   );
   const subNavRows = useMemo(
-    () => getSidebarSubNavRows(items, subNavs),
-    [items, subNavs]
+    () => getSidebarSubNavRows(items, subNavs, treeData),
+    [items, subNavs, treeData]
   );
 
   const baseline = useMemo(

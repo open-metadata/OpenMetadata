@@ -177,6 +177,19 @@ describe('sub-nav items', () => {
     expect(rows.get('a')).toEqual([]);
   });
 
+  it('leaves out a sub-item that has its own row in the tree', () => {
+    const pinned = [{ key: 'b-nav.x', title: 'X' }];
+    const underMore = [{ key: MORE_NAV_KEY, title: 'More', children: pinned }];
+
+    [pinned, underMore].forEach((tree) =>
+      expect(
+        getSidebarSubNavRows(itemsWithSubNav, SUB_NAVS, tree)
+          .get('b')
+          ?.map(({ key }) => key)
+      ).toEqual(['b-nav.y'])
+    );
+  });
+
   it('names the modules that have a hidden sub-item', () => {
     const rows = getSidebarSubNavRows(itemsWithSubNav, SUB_NAVS);
 

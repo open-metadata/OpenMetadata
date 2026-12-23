@@ -36,8 +36,16 @@ jest.mock(
     return jest
       .fn()
       .mockImplementation(
-        ({ afterDeleteAction, canDelete, onEditDisplayName }) => (
-          <div data-can-delete={canDelete} data-testid="manage-button">
+        ({
+          afterDeleteAction,
+          canDelete,
+          editDisplayNamePermission,
+          onEditDisplayName,
+        }) => (
+          <div
+            data-can-delete={canDelete}
+            data-can-rename={editDisplayNamePermission}
+            data-testid="manage-button">
             ManageButton.component
             <button data-testid="delete-btn" onClick={afterDeleteAction}>
               Delete
@@ -208,20 +216,33 @@ describe('PersonaDetailsPage', () => {
   });
 
   it.each([
-    [undefined, 'true'],
-    ['system', 'false'],
-  ])('with provider %s, canDelete is %s', async (provider, canDelete) => {
-    (getPersonaByName as jest.Mock).mockResolvedValueOnce({
-      ...mockPersona,
-      provider,
-    });
-    render(<PersonaDetailsPage />, { wrapper: MemoryRouter });
+    [undefined, true],
+    ['system', false],
+  ])(
+    'with provider %s, delete, rename and description edits are %s',
+    async (provider, isAllowed) => {
+      (getPersonaByName as jest.Mock).mockResolvedValueOnce({
+        ...mockPersona,
+        provider,
+      });
+      render(<PersonaDetailsPage />, { wrapper: MemoryRouter });
 
-    expect(await screen.findByTestId('manage-button')).toHaveAttribute(
-      'data-can-delete',
-      canDelete
-    );
-  });
+      const manageButton = await screen.findByTestId('manage-button');
+
+      expect(manageButton).toHaveAttribute(
+        'data-can-delete',
+        String(isAllowed)
+      );
+      expect(manageButton).toHaveAttribute(
+        'data-can-rename',
+        String(isAllowed)
+      );
+      expect(Description).toHaveBeenLastCalledWith(
+        expect.objectContaining({ hasEditAccess: isAllowed }),
+        expect.anything()
+      );
+    }
+  );
 
   it('handleAfterDeleteAction should call after delete', async () => {
     render(<PersonaDetailsPage />, { wrapper: MemoryRouter });

@@ -37,7 +37,8 @@ interface PersonaCustomizeStore extends PersonaCustomizeState {
   /** Replaces the draft and reloads the open editors. */
   replaceDraft: (update: (draft: Document) => Document) => void;
   discard: () => void;
-  markSaved: (document: Document) => void;
+  /** Edits made while `sentDraft` was being saved stay in the draft. */
+  markSaved: (document: Document, sentDraft: Document) => void;
   stop: () => void;
 }
 
@@ -66,7 +67,8 @@ export const usePersonaCustomizeStore = create<PersonaCustomizeStore>()(
     start: (persona, document, canEdit) =>
       set((state) =>
         state.persona?.id === persona.id && selectIsDirty(state)
-          ? { persona, canEdit }
+          ? // Saving patches against `savedDocument`, so it has to be the latest.
+            { persona, canEdit, savedDocument: document }
           : {
               persona,
               canEdit,
@@ -90,8 +92,11 @@ export const usePersonaCustomizeStore = create<PersonaCustomizeStore>()(
         draftDocument: savedDocument,
         revision: revision + 1,
       })),
-    markSaved: (document) =>
-      set({ savedDocument: document, draftDocument: document }),
+    markSaved: (document, sentDraft) =>
+      set(({ draftDocument }) => ({
+        savedDocument: document,
+        draftDocument: draftDocument === sentDraft ? document : draftDocument,
+      })),
     stop: () => set(INITIAL_STATE),
   })
 );

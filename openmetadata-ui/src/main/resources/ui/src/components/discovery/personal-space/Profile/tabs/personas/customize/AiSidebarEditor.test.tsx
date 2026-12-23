@@ -272,6 +272,7 @@ describe('AiSidebarEditor', () => {
                 key: 'workflows',
                 labelKey: 'label.workflow-plural',
                 path: '/workflows',
+                icon: Icon,
               },
             ],
           },
@@ -374,6 +375,44 @@ describe('AiSidebarEditor', () => {
       { id: 'govern.glossary', isHidden: false },
       { id: 'govern.workflows', isHidden: true },
     ]);
+  });
+
+  it('keeps a pinned sub-nav item when saving, and drops it on reset', async () => {
+    leftSidebarClassBase.setAppModeModules([
+      buildModule({ id: 'explore', labelKey: 'label.explore' }),
+      governModuleWithSubNav(),
+    ]);
+    const document = buildDocument({
+      id: 'doc-id',
+      data: {
+        [APP_MODE_SIDEBAR_CUSTOMIZATION_KEY]: [
+          'govern.workflows',
+          'explore',
+          'govern',
+        ].map((id) => ({ id, pageId: id, title: id, isHidden: false })),
+      },
+    });
+    (createDocument as jest.Mock).mockResolvedValue(document);
+    renderEditor({ ...document, id: undefined });
+
+    const savedIds = async () => {
+      (createDocument as jest.Mock).mockClear();
+      await act(async () => {
+        await latestActions().onSave();
+      });
+      const sidebar: NavigationItem[] = (createDocument as jest.Mock).mock
+        .calls[0][0].data[APP_MODE_SIDEBAR_CUSTOMIZATION_KEY];
+
+      return sidebar.map(({ id }) => id);
+    };
+
+    fireEvent.click(exploreSwitch());
+
+    expect((await savedIds())[0]).toBe('govern.workflows');
+
+    act(() => latestActions().onReset());
+
+    expect(await savedIds()).not.toContain('govern.workflows');
   });
 
   it('shows an error and does not notify listeners when saving fails', async () => {

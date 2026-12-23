@@ -89,6 +89,11 @@ test.use({ storageState: 'playwright/.auth/admin.json' });
 
 const assignTeam = async (page: Page, team: TeamClass) => {
   await page.getByTestId('add-persona-users').click();
+  // The picker opens on Users when someone already has the persona.
+  await page
+    .getByTestId('select-owner-tabs')
+    .getByRole('tab', { name: /^Teams/ })
+    .click();
   const teamsPanel = page.getByTestId('owner-select-teams-panel');
   await teamsPanel
     .getByTestId('owner-select-teams-search-bar')

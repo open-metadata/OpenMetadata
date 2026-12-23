@@ -106,6 +106,10 @@ export const PersonaDetailsPage = () => {
     }
   }, [permissionsError]);
 
+  // A prebuilt persona keeps the name and description it ships with.
+  const isPrebuilt = isPrebuiltPersona(personaDetails);
+  const canEditDetails = canEditDescription && !isPrebuilt;
+
   const breadcrumb = useMemo(() => {
     const breadcrumbList = [
       {
@@ -370,13 +374,10 @@ export const PersonaDetailsPage = () => {
             <ManageButton
               afterDeleteAction={handleAfterDeleteAction}
               allowSoftDelete={false}
-              canDelete={
-                !isPrebuiltPersona(personaDetails) &&
-                (canEditAll || hasDeletePermission)
-              }
+              canDelete={!isPrebuilt && (canEditAll || hasDeletePermission)}
               deleted={false}
               displayName={getEntityName(personaDetails)}
-              editDisplayNamePermission={canEditDescription}
+              editDisplayNamePermission={canEditDetails}
               entityFQN={personaDetails.fullyQualifiedName}
               entityId={personaDetails.id}
               entityName={personaDetails.name}
@@ -393,7 +394,7 @@ export const PersonaDetailsPage = () => {
             description={personaDetails.description}
             entityName={personaDetails.name}
             entityType={EntityType.PERSONA}
-            hasEditAccess={canEditDescription}
+            hasEditAccess={canEditDetails}
             showCommentsIcon={false}
             onDescriptionUpdate={async (description) => {
               await handlePersonaUpdate({ description });

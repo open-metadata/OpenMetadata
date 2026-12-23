@@ -83,4 +83,17 @@ describe('PersonaHomePage', () => {
 
     expect(selectIsDirty(store())).toBe(false);
   });
+
+  it("writes a changed widget's settings to the draft", () => {
+    render(<PersonaHomePage mode="edit" />);
+    const configured = { ...domains, config: { title: 'Tier 1 tables' } };
+
+    act(() => mockReportLayout([configured, products]));
+
+    expect(selectIsDirty(store())).toBe(true);
+    expect(store().draftDocument?.data.pages[0].layout).toEqual([
+      configured,
+      products,
+    ]);
+  });
 });

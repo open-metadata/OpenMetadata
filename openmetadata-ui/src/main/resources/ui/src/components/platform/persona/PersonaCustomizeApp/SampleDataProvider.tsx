@@ -12,14 +12,38 @@
  */
 
 import { QueryClientProvider } from '@tanstack/react-query';
-import { PropsWithChildren, useState } from 'react';
-import { createSampleQueryClient } from './sampleData.utils';
+import { PropsWithChildren, useCallback, useState } from 'react';
+import type { PersonaAppMode } from '../../../discovery/personal-space/Profile/tabs/personas/Personas.types';
+import { WidgetOverrideContext } from '../../../MyData/LandingPageWidgetRenderer/WidgetOverrideContext';
+import { createSampleQueryClient, hasLiveWidget } from './sampleData.utils';
+import SampleWidget from './SampleWidget';
 
-/** Home widgets inside it show sample entities and send no listing requests. */
-const SampleDataProvider = ({ children }: PropsWithChildren) => {
+interface SampleDataProviderProps {
+  mode: PersonaAppMode;
+}
+
+/**
+ * Home widgets inside it show samples: the real widget over seeded data where
+ * there is some, a picture of the widget everywhere else.
+ */
+const SampleDataProvider = ({
+  mode,
+  children,
+}: PropsWithChildren<SampleDataProviderProps>) => {
   const [client] = useState(createSampleQueryClient);
+  const getOverride = useCallback(
+    (widgetKey: string) =>
+      hasLiveWidget(widgetKey, mode) ? undefined : SampleWidget,
+    [mode]
+  );
 
-  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={client}>
+      <WidgetOverrideContext.Provider value={getOverride}>
+        {children}
+      </WidgetOverrideContext.Provider>
+    </QueryClientProvider>
+  );
 };
 
 export default SampleDataProvider;

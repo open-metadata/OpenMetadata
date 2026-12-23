@@ -199,22 +199,34 @@ const subNavItemsFor = (
 /**
  * Visibility-only editor rows for each module's sub-nav items, keyed by module.
  * They are not part of the draggable tree: sub-items keep the order their
- * module defines. Built once per item list, not per rendered row.
+ * module defines. Built once per item list, not per rendered row. A sub-item
+ * pinned in the tree has its own row there, whose switch covers both places;
+ * a second row would repeat its key.
  */
 export const getSidebarSubNavRows = (
   items: MainNavItem[],
-  subNavs: Record<string, SubNavConfig>
-): Map<string, SidebarTreeNode[]> =>
-  new Map(
+  subNavs: Record<string, SubNavConfig>,
+  treeData: SidebarTreeNode[] = []
+): Map<string, SidebarTreeNode[]> => {
+  const placedKeys = new Set(
+    treeData
+      .flatMap((node) => [node, ...(node.children ?? [])])
+      .map(({ key }) => key)
+  );
+
+  return new Map(
     items.map((item) => [
       item.key,
-      subNavItemsFor(item, subNavs).map((subItem) => ({
-        key: subItem.id,
-        title: i18n.t(subItem.labelKey) as string,
-        navIcon: subItem.icon,
-      })),
+      subNavItemsFor(item, subNavs)
+        .filter((subItem) => !placedKeys.has(subItem.id))
+        .map((subItem) => ({
+          key: subItem.id,
+          title: i18n.t(subItem.labelKey) as string,
+          navIcon: subItem.icon,
+        })),
     ])
   );
+};
 
 /**
  * Modules with a hidden sub-item, which the editor opens expanded so the hide
