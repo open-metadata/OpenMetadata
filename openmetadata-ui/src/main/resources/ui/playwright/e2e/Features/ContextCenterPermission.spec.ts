@@ -2102,54 +2102,56 @@ test.describe('Context Center Permissions', () => {
         { navigate: true }
       );
 
-      await navigateToMemories(adminPage);
+      try {
+        await navigateToMemories(adminPage);
 
-      const row = await searchAndGetMemoryRow(
-        adminPage,
-        editAllOwnMemoryTitle,
-        editAllOwnMemoryId
-      );
-      await row.scrollIntoViewIfNeeded();
-      await expect(row).toBeVisible();
-
-      await test.step('edit button is visible on another user memory row when clicked in view modal', async () => {
-        await row.click();
-        const dialog = adminPage.getByRole('dialog');
-        await expect(dialog).toBeVisible();
-        await expect(
-          dialog.getByRole('button', { name: /^edit$/i })
-        ).toBeVisible();
-        await dialog.getByRole('button', { name: /^cancel$/i }).click();
-        await expect(dialog).not.toBeVisible();
-      });
-
-      await test.step('edit button is visible on row and admin can edit and save the memory', async () => {
-        await expect(row.getByTestId('edit-memory-btn')).toBeVisible();
-        await row.getByTestId('edit-memory-btn').click();
-
-        const editDialog = adminPage.getByRole('dialog');
-        await expect(editDialog).toBeVisible();
-
-        await editDialog
-          .getByTestId('memory-content-input')
-          .locator('textarea')
-          .fill('Updated by admin via Playwright permission test.');
-
-        const saveResPromise = adminPage.waitForResponse(
-          (res) =>
-            res.url().includes(`${MEMORIES_API}/${editAllOwnMemoryId}`) &&
-            res.request().method() === 'PATCH'
+        const row = await searchAndGetMemoryRow(
+          adminPage,
+          editAllOwnMemoryTitle,
+          editAllOwnMemoryId
         );
-        await editDialog
-          .getByRole('button', { name: /^(save|create)/i })
-          .click();
-        const saveRes = await saveResPromise;
+        await row.scrollIntoViewIfNeeded();
+        await expect(row).toBeVisible();
 
-        expect(saveRes.status()).toBe(200);
-        await expect(editDialog).not.toBeVisible();
-      });
+        await test.step('edit button is visible on another user memory row when clicked in view modal', async () => {
+          await row.click();
+          const dialog = adminPage.getByRole('dialog');
+          await expect(dialog).toBeVisible();
+          await expect(
+            dialog.getByRole('button', { name: /^edit$/i })
+          ).toBeVisible();
+          await dialog.getByRole('button', { name: /^cancel$/i }).click();
+          await expect(dialog).not.toBeVisible();
+        });
 
-      await afterAction();
+        await test.step('edit button is visible on row and admin can edit and save the memory', async () => {
+          await expect(row.getByTestId('edit-memory-btn')).toBeVisible();
+          await row.getByTestId('edit-memory-btn').click();
+
+          const editDialog = adminPage.getByRole('dialog');
+          await expect(editDialog).toBeVisible();
+
+          await editDialog
+            .getByTestId('memory-content-input')
+            .locator('textarea')
+            .fill('Updated by admin via Playwright permission test.');
+
+          const saveResPromise = adminPage.waitForResponse(
+            (res) =>
+              res.url().includes(`${MEMORIES_API}/${editAllOwnMemoryId}`) &&
+              res.request().method() === 'PATCH'
+          );
+          await editDialog
+            .getByRole('button', { name: /^(save|create)/i })
+            .click();
+          const saveRes = await saveResPromise;
+
+          expect(saveRes.status()).toBe(200);
+          await expect(editDialog).not.toBeVisible();
+        });
+      } finally {
+        await afterAction();
+      }
     });
   });
 

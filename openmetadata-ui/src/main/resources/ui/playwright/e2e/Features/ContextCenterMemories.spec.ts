@@ -1227,6 +1227,7 @@ test.describe(
         page,
       }) => {
         test.slow();
+        const updatedContent = `Updated via view-to-edit switch ${uuid()}`;
 
         await navigateToMemories(page);
 
@@ -1245,7 +1246,7 @@ test.describe(
         await dialog
           .getByTestId('memory-content-input')
           .locator('textarea')
-          .fill('Updated via view-to-edit switch.');
+          .fill(updatedContent);
 
         const updateResPromise = waitForResponseWithStatus(
           page,
@@ -1258,6 +1259,11 @@ test.describe(
         await updateResPromise;
 
         await expect(dialog).not.toBeVisible();
+
+        await row.click();
+        await expect(
+          getMemoryDialog(page).getByTestId('description-field-preview')
+        ).toContainText(updatedContent);
       });
 
       test(
@@ -1382,7 +1388,6 @@ test.describe(
 
         await expect(dialog).not.toBeVisible();
 
-        // Reopen to verify persisted content
         const updatedRow = page.getByTestId(`memory-row-${editMemoryId}`);
         await updatedRow.scrollIntoViewIfNeeded();
         await updatedRow.click();
@@ -1732,7 +1737,6 @@ test.describe(
         const dialog = getMemoryDialog(page);
         await expect(dialog).toBeVisible();
 
-        // Non-owner should NOT see Edit or Delete buttons
         await expect(
           page.getByRole('button', { name: /^edit$/i })
         ).not.toBeVisible();
