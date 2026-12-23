@@ -1,7 +1,7 @@
 # Creation drawers are SlideoutMenu's guide variants and ignore backdrop clicks
 
 - **Status:** Accepted; amended for conversations by ADR:2026-12-16-the-conversation-drawer-is-the-floating-slideout
-- **Revisions:** v1 2026-12-04 (initial) · 2026-12-16 in AI mode the conversation drawer is `floating`, not `default`; `default` stays for previews, filters and classic-mode feeds · 2026-12-21 `SlideoutMenu.Header` owns the header type: a 16/500 title and a 14/400 subtitle · 2026-12-23 the tag, classification and profiler settings drawers moved to `floating`
+- **Revisions:** v1 2026-12-04 (initial) · 2026-12-16 in AI mode the conversation drawer is `floating`, not `default`; `default` stays for previews, filters and classic-mode feeds · 2026-12-21 `SlideoutMenu.Header` owns the header type: a 16/500 title and a 14/400 subtitle · 2026-12-23 the tag, classification and profiler settings drawers moved to `floating`; `GlossaryTermRelationSettings` and `IntakeFormDesignerModal`, which had already moved, left the list below too
 - **Deciders:** karanh37
 - **Guard:** `slideout-menu.test.tsx` (`guide variants`); `useDrawer.test.tsx`
   (`stays open on a backdrop click by default`); `reviewer` for the one-drawer rule

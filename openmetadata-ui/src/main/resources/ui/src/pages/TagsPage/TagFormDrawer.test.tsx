@@ -12,7 +12,6 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { UseFormReturn } from 'react-hook-form';
 import TagFormDrawer from './TagFormDrawer';
 import { TagFormValues } from './TagsPage.interface';
@@ -74,15 +73,8 @@ describe('TagFormDrawer', () => {
     );
   });
 
-  it('should stay open on a backdrop click and close on Escape', async () => {
-    const user = userEvent.setup({
-      advanceTimers: jest.advanceTimersByTime,
-    });
+  it('should call onClose when Escape is pressed', () => {
     render(<TagFormDrawer {...defaultProps} />);
-
-    await user.click(screen.getByTestId('tag-form-drawer'));
-
-    expect(mockOnClose).not.toHaveBeenCalled();
 
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
 

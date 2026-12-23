@@ -13,7 +13,7 @@
 
 import { SlideoutMenu } from '@openmetadata/ui-core-components';
 import { isUndefined } from 'lodash';
-import { FC, useCallback, useRef } from 'react';
+import { FC, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDrawerFooter } from '../../components/common/atoms/drawer/useDrawerFooter';
 import { useDrawerHeader } from '../../components/common/atoms/drawer/useDrawerHeader';
@@ -35,15 +35,6 @@ const ClassificationFormDrawer: FC<ClassificationFormDrawerProps> = ({
   const { t } = useTranslation();
   const submitRef = useRef<() => void>(() => void 0);
   const isEditing = !isUndefined(editClassification);
-
-  const handleOpenChange = useCallback(
-    (isOpen: boolean) => {
-      if (!isOpen) {
-        onClose();
-      }
-    },
-    [onClose]
-  );
 
   const { drawerHeader } = useDrawerHeader({
     title: isEditing
@@ -74,7 +65,7 @@ const ClassificationFormDrawer: FC<ClassificationFormDrawerProps> = ({
       isOpen={open}
       variant="floating"
       width="40%"
-      onOpenChange={handleOpenChange}>
+      onOpenChange={(isOpen) => !isOpen && onClose()}>
       {drawerHeader}
       <SlideoutMenu.Content>
         <TagsForm

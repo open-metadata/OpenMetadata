@@ -208,24 +208,12 @@ describe('Test ProfilerSettingsModal component', () => {
     expect(mockOnVisibilityChange).toHaveBeenCalledWith(false);
   });
 
-  it('should render the floating drawer and ignore backdrop clicks', async () => {
-    const user = userEvent.setup({
-      advanceTimers: jest.advanceTimersByTime,
-    });
+  it('should render the floating drawer, named by its title', async () => {
     render(<ProfilerSettingsModal {...mockProps} />);
-    await screen.findByTestId('sample-data-count-input');
 
     expect(
-      screen.getByRole('dialog', { name: 'label.setting-plural' })
+      await screen.findByRole('dialog', { name: 'label.setting-plural' })
     ).toHaveAttribute('data-variant', 'floating');
-
-    await user.click(screen.getByTestId('profiler-settings-modal'));
-
-    expect(mockOnVisibilityChange).not.toHaveBeenCalled();
-
-    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
-
-    expect(mockOnVisibilityChange).toHaveBeenCalledWith(false);
   });
 
   it('should load initial profiler config', async () => {

@@ -61,7 +61,6 @@ import {
   showSuccessToast,
 } from '../../../../../utils/ToastUtils';
 import withSuspenseFallback from '../../../../AppRouter/withSuspenseFallback';
-import { useDrawerFooter } from '../../../../common/atoms/drawer/useDrawerFooter';
 import { useDrawerHeader } from '../../../../common/atoms/drawer/useDrawerHeader';
 import SomethingWentWrongPlaceholder from '../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../../../common/Loader/Loader';
@@ -745,26 +744,6 @@ const ProfilerSettingsModal = ({
     onClose: handleCancel,
   });
 
-  const { drawerFooter } = useDrawerFooter({
-    // Save stays a native submit button: without one, Enter in a field no
-    // longer submits the form.
-    customContent: (
-      <Box className="tw:w-full" gap={3} justify="end">
-        <Button color="tertiary" size="md" onPress={handleCancel}>
-          {t('label.cancel')}
-        </Button>
-        <Button
-          form="profiler-setting-form"
-          isDisabled={isFetchFailed}
-          isLoading={isLoading}
-          size="md"
-          type="submit">
-          {t('label.save')}
-        </Button>
-      </Box>
-    ),
-  });
-
   return (
     <SlideoutMenu
       aria-label={t('label.setting-plural')}
@@ -777,7 +756,23 @@ const ProfilerSettingsModal = ({
       onOpenChange={(isOpen) => !isOpen && handleCancel()}>
       {drawerHeader}
       <SlideoutMenu.Content>{renderContent()}</SlideoutMenu.Content>
-      {drawerFooter}
+      <SlideoutMenu.Footer>
+        {/* Save stays a native submit button: without one, Enter in a field no
+            longer submits the form. */}
+        <Box className="tw:w-full" gap={3} justify="end">
+          <Button color="tertiary" size="md" onPress={handleCancel}>
+            {t('label.cancel')}
+          </Button>
+          <Button
+            form="profiler-setting-form"
+            isDisabled={isFetchFailed}
+            isLoading={isLoading}
+            size="md"
+            type="submit">
+            {t('label.save')}
+          </Button>
+        </Box>
+      </SlideoutMenu.Footer>
     </SlideoutMenu>
   );
 };

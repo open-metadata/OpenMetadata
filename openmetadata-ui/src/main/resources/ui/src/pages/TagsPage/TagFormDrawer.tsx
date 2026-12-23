@@ -13,7 +13,7 @@
 
 import { SlideoutMenu } from '@openmetadata/ui-core-components';
 import { isUndefined } from 'lodash';
-import { FC, useCallback, useRef } from 'react';
+import { FC, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDrawerFooter } from '../../components/common/atoms/drawer/useDrawerFooter';
 import { useDrawerHeader } from '../../components/common/atoms/drawer/useDrawerHeader';
@@ -35,15 +35,6 @@ const TagFormDrawer: FC<TagFormDrawerProps> = ({
 }) => {
   const { t } = useTranslation();
   const submitRef = useRef<() => void>(() => void 0);
-
-  const handleOpenChange = useCallback(
-    (isOpen: boolean) => {
-      if (!isOpen) {
-        onClose();
-      }
-    },
-    [onClose]
-  );
 
   const { drawerHeader } = useDrawerHeader({
     title: tagsFormHeader,
@@ -72,7 +63,7 @@ const TagFormDrawer: FC<TagFormDrawerProps> = ({
       isOpen={open}
       variant="floating"
       width="40%"
-      onOpenChange={handleOpenChange}>
+      onOpenChange={(isOpen) => !isOpen && onClose()}>
       {drawerHeader}
       <SlideoutMenu.Content>
         <TagsForm

@@ -12,7 +12,6 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { UseFormReturn } from 'react-hook-form';
 import ClassificationFormDrawer from './ClassificationFormDrawer';
 import { TagFormValues } from './TagsPage.interface';
@@ -73,15 +72,8 @@ describe('ClassificationFormDrawer', () => {
     ).toHaveAttribute('data-variant', 'floating');
   });
 
-  it('should stay open on a backdrop click and close on Escape', async () => {
-    const user = userEvent.setup({
-      advanceTimers: jest.advanceTimersByTime,
-    });
+  it('should call onClose when Escape is pressed', () => {
     render(<ClassificationFormDrawer {...defaultProps} />);
-
-    await user.click(screen.getByTestId('classification-form-drawer'));
-
-    expect(mockOnClose).not.toHaveBeenCalled();
 
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
 
