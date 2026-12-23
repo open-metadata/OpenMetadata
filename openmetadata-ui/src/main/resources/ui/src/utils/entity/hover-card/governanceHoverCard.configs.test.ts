@@ -218,11 +218,12 @@ describe('governance hover-card configs', () => {
   });
 
   describe('data product', () => {
-    it('full: visibility and SLA as words, its domain as the path', async () => {
+    it('full: status, visibility and SLA as words, its domain as the path', async () => {
       const view = DATA_PRODUCT_HOVER_CARD_CONFIG.toCard(
         {
           name: 'Customer360',
           displayName: 'Customer 360',
+          entityStatus: EntityStatus.Deprecated,
           visibility: Visibility.Organisation,
           sla: { dataFreshness: 360 },
           domains: [DOMAIN_REF],
@@ -241,6 +242,11 @@ describe('governance hover-card configs', () => {
         fields: 'experts,domains',
       });
       expect(view.path).toEqual(['Sales']);
+      expect(view.status).toEqual({
+        status: 'warning',
+        label: 'label.deprecated',
+        time: undefined,
+      });
       expect(pillValues(view)).toEqual({
         visibility: 'Organisation',
         sla: `label.fresh-within${JSON.stringify({
@@ -287,13 +293,14 @@ describe('governance hover-card configs', () => {
       expect(result?.pills?.[0].value).toBe(18);
     });
 
-    it('sparse: no pill values, no path, the Experts row empty', () => {
+    it('sparse: no status, no pill values, no path, the Experts row empty', () => {
       const view = DATA_PRODUCT_HOVER_CARD_CONFIG.toCard(
         { name: 'p' } as DataProduct,
         'p',
         t
       );
 
+      expect(view.status).toBeUndefined();
       expect(view.path).toEqual([]);
       expect(Object.values(pillValues(view))).toEqual([
         undefined,
