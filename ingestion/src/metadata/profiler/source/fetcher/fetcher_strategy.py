@@ -112,13 +112,13 @@ class FetcherStrategy(ABC):
         self.progress = progress
 
     def filter_classifications(self, entity: EntityInterfaceWithTags) -> bool:
-        """Given a list of entities, filter out entities that do not match the classification filter pattern
+        """Check whether an entity should be filtered out by the classification filter pattern.
 
         Args:
-            entities (List[EntityInterfaceWithTags]): List of entities to filter implemnenting the `tags` attribute
+            entity (EntityInterfaceWithTags): Entity whose tags are evaluated.
 
-        Raises:
-            NotImplementedError: Must be implemented by subclass
+        Returns:
+            bool: True if the entity is filtered out and recorded in the status, False otherwise.
         """
         classification_filter_pattern = getattr(self.source_config, "classificationFilterPattern", None)
         if not classification_filter_pattern:
